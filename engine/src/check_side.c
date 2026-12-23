@@ -237,11 +237,30 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
     return true;
 }
 
+/* KiCad opens the same project file. A setting in it can hide a finding, and
+ * the report of KiCad does not say so. */
+static bool read_settings(CpCheck *c, CpCheckSide *side)
+{
+    char path[CP_PATH_CAP];
+    size_t length = 0U;
+    if (!cp_path_join(path, side->directory, side->project)
+        || !cp_append(path, sizeof path, ".kicad_pro")
+        || cp_project_read_bounded(side->directory, path, c->text,
+                                   sizeof c->text - 1U, &length)
+            != CP_READ_OK) {
+        return refuse(c, CP_STATUS_INPUT, "unreadable_project",
+                      "The project file of the copy cannot be read.");
+    }
+    return cp_erc_settings(c->text, length, &side->snapshot, &c->erc_work,
+                           &c->error);
+}
+
 bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
 {
     char name[CP_NAME_CAP];
     size_t length = 0U;
-    return (bool)(output_name(side, output, ".json", name)
+    return (bool)(read_settings(c, side)
+        && output_name(side, output, ".json", name)
         && cp_kicad_rules(&c->kicad, side->schematic, name, c->text,
                           sizeof c->text, &length, &c->error)
         && cp_erc_read(c->text, length, c->kicad.tool.version,
@@ -334,17 +353,12 @@ bool cp_side_marks(CpCheck *c, const CpCheckSide *side, const char *file,
                  "The objects of a sheet file cannot be read.");
 }
 
-bool cp_side_resave(CpCheck *c, const CpCheckSide *side)
+bool cp_side_resave(CpCheck *c, const CpCheckSide *side, const char *file)
 {
-    for (size_t i = 0U; i < c->file_count; ++i) {
-        char path[CP_PATH_CAP];
-        if (!cp_path_join(path, side->directory, c->files[i])) {
-            return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
-                          "A path of the project is too long.");
-        }
-        if (!cp_kicad_resave(&c->kicad, path, &c->error)) {
-            return false;
-        }
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(path, side->directory, file)) {
+        return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
+                      "A path of the project is too long.");
     }
-    return true;
+    return cp_kicad_resave(&c->kicad, path, &c->error);
 }

@@ -62,6 +62,9 @@ static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
     e->outside_count = 0U;
     e->link_count = 0U;
     cp_zero_bytes(&e->pin_result, sizeof e->pin_result);
+    cp_zero_bytes(&e->classes, sizeof e->classes);
+    e->classes.complete = true;
+    e->wrong_classes = false;
     cp_zero_bytes(e->asked, sizeof e->asked);
     e->person_connections = false;
     e->proposed_connections = false;
@@ -94,6 +97,7 @@ bool cp_eval_open(CpEval *e, CpEvalRevisionId id, const char *input)
     CpContext *x = e->context;
     cp_context_init(x);
     if (!cp_project_locate(x, input, &e->error)
+        || !cp_check_temporary(x->root_dir, &e->error)
         || !cp_project_load_profile(x, &e->error)
         || !cp_project_files_read(x->root_dir, &revision->files, &e->error)) {
         return false;
@@ -348,12 +352,21 @@ static bool check_choices(CpEval *e)
     return true;
 }
 
-static bool preview(CpEval *e)
+static bool open_kicad(CpEval *e)
 {
-    if (!open_revisions(e) || !make_preview(e)) {
+    const char *const projects[] = {e->request->project, e->request->baseline,
+                                    e->request->proposed};
+    if (!cp_check_open_kicad(e->check, projects,
+                             sizeof projects / sizeof projects[0])) {
+        e->error = e->check->error;
         return false;
     }
-    if (!cp_kicad_open(&e->check->kicad, &e->error)) {
+    return true;
+}
+
+static bool preview(CpEval *e)
+{
+    if (!open_kicad(e) || !open_revisions(e) || !make_preview(e)) {
         return false;
     }
     if ((e->mode == CP_EVAL_EDIT ? !cp_eval_edit(e) : !cp_eval_stage(e))

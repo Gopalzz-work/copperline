@@ -136,6 +136,9 @@ typedef struct {
     size_t symbol_pin_start;
     size_t symbol_pin_count;
     CpSchemBox box;
+    /* The graphics of each unit without the pins. Unit 0 is common to all
+     * units. right is below left for a unit without graphics. */
+    CpSchemBox bodies[CP_CIRCUIT_MAX_UNITS + 1];
 } CpSchemPart;
 
 /* A local symbol of an earlier revision that no part of the plan uses. It stays
@@ -162,17 +165,22 @@ typedef enum {
 } CpValueSource;
 
 /* The result for one statement of the circuit. The index is that of the
- * statements of the graph. override is an index of the plan. */
+ * statements of the graph. override is an index of the plan. AMOUNT_ONLY means
+ * that the amounts are equal and that only one side has more text: rest is its
+ * place in the value or in the statement. */
 typedef enum {
     CP_STATEMENT_NOT_COMPARED = 0,
     CP_STATEMENT_EQUAL = 1,
     CP_STATEMENT_USED = 2,
-    CP_STATEMENT_OVERRIDDEN = 3
+    CP_STATEMENT_OVERRIDDEN = 3,
+    CP_STATEMENT_AMOUNT_ONLY = 4
 } CpStatementResult;
 
 typedef struct {
     CpStatementResult result;
     size_t override;
+    size_t rest;
+    bool rest_in_value;
 } CpSchemStatement;
 
 /* The index is the component index of the graph. */
@@ -184,6 +192,8 @@ typedef struct {
     char value[CP_NAME_CAP];
     CpValueSource value_source;
     bool fitted;
+    /* The functional group of the plan, or CP_SCHEM_NONE. */
+    int group;
 } CpSchemComponent;
 
 /* One use of a sheet file in the hierarchy. net_of gives the net of this
@@ -215,7 +225,32 @@ typedef struct {
     int plan;
     size_t net_start;
     size_t net_count;
+    /* The style, and the paper that the plan permits or an empty text. */
+    CpLayoutStyle style;
+    char paper[4];
+    size_t group_start;
+    size_t group_count;
 } CpSchemSheet;
+
+/* A functional group. first is the first component that the plan lists, and it
+ * gives the heading its identifier. */
+typedef struct {
+    char heading[CP_NAME_CAP];
+    size_t first;
+} CpSchemGroup;
+
+/* The statements of the plan for the overviews. controller is a component or
+ * CP_SCHEM_NONE. The index of a block is an instance. An empty role and the
+ * order 0 mean that the plan does not state them. */
+typedef struct {
+    char role[CP_PLAN_ROLE_CAP];
+    unsigned order;
+} CpSchemBlock;
+
+typedef struct {
+    int controller;
+    CpSchemBlock blocks[CP_SCHEM_MAX_SHEETS];
+} CpSchemOverview;
 
 typedef struct {
     char project[CP_STEM_CAP];
@@ -240,6 +275,9 @@ typedef struct {
     size_t sheet_count;
     CpSchemLocalNet nets[CP_SCHEM_MAX_LOCAL_NETS];
     size_t net_count;
+    CpSchemGroup groups[CP_PLAN_MAX_GROUPS];
+    size_t group_count;
+    CpSchemOverview overview;
     char definitions[CP_SCHEM_DEFINITION_CAP];
     size_t definition_used;
 } CpSchematic;
@@ -253,6 +291,13 @@ bool cp_schem_limit(CpSchemError *error, const char *subject);
  * already in the design. */
 bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
                           CpSchemError *error);
+/* Give the sheets the styles and the groups of the plan. cp_schem_model_build
+ * calls this after the sheets have their names. */
+bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
+                           CpSchemError *error);
+/* Give the child sheets the roles and the order of the plan. */
+bool cp_schem_join_overview(CpSchematic *design, const CpSchemPlan *plan,
+                            CpSchemError *error);
 /* The local net of a graph net in this sheet, or CP_SCHEM_NONE. */
 int cp_schem_local_net(const CpSchematic *design, const CpSchemSheet *sheet,
                        size_t net);

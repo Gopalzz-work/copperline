@@ -6,6 +6,7 @@
 #include "eval.h"
 #include "inspect.h"
 #include "part_resolve.h"
+#include "rail.h"
 #include "requirements_input.h"
 #include "schem_run.h"
 
@@ -47,6 +48,7 @@ typedef union {
     CpCircuitInspect circuit;
     CpRequirementsWork requirements;
     CpPartStorage part;
+    CpRailRun rail;
     CpMcpSchematicStorage schematic;
 } CpMcpStorage;
 
@@ -59,6 +61,8 @@ typedef union {
     CpPreviewStorage preview;
     /* check part. */
     CpPartStorage part;
+    /* check rails. */
+    CpRailRun rail;
     /* mcp. */
     CpMcpStorage mcp;
 } CpCommandStorage;

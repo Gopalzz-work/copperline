@@ -24,14 +24,16 @@ static const char *find_block(const CpEval *e)
     return e->missing > 0U ? "requested_change_missing" : "";
 }
 
-/* A new finding, or a finding that KiCad no longer reports as one. */
+/* A new finding, or a finding that KiCad no longer reports as one. Another
+ * setting of the rules check can hide a finding. */
 static bool has_new_finding(const CpEval *e)
 {
     const CpComparison *c = &e->effect;
     for (size_t i = 0U; i < c->stored; ++i) {
         const CpDiffKind kind = c->items[i].kind;
         if (kind == CP_DIFF_FINDING_NEW || kind == CP_DIFF_EXCLUSION_ADDED
-            || kind == CP_DIFF_RULE_IGNORED) {
+            || kind == CP_DIFF_RULE_IGNORED
+            || kind == CP_DIFF_RULE_SETTING) {
             return true;
         }
     }
@@ -44,7 +46,11 @@ void cp_eval_conclude(CpEval *e)
         return;
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
-        e->open_decisions += e->links[i].kept ? 0U : 1U;
+        e->open_decisions += e->links[i].kept || cp_eval_is_repeated(e, i)
+            ? 0U : 1U;
+    }
+    for (size_t i = 0U; i < e->classes.count; ++i) {
+        e->open_decisions += e->classes.items[i].kept ? 0U : 1U;
     }
     (void)cp_copy(e->block_reason, sizeof e->block_reason, find_block(e));
     if (e->block_reason[0] != '\0') {
@@ -71,6 +77,9 @@ static void add_block(CpText *t, const CpEval *e)
 {
     if (cp_text_is(e->block_reason, "connection_conflict")) {
         cp_text_add(t, "The person and the proposal both changed connections, and the result does not have both changes. Nothing can be applied. Correct the wires in KiCad.");
+        if (cp_eval_adds_place(e)) {
+            cp_text_add(t, " If one side added a place of a sheet, and the other side changed connections in this sheet, make the proposal again from the current project, and use the current project as the baseline.");
+        }
     } else if (cp_text_is(e->block_reason, "merge_breaks_connections")) {
         cp_text_add(t, "The merged sheet would not have the correct connections, for example because a part was moved away from its wires. Nothing can be applied.");
     } else if (cp_text_is(e->block_reason, "unexpected_change")) {
@@ -89,7 +98,7 @@ static void add_state(CpText *t, const CpEval *e)
         add_count(t, e->plan.count, " file. ", " files. ");
         cp_text_add(t, e->state == CP_EVAL_READY
             ? "The rules check has no new finding. Review the report, and apply it with its digest."
-            : "The rules check has a new finding. Examine it before you apply the preview with its digest.");
+            : "The rules check has a new finding or other settings. Examine this before you apply the preview with its digest.");
         break;
     case CP_EVAL_RECONCILE:
         add_count(t, e->open_decisions, " item needs a decision. ",

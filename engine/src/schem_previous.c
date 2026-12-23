@@ -53,43 +53,140 @@ static bool read_old_part(const CpJsonTree *tree, int node, CpSchemOldPart *old)
     return true;
 }
 
-static bool read_old_parts(const CpJsonTree *tree, const char *key, bool unused,
-                           CpSchemOld *old)
+/* The lists of the manifest that a later revision needs. */
+typedef enum {
+    SECTION_OTHER = 0,
+    SECTION_SCHEMA = 1,
+    SECTION_PARTS = 2,
+    SECTION_KEPT = 3,
+    SECTION_COUNT = 4
+} Section;
+
+typedef struct {
+    const char *text;
+    CpJsonTree *tree;
+    CpSchemOld *old;
+    Section section;
+    bool seen[SECTION_COUNT];
+    size_t counts[SECTION_COUNT];
+    size_t depth;
+    size_t start;
+} OldReader;
+
+static Section section_of(const char *key)
 {
-    const CpJsonNode *parts =
-        cp_json_tree_node(tree, cp_json_tree_member(tree, 0, key));
-    if (parts == NULL || parts->kind != CP_JSON_TOKEN_ARRAY_BEGIN
-        || parts->count > (size_t)CP_PLAN_MAX_PARTS) {
+    static const char *const names[SECTION_COUNT] = {"", "schema", "parts",
+        "kept_symbols"};
+    for (size_t i = 1U; i < (size_t)SECTION_COUNT; ++i) {
+        if (cp_text_is(key, names[i])) {
+            return (Section)i;
+        }
+    }
+    return SECTION_OTHER;
+}
+
+/* One part, from its first brace to its last one. */
+static bool take_old_part(OldReader *r, size_t end)
+{
+    CpSchemOld *old = r->old;
+    if (r->counts[r->section] >= (size_t)CP_PLAN_MAX_PARTS
+        || old->count >= (size_t)CP_SCHEM_MAX_OLD
+        || cp_json_tree_parse(r->tree, &r->text[r->start], end - r->start)
+            != CP_JSON_TREE_OK) {
         return false;
     }
-    int child = parts->first;
-    for (size_t i = 0U; i < parts->count && child >= 0; ++i) {
-        CpSchemOldPart *part = &old->parts[old->count];
-        if (!read_old_part(tree, child, part)) {
-            return false;
-        }
-        part->unused = unused;
-        old->count++;
-        child = cp_json_tree_node(tree, child)->next;
+    CpSchemOldPart *part = &old->parts[old->count];
+    if (!read_old_part(r->tree, 0, part)) {
+        return false;
+    }
+    part->unused = (bool)(r->section == SECTION_KEPT);
+    r->counts[r->section]++;
+    old->count++;
+    return true;
+}
+
+/* A member of the manifest, or an item of one of its two lists of parts. */
+static bool take_value(OldReader *r, const CpJsonToken *token, const char *text)
+{
+    if (r->depth == 0U) {
+        return (bool)(token->kind == CP_JSON_TOKEN_OBJECT_BEGIN);
+    }
+    if (r->depth == 1U && r->section == SECTION_SCHEMA) {
+        return (bool)(token->kind == CP_JSON_TOKEN_STRING && !token->truncated
+            && cp_text_is(text, "copperline.schematic-manifest.v1"));
+    }
+    if (r->section != SECTION_PARTS && r->section != SECTION_KEPT) {
+        return true;
+    }
+    if (r->depth == 1U) {
+        return (bool)(token->kind == CP_JSON_TOKEN_ARRAY_BEGIN);
+    }
+    if (r->depth == 2U) {
+        r->start = token->offset;
+        return (bool)(token->kind == CP_JSON_TOKEN_OBJECT_BEGIN);
     }
     return true;
 }
 
+static bool take_key(OldReader *r, const CpJsonToken *token, const char *text)
+{
+    if (r->depth != 1U) {
+        return true;
+    }
+    r->section = token->truncated ? SECTION_OTHER : section_of(text);
+    bool twice = (bool)(r->section != SECTION_OTHER && r->seen[r->section]);
+    r->seen[r->section] = true;
+    return (bool)!twice;
+}
+
+static bool take_token(OldReader *r, const CpJsonToken *token, const char *text)
+{
+    if (token->has_nul) {
+        return false;
+    }
+    if (token->kind == CP_JSON_TOKEN_KEY) {
+        return take_key(r, token, text);
+    }
+    if (token->kind == CP_JSON_TOKEN_OBJECT_END
+        || token->kind == CP_JSON_TOKEN_ARRAY_END) {
+        r->depth--;
+        return (bool)(r->depth != 2U
+            || (r->section != SECTION_PARTS && r->section != SECTION_KEPT)
+            || take_old_part(r, token->offset + token->length));
+    }
+    if (!take_value(r, token, text)) {
+        return false;
+    }
+    if (token->kind == CP_JSON_TOKEN_OBJECT_BEGIN
+        || token->kind == CP_JSON_TOKEN_ARRAY_BEGIN) {
+        r->depth++;
+    }
+    return true;
+}
+
+/* A manifest can be larger than one tree. The scanner reads all of it, and the
+ * tree has one part at a time. */
 bool cp_schem_old_load(const char *text, size_t length, CpJsonTree *tree,
                        CpSchemOld *old)
 {
-    if (text == NULL || tree == NULL || old == NULL
-        || cp_json_tree_parse(tree, text, length) != CP_JSON_TREE_OK) {
+    CpJsonScanner scanner;
+    char word[48];
+    if (text == NULL || tree == NULL || old == NULL) {
         return false;
     }
+    OldReader r = {text, tree, old, SECTION_OTHER, {false}, {0U}, 0U, 0U};
     old->count = 0U;
-    int schema = cp_json_tree_member(tree, 0, "schema");
-    const CpJsonNode *node = cp_json_tree_node(tree, schema);
-    return (bool)(node != NULL && node->kind == CP_JSON_TOKEN_STRING
-        && cp_text_is(cp_json_tree_text(tree, schema),
-                      "copperline.schematic-manifest.v1")
-        && read_old_parts(tree, "parts", false, old)
-        && read_old_parts(tree, "kept_symbols", true, old));
+    CpJsonScanStatus status = cp_json_scan_init(&scanner, text, length, NULL);
+    for (size_t i = 0U; i <= (size_t)CP_JSON_SCAN_TOKEN_CAP
+                        && status == CP_JSON_SCAN_OK; ++i) {
+        CpJsonToken token;
+        status = cp_json_scan_next(&scanner, &token, word, sizeof word);
+        if (status == CP_JSON_SCAN_OK && !take_token(&r, &token, word)) {
+            return false;
+        }
+    }
+    return (bool)(status == CP_JSON_SCAN_DONE && r.seen[SECTION_SCHEMA]
+                  && r.seen[SECTION_PARTS] && r.seen[SECTION_KEPT]);
 }
 
 static bool local_id(const CpSchemPart *part, char out[CP_SCHEM_ID_CAP])
@@ -172,7 +269,9 @@ static bool find_symbol(CpSchemRun *run, const char *library_id, size_t length)
     return false;
 }
 
-/* Copy the symbol to the definitions of the design. */
+/* Copy the symbol to the definitions of the design. An editor or Git on Windows
+ * can change the line ends of the library. That is not an edit of a symbol, so
+ * each line end becomes one line feed. The reader refuses one in a string. */
 static CpSchemSpan copy_symbol(CpSchemRun *run, const char *file,
                                const char *library_id)
 {
@@ -187,8 +286,10 @@ static CpSchemSpan copy_symbol(CpSchemRun *run, const char *file,
     cp_text_init(&out, &d->definitions[d->definition_used],
                  (size_t)CP_SCHEM_DEFINITION_CAP - d->definition_used);
     for (size_t i = run->work.symbol.start; i < run->work.symbol.end; ++i) {
-        if (run->work.text[i] != '\r') {
-            cp_text_char(&out, run->work.text[i]);
+        char c = run->work.text[i];
+        bool pair = (bool)(c == '\r' && run->work.text[i + 1U] == '\n');
+        if (!pair) {
+            cp_text_char(&out, (char)(c == '\r' ? '\n' : c));
         }
     }
     if (!out.failed) {
@@ -246,12 +347,10 @@ static void compare_spans(CpSchemRun *run, const CpSchemSpan *before,
     const char *text = run->design.definitions;
     const CpSymbolText left = {&text[before->start], before->length};
     const CpSymbolText right = {&text[after->start], after->length};
-    out->stored = 0U;
-    out->count = 0U;
-    if (before->length > 0U && after->length > 0U
-        && !cp_symbol_differences(&left, &right, &run->diff, out)) {
+    if (!cp_symbol_differences(&left, &right, &run->diff, out)) {
         /* The hashes in the report still show the difference. */
         out->count++;
+        out->complete = false;
     }
 }
 
@@ -267,11 +366,29 @@ static void describe_replacement(CpSchemRun *run, CpSchemSymbolReview *review,
         (void)span_hash(d, &made, review->replacement_hash);
         put(review->replacement_id, sizeof review->replacement_id,
             part->library_id);
-        compare_spans(run, current, &made, &review->difference);
+        review->replacement_known = (bool)(current->length > 0U);
+        if (review->replacement_known) {
+            compare_spans(run, current, &made, &review->difference);
+        }
     }
     *part = before;
     d->symbol_pin_count = pins;
 }
+
+#ifdef COPPERLINE_TEST_FAULTS
+/* The later steps read another directory, as after a change of the files. The
+ * path is canonical, as that of --previous, because the reader compares it with
+ * the path of the opened file. Without one, each later read fails. */
+static void use_other_previous(CpSchemRun *run)
+{
+    char other[CP_PATH_CAP] = {0};
+    if (cp_platform_env_get("COPPERLINE_TEST_OTHER_PREVIOUS", other,
+                            sizeof other) == CP_ENV_OK
+        && !cp_platform_canonical(run->previous, other)) {
+        run->previous[0] = '\0';
+    }
+}
+#endif
 
 bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index)
 {
@@ -298,18 +415,25 @@ bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index)
         review->edited = (bool)!cp_text_is(review->current_hash,
                                            old->generated_hash);
         review->edit_known = (bool)(!review->edited || generated.length > 0U);
-        compare_spans(run, &generated, &current, &review->edit);
+        review->edit.complete = (bool)!review->edited;
+        if (generated.length > 0U) {
+            compare_spans(run, &generated, &current, &review->edit);
+        }
     }
     if (index >= 0) {
         describe_replacement(run, review, &current, (size_t)index);
     }
     run->design.definition_used = used;
+#ifdef COPPERLINE_TEST_FAULTS
+    use_other_previous(run);
+#endif
     return true;
 }
 
 /* Symbols without a part */
 
-bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old)
+bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old,
+                          const CpSchemSymbolReview *reviewed)
 {
     if (run == NULL || old == NULL) {
         return false;
@@ -323,6 +447,11 @@ bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old)
     k->local = copy_symbol(run, cp_symbol_local_file(), old->library_id);
     if (!span_hash(d, &k->local, k->definition_hash)) {
         return false;
+    }
+    if (reviewed != NULL
+        && !cp_text_is(k->definition_hash, reviewed->current_hash)) {
+        return cp_schem_refuse(&run->error, "stale_review", old->id,
+            "The local symbol changed during the operation.");
     }
     k->generated = cp_schem_old_generated(run, old);
     k->hand_edited = (bool)!cp_text_is(k->definition_hash,

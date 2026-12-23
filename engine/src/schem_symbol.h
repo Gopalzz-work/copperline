@@ -31,6 +31,8 @@ bool cp_symbol_take_part(CpSchematic *design, size_t index,
  * and the box of the part. */
 bool cp_symbol_embed(CpSchematic *design, size_t index, const char *name,
                      size_t length, CpPartWork *work, CpSchemError *error);
+/* Set the area of the graphics of each unit from the embedded definition. */
+bool cp_symbol_bodies(const char *text, size_t length, CpSchemPart *part);
 /* Read the installed library of a verified match and embed the symbol. The
  * library and the definition must be the ones that the part check compared. */
 bool cp_symbol_embed_stock(CpSchematic *design, size_t index,

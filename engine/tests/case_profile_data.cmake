@@ -13,7 +13,7 @@ set(base "${WORK}/profile-data")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 
-set(official "e432beac2668303194ba2040274f9e5efe773fc0")
+set(official "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
 set(ubuntu "0000000000000000000000000000000000000000")
 set(candidate "")
 
@@ -60,8 +60,23 @@ if(ubuntu_index EQUAL -1)
 endif()
 cp_assert_contains("${default_header}" "#define COPPERLINE_TESTED_VERSION \"${version}\""
   "generated version macro")
+# The compiled list also has the older releases of the default profile.
+cp_read("${DEFAULT_PROFILE}" default_text)
+set(default_total "${build_count}")
+string(JSON earlier_count ERROR_VARIABLE earlier_error
+  LENGTH "${default_text}" "earlier")
+if(earlier_error STREQUAL "NOTFOUND" AND earlier_count GREATER 0)
+  math(EXPR earlier_last "${earlier_count}-1")
+  foreach(index RANGE 0 ${earlier_last})
+    string(JSON earlier_version GET "${default_text}" "earlier" ${index} "version")
+    string(JSON earlier_builds LENGTH "${default_text}" "earlier" ${index} "builds")
+    math(EXPR default_total "${default_total}+${earlier_builds}")
+    cp_assert_contains("${default_header}" "{\"${earlier_version}\", \""
+      "default generated older release")
+  endforeach()
+endif()
 cp_assert_contains("${default_header}"
-  "#define COPPERLINE_TESTED_BUILD_COUNT ${build_count}U"
+  "#define COPPERLINE_TESTED_BUILD_COUNT ${default_total}U"
   "generated count macro")
 foreach(commit IN LISTS builds)
   cp_assert_contains("${default_header}" "\"${commit}\""

@@ -69,11 +69,21 @@ static bool is_named(const char *name)
                   && !starts_with(name, "unconnected-("));
 }
 
-static uint64_t class_hash(const char *name)
+/* The pins are in the order of their identity. */
+const CpEvalPin *cp_eval_find_pin(const CpEvalPins *pins, uint64_t id)
 {
-    uint64_t hash = 14695981039346656037ULL;
-    cp_hash_fnv1a_text(&hash, name);
-    return hash;
+    size_t low = 0U;
+    size_t high = pins != NULL ? pins->count : 0U;
+    const size_t end = high;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2U;
+        if (pins->pins[middle].id < id) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    return low < end && pins->pins[low].id == id ? &pins->pins[low] : NULL;
 }
 
 void cp_eval_pins(const CpSnapshot *s, const uint64_t *keys, CpEvalPinWork *w,
@@ -99,7 +109,7 @@ void cp_eval_pins(const CpSnapshot *s, const uint64_t *keys, CpEvalPinWork *w,
         out->pins[i].net = w->sums[pin->net];
         out->pins[i].name = name_hash(cp_snap_text(s, net->name));
         out->pins[i].named = is_named(cp_snap_text(s, net->name));
-        out->pins[i].net_class = class_hash(cp_snap_text(s, net->net_class));
+        out->pins[i].at = w->order[i];
         out->pins[i].pick = w->picks[pin->component];
         out->pins[i].no_connect = pin->no_connect;
     }
