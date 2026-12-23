@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Only the two runs of the local verifier use a part of the tests.
+# Only the three runs of the local verifier use a part of the tests.
 unset COPPERLINE_TEST_PART
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
@@ -256,8 +256,9 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log \
-  evidence/local-other.json evidence/local-real-kicad.json
-# The checker stops CTest after 300 seconds. So it runs two times, each time
+  evidence/local-other.json evidence/local-real-kicad.json \
+  evidence/local-real-schematic.json
+# The checker stops CTest after 300 seconds. So it runs three times, each time
 # with one part of the tests, and four tests run at the same time: a hosted Linux
 # runner has four processors. Each test has its own work directory.
 parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
@@ -290,7 +291,7 @@ run_local_part() {
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()
-for test_part in other real-kicad; do
+for test_part in other real-kicad real-schematic; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done

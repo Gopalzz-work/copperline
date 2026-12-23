@@ -191,9 +191,10 @@ write_pass_logs() {
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
-    # Each part has its own cases. The fixture cases are in both parts.
+    # Each part has its own cases. The fixture cases are in each part.
     case "$name" in
       production_install|production_cleanup) ;;
+      installed_schematic_real_*) [[ "$part" == real-schematic ]] || continue ;;
       *_real_*) [[ "$part" == real-kicad ]] || continue ;;
       *) [[ "$part" == other ]] || continue ;;
     esac
@@ -494,7 +495,7 @@ CMAKE
   printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
 }
 
-# Each part has a passed run, but a mandatory case is in neither one.
+# Each part has a passed run, but a mandatory case is in none.
 scenario_lost() {
   local case="$1" copy="$tmp_root/lost-$1" logdir="$tmp_root/lost-$1-logs"
   new_copy "$copy"
@@ -503,7 +504,7 @@ scenario_lost() {
   [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "lost $case: exit status"
   assert_contains "$logdir/verify.stderr" \
     "TEST logs are missing passed mandatory case: $case" "lost $case"
-  # The output has the results of both parts, not only of the last one.
+  # The output has the results of all parts, not only of the last one.
   assert_contains "$logdir/verify.stderr" \
     "--- test results: $logdir/test-other.log ---" "lost $case"
   assert_contains "$logdir/verify.stderr" ": unit_json_scan ." "lost $case"
@@ -511,8 +512,13 @@ scenario_lost() {
     "--- test results: $logdir/test-real-kicad.log ---" "lost $case"
   assert_contains "$logdir/verify.stderr" \
     ": installed_roundtrip_real_kicad ." "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-real-schematic.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    ": installed_schematic_real_check ." "lost $case"
   assert_exists "$copy/evidence/local-other.json"
   assert_exists "$copy/evidence/local-real-kicad.json"
+  assert_exists "$copy/evidence/local-real-schematic.json"
   printf 'PASS verify diagnostics: %s is in no part\n' "$case"
 }
 
@@ -520,6 +526,7 @@ scenario_small
 scenario_large
 scenario_lost unit_path_join
 scenario_lost installed_real_kicad
+scenario_lost installed_schematic_real_kicad
 scenario_ctest stopped
 scenario_ctest parallel
 scenario_ctest failed
