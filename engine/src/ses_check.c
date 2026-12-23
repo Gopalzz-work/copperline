@@ -2,7 +2,7 @@
 
 typedef struct {
     const CpDsnJob *job;
-    CpSession *session;
+    CpRouterSession *session;
     const CpSesWork *work;
     CpSesResult *result;
     CpError *error;
@@ -961,7 +961,7 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
     return true;
 }
 
-bool cp_ses_check(const CpDsnJob *job, CpSession *session, const CpSesWork *work,
+bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
     Check check = {job, session, work, result, error, 0U, false};

@@ -792,6 +792,59 @@ static void test_locks(TestState *state)
     check_reason(state, "unknown_lock", "locks: unknown");
 }
 
+/* One group with this number of parts, and one part far from it. */
+static void write_group(int count)
+{
+    begin(" (paper \"A1\")");
+    note("Filter", 30, 40);
+    for (int i = 0; i < count; ++i) {
+        char name[32];
+        (void)snprintf(name, sizeof name, "R%d", i + 1);
+        divider(name, "10k", 32 + i * 20, 52);
+    }
+    divider("R90", "10k", 60, 200);
+    finish();
+}
+
+static bool stays(const char *name)
+{
+    const CpMoveElement *e = element(name);
+    return (bool)(e != NULL && e->shift[0].x == 0 && e->shift[0].y == 0
+                  && e->shift[1].x == 0 && e->shift[1].y == 0);
+}
+
+/* Only the group of the named part gets a new place. */
+static void test_only(TestState *state)
+{
+    write_group(3);
+    check_cond(state, load(&source) && cp_blocks_only(&run.blocks, "R2")
+               && change() && prove(&source, &result), "only: group");
+    check_cond(state, stays("R90") && !stays("R1") && !stays("R3"),
+               "only: the other part stays");
+    check_cond(state, load(&source) && cp_blocks_only(&run.blocks, "R90")
+               && change() && prove(&source, &result), "only: part");
+    check_cond(state, !stays("R90") && stays("R1") && stays("R2")
+               && stays("R3"), "only: the group stays");
+    check_cond(state, load(&source) && !cp_blocks_only(&run.blocks, "R4"),
+               "only: unknown part");
+    check_reason(state, "unknown_reference", "only: unknown part");
+    write_group(25);
+    check_cond(state, load(&source) && cp_blocks_only(&run.blocks, "R25")
+               && change() && prove(&source, &result), "only: 25 parts");
+    check_cond(state, stays("R90"), "only: 25 parts and another one");
+    write_group(26);
+    check_cond(state, load(&source) && !cp_blocks_only(&run.blocks, "R1"),
+               "only: 26 parts");
+    check_reason(state, "block_too_large", "only: 26 parts");
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 40, 60);
+    divider("R1", "10k", 100, 100);
+    finish();
+    check_cond(state, load(&source) && !cp_blocks_only(&run.blocks, "R1"),
+               "only: two places");
+    check_reason(state, "divided_part", "only: two places");
+}
+
 static void check_refused(TestState *state, const char *reason,
                           const char *name)
 {
@@ -1190,6 +1243,7 @@ int main(void)
     test_space(&state);
     test_labels(&state);
     test_locks(&state);
+    test_only(&state);
     test_refusals(&state);
     test_objects(&state);
     test_compare(&state);

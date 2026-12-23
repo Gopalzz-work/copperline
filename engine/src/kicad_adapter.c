@@ -136,6 +136,50 @@ static bool is_tested_version(const char *version)
     return false;
 }
 
+/* Read one number of a version. Each digit counts, so no value is too large. */
+static size_t number_digits(const char *text, const char **start)
+{
+    size_t length = 0U;
+    while (*text == '0' && text[1] >= '0' && text[1] <= '9') {
+        text++;
+    }
+    while (text[length] >= '0' && text[length] <= '9') {
+        length++;
+    }
+    *start = text;
+    return length;
+}
+
+static int compare_numbers(const char **left, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char **right)
+{
+    const char *a = NULL;
+    const char *b = NULL;
+    const size_t a_length = number_digits(*left, &a);
+    const size_t b_length = number_digits(*right, &b);
+    int order = a_length < b_length ? -1 : (int)(a_length > b_length);
+    for (size_t i = 0U; i < a_length && order == 0; ++i) {
+        order = a[i] < b[i] ? -1 : (int)(a[i] > b[i]);
+    }
+    *left = a + a_length;
+    *right = b + b_length;
+    return order;
+}
+
+int cp_adapter_version_compare(const char *left, const char *right)
+{
+    if (left == NULL || right == NULL) {
+        return 0;
+    }
+    int order = 0;
+    for (size_t i = 0U; i < 3U && order == 0; ++i) {
+        order = compare_numbers(&left, &right);
+        left += *left == '.' ? 1 : 0;
+        right += *right == '.' ? 1 : 0;
+    }
+    return order;
+}
+
 static void trim_bounds(const Span *span, Range *range)
 {
     size_t first = 0U;

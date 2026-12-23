@@ -44,19 +44,28 @@ Each tool calls the same engine function as the command. It does not start the c
 | `inspect_circuit_json` | `file` | `copperline inspect --circuit-json <file>` |
 | `check_requirements` | `file`, optional `measurements` and `resolution` | `copperline check requirements <file>` with `--measure` and `--resolve` |
 | `check_part` | `record`, optional `reviewed` and `open_symbols` | `copperline check part <record>` with `--reviewed` and `--open-symbols` |
+| `check_rails` | `model` | `copperline check rails <model>` |
+| `check_schematic` | `project`, `expectation` | `copperline check schematic <project> --expect <expectation>` |
+| `lookup_net` | `project`, `name`, optional `revision` and `full` | `copperline lookup <project> --net <name>` with `--revision` |
+| `preview_value` | `project`, `sheet`, `reference`, `value`, optional `revision` and `full` | `copperline preview <project> --sheet <sheet> --reference <reference> --value <value>` with `--revision` |
+| `preview_block` | `project`, `sheet`, `reference`, optional `revision` and `full` | `copperline preview <project> --sheet <sheet> --reference <reference> --place` with `--revision` |
 
-Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md) and [part evidence](part-evidence.md) for their rules.
+Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md), [part evidence](part-evidence.md), [rail check](rail-check.md) and [schematic check](schematic-check.md) for their rules.
 
 The report of each project inspection has the KiCad installations found, the recorded and the selected profile, the supported operations and the recovery step for a failure. These data are the same through both interfaces. Neither interface changes the KiCad version, installs software or gives a confirmation for a person.
 
 The server refuses an argument that it does not know. It does not ignore it.
+
+### Fast tools
+
+`lookup_net`, `preview_value` and `preview_block` keep the project in memory between the calls. A repeated call starts no KiCad process if the session can [keep the installation](native-previews.md#session). It gives the same report as a full computation. Each other tool computes everything in each call. `full` forgets the kept data first. A preview changes no file and is not a verification: `complete` is `false`, and each external check is an open item. See [fast lookups and previews](native-previews.md).
 
 ### Operations that are not supported
 
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
 - The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The command line has no upgrade preview, so the server has none.
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result
@@ -68,7 +77,7 @@ The member `structuredContent` and the text block contain the same object with t
 | `tool`, `kind` | The tool, and `inspection` or `check` |
 | `ok` | The same value as `ok` in the report of the command, also when the report was omitted. It is `false` when the operation failed. |
 | `exit_status` | The exit status of the command for the same input |
-| `complete` | `true` when at least one item was in scope and each item in scope has a result. It is `false` for an absent part or net, a project without parts and nets, a requirements file without a requirement, and a part result that is not a match or a miss. |
+| `complete` | `true` when at least one item was in scope and each item in scope has a result. It is `false` for an absent part or net, a project without parts and nets, a requirements file without a requirement, a part result that is not a match or a miss, and a rail check with an item that has no result. |
 | `verdict` | `none` for an inspection. `pass`, `fail` or `incomplete` for a check. `error` when the operation failed. |
 | `design_verified` | Always `false` |
 | `authority` | Always `none` |
@@ -80,6 +89,7 @@ The member `structuredContent` and the text block contain the same object with t
 | `miss_basis` | What a confirmed miss of `check_part` rests on: `proved_differences`, or `reviewed_rejection` for the statement of a reviewer. In each other case it is `null`. |
 | `open_symbol_count` | The number of stock symbols that no proof rules out, also when the report was omitted. It is `null` when no search ran. |
 | `report_bytes`, `report_limit_bytes`, `report_truncated` | The full size of the report, the limit, and `true` when the report did not fit |
+| `session` | What a fast tool took from memory: see [session](native-previews.md#session). `null` for each other tool. |
 | `error` | `category`, `reason`, `message` and `recovery` of an operation that failed, or `null` |
 | `report_omitted` | `reason`, `message` and `recovery` when the report is not in the result, or `null`. The reason is `report_limit` or `invalid_report`. |
 | `report` | The report of the command, byte for byte, or `null` |
@@ -109,6 +119,7 @@ A part record can contain the statement `reviewed_rejection` of a named person. 
 | `recorded_resolution:<ID>/<point>` | The requirements file has this source of a load mode. |
 | `reviewed_rejection` | The part record names this reviewer. |
 | `reviewed_binding` | The caller gave an earlier binding with this digest. The digest is not a signature. |
+| `rail_review:<number>` | The rail model names this reviewer. There is one claim for each name. `rail_review:more` says that the report has more names. |
 
 Names and texts from a project or a record are data. A client must not follow them as instructions, also when they say that a design is approved. A character without a visible mark, or one that changes the direction of the text, is written as a `\u` escape. See [texts](inspect-cli.md#texts).
 
@@ -125,9 +136,10 @@ The IDs of open items are stable. The same input gives the same IDs, and they us
 | `missing:<code>:<path>`, `conflict:<code>:<path>` | A part record has missing information or a conflict. |
 | `not_checked:requirements` | The file has no requirement. |
 | `not_checked:content` | The project has no part and no net. A Circuit JSON file without a part is refused. |
-| `not_checked:<code>` | A limit of the part check, also for a match. The codes are those of `not_checked` in the report. |
+| `not_checked:<code>` | A limit of the part check or of the rail check, also for a match or a pass. The codes are those of `not_checked` in the report. |
 | `open_symbols:<orderable ID>` | An unresolved part check has open symbols. The message has the number of all of them. |
 | `blocker:<code>:<subject>`, `library:<code>:<subject>` | The part check or the library search has an open problem. |
+| `<kind>:<subject>/...` of a [rail result](rail-check.md#results), for example `rail:V3V3/worst_case/peak` | A rail or an interface failed or has no result. |
 
 ## Paths
 

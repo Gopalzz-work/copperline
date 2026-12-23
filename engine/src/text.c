@@ -708,6 +708,18 @@ void cp_zero_bytes(void *object, size_t size)
     }
 }
 
+void cp_copy_bytes(void *restrict to, const void *restrict from, size_t size)
+{
+    if (to == NULL || from == NULL) {
+        return;
+    }
+    unsigned char *restrict target = (unsigned char *)to;
+    const unsigned char *restrict source = (const unsigned char *)from;
+    for (size_t i = 0U; i < size; ++i) {
+        target[i] = source[i];
+    }
+}
+
 static bool is_digit(char c)
 {
     return (bool)(c >= '0' && c <= '9');

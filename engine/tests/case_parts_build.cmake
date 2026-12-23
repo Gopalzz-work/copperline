@@ -1,5 +1,5 @@
 # Add a part to an existing build with new files only. The next build has its
-# command, tests and fuzz mode. The local preset leaves out all board tests.
+# command, tests and fuzz mode. The local preset leaves out all board parts.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/parts_sample.cmake")
@@ -78,17 +78,21 @@ function(cp_entries out_var build source)
   set(${out_var} "${count}" PARENT_SCOPE)
 endfunction()
 # The fault program compiles a part source again only if it has a fault hook. A
-# new hook starts a new configuration.
+# new hook starts a new configuration. The compile database does not have the
+# entries of the fault program, so look for its object.
+set(fault_object "${base}/build/CMakeFiles/copperline-fault-cli.dir/engine/src/zz_sample.c.*")
 cp_entries(count build "/engine/src/zz_sample[.]c")
-if(NOT count EQUAL 1)
-  message(FATAL_ERROR "The build compiles zz_sample.c ${count} times without a fault hook.")
+file(GLOB found "${fault_object}")
+if(NOT count EQUAL 1 OR found)
+  message(FATAL_ERROR "Without a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
 endif()
 file(APPEND "${root}/engine/src/zz_sample.c" "#ifdef COPPERLINE_TEST_FAULTS\n#endif\n")
 cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
   --target copperline copperline-fault-cli copperline-zz-sample-tests)
 cp_entries(count build "/engine/src/zz_sample[.]c")
-if(NOT count EQUAL 2)
-  message(FATAL_ERROR "The build compiles zz_sample.c ${count} times with a fault hook.")
+file(GLOB found "${fault_object}")
+if(NOT count EQUAL 1 OR NOT found)
+  message(FATAL_ERROR "With a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
 endif()
 
 # The new tests run in the build. The installed test uses the new command. Each
@@ -110,9 +114,9 @@ execute_process(COMMAND "${base}/build/copperline${EXE_SUFFIX}" zz-unknown
   RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 string(JSON recovery ERROR_VARIABLE err GET "${out}" error recovery)
 if(NOT result EQUAL 2
-   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] (copperline .* [|] )?copperline zz-sample <number> [|] copperline inspect zz-sample [|] copperline inspect zz-more <file>$"
-   OR recovery MATCHES "copperline inspect <board"
-   OR recovery MATCHES "copperline inspect zz-more.*copperline inspect zz-more")
+   OR NOT recovery MATCHES " [|] mcp --root <dir> [|] (.* [|] )?zz-sample <number> [|] inspect zz-sample [|] inspect zz-more <file>[.] Options: --help[.]$"
+   OR recovery MATCHES "[|] inspect <board"
+   OR recovery MATCHES "inspect zz-more.*inspect zz-more")
   message(FATAL_ERROR "The usage error (exit ${result}) is not complete:\n${out}")
 endif()
 

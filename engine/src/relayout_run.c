@@ -61,22 +61,13 @@ static void hash_symbol(const CpReadProject *p, const CpReadSymbol *s,
     }
 }
 
-static unsigned net_of(const CpReadProject *p, size_t node)
-{
-    size_t at = node;
-    while (p->set[at] != at) {
-        at = p->set[at];
-    }
-    return (unsigned)at;
-}
-
 /* The first node of a net names it, so equal numbers mean equal groups. */
 static void take_facts(const CpReadProject *p, CpRelayoutFacts *facts)
 {
     const uint64_t start = 14695981039346656037ULL;
     facts->node_count = p->set_count;
     for (size_t i = 0U; i < p->set_count; ++i) {
-        facts->nets[i] = net_of(p, i);
+        facts->nets[i] = cp_read_node_net(p, i);
     }
     facts->symbols = start;
     for (size_t i = 0U; i < p->symbol_count; ++i) {
@@ -156,10 +147,9 @@ static bool at_place(const CpMoveElement *e, size_t end, int64_t x, int64_t y) /
 
 /* The electrical reader finds each element at its new place. A locked element
  * has no shift. */
-static bool placed(const CpRelayout *run, const CpReadSheet *file,
-                   const CpMoveElement *e)
+bool cp_relayout_placed(const CpReadProject *p, const CpReadSheet *file,
+                        const CpMoveElement *e)
 {
-    const CpReadProject *p = &run->project;
     if (e->kind == CP_MOVE_TEXT || e->kind == CP_MOVE_SHEET) {
         return true;
     }
@@ -204,7 +194,8 @@ bool cp_relayout_compare(CpRelayout *run)
         return differs(run, "identifiers");
     }
     for (size_t i = 0U; i < run->map.element_count; ++i) {
-        if (file == NULL || !placed(run, file, &run->map.elements[i])) {
+        if (file == NULL || !cp_relayout_placed(&run->project, file,
+                                                &run->map.elements[i])) {
             return differs(run, run->map.elements[i].uuid);
         }
     }
@@ -409,7 +400,9 @@ static bool change_layout(CpRelayout *run, const CpRelayoutRequest *request)
 {
     CpBlocks *b = &run->blocks;
     if (!read_sheet(run, request->sheet) || !cp_blocks_find(b)
-        || !lock_blocks(run, request) || !cp_blocks_space(b)
+        || !lock_blocks(run, request)
+        || (request->block != NULL && !cp_blocks_only(b, request->block))
+        || !cp_blocks_space(b)
         || !cp_blocks_place(b) || !cp_blocks_check(b)) {
         return false;
     }

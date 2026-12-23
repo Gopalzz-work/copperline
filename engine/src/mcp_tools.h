@@ -5,13 +5,14 @@
 #include <stddef.h>
 #include "mcp_message.h"
 #include "requirements_input.h"
+#include "session.h"
 #include "status.h"
 
 /* The tools of the MCP server. Each tool calls the operation that the command
  * line calls, and writes the report of the command line. */
 enum {
-    CP_MCP_TOOL_COUNT = 6,
-    CP_MCP_MAX_PARAMETERS = 3,
+    CP_MCP_TOOL_COUNT = 11,
+    CP_MCP_MAX_PARAMETERS = 6,
     CP_MCP_MAX_OUTSTANDING = 64,
     CP_MCP_MAX_CLAIMS = 40,
     CP_MCP_CLAIM_ID_CAP = 128,
@@ -25,7 +26,12 @@ typedef enum {
     CP_MCP_OP_INSPECT_NET = 2,
     CP_MCP_OP_INSPECT_CIRCUIT_JSON = 3,
     CP_MCP_OP_CHECK_REQUIREMENTS = 4,
-    CP_MCP_OP_CHECK_PART = 5
+    CP_MCP_OP_CHECK_PART = 5,
+    CP_MCP_OP_CHECK_RAILS = 6,
+    CP_MCP_OP_CHECK_SCHEMATIC = 7,
+    CP_MCP_OP_LOOKUP_NET = 8,
+    CP_MCP_OP_PREVIEW_VALUE = 9,
+    CP_MCP_OP_PREVIEW_BLOCK = 10
 } CpMcpOperation;
 
 typedef enum {
@@ -34,7 +40,10 @@ typedef enum {
     CP_MCP_ARG_NAME = 2,
     CP_MCP_ARG_BOOLEAN = 3,
     CP_MCP_ARG_MEASUREMENTS = 4,
-    CP_MCP_ARG_RESOLUTION = 5
+    CP_MCP_ARG_RESOLUTION = 5,
+    CP_MCP_ARG_SHEET = 6,
+    CP_MCP_ARG_VALUE = 7,
+    CP_MCP_ARG_REVISION = 8
 } CpMcpParameterKind;
 
 typedef struct {
@@ -59,6 +68,9 @@ typedef struct {
     char path[CP_PATH_CAP];
     char other_path[CP_PATH_CAP];
     char name[CP_TEXT_CAP];
+    char sheet[CP_SHEET_FILE_CAP];
+    char value[CP_NAME_CAP];
+    char revision[CP_SHA256_CAP];
     bool flag;
     CpRequirementsCheckRequest requirements;
     CpRequirementEvidence evidence[CP_REQ_OP_MAX_EVIDENCE];
@@ -108,6 +120,9 @@ typedef struct {
     size_t report_bytes;
     size_t report_limit;
     bool has_report;
+    /* What a warm operation read again. It is not in the report. */
+    CpSessionWork work;
+    bool has_work;
 } CpMcpView;
 
 /* The report buffer of the caller. limit is at most cap. */

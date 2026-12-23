@@ -407,6 +407,21 @@ foreach(proof "installed_zz_x case_zz_x.cmake" "unit_zz_x case_zz_x.cmake"
   file(REMOVE "${root}/engine/tests/${file}")
 endforeach()
 file(WRITE "${required}" "${required_text}")
+# CMakeLists.txt can also name a case in another call, such as one for its time
+# limit. Only a registration with the complete name needs the name of the file.
+file(READ "${root}/CMakeLists.txt" build_text)
+file(WRITE "${root}/engine/tests/case_zz_x.cmake" "\n")
+file(WRITE "${required}" "${required_text}set(CP_ZZ installed_zz_x)\n")
+file(WRITE "${root}/CMakeLists.txt"
+  "${build_text}set_tests_properties(installed_zz_x PROPERTIES COST 100)\n")
+cp_script("a time limit for a case" "" out -DLIST=parts -P "${checks}/parts.cmake")
+foreach(call "add_test(NAME installed_zz_x" "copperline_add_installed_case(installed_zz_x")
+  file(WRITE "${root}/CMakeLists.txt" "${build_text}${call} other.cmake)\n")
+  cp_expect_part_error(unregistered_file)
+endforeach()
+file(WRITE "${root}/CMakeLists.txt" "${build_text}")
+file(WRITE "${required}" "${required_text}")
+file(REMOVE "${root}/engine/tests/case_zz_x.cmake")
 file(RENAME "${part}" "${root}/part.off")
 cp_expect_part_error(unregistered_file)
 file(RENAME "${root}/part.off" "${part}")
