@@ -121,7 +121,7 @@ The rules read names. If a pin, net or part has a name that the rules do not kno
 
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
-| 214 circuits and 90 look-alikes in the unit test, each in four orders of the parts | All expected | 0 | 0 |
+| 218 circuits and 90 look-alikes in the unit test, each in four orders of the parts | All expected | 0 | 0 |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 

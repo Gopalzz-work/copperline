@@ -770,7 +770,7 @@ static bool feeds_across(const CpRcCircuit *c, const Barrier *b)
 }
 
 /* True if the names of the pins show that the two rows are not the two sides: a row has
- * the input and the output of a supply, or both rows have its input or its output. */
+ * the input and the output of a supply. */
 static bool mixes_names(const CpRcCircuit *c, const Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
@@ -781,11 +781,13 @@ static bool mixes_names(const CpRcCircuit *c, const Barrier *b)
         size_t side = side_of(c, b, pad);
         cp_rc_pad_function(c, pad, name);
         if (has_side(c, b, pad)) {
-            in[side] = (bool)(in[side] || cp_rc_name_contains(name, "VIN"));
-            out[side] = (bool)(out[side] || cp_rc_name_contains(name, "VOUT") || cp_rc_name_has(name, " VO "));
+            in[side] = (bool)(in[side] || cp_rc_name_contains(name, "VIN")
+                              || cp_rc_name_has(name, " IN IN+ VI VI+ "));
+            out[side] = (bool)(out[side] || cp_rc_name_contains(name, "VOUT")
+                               || cp_rc_name_has(name, " OUT OUT+ VO VO+ "));
         }
     }
-    return (bool)((in[0] && in[1]) || (out[0] && out[1]) || (in[0] && out[0]) || (in[1] && out[1]));
+    return (bool)((in[0] && out[0]) || (in[1] && out[1]));
 }
 
 /* An IC with two ground nets whose pads do not show its sides, such as a supply

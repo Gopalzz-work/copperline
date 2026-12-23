@@ -1066,10 +1066,11 @@ static void test_driver_sources(void)
             (void)snprintf(source, sizeof source,
                            "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|%s\n.3|VB|passive|B\n"
                            ".4|GND|power_in|GND\nQ1|TO-247-4|NMOS\n.1|D|passive|+48V\n.2|%s|passive|%s\n"
-                           ".3|%s|passive|%s\n.4|G|input|G\n",
+                           ".3|%s|passive|%s\n.4|G|input|G\nR1|R|1k\n.1||passive|SENSE\n.2||passive|AD\n",
                            backs[open], first ? power : driver,
                            first ? "SW" : nets[open], first ? driver : power,
                            first ? nets[open] : "SW");
+            cp_obl_init(&set);
             check(run(source, &set) && has_kind(CP_RECOG_GATE_DRIVER), "source for the driver", driver);
             /* Without this connection, the power source is the return. */
             check_objects(driver, CP_OBL_SWITCHING_LOOP_LENGTH,

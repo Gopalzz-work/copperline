@@ -2133,7 +2133,49 @@ const RecogniseCase recognise_circuits[] = {
      ".1||unspecified|Net-(D1-K)\n.2||unspecified|GND\nC2|C|10u\n.1||unspecified|+5V_ISO\n"
      ".2||unspecified|GND_ISO\nU2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n"
      ".2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n.1|1|unspecified|+24V\n.2|2|unspecified|GND\n",
-     "?isolation U1;decoupling U2;"}
+     "?isolation U1;decoupling U2;"},
+    {"dual transistor with one pin for a drain and a source",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nR1|R|10\n.1||passive|HO\n.2||passive|G1\nR2|R|10\n"
+     ".1||passive|LO\n.2||passive|G2\nQ1|ISOPLUS_i4-PAC|DUAL_NMOS\n"
+     ".1|D1|passive|HVDC|0|0|1500|2000\n.2|G1|passive|G1|3000|0|1500|2000\n"
+     ".3|D2S1|passive|SW|6000|0|1500|2000\n.4|G2|passive|G2|9000|0|1500|2000\n"
+     ".5|S2|passive|GND|12000|0|1500|2000\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"supply module with an unknown name and the pins +IN and +OUT",
+     "U1|DIP-24|PWM2411\n.2|-IN|unspecified|GND|15240|2540|1600|1600\n"
+     ".3|-IN|unspecified|GND|15240|5080|1600|1600\n.9|NC|unspecified||15240|20320|1600|1600\n"
+     ".11|NC|unspecified||15240|25400|1600|1600\n"
+     ".14|+OUT|unspecified|+5V_ISO|0|25400|1600|1600\n"
+     ".16|-OUT|unspecified|GND_ISO|0|20320|1600|1600\n"
+     ".22|+IN|unspecified|Net-(D1-K)|0|5080|1600|1600\n"
+     ".23|+IN|unspecified|Net-(D1-K)|0|2540|1600|1600\nD1|D_SMA|SS34\n"
+     ".1|K|unspecified|Net-(D1-K)\n.2|A|unspecified|+24V\nC1|C|10u\n.1||unspecified|+24V\n"
+     ".2||unspecified|GND\nC2|C|10u\n.1||unspecified|+5V_ISO\n.2||unspecified|GND_ISO\n"
+     "U2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n.2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n"
+     ".1|1|unspecified|+24V\n.2|2|unspecified|GND\n",
+     "?isolation U1;decoupling U2;"},
+    {"supply module with an unknown name and a capacitor behind a diode",
+     "U1|DIP-24|PWM2411\n.2|-IN|unspecified|GND|0|2540|1600|1600\n"
+     ".3|-IN|unspecified|GND|0|5080|1600|1600\n.9|NC|unspecified||0|20320|1600|1600\n"
+     ".11|NC|unspecified||0|25400|1600|1600\n"
+     ".14|B1|unspecified|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-OUT|unspecified|GND_ISO|15240|20320|1600|1600\n"
+     ".22|A1|unspecified|Net-(D1-K)|15240|5080|1600|1600\n"
+     ".23|A1|unspecified|Net-(D1-K)|15240|2540|1600|1600\nD1|D_SMA|SS34\n"
+     ".1|K|unspecified|Net-(D1-K)\n.2|A|unspecified|+24V\nC1|C|10u\n"
+     ".1||unspecified|Net-(D1-K)\n.2||unspecified|GND\nC2|C|10u\n.1||unspecified|+5V_ISO\n"
+     ".2||unspecified|GND_ISO\nU2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n"
+     ".2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n.1|1|unspecified|+24V\n.2|2|unspecified|GND\n",
+     "?isolation U1;decoupling U2;"},
+    {"transistor with an open source pin for the driver and a shunt",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
+     ".6|IN+|input|PWM\nQ1|TO-247-4|NMOS\n.1|D|passive|SW\n.2|S|passive|SHN\n"
+     ".3|KS|passive|\n.4|G|input|G\nR1|R_2512|10m\n.1||passive|SHN\n.2||passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
