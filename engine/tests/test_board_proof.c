@@ -745,7 +745,7 @@ static void test_rule_facts(void)
                  RULE("b", "(constraint track_width (max 0.05in))"),
                  true, true, true, 0U);
     expect_facts(V RULE("a", "(constraint clearance (min \"1mm + 1mm\"))"),
-                 true, false, true, 0U);
+                 true, false, false, 0U);
     expect_facts(V RULE("a", "(constraint clearance (min \"1mm + 1mm\"))")
                  RULE("b", "(constraint clearance (min 1mm))"),
                  true, false, false, 0U);
@@ -864,7 +864,6 @@ static void test_rule_scope(void)
                       " (constraint creepage (min 2mm))"), true, false, true, 0U);
 }
 
-/* These rules have no limit that KiCad can hide, but KiCad does not use them. */
 /* KiCad does not use a maximum clearance or a minimum length without coupling.
  * It compares a time with a delay that is usually 0. */
 static void test_unused_ends(void)
@@ -885,6 +884,12 @@ static void test_unused_ends(void)
         {"annular_width (max 1mm)", true}, {"hole_size (min 1mm) (max 2mm)", true},
         {"length (max 1mm)", true}, {"length (max 1ps)", false}, {"length (min 5fs)", false},
         {"length (min 1mm) (max 9ps)", false}, {"skew (max 1mm)", true},
+        {"length (max \"5ps + 5ps\")", false}, {"length (max (1PS))", false},
+        {"length (max 1ps*2)", false}, {"length (max 66.6666667ps)", false},
+        {"length (max 1ps\n# limit\n)", false}, {"length (max \"1\\x70s\")", false},
+        {"length (max \"5mm + 5mm\")", false}, {"track_width (min \"1/2 mm\")", false},
+        {"track_width (min 0.1234567mm)", false}, {"track_width (min \"0.5 mm\")", true},
+        {"track_width (min +0.5mm)", false}, {"track_width (min 0.50000000mm)", true}, {"skew (max \"1mm + 1fs\")", false},
         {"skew (max \"1 ps\")", false}, {"skew (max 1ps) (within_diff_pairs)", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint %s))\n",

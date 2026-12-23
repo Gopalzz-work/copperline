@@ -680,10 +680,12 @@ elseif(PART STREQUAL "not-examined")
     endif()
   endforeach()
   # A length as a time. The net has no tuning profile, so its delay is 0.
-  foreach(length 1mm 1ps)
-    make_project(length-${length} RULES
+  foreach(length 1mm 1ps "\"1ps + 1ps\"")
+    string(MAKE_C_IDENTIFIER "${length}" suffix)
+    set(name "length-${suffix}")
+    make_project(${name} RULES
       "${rule_start}(rule \"length\" (condition \"A.NetName == 'A'\") (constraint length (max ${length})))\n")
-    prove(length-${length})
+    prove(${name})
     if(length STREQUAL "1mm")
       get_problems("${json}" problems)
       cp_assert_eq("${verdict}" "fail" "length-1mm (${problems})")
@@ -691,9 +693,18 @@ elseif(PART STREQUAL "not-examined")
         message(FATAL_ERROR "length-1mm: ${problems}")
       endif()
     else()
-      expect(length-1ps not_checked "rule_order|length|||")
+      expect(${name} not_checked "rule_order|length|||")
     endif()
   endforeach()
+  # KiCad calculates 1/2 mm as 0.
+  make_project(half RULES
+    "${rule_start}(rule \"width\" (constraint track_width (min \"1/2 mm\")))\n")
+  prove(half)
+  expect(half not_checked "rule_order|track_width|||")
+  make_project(half-number RULES
+    "${rule_start}(rule \"width\" (constraint track_width (min 0.5mm)))\n")
+  prove(half-number)
+  expect(half-number fail "violations|track_width|3||")
 elseif(PART STREQUAL "project-limits")
   # L1: the net IN has the classes HV (1 mm) and Signal (0.2 mm). KiCad uses the
   # clearance of the class with the lower number, not the larger one.

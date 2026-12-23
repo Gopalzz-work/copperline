@@ -27,7 +27,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `nothing_to_check` | `not_checked` | The board has no track, via, copper pad or filled zone. A rule area is not copper. |
 | `parity_not_run` | `not_checked` | KiCad did not compare the board with the schematic. |
 | `rules_not_understood` | `not_checked` | KiCad applies the rules, but Copperline does not know a form at `line`. This includes each text variable, such as `${NAME}`, because KiCad replaces it before it reads the rules, also in a comment. |
-| `rule_order` | `not_checked` | Copperline cannot prove the strictest limit of this constraint. It cannot compare two values, for example `1mm + 1mm`, two rules for an optional check have different severities, two rules have a limit for a group, a rule can have another limit at a place that KiCad does not examine, or KiCad does not use the condition of a rule. See [Strictest limit](#strictest-limit). |
+| `rule_order` | `not_checked` | Copperline cannot prove the strictest limit of this constraint. A limit is a calculation, for example `1mm + 1mm`, or a time, two rules for an optional check have different severities, two rules have a limit for a group, a rule can have another limit at a place that KiCad does not examine, KiCad does not use the condition of a rule, or the silkscreen clearance of the board is larger than its edge clearance. See [Strictest limit](#strictest-limit). |
 | `stricter_not_run`, `stricter_not_loaded` | `not_checked` | A necessary check with stricter rules did not run, or KiCad did not apply its rules. |
 | `fills_not_copied` | `not_checked` | A zone of a footprint is filled. |
 | `zone_rules` | `not_checked` | The file has a weaker rule, the board has two or more filled areas, and the condition of a clearance rule can be different for a filled area and its copy. Copperline knows this for `NetClass`, `NetName`, `hasNetclass`, `hasExactNetclass`, `inDiffPair`, `intersectsArea`, `enclosedByArea` and a comparison such as `A.Type == 'Track'`. |
@@ -137,6 +137,8 @@ KiCad does not use these limits at all, so Copperline reports `rule_order` for t
 
 KiCad looks for the board edge near the silkscreen only up to the largest edge clearance of the rules and the board. Copperline reports `rule_order` for `silk_clearance` if a rule or the board has a larger minimum for the silkscreen. If a rule for `silk_clearance` hides the minimum of the board, only the edge clearance of the board counts. Give the edge clearance of the board the same value.
 
+KiCad can calculate a value in another way than it looks: `1/2 mm` is 0. Copperline does not calculate, and reports `rule_order` for each `min` or `max` that is not one number with a unit and at most six decimals. Write the result, for example `0.5mm`.
+
 KiCad compares a limit in `ps` or `fs` with the delay of the net. This delay is 0 without a tuning profile, so a maximum has no effect. Copperline does not calculate the delay and reports `rule_order` for each limit with a time. Use a length in `mm`.
 
 Copperline does not read a condition with a backslash and takes it for one that uses all of these.
@@ -230,7 +232,7 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 - When two objects of a net are at the same place, KiCad can name a different one of them in each run for a missing connection. The comparison then shows one `new` and one `resolved` finding for a board without a change.
 - A design can permit a violation, and KiCad then reports nothing: the footprint attribute `allow_soldermask_bridges`, the same setting of the board for all footprints, a net tie, or a castellated pad. Copperline does not report these permissions.
 - The gap that a person gave to a net class or to a tuning profile is the clearance between the tracks of its pairs, also if it is smaller than the clearance of the class.
-- For a net with two classes, `A.NetClass == 'HV'` is false. Write `A.hasNetclass('HV')`.
+- For a net with two classes, `A.NetClass == 'HV'` is false. Write `A.hasNetclass('HV')`. The property `A.Net_Class` can have the name of `Default` too, for example `HV,Default`, if a value of the class is empty.
 - KiCad does not say that it examined a pair, so these checks are `unproven`.
 - The proof is for the board after KiCad filled its zones again. The result does not say if the saved filled areas of the user are different. That check is part of the export.
 - KiCad gives a track without a connection to a pad the net of the copper that it touches. It reports such a track as `track_dangling`, not as a short.
