@@ -82,14 +82,19 @@ binaries=(
   "$build/copperline-fuzz-parser"
 )
 parts_programs="$(cmake -DLIST=programs -P .github/checks/parts.cmake)"
-for name in $parts_programs; do binaries+=("$build/$name"); done
+parts_objects=("$build/copperline")
+for name in $parts_programs; do
+  binaries+=("$build/$name")
+  parts_objects+=(-object "$build/$name")
+done
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"
 done
 # The sources of engine/parts have their own thresholds in engine/coverage. The
-# shared baseline and its totals are for the other sources.
+# shared baseline and its totals are for the other sources. A source without a
+# command yet is only in the test programs of its part.
 llvm-cov export -summary-only -instr-profile="$out/coverage.profdata" \
-  "${binaries[@]}" > "$out/coverage-all.json" 2>> "$log"
+  "${parts_objects[@]}" > "$out/coverage-all.json" 2>> "$log"
 parts_gate="$out/parts-gate.json"
 parts_filter="$out/parts-filter.txt"
 rm -f -- "$parts_gate" "$parts_filter"

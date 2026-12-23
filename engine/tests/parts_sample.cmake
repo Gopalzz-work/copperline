@@ -22,13 +22,17 @@ copperline_part(zz_sample
     FUNCTION cp_fuzz_zz_sample
   PROGRAM copperline-zz-sample-tests
     FILES engine/tests/test_zz_sample.c
+  PROGRAM copperline-zz-sample-stub
+    FILES engine/tests/stub_zz_sample.c
   CASE unit_zz_sample
     RUN copperline-zz-sample-tests
-    ARGS "@SOURCE_DIR@"
+    ARGS "@WORK@"
     TIMEOUT 30
   CASE installed_zz_sample
     SCRIPT engine/tests/case_zz_sample.cmake
-    DEFINES "EXPECTED=zz 7"
+    DEFINES
+      "EXPECTED=zz 7"
+      "STUB=$<TARGET_FILE:copperline-zz-sample-stub>"
     TIMEOUT 30
 )
 ]=])
@@ -63,9 +67,26 @@ int cp_zz_sample_run(int argc, char **argv, FILE *out)
 ]=])
   file(WRITE "${root}/engine/tests/test_zz_sample.c" [=[
 #include "zz_sample.h"
+/* The mode "wx" fails if the file is there from an earlier run. */
 int main(int argc, char **argv)
 {
-    return argc == 2 && cp_zz_sample_run(1, argv, stdout) == 2 ? 0 : 1;
+    char path[1024];
+    if (argc != 2 || cp_zz_sample_run(1, argv, stdout) != 2
+        || snprintf(path, sizeof path, "%s/left-over", argv[1]) >= (int)sizeof path) {
+        return 1;
+    }
+    FILE *file = fopen(path, "wx");
+    return file != NULL && fclose(file) == 0 ? 0 : 1;
+}
+]=])
+  file(WRITE "${root}/engine/tests/stub_zz_sample.c" [=[
+#include <stdio.h>
+#if defined _WIN32 && !defined COPPERLINE_TEST_WINDOWS
+#error "A stub needs COPPERLINE_TEST_WINDOWS on Windows"
+#endif
+int main(void)
+{
+    return puts("stub") < 0 ? 1 : 0;
 }
 ]=])
   file(WRITE "${root}/engine/tests/fuzz_zz_sample.c" [=[
@@ -84,6 +105,16 @@ string(STRIP "${out}" out)
 if(NOT result EQUAL 0 OR NOT out STREQUAL "${EXPECTED}")
   message(FATAL_ERROR "zz-sample: ${result} ${out}")
 endif()
+execute_process(COMMAND "${STUB}" OUTPUT_VARIABLE out RESULT_VARIABLE result)
+if(NOT result EQUAL 0 OR NOT out MATCHES "^stub")
+  message(FATAL_ERROR "The stub: ${result} ${out}")
+endif()
+# The directory is empty and only for this case, also in the second run.
+file(GLOB found "${WORK}/*")
+if(NOT "${found}" STREQUAL "" OR NOT WORK MATCHES "/installed_zz_sample$")
+  message(FATAL_ERROR "The work directory ${WORK} is not empty: ${found}")
+endif()
+file(WRITE "${WORK}/left-over" "")
 ]=])
   file(WRITE "${root}/engine/fuzz/corpus/zz-sample/one.txt" "one\n")
   file(WRITE "${root}/.github/checks/zz-sample.sh" "exit 0\n")

@@ -117,10 +117,19 @@ if(NOT COPPERLINE_BOARD_TESTS)
   return()
 endif()
 
+# A program can be a stub that the engine starts, so it gets the platform
+# definitions of copperline-kicad-stub.
+set(_cp_platform_definition _XOPEN_SOURCE=700)
+if(WIN32)
+  set(_cp_platform_definition COPPERLINE_TEST_WINDOWS=1)
+elseif(APPLE)
+  set(_cp_platform_definition _DARWIN_C_SOURCE)
+endif()
 foreach(_cp_name IN LISTS CP_PART_PROGRAMS)
   add_executable(${_cp_name} ${CP_PROGRAM_${_cp_name}_FILES})
   target_link_libraries(${_cp_name} PRIVATE copperline_core)
   target_include_directories(${_cp_name} PRIVATE engine/src)
+  target_compile_definitions(${_cp_name} PRIVATE ${_cp_platform_definition})
   set_target_properties(${_cp_name} PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 endforeach()
@@ -144,7 +153,7 @@ function(copperline_part_expand out_var case)
 endfunction()
 
 set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-set(WORK "${COPPERLINE_TEST_WORK}")
+set(_cp_runner "${CMAKE_CURRENT_LIST_DIR}/CopperlinePartsCase.cmake")
 foreach(_cp_name IN LISTS CP_PART_CASES)
   set(_cp_real "${CP_CASE_${_cp_name}_REAL_KICAD}")
   set(_cp_platform "${CP_CASE_${_cp_name}_PLATFORM}")
@@ -152,30 +161,35 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
      OR (NOT WIN32 AND _cp_platform STREQUAL "windows"))
     continue()
   endif()
+  # CopperlinePartsCase.cmake empties this directory at the start of the case.
+  set(WORK "${COPPERLINE_TEST_WORK}/parts/${_cp_name}")
   copperline_part_expand(_cp_args "${_cp_name}" ${CP_CASE_${_cp_name}_ARGS})
   copperline_part_expand(_cp_defines "${_cp_name}" ${CP_CASE_${_cp_name}_DEFINES})
   list(TRANSFORM _cp_defines PREPEND "-D")
   set(_cp_script "${CP_CASE_${_cp_name}_SCRIPT}")
   if(CP_CASE_${_cp_name}_RUN)
     add_test(NAME ${_cp_name}
-      COMMAND $<TARGET_FILE:${CP_CASE_${_cp_name}_RUN}> ${_cp_args})
+      COMMAND ${CMAKE_COMMAND} "-DPART_WORK=${WORK}" -P "${_cp_runner}"
+        -- $<TARGET_FILE:${CP_CASE_${_cp_name}_RUN}> ${_cp_args})
   elseif(_cp_real)
     add_test(NAME ${_cp_name}
       COMMAND ${CMAKE_COMMAND}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
-        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DPART_WORK=${WORK}"
+        "-DPART_SCRIPT=${CMAKE_SOURCE_DIR}/${_cp_script}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
         "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
         ${_cp_defines}
-        -P "${CMAKE_SOURCE_DIR}/${_cp_script}")
+        -P "${_cp_runner}")
   else()
-    get_filename_component(_cp_script "${_cp_script}" NAME)
-    copperline_add_installed_case(${_cp_name} ${_cp_script}
+    copperline_add_installed_case(${_cp_name} ../cmake/CopperlinePartsCase.cmake
+      "-DPART_WORK=${WORK}"
+      "-DPART_SCRIPT=${CMAKE_SOURCE_DIR}/${_cp_script}"
       "-DC_COMPILER=${CMAKE_C_COMPILER}" ${_cp_defines})
   endif()
   set(_cp_labels production installed mandatory board)

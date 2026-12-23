@@ -42,7 +42,7 @@ endforeach()
 cp_parts_add_sample("${root}")
 set(new_parts zz_sample)
 set(new_sources engine/src/zz_sample.c)
-set(new_programs copperline-zz-sample-tests)
+set(new_programs "copperline-zz-sample-tests;copperline-zz-sample-stub")
 set(new_cases unit_zz_sample installed_zz_sample)
 set(new_synthetic-cases ${new_cases})
 set(new_fuzz-modes zz-sample)
@@ -156,7 +156,7 @@ cp_change(unused_program "  CASE unit_zz_sample"
   "  PROGRAM copperline-zz-other\n    FILES engine/tests/test_zz_sample.c\n  CASE unit_zz_sample")
 cp_change(missing_program "EXPECTED=zz 7" "EXPECTED=$<TARGET_FILE:copperline-zz-other>")
 cp_change(not_data "# A synthetic part." "set(value 1)")
-cp_change(not_data "\"@SOURCE_DIR@\"" "\"\${CMAKE_SOURCE_DIR}\"")
+cp_change(not_data "\"@WORK@\"" "\"\${CMAKE_SOURCE_DIR}\"")
 # A command of main.c needs ACCEPTS. No other part has this command here.
 file(READ "${root}/engine/src/main.c" main_text)
 file(APPEND "${root}/engine/src/main.c" "/* \"zz-sample\" */\n")
@@ -165,6 +165,7 @@ file(WRITE "${root}/engine/src/main.c" "${main_text}")
 # The name is not complete here, because a test script can also register a file.
 set(more sample_more)
 foreach(stray engine/src/zz_other.c engine/src/zz_sample_more.c engine/src/platform/zz_other.c
+    "engine/tests/stub_zz_${more}.c"
     engine/tests/case_zz_sample_more.cmake "engine/tests/test_zz_${more}.c"
     "engine/tests/fuzz_zz_${more}.c" engine/fuzz/corpus/zz-other/one.txt)
   file(WRITE "${root}/${stray}" "\n")

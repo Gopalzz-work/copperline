@@ -312,7 +312,8 @@ file(GLOB _cp_sources ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
 file(GLOB _cp_scripts ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
   "${CP_PARTS_ROOT}/engine/tests/case_*.cmake")
 file(GLOB _cp_programs ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
-  "${CP_PARTS_ROOT}/engine/tests/test_*.c" "${CP_PARTS_ROOT}/engine/tests/fuzz_*.c")
+  "${CP_PARTS_ROOT}/engine/tests/test_*.c" "${CP_PARTS_ROOT}/engine/tests/stub_*.c"
+  "${CP_PARTS_ROOT}/engine/tests/fuzz_*.c")
 file(GLOB _cp_corpora ${_cp_glob_mode} "${CP_PARTS_ROOT}/engine/fuzz/corpus/*")
 cp_part_shared_text(_cp_script_text ${_cp_scripts})
 foreach(_cp_path IN LISTS _cp_sources _cp_scripts _cp_programs)

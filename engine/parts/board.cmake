@@ -32,11 +32,17 @@ copperline_part(board
     FILES engine/tests/test_board.c
   PROGRAM copperline-board-grammar
     FILES engine/tests/test_board_grammar.c
+  PROGRAM copperline-board-workspace-tests
+    FILES engine/tests/test_board_workspace.c
 
   CASE unit_board
     RUN copperline-board-tests
     ARGS "@SOURCE_DIR@/fixtures/boards" "@WORK@"
     TIMEOUT 120
+  CASE unit_board_workspace
+    RUN copperline-board-workspace-tests
+    ARGS "@WORK@"
+    TIMEOUT 60
   CASE unit_board_fixtures
     SCRIPT engine/tests/case_board_fixtures.cmake
     DEFINES

@@ -45,11 +45,13 @@ cp_parts_add_sample("${root}")
 # copperline-fault-cli compiles the sources itself, so it needs the math library
 # without copperline_core.
 cp_step("the build with the new part" out "${CMAKE_COMMAND}" --build "${base}/build"
-  --target copperline copperline-fault-cli copperline-fuzz-parser copperline-zz-sample-tests)
+  --target copperline copperline-fault-cli copperline-fuzz-parser copperline-zz-sample-tests
+  copperline-zz-sample-stub)
 
-# The new tests run in the build. The installed test uses the new command.
+# The new tests run in the build. The installed test uses the new command. Each
+# test runs two times and fails if its work directory is not empty.
 cp_step("the tests of the new part" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/build"
-  -L "^board$" -R zz_sample --no-tests=error --output-on-failure)
+  -L "^board$" -R zz_sample --repeat until-fail:2 --no-tests=error --output-on-failure)
 foreach(name unit_zz_sample installed_zz_sample)
   if(NOT out MATCHES "${name} [.]+ +Passed")
     message(FATAL_ERROR "${name} did not run:\n${out}")

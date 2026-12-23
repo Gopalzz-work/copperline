@@ -309,7 +309,8 @@ scenario_stale() {
   mkdir -p "$copy/evidence"
   printf 'CI3-STALE-DIAGNOSTIC-MARKER\n' > "$copy/evidence/local-diagnostics.log"
   printf 'CI3-STALE-ERR-MARKER\n' > "$copy/evidence/local.err"
-  cat > "$copy/CMakeLists.txt" <<'CMAKE'
+  # The check of engine/parts still finds the shared lists below the stop.
+  cat - "$base/CMakeLists.txt" > "$copy/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.19)
 project(copperline)
 # COPPERLINE_KICAD_BUILDS_FILE
