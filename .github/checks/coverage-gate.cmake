@@ -546,9 +546,20 @@ if(NOT manifest_count EQUAL threshold_count)
   cp_fail("invalid_thresholds"
     "The recorded source manifest must list each owned source exactly once.")
 endif()
+# CMake parses the complete text for each value. So take the parts out first: with
+# 308 sources, the time was 12 seconds, and more than 30 on a slow runner. A part
+# that is missing is empty, and then each value of it is an error.
+string(JSON threshold_rows ERROR_VARIABLE row_error
+  GET "${thresholds}" "thresholds" "files")
+string(JSON baseline_rows ERROR_VARIABLE row_error
+  GET "${thresholds}" "baseline" "files")
+string(JSON manifest_rows ERROR_VARIABLE row_error
+  GET "${thresholds}" "baseline" "provenance" "source_sha256")
 foreach(key IN LISTS OWNED_SOURCES)
-  cp_get_number(line_threshold "${thresholds}" "thresholds" "files" "${key}" "line_percent")
-  cp_get_number(branch_threshold "${thresholds}" "thresholds" "files" "${key}" "branch_percent")
+  string(JSON threshold_row ERROR_VARIABLE row_error GET "${threshold_rows}" "${key}")
+  string(JSON baseline_row ERROR_VARIABLE row_error GET "${baseline_rows}" "${key}")
+  cp_get_number(line_threshold "${threshold_row}" "line_percent")
+  cp_get_number(branch_threshold "${threshold_row}" "branch_percent")
   if(line_threshold STREQUAL "__ERROR__" OR branch_threshold STREQUAL "__ERROR__")
     cp_fail("missing_threshold" "Reviewed source has no numeric coverage threshold: ${key}")
   endif()
@@ -562,7 +573,7 @@ foreach(key IN LISTS OWNED_SOURCES)
   set(cp_threshold_branch_${id} "${branch_threshold}")
   set(cp_threshold_line_basis_${id} "${line_threshold_basis}")
   set(cp_threshold_branch_basis_${id} "${branch_threshold_basis}")
-  cp_read_baseline_metrics("cp_base_${id}" "${thresholds}" "baseline" "files" "${key}")
+  cp_read_baseline_metrics("cp_base_${id}" "${baseline_row}")
   if(NOT cp_base_${id}_ok)
     cp_fail("invalid_thresholds"
       "Recorded baseline counts and percentages are missing or inconsistent: ${key}")
@@ -572,8 +583,7 @@ foreach(key IN LISTS OWNED_SOURCES)
     cp_fail("invalid_thresholds"
       "Recorded baseline is below the reviewed coverage threshold: ${key}")
   endif()
-  cp_get_string(source_hash "${thresholds}"
-    "baseline" "provenance" "source_sha256" "${key}")
+  cp_get_string(source_hash "${manifest_rows}" "${key}")
   cp_is_hex(hash_ok "${source_hash}" 64)
   if(source_hash STREQUAL "__ERROR__" OR NOT hash_ok)
     cp_fail("invalid_thresholds"
