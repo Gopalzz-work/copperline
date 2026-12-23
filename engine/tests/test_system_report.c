@@ -95,6 +95,8 @@ static void test_items(void)
     check(strstr(note("review_not_verified"), "Copperline test fixture")
           != NULL, "reviewer", note("review_not_verified"));
     check(note("delay_without_minimum")[0] == '\0', "minimum is stated", "");
+    check(strstr(note("scenario_name"), work.scenario.name) != NULL
+          && work.scenario.name[0] != '\0', "name", note("scenario_name"));
     check(cp_sim_conclude(&report) == CP_STATUS_GATE && !report.passed,
           "no run", report.summary);
 }
@@ -335,15 +337,18 @@ static void test_values(void)
         {"low end outside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 1 * volt,
             5 * volt, true, 0, 91U, moment_none, moment_none,
             CP_SIM_REASON_NONE, ""},
-         CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN, "Samples"},
+         CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN,
+         "The range is from 1 V to 5 V. Samples in the window: 91."},
         {"high end outside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 5 * volt,
             9 * volt, true, 0, 91U, moment_none, moment_none,
             CP_SIM_REASON_NONE, ""},
-         CP_EVIDENCE_FAIL, CP_SIM_REASON_ABOVE_MAX, "Samples"},
+         CP_EVIDENCE_FAIL, CP_SIM_REASON_ABOVE_MAX,
+         "The range is from 5 V to 9 V. Samples"},
         {"both ends outside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE,
             1 * volt, 9 * volt, true, 0, 91U, moment_none, moment_none,
             CP_SIM_REASON_NONE, ""},
-         CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN, "Samples"},
+         CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN,
+         "The range is from 1 V to 9 V. Samples"},
         {"limit in a delay", 3U, {CP_SYSTEM_MEASURED, CP_DIM_TIME, -ms, ms,
             false, 0, 201U, moment_start, moment_start, CP_SIM_REASON_NONE,
             ""},

@@ -10,9 +10,13 @@ file(WRITE "${base}/not-a-program.txt" "text\n")
 # Complete evidence. Two runs give the same bytes.
 simulate("pass" 0 "${base}/in/scenario-pass.json" --output evidence)
 check_tests("pass" scenario-pass.json)
+file(READ "${base}/in/scenario-pass.json" scenario_text)
 cp_json_assert_eq("${out}" "pass" "pass" verdict)
 cp_json_assert_on("${out}" "pass" complete)
 cp_json_assert_on("${out}" "pass" ok)
+string(JSON scenario_name GET "${scenario_text}" name)
+cp_assert_match("${out}" "\"The name of the scenario is ${scenario_name}[.]\""
+  "name of the scenario")
 cp_json_assert_eq("${out}" "not_verified" "pass" review)
 cp_json_assert_eq("${out}" "openmodelica" "pass" solver name)
 cp_json_assert_match("${out}" "^v1[.]28[.]0" "pass: version" solver version)
@@ -259,6 +263,52 @@ foreach(item IN ITEMS
   cp_json_assert_match("${out}" "PWR-02" "a test without a point" error message)
   fresh()
 endforeach()
+
+# A load mode that no point of the test states is refused. Without the mode, the
+# same two tests have a result.
+edit(requirements-modelled.json "\"point\": \"transient\""
+  "\"point\": \"nominal\",
+          \"conditions\": [{\"name\": \"input\", \"min\": 24, \"max\": 24, \"unit\": \"V\"}]
+        },
+        {
+          \"point\": \"transient\"")
+refused("ignored load mode: review" 2 review_stale
+  "${base}/in/scenario-pass.json" --output evidence)
+approve(scenario-pass.json requirements requirements-modelled.json)
+edit(scenario-pass.json "{
+      \"requirement\": \"PWR-02\"" "${steady}\"requirement\": \"PWR-02\"")
+edit(scenario-pass.json
+  "\"parameters\": [{\"name\": \"iLoad5\", \"condition\": \"load\"}],"
+  "\"parameters\": [{\"name\": \"vIn\", \"condition\": \"input\"}],")
+set(input_only "\"parameters\": [{\"name\": \"vIn\", \"condition\": \"input\"}],")
+set(steady_mode "${input_only}
+      \"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"continuous\"},")
+refused("ignored load mode" 2 no_operating_point
+  "${base}/in/scenario-pass.json" --output evidence)
+edit(scenario-pass.json "${steady_mode}
+      \"measure\": {\"kind\": \"minimum\""
+  "${input_only}
+      \"measure\": {\"kind\": \"minimum\"")
+simulate("no load mode" 0 "${base}/in/scenario-pass.json" --output evidence)
+check_tests("no load mode" scenario-pass.json)
+file(REMOVE_RECURSE "${base}/out/evidence")
+fresh()
+
+# One sample shows no steady state, also if the requirement has only a minimum.
+edit(requirements-modelled.json
+  "\"min\": {\"value\": 4.75, \"unit\": \"V\"}, \"max\": {\"value\": 5.25, \"unit\": \"V\"}"
+  "\"min\": {\"value\": 4.75, \"unit\": \"V\"}")
+refused("one sample: review" 2 review_stale
+  "${base}/in/scenario-pass.json" --output evidence)
+approve(scenario-pass.json requirements requirements-modelled.json)
+edit(scenario-pass.json
+  "\"range\", \"port\": \"rail_5v\", \"after\": {\"value\": 5, \"unit\": \"ms\"}, \"before\": {\"value\": 14, \"unit\": \"ms\"}"
+  "\"minimum\", \"port\": \"rail_5v\", \"after\": {\"value\": 5, \"unit\": \"ms\"}, \"before\": {\"value\": 5.05, \"unit\": \"ms\"}")
+simulate("one sample" 3 "${base}/in/scenario-pass.json" --output evidence)
+check_run("one sample" 1 not_checked insufficient_resolution)
+check_run("one sample" 6 pass "")
+file(REMOVE_RECURSE "${base}/out/evidence")
+fresh()
 
 # The known fault: the second rail starts too early.
 simulate("fail" 3 "${base}/in/scenario-fail.json" --output evidence)

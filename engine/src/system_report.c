@@ -153,6 +153,18 @@ static bool add_assumptions(CpSimReport *report, const CpSystemScenario *s)
 
 /* Notes */
 
+static bool note_name(CpSimReport *report, const char *name)
+{
+    char line[CP_SIM_DETAIL_CAP];
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, "The name of the scenario is ");
+    cp_text_add(&text, name);
+    cp_text_add(&text, ".");
+    return (bool)(!text.failed
+                  && cp_sim_add_note(report, "scenario_name", line));
+}
+
 static bool note_review(CpSimReport *report, const CpSystemScenario *s)
 {
     char line[CP_SIM_DETAIL_CAP];
@@ -234,7 +246,8 @@ static bool note_samples(CpSimReport *report, const CpSystemSolver *solver)
 
 static bool add_notes(CpSimReport *report, const CpSystemScenario *s)
 {
-    return (bool)(cp_sim_add_note(report, "abstract_model",
+    return (bool)(note_name(report, s->name)
+        && cp_sim_add_note(report, "abstract_model",
             "The model is an abstraction that a person wrote. A pass does not verify the physical circuit, its parts or its layout.")
         && cp_sim_add_note(report, "corners_only",
             "Each run uses the limits of the stated ranges. A value between two corners was not simulated.")
@@ -476,6 +489,35 @@ bool cp_system_report_fill(CpSimReport *report, const CpSystemReportInput *in,
 
 /* Values */
 
+/* A run with a violation has only the end that is outside the limits. So the
+ * detail has both ends, as exact decimals in the SI unit. */
+static void name_ends(CpSimRun *run, const CpSystemValue *value)
+{
+    char low[CP_SIM_VALUE_CAP];
+    char high[CP_SIM_VALUE_CAP];
+    char line[CP_SIM_DETAIL_CAP];
+    const char *unit = cp_unit_name(cp_sim_si_unit(value->dimension));
+    CpText text;
+    if (!cp_sim_value_text(value->low, value->dimension, low, sizeof low)
+        || !cp_sim_value_text(value->high, value->dimension, high,
+                              sizeof high)) {
+        return;
+    }
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, "The range is from ");
+    cp_text_add(&text, low);
+    cp_text_add(&text, " ");
+    cp_text_add(&text, unit);
+    cp_text_add(&text, " to ");
+    cp_text_add(&text, high);
+    cp_text_add(&text, " ");
+    cp_text_add(&text, unit);
+    cp_text_add(&text, ".");
+    if (!text.failed) {
+        (void)cp_copy(run->detail, sizeof run->detail, line);
+    }
+}
+
 /* Both ends of a range occur in the run. Thus one end outside the limits is a
  * proved violation, also if the other end is inside. */
 static void judge(CpSimReport *report, size_t run, const CpSystemValue *value)
@@ -496,6 +538,7 @@ static void judge(CpSimReport *report, size_t run, const CpSystemValue *value)
     if (item->state != CP_EVIDENCE_FAIL) {
         cp_sim_judge(report, run, ends.high);
     }
+    name_ends(&report->runs[run], value);
 }
 
 /* Put what belongs to this run after the cause. A long cause of a run without a

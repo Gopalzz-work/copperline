@@ -404,6 +404,25 @@ static const Edit dropped[] = {
      "no operating point"},
     {present, FULL FINAL NEXT PEAK RANGE, "no_operating_point",
      "no operating point"}};
+/* For a nominal point with only the input, and a transient with each condition
+ * and the mode continuous. */
+#define INPUT "\"parameters\": [{\"name\": \"vIn\", \"condition\": \"input\"}],\n"
+#define STEADY "\"load_mode\": {\"condition\": \"load_mode\", \"mode\": " \
+    "\"continuous\"},\n"
+static const Edit ignored[] = {
+    {present, INPUT RANGE NEXT FULL RANGE, "", ""},
+    {present, FULL RANGE NEXT INPUT RANGE, "", ""},
+    {present, FULL RANGE, "", ""},
+    {present, PEAK RANGE, "no_operating_point", "condition load_mode"},
+    {present, PEAK RANGE NEXT FULL RANGE, "no_operating_point",
+     "condition load_mode"},
+    {present, FULL RANGE NEXT PEAK RANGE, "no_operating_point",
+     "condition load_mode"},
+    {present, INPUT STEADY RANGE, "no_operating_point", "condition load_mode"},
+    {present, FULL RANGE NEXT INPUT STEADY RANGE, "no_operating_point",
+     "condition load_mode"}};
+#undef INPUT
+#undef STEADY
 #undef FULL
 #undef HALF
 #undef PEAK
@@ -439,6 +458,54 @@ static void test_dropped(TestState *state)
                && replace_text(g_other, system_requirements_text, &all),
                "each point has the first mode");
     check_edit(state, bind_texts(g_text, g_other), CP_STATUS_INPUT, &peak);
+}
+
+/* A load mode that no evaluated point states would be ignored. */
+static void test_ignored_mode(TestState *state)
+{
+    static const Edit two_points = {
+        "\"max\": 12, \"unit\": \"V\"}",
+        "\"max\": 12, \"unit\": \"V\"}]},\n{\"point\": \"transient\", "
+        "\"conditions\": [{\"name\": \"input\", \"min\": 12, \"max\": 12, "
+        "\"unit\": \"V\"}, {\"name\": \"load\", \"min\": 1, \"max\": 1, "
+        "\"unit\": \"A\"}, {\"name\": \"load_mode\", \"kind\": \"load_mode\", "
+        "\"mode\": \"continuous\"}", "", ""};
+    static const Edit no_load = {
+        "{\"name\": \"load\", \"min\": 1, \"max\": 1, \"unit\": \"A\"}, ", "",
+        "", ""};
+    static const Edit open_mode = {
+        "\"mode\": \"continuous\"}]}],\n\"verification\": "
+        "[{\"name\": \"openmodelica:steady\"",
+        "\"mode\": \"unspecified\"}]}],\n\"verification\": "
+        "[{\"name\": \"openmodelica:steady\"", "", ""};
+    static char voltage[TEST_TEXT_CAP];
+    static char points[TEST_TEXT_CAP];
+    check_cond(state, replace_text(voltage, system_requirements_text, &volts)
+               && replace_text(points, voltage, &two_points), "two points");
+    for (size_t i = 0U; i < sizeof ignored / sizeof ignored[0]; ++i) {
+        const bool edited = replace_text(g_text, system_scenario_text,
+                                         &ignored[i]);
+        const bool bound = (bool)(edited && bind_texts(g_text, points));
+        check_cond(state, edited, ignored[i].with);
+        if (ignored[i].reason[0] == '\0') {
+            check_cond(state, bound, ignored[i].with);
+        } else {
+            check_edit(state, bound, CP_STATUS_INPUT, &ignored[i]);
+        }
+    }
+    /* One test evaluates a point without a mode and a point with its mode. The
+     * mode can also be open. With another mode, it has only the first point. */
+    check_cond(state, replace_text(voltage, points, &no_load)
+               && replace_text(g_text, system_scenario_text, &ignored[6])
+               && bind_texts(g_text, voltage)
+               && g_binding.tests[1].points == 5U, "one point has the mode");
+    check_cond(state, replace_text(g_text, system_scenario_text, &ignored[3]),
+               "the mode peak");
+    check_edit(state, bind_texts(g_text, voltage), CP_STATUS_INPUT,
+               &ignored[3]);
+    check_cond(state, replace_text(points, voltage, &open_mode)
+               && bind_texts(g_text, points)
+               && g_binding.tests[1].points == 5U, "an open mode");
 }
 
 /* A point with an open load mode has no result, so it does not refuse final.
@@ -506,8 +573,11 @@ static void test_final(TestState *state)
     check_cond(state, replace_text(corner, voltage, &worst)
                && bind_texts(g_text, corner), "final of a worst case");
     check_edit(state, bind_texts(g_text, g_other), CP_STATUS_INPUT, &kind);
-    check_cond(state, bind_texts(system_scenario_text, g_other),
-               "range of a transient");
+    check_cond(state, bind_texts(system_scenario_text, g_other)
+               && !g_binding.tests[1].steady, "range of a transient");
+    check_cond(state, bind_texts(system_scenario_text, system_requirements_text)
+               && !g_binding.tests[0].steady && g_binding.tests[1].steady,
+               "a steady state");
 }
 
 static void test_wrontest_scenario_binding(TestState *state)
@@ -660,6 +730,7 @@ static void test_binding(TestState *state)
     test_kinds(state);
     test_pairs(state);
     test_dropped(state);
+    test_ignored_mode(state);
     test_order(state);
     test_final(state);
 }

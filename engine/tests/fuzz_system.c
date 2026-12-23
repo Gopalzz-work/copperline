@@ -114,7 +114,7 @@ void fuzz_system_series(const char *text, size_t len, unsigned *sink)
         system_scenario.ports, system_scenario.port_count,
         system_scenario.solver.stop_steps, text, len};
     for (size_t i = 0U; i < system_scenario.test_count; ++i) {
-        cp_system_measure(&system_scenario.tests[i].measure, &input,
+        cp_system_measure(&system_scenario.tests[i].measure, true, &input,
                           &system_series, &value);
         if (!is_consistent(&value)) {
             *sink = wrong;

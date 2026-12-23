@@ -178,10 +178,11 @@ static bool finish_failed_run(CpSystemWork *work, CpSimReport *report,
         || store_series(work, report, run, "partial_series", length));
 }
 
-static bool finish_run(CpSystemWork *work, CpSimReport *report, size_t run,
-                       const CpSystemTest *test)
+static bool finish_run(CpSystemWork *work, CpSimReport *report, size_t run)
 {
     size_t length = 0U;
+    const size_t index = work->test_of[report->runs[run].test];
+    const CpSystemMeasure *measure = &work->scenario.tests[index].measure;
     const CpSimRead read = read_series(work, run, &length);
     if (read != CP_SIM_READ_OK) {
         cp_sim_stop(report, run, read == CP_SIM_READ_LIMIT
@@ -192,8 +193,9 @@ static bool finish_run(CpSystemWork *work, CpSimReport *report, size_t run,
     const CpSystemSeriesInput input = {work->scenario.ports,
         work->scenario.port_count, work->scenario.solver.stop_steps,
         work->text, length};
-    cp_system_measure(&test->measure, &input, &work->series, &work->value);
-    cp_system_report_value(report, run, &test->measure, &work->value);
+    cp_system_measure(measure, work->binding.tests[index].steady, &input,
+                      &work->series, &work->value);
+    cp_system_report_value(report, run, measure, &work->value);
     return store_series(work, report, run, "series", length);
 }
 
@@ -245,7 +247,7 @@ static bool do_run(CpSystemWork *work, CpSimReport *report, size_t run)
         return true;
     }
     return work->step.reason == CP_SIM_REASON_NONE
-        ? finish_run(work, report, run, test)
+        ? finish_run(work, report, run)
         : finish_failed_run(work, report, run);
 }
 

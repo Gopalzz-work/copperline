@@ -250,6 +250,8 @@ static bool bind_measure(const Binder *b, const Pair *pair)
         &b->scenario->ports[delay ? m->to.port : m->port];
     CpDimension needed = CP_DIM_NONE;
     pair->bound->dimension = delay ? CP_DIM_TIME : port->dimension;
+    pair->bound->steady = (bool)(r->measurement
+                                 == CP_MEASUREMENT_STEADY_STATE_VOLTAGE);
     if (!cp_text_is(port->net, r->subject)) {
         return refuse_test(b, pair, "subject_mismatch",
             "the measured port is not on the net of the requirement. The port is ",
@@ -387,13 +389,31 @@ static const CpCondition *open_condition(const CpSystemTest *test, // NOLINT(bug
     return NULL;
 }
 
+/* A stated load mode that no evaluated point has would be ignored. The mode of
+ * an evaluated point is open or that of the test, so its name is sufficient. */
+static bool has_stated_mode(const Pair *pair)
+{
+    bool found = (bool)!pair->test->has_mode;
+    for (size_t i = 0U; i < pair->requirement->case_count && !found; ++i) {
+        const CpOperatingCase *item = &pair->requirement->cases[i];
+        found = (bool)(((pair->bound->points >> (unsigned)item->point) & 1U)
+                           != 0U
+                       && find_condition(item, CP_CONDITION_LOAD_MODE,
+                                         pair->test->mode_condition) != NULL);
+    }
+    return found;
+}
+
 /* A test without an operating point has no run, so its measure would not be in
  * the report. This does not depend on the other tests: a dip that only this
  * test measures must not pass because another test evaluates the point. */
 static bool has_point(const Binder *b, const Pair *pair)
 {
     if (pair->bound->points != 0U) {
-        return true;
+        return has_stated_mode(pair) ? true
+            : refuse_test(b, pair, "no_operating_point",
+                "no operating point that the test evaluates has the load mode condition ",
+                pair->test->mode_condition);
     }
     for (size_t i = 0U; i < pair->requirement->case_count; ++i) {
         const CpOperatingCase *item = &pair->requirement->cases[i];

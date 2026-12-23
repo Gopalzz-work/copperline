@@ -16,6 +16,10 @@ function(record label expected)
      OR (expected STREQUAL "refused" AND result EQUAL 0))
     cp_fail("${label}: exit ${result}: ${out} ${err}")
   endif()
+  # A timeout or a crash is no refusal of the values.
+  if(expected STREQUAL "refused")
+    cp_assert_match("${out}" "The recorded files are not changed[.]" "${label}")
+  endif()
 endfunction()
 
 # Only the cases with a load step use this resistance, so the values of the

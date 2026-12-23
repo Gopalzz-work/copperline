@@ -28,7 +28,7 @@ static CpSystemSeriesInput input_of(const char *text, size_t port_count)
 static void run(const CpSystemMeasure *measure, const char *text)
 {
     const CpSystemSeriesInput input = input_of(text, 2U);
-    cp_system_measure(measure, &input, &g_series, &g_value);
+    cp_system_measure(measure, false, &input, &g_series, &g_value);
 }
 
 static CpSystemMeasure sample_of(CpSystemMeasureKind kind, size_t port)
@@ -121,6 +121,25 @@ static void test_samples(TestState *state)
                "a window without a sample gives no result");
 }
 
+/* A steady state needs two moments for each measure that has a window. */
+static void check_steady(TestState *state, const char *text,
+                         const CpSystemMeasure *measure, bool good)
+{
+    static const CpSystemMeasureKind kinds[] = {CP_SYSTEM_MINIMUM,
+                                                CP_SYSTEM_MAXIMUM};
+    const CpSystemSeriesInput input = input_of(text, 2U);
+    CpSystemMeasure m = *measure;
+    for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        m.kind = kinds[i];
+        cp_system_measure(&m, true, &input, &g_series, &g_value);
+        check_cond(state, good ? is_value(5 * V, 5 * V)
+                   : (bool)(g_value.outcome == CP_SYSTEM_NO_RESULT
+                            && g_value.reason
+                                == CP_SIM_REASON_INSUFFICIENT_RESOLUTION),
+                   "one moment is no steady state");
+    }
+}
+
 /* One moment does not show the range of a window. OpenModelica writes two rows
  * for the time of an event, so the number of the samples does not decide. */
 static void test_range_times(TestState *state)
@@ -135,7 +154,13 @@ static void test_range_times(TestState *state)
         {"0,5,0\n0.0015,5,0\n0.0015,5,0\n0.003,5,0\n", 2U, false},
         {"0,5,0\n0.0015,5,0\n0.0015,5,0\n0.0016,5,0\n0.003,5,0\n", 3U, true},
         {"0,5,0\n0.0015,5,0\n0.0016,5,0\n0.0016,5,0\n0.003,5,0\n", 3U, true},
-        {"0,5,0\n0.0015,5,0\n0.0016,5,0\n0.003,5,0\n", 2U, true}};
+        {"0,5,0\n0.0015,5,0\n0.0016,5,0\n0.003,5,0\n", 2U, true},
+        /* The margin is 1.001 ps here. */
+        {"0,5,0\n0.0015,5,0\n0.001500000001000,5,0\n0.003,5,0\n", 2U, false},
+        {"0,5,0\n0.0015,5,0\n0.001500000001001,5,0\n0.003,5,0\n", 2U, false},
+        {"0,5,0\n0.0015,5,0\n0.001500000001002,5,0\n0.003,5,0\n", 2U, true},
+        {"0,5,0\n0.0015,5,0\n0.0015000000008,5,0\n0.0015000000016,5,0\n0.003,5,0\n",
+         3U, true}};
     CpSystemMeasure m = sample_of(CP_SYSTEM_RANGE, 0U);
     char text[256];
     m.has_after = true;
@@ -162,7 +187,37 @@ static void test_range_times(TestState *state)
         check_cond(state, cases[i].samples == 0U
                    ? (bool)(g_value.reason == CP_SIM_REASON_INVALID_VALUE)
                    : is_value(5 * V, 5 * V), "a minimum needs one sample");
+        check_steady(state, text, &m, cases[i].good);
     }
+}
+
+/* The rows of recorded/run-9.csv around 0.9 ms. An event writes one moment
+ * three times, with two different texts. */
+static void test_event_times(TestState *state)
+{
+    static const char rows[] = HEAD
+        "0,0,0\n"
+        "0.0008,0,4\n"
+        "0.0009,0,4.5\n"
+        "0.0009000000000018022,0,4.500000000009011\n"
+        "0.0009000000000018022,0,4.500000000009011\n"
+        "0.001,0,5\n"
+        "0.003,0,5\n";
+    CpSystemMeasure m = sample_of(CP_SYSTEM_RANGE, 1U);
+    m.has_after = true;
+    m.has_before = true;
+    m.after.value_micro = 850000;
+    m.after.unit = CP_UNIT_MS;
+    m.before.value_micro = 950000;
+    m.before.unit = CP_UNIT_MS;
+    run(&m, rows);
+    check_cond(state, g_value.outcome == CP_SYSTEM_NO_RESULT
+               && g_value.reason == CP_SIM_REASON_INSUFFICIENT_RESOLUTION
+               && g_value.samples == 3U, "one moment of an event");
+    m.before.value_micro = 1000000;
+    run(&m, rows);
+    check_cond(state, is_value(4 * V + V / 2, 5 * V) && g_value.samples == 4U,
+               "two moments");
 }
 
 /* OpenModelica writes a time with 16 or 17 digits, so a sample at the edge of
@@ -194,12 +249,12 @@ static void test_window_edges(TestState *state)
             10 * INT64_C(1000000000000000), text, out.len};
         m.has_before = true;
         m.has_after = false;
-        cp_system_measure(&m, &input, &g_series, &g_value);
+        cp_system_measure(&m, false, &input, &g_series, &g_value);
         check_cond(state, is_value(1 * V, (cases[i].before ? 9 : 1) * V),
                    cases[i].time);
         m.has_before = false;
         m.has_after = true;
-        cp_system_measure(&m, &input, &g_series, &g_value);
+        cp_system_measure(&m, false, &input, &g_series, &g_value);
         check_cond(state, is_value(1 * V, (cases[i].after ? 9 : 1) * V),
                    cases[i].time);
     }
@@ -519,6 +574,7 @@ void test_system_series(TestState *state)
 {
     test_samples(state);
     test_range_times(state);
+    test_event_times(state);
     test_window_edges(state);
     test_delays(state);
     test_falls(state);

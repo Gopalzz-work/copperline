@@ -11,6 +11,7 @@ typedef struct {
     int64_t to_level;
     int64_t last_time;
     int64_t first_in_window;
+    bool steady; /* One moment does not show the result. */
     bool two_times; /* The window has samples of two different times. */
     bool from_above; /* An earlier sample was above the level of from. */
     bool to_above;
@@ -68,8 +69,9 @@ static void take_sample(Meter *meter, const CpSystemRow *row,
     if (value->samples == 0U) {
         meter->first_in_window = row->time;
     }
-    /* The time of a row is not before the row above it. */
-    meter->two_times = (bool)(row->time != meter->first_in_window);
+    /* The time of a row is not before the row above it. An event has rows with
+     * times that differ only by the error of the solver. */
+    meter->two_times = (bool)(row->time - meter->first_in_window > margin);
     const bool only = (bool)(value->samples == 0U
                              || meter->measure->kind == CP_SYSTEM_FINAL);
     if (only || sample < value->low) {
@@ -122,9 +124,10 @@ static void take_row(Meter *meter, const CpSystemRow *row, CpSystemValue *value)
 
 static void finish_sample(const Meter *meter, CpSystemValue *value)
 {
-    if (meter->measure->kind == CP_SYSTEM_RANGE && !meter->two_times) {
+    if ((meter->measure->kind == CP_SYSTEM_RANGE || meter->steady)
+        && !meter->two_times) {
         stop(value, CP_SIM_REASON_INSUFFICIENT_RESOLUTION,
-             "A range needs samples of two different times in its window. Use a smaller output step or a longer window.");
+             "A range or a steady state needs samples of two different times in the window. Use a smaller output step or a longer window.");
         return;
     }
     if (value->samples == 0U) {
@@ -162,7 +165,7 @@ static void finish_delay(const Meter *meter, CpSystemValue *value)
     value->high = value->to.at - value->from.before;
 }
 
-void cp_system_measure(const CpSystemMeasure *measure,
+void cp_system_measure(const CpSystemMeasure *measure, bool steady,
                        const CpSystemSeriesInput *input,
                        CpSystemSeries *series, CpSystemValue *value)
 {
@@ -181,6 +184,7 @@ void cp_system_measure(const CpSystemMeasure *measure,
         stop(value, CP_SIM_REASON_INVALID_VALUE, series->detail);
         return;
     }
+    meter.steady = steady;
     value->dimension = measure->kind == CP_SYSTEM_DELAY
         ? CP_DIM_TIME : input->ports[measure->port].dimension;
     cp_zero_bytes(&row, sizeof row);

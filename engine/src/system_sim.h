@@ -186,6 +186,8 @@ bool cp_system_scenario_load(const char *text, size_t len, CpJsonTree *tree,
  * - The requirement states another load mode for the point than the test.
  * - The point does not state a condition that the test binds.
  * - The point states a condition that this test leaves open.
+ * A test with a load mode must have a point in the set that has this condition
+ * with this mode or with an open mode. If not, the reason is no_operating_point.
  * If no point stays, cp_system_bind refuses the scenario, also when another
  * test covers the points: unbound_condition or no_operating_point. So no test
  * goes away without a message.
@@ -200,6 +202,7 @@ typedef struct {
     size_t verification;
     bool covers;
     unsigned points;
+    bool steady; /* The requirement is for a steady state. */
     CpDimension dimension; /* The dimension of the result. */
     CpDimension parameters[CP_SYSTEM_MAX_PARAMETERS];
 } CpSystemBoundTest;
@@ -333,8 +336,10 @@ typedef struct {
 } CpSystemValue;
 
 /* Read the complete series one time and measure. The measure, the ports and
- * the stop time come from one loaded scenario. series is work storage. */
-void cp_system_measure(const CpSystemMeasure *measure,
+ * the stop time come from one loaded scenario. series is work storage. A range,
+ * and each measure of a steady state other than a delay, needs samples of two
+ * different times in its window. See cp_system_time_margin. */
+void cp_system_measure(const CpSystemMeasure *measure, bool steady,
                        const CpSystemSeriesInput *input,
                        CpSystemSeries *series, CpSystemValue *value);
 

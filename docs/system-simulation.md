@@ -37,7 +37,7 @@ The same inputs, the same OpenModelica and the same arguments give the same byte
 - `verdict`: `pass`, `fail` or `incomplete`. `complete` is true if each run has a result.
 - `solver`: the version text and the path of `omc`. `inputs`: the hash of each input, and the revision of the model.
 - `ports` and `assumptions`: the statements of the scenario, with each fixed parameter and its source. The report shortens a long list of pins and tells how many pins are missing.
-- `tests`: the limits of the requirement and, for each run, the values of the corner, the measured value, the margin to the nearest limit, the reason and the hash of the CSV file. Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It has the kind, the port, and the window or the two events. It is `null` for a requirement without a test. `detail` of a run has the number of samples in the window, and it tells if an event was at the first sample.
+- `tests`: the limits of the requirement and, for each run, the values of the corner, the measured value, the margin to the nearest limit, the reason and the hash of the CSV file. Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It has the kind, the port, and the window or the two events. It is `null` for a requirement without a test. `detail` of a run has the number of samples in the window, and it tells if an event was at the first sample. If the measured value of a failed `range` has only one end, that end is outside the limits, and `detail` has both ends.
 - `not_checked`: the limits of this evidence, for example the output step. For each behaviour of `not_modelled`, it names the requirement that this check does not cover and the other methods of that requirement.
 - `messages`: what OpenModelica said about the compile or the runs that failed.
 
@@ -51,7 +51,7 @@ A scenario is one JSON file with the schema `copperline.scenario/1`. A complete 
 
 | Member | Content |
 | --- | --- |
-| `name` | The name of the scenario |
+| `name` | The name of the scenario. The report has it in the note `scenario_name`. |
 | `circuit`, `requirements` | File names in the directory of the scenario. A link to a file outside this directory is refused. |
 | `model` | `file`, the `name` of the model in the file, and its `revision` |
 | `reviewed` | `by`, and the digests of the circuit, the requirements and the model that this person reviewed |
@@ -80,7 +80,7 @@ A test evaluates one requirement with one of its verification methods. The kind 
 
 - `parameters` connects each quantity condition of the requirement to one parameter of the model. A range gives the corners: each combination of the lowest and the highest values. A corner says nothing about a value between the corners. If the behaviour is worse inside a range, add an operating point for it.
 - A parameter can also have a fixed `value`. Then it needs a `source`, for example a table of a data sheet.
-- `load_mode` states if the load is `continuous` or `peak`. An operating point with another mode is not covered by the test.
+- `load_mode` states if the load is `continuous` or `peak`. An operating point with another mode is not covered by the test. The test can also evaluate a point that states no load mode, but only together with a point that has this load mode condition.
 - The net of the measured port must be the `subject` of the requirement. A requirement for a `voltage_drop` accepts each voltage port on its net, so the reviewer must check that the variable is the drop.
 
 One requirement and method can have more than one test, for example a test for the steady load and a test for the load step. Each test evaluates the operating points that have its load mode and its conditions, and all these tests together must cover the requirement. Two tests of the same operating point are refused with `duplicate_test`. In the report, each test has its own `id`: `test-<n>` for entry `n` of `tests`.
@@ -88,7 +88,7 @@ One requirement and method can have more than one test, for example a test for t
 Each test must have at least one operating point, also if another test evaluates the same point. If not, its measure would go away without a message, so the scenario is refused:
 
 - `unbound_condition`: the test fits an operating point, but it does not set or state one of its conditions. The message names the condition.
-- `no_operating_point`: no operating point has the load mode and the conditions of the test.
+- `no_operating_point`: no operating point has the load mode and the conditions of the test. This is also the reason if the test has a `load_mode`, and none of the points that it evaluates has this load mode condition. If not, the stated mode would be ignored. Remove `load_mode` from such a test.
 
 There is one exception. If a point has an open load mode, only the first test that fits has this point in the report. A later test for only this point is not in the report. The result is incomplete in each case, and the exit status is 3.
 
@@ -105,10 +105,12 @@ In each case, a note in `not_checked` says that this check does not cover the re
 
 | `kind` | Result |
 | --- | --- |
-| `range` | The lowest and the highest sample in the window. Both must be inside the limits. The window needs samples of two different times. If not, the reason is `insufficient_resolution`, and there is no result. |
+| `range` | The lowest and the highest sample in the window. Both must be inside the limits. The window needs samples of two different times. |
 | `minimum`, `maximum` | The lowest or the highest sample |
 | `final` | The last sample in the window. It is one sample, so it does not show what occurred before it. |
 | `delay` | The time from the event `from` to the event `to`. Without `from`, the time from the start. |
+
+A `range` needs samples of two different times in its window. For a requirement for `steady_state_voltage`, `minimum` and `maximum` also need this, because one moment does not show a steady state. If not, the reason is `insufficient_resolution`, and there is no result. Times with a difference of not more than 1 ps are the same time: OpenModelica writes more than one sample at an event.
 
 The measure must check each limit of the requirement. These tests are refused with `measure_mismatch`; use `range` for them:
 
@@ -199,7 +201,7 @@ One warning of a run is accepted: OpenModelica gives it for a parameter that is 
 | `timeout` | A loop without an end, or too many events |
 | `output_limit` | Too much text or too many values |
 | `tool_failure` | A crash, no C compiler, a parameter that the program ignored, or an unknown message |
-| `insufficient_resolution` | A limit is inside the interval of a delay, or a `range` has samples of fewer than two different times in its window |
+| `insufficient_resolution` | A limit is inside the interval of a delay, or the window of a `range` or of a steady state has samples of fewer than two different times |
 | `invalid_value` | `nan`, a missing column, a window without a sample for another measure than `range`, a cut line, or a series that ends before the stop time |
 
 ## What a pass does not prove
