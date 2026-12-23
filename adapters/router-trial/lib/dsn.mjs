@@ -83,12 +83,21 @@ function shapeOf(list) {
   return fail(`The shape "${kind}" is not known.`);
 }
 
+// The clearance of a pad or an area of its own. Copperline names the class after
+// the distance in steps of 0.1 micrometres. The class "edge" is for the holes.
+function ownClearance(items) {
+  const name = parts(items, "clearance_class")[0]?.[1];
+  if (name === undefined || name === "edge") return 0;
+  if (!/^c\d+$/.test(name)) fail(`The clearance class "${name}" is not known.`);
+  return Number(name.slice(1)) / 10;
+}
+
 function structureOf(tree) {
   const structure = part(tree, "structure");
   const areas = [];
   for (const kind of ["keepout", "wire_keepout", "via_keepout"]) {
-    for (const [, name, shape] of parts(structure, kind)) {
-      areas.push({ name, shape: shapeOf(shape), tracks: kind !== "via_keepout",
+    for (const [, name, shape, ...more] of parts(structure, kind)) {
+      areas.push({ name, clearance: ownClearance(more), shape: shapeOf(shape), tracks: kind !== "via_keepout",
         vias: kind !== "wire_keepout", hole: name.startsWith("h") });
     }
   }
@@ -120,11 +129,13 @@ function libraryOf(tree) {
 function padsOf(tree, library) {
   const pads = new Map();
   for (const [, image, place] of parts(part(tree, "placement"), "component")) {
-    if (place.slice(2).join(" ") !== "0 0 front 0") fail("A footprint is not at its place.");
+    if (place.slice(2, 6).join(" ") !== "0 0 front 0") fail("A footprint is not at its place.");
+    const own = new Map(parts(place, "pin").map(([, id, ...items]) => [id, ownClearance(items)]));
     for (const pin of library.images.get(image) ?? fail("A footprint has no pads.")) {
       const shapes = library.stacks.get(pin.stack) ?? fail("A pad has no shape.");
       pads.set(`${place[1]}-${pin.id}`, { id: `${place[1]}-${pin.id}`, x: pin.x, y: pin.y,
-        shapes: shapes.map((shape) => moved(shape, pin)), net: null });
+        shapes: shapes.map((shape) => moved(shape, pin)), net: null,
+        clearance: own.get(pin.id) ?? 0 });
     }
   }
   return pads;

@@ -79,8 +79,18 @@ function tscircuit(directory, widths) {
 const locked = (design) => ({ wires: design.wires.filter((item) => item.locked),
   vias: design.vias.filter((item) => item.locked) });
 
-// Put the tracks of a session on the board, or only the locked copper without one.
-function kicadCheck(directory, board, design, session) {
+// The tracks that Copperline accepted. For a refused session, all its new tracks, so
+// that the record has the errors that KiCad finds in them.
+function tracksOf(directory) {
+  const accepted = join(directory, "tracks.json");
+  if (existsSync(accepted)) return JSON.parse(readFileSync(accepted, "utf8"));
+  const { wires, vias } = readSession(readFileSync(join(directory, "copperline.ses"), "utf8"));
+  return { wires: wires.filter((item) => !item.locked), vias: vias.filter((item) => !item.locked) };
+}
+
+// Put new tracks on the board with its locked copper.
+function kicadCheck(directory, board, design, tracks) {
+  const copper = locked(design);
   const file = join(directory, "board.kicad_pcb");
   if (board.endsWith(".kicad_pcb")) {
     const text = readFileSync(board, "utf8");
@@ -89,9 +99,10 @@ function kicadCheck(directory, board, design, session) {
       const source = board.replace(/\.kicad_pcb$/, end);
       if (existsSync(source)) copyFileSync(source, file.replace(/\.kicad_pcb$/, end));
     }
-    writeFileSync(file, session === null ? text : withRoutes(text, session, names));
+    writeFileSync(file, withRoutes(text, tracks, names));
   } else {
-    writeFileSync(file, generatedBoard(design, session === null ? locked(design) : readSession(session)));
+    writeFileSync(file, generatedBoard(design, {
+      wires: [...copper.wires, ...tracks.wires], vias: [...copper.vias, ...tracks.vias] }));
     writeFileSync(join(directory, "board.kicad_pro"), generatedProject(design));
   }
   return drcOf(options.kicad, file);
@@ -132,7 +143,7 @@ for (const name of boards) {
   const design = readDesign(readFileSync(join(base, "copperline.dsn"), "utf8"),
     JSON.parse(readFileSync(join(base, "freerouting.json"), "utf8")));
   const nets = routedNets(base, board, design);
-  const before = kicadCheck(base, board, design, null);
+  const before = kicadCheck(base, board, design, { wires: [], vias: [] });
   // With one width for all tracks, both runs of the second router are the same.
   const widths = new Set(design.classes.filter((item) => item.routed
     && item.nets.some((net) => design.nets.has(net))).map((item) => item.width));
@@ -142,8 +153,7 @@ for (const name of boards) {
       runRouter(board, base, `tscircuit-${kind}`, (dir) => tscircuit(dir, kind))),
   ].map(({ directory, ...run }) => {
     if (run.check.reason === "router_no_result") return judge(run, null, nets);
-    const session = readFileSync(join(directory, "copperline.ses"), "utf8");
-    return judge(run, newErrors(before, kicadCheck(directory, board, design, session)), nets);
+    return judge(run, newErrors(before, kicadCheck(directory, board, design, tracksOf(directory))), nets);
   });
   results.push({ board: name, prepared, job, before: before.counts, runs });
   process.stderr.write(`${summary(results.at(-1))}\n`);

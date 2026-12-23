@@ -76,7 +76,7 @@ static bool add_pad(TrialJob *out, uint32_t net, CpBoardPoint at, const PadPlan 
     corner[1] = (CpBoardPoint){at.x + x, at.y - y};
     corner[2] = (CpBoardPoint){at.x + x, at.y + y};
     corner[3] = (CpBoardPoint){at.x - x, at.y + y};
-    out->pads[index] = (CpDsnPad){net, at, index, 1U};
+    out->pads[index] = (CpDsnPad){net, at, index, 1U, 0};
     out->copper[index] = (CpDsnCopper){layers, {job->point_count, 4U, 0, true}};
     job->point_count += 4U;
     job->pad_count++;

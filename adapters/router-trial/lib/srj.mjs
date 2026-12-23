@@ -120,7 +120,7 @@ class Builder {
 
   addPads() {
     for (const pad of this.design.pads.values()) {
-      const grow = this.extra(this.clearanceOf(pad.net));
+      const grow = this.extra(Math.max(pad.clearance, this.clearanceOf(pad.net)));
       const seen = new Map();
       for (const shape of pad.shapes) {
         const rectangle = shape.kind === "circle"
@@ -143,7 +143,7 @@ class Builder {
   addAreas() {
     for (const area of this.design.areas) {
       if (!area.hole && !(area.tracks && area.vias)) this.notes.add("area_closed_for_both");
-      const grow = area.hole ? this.extra(this.design.edgeClearance) : 0;
+      const grow = this.extra(area.hole ? this.design.edgeClearance : area.clearance);
       const { shape } = area;
       const rectangles = shape.kind === "circle"
         ? [{ ...shape.center, width: shape.size, height: shape.size, degrees: 0 }]

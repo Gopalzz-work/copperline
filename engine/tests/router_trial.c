@@ -139,6 +139,50 @@ static double length_mm(const CpSession *session)
     return sum;
 }
 
+static double grid_um(int32_t nm)
+{
+    return (double)cp_dsn_grid(nm) / 10.0;
+}
+
+/* The tracks and vias that Copperline would put on the board, in the units of the
+ * design file. */
+static bool save_tracks(const char *directory, const CpSession *session)
+{
+    char path[CP_PATH_CAP];
+    const char *comma = "";
+    double x = grid_um(board_job->origin.x);
+    double y = grid_um(board_job->origin.y);
+    FILE *file = cp_path_join(path, directory, "tracks.json") ? fopen(path, "wb") : NULL;
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fputs("{\"wires\":[", file) >= 0;
+    for (uint32_t i = 0U; i < session->wire_count; ++i) {
+        const CpSesWire *wire = &session->wires[i];
+        if (wire->added) {
+            ok = (bool)(ok && fprintf(file, "%s{\"net\":\"n%u\",\"layer\":\"l%u\",\"width\":%.1f,"
+                "\"points\":[{\"x\":%.1f,\"y\":%.1f},{\"x\":%.1f,\"y\":%.1f}]}\n", comma,
+                (unsigned)wire->net, (unsigned)wire->layer, grid_um(wire->width),
+                grid_um(wire->ends[0].x) - x, y - grid_um(wire->ends[0].y),
+                grid_um(wire->ends[1].x) - x, y - grid_um(wire->ends[1].y)) > 0);
+            comma = ",";
+        }
+    }
+    ok = (bool)(ok && fputs("],\"vias\":[", file) >= 0);
+    comma = "";
+    for (uint32_t i = 0U; i < session->via_count; ++i) {
+        const CpSesVia *via = &session->vias[i];
+        if (via->added) {
+            ok = (bool)(ok && fprintf(file, "%s{\"net\":\"n%u\",\"stack\":\"v%u\",\"x\":%.1f,"
+                "\"y\":%.1f}\n", comma, (unsigned)via->net, (unsigned)via->type,
+                grid_um(via->position.x) - x, y - grid_um(via->position.y)) > 0);
+            comma = ",";
+        }
+    }
+    ok = (bool)(ok && fputs("]}\n", file) >= 0);
+    return (bool)(fclose(file) == 0 && ok);
+}
+
 static int check_session(const char *directory, CpError *error)
 {
     char path[CP_PATH_CAP];
@@ -157,9 +201,13 @@ static int check_session(const char *directory, CpError *error)
                session.net == CP_BOARD_NONE ? -1 : (int)session.net);
         return 1;
     }
-    printf("{\"ok\":true,\"connections\":%u,\"unrouted\":%u,\"by_zones\":%u,"
+    if (!save_tracks(directory, &session)) {
+        return stop("write_failed", "The accepted tracks cannot be written.");
+    }
+    printf("{\"ok\":true,\"connections\":%u,\"unrouted\":%u,\"by_zones\":%u,\"outside\":%u,"
            "\"tracks\":%u,\"vias\":%u,\"length_mm\":%.1f}\n", (unsigned)result.connections,
-           (unsigned)result.unrouted, (unsigned)result.by_zones, (unsigned)result.wires,
+           (unsigned)result.unrouted, (unsigned)result.by_zones, (unsigned)result.outside,
+           (unsigned)result.wires,
            (unsigned)result.vias, length_mm(&session));
     return 0;
 }

@@ -7,6 +7,8 @@ import { toRouteJson } from "../lib/srj.mjs";
 import { changedLocked, sessionItems, writeSession } from "../lib/ses.mjs";
 import { readSession } from "../lib/board.mjs";
 import { newErrors } from "../lib/drc.mjs";
+import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
+import { ownErrors } from "../lib/own.mjs";
 import { judge } from "../lib/judge.mjs";
 import { coverPolygon, areaOf, inside, smallestRectangle } from "../lib/shapes.mjs";
 
@@ -126,4 +128,71 @@ test("rectangles cover each point of an area", () => {
   assert.ok(total < areaOf(ring) * 1.25);
   const box = smallestRectangle([{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 3, y: 2 }, { x: 2, y: 3 }]);
   assert.ok(near(box.width * box.height, 4));
+});
+
+test("a pad and an area can have a larger clearance of their own", () => {
+  const board = readDesign(text
+    .replace("(place c1 0 0 front 0)", "(place c1 0 0 front 0 (pin 4 (clearance_class c5000)))")
+    .replace("14000 -4000))", "14000 -4000) (clearance_class c3000))"), settings);
+  const { obstacles } = toRouteJson(board).problem;
+  assert.equal(board.pads.get("c1-4").clearance, 500);
+  // The pad is 1 mm wide, and 0.5 mm is 0.3 mm more than the clearance of the board.
+  assert.ok(near(obstacles.find((item) => item.center.x === 25 && item.center.y === -5).width, 1.6));
+  assert.ok(near(obstacles.find((item) => item.center.x === 15 && item.center.y === -5).width, 2.2));
+  assert.throws(() => readDesign(text.replace("(clearance_class edge)", "(clearance_class other)"),
+    settings), { reason: "invalid_design" });
+});
+
+test("an area over a pad closes the layer of the area for the pad", () => {
+  const over = text.replace("(keepout a0 (polygon l0 0 14000 -4000 16000 -4000 16000 -6000 14000 -6000 14000 -4000))",
+    "(keepout a0 (polygon l0 0 24000 -14000 26000 -14000 26000 -16000 24000 -16000 24000 -14000))");
+  const point = (source) => toRouteJson(readDesign(source, settings)).problem.connections[0]
+    .pointsToConnect.find((item) => item.pointId === "c1-6");
+  assert.deepEqual(point(text).layers, ["top", "bottom"]);
+  assert.equal(point(over).layer, "bottom");
+});
+
+const kicad = `(kicad_pcb
+\t(footprint "a)b" (pad "1" smd rect (net "GND")) (pad "2" smd rect (net "/D+")) (pad "3" smd rect (net "A")))
+\t(footprint "c" (pad "1" smd rect (net "GND")) (pad "2" smd rect (net "/D+")) (pad "3" smd rect (net "A"))
+\t\t(pad "4" smd rect (net "/D-")) (pad "5" smd rect (net "/D-")) (pad "6" smd rect (net "B")) (pad "7" smd rect (net "B")))
+\t(segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net "GND"))
+\t(segment (start 0 1) (end 1 1) (width 0.2) (locked yes) (layer "F.Cu") (net "GND"))
+\t(segment (start 0 2) (end 1 2) (width 0.2) (layer "F.Cu") (net "/D+"))
+\t(via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "B"))
+)
+`;
+
+test("only unlocked tracks of the nets for the routers are removed", () => {
+  const { text: left, reserved, removed } = removeTracks(kicad);
+  // The pair, and the first of each eight small nets.
+  assert.deepEqual(reserved, ["/D+", "/D-", "A"]);
+  assert.equal(removed, 2);
+  assert.ok(left.includes("(start 0 1)") && left.includes("(start 0 2)"));
+  assert.ok(!left.includes("(start 0 0)") && !left.includes("(via"));
+  assert.deepEqual([...reservedNets(new Map([["X_P", 2], ["X_N", 2], ["P", 1]]))], ["X_P", "X_N"]);
+});
+
+test("new tracks go to the place of the board", () => {
+  const names = { origin: [100000000, 50000000], layers: ["F.Cu", "B.Cu"], nets: ["GND"],
+    vias: [{ size: 600000, drill: 300000 }] };
+  const out = withRoutes(kicad, { vias: [{ net: "n0", stack: "v0", x: 1000, y: 2000 }],
+    wires: [{ net: "n0", layer: "l1", width: 250, points: [{ x: 0, y: 0 }, { x: 1000.1, y: 2000 }] }] }, names);
+  assert.ok(out.includes('(segment (start 100 50) (end 101.0001 48) (width 0.25) (layer "B.Cu") (net "GND"))'));
+  assert.ok(out.includes('(via (at 101 48) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))'));
+  assert.ok(out.endsWith(")\n)\n"));
+});
+
+test("errors of the router against its own input are counted", () => {
+  const box = (x, net) => ({ center: { x, y: 0 }, width: 1, height: 1, layers: ["top"], connectedTo: net });
+  const problem = { defaultObstacleMargin: 0.2, obstacles: [box(0, ["n2"]), box(3, [])] };
+  const errors = (y, name = "n1") => ownErrors(problem, [{ connection_name: name,
+    route: [wire(-2, y, "top"), wire(1, y, "top")] }]);
+  assert.deepEqual(errors(0.9), { overlaps: 0, too_near: 0 });
+  assert.deepEqual(errors(0.7), { overlaps: 0, too_near: 1 });
+  assert.deepEqual(errors(0.3), { overlaps: 1, too_near: 0 });
+  assert.deepEqual(errors(0.3, "n2_0"), { overlaps: 0, too_near: 0 });
+  // A rotated box reaches farther: its corner is at 0.707 mm.
+  problem.obstacles[0].ccwRotationDegrees = 45;
+  assert.deepEqual(errors(0.7), { overlaps: 1, too_near: 0 });
 });

@@ -1,7 +1,6 @@
 // Prepare a KiCad board for the comparison, and put the tracks of a router in it.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { readSession } from "./board.mjs";
 
 // The lists directly in the board, as text ranges.
 export function* topLists(text) {
@@ -98,8 +97,7 @@ const mm = (nm) => String(Number((nm / 1e6).toFixed(6)));
 
 // names is the file that copperline-router-trial wrote: the origin, the layers, the
 // nets and the via types of the job.
-export function withRoutes(text, session, names) {
-  const { wires, vias } = readSession(session);
+export function withRoutes(text, { wires, vias }, names) {
   const at = ({ x, y }) => `${mm(names.origin[0] + x * 1000)} ${mm(names.origin[1] - y * 1000)}`;
   const net = (item) => `(net "${names.nets[Number(item.net.slice(1))]}")`;
   const lines = [];
