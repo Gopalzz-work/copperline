@@ -1,0 +1,198 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "brief.md",
+  "requirements": [
+    {
+      "id": "RAIL-5V",
+      "sources": [
+        {
+          "reference": "brief#rail-5v",
+          "excerpt": "5V supply from 4.6 V to 5.4 V for a load from 10 mA to 100 mA."
+        }
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {
+          "value": 4.6,
+          "unit": "V"
+        },
+        "max": {
+          "value": 5.4,
+          "unit": "V"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 12,
+              "max": 12,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "min": 100,
+              "max": 100,
+              "unit": "mA"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 11.4,
+              "max": 12.6,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "min": 10,
+              "max": 100,
+              "unit": "mA"
+            },
+            {
+              "name": "ambient",
+              "min": 0,
+              "max": 50,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "calculation:output",
+          "kind": "calculation",
+          "required_at": [
+            "schematic"
+          ]
+        },
+        {
+          "name": "bench:output",
+          "kind": "bench",
+          "required_at": [
+            "production"
+          ]
+        }
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "RAIL-3V3",
+      "sources": [
+        {
+          "reference": "brief#rail-3v3",
+          "excerpt": "3V3 supply from 3.0 V to 3.6 V for a load from 10 mA to 50 mA."
+        }
+      ],
+      "subject": "+3V3",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {
+          "value": 3.0,
+          "unit": "V"
+        },
+        "max": {
+          "value": 3.6,
+          "unit": "V"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 12,
+              "max": 12,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "min": 50,
+              "max": 50,
+              "unit": "mA"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 11.4,
+              "max": 12.6,
+              "unit": "V"
+            },
+            {
+              "name": "load",
+              "min": 10,
+              "max": 50,
+              "unit": "mA"
+            },
+            {
+              "name": "ambient",
+              "min": 0,
+              "max": 50,
+              "unit": "degC"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "calculation:output",
+          "kind": "calculation",
+          "required_at": [
+            "schematic"
+          ]
+        },
+        {
+          "name": "bench:output",
+          "kind": "bench",
+          "required_at": [
+            "production"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +12,7 @@
 #include <sys/prctl.h>
 #endif
 #include <unistd.h>
+#include "../src/circuit_inspect.h"
 #include "../src/cp_limits.h"
 #include "../src/platform/platform.h"
 #include "../src/status.h"
@@ -23,6 +26,15 @@ unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
 void cp_test_set_rename_unsupported(bool unavailable);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
+void cp_test_miss_group_kills(unsigned count);
+
+static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static const char CIRCUIT_FILE_JSON[] =
+    "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+    "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
@@ -271,6 +283,175 @@ static int write_test_file(const char *path, const char *text, // NOLINT(bugpron
         ok = false;
     }
     return ok ? 0 : fail_text(label, "write file failed");
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_ok(const char *path, const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    if (!cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_OK
+        || g_circuit_inspect.graph.component_count != 1U
+        || g_circuit_inspect.graph.pin_count != 1U) {
+        return fail_text(label, "control inspection failed");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_file_error(const char *path, const char *root,
+                                             const char *reason, const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = root;
+    if (cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_INPUT
+        || strcmp(g_circuit_inspect.error.category, "invalid_input") != 0
+        || strcmp(g_circuit_inspect.error.reason, reason) != 0
+        || g_circuit_inspect.error.message[0] == '\0'
+        || g_circuit_inspect.error.recovery[0] == '\0'
+        || g_circuit_inspect.graph.component_count != 0U
+        || g_circuit_inspect.graph.pin_count != 0U
+        || g_circuit_inspect.graph.net_count != 0U
+        || g_circuit_inspect.graph.net_pin_count != 0U) {
+        return fail_text(label, "unexpected failure state or partial graph");
+    }
+    return 0;
+}
+
+static int expect_circuit_close_count(unsigned expected, const char *label)
+{
+    if (cp_test_file_close_count() != expected) {
+        return fail_text(label, "unexpected file close count");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int circuit_inspect_root_case(const char *dir, const char *path,
+                                     const char *label)
+{
+    if (geteuid() == 0) {
+        return 0;
+    }
+    if (chmod(dir, 0) != 0) {
+        return fail_text(label, "chmod 000 failed");
+    }
+    int failure = expect_circuit_inspect_file_error(path, dir, "invalid_path",
+                                                    label);
+    if (chmod(dir, S_IRWXU) != 0) {
+        failure += fail_text(label, "chmod restore failed");
+    }
+    return failure;
+}
+
+static int write_circuit_sized_file(const char *path, size_t total,
+                                    const char *label)
+{
+    char block[1024];
+    for (size_t i = 0U; i < sizeof block; ++i) {
+        block[i] = ' ';
+    }
+    size_t used = strlen(CIRCUIT_FILE_JSON);
+    if (total < used) {
+        return fail_text(label, "sized fixture too small");
+    }
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return fail_text(label, "sized fixture open failed");
+    }
+    bool ok = fwrite(CIRCUIT_FILE_JSON, 1U, used, file) == used;
+    for (size_t step = 0U; ok && used < total
+         && step <= (size_t)CP_CIRCUIT_MAX_BYTES / sizeof block + 1U; ++step) {
+        size_t chunk = total - used < sizeof block ? total - used : sizeof block;
+        ok = fwrite(block, 1U, chunk, file) == chunk;
+        used += chunk;
+    }
+    ok = (bool)(fclose(file) == 0 && ok && used == total);
+    return ok ? 0 : fail_text(label, "sized fixture write failed");
+}
+
+/* The first failure wins: an over-budget read stays limit_exceeded when the
+ * single close attempt fails too. */
+static int run_circuit_limit_close_test(const char *path)
+{
+    static const struct {
+        const char *label;
+        const char *reason;
+        size_t extra;
+        bool fail_close;
+    } cases[] = {
+        {"circuit at budget, clean close", NULL, 0U, false},
+        {"circuit at budget, failed close", "unreadable_input", 0U, true},
+        {"circuit over budget, clean close", "limit_exceeded", 1U, false},
+        {"circuit over budget, failed close", "limit_exceeded", 1U, true}
+    };
+    int failure = 0;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *label = cases[i].label;
+        if (write_circuit_sized_file(path,
+                (size_t)CP_CIRCUIT_MAX_BYTES + cases[i].extra, label) != 0) {
+            return failure + 1;
+        }
+        cp_test_reset_faults();
+        if (cases[i].fail_close) {
+            cp_test_fail_next_file_close();
+        }
+        failure += cases[i].reason == NULL
+            ? expect_circuit_inspect_ok(path, label)
+            : expect_circuit_inspect_file_error(path, NULL, cases[i].reason, label);
+        failure += expect_circuit_close_count(1U, label);
+    }
+    cp_test_reset_faults();
+    return failure;
+}
+
+static int run_circuit_file_fault_test(void)
+{
+    const char *label = "circuit inspect file failures";
+    char dir[] = "/tmp/copperline-circuit-fault-XXXXXX";
+    char path[CP_PATH_CAP] = {0};
+    if (mkdtemp(dir) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failure = 0;
+    if (!cp_path_join(path, dir, "circuit.json")
+        || write_test_file(path, CIRCUIT_FILE_JSON, label) != 0) {
+        cleanup_quiet(dir, true);
+        return fail_text(label, "fixture write failed");
+    }
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect control");
+    cp_test_reset_faults();
+    cp_test_fail_next_file_read();
+    failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
+                                                 label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read failure");
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read control");
+    cp_test_reset_faults();
+    cp_test_fail_next_file_close();
+    failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
+                                                 label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close failure");
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close control");
+    cp_test_reset_faults();
+    failure += circuit_inspect_root_case(dir, path, label);
+    failure += run_circuit_limit_close_test(path);
+    if (unlink(path) != 0) {
+        failure += fail_text(label, "unlink failed");
+    }
+    if (cleanup_result(dir, true) != 0) {
+        failure += fail_text(label, "rmdir failed");
+    }
+    return failure;
 }
 
 static bool canonicalize_fixture_root(char path[CP_PATH_CAP])
@@ -749,7 +930,7 @@ static int run_standard_discovery_test(void)
     char link_bad[CP_PATH_CAP];
     bool paths_ok = (bool)(cp_path_join(target_dir, work_root, "target")
         && cp_path_join(bin_dir, target_dir, "bin")
-        && cp_path_join(bad_dir, work_root, "bad\xC3\xA9")
+        && cp_path_join(bad_dir, work_root, "bad\xC2\x85")
         && cp_path_join(target_cli, bin_dir, "kicad-cli")
         && cp_path_join(bad_cli, bad_dir, "kicad-cli")
         && cp_path_join(link_a, work_root, "standard-a")
@@ -3848,6 +4029,384 @@ static int run_stage_boundary_tests(void)
     return failures;
 }
 
+/* Replace a standard stream with one end of a pipe. */
+typedef struct {
+    int saved;
+    int other;
+} StreamSwap;
+
+static bool stream_swap(StreamSwap *swap, int target)
+{
+    int ends[2] = {-1, -1};
+    swap->saved = dup(target);
+    if (pipe(ends) != 0) {
+        return false;
+    }
+    int own = target == STDIN_FILENO ? ends[0] : ends[1];
+    swap->other = target == STDIN_FILENO ? ends[1] : ends[0];
+    return (bool)(swap->saved >= 0 && dup2(own, target) == target
+                  && close(own) == 0);
+}
+
+static bool stream_restore(const StreamSwap *swap, int target)
+{
+    return (bool)(dup2(swap->saved, target) == target
+                  && close(swap->saved) == 0);
+}
+
+static int run_stdin_stream_test(void)
+{
+    const char *label = "stdin stream";
+    char buffer[16] = {0};
+    size_t got = 9U;
+    StreamSwap swap = {-1, -1};
+    int failures = check_bool(stream_swap(&swap, STDIN_FILENO), label, "pipe");
+    failures += check_bool(cp_platform_stdin_open(), label, "open");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_EMPTY && got == 0U, label, "empty without wait");
+    failures += check_bool(write(swap.other, "a\r\nb", 4U) == 4, label, "write");
+    cp_test_set_eintr(3U);
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, true,
+        &got) == CP_STREAM_DATA && got == 4U
+        && memcmp(buffer, "a\r\nb", 4U) == 0, label, "bytes after EINTR");
+    failures += check_bool(write(swap.other, "xyz", 3U) == 3, label, "write");
+    failures += check_bool(cp_platform_stdin_read(buffer, 2U, false, &got)
+        == CP_STREAM_DATA && got == 2U, label, "capacity");
+    failures += check_bool(close(swap.other) == 0, label, "close");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_DATA && got == 1U, label, "rest after close");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_END && got == 0U, label, "end");
+    failures += check_bool(close(STDIN_FILENO) == 0
+        && !cp_platform_stdin_open()
+        && cp_platform_stdin_read(buffer, sizeof buffer, false, &got)
+        == CP_STREAM_ERROR, label, "closed descriptor");
+    failures += check_bool(cp_platform_stdin_read(NULL, 1U, false, &got)
+        == CP_STREAM_ERROR, label, "no buffer");
+    failures += check_bool(stream_restore(&swap, STDIN_FILENO), label, "restore");
+    return failures;
+}
+
+/* Read len bytes and compare them. The alarm ends a reader that waits for data
+ * that does not come. */
+static bool read_exactly(int fd, const char *expected, size_t len)
+{
+    char part[1024];
+    size_t used = 0U;
+    (void)alarm(30U);
+    while (used < len) {
+        size_t want = len - used < sizeof part ? len - used : sizeof part;
+        ssize_t got = read(fd, part, want);
+        if (got <= 0 || memcmp(part, expected + used, (size_t)got) != 0) {
+            return false;
+        }
+        used += (size_t)got;
+    }
+    return true;
+}
+
+static int run_stdout_stream_test(void)
+{
+    const char *label = "stdout stream";
+    static char data[20000]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    for (size_t i = 0U; i < sizeof data; ++i) {
+        data[i] = (char)('a' + (int)(i % 26U));
+    }
+    StreamSwap swap = {-1, -1};
+    int swapped = check_bool(stream_swap(&swap, STDOUT_FILENO), label, "pipe");
+    /* A pipe can hold less than the data, for example 16384 bytes on macOS, so
+     * another process reads while this one writes. */
+    pid_t reader = fork();
+    if (reader == 0) {
+        _exit(read_exactly(swap.other, data, sizeof data) ? 0 : 1);
+    }
+    cp_test_set_short_writes(7U);
+    cp_test_set_write_eintr(3U);
+    bool wrote = (bool)(reader > 0
+                        && cp_platform_stdout_write(data, sizeof data));
+    int status = -1;
+    bool same = (bool)(reader > 0 && waitpid(reader, &status, 0) == reader
+                       && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    /* Fill the pipe and never read it. */
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    bool nonblocking = (bool)(fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK)
+                              == 0);
+    bool filled = true;
+    for (unsigned i = 0U; i < 1000U && filled; ++i) {
+        filled = (bool)(write(STDOUT_FILENO, data, 4096U) > 0);
+    }
+    bool stalled = !cp_platform_stdout_write(data, 5000U);
+    bool closed = (bool)(close(swap.other) == 0);
+    bool gone = !cp_platform_stdout_write("x", 1U);
+    bool shut = (bool)(close(STDOUT_FILENO) == 0
+                       && !cp_platform_stdout_open()
+                       && !cp_platform_stdout_write("x", 1U));
+    int failures = swapped + check_bool(stream_restore(&swap, STDOUT_FILENO),
+                                        label, "restore");
+    failures += check_bool(wrote && same, label, "partial writes");
+    failures += check_bool(nonblocking && !filled && stalled, label,
+                           "a stalled reader ends the write");
+    failures += check_bool(closed && gone, label, "no reader");
+    failures += check_bool(shut, label, "closed descriptor");
+    failures += check_bool(!cp_platform_stdout_write(NULL, 1U), label, "no data");
+    failures += check_bool(cp_platform_stdout_open(), label, "open");
+    return failures;
+}
+
+enum { SIGNAL_MARK = 9 };
+
+/* The child writes its process ID, which is also the number of its group, to
+ * the descriptor SIGNAL_MARK. Each process of the group holds that descriptor,
+ * so the end of the pipe shows that no process is left. */
+typedef struct {
+    const char *label;
+    const char *script;
+    unsigned delay_ms;
+    /* The number of group signals that reach only the leader, as if the other
+     * processes were still in the fork call that made them. */
+    unsigned missed;
+} SignalCase;
+
+#define FORK_LOOP "i=0; while [ $i -lt 40 ]; do sleep 30 & i=$((i+1)); done; wait"
+
+static void signal_runner(const SignalCase *item, unsigned timeout_ms,
+                          const char *root)
+{
+    const char *const argv[] = {"/bin/sh", "-c", item->script, NULL};
+    char text[16] = {0};
+    size_t length = 0U;
+    int code = 0;
+    cp_test_miss_group_kills(item->missed);
+    CpSpawnResult result = cp_platform_spawn_capture(argv, timeout_ms, root,
+        root, text, sizeof text, &length, &code);
+    _exit(result == CP_SPAWN_OK ? 0 : result == CP_SPAWN_TIMEOUT ? 3 : 1);
+}
+
+static bool read_group(int fd, long *group)
+{
+    char byte = 0;
+    *group = 0L;
+    while (read(fd, &byte, 1U) == 1) {
+        if (byte == '\n') {
+            return *group > 1L;
+        }
+        if (byte < '0' || byte > '9' || *group > 99999999L) {
+            return false;
+        }
+        *group = *group * 10L + (byte - '0');
+    }
+    return false;
+}
+
+/* Read to the end without poll, so that a defect of poll cannot look like a
+ * process that is left. */
+static bool pipe_ends(int fd)
+{
+    char part[64];
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        return false;
+    }
+    for (unsigned i = 0U; i < 2500U; ++i) {
+        ssize_t got = read(fd, part, sizeof part);
+        if (got == 0) {
+            return true;
+        }
+        if (got < 0) {
+            cp_platform_sleep_ms(2U);
+        }
+    }
+    return false;
+}
+
+/* Name each process that is left, so that the log of a hosted job is a proof. */
+static void show_survivors(int fd, long group)
+{
+    char command[256];
+    struct pollfd item = {fd, POLLIN, 0};
+    int ready = poll(&item, 1U, 0);
+    int alive = kill((pid_t)-group, 0);
+    int reason = errno;
+    if (fprintf(stderr, "group %ld: poll %d events %d, kill 0 gives %d errno %d\n"
+                "PID PPID PGID STAT COMMAND\n", group, ready,
+                (int)item.revents, alive, alive == 0 ? 0 : reason) < 0
+        || snprintf(command, sizeof command,
+            "ps -A -o pid= -o ppid= -o pgid= -o stat= -o command= "
+            "| awk '$3 == %ld || /[s]leep 30/' >&2", group) <= 0) {
+        return;
+    }
+    pid_t shell = fork();
+    if (shell == 0) {
+        (void)execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(1);
+    }
+    int status = 0;
+    if (shell < 0 || waitpid(shell, &status, 0) != shell) {
+        return;
+    }
+    (void)kill((pid_t)-group, SIGKILL);
+}
+
+/* Run a child and send one signal, or none for number 0. expected is the
+ * exit status of a runner that does not end by the signal. */
+static int signal_case(const SignalCase *item, int number, bool ignored, // NOLINT(bugprone-easily-swappable-parameters)
+                       int expected)
+{
+    const char *label = item->label;
+    int ends[2] = {-1, -1};
+    if (pipe(ends) != 0) {
+        return fail_text(label, "pipe");
+    }
+    pid_t runner = fork();
+    if (runner == 0) {
+        const struct rlimit none = {0U, 0U};
+        (void)close(ends[0]);
+        bool ready = (bool)(setrlimit(RLIMIT_CORE, &none) == 0
+                            && (number == 0
+                                || signal(number, ignored ? SIG_IGN : SIG_DFL)
+                                   != SIG_ERR)
+                            && dup2(ends[1], SIGNAL_MARK) == SIGNAL_MARK
+                            && (ends[1] == SIGNAL_MARK || close(ends[1]) == 0));
+        if (ready) {
+            signal_runner(item, expected == 3 ? 200U : 20000U, "/usr");
+        }
+        _exit(2);
+    }
+    long group = 0L;
+    int status = 0;
+    bool started = (bool)(close(ends[1]) == 0 && runner > 0
+                          && read_group(ends[0], &group));
+    if (item->delay_ms > 0U) {
+        cp_platform_sleep_ms(item->delay_ms);
+    }
+    bool sent = (bool)(started && (number == 0 || kill(runner, number) == 0));
+    bool waited = (bool)(runner > 0 && waitpid(runner, &status, 0) == runner);
+    int failures = check_bool(started && sent && waited, label, "started");
+    failures += check_bool(number == 0 || ignored
+        ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == expected)
+        : (bool)(WIFSIGNALED(status) && WTERMSIG(status) == number), label,
+        "status of the process");
+    if (!pipe_ends(ends[0])) {
+        failures += fail_text(label, "no process is left");
+        show_survivors(ends[0], group);
+    }
+    return failures + check_bool(close(ends[0]) == 0, label, "close");
+}
+
+/* The signal arrives before, during and after the child starts processes. */
+static int run_signal_moments(int number)
+{
+    static const SignalCase cases[] = {
+        {"signal before a fork",
+         "echo $$ >&9; i=0; while [ $i -lt 9000 ]; do i=$((i+1)); done; sleep 30 & wait",
+         0U, 0U},
+        {"signal at a fork", "echo $$ >&9; sleep 30 & wait", 0U, 0U},
+        {"signal during forks", "echo $$ >&9; " FORK_LOOP, 0U, 0U},
+        {"signal later during forks", "echo $$ >&9; " FORK_LOOP, 3U, 0U},
+        {"signal during nested forks",
+         "echo $$ >&9; (" FORK_LOOP ") & " FORK_LOOP, 2U, 0U},
+        {"signal after a fork", "sleep 30 & echo $$ >&9; wait", 0U, 0U},
+        {"signal and one missed kill", "sleep 30 & echo $$ >&9; wait", 0U, 1U},
+        {"signal and more missed kills", "sleep 30 & echo $$ >&9; wait", 0U, 7U}
+    };
+    static const SignalCase ignored = {"ignored signal",
+        "echo $$ >&9; sleep 0.2", 0U, 0U};
+    int failures = signal_case(&ignored, number, true, 0);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        failures += signal_case(&cases[i], number, false, 0);
+    }
+    return failures;
+}
+
+/* The same settlement stops the group after a timeout and after a leader that
+ * leaves a process. */
+static int run_settlement_test(void)
+{
+    static const SignalCase left = {"leader leaves a process",
+        "sleep 30 & echo $$ >&9", 0U, 3U};
+    static const SignalCase late = {"timeout", "sleep 30 & echo $$ >&9; wait",
+        0U, 3U};
+    return signal_case(&left, 0, false, 0) + signal_case(&late, 0, false, 3);
+}
+
+static int run_signal_test(void)
+{
+    static const int numbers[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    const char *label = "signal state";
+    int failures = run_settlement_test();
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        failures += run_signal_moments(numbers[i]);
+    }
+    const char *const argv[] = {"/bin/echo", "ok", NULL};
+    char text[16] = {0};
+    size_t length = 0U;
+    int code = 0;
+    struct sigaction before[4];
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        failures += check_bool(sigaction(numbers[i], NULL, &before[i]) == 0,
+                               label, "before");
+    }
+    failures += check_bool(cp_platform_spawn_capture(argv, 5000U, "/usr",
+        "/usr", text, sizeof text, &length, &code) == CP_SPAWN_OK, label,
+        "child");
+    sigset_t mask;
+    bool masked = (bool)(sigprocmask(SIG_SETMASK, NULL, &mask) != 0);
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        struct sigaction action;
+        failures += check_bool(!masked && sigismember(&mask, numbers[i]) == 0
+            && sigaction(numbers[i], NULL, &action) == 0
+            && action.sa_handler == before[i].sa_handler, label,
+            "the caller keeps its signal state");
+    }
+    return failures;
+}
+
+static bool interrupt_after(void *context)
+{
+    unsigned *left = (unsigned *)context;
+    if (*left == 0U) {
+        return true;
+    }
+    (*left)--;
+    return false;
+}
+
+static int run_interrupt_test(void)
+{
+    const char *label = "interrupt";
+    CpPlatformFile file;
+    char buffer[64] = {0};
+    size_t got = 0U;
+    int code = 0;
+    unsigned left = 1U;
+    uint64_t start = 0U;
+    uint64_t stop = 0U;
+    cp_platform_set_interrupt(interrupt_after, &left);
+    int failures = check_bool(cp_platform_file_open(&file, NULL,
+        "/etc/passwd") == CP_FILE_OK, label, "open");
+    failures += check_bool(cp_platform_file_read(&file, buffer, sizeof buffer,
+        &got) == CP_FILE_UNREADABLE && got == 0U, label, "read stops");
+    failures += check_bool(cp_platform_file_close(&file), label, "close");
+    left = 9U;
+    failures += check_bool(cp_platform_file_open(&file, NULL, "/etc/passwd")
+        == CP_FILE_UNREADABLE && cp_platform_interrupted(), label,
+        "the stop stays");
+    left = 5U;
+    cp_platform_set_interrupt(interrupt_after, &left);
+    const char *const arguments[] = {"/bin/sleep", "20", NULL};
+    failures += check_bool(cp_platform_clock_ms(&start), label, "clock");
+    failures += check_bool(cp_platform_spawn_capture(arguments, 15000U, "/etc",
+        "/etc", buffer, sizeof buffer, &got, &code) == CP_SPAWN_TIMEOUT, label,
+        "the child stops");
+    failures += check_bool(cp_platform_clock_ms(&stop) && stop - start < 5000U,
+                           label, "the stop is early");
+    cp_platform_set_interrupt(NULL, NULL);
+    failures += check_bool(!cp_platform_interrupted()
+        && cp_platform_file_open(&file, NULL, "/etc/passwd") == CP_FILE_OK
+        && cp_platform_file_close(&file), label, "no check");
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -3861,9 +4420,12 @@ int main(int argc, char **argv)
         return run_args_probe(argc, argv);
     }
     int failures = 0;
+    failures += run_interrupt_test();
+    failures += run_signal_test();
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
+    failures += run_circuit_file_fault_test();
     failures += run_rename_no_replace_test();
     failures += run_rename_fail_closed_test();
     failures += run_write_adapter_tests();
@@ -3880,6 +4442,9 @@ int main(int argc, char **argv)
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);
+    failures += check_bool(cp_platform_output_init(), "output", "init");
+    failures += run_stdin_stream_test();
+    failures += run_stdout_stream_test();
 #ifdef COPPERLINE_PLATFORM_LINUX
     failures += run_proc_group_scan_test();
     failures += run_subreaper_zombie_test(argc > 0 ? argv[0] : NULL);

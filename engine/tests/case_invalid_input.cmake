@@ -128,8 +128,19 @@ cp_prepare_project("${nonascii_path}")
 cp_snapshot("${nonascii_path}" nonascii_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out12 err12 res12
   inspect "${nonascii_path}" --part R1)
-cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
-  "non-ASCII project path")
+# The POSIX adapter passes UTF-8 paths unchanged. The Windows adapter does not.
+if(WIN32)
+  cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
+    "non-ASCII project path")
+else()
+  cp_assert_eq("${res12}" "0" "non-ASCII project path exit (${out12})")
+  cp_json_assert_eq("${out12}" "10k" "non-ASCII project path" "selection" "value")
+  string(ASCII 194 133 control_suffix)
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out12 err12 res12
+    inspect "${nonascii_path}${control_suffix}" --part R1)
+  cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
+    "control character in a path")
+endif()
 cp_snapshot("${nonascii_path}" nonascii_after)
 cp_assert_unchanged("${nonascii_before}" "${nonascii_after}"
   "non-ASCII path preservation")
@@ -140,8 +151,13 @@ file(RENAME "${base}/ascii-project-nonascii-file/inspect-mini.kicad_pro"
 cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out13 err13 res13
   inspect "${base}/ascii-project-nonascii-file" --part R1)
-cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
-  "invalid_project_path" "non-ASCII project file name")
+if(WIN32)
+  cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
+    "invalid_project_path" "non-ASCII project file name")
+else()
+  cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
+    "missing_sheet" "non-ASCII project file name without its sheet")
+endif()
 cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_after)
 cp_assert_unchanged("${nonascii_file_before}" "${nonascii_file_after}"
   "non-ASCII file name preservation")
@@ -277,6 +293,41 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n3 err_n3 res_n3
   inspect "${base}/usage-project" --net --part R1)
 cp_expect_error("${res_n3}" "${out_n3}" "2" "invalid_input" "usage"
   "missing net value before option")
+
+# --circuit-json is a known option; --net cannot consume it as a value.
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n4 err_n4 res_n4
+  inspect "${base}/usage-project" --net --circuit-json)
+cp_expect_error("${res_n4}" "${out_n4}" "2" "invalid_input" "usage"
+  "net consumes circuit-json option")
+cp_json_assert_eq("${out_n4}" "copperline.inspect.v1"
+  "net circuit-json schema" "schema")
+cp_json_assert_eq("${out_n4}" "inspect" "net circuit-json operation"
+  "operation")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n5 err_n5 res_n5
+  inspect --net --circuit-json "${base}/usage-project")
+cp_expect_error("${res_n5}" "${out_n5}" "2" "invalid_input" "usage"
+  "circuit-json consumed as net before project")
+cp_json_assert_eq("${out_n5}" "copperline.inspect.v1"
+  "net circuit-json before project schema" "schema")
+cp_json_assert_eq("${out_n5}" "inspect"
+  "net circuit-json before project operation" "operation")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n6 err_n6 res_n6
+  inspect --net --circuit-json "${FIXTURES}/circuit-json/dual-follower.json")
+cp_expect_error("${res_n6}" "${out_n6}" "2" "invalid_input" "usage"
+  "circuit-json consumed as net before file")
+cp_json_assert_eq("${out_n6}" "copperline.inspect.v1"
+  "net circuit-json before file schema" "schema")
+cp_json_assert_eq("${out_n6}" "inspect"
+  "net circuit-json before file operation" "operation")
+
+# Display names that start with '-' remain valid net values.
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n7 err_n7 res_n7
+  inspect "${base}/usage-project" --net -5V)
+cp_assert_eq("${res_n7}" "0" "dash net query exit (${err_n7})")
+cp_json_assert_eq("${out_n7}" "copperline.inspect.v1" "dash net schema"
+  "schema")
+cp_json_assert_on("${out_n7}" "dash net ok" "ok")
+cp_json_assert_eq("${out_n7}" "-5V" "dash net query" "selection" "query")
 
 # Windows case-sensitive sibling directories must not compare equal when
 # confining sheet resolution.

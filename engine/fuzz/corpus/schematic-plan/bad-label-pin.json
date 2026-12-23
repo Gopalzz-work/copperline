@@ -1,0 +1,106 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "dual-switch",
+  "circuit": "dual-switch.json",
+  "parts": [
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    },
+    {
+      "id": "switch",
+      "record": "switch.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "c_u1",
+      "part": "switch",
+      "fitted": true
+    },
+    {
+      "component": "c_r9",
+      "part": "resistor",
+      "value": "4k7 \"1%\"",
+      "fitted": false
+    },
+    {
+      "component": "c_a_r1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_a_r2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_a_r3",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_b_r1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_b_r2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_b_r3",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    }
+  ],
+  "sheets": [
+    {
+      "file": "channel",
+      "title": "Channel",
+      "instances": [
+        "/CH_A",
+        "/CH_B"
+      ],
+      "labels": [
+        {
+          "name": "OUT",
+          "component": "R1",
+          "pin": 1.5
+        },
+        {
+          "name": "MID",
+          "component": "R1",
+          "pin": 2
+        }
+      ]
+    },
+    {
+      "file": "filter",
+      "instances": [
+        "/CH_A/FILTER"
+      ],
+      "labels": [
+        {
+          "name": "IN",
+          "component": "R2",
+          "pin": 2
+        }
+      ]
+    }
+  ],
+  "no_connects": [
+    "p_r9_2"
+  ],
+  "power_flags": [
+    "VDD",
+    "GND"
+  ]
+}

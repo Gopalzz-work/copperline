@@ -1,0 +1,81 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/requirements/brief.md",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [
+        {
+          "reference": "brief#output",
+          "excerpt": "The 24 V input supply shall produce 5 V for the panel controller."
+        },
+        {
+          "reference": "brief#load",
+          "excerpt": "The supply shall deliver 2 A."
+        }
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": 4.75, "unit": "V"},
+        "max": {"value": 5.25, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "input", "min": 24, "max": 24, "unit": "V"},
+            {"name": "load", "min": 2, "max": 2, "unit": "A"},
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "input", "min": 22, "max": 26, "unit": "V"},
+            {"name": "load", "min": 2.5, "max": 2.5, "unit": "A"},
+            {"name": "ambient", "min": 85, "max": 85, "unit": "degC"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "transient",
+          "conditions": [
+            {"name": "input", "min": 24, "max": 24, "unit": "V"},
+            {"name": "load", "min": 3, "max": 3, "unit": "A"},
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "peak"}
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:dc-load",
+          "kind": "simulation",
+          "required_at": ["schematic"]
+        },
+        {
+          "name": "bench:dc-load",
+          "kind": "bench",
+          "required_at": ["production"]
+        }
+      ],
+      "mandatory": true
+    }
+  ],
+  "resolutions": [
+    {
+      "requirement_id": "PWR-01",
+      "source_reference": "brief#load",
+      "source_excerpt": "The supply shall deliver 2 A.",
+      "subject": "+5V",
+      "point": "nominal",
+      "condition_name": "load",
+      "min": {"value": 2, "unit": "A"},
+      "max": {"value": 2, "unit": "A"},
+      "resolved_mode": "continuous",
+      "resolution_source": "engineer:review-1"
+    }
+  ]
+}

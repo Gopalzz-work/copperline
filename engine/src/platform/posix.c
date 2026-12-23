@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -22,7 +23,8 @@ extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variab
 /* POSIX subprocess and process-group settlement budgets. */
 enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
-       POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500 };
+       POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
+       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8 };
 
 #ifdef COPPERLINE_TEST_FAULTS
 enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
@@ -35,6 +37,9 @@ static unsigned cp_test_write_eintr_remaining; // NOLINT(cppcoreguidelines-avoid
 static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
@@ -45,6 +50,14 @@ void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
 bool cp_test_close_fault(const CpPlatformFile *file);
 void cp_test_set_rename_unsupported(bool unavailable);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
+void cp_test_miss_group_kills(unsigned count);
+
+void cp_test_miss_group_kills(unsigned count)
+{
+    cp_test_missed_group_kills = count;
+}
 
 void cp_test_set_rename_unsupported(bool unavailable)
 {
@@ -167,6 +180,19 @@ void cp_test_reset_faults(void)
     cp_test_write_eintr_remaining = 0U;
     cp_test_short_writes = 0U;
     cp_test_rename_unavailable = false;
+    cp_test_file_read_failures = 0U;
+    cp_test_file_close_failures = 0U;
+    cp_test_missed_group_kills = 0U;
+}
+
+void cp_test_fail_next_file_read(void)
+{
+    cp_test_file_read_failures = 1U;
+}
+
+void cp_test_fail_next_file_close(void)
+{
+    cp_test_file_close_failures = 1U;
 }
 
 void cp_test_set_eintr(unsigned count)
@@ -303,7 +329,7 @@ static bool posix_name_ok(const char *name)
 {
     if (name == NULL || name[0] == '\0' || name[0] == '/'
         || cp_text_is(name, ".") || cp_text_is(name, "..")
-        || !cp_printable(name)) {
+        || !cp_text_is_path(name)) {
         return false;
     }
     for (size_t i = 0U; i < CP_NAME_CAP; ++i) {
@@ -324,10 +350,20 @@ static void close_quiet(int fd)
     }
 }
 
+bool cp_platform_path_ok(const char *path)
+{
+    return cp_text_is_path(path);
+}
+
+bool cp_platform_arguments_ok(void)
+{
+    return true;
+}
+
 CpFileKind cp_platform_path_kind(const char *path)
 {
     struct stat info = {0};
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_FS_ERROR;
     }
     if (stat(path, &info) != 0) {
@@ -352,10 +388,10 @@ bool cp_platform_is_absolute(const char *path)
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path)
 {
     char resolved[4096] = {0};
-    if (out == NULL || !cp_printable(path) || realpath(path, resolved) == NULL) {
+    if (out == NULL || !cp_text_is_path(path) || realpath(path, resolved) == NULL) {
         return false;
     }
-    return (bool)(cp_printable(resolved) && cp_copy(out, CP_PATH_CAP, resolved));
+    return (bool)(cp_text_is_path(resolved) && cp_copy(out, CP_PATH_CAP, resolved));
 }
 
 bool cp_platform_paths_equal(const char *left, const char *right)
@@ -427,6 +463,29 @@ bool cp_platform_clock_ms(uint64_t *now)
     return true;
 }
 
+static void broken_pipe_caught(int signal_number)
+{
+    (void)signal_number;
+}
+
+/* Catch SIGPIPE instead of ignoring it. An ignored signal stays ignored after
+ * exec, so kicad-cli would inherit it. A caught signal returns to its default
+ * action. A SIGPIPE that the caller already ignores stays ignored. */
+bool cp_platform_output_init(void)
+{
+    struct sigaction action;
+    if (sigaction(SIGPIPE, NULL, &action) != 0) {
+        return false;
+    }
+    if (action.sa_handler == SIG_IGN) {
+        return true;
+    }
+    action.sa_handler = broken_pipe_caught;
+    action.sa_flags = SA_RESTART;
+    return (bool)(sigemptyset(&action.sa_mask) == 0
+                  && sigaction(SIGPIPE, &action, NULL) == 0);
+}
+
 void cp_platform_sleep_ms(unsigned ms)
 {
     struct timespec request = {0, 0};
@@ -445,7 +504,7 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
     char canonical_path[CP_PATH_CAP];
     const char *source = standard_root ? "standard_root" : "path";
     if (out == NULL || count == NULL || *count >= max || path == NULL
-        || !cp_printable(path) || !cp_platform_is_absolute(path)
+        || !cp_text_is_path(path) || !cp_platform_is_absolute(path)
         || !cp_platform_canonical(canonical_path, path)) {
         return;
     }
@@ -511,7 +570,7 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
         dir[i] = value[start + i];
     }
     dir[end - start] = '\0';
-    if (cp_platform_is_absolute(dir) && cp_printable(dir)
+    if (cp_platform_is_absolute(dir) && cp_text_is_path(dir)
         && cp_path_join(candidate, dir, "kicad-cli")
         && cp_platform_path_kind(candidate) == CP_FS_FILE) {
         add_found(out, max, count, candidate, false);
@@ -611,7 +670,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
     if (count != NULL) {
         *count = 0U;
     }
-    if (directory == NULL || names == NULL || max == 0U || !cp_printable(directory)) {
+    if (directory == NULL || names == NULL || max == 0U || !cp_text_is_path(directory)) {
         return CP_SCAN_ERROR;
     }
     int dir_fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -679,7 +738,7 @@ CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NO
     file->handle = NULL;
     file->writable = false;
     file->name[0] = '\0';
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path) || cp_platform_interrupted()) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -734,6 +793,15 @@ CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
     if (file == NULL || file->fd < 0 || buffer == NULL || cap == 0U || got == NULL) {
         return CP_FILE_UNREADABLE;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_file_read_failures > 0U) {
+        cp_test_file_read_failures--;
+        return CP_FILE_UNREADABLE;
+    }
+#endif
+    if (cp_platform_interrupted()) {
+        return CP_FILE_UNREADABLE;
+    }
     ssize_t result = read_bounded_retry(file->fd, buffer, cap);
     if (result < 0) {
         return CP_FILE_UNREADABLE;
@@ -754,6 +822,10 @@ bool cp_platform_file_close(CpPlatformFile *file)
     file->fd = -1;
 #ifdef COPPERLINE_TEST_FAULTS
     bool fault = cp_test_close_fault(file);
+    if (cp_test_file_close_failures > 0U) {
+        cp_test_file_close_failures--;
+        fault = true;
+    }
     return (bool)(result == 0 && !fault);
 #else
     return result == 0;
@@ -762,7 +834,7 @@ bool cp_platform_file_close(CpPlatformFile *file)
 
 CpDirResult cp_platform_mkdir(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_DIR_ERROR;
     }
     if (mkdir(path, 0755) == 0) {
@@ -823,7 +895,7 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // 
     file->handle = NULL;
     file->writable = true;
     file->name[0] = '\0';
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -899,10 +971,108 @@ CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
     return CP_FILE_OK;
 }
 
+/* A shorter limit keeps the test of a stalled reader fast. */
+#ifdef COPPERLINE_TEST_FAULTS
+enum { POSIX_STALL_MS = 2 * CP_STREAM_WAIT_MS };
+#else
+enum { POSIX_STALL_MS = CP_STREAM_STALL_MS };
+#endif
+
+/* A pipe that is ready takes at least PIPE_BUF bytes without a block. */
+#ifdef PIPE_BUF
+enum { POSIX_PIPE_CHUNK = PIPE_BUF };
+#else
+enum { POSIX_PIPE_CHUNK = 512 };
+#endif
+
+bool cp_platform_stdin_open(void)
+{
+    return (bool)(fcntl(STDIN_FILENO, F_GETFD) != -1);
+}
+
+bool cp_platform_stdout_open(void)
+{
+    return (bool)(fcntl(STDOUT_FILENO, F_GETFD) != -1);
+}
+
+/* Return 1 when fd is ready, 0 when it is not and -1 on an error. */
+static int stream_ready(int fd, short event, int timeout_ms) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct pollfd item = {fd, event, 0};
+    int ready = poll(&item, 1U, timeout_ms);
+    if (ready < 0) {
+        return errno == EINTR ? 0 : -1;
+    }
+    if (ready == 0) {
+        return 0;
+    }
+    return (item.revents & POLLNVAL) != 0 ? -1 : 1;
+}
+
+CpStreamStatus cp_platform_stdin_read(char *buffer, size_t cap, bool wait,
+                                      size_t *got)
+{
+    if (buffer == NULL || cap == 0U || got == NULL) {
+        return CP_STREAM_ERROR;
+    }
+    *got = 0U;
+    int ready = stream_ready(STDIN_FILENO, POLLIN,
+                             wait ? (int)CP_STREAM_WAIT_MS : 0);
+    if (ready <= 0) {
+        return ready == 0 ? CP_STREAM_EMPTY : CP_STREAM_ERROR;
+    }
+    ssize_t count = read_bounded_retry(STDIN_FILENO, buffer, cap);
+    if (count > 0) {
+        *got = (size_t)count;
+        return CP_STREAM_DATA;
+    }
+    if (count == 0) {
+        return CP_STREAM_END;
+    }
+    return errno == EAGAIN || errno == EINTR ? CP_STREAM_EMPTY
+                                             : CP_STREAM_ERROR;
+}
+
+bool cp_platform_stdout_write(const char *data, size_t len)
+{
+    if (data == NULL && len != 0U) {
+        return false;
+    }
+    size_t offset = 0U;
+    unsigned stalled = 0U;
+    while (offset < len) {
+        int ready = stream_ready(STDOUT_FILENO, POLLOUT, CP_STREAM_WAIT_MS);
+        if (ready < 0) {
+            return false;
+        }
+        ssize_t part = 0;
+        if (ready > 0) {
+            size_t rest = len - offset;
+            part = write_chunk_retry(STDOUT_FILENO, data + offset,
+                rest > (size_t)POSIX_PIPE_CHUNK ? (size_t)POSIX_PIPE_CHUNK
+                                                : rest);
+        }
+        if (part < 0 && errno != EAGAIN) {
+            return false;
+        }
+        if (part > 0) {
+            offset += (size_t)part;
+            stalled = 0U;
+            continue;
+        }
+        stalled++;
+        if (stalled * (unsigned)CP_STREAM_WAIT_MS
+            >= (unsigned)POSIX_STALL_MS) {
+            return false;
+        }
+    }
+    return true;
+}
+
 CpEntryKind cp_platform_entry_kind(const char *path)
 {
     struct stat info = {0};
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_ENTRY_ERROR;
     }
     if (lstat(path, &info) != 0) {
@@ -920,7 +1090,7 @@ CpEntryKind cp_platform_entry_kind(const char *path)
 
 bool cp_platform_remove_link(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (unlink(path) == 0) {
@@ -931,7 +1101,7 @@ bool cp_platform_remove_link(const char *path)
 
 bool cp_platform_unlink(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (unlink(path) == 0) {
@@ -942,7 +1112,7 @@ bool cp_platform_unlink(const char *path)
 
 bool cp_platform_rmdir(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (rmdir(path) == 0) {
@@ -953,7 +1123,7 @@ bool cp_platform_rmdir(const char *path)
 
 bool cp_platform_rename(const char *from, const char *to)
 {
-    if (!cp_printable(from) || !cp_printable(to)) {
+    if (!cp_text_is_path(from) || !cp_text_is_path(to)) {
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS
@@ -974,7 +1144,7 @@ bool cp_platform_rename(const char *from, const char *to)
 bool cp_platform_file_size(const char *path, unsigned long long *size)
 {
     struct stat info = {0};
-    if (size == NULL || !cp_printable(path) || stat(path, &info) != 0
+    if (size == NULL || !cp_text_is_path(path) || stat(path, &info) != 0
         || !S_ISREG(info.st_mode) || info.st_size < 0) {
         return false;
     }
@@ -984,7 +1154,7 @@ bool cp_platform_file_size(const char *path, unsigned long long *size)
 
 bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
 {
-    if (identity == NULL || !cp_printable(path)) {
+    if (identity == NULL || !cp_text_is_path(path)) {
         return false;
     }
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -997,6 +1167,17 @@ bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
         ok = false;
     }
     if (!ok) {
+        return false;
+    }
+    identity->part1 = (uint64_t)info.st_dev;
+    identity->part2 = (uint64_t)info.st_ino;
+    return true;
+}
+
+bool cp_platform_path_identity(const char *path, CpDirIdentity *identity)
+{
+    struct stat info = {0};
+    if (identity == NULL || !cp_text_is_path(path) || stat(path, &info) != 0) {
         return false;
     }
     identity->part1 = (uint64_t)info.st_dev;
@@ -1029,7 +1210,7 @@ bool cp_platform_dir_close(CpDirRef *dir)
 
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
 {
-    if (dir == NULL || !cp_printable(path)) {
+    if (dir == NULL || !cp_text_is_path(path)) {
         return false;
     }
     cp_platform_dir_init(dir);
@@ -1584,7 +1765,7 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
 
 bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
 {
-    if (!cp_printable(root) || owned == NULL) {
+    if (!cp_text_is_path(root) || owned == NULL) {
         return false;
     }
     char parent_path[CP_PATH_CAP];
@@ -1638,7 +1819,9 @@ static bool path_in_forbidden(const char *forbidden, const char *path)
 
 static int create_capture_fd(const char *project_root, const char *library_root)
 {
-    char directory[CP_ENV_CAP];
+    /* The compiler can merge this function into its caller. Then a buffer on
+     * the stack stays there while the child runs. One child runs at a time. */
+    static char directory[CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char canonical[CP_PATH_CAP];
     char pattern[CP_PATH_CAP];
     const char *base = "/tmp";
@@ -1684,7 +1867,87 @@ static int create_capture_fd(const char *project_root, const char *library_root)
     return fd;
 }
 
-static bool spawn_child(char *const *args, int output_fd, pid_t *pid_out)
+/* The signals that ask a process to end. */
+enum { END_SIGNALS = 4 };
+static const int end_signals[END_SIGNALS] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+
+/* The first end signal that arrived while a child runs, or 0. The handler only
+ * records the signal. It does not know the child, so it cannot stop a process
+ * group that no longer exists or that another program now uses. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static volatile sig_atomic_t end_signal;
+
+static void end_requested(int number)
+{
+    if (end_signal == 0) {
+        end_signal = number;
+    }
+}
+
+typedef struct {
+    sigset_t blocked;
+    sigset_t mask;
+    struct sigaction before[END_SIGNALS];
+    bool changed[END_SIGNALS];
+} EndGuard;
+
+/* Hold the signals back, so that none can arrive between the start of a child
+ * and the change of the handlers. */
+static bool guard_block(EndGuard *guard)
+{
+    bool ok = sigemptyset(&guard->blocked) == 0;
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        guard->changed[i] = false;
+        ok = (bool)(ok && sigaddset(&guard->blocked, end_signals[i]) == 0);
+    }
+    return (bool)(ok
+        && pthread_sigmask(SIG_BLOCK, &guard->blocked, &guard->mask) == 0);
+}
+
+static void guard_release(const EndGuard *guard)
+{
+    (void)pthread_sigmask(SIG_SETMASK, &guard->mask, NULL);
+}
+
+/* Use the handler only for a signal with the default action. A signal that the
+ * caller ignores stays ignored. */
+static void guard_start(EndGuard *guard)
+{
+    end_signal = 0;
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        struct sigaction action = {0};
+        action.sa_handler = end_requested;
+        action.sa_mask = guard->blocked;
+        guard->changed[i] = (bool)(
+            sigaction(end_signals[i], NULL, &guard->before[i]) == 0
+            && guard->before[i].sa_handler == SIG_DFL
+            && sigaction(end_signals[i], &action, NULL) == 0);
+    }
+    guard_release(guard);
+}
+
+/* Restore the signals after the end of the child and its group. If a signal
+ * asked for the end, this process now ends by its default action. The raised
+ * signal waits until the release. */
+static void guard_stop(const EndGuard *guard)
+{
+    (void)pthread_sigmask(SIG_BLOCK, &guard->blocked, NULL);
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        if (guard->changed[i]) {
+            (void)sigaction(end_signals[i], &guard->before[i], NULL);
+        }
+    }
+    int number = (int)end_signal;
+    end_signal = 0;
+    if (number != 0) {
+        (void)raise(number);
+    }
+    guard_release(guard);
+}
+
+/* mask is the signal mask of the child. */
+static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
+                        pid_t *pid_out)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
@@ -1693,7 +1956,9 @@ static bool spawn_child(char *const *args, int output_fd, pid_t *pid_out)
     }
     bool ready = posix_spawnattr_init(&attributes) == 0;
     bool ok = (bool)(ready
-        && posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0
+        && posix_spawnattr_setflags(&attributes, (short)(
+            POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK)) == 0
+        && posix_spawnattr_setsigmask(&attributes, mask) == 0
         && posix_spawnattr_setpgroup(&attributes, 0) == 0
         && posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
                                             O_RDONLY, 0) == 0
@@ -1716,11 +1981,20 @@ static bool spawn_child(char *const *args, int output_fd, pid_t *pid_out)
     return false;
 }
 
-static void kill_group(pid_t pid)
+/* Call this only while the leader is not reaped: its zombie keeps the number of
+ * the group, so no other group can have it. Return false if the system found
+ * no process that it could stop. */
+static bool kill_group(pid_t pid)
 {
-    if (kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
-        return;
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_missed_group_kills > 0U) {
+        /* A process that is in a fork call can miss the signal of its group. */
+        cp_test_missed_group_kills--;
+        (void)kill(pid, SIGKILL);
+        return true;
     }
+#endif
+    return kill(-pid, SIGKILL) == 0;
 }
 
 typedef enum {
@@ -1975,19 +2249,65 @@ bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
 #endif
 #endif
 
-static bool reap_bounded(pid_t pid, int *status)
+/* 1: the child ended and is not reaped. 0: it runs. -1: failure. */
+static int child_ended(pid_t pid)
 {
-    for (unsigned i = 0U; i < 200U; ++i) {
-        pid_t result = waitpid(pid, status, WNOHANG);
+    siginfo_t info = {0};
+    if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
+        return errno == EINTR ? 0 : -1;
+    }
+    return info.si_pid == pid ? 1 : 0;
+}
+
+static bool reap(pid_t pid, int *status)
+{
+    for (unsigned i = 0U; i < POSIX_READ_EINTR_MAX; ++i) {
+        pid_t result = waitpid(pid, status, 0);
         if (result == pid) {
             return true;
         }
         if (result < 0 && errno != EINTR) {
             return false;
         }
-        cp_platform_sleep_ms(2U);
     }
     return false;
+}
+
+/* Send the kill again. The group is empty when no process takes the signal or
+ * when no live process is in it. */
+static GroupState kill_and_look(pid_t pid, bool look, unsigned *work)
+{
+    if (!kill_group(pid)) {
+        return look ? CP_GROUP_EMPTY : CP_GROUP_LIVE;
+    }
+    return look ? group_state(pid, "/proc", POSIX_PROC_SCAN_MAX, work)
+                : CP_GROUP_LIVE;
+}
+
+/* Stop the group, then reap its leader. One signal is not sufficient on each
+ * system: a process that a member starts at the same time can join the group
+ * after the signal. So repeat the signal until the leader ended and no other
+ * live process is in the group. Only then reap the leader, because its zombie
+ * keeps the number of the group. */
+static bool settle_group(pid_t pid, int *status)
+{
+    unsigned work = POSIX_GROUP_WORK_MAX;
+    unsigned unknown = 0U;
+    int ended = 0;
+    GroupState group = CP_GROUP_LIVE;
+    for (unsigned i = 0U; i < POSIX_SETTLE_MAX && group != CP_GROUP_EMPTY
+                          && unknown < POSIX_UNKNOWN_MAX; ++i) {
+        ended = ended == 1 ? 1 : child_ended(pid);
+        if (ended < 0) {
+            return false;
+        }
+        group = kill_and_look(pid, ended == 1, &work);
+        unknown += group == CP_GROUP_UNKNOWN ? 1U : 0U;
+        if (group != CP_GROUP_EMPTY) {
+            cp_platform_sleep_ms(2U);
+        }
+    }
+    return (bool)(ended == 1 && reap(pid, status) && wait_group_empty(pid));
 }
 
 typedef struct {
@@ -1999,7 +2319,7 @@ typedef struct {
     size_t out_cap;
 } WaitState;
 
-static int wait_tick(WaitState *wait, int *status)
+static int wait_tick(const WaitState *wait)
 {
     struct stat info = {0};
     if (fstat(wait->output_fd, &info) != 0 || !S_ISREG(info.st_mode)
@@ -2009,29 +2329,27 @@ static int wait_tick(WaitState *wait, int *status)
     if ((unsigned long long)info.st_size >= (unsigned long long)wait->out_cap) {
         return 3;
     }
-    pid_t result = waitpid(wait->pid, status, WNOHANG);
-    if (result == wait->pid) {
-        return 1;
-    }
-    if (result < 0 && errno != EINTR) {
-        return -1;
+    int ended = child_ended(wait->pid);
+    if (ended != 0) {
+        return ended;
     }
     uint64_t now = 0U;
     if (!cp_platform_clock_ms(&now) || now < wait->start) {
         return -1;
     }
-    if (now - wait->start >= (uint64_t)wait->timeout_ms) {
+    if (now - wait->start >= (uint64_t)wait->timeout_ms
+        || end_signal != 0 || cp_platform_interrupted()) {
         return 0;
     }
     cp_platform_sleep_ms(2U);
     return 2;
 }
 
-static int wait_loop(WaitState *wait, int *status)
+static int wait_loop(const WaitState *wait)
 {
     unsigned ticks = wait->timeout_ms / 2U + 4U;
     for (unsigned tick = 0U; tick < ticks; ++tick) {
-        int step = wait_tick(wait, status);
+        int step = wait_tick(wait);
         if (step != 2) {
             return step;
         }
@@ -2055,19 +2373,16 @@ static CpSpawnResult wait_result(WaitState *wait, int status)
 static CpSpawnResult wait_child(pid_t pid, WaitState *wait)
 {
     int status = 0;
-    int outcome = wait_loop(wait, &status);
-    if (outcome == 1) {
-        kill_group(pid);
-        return wait_group_empty(pid) ? wait_result(wait, status) : CP_SPAWN_FAILED;
+    int outcome = wait_loop(wait);
+    if (!settle_group(pid, &status)) {
+        return CP_SPAWN_FAILED;
     }
-    kill_group(pid);
-    bool reaped = reap_bounded(pid, &status);
-    bool settled = wait_group_empty(pid);
-    if (outcome == 3 && reaped && settled) {
-        return CP_SPAWN_TOO_LARGE;
+    switch (outcome) {
+    case 0: return CP_SPAWN_TIMEOUT;
+    case 1: return wait_result(wait, status);
+    case 3: return CP_SPAWN_TOO_LARGE;
+    default: return CP_SPAWN_FAILED;
     }
-    return (bool)(outcome == 0 && reaped && settled) ? CP_SPAWN_TIMEOUT
-                                                     : CP_SPAWN_FAILED;
 }
 
 static CpSpawnResult read_capture(int fd, char *out, size_t cap, size_t *out_len)
@@ -2135,15 +2450,23 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
         return CP_SPAWN_FAILED;
     }
     pid_t pid = 0;
-    if (!spawn_child(args, fd, &pid)) {
+    EndGuard guard;
+    if (!guard_block(&guard)) {
         close_quiet(fd);
         return CP_SPAWN_FAILED;
     }
+    if (!spawn_child(args, fd, &guard.mask, &pid)) {
+        guard_release(&guard);
+        close_quiet(fd);
+        return CP_SPAWN_FAILED;
+    }
+    guard_start(&guard);
     WaitState wait = {pid, timeout_ms, 0U, 0, fd, out_cap};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }
     CpSpawnResult result = wait_child(pid, &wait);
+    guard_stop(&guard);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
         CpSpawnResult read_res = read_capture(fd, out, out_cap, out_len);
         if (read_res != CP_SPAWN_OK) {

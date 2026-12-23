@@ -1,0 +1,13 @@
+{
+  "schema": "copperline.datasheets-md-request.v1",
+  "manufacturer": "Copperline Test Parts",
+  "part_number": "CPA201DR",
+  "retrieved": "2026-12-01",
+  "outcome": "ok",
+  "document": {
+    "title": "CPA201DR synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  }
+}

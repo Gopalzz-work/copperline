@@ -59,7 +59,7 @@ A long answer comes in pages. `total` is the number of entries and `next` is the
 
 A page always has at least one entry. If the first entry is too long, for example a pad with an outline for each of 32 layers, it has a short form with `"shortened": true`. The short form gives the number of outlines and layers (`outlines_count`, `copper_on_count`) and not their content. The same applies to `--object`. Repeat the question with `--limit 1` to get the complete entry. A name that needs more than 128 bytes in JSON is cut and ends with `...`.
 
-**Copper on a layer.** KiCad can remove the unused copper of a pad or via from inner layers. `copper_on` lists the layers that always have copper. `copper_if_connected` lists the layers that have copper only if a track, a via or another pad connects there. A layer with a connection to a zone is in `copper_on`. The index does not calculate that connection. A back drill removes the copper of its layers: they are not in these lists, and `back_drill_nm` gives the diameter of the hole on `back_drill_layers`.
+**Copper on a layer.** KiCad can remove the unused copper of a pad or via from inner layers. `copper_on` lists the layers that always have copper. `copper_if_connected` lists the layers that have copper only if a track, a via or another pad connects there. A pad with a plated hole has all copper layers, as in KiCad, also when the file lists only some of them. A layer with a connection to a zone is in `copper_on`. The index does not calculate that connection. A back drill removes the copper of its layers: they are not in these lists, and `back_drill_nm` gives the diameter of the hole on `back_drill_layers`.
 
 **Not in the index.** Copper texts, text boxes, tables, barcodes, images, dimensions and hatched shapes have no outline. A pad or via with a counterbore or a countersink (`"countersunk": true`) loses copper on layers that the index does not know. The index counts all these objects in `unmeasured_copper`, so a clearance check cannot treat such a board as complete. `--layer` gives the number for one copper layer.
 
@@ -240,13 +240,13 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 
 ## Evidence
 
-- `unit_board_fixtures`: KiCad 10.0.8 saved the boards in `fixtures/boards/kicad-10/current`. Together they use every item that is not legacy. The board in `legacy` uses every legacy item.
+- `unit_board_fixtures`: KiCad saved the boards in `fixtures/boards/kicad-10/current`. Together they use every item that is not legacy. The board in `legacy` uses every legacy item.
 - `unit_board`: lengths, tokens, limits, cut files, unknown items, UUIDs and edits.
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
-- `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
-- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
+- `installed_board_real_kicad`: KiCad 10.0.9 keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
+- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.9, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
 - `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 200 random changes with an update and a new index.
 - `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
-- `unit_board_speed`: the speed limits for the panel.
+- `unit_board_speed`: the speed limits for the panel. In a build with a sanitizer, the limits are five times larger (5 s to open the panel and 50 ms for an answer), and the test opens the panel fewer times and asks fewer questions. The test prints the limits that it used.
 - Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for all 19 demonstration boards, apart from the differences below. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.

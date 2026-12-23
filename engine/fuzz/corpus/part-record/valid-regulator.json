@@ -1,0 +1,181 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPR330QN",
+  "source": {
+    "title": "CPR330QN synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "QFN8",
+    "terminal_count": 9,
+    "pitch_mm": 0.5,
+    "body_mm": [
+      3,
+      3
+    ],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [
+      "CPR330"
+    ],
+    "generic": []
+  },
+  "footprint": "Copperline_Packages:QFN8_EP",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "EN",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "IN",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    },
+    {
+      "number": "3",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": [
+        "3"
+      ]
+    },
+    {
+      "number": "4",
+      "function": "GND",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "negative",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "4"
+      ]
+    },
+    {
+      "number": "5",
+      "function": "FB",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "5"
+      ]
+    },
+    {
+      "number": "6",
+      "function": "OUT",
+      "type": "power_out",
+      "unit": 1,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "6"
+      ]
+    },
+    {
+      "number": "7",
+      "function": "OUT",
+      "type": "power_out",
+      "unit": 1,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "7"
+      ]
+    },
+    {
+      "number": "8",
+      "function": "PG",
+      "type": "open_collector",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "8"
+      ]
+    },
+    {
+      "number": "9",
+      "function": "EP",
+      "symbol_names": [
+        "GND"
+      ],
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "negative",
+      "exposed_pad": true,
+      "no_connect": false,
+      "pads": [
+        "9"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "input voltage",
+        "conditions": "25 degC ambient",
+        "min": 2.7,
+        "max": 5.5,
+        "unit": "V",
+        "evidence": "Table 1"
+      },
+      {
+        "parameter": "output current",
+        "conditions": "25 degC ambient",
+        "max": 1,
+        "unit": "A",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "input voltage",
+        "conditions": "25 degC ambient",
+        "min": -0.3,
+        "max": 6,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}
