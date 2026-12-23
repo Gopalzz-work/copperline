@@ -738,6 +738,18 @@ elseif(PART STREQUAL "not-examined")
   make_project(ring BOARD "${ring}")
   prove(ring)
   expect(ring fail "violations|annular_width|1||")
+  # A slot that is longer than its pad, and one with a ring that is too small.
+  foreach(length 2.4 1.5)
+    part(long-slot 1 "(pad \"\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill oval 1 ${length}) (layers \"*.Cu\" \"*.Mask\") ${id}12\"))")
+    make_project(slot-${length} BOARD "${long-slot}" RULES
+      "${rule_start}(rule \"ring\" (constraint annular_width (min 0.15mm)))\n")
+    prove(slot-${length})
+    if(length EQUAL 1.5)
+      expect(slot-1.5 fail "violations|annular_width|1||")
+    else()
+      expect(slot-2.4 not_checked "not_examined|annular_width|1||")
+    endif()
+  endforeach()
   # A text box near a pad, and a rectangle at the same place.
   set(box "(start 5 10.65) (end 9 12.65)")
   make_project(box BOARD "\t(gr_text_box \"A\" ${box} (margins 0.5 0.5 0.5 0.5) (layer \"F.Cu\") ${id}20\") (effects (font (size 1 1) (thickness 0.2))) (border yes) (stroke (width 0.2) (type solid)))\n")

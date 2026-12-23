@@ -1591,6 +1591,60 @@ static void test_not_examined(void)
     check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "a rule for footprints");
 }
 
+/* KiCad takes the width of a ring without its sign, so a hole that is not in the
+ * copper of its pad seems to have a ring. */
+static void test_open_holes(void)
+{
+    static const struct {
+        const char *object;
+        bool open;
+    } cases[] = {
+        {"(footprint \"f\" (pad \"1\" thru_hole circle (size 1.6 1.6) (drill oval 1 2.4)))", true},
+        {"(footprint \"f\" (pad \"1\" thru_hole circle (size 1.6 1.6) (drill oval 2.4 1)))", true},
+        {"(footprint \"f\" (pad \"1\" thru_hole circle (size 1.6 1.6) (drill oval 1 1.6)))", false},
+        {"(footprint \"f\" (pad \"1\" thru_hole circle (size 1 1) (drill 2.4)))", true},
+        {"(footprint \"f\" (pad \"1\" thru_hole circle (drill 2.4) (size 1 1)))", true},
+        {"(footprint \"f\" (pad \"1\" thru_hole rect (size 3 2) (drill 1 (offset 0.5 0.5))))", false},
+        {"(footprint \"f\" (pad \"1\" thru_hole rect (size 3 2) (drill 1 (offset 0 -0.6))))", true},
+        {"(footprint \"f\" (pad \"\" np_thru_hole circle (size 1 1) (drill 2.4)))", false},
+        {"(footprint \"f\" (pad \"1\" smd rect (size 1 1) (drill (offset 2 0))))", false},
+        {"(footprint \"f\" (pad \"\" np_thru_hole circle (size 1 1) (drill 2.4))"
+         " (pad \"1\" thru_hole circle (size 2 2) (drill 1)))", false},
+        {"(via (at 1 1) (size 0.6) (drill 1.4))", true},
+        {"(via (at 1 1) (size 0.6) (drill 0.6))", false},
+        {"(via (at 1 1) (size 0.6) (drill 0.3)) (gr_text \"a\" (size 9 9))", false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpProofCopyFacts found;
+        const int len = snprintf(scratch, sizeof scratch, "(kicad_pcb %s)", cases[i].object);
+        check(len > 0 && cp_proof_scan(scratch, (size_t)len, &found, &error), "scan");
+        check(found.open_holes == (cases[i].open ? 1U : 0U), cases[i].object);
+    }
+    reset();
+    copy.open_holes = 2U;
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED
+          && state("annular_width") == CP_PROOF_CHECK_NOT_CHECKED
+          && problem(CP_PROOF_NOT_EXAMINED, "annular_width") != NULL
+          && problem(CP_PROOF_NOT_EXAMINED, "annular_width")->count == 2U, "an open hole");
+}
+
+/* A zone can be on a layer without copper. It has no copy. */
+static void test_other_layers(void)
+{
+    static const char text[] = "(kicad_pcb (zone (net \"\") (uuid \"1\")"
+        " (filled_polygon (layer \"F.SilkS\") (pts (xy 1 1)))"
+        " (filled_polygon (layer \"B.Cu\") (pts (xy 2 2)))))";
+    CpProofCopyFacts found;
+    CpSink sink;
+    check(cp_proof_scan(text, sizeof text - 1U, &found, &error), "scan");
+    check_count(found.fills, 1U, "filled areas on copper");
+    (void)memset(scratch, 0, sizeof scratch);
+    cp_sink_buffer(&sink, scratch, sizeof scratch - 1U);
+    check(cp_proof_copy_limits(text, sizeof text - 1U, &sink, &error), "copy");
+    check(strstr(scratch, "(gr_poly (pts (xy 2 2))") != NULL
+          && strstr(scratch, "(gr_poly (pts (xy 1 1))") == NULL, "one copy on copper");
+}
+
 /* KiCad uses the thermal values to fill a zone and does not check the result. */
 static void test_fill_values(void)
 {
@@ -2236,6 +2290,8 @@ int main(void)
     test_silk_range();
     test_not_examined();
     test_fill_values();
+    test_open_holes();
+    test_other_layers();
     test_mask_range();
     test_microvia();
     test_pair_clearance();

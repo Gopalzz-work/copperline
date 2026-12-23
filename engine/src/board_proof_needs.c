@@ -169,7 +169,7 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
     if (project->small_microvia && copy->microvias > 0U) {
         open_type(&needs, "via_diameter");
     }
-    if (copy->pad_stacks > 0U) {
+    if (copy->pad_stacks + copy->open_holes > 0U) {
         open_type(&needs, "annular_width");
     }
     if (copy->text_boxes > 0U) {

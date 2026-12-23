@@ -13,7 +13,7 @@ typedef struct {
     /* Pads and footprints with their own clearance. KiCad uses such a value in
      * place of all other limits. */
     size_t overrides;
-    /* Filled areas of the zones of the board. */
+    /* Filled areas on copper of the zones of the board. */
     size_t fills;
     /* Filled areas that Copperline cannot copy, because they are in a
      * footprint. */
@@ -28,6 +28,9 @@ typedef struct {
      * sizes on other layers, text boxes on copper, pads with an oval hole, and
      * footprints without a courtyard. */
     size_t pad_stacks;
+    /* Plated pads and vias with a hole that is not in their copper. KiCad takes
+     * the width of the ring without its sign. */
+    size_t open_holes;
     size_t text_boxes;
     size_t slots;
     size_t no_courtyard;

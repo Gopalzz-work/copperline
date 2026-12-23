@@ -94,7 +94,7 @@ A limit can be hidden by a later weaker rule for the same constraint and by a se
 
 A clearance rule can also hide a short. KiCad reports crossing tracks and shorts only if the clearance of the two objects is above 0 and its rule does not have the severity `ignore`.
 
-KiCad compares the filled areas of two zones only if the rectangles around them have a common part. The second board has a copper polygon with the shape, the net and the UUID of each filled area, so KiCad compares them. This finds two fills that are too near each other because a weak rule was active when KiCad filled them.
+KiCad compares the filled areas of two zones only if the rectangles around them have a common part. The second board has a copper polygon with the shape, the net and the UUID of each filled area on copper, so KiCad compares them. This finds two fills that are too near each other because a weak rule was active when KiCad filled them.
 
 KiCad uses the track width, via size and drill of a net class only as defaults. They are limits only if a custom rule gives them. The size of a microvia in a net class is a limit without a custom rule.
 
@@ -172,6 +172,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | Object | Check | Result of Copperline |
 | --- | --- | --- |
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
+| A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad: KiCad takes the width of the ring without its sign | `annular_width` | `not_examined` |
+| A line, an arc or another graphic on copper, also with a net | `track_width` | Not reported |
 | A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
 | Copper near an opening of the solder mask, if an opening is larger than its copper and the clearance from the mask to copper is more than this difference plus the minimum width of a web | `solder_mask_bridge` | `not_examined` |
 | Two objects that both have an opening of the solder mask, for example two pads: KiCad compares them with the minimum width of a web, not with the clearance from the mask to copper | `solder_mask_bridge` | Not reported |

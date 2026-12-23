@@ -105,7 +105,7 @@ static void judge_board(const CpProofInput *input, CpProofResult *result)
     add_count(result, CP_PROOF_FILLS_NOT_COPIED, CP_PROOF_NOT_CHECKED, "",
               input->copy->other_fills);
     add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "annular_width",
-              input->copy->pad_stacks);
+              input->copy->pad_stacks + input->copy->open_holes);
     add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "clearance",
               input->copy->text_boxes);
     if (cp_proof_mask_range(input->rules, input->copy, &input->project)) {

@@ -28,6 +28,8 @@ typedef enum {
     NODE_VIA,
     NODE_PADSTACK,
     NODE_DRILL,
+    NODE_SIZE,
+    NODE_OFFSET,
     NODE_TEXT_BOX,
     NODE_TEXT,
     NODE_KEEPOUT,
@@ -72,7 +74,8 @@ static Node find_node(const char *text, Span name)
                  {"net", NODE_NET}, {"uuid", NODE_UUID}, {"layer", NODE_LAYER},
                  {"pts", NODE_POINTS}, {"layers", NODE_LAYERS},
                  {"via", NODE_VIA}, {"padstack", NODE_PADSTACK},
-                 {"drill", NODE_DRILL}, {"gr_text_box", NODE_TEXT_BOX},
+                 {"drill", NODE_DRILL}, {"size", NODE_SIZE},
+                 {"offset", NODE_OFFSET}, {"gr_text_box", NODE_TEXT_BOX},
                  {"fp_text_box", NODE_TEXT_BOX}, {"fp_text", NODE_TEXT},
                  {"property", NODE_TEXT}, {"keepout", NODE_KEEPOUT},
                  {"footprints", NODE_FOOTPRINTS},
@@ -183,14 +186,18 @@ bool cp_proof_names_free(const char *text, size_t len, CpError *error)
     return false;
 }
 
+static bool names_copper(const Walk *w)
+{
+    return cp_rules_text_has(w->lexer.text + w->span.start, w->span.len, ".cu", 3U);
+}
+
 /* A pad can have only solder paste or solder mask. Its layers list ends before
  * the pad. */
 static bool has_copper(const Walk *w)
 {
     return (bool)(w->node == NODE_LAYERS && w->level == 4U
                   && w->parent == NODE_PAD && w->nodes[1] == NODE_FOOTPRINT
-                  && cp_rules_text_has(w->lexer.text + w->span.start, w->span.len,
-                                       ".cu", 3U));
+                  && names_copper(w));
 }
 
 /* True if this token of the list that ended is the word. The opening bracket is
@@ -207,13 +214,106 @@ static bool token_is(const Walk *w, size_t number, const char *word)
     return span_is(w->lexer.text, span, word);
 }
 
-/* What the lists inside a pad or a footprint say. They end before it. */
+/* The two values of a list such as (size 1 2). One value counts for the two. */
+typedef struct {
+    int32_t x;
+    int32_t y;
+} Pair;
+
+static Pair read_pair(const Walk *w)
+{
+    CpBoardLexer lexer;
+    CpBoardToken token = {0};
+    int32_t values[2] = {0, 0};
+    size_t count = 0U;
+    const char *text = w->lexer.text + w->span.start;
+    cp_board_lex_init(&lexer, text, w->span.len);
+    /* The bracket, the name and the word "oval" can be before the values. */
+    for (size_t i = 0U; i < 5U && count < 2U; ++i) {
+        cp_board_lex_next(&lexer, &token);
+        if (token.kind == CP_BOARD_CLOSE || (i > 0U && token.kind == CP_BOARD_OPEN)) {
+            break;
+        }
+        if (token.kind == CP_BOARD_NUMBER
+            && cp_board_length_nm(text + token.start, token.len, &values[count])) {
+            count++;
+        }
+    }
+    const Pair pair = {values[0], count == 1U ? values[0] : values[1]};
+    return pair;
+}
+
+/* What the lists inside a pad, a via, a footprint or a filled area say. They end
+ * before it. */
 typedef struct {
     bool copper;
     bool stack;
     bool slot;
     bool courtyard;
+    bool no_copper;
+    Pair size;
+    Pair drill;
+    Pair offset;
 } Parts;
+
+static void read_hole_part(const Walk *w, Parts *parts)
+{
+    if (w->parent == NODE_PAD || w->parent == NODE_VIA) {
+        if (w->node == NODE_SIZE) {
+            parts->size = read_pair(w);
+        } else if (w->node == NODE_DRILL) {
+            parts->drill = read_pair(w);
+        } else {
+            /* Not a size. */
+        }
+    } else if (w->parent == NODE_DRILL && w->node == NODE_OFFSET) {
+        parts->offset = read_pair(w);
+    } else {
+        /* Not in a pad or a via. */
+    }
+}
+
+static bool is_wider(int32_t size, int32_t drill, int32_t offset) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int64_t shift = offset < 0 ? -(int64_t)offset : (int64_t)offset;
+    return (bool)(size > 0 && (int64_t)drill + 2 * shift > (int64_t)size);
+}
+
+/* Count a pad or a via with a hole that is not in its copper. Then forget its
+ * sizes. */
+static void count_hole(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+{
+    static const Pair none = {0, 0};
+    const bool pad = (bool)(w->node == NODE_PAD && w->level == 3U
+                            && token_is(w, 4U, "thru_hole"));
+    if (pad || (w->node == NODE_VIA && w->level == 2U)) {
+        facts->open_holes += is_wider(parts->size.x, parts->drill.x, parts->offset.x)
+            || is_wider(parts->size.y, parts->drill.y, parts->offset.y) ? 1U : 0U;
+    }
+    if (w->node == NODE_PAD || w->node == NODE_VIA) {
+        parts->size = none;
+        parts->drill = none;
+        parts->offset = none;
+    } else {
+        read_hole_part(w, parts);
+    }
+}
+
+/* Count the filled areas on copper. A zone can also be on another layer. */
+static void count_fill(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+{
+    if (w->node == NODE_FILL && w->parent == NODE_ZONE) {
+        if (!parts->no_copper) {
+            facts->fills += w->level == 3U ? 1U : 0U;
+            facts->other_fills += w->level == 3U ? 0U : 1U;
+        }
+        parts->no_copper = false;
+    } else if (w->node == NODE_LAYER && w->parent == NODE_FILL) {
+        parts->no_copper = (bool)!names_copper(w);
+    } else {
+        /* Not in a filled area. */
+    }
+}
 
 static void read_pad_part(const Walk *w, Parts *parts)
 {
@@ -268,8 +368,7 @@ static void count_courtyard(const Walk *w, Parts *parts, CpProofCopyFacts *facts
 static bool is_text_box(const Walk *w)
 {
     return (bool)(w->node == NODE_LAYER && w->parent == NODE_TEXT_BOX
-                  && cp_rules_text_has(w->lexer.text + w->span.start, w->span.len,
-                                       ".cu", 3U));
+                  && names_copper(w));
 }
 
 /* (solder_mask_margin 0.05) and (solder_mask_min_width 0.1) */
@@ -310,7 +409,8 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
     Walk w;
     bool board = false;
     static const CpProofCopyFacts none = {0};
-    Parts parts = {false, false, false, false};
+    static const Parts no_parts = {0};
+    Parts parts = no_parts;
     cp_error_clear(error);
     *facts = none;
     begin_walk(&w, text, len);
@@ -323,10 +423,8 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
         facts->part_areas += is_part_area(&w) ? 1U : 0U;
         facts->text_boxes += is_text_box(&w) ? 1U : 0U;
         facts->microvias += is_microvia(&w) ? 1U : 0U;
-        if (w.node == NODE_FILL && w.parent == NODE_ZONE) {
-            facts->fills += w.level == 3U ? 1U : 0U;
-            facts->other_fills += w.level == 3U ? 0U : 1U;
-        }
+        count_hole(&w, &parts, facts);
+        count_fill(&w, &parts, facts);
     }
     return complete(&w, board, error);
 }
@@ -385,6 +483,7 @@ typedef struct {
     Span uuid;
     Span layer;
     Span points;
+    bool no_copper;
 } Fill;
 
 /* A zone without a UUID is a teardrop. */
@@ -408,8 +507,13 @@ static void put_uuid(const char *text, const Fill *fill, CpSink *sink)
     cp_sink_text(sink, "\")");
 }
 
+/* KiCad compares an area on the silkscreen with its copy, so only the areas on
+ * copper have one. */
 static bool put_fill(const char *text, const Fill *fill, CpSink *sink)
 {
+    if (fill->no_copper) {
+        return true;
+    }
     if (fill->layer.len == 0U || fill->points.len == 0U) {
         return false;
     }
@@ -430,6 +534,7 @@ static void keep_area_part(const Walk *w, Fill *fill)
 {
     if (w->node == NODE_LAYER) {
         fill->layer = w->span;
+        fill->no_copper = (bool)!names_copper(w);
     } else if (w->node == NODE_POINTS) {
         fill->points = w->span;
     }
@@ -449,6 +554,7 @@ static bool keep_zone_part(const Walk *w, Fill *fill, CpSink *sink)
         good = put_fill(w->lexer.text, fill, sink);
         fill->layer = none;
         fill->points = none;
+        fill->no_copper = false;
     }
     return good;
 }
@@ -456,7 +562,7 @@ static bool keep_zone_part(const Walk *w, Fill *fill, CpSink *sink)
 /* KiCad writes the net and the UUID of a zone before its filled areas. */
 static bool put_fills(const char *text, size_t len, CpSink *sink)
 {
-    static const Fill none = {{0U, 0U}, {0U, 0U}, {0U, 0U}, {0U, 0U}};
+    static const Fill none = {{0U, 0U}, {0U, 0U}, {0U, 0U}, {0U, 0U}, false};
     Fill fill = none;
     bool good = true;
     Walk w;
