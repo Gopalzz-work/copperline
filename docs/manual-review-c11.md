@@ -287,7 +287,7 @@ This section records the additions of ticket #17. It does not claim approval.
 | Owned static and coverage sources | 126 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** a preview copies the project with `roundtrip` and compares it with the readers of `check`. `eval` and `upgrade` use one preview directory (`preview_files.c`), one binding (`preview_binding.c`) and one quoting of a command (`command_text.c`). Only `project_tx.c` writes to a project.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,081 MiB of zero storage. The system gives memory only for the pages that a run uses. The three commands use the one work storage of `check`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,081 MiB of zero storage. The system gives memory only for the pages that a run uses. `upgrade` uses the work storage of `check`, and `eval` has its own in the [shared command storage](#shared-command-storage).
 - **Stack:** the largest frame of the new sources has 12288 bytes, in `preview_binding.c` (GCC 13.3.0, `-O3 -fstack-usage`). No frame of the engine is above 16384 bytes. MSVC was not measured.
 - **OS calls:** they are only in `platform/`. `project_tx.c` moves files through pinned directory handles, and no move replaces a file. It has the lock of the transaction directory of the project (`fcntl` on POSIX, a file without sharing on Windows), so one process at a time changes a project. The system frees the lock when the process ends.
 - **SHA-256:** `sha256.c` is tested with published values, also with one million bytes in parts. It finds changes. It does not show who confirmed a preview.
@@ -307,7 +307,7 @@ The sections above count each ticket alone. This section has the numbers after t
 | Headers | 116 | 83 with tickets #13 and #14, 4 of ticket #18, 13 of ticket #16 and 16 of ticket #17 |
 | Owned static and coverage sources | 187 | `platform/win32.c` stays in the Windows MSVC job. |
 
-- **Static storage:** the operation objects of the command have about 1,351 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this.
+- **Static storage:** the operation objects of the command have about 1,351 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this. The [shared command storage](#shared-command-storage) reduces it after this merge.
 - **Stack:** the deepest path of the command line has 30,184 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library).
 - **MCP:** `check_rails` has the operation number 6 and `check_schematic` has 7. The server has eight tools.
 - **Fuzzing:** `fuzz_replay` has 32 modes.
@@ -334,14 +334,14 @@ This section records the additions of ticket #13. It does not claim approval.
 
 ## Shared command storage
 
-This section records a change of the static storage after ticket #17. It does not claim approval.
+This section records a change of the static storage after tickets #13, #14, #16, #17 and #18. It does not claim approval.
 
 - **Reason:** Windows cannot start a program image of 2 GiB or more, and a usual Linux link fails near the same size. Each ticket added static objects. With all open tickets together, the estimate was about 1,850 MiB.
-- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. The program needs 516 MiB instead of 1,041 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file.
+- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part`, `check rails` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. The program needs 692 MiB instead of 1,290 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file. The new header `command_storage.h` is the 117th header.
 - **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
 - **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
 - **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
-- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `relayout_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `rail_cli.c`, `relayout_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
 - **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
 
 ## Ticket #26 inventory and evidence

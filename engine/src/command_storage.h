@@ -78,6 +78,8 @@ typedef union {
     CpPartStorage part;
     /* relayout. */
     CpRelayout relayout;
+    /* check rails. */
+    CpRailRun rail;
     /* mcp. The commands lookup and preview use only mcp.native. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
