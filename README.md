@@ -9,7 +9,7 @@ Use CMake 3.22 or later, Ninja, a C11 compiler and the supported KiCad 10.0.8 in
 ```sh
 cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build/engine
-ctest --test-dir build/engine --no-tests=error --output-on-failure
+ctest --test-dir build/engine -j 3 --no-tests=error --output-on-failure
 cmake --install build/engine --prefix install
 install/bin/copperline inspect fixtures/inspect-mini --part R1
 install/bin/copperline inspect --circuit-json fixtures/circuit-json/dual-follower.json
@@ -39,10 +39,10 @@ From the repository root:
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-build/checker/c-cpp local --project .
+CTEST_PARALLEL_LEVEL=3 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. On a slow computer with KiCad, the tests can need more time one after the other. Then set `CTEST_PARALLEL_LEVEL=3` for the command. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. With KiCad installed, the tests need more time than that one after the other, so `CTEST_PARALLEL_LEVEL=3` is necessary. Each test has its own work directory, and the tests can run at the same time and in any order. In PowerShell, set `$env:CTEST_PARALLEL_LEVEL = 3` first. On Linux, the synthetic cases do not see an installed KiCad, so they do not start it in each command. A new case that `copperline_add_installed_case` registers gets this default from [test_helpers.cmake](engine/tests/test_helpers.cmake). A case that tests discovery calls `cp_show_host_kicad()`, and a case that needs the real KiCad uses `add_test`. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 

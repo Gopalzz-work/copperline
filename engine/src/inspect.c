@@ -675,7 +675,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     SheetParseResult parsed = {.version = 0U, .uuid = {0}, .children = children,
         .child_count = 0U, .child_cap = CP_MAX_SHEETS,
         .parts = parts, .part_count = 0U, .part_cap = CP_MAX_PARTS - part_start,
-        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start};
+        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start,
+        .connection_hash = 0U, .connection_count = 0U};
     CpSexprStatus status = cp_sheet_parse(context->sheet_buffer, len,
                                           context->sheets[index].path, &parsed);
     if (status != CP_SEXPR_OK) {
@@ -693,6 +694,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     }
     copy_into(context->sheets[index].file_uuid, CP_UUID_CAP, parsed.uuid);
     context->sheets[index].format_version = parsed.version;
+    context->sheets[index].connection_hash = parsed.connection_hash;
+    context->sheets[index].connection_count = parsed.connection_count;
     size_t new_part_count = part_start + parsed.part_count;
     size_t new_label_count = label_start + parsed.label_count;
     for (size_t i = part_start; i < new_part_count && i < CP_MAX_PARTS; ++i) {

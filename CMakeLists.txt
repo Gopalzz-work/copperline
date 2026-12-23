@@ -348,6 +348,22 @@ if(BUILD_TESTING)
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   endif()
 
+  # Synthetic cases do not see a KiCad of the host. See test_helpers.cmake.
+  # A sanitizer or coverage runtime does not permit an additional library, so
+  # these builds test with the KiCad of the host visible.
+  set(_cp_host_kicad_hider "")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _cp_build_type)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_cp_build_type}}" MATCHES
+       "-fsanitize|-fprofile|--coverage")
+    add_library(copperline-hide-host-kicad MODULE engine/tests/hide_host_kicad.c)
+    target_compile_definitions(copperline-hide-host-kicad PRIVATE
+      _XOPEN_SOURCE=700)
+    set_target_properties(copperline-hide-host-kicad PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    set(_cp_host_kicad_hider "$<TARGET_FILE:copperline-hide-host-kicad>")
+  endif()
+
   add_executable(copperline-discovery-probe engine/tests/discovery_probe.c)
   target_link_libraries(copperline-discovery-probe PRIVATE copperline_core)
   target_include_directories(copperline-discovery-probe PRIVATE engine/src)
@@ -578,6 +594,8 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 180
     LABELS "production;installed;mandatory")
 
+  # A case that is registered here does not see a KiCad of the host. A case that
+  # needs the real KiCad uses add_test and gets REAL_KICAD_CLI instead.
   function(copperline_add_installed_case name script)
     add_test(NAME ${name}
       COMMAND ${CMAKE_COMMAND}
@@ -591,6 +609,7 @@ if(BUILD_TESTING)
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
+        "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
@@ -684,6 +703,9 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_settings case_settings.cmake)
   copperline_add_installed_case(installed_roundtrip_synthetic case_roundtrip_synthetic.cmake)
   copperline_add_installed_case(installed_roundtrip_upgrade_synthetic case_roundtrip_upgrade_synthetic.cmake)
+  copperline_add_installed_case(installed_roundtrip_shared_sheets case_roundtrip_shared_sheets.cmake)
+  copperline_add_installed_case(installed_roundtrip_line_endings case_roundtrip_line_endings.cmake)
+  copperline_add_installed_case(installed_roundtrip_integrity case_roundtrip_integrity.cmake)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
@@ -726,6 +748,19 @@ if(BUILD_TESTING)
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_roundtrip_real_kicad.cmake")
     set_tests_properties(installed_roundtrip_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
+      LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_roundtrip_connectivity_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_roundtrip_connectivity_real_kicad.cmake")
+    set_tests_properties(installed_roundtrip_connectivity_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
     add_test(NAME installed_real_part_evidence
       COMMAND ${CMAKE_COMMAND}
