@@ -70,10 +70,17 @@ macro(cp_note_failure text)
   message(STATUS "FAIL ${text}")
 endmacro()
 
+# A last argument is the complete message that the report must have.
 function(cp_expect_refused label out res code reason copy)
   cp_json_get(found_reason ignored "${out}" "error" "reason")
   if(NOT res STREQUAL "${code}" OR NOT found_reason STREQUAL reason)
     cp_note_failure("${label}: exit ${res} reason ${found_reason}, expected ${code} ${reason}")
+  endif()
+  if(ARGC GREATER 6)
+    cp_json_get(found_message ignored "${out}" "error" "message")
+    if(NOT found_message STREQUAL "${ARGV6}")
+      cp_note_failure("${label}: message '${found_message}', expected '${ARGV6}'")
+    endif()
   endif()
   if(EXISTS "${copy}" OR EXISTS "${copy}.copperline-stage")
     cp_note_failure("${label}: output was left at the destination")
@@ -482,65 +489,168 @@ cp_assert_eq("${res}" "0" "empty instance reference (${out})")
 # The longest file that the command reads again from the staged copy is
 # connectivity-mini.kicad_sch. Its path has 1023 bytes for a destination of 978
 # bytes, because the staging directory has the suffix .copperline-stage.
-if(UNIX)
-  file(REAL_PATH "${base}" parent)
-  set(parent "${parent}/P")
-  string(LENGTH "${parent}" length)
-  while(length LESS 860)
-    string(APPEND parent "/dddddddddddddddddddddddddddddddddddddddd")
-    string(LENGTH "${parent}" length)
+#
+# The name of the destination has its own limit of 110 bytes, with the same
+# reason. In these cases the parent always has PARENT_BYTES bytes, so that the
+# name has at most 64 bytes and only the path can stop the command. The message
+# shows which limit stopped it.
+set(parent_bytes 930)
+set(path_message "The path of a file in the copy, with the staging suffix, exceeds the documented budget.")
+set(name_message "The copy staging path exceeds the documented budget.")
+
+# Add directories to START until the path has BYTES bytes. No name has more than
+# 40 bytes.
+function(cp_pad_path start bytes out_var)
+  set(path "${start}")
+  string(LENGTH "${path}" length)
+  math(EXPR rest "${bytes}-${length}")
+  if(rest LESS 2)
+    message(FATAL_ERROR "test setup: the test directory has ${length} bytes and must have at most ${bytes}-2. Use a shorter TMPDIR: ${start}")
+  endif()
+  while(rest GREATER 0)
+    set(part 41)
+    if(rest LESS part)
+      set(part ${rest})
+    elseif(rest EQUAL 42)
+      # One byte cannot be a directory.
+      set(part 40)
+    endif()
+    math(EXPR name_length "${part}-1")
+    string(REPEAT "d" ${name_length} name)
+    string(APPEND path "/${name}")
+    math(EXPR rest "${rest}-${part}")
   endwhile()
-  file(MAKE_DIRECTORY "${parent}")
-  foreach(item "978|0" "979|2" "995|2")
+  set(${out_var} "${path}" PARENT_SCOPE)
+endfunction()
+
+# Each length of the temporary directory gives the same parent length. The
+# longest TMPDIR that macOS makes has less than 100 bytes.
+string(REPEAT "d" 41 too_long)
+foreach(start_bytes RANGE 2 928)
+  string(REPEAT "t" ${start_bytes} start)
+  cp_pad_path("${start}" ${parent_bytes} padded)
+  string(LENGTH "${padded}" padded_bytes)
+  if(NOT padded_bytes EQUAL parent_bytes OR padded MATCHES "//|/$"
+     OR padded MATCHES "/${too_long}")
+    message(FATAL_ERROR "test setup: ${start_bytes} bytes give ${padded_bytes}: ${padded}")
+  endif()
+endforeach()
+
+if(UNIX)
+  file(REAL_PATH "${base}" short_parent)
+  # Start from two lengths. Before the correction, the case added 41 bytes until
+  # the parent had at least 860 bytes. A parent of 860 to 866 bytes then needed
+  # a name of more than 110 bytes. The second start gives such a parent (864).
+  set(first_start "${short_parent}/P")
+  string(LENGTH "${short_parent}/Q" length)
+  math(EXPR more "(864-${length}%41)%41")
+  string(REPEAT "q" ${more} more_text)
+  set(second_start "${short_parent}/Q${more_text}")
+  if(more EQUAL 0)
+    string(APPEND first_start "pppppppppppppppppppp")
+  endif()
+  foreach(start "${first_start}" "${second_start}")
+    string(LENGTH "${start}" start_bytes)
+    set(old_bytes ${start_bytes})
+    while(old_bytes LESS 860)
+      math(EXPR old_bytes "${old_bytes}+41")
+    endwhile()
+    message(STATUS "staging path: start ${start_bytes} bytes, old parent ${old_bytes} bytes")
+    cp_pad_path("${start}" ${parent_bytes} parent)
+    file(MAKE_DIRECTORY "${parent}")
+    foreach(item "978|0" "979|2" "995|2")
+      string(REPLACE "|" ";" fields "${item}")
+      list(GET fields 0 total)
+      list(GET fields 1 code)
+      math(EXPR rest "${total}-${parent_bytes}-1")
+      string(REPEAT "e" ${rest} name)
+      set(copy "${parent}/${name}")
+      foreach(mode noop edit toolchain)
+        set(arguments "")
+        if(mode STREQUAL "edit")
+          set(arguments ${edit_child})
+        elseif(mode STREQUAL "toolchain")
+          set(arguments --toolchain-only)
+        endif()
+        set(label "destination ${total} ${mode} start ${start_bytes}")
+        cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+          roundtrip "${plain}" --copy "${copy}" ${arguments})
+        if(code EQUAL 0)
+          cp_assert_eq("${res}" "0" "${label} (${out})")
+          file(REMOVE_RECURSE "${copy}")
+        else()
+          cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+            "${copy}" "${path_message}")
+        endif()
+      endforeach()
+      # A conversion also stops before it starts the tool.
+      if(NOT code EQUAL 0)
+        cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out err res
+          roundtrip "${base}/old" --copy "${copy}" --convert)
+        cp_expect_refused("destination ${total} convert start ${start_bytes}"
+          "${out}" "${res}" 2 limit_exceeded "${copy}" "${path_message}")
+      endif()
+    endforeach()
+    # In a project with shorter sheet names the limit is 988 bytes, because its
+    # longest name is endings.kicad_sch.
+    foreach(item "988|0" "989|2")
+      string(REPLACE "|" ";" fields "${item}")
+      list(GET fields 0 total)
+      list(GET fields 1 code)
+      math(EXPR rest "${total}-${parent_bytes}-1")
+      string(REPEAT "e" ${rest} name)
+      set(copy "${parent}/${name}")
+      set(label "short names ${total} start ${start_bytes}")
+      cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${FIXTURES}/line-endings/lf" --copy "${copy}")
+      if(code EQUAL 0)
+        cp_assert_eq("${res}" "0" "${label} (${out})")
+        file(REMOVE_RECURSE "${copy}")
+      else()
+        cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+          "${copy}" "${path_message}")
+      endif()
+    endforeach()
+  endforeach()
+
+  # --- The length of the destination name ----------------------------------
+  # A name has at most 127 bytes, and the suffix .copperline-stage has 17. With
+  # a short parent only the name can stop the command.
+  string(LENGTH "${short_parent}" length)
+  if(length GREATER 800)
+    message(FATAL_ERROR "test setup: use a shorter TMPDIR: ${short_parent}")
+  endif()
+  foreach(item "110|0" "111|2" "127|2")
     string(REPLACE "|" ";" fields "${item}")
     list(GET fields 0 total)
     list(GET fields 1 code)
-    math(EXPR rest "${total}-${length}-1")
-    string(REPEAT "e" ${rest} name)
-    set(copy "${parent}/${name}")
-    foreach(mode noop edit toolchain)
+    string(REPEAT "n" ${total} name)
+    set(copy "${short_parent}/${name}")
+    foreach(mode noop edit toolchain convert)
+      set(source "${plain}")
+      set(stub stub)
       set(arguments "")
       if(mode STREQUAL "edit")
         set(arguments ${edit_child})
       elseif(mode STREQUAL "toolchain")
         set(arguments --toolchain-only)
+      elseif(mode STREQUAL "convert")
+        set(source "${base}/old")
+        set(stub upgrade)
+        set(arguments --convert)
       endif()
-      cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
-        roundtrip "${plain}" --copy "${copy}" ${arguments})
+      set(label "name of ${total} bytes ${mode}")
+      cp_run_stub("${base}/${stub}" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${source}" --copy "${copy}" ${arguments})
       if(code EQUAL 0)
-        cp_assert_eq("${res}" "0" "destination ${total} ${mode} (${out})")
+        cp_assert_eq("${res}" "0" "${label} (${out})")
+        cp_assert_published("${copy}" "${label}")
         file(REMOVE_RECURSE "${copy}")
       else()
-        cp_expect_refused("destination ${total} ${mode}" "${out}" "${res}" 2
-          limit_exceeded "${copy}")
+        cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+          "${copy}" "${name_message}")
       endif()
     endforeach()
-    # A conversion also stops before it starts the tool.
-    if(NOT code EQUAL 0)
-      cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out err res
-        roundtrip "${base}/old" --copy "${copy}" --convert)
-      cp_expect_refused("destination ${total} convert" "${out}" "${res}" 2
-        limit_exceeded "${copy}")
-    endif()
-  endforeach()
-  # In a project with shorter sheet names the limit is 988 bytes, because its
-  # longest name is endings.kicad_sch.
-  foreach(item "988|0" "989|2")
-    string(REPLACE "|" ";" fields "${item}")
-    list(GET fields 0 total)
-    list(GET fields 1 code)
-    math(EXPR rest "${total}-${length}-1")
-    string(REPEAT "e" ${rest} name)
-    set(copy "${parent}/${name}")
-    cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
-      roundtrip "${FIXTURES}/line-endings/lf" --copy "${copy}")
-    if(code EQUAL 0)
-      cp_assert_eq("${res}" "0" "short names ${total} (${out})")
-      file(REMOVE_RECURSE "${copy}")
-    else()
-      cp_expect_refused("short names ${total}" "${out}" "${res}" 2
-        limit_exceeded "${copy}")
-    endif()
   endforeach()
 endif()
 

@@ -330,6 +330,22 @@ if(BUILD_TESTING)
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   endif()
 
+  # Synthetic cases do not see a KiCad of the host. See test_helpers.cmake.
+  # A sanitizer or coverage runtime does not permit an additional library, so
+  # these builds test with the KiCad of the host visible.
+  set(_cp_host_kicad_hider "")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _cp_build_type)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_cp_build_type}}" MATCHES
+       "-fsanitize|-fprofile|--coverage")
+    add_library(copperline-hide-host-kicad MODULE engine/tests/hide_host_kicad.c)
+    target_compile_definitions(copperline-hide-host-kicad PRIVATE
+      _XOPEN_SOURCE=700)
+    set_target_properties(copperline-hide-host-kicad PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    set(_cp_host_kicad_hider "$<TARGET_FILE:copperline-hide-host-kicad>")
+  endif()
+
   add_executable(copperline-discovery-probe engine/tests/discovery_probe.c)
   target_link_libraries(copperline-discovery-probe PRIVATE copperline_core)
   target_include_directories(copperline-discovery-probe PRIVATE engine/src)
@@ -540,6 +556,8 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 180
     LABELS "production;installed;mandatory")
 
+  # A case that is registered here does not see a KiCad of the host. A case that
+  # needs the real KiCad uses add_test and gets REAL_KICAD_CLI instead.
   function(copperline_add_installed_case name script)
     add_test(NAME ${name}
       COMMAND ${CMAKE_COMMAND}
@@ -553,6 +571,7 @@ if(BUILD_TESTING)
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
+        "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
