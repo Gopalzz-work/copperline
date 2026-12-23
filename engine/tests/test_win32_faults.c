@@ -1638,6 +1638,92 @@ static int run_interrupt_test(void)
     return stopped && opened ? 0 : fail_text(label, "file open");
 }
 
+/* The moves of a transaction. No call replaces a file, and a file that another
+ * handle keeps for itself is not writable. */
+static int check_transaction_files(const CpDirRef *left, const CpDirRef *right,
+                                   const char *root, const char *keep)
+{
+    const char *label = "windows transaction files";
+    char moved[CP_PATH_CAP];
+    int failures = 0;
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (!cp_path_join(moved, root, "right/b")
+        || !cp_platform_file_move_at(left, "a", right, "b")
+        || !read_file(root, moved, "text")
+        || cp_platform_entry_kind_at(left, "a") != CP_ENTRY_NONE) {
+        failures += fail_text(label, "move failed");
+    }
+    if (cp_platform_file_move_at(left, "keep", right, "b")
+        || !read_file(root, moved, "text")) {
+        failures += fail_text(label, "move replaced a file");
+    }
+    if (cp_platform_file_move_at(left, "none", right, "c")
+        || cp_platform_file_move_at(left, "dir", right, "c")
+        || cp_platform_file_move_at(left, "keep", right, "../c")
+        || cp_platform_file_move_at(left, "keep", NULL, "c")) {
+        failures += fail_text(label, "move of a bad entry");
+    }
+    if (cp_platform_rmdir_at(left, "keep") || cp_platform_rmdir_at(left, "none")
+        || !cp_platform_rmdir_at(left, "dir")) {
+        failures += fail_text(label, "rmdir");
+    }
+    if (!cp_platform_file_writable_at(left, "keep")
+        || SetFileAttributesA(keep, FILE_ATTRIBUTE_READONLY) == 0
+        || cp_platform_file_writable_at(left, "keep")
+        || SetFileAttributesA(keep, FILE_ATTRIBUTE_NORMAL) == 0) {
+        failures += fail_text(label, "read-only file");
+    }
+    if (cp_platform_file_create_at(&file, left, "new") != CP_FILE_OK
+        || cp_platform_file_writable_at(left, "new")
+        || !cp_platform_file_flush(&file)) {
+        failures += fail_text(label, "file in use");
+    }
+    cp_test_fail_next_flush();
+    if (cp_platform_file_flush(&file) || !cp_platform_file_close(&file)
+        || !cp_platform_dir_flush(left) || !cp_platform_unlink_at(left, "new")
+        || !cp_platform_unlink_at(left, "keep")
+        || !cp_platform_unlink_at(right, "b")) {
+        failures += fail_text(label, "flush or cleanup");
+    }
+    return failures;
+}
+
+static int run_transaction_files_test(void)
+{
+    const char *label = "windows transaction files";
+    char root[CP_PATH_CAP] = {0};
+    char left_path[CP_PATH_CAP] = {0};
+    char right_path[CP_PATH_CAP] = {0};
+    char path[CP_PATH_CAP];
+    CpDirRef left;
+    CpDirRef right;
+    int failures = 0;
+    cp_platform_dir_init(&left);
+    cp_platform_dir_init(&right);
+    if (!make_temp_dir(root) || !copy_in_place(root)
+        || !cp_path_join(left_path, root, "left")
+        || !cp_path_join(right_path, root, "right")
+        || cp_platform_mkdir(left_path) != CP_DIR_OK
+        || cp_platform_mkdir(right_path) != CP_DIR_OK
+        || !cp_path_join(path, left_path, "a") || !write_file(path, "text")
+        || !cp_path_join(path, left_path, "dir")
+        || cp_platform_mkdir(path) != CP_DIR_OK
+        || !cp_path_join(path, left_path, "keep") || !write_file(path, "keep")
+        || !cp_platform_dir_open(&left, left_path)
+        || !cp_platform_dir_open(&right, right_path)) {
+        failures = fail_text(label, "fixture setup failed");
+    } else {
+        failures = check_transaction_files(&left, &right, root, path);
+    }
+    if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {
+        failures += fail_text(label, "close failed");
+    }
+    remove_quiet(left_path, true);
+    remove_quiet(right_path, true);
+    remove_quiet(root, true);
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--args-probe") == 0) {
@@ -1654,6 +1740,7 @@ int main(int argc, char **argv)
     failures += run_cleanup_final_swap_test();
     failures += run_stage_handle_isolation_test();
     failures += run_stage_publish_ref_test();
+    failures += run_transaction_files_test();
     failures += run_capture_redirect_test();
     failures += run_circuit_file_fault_test();
     failures += run_spawn_args_test();

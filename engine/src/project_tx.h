@@ -71,7 +71,16 @@ typedef struct {
     char digest[CP_SHA256_CAP];
 } CpTxView;
 
-/* List each difference between the two file lists as an entry. */
+/* One finished transaction. state is "damaged" when its journal is not good. */
+typedef struct {
+    char name[CP_TX_NAME_CAP];
+    char state[16];
+    char kind[16];
+    size_t files;
+} CpTxCheckpoint;
+
+/* List each difference between the two file lists as an entry. The caller sets
+ * kind and preview. */
 bool cp_tx_plan(const CpProjectFiles *before, const CpProjectFiles *after,
                 CpTxPlan *plan, CpError *error);
 
@@ -80,21 +89,38 @@ bool cp_tx_plan(const CpProjectFiles *before, const CpProjectFiles *after,
  * have its hash of the plan, no KiCad editor can have the project open, and no
  * other transaction can be open. If a step fails, the files that this
  * transaction moved go back. checkpoint gets the name of the finished
- * transaction. */
+ * transaction. Two paths that differ only in the case of letters are refused,
+ * because some file systems have one file for both. */
 bool cp_tx_apply(const char *project, const char *content,
                  const CpTxPlan *plan, char checkpoint[CP_TX_NAME_CAP],
                  CpError *error);
 
 /* True when an interrupted transaction waits for a recovery. */
 bool cp_tx_is_pending(const char *project);
-/* Read a transaction and find the place of each file. name is NULL for the
- * open transaction. This writes nothing. */
+/* List the finished transactions by number. This writes nothing. */
+bool cp_tx_checkpoints(const char *project,
+                       CpTxCheckpoint list[CP_TX_MAX_CHECKPOINTS],
+                       size_t *count, CpError *error);
+/* Read a transaction and find the place of each file. name is NULL or
+ * "pending" for the open transaction. This writes nothing. */
 bool cp_tx_view(const char *project, const char *name, CpTxView *view,
                 CpError *error);
 /* Move the old files of the transaction back. digest must be that of a view of
  * the current state. The new files stay in the transaction directory. Unknown
- * files stay in the project, and the state is then "review". */
+ * files stay in the project, and the state is then "review". A finished
+ * transaction becomes the open one first, so an interruption stays visible.
+ * The transaction gets the next number at the end, and view has the result. */
 bool cp_tx_recover(const char *project, const char *name, const char *digest,
                    CpTxView *view, CpError *error);
+
+#ifdef COPPERLINE_TEST_FAULTS
+/* Count the steps that change files. From the step with the number stop, no
+ * step runs, as after a crash. The step with the number fail reports a failure
+ * one time. 0 is no fault. The command line reads the numbers from
+ * COPPERLINE_TEST_TX_STOP and COPPERLINE_TEST_TX_FAIL, and there the process
+ * ends at the stop. */
+void cp_tx_test_faults(unsigned stop, unsigned fail);
+unsigned cp_tx_test_steps(void);
+#endif
 
 #endif

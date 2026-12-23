@@ -4407,6 +4407,139 @@ static int run_interrupt_test(void)
     return failures;
 }
 
+/* The moves of a transaction. No call replaces a file or follows a link. */
+static int check_moves(const CpDirRef *left, const CpDirRef *right,
+                       const char *root)
+{
+    const char *label = "transaction moves";
+    char path[CP_PATH_CAP];
+    int failures = 0;
+    failures += check_bool(cp_platform_file_move_at(left, "a", right, "b"),
+                           label, "move failed");
+    failures += check_bool((bool)(cp_platform_entry_kind_at(left, "a")
+                                  == CP_ENTRY_NONE
+        && cp_path_join(path, root, "right/b") && file_text_is(path, "text")),
+        label, "moved file differs");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "b"),
+                           label, "move replaced a file");
+    failures += check_bool(file_text_is(path, "text"), label,
+                           "destination changed");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "a", right,
+                                                           "c"),
+                           label, "missing file moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "link", right,
+                                                           "c"),
+                           label, "link moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "dir", right,
+                                                           "c"),
+                           label, "directory moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "../c"),
+                           label, "path accepted");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", NULL,
+                                                           "c"),
+                           label, "missing directory accepted");
+    cp_test_set_rename_unsupported(true);
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "c"),
+                           label, "plain rename ran");
+    cp_test_reset_faults();
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "keep"), label,
+                           "rmdir removed a file");
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "link"), label,
+                           "rmdir removed a link");
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "none"), label,
+                           "rmdir of a missing directory");
+    failures += check_bool(cp_platform_rmdir_at(left, "dir"), label, "rmdir");
+    return failures;
+}
+
+static int check_modes(const CpDirRef *left, const char *root)
+{
+    const char *label = "transaction modes";
+    char path[CP_PATH_CAP];
+    struct stat info = {0};
+    CpPlatformFile from = {-1, NULL, false, {0}};
+    CpPlatformFile to = {-1, NULL, false, {0}};
+    int failures = 0;
+    failures += check_bool((bool)(cp_path_join(path, root, "left/keep")
+        && chmod(path, S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP) == 0
+        && cp_platform_file_open_at(&from, left, "keep") == CP_FILE_OK
+        && cp_platform_file_create_at(&to, left, "copy") == CP_FILE_OK
+        && cp_platform_file_mode_copy(&from, &to)
+        && cp_platform_file_flush(&to)), label, "copy failed");
+    cp_test_fail_next_flush();
+    failures += check_bool((bool)!cp_platform_file_flush(&to), label,
+                           "flush fault");
+    cp_test_fail_next_flush();
+    failures += check_bool((bool)!cp_platform_dir_flush(left), label,
+                           "directory flush fault");
+    failures += check_bool(cp_platform_dir_flush(left), label,
+                           "directory flush");
+    failures += check_bool((bool)(cp_platform_file_close(&from)
+                                  && cp_platform_file_close(&to)),
+                           label, "close");
+    failures += check_bool((bool)(!cp_platform_file_flush(&to)
+        && !cp_platform_file_mode_copy(&from, &to)
+        && !cp_platform_dir_flush(NULL)), label, "closed file accepted");
+    failures += check_bool((bool)(cp_path_join(path, root, "left/copy")
+        && stat(path, &info) == 0
+        && (info.st_mode & (mode_t)(S_IRWXU | S_IRWXG | S_IRWXO))
+           == (mode_t)(S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP)),
+        label, "mode differs");
+    failures += check_bool(cp_platform_file_writable_at(left, "copy"), label,
+                           "writable file");
+    failures += check_bool((bool)(chmod(path, S_IRUSR | S_IRGRP) == 0
+        && !cp_platform_file_writable_at(left, "copy")), label,
+        "read-only file");
+    failures += check_bool((bool)(!cp_platform_file_writable_at(left, "link")
+        && !cp_platform_file_writable_at(left, "none")), label,
+        "link is writable");
+    cleanup_quiet(path, false);
+    return failures;
+}
+
+static int run_transaction_files_test(void)
+{
+    const char *label = "transaction files";
+    static const char *const names[] = {"left/a", "left/keep", "left/link",
+        "right/b", "right/c", "left/dir", "left", "right"};
+    char root[CP_PATH_CAP] = "/tmp/copperline-move-XXXXXX";
+    char paths[8][CP_PATH_CAP];
+    CpDirRef left;
+    CpDirRef right;
+    int failures = 0;
+    if (mkdtemp(root) == NULL || !canonicalize_fixture_root(root)) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        failures += check_bool(cp_path_join(paths[i], root, names[i]), label,
+                               "path");
+    }
+    cp_platform_dir_init(&left);
+    cp_platform_dir_init(&right);
+    failures += check_bool((bool)(mkdir(paths[6], S_IRWXU) == 0
+        && mkdir(paths[7], S_IRWXU) == 0 && mkdir(paths[5], S_IRWXU) == 0
+        && write_test_file(paths[0], "text", label) == 0
+        && write_test_file(paths[1], "keep", label) == 0
+        && symlink("keep", paths[2]) == 0
+        && cp_platform_dir_open(&left, paths[6])
+        && cp_platform_dir_open(&right, paths[7])), label, "setup");
+    if (failures == 0) {
+        failures += check_moves(&left, &right, root);
+        failures += check_modes(&left, root);
+    }
+    failures += check_bool((bool)(cp_platform_dir_close(&left)
+                                  && cp_platform_dir_close(&right)),
+                           label, "close");
+    for (size_t i = 0U; i < 8U; ++i) {
+        cleanup_quiet(paths[i], (bool)(i >= 5U));
+    }
+    cleanup_quiet(root, true);
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -4439,6 +4572,7 @@ int main(int argc, char **argv)
     failures += run_cleanup_final_swap_test();
     failures += run_stage_handle_isolation_test();
     failures += run_stage_publish_ref_test();
+    failures += run_transaction_files_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

@@ -1,0 +1,618 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/platform/platform.h"
+#include "../src/project_tx.h"
+#include "../src/text.h"
+#include "../src/tx_journal.h"
+
+/* The transaction of a project. The program copperline-tx-fault-tests has the
+ * same source with the test faults: it stops the transaction at each step. */
+static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpProjectFiles original; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpProjectFiles wanted; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpProjectFiles now; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpTxPlan plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpTxView view; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char root[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char project[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char content[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char state[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpError error; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void check(bool condition, const char *label, const char *detail)
+{
+    if (!condition) {
+        failures++;
+        if (fprintf(stderr, "FAIL %s: %s\n", label, detail) < 0) {
+            failures++;
+        }
+    }
+}
+
+static void make_dir(const char *parent, const char *name)
+{
+    char path[CP_PATH_CAP];
+    check((bool)(cp_path_join(path, parent, name)
+                 && cp_platform_mkdir(path) != CP_DIR_ERROR), "make", name);
+}
+
+static void put(const char *directory, const char *name, const char *text)
+{
+    char path[CP_PATH_CAP];
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    const bool good = (bool)(cp_path_join(path, directory, name)
+        && cp_platform_unlink(path)
+        && cp_platform_file_create(&file, directory, path) == CP_FILE_OK
+        && cp_platform_file_write(&file, text, strlen(text)) == CP_FILE_OK
+        && cp_platform_file_close(&file));
+    check(good, "put", name);
+}
+
+static void take(const char *directory, const char *name)
+{
+    char path[CP_PATH_CAP];
+    check((bool)(cp_path_join(path, directory, name)
+                 && cp_platform_unlink(path)), "take", name);
+}
+
+static void clear(const char *path)
+{
+    CpDirIdentity owned = {0U, 0U};
+    if (cp_platform_entry_kind(path) == CP_ENTRY_DIR) {
+        check((bool)(cp_platform_dir_identity(path, &owned)
+                     && cp_platform_remove_owned_tree(path, &owned)),
+              "clear", path);
+    }
+}
+
+static void read_files(const char *directory, CpProjectFiles *files)
+{
+    cp_error_clear(&error);
+    check(cp_project_files_read(directory, files, &error), "read",
+          error.message);
+}
+
+static void start(void)
+{
+    clear(project);
+    clear(content);
+    clear(state);
+    make_dir(root, "p");
+    make_dir(root, "c");
+}
+
+/* One file for each action. The new file needs two new directories. */
+static void three_files(void)
+{
+    start();
+    put(project, "p.kicad_pro", "{}");
+    put(project, "p.kicad_sch", "old root");
+    put(project, "gone.kicad_sch", "old sheet");
+    make_dir(content, "sub");
+    make_dir(content, "sub/deep");
+    put(content, "p.kicad_pro", "{}");
+    put(content, "p.kicad_sch", "new root");
+    put(content, "sub/deep/new.kicad_sch", "new sheet");
+}
+
+static bool make_plan(void)
+{
+    read_files(project, &original);
+    read_files(content, &wanted);
+    cp_error_clear(&error);
+    return (bool)(cp_tx_plan(&original, &wanted, &plan, &error)
+        && cp_copy(plan.kind, sizeof plan.kind, "test")
+        && cp_copy(plan.preview, sizeof plan.preview, wanted.digest));
+}
+
+static bool apply(char name[CP_TX_NAME_CAP])
+{
+    cp_error_clear(&error);
+    return cp_tx_apply(project, content, &plan, name, &error);
+}
+
+static void project_is(const CpProjectFiles *files, const char *label,
+                       const char *detail)
+{
+    read_files(project, &now);
+    check(cp_text_is(now.digest, files->digest), label, detail);
+}
+
+static bool recover(const char *name)
+{
+    char digest[CP_SHA256_CAP];
+    cp_error_clear(&error);
+    return (bool)(cp_tx_view(project, name, &view, &error)
+        && cp_copy(digest, sizeof digest, view.digest)
+        && cp_tx_recover(project, name, digest, &view, &error));
+}
+
+static void refused(bool good, const char *label, const char *reason)
+{
+    check((bool)!good, label, "was not refused");
+    check(cp_text_is(error.reason, reason), label, error.reason);
+}
+
+static void test_plan(void)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    check(make_plan(), "plan", error.message);
+    check((bool)(plan.count == 3U && plan.entries[0].action == CP_TX_DELETE
+                 && cp_text_is(plan.entries[0].path, "gone.kicad_sch")
+                 && plan.entries[0].after[0] == '\0'
+                 && plan.entries[1].action == CP_TX_REPLACE
+                 && plan.entries[2].action == CP_TX_CREATE
+                 && cp_text_is(plan.entries[2].path, "sub/deep/new.kicad_sch")
+                 && plan.entries[2].before[0] == '\0'), "plan", "entries");
+    check((bool)(cp_tx_plan(&original, &original, &plan, &error)
+                 && plan.count == 0U), "plan", "equal");
+    refused(apply(name), "plan", "invalid_plan");
+}
+
+static void test_apply(void)
+{
+    char name[CP_TX_NAME_CAP];
+    size_t count = 0U;
+    three_files();
+    check((bool)(make_plan() && apply(name)), "apply", error.message);
+    check(cp_text_is(name, "0001"), "apply", name);
+    project_is(&wanted, "apply", "content");
+    check((bool)!cp_tx_is_pending(project), "apply", "pending");
+    check((bool)(cp_tx_view(project, "0001", &view, &error)
+                 && cp_text_is(view.state, "applied")
+                 && view.unknown == 0U && view.places[0] == CP_TX_AT_AFTER
+                 && view.places[2] == CP_TX_AT_AFTER), "apply", "view");
+    refused(cp_tx_view(project, NULL, &view, &error), "view",
+            "no_transaction");
+    refused(cp_tx_view(project, "0002", &view, &error), "view",
+            "no_transaction");
+    refused(cp_tx_view(project, "../p", &view, &error), "view",
+            "invalid_checkpoint");
+    refused(cp_tx_recover(project, "0001", wanted.digest, &view, &error),
+            "undo", "stale_digest");
+    project_is(&wanted, "undo", "refused");
+    check(recover("0001"), "undo", error.message);
+    check((bool)(cp_text_is(view.name, "0001")
+                 && cp_text_is(view.state, "restored")), "undo", view.name);
+    project_is(&original, "undo", "content");
+    refused(recover("0001"), "undo", "nothing_to_recover");
+    check((bool)(make_plan() && apply(name) && cp_text_is(name, "0002")),
+          "second", error.message);
+    check((bool)(cp_tx_checkpoints(project, checkpoints, &count, &error)
+                 && count == 2U && checkpoints[0].files == 3U
+                 && cp_text_is(checkpoints[0].state, "restored")
+                 && cp_text_is(checkpoints[1].state, "applied")
+                 && cp_text_is(checkpoints[1].kind, "test")),
+          "checkpoints", "list");
+}
+
+/* An undo leaves a file that changed after the apply, and keeps its old bytes
+ * in the checkpoint. A later undo is complete when the file is back. */
+static void test_changed_undo(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char hash[CP_SHA256_CAP];
+    char path[CP_PATH_CAP];
+    three_files();
+    check((bool)(make_plan() && apply(name)), "changed", error.message);
+    put(project, "p.kicad_sch", "work of a person");
+    check(recover("0001"), "changed", error.message);
+    check((bool)(view.unknown == 1U && cp_text_is(view.state, "review")
+                 && view.places[1] == CP_TX_AT_UNKNOWN), "changed", "view");
+    read_files(project, &now);
+    check((bool)(now.count == 3U
+                 && cp_text_is(now.names[0], "gone.kicad_sch")
+                 && !cp_text_is(now.hashes[2], original.hashes[2])
+                 && !cp_text_is(now.hashes[2], wanted.hashes[1])),
+          "changed", "files");
+    check((bool)(cp_path_join(path, state, "0001/before/0001")
+                 && cp_project_file_hash(state, path, hash)
+                 && cp_text_is(hash, original.hashes[2])), "changed", "old");
+    put(project, "p.kicad_sch", "new root");
+    take(state, "0001/after/0001");
+    check(recover("0001"), "again", error.message);
+    check(cp_text_is(view.state, "restored"), "again", view.state);
+    project_is(&original, "again", "content");
+}
+
+static void test_refusals(void)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    check(make_plan(), "refusal", error.message);
+    put(project, "~p.kicad_sch.lck", "{}");
+    refused(apply(name), "lock", "project_open");
+    take(project, "~p.kicad_sch.lck");
+    put(project, "p.kicad_sch", "changed");
+    refused(apply(name), "project", "project_changed");
+    put(project, "p.kicad_sch", "old root");
+    put(content, "p.kicad_sch", "changed");
+    refused(apply(name), "content", "preview_changed");
+    put(content, "p.kicad_sch", "new root");
+    put(project, "sub", "a file");
+    refused(apply(name), "directory", "invalid_plan");
+    take(project, "sub");
+    check((bool)(cp_platform_entry_kind(state) == CP_ENTRY_NONE), "refusal",
+          "state directory");
+    check(apply(name), "refusal", error.message);
+    put(project, "~p.kicad_sch.lck", "{}");
+    refused(recover("0001"), "undo lock", "project_open");
+    take(project, "~p.kicad_sch.lck");
+    project_is(&wanted, "refusal", "content");
+}
+
+static void test_bad_plans(void)
+{
+    static const char *const paths[] = {"", "/p.kicad_sch", "../p.kicad_sch",
+        "sub/../p.kicad_sch", "./p.kicad_sch", "sub//p.kicad_sch",
+        "p.kicad_prl", "P.KICAD_SCH"};
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    for (size_t i = 0U; i < sizeof paths / sizeof paths[0]; ++i) {
+        check((bool)(make_plan()
+                     && cp_copy(plan.entries[2].path,
+                                sizeof plan.entries[2].path, paths[i])),
+              "bad plan", paths[i]);
+        refused(apply(name), paths[i], "invalid_plan");
+    }
+    check(make_plan(), "bad plan", error.message);
+    plan.entries[1].before[0] = 'x';
+    refused(apply(name), "hash", "invalid_plan");
+    check(make_plan(), "bad plan", error.message);
+    check(cp_copy(plan.entries[1].after, sizeof plan.entries[1].after,
+                  plan.entries[1].before), "bad plan", "copy");
+    refused(apply(name), "equal hashes", "invalid_plan");
+    check(make_plan(), "bad plan", error.message);
+    plan.preview[0] = '\0';
+    refused(apply(name), "preview", "invalid_plan");
+    project_is(&original, "bad plan", "content");
+}
+
+/* Hostile or damaged journals. Each one is refused, and no file moves. */
+static void test_journals(void)
+{
+#define HASH_A "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#define HEAD "{\"schema\":\"copperline.transaction.v1\",\"kind\":\"test\",\"preview\":\"" HASH_A "\""
+#define FILE_OF(path) "{\"path\":\"" path "\",\"action\":\"create\",\"before\":\"\",\"after\":\"" HASH_A "\"}"
+    static const char *const bad[] = {
+        "",
+        "{}",
+        "[]",
+        HEAD "}",
+        HEAD ",\"directories\":[],\"files\":[]}",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("../out") "]}",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("/out") "]}",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("a") "," FILE_OF("A") "]}",
+        HEAD ",\"directories\":[\"b\"],\"files\":[" FILE_OF("a/b") "]}",
+        HEAD ",\"directories\":[\"..\"],\"files\":[" FILE_OF("a/b") "]}",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("a") "],\"more\":1}",
+        HEAD ",\"directories\":[],\"directories\":[],\"files\":[" FILE_OF("a") "]}",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("a") "]} x",
+        HEAD ",\"directories\":[],\"files\":[" FILE_OF("a") "]",
+        HEAD ",\"directories\":[],\"files\":[{\"path\":\"a\",\"action\":\"move\",\"before\":\"\",\"after\":\"" HASH_A "\"}]}",
+        HEAD ",\"directories\":[],\"files\":[{\"path\":\"a\",\"action\":\"delete\",\"before\":\"\",\"after\":\"" HASH_A "\"}]}",
+        HEAD ",\"directories\":[],\"files\":[{\"path\":\"a\",\"action\":\"create\",\"after\":\"" HASH_A "\"}]}"};
+    char name[CP_TX_NAME_CAP];
+    size_t count = 0U;
+    three_files();
+    check((bool)(make_plan() && apply(name)), "journal", error.message);
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        put(state, "0001/journal.json", bad[i]);
+        refused(recover("0001"), bad[i], "damaged_transaction");
+    }
+    check((bool)(cp_tx_checkpoints(project, checkpoints, &count, &error)
+                 && count == 1U && cp_text_is(checkpoints[0].state, "damaged")),
+          "journal", "list");
+    put(state, "0001/journal.json",
+        HEAD ",\"directories\":[\"a\"],\"files\":[" FILE_OF("a/b") "]}");
+    check(cp_tx_view(project, "0001", &view, &error), "journal",
+          error.message);
+    project_is(&wanted, "journal", "content");
+}
+
+static void test_numbers(void)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    make_dir(root, "p.copperline");
+    make_dir(state, "0998");
+    make_dir(state, "notes");
+    check((bool)(make_plan() && apply(name) && cp_text_is(name, "0999")),
+          "number", error.message);
+    /* The undo takes the last number, and gives it back. */
+    check((bool)(recover("0999") && cp_text_is(view.name, "0999")), "number",
+          error.message);
+    refused((bool)(make_plan() && apply(name)), "number", "limit_exceeded");
+    project_is(&original, "number", "content");
+}
+
+#ifdef COPPERLINE_TEST_FAULTS
+
+enum { NAMES = 9, MAX_STEPS = 80, RANDOM_CASES = 400 };
+
+static uint32_t random_state; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static unsigned pick(unsigned limit)
+{
+    random_state ^= random_state << 13U;
+    random_state ^= random_state >> 17U;
+    random_state ^= random_state << 5U;
+    return random_state % limit;
+}
+
+static void describe(char out[96], const char *what, unsigned first, // NOLINT(bugprone-easily-swappable-parameters)
+                     unsigned second)
+{
+    CpText text;
+    cp_text_init(&text, out, 96U);
+    cp_text_add(&text, what);
+    cp_text_char(&text, ' ');
+    cp_text_uint(&text, first);
+    cp_text_char(&text, ' ');
+    cp_text_uint(&text, second);
+}
+
+/* Stop the apply at each step, and stop each recovery at each step. */
+static void test_each_stop(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    bool applied = false;
+    unsigned stops = 0U;
+    for (unsigned stop = 1U; stop < (unsigned)MAX_STEPS && !applied; ++stop) {
+        bool recovered = false;
+        for (unsigned again = 1U; again < (unsigned)MAX_STEPS && !recovered;
+             ++again) {
+            describe(label, "stop", stop, again);
+            three_files();
+            check(make_plan(), label, error.message);
+            cp_tx_test_faults(stop, 0U);
+            applied = apply(name);
+            cp_tx_test_faults(again, 0U);
+            recovered = (bool)(applied || !cp_tx_is_pending(project)
+                               || recover(NULL));
+            cp_tx_test_faults(0U, 0U);
+            if (cp_tx_is_pending(project)) {
+                check(recover(NULL), label, error.message);
+                check((bool)(view.unknown == 0U
+                             && cp_text_is(view.state, "restored")),
+                      label, view.state);
+            }
+            project_is(applied ? &wanted : &original, label, "content");
+            stops++;
+        }
+        check(recovered, label, "the recovery has no end");
+    }
+    check((bool)(applied && stops > 60U), "stop", "each step");
+}
+
+/* A failure at each step of the apply. The project is as before, and the next
+ * apply works. */
+static void test_each_failure(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    bool applied = false;
+    for (unsigned fail = 1U; fail < (unsigned)MAX_STEPS && !applied; ++fail) {
+        describe(label, "fail", fail, 0U);
+        three_files();
+        check(make_plan(), label, error.message);
+        cp_tx_test_faults(0U, fail);
+        applied = apply(name);
+        cp_tx_test_faults(0U, 0U);
+        check((bool)!cp_tx_is_pending(project), label, "pending");
+        project_is(applied ? &wanted : &original, label, error.reason);
+        check((bool)(applied || apply(name)), label, error.message);
+        project_is(&wanted, label, "second apply");
+    }
+    check(applied, "fail", "each step");
+}
+
+/* A flush that fails does not leave a change behind. */
+static void test_flush(void)
+{
+    char name[CP_TX_NAME_CAP];
+    three_files();
+    check(make_plan(), "flush", error.message);
+    cp_test_fail_next_flush();
+    refused(apply(name), "flush", "state_unavailable");
+    cp_test_fail_next_flush();
+    refused(apply(name), "flush", "prepare_failed");
+    project_is(&original, "flush", "content");
+    check((bool)(apply(name) && cp_text_is(name, "0001")), "flush",
+          error.message);
+}
+
+static const char *const random_names[NAMES] = {"a.kicad_sch", "b.kicad_sch",
+    "p.kicad_pro", "sub/a.kicad_sch", "sub/b.kicad_sch", "sub/deep/c.txt",
+    "other/a.kicad_sch", "other/x/y.txt", "z"};
+
+static void random_tree(const char *directory)
+{
+    static const char *const dirs[] = {"sub", "sub/deep", "other", "other/x"};
+    char text[] = "text 0";
+    for (size_t i = 0U; i < sizeof dirs / sizeof dirs[0]; ++i) {
+        make_dir(directory, dirs[i]);
+    }
+    for (size_t i = 0U; i < (size_t)NAMES; ++i) {
+        if (pick(3U) > 0U) {
+            text[sizeof text - 2U] = (char)('0' + (int)pick(4U));
+            put(directory, random_names[i], text);
+        }
+    }
+    /* Only the directories with a file stay. */
+    for (size_t i = sizeof dirs / sizeof dirs[0]; i > 0U; --i) {
+        char path[CP_PATH_CAP];
+        if (cp_path_join(path, directory, dirs[i - 1U])) {
+            (void)cp_platform_rmdir(path);
+        }
+    }
+}
+
+/* A person changes one file after the interruption. Return its index. */
+static size_t random_person(bool *removed)
+{
+    const size_t index = (size_t)pick((unsigned)NAMES);
+    char path[CP_PATH_CAP];
+    char parent[CP_PATH_CAP];
+    *removed = (bool)(pick(4U) == 0U);
+    if (!cp_path_join(path, project, random_names[index])
+        || !cp_path_dirname(parent, path)
+        || cp_platform_entry_kind(parent) != CP_ENTRY_DIR) {
+        return (size_t)NAMES;
+    }
+    if (*removed) {
+        take(project, random_names[index]);
+    } else {
+        put(project, random_names[index], "the work of a person");
+    }
+    return index;
+}
+
+static const char *hash_of(const CpProjectFiles *files, const char *name)
+{
+    const size_t at = cp_project_files_find(files, name);
+    return at < files->count ? files->hashes[at] : "";
+}
+
+/* If a file of the plan is not back and its old bytes were in the transaction,
+ * then they are still there. */
+static void check_old_bytes(const CpTxPlace places[NAMES], const char *label)
+{
+    for (size_t i = 0U; i < view.plan.count && i < (size_t)NAMES; ++i) {
+        const CpTxEntry *entry = &view.plan.entries[i];
+        char number[] = "0000";
+        char relative[CP_PATH_CAP];
+        char path[CP_PATH_CAP];
+        char hash[CP_SHA256_CAP] = {0};
+        if (entry->action == CP_TX_CREATE || places[i] == CP_TX_AT_BEFORE
+            || cp_text_is(hash_of(&now, entry->path), entry->before)) {
+            continue;
+        }
+        number[3] = (char)('0' + (int)i);
+        check((bool)(cp_copy(relative, sizeof relative, view.name)
+                     && cp_append(relative, sizeof relative, "/before/")
+                     && cp_append(relative, sizeof relative, number)
+                     && cp_path_join(path, state, relative)
+                     && cp_project_file_hash(state, path, hash)
+                     && cp_text_is(hash, entry->before)), label, entry->path);
+    }
+}
+
+static void random_recovery(const char *label)
+{
+    CpTxPlace places[NAMES] = {CP_TX_AT_BEFORE};
+    bool removed = false;
+    size_t person = (size_t)NAMES;
+    check(cp_tx_view(project, NULL, &view, &error), label, error.message);
+    for (size_t i = 0U; i < view.plan.count && i < (size_t)NAMES; ++i) {
+        places[i] = view.places[i];
+    }
+    if (pick(2U) == 0U) {
+        person = random_person(&removed);
+    }
+    for (unsigned i = 0U; i < 4U && cp_tx_is_pending(project); ++i) {
+        cp_tx_test_faults(pick(24U) + 1U, 0U);
+        (void)recover(NULL);
+    }
+    cp_tx_test_faults(0U, 0U);
+    if (cp_tx_is_pending(project)) {
+        check(recover(NULL), label, error.message);
+    }
+    read_files(project, &now);
+    for (size_t i = 0U; i < (size_t)NAMES; ++i) {
+        const char *found = hash_of(&now, random_names[i]);
+        const char *old = hash_of(&original, random_names[i]);
+        if (i != person) {
+            check(cp_text_is(found, old), label, random_names[i]);
+        } else if (removed) {
+            check((bool)(found[0] == '\0' || cp_text_is(found, old)), label,
+                  random_names[i]);
+        } else {
+            check((bool)(found[0] != '\0' && !cp_text_is(found, old)
+                         && !cp_text_is(found,
+                                hash_of(&wanted, random_names[i]))),
+                  label, "the file of a person");
+        }
+    }
+    if (cp_tx_view(project, "0001", &view, &error)) {
+        check_old_bytes(places, label);
+    }
+}
+
+/* Random projects, changes, interruptions and work of a person. */
+static void test_random(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    for (unsigned i = 0U; i < (unsigned)RANDOM_CASES; ++i) {
+        random_state = 2463534242U + i * 7919U;
+        describe(label, "random", i, 0U);
+        start();
+        random_tree(project);
+        random_tree(content);
+        check(make_plan(), label, error.message);
+        if (plan.count == 0U) {
+            continue;
+        }
+        cp_tx_test_faults(pick(3U) == 0U ? 0U : pick(60U) + 1U,
+                          pick(3U) == 0U ? pick(40U) + 1U : 0U);
+        const bool applied = apply(name);
+        cp_tx_test_faults(0U, 0U);
+        if (applied) {
+            project_is(&wanted, label, "applied");
+            cp_tx_test_faults(pick(40U) + 1U, 0U);
+            (void)recover(name);
+            cp_tx_test_faults(0U, 0U);
+        }
+        if (cp_tx_is_pending(project)) {
+            random_recovery(label);
+        } else {
+            read_files(project, &now);
+            check((bool)(cp_text_is(now.digest, original.digest)
+                         || (applied && cp_text_is(now.digest, wanted.digest))),
+                  label, "content");
+        }
+    }
+}
+#endif
+
+int main(void)
+{
+    if (!cp_platform_temp_directory(project)
+#ifdef COPPERLINE_TEST_FAULTS
+        || !cp_path_join(root, project, "copperline-tx-faults")
+#else
+        || !cp_path_join(root, project, "copperline-tx-unit")
+#endif
+        || !cp_path_join(project, root, "p")
+        || !cp_path_join(content, root, "c")
+        || !cp_path_join(state, root, "p.copperline")) {
+        return 1;
+    }
+    clear(root);
+    if (cp_platform_mkdir(root) != CP_DIR_OK) {
+        return 1;
+    }
+    test_plan();
+    test_apply();
+    test_changed_undo();
+    test_refusals();
+    test_bad_plans();
+    test_journals();
+    test_numbers();
+#ifdef COPPERLINE_TEST_FAULTS
+    test_each_stop();
+    test_each_failure();
+    test_flush();
+    test_random();
+#endif
+    clear(root);
+    if (failures == 0 && printf("PASS unit_project_tx\n") < 0) {
+        return 1;
+    }
+    return failures == 0 ? 0 : 1;
+}
