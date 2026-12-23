@@ -38,7 +38,7 @@
 - Added physical pin numbers such as `A1` for BGA parts and connectors. The new Circuit JSON record `copperline_pin_numbers` states them, and `generate schematic` uses them in the symbols, the labels and the report. `A2` is before `A10`.
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
-- Added the read-only, offline `copperline check rails <model.json>` command and the MCP tool `check_rails`. They join the circuit, the requirements and the part records with a reviewed rail model, and they check current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences for each operating case. Each result has its margin, limiting pin, requirements, assumptions and inputs. A missing, unreviewed or stale statement does not pass, and an absolute maximum never replaces an operating limit. [Issue #18](https://github.com/Gopalzz-work/copperline/issues/18).
+- Added the read-only, offline `copperline check rails <model.json>` command and the MCP tool `check_rails`. They join the circuit, the requirements and the part records with a reviewed rail model, and they check current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences for each operating case. Each result has its margin, limiting pin, requirements, assumptions and inputs. A missing, unreviewed or stale statement does not pass, an absolute maximum never replaces an operating limit, and each pin, number, case and requirement that the check does not compare is named and keeps the result incomplete. [Issue #18](https://github.com/Gopalzz-work/copperline/issues/18).
 
 ### Changed
 

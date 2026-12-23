@@ -16,10 +16,10 @@ The MCP tool `check_rails` with the argument `model` gives the same report. See 
 | ---: | --- |
 | 0 | Each item in scope has a result, there is at least one item, and no item failed. |
 | 1 | Internal or output error. |
-| 2 | The model or a source file is not valid. `error` gives the file, the path in it and the reason. |
+| 2 | The model or a source file is not valid. `error` gives the reason and, if it is known, the path in the file. It does not repeat the path of the model. |
 | 3 | An item failed, or the check is not complete. |
 
-`complete` is `true` only if at least one item was in scope and each item has a result. `ok` is `true` only for exit 0. A report can have failures and also be incomplete.
+`complete` is `true` only if at least one item was in scope and each item has a result. An item that the check did not compare is `not_checked`. Only a reviewed statement in `out_of_scope` makes a requirement, a net or the sequences `not_applicable`. `ok` is `true` only for exit 0. A report can have failures and also be incomplete.
 
 ## Sources
 
@@ -77,6 +77,10 @@ Each number is a statement for one or more cases. A list gives different numbers
 | `rating` | `parameter` and `conditions` of a recommended rating in the part record. The bounds come from the record. |
 | `conditions`, `evidence` | Texts. Each number needs evidence of its own or a rating. |
 
+A number is necessary for each case of the model, also if it is optional. For example, a `supply` range that is stated only for `nominal` gives `missing_number` for `worst_case`. A case that a number or a requirement has and `cases` does not list gives the result `scope:case/<case>`.
+
+A number that no rule uses for the kind of its source or the role of its port gives `unused_number`, and it stops each result of the declaration. The same applies to `ready` without `ready_after`.
+
 A number of a load needs `max`. A capacity needs `min`. The other bound does not help. A missing bound gives `missing_bound`.
 
 ### Sources and loads
@@ -89,12 +93,14 @@ A number of a load needs `max`. A capacity needs `min`. The other bound does not
 | `switch` | The output current and `quiescent` | The input less `drop` |
 | `pass`: ferrite, fuse, resistor | The output current | The input less `drop` |
 
-- `supply` is the operating range of the input. `dropout` is the smallest difference between input and output.
+- `supply` is the operating range of the input. It is optional for `pass`. If it is stated, for example as the rated voltage of a fuse, the check compares it. `dropout` is the smallest difference between input and output.
 - A load counts one time for each component of `components`, for all its `pins` together. The pins must be on one net. A part with two supply rails has two loads.
 - A pin can have only one supply declaration. A second one is an error, because its current would count two times.
 - The Circuit JSON gives each use of a sheet its own components, so a sheet that is used two times has two loads.
 - A part that is not fitted has no current. `not_fitted` lists it.
-- A fitted part on a rail without a declaration stops each budget of that rail with `undeclared_load`, and the report names the part. For a part without current, for example a capacitor, use `no_load` with a reason.
+- A fitted part on a rail without a declaration stops each budget of that rail with `undeclared_load`, and the report names the part. For a part without current, for example a capacitor, use `no_load` with a reason. If such a part states `supply`, the check compares the range for each case.
+- The startup sum does not contain the current that charges capacitors, unless a load states it. Each startup result has the assumption `inrush_not_compared`.
+- A source and a load of one component must have different identifiers. If two results have the same `id`, the exit status is 2 and `error.reason` is `duplicate_result`.
 
 ### Peaks
 
@@ -121,6 +127,23 @@ Each rail must state its rule. The rule needs evidence, because it depends on th
 
 A driver states `voh` (`min`, optional `max`) and `vol` (`max`). A receiver states `vih` (`min`), `vil` (`max`), `input_max` (the highest level in operation) and `unpowered_max` (the highest level without a supply). `supply_pin` gives the supply for `of_supply` and for the back-power check. A resistor needs a load for its rail pin and a port for its signal pin.
 
+- Each fitted pin of a signal needs a port, also a passive pin. Without a port, its effect on the levels is not known, and the result is `undeclared_port`. For a part that does not change the levels, for example a test point, state a load for the pin with the reason `no_load`. The results then have the assumption `no_load_on_signal`.
+- There is no role for a pull-down or a divider. Such a net is not checked.
+- An input that is connected to a rail or to a return needs a port too.
+- An output, a pull-up or the output of a source on a return is a failure, also without a port. A pin with the type `power_out` on a return, for example the negative output of an isolated converter, is not checked.
+
+The type of the pin in the part record must agree with the role:
+
+| `role` | Types that are a conflict |
+| --- | --- |
+| `input` | `output`, `power_out`, `tri_state`, `open_collector`, `open_emitter` |
+| `output` | `input`, `open_collector`, `open_emitter` |
+| `tri_state`, `bidirectional` | `input`, `output`, `power_out`, `open_collector`, `open_emitter` |
+| `open_drain`, `open_drain_io` | `input`, `output`, `power_out`, `tri_state`, `open_emitter` |
+| `pull_up` | All types except `passive` |
+
+The types `power_in`, `free` and `no_connect` are a conflict with each role. A pin that can drive and that has a load on a rail needs a port too. For another type, for example `bidirectional` for an open drain or `passive` for a contact, the role is an assumption: `pin_role_stated`.
+
 ### Contacts
 
 A contact has `pin`, `net`, `role`, `mate_pin` and `mate_role`. The roles are `power_in`, `power_out`, `return`, `signal_in`, `signal_out`, `bidirectional` and `no_connect`. The direction is that of the board: `power_in` supplies the board.
@@ -128,6 +151,8 @@ A contact has `pin`, `net`, `role`, `mate_pin` and `mate_role`. The roles are `p
 ### Time
 
 `ready` is the time from the event `ready_after`, which is the ready time of another rail, to the ready time of the rail. A sequence compares the ready times of two rails. `delay` gives the permitted range of the difference. `delay` needs `min`. With `min: 0` and no `max`, the second rail must not be ready before the first one.
+
+The sequences must connect all rails. `scope:sequence` names each rail without a connection to the first rail of the model. If no other order is necessary, state this with `"check": "sequence"` in `out_of_scope`.
 
 ## Reviews
 
@@ -145,7 +170,7 @@ The digest finds accidental changes. It is not a signature. Copperline does not 
 
 ## Ratings
 
-A number with `rating` uses the list `recommended` of the part record. If only `absolute_maximum` has the parameter, the result is `absolute_maximum_only`. **An absolute maximum never replaces a missing operating limit.** The same applies to a number without a rating that is equal to an absolute maximum of the record, if no recommended rating supports it. The check compares equal parameters and values. It cannot find an absolute maximum that somebody wrote with another value or as a ratio of the supply. The reviewer must find that.
+A number with `rating` uses the list `recommended` of the part record. If only `absolute_maximum` has the parameter, the result is `absolute_maximum_only`. **An absolute maximum never replaces a missing operating limit.** The same applies to a number without a rating that is equal to an absolute maximum of the record, if no recommended rating supports it. It also applies to a number that is beyond an absolute maximum of the record and beyond each recommended rating of that dimension. For the capacity of a source, the check compares `min` with the maximum currents of the record. A number without a rating has no parameter, so the check compares it with all ratings of its dimension. It cannot find an absolute maximum that somebody wrote with a lower value or as a ratio of the supply. The reviewer must find that.
 
 ## Results
 
@@ -167,6 +192,8 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `sequence:<id>/<case>` | The difference of two ready times with the permitted range |
 | `connector:<component>/<pin>` | The net, the role and the mating contact |
 | `scope:net/<net>`, `scope:component/<id>`, `scope:connector/<source>`, `scope:sequence` | An item of the circuit that no declaration covers, or that `out_of_scope` excludes |
+| `scope:case/<case>` | A case that a number or a requirement has and that the model does not check |
+| `scope:declaration/<declaration>` | A declaration of a fitted part that no other result uses |
 
 | Member | Content |
 | --- | --- |
@@ -196,7 +223,7 @@ The back-power check is `not_applicable` if the receiver has power each time tha
 | `capacity_below_requirement` | The source cannot supply the current of the requirement. |
 | `output_contention` | An output can drive against another output on this net. |
 | `missing_pull_up` | An open-drain output has no pull-up on this net. |
-| `output_on_rail` | A signal output is on a rail or on a return. |
+| `output_on_rail` | An output or a pull-up is on a rail, or on a return. |
 | `high_below_threshold` | The lowest high level is below the input threshold for a high level. |
 | `low_above_threshold` | The highest low level is above the input threshold for a low level. |
 | `input_above_limit` | The highest signal level is above the recommended input limit. |
@@ -220,7 +247,7 @@ The back-power check is `not_applicable` if the receiver has power each time tha
 | `missing_number` | The model does not state this number for the operating case. |
 | `missing_bound` | The statement does not have the bound that the worst case needs. |
 | `missing_rating` | The part record has no recommended rating with this parameter and these conditions. |
-| `absolute_maximum_only` | No recommended operating limit supports this number. The part record has an absolute maximum, which is not an operating limit, and Copperline does not use it as one. |
+| `absolute_maximum_only` | No recommended operating limit supports this number. The part record has an absolute maximum that the number reaches or that is its only source. An absolute maximum is not an operating limit, and Copperline does not use it as one. |
 | `conflicting_sources` | Two sources state different values. Copperline does not select one of them. |
 | `incomplete_part_record` | The part record has missing or contradictory statements. Use the command copperline check part. |
 | `part_number_conflict` | The circuit states another part number than the part record, and the plan has no override. |
@@ -238,8 +265,9 @@ The back-power check is `not_applicable` if the receiver has power each time tha
 | `unsupported_polarity` | This calculation does not support a negative voltage. |
 | `value_overflow` | The exact result is outside the supported range. |
 | `peak_below_continuous` | The stated peak current is less than the continuous current. |
-| `case_not_stated` | The requirement has an operating case that the model does not have. |
-| `no_rail_for_requirement` | No rail names this voltage or current requirement. |
+| `case_not_stated` | A requirement or a number has an operating case that the model does not check. |
+| `no_rail_for_requirement` | No rail and no sequence names this voltage, current or time requirement. |
+| `measurement_not_compared` | This check does not compare a measurement of this type. |
 | `ambiguous_load_mode` | The requirement does not say if its current is continuous or a peak. |
 | `load_above_requirement` | The stated loads take more current than the load of the requirement. |
 | `no_driver` | No declared pin gives this level to the net. |
@@ -247,18 +275,19 @@ The back-power check is `not_applicable` if the receiver has power each time tha
 | `exclusive_drive_not_stated` | More than one pin can drive the net. State why only one of them drives at a time. |
 | `missing_supply_pin` | The port needs a supply pin for this level. |
 | `no_common_start` | The two rails have no common start event in ready_after. |
-| `sequence_not_stated` | The model has two or more rails and states no sequence. State one, or state why no order is necessary. |
+| `sequence_not_stated` | No sequence connects this rail to the first rail. State one, or state why no order is necessary. |
 | `undeclared_rail` | The net has a power pin, and the model does not declare it. |
-| `undeclared_port` | A signal pin of the net has no declared port. |
-| `undeclared_interface` | The net has signal pins, and the model does not declare it. |
+| `undeclared_port` | A pin of the net has no declared port, so its effect on the net is not known. |
+| `undeclared_interface` | The net connects fitted parts, and the model does not declare it. |
 | `undeclared_connector` | The external source has no connector declaration. |
 | `undeclared_contact` | The connector declaration does not have this connected pin. |
+| `unused_number` | No rule compares this number for the kind or the role of its declaration. Remove it, or correct the kind or the role. |
+| `unused_declaration` | No result uses this declaration, so nothing that it states was compared. |
 
 ### Results that do not apply
 
 | Code | Meaning |
 | --- | --- |
-| `measurement_not_compared` | This check does not compare a measurement of this type. |
 | `out_of_scope` | A reviewed statement excludes this item from the check. |
 | `same_domain` | The receiver has power each time that the driver has power. |
 
@@ -278,10 +307,13 @@ The back-power check is `not_applicable` if the receiver has power each time tha
 | `driven_to_supply` | Without a stated maximum, the high level of the driver reaches its supply. |
 | `net_can_float` | The net has no level while no driver is active. |
 | `mating_part` | The contacts of the mating part are as stated. Copperline did not examine that part. |
+| `inrush_not_compared` | The current that charges capacitors is only in this sum if a load states it. Its waveform was not compared. |
+| `pin_role_stated` | The electrical type of a pin in the part record permits more than one role, so the role is as stated. |
+| `no_load_on_signal` | A part on the net has a reason for no load, so its effect on the level was not compared. |
 
 ## Changes
 
-`inputs` of the report has one digest for each fact: a declaration, a number, a net, a requirement or a component. The digest of a declaration includes its review. A result depends only on its `inputs`. If a fact is not in a result, a change of the fact does not change the result. The function `cp_rail_evaluate` can take the previous check. It copies each result without a changed input and calculates the others. The test compares this with a full evaluation. The command does not store a previous check. A cache is the work of [issue #26](https://github.com/Gopalzz-work/copperline/issues/26).
+`inputs` of the report has one digest for each fact: a declaration, a number, a net, a requirement, a component, the set of cases (`model:cases`) or the set of rails and sequences (`model:sequences`). The digest of a declaration includes its review. A result depends only on its `inputs`. If a fact is not in a result, a change of the fact does not change the result. The function `cp_rail_evaluate` can take the previous check. It copies each result without a changed input and calculates the others. The test compares this with a full evaluation. The command does not store a previous check. A cache is the work of [issue #26](https://github.com/Gopalzz-work/copperline/issues/26).
 
 ## Exact values
 
@@ -336,7 +368,7 @@ A model above a limit is refused with `limit_exceeded`. Nothing is cut.
 
 | Case | Property |
 | --- | --- |
-| `unit_rail` | Each rule in both directions, each refusal, exact values at the limits, the dependencies of each result, and a partial evaluation that equals a full one for 150 random changes |
+| `unit_rail` | Each rule in both directions, each refusal, exact values at the limits, the dependencies of each result, and a partial evaluation that equals a full one for each rule in both directions, for each change of the sequences and for 150 random changes |
 | `installed_rail_check` | The values of [the fixture notes](../fixtures/rails/README.md), the exit statuses, unchanged input and equal bytes for equal input |
 | `installed_mcp` | The same report through the command and the server |
 | `fuzz_replay` | The mode `rail-model`: the reader, the join, all rules and the report |

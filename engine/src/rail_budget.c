@@ -193,7 +193,7 @@ static void check_supply(const Item *item, const CpRailSpan *pins,
         cp_rail_merge(&r->trace, &voltage->trace);
         if (d->kind == CP_RAIL_DECL_SOURCE
             && d->choice == (unsigned)CP_RAIL_SWITCHING
-            && !cp_rail_states(e, item->index, CP_RAIL_DROPOUT, item->point)) {
+            && !cp_rail_states_any(e, item->index, CP_RAIL_DROPOUT)) {
             r->trace.assumptions |= (unsigned)CP_RAIL_ASSUME_NO_DROPOUT;
         }
         if (cp_rail_number(e, &r->trace, item->index, CP_RAIL_SUPPLY,
@@ -255,14 +255,15 @@ static void check_source(const Item *item)
 {
     const CpRailDeclaration *d = &item->eval->facts->model.items[item->index];
     if (d->choice == (unsigned)CP_RAIL_EXTERNAL
-        || d->choice == (unsigned)CP_RAIL_PASS) {
+        || (d->choice == (unsigned)CP_RAIL_PASS
+            && !cp_rail_states_any(item->eval, item->index, CP_RAIL_SUPPLY))) {
         return;
     }
     check_supply(item, &d->inputs, 0U);
     if (d->choice == (unsigned)CP_RAIL_LINEAR
         || (d->choice == (unsigned)CP_RAIL_SWITCHING
-            && cp_rail_states(item->eval, item->index, CP_RAIL_DROPOUT,
-                              item->point))) {
+            && cp_rail_states_any(item->eval, item->index,
+                                  CP_RAIL_DROPOUT))) {
         check_dropout(item);
     }
 }
@@ -293,8 +294,7 @@ static void check_item(const CpRailEval *e, size_t index, int point)
         check_source(item);
     } else if (d->kind == CP_RAIL_DECL_LOAD
                && (d->reason[0] == '\0'
-                   || cp_rail_states(item->eval, item->index, CP_RAIL_SUPPLY,
-                                     item->point))) {
+                   || cp_rail_states_any(e, item->index, CP_RAIL_SUPPLY))) {
         for (size_t i = 0U; i < d->components.count; ++i) {
             check_supply(item, &d->pins, i);
         }

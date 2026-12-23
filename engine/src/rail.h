@@ -19,9 +19,10 @@
  * case. It uses integers only. Keep docs/rail-check.md in step. */
 enum {
     CP_RAIL_MAX_RESULTS = 1536,
+    CP_RAIL_MODEL_INPUTS = 2, /* The set of cases and the set of sequences. */
     CP_RAIL_MAX_INPUTS = CP_RAIL_MAX_DECLARATIONS + CP_RAIL_MAX_STATEMENTS
         + CP_CIRCUIT_MAX_NETS + CP_REQ_MAX_REQUIREMENTS
-        + CP_CIRCUIT_MAX_COMPONENTS,
+        + CP_CIRCUIT_MAX_COMPONENTS + CP_RAIL_MODEL_INPUTS,
     CP_RAIL_INPUT_WORDS = (CP_RAIL_MAX_INPUTS + 31) / 32,
     CP_RAIL_ID_CAP = 224,
     CP_RAIL_MAX_BLOCKERS = 8,
@@ -95,6 +96,8 @@ typedef enum {
     CP_RAIL_CODE_UNDECLARED_INTERFACE,
     CP_RAIL_CODE_UNDECLARED_CONNECTOR,
     CP_RAIL_CODE_UNDECLARED_CONTACT,
+    CP_RAIL_CODE_UNUSED_NUMBER,
+    CP_RAIL_CODE_UNUSED_DECLARATION,
     CP_RAIL_CODE_OUT_OF_SCOPE,
     CP_RAIL_CODE_SAME_DOMAIN,
     CP_RAIL_CODE_COUNT
@@ -114,7 +117,10 @@ typedef enum {
     CP_RAIL_ASSUME_DRIVEN_TO_SUPPLY = 512,
     CP_RAIL_ASSUME_FLOATS = 1024,
     CP_RAIL_ASSUME_MATE = 2048,
-    CP_RAIL_ASSUME_COUNT = 12
+    CP_RAIL_ASSUME_INRUSH = 4096,
+    CP_RAIL_ASSUME_PIN_ROLE = 8192,
+    CP_RAIL_ASSUME_NO_LOAD_ON_SIGNAL = 16384,
+    CP_RAIL_ASSUME_COUNT = 15
 } CpRailAssumption;
 
 typedef enum {
@@ -123,8 +129,16 @@ typedef enum {
     CP_RAIL_INPUT_NET = 2,
     CP_RAIL_INPUT_REQUIREMENT = 3,
     CP_RAIL_INPUT_COMPONENT = 4,
-    CP_RAIL_INPUT_KINDS = 5
+    CP_RAIL_INPUT_MODEL = 5,
+    CP_RAIL_INPUT_KINDS = 6
 } CpRailInputKind;
+
+/* A set of the model. A result about something that the set does not have
+ * depends on the set, because no other input changes with the set. */
+typedef enum {
+    CP_RAIL_MODEL_CASES = 0,
+    CP_RAIL_MODEL_SEQUENCES = 1
+} CpRailModelInput;
 
 /* One fact that a result can depend on. The digest covers its content and its
  * review status. */
@@ -206,6 +220,9 @@ typedef struct {
     size_t evaluated;
     size_t evaluated_figures;
     bool overflow;
+    /* The first identifier that two results have, or an empty text. Such a
+     * check is not complete, and a later check does not copy from it. */
+    char repeated[CP_RAIL_ID_CAP];
     bool complete;
     bool ok;
     int map[CP_RAIL_MAX_INPUTS]; /* Previous input to this input. */

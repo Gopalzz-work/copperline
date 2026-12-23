@@ -494,51 +494,74 @@ static void resolve_named(CpRailStatement *s, const CpPartRecord *record)
     }
 }
 
-/* True when a rating of the list has this bound. */
-static bool list_has(const CpPartRatings *ratings, CpDimension wanted,
-                     bool upper, int64_t bound)
+typedef enum {
+    BOUND_EQUAL = 0, /* The rating has this bound. */
+    BOUND_INSIDE,    /* The bound is not beyond the rating. */
+    BOUND_BEYOND
+} BoundRelation;
+
+/* One bound of a statement for a comparison with the ratings of a record. */
+typedef struct {
+    CpDimension dimension;
+    bool upper;
+    int64_t value;
+} StatedBound;
+
+/* True when a rating of the list has this relation to the bound. */
+static bool list_has(const CpPartRatings *ratings, const StatedBound *bound,
+                     BoundRelation relation)
 {
     for (size_t i = 0U; i < ratings->count; ++i) {
         const CpPartRating *rating = &ratings->items[i];
         int64_t value = 0;
-        if (bound_value(upper ? rating->has_max : rating->has_min,
-                        upper ? &rating->max : &rating->min, wanted, &value)
-            && value == bound) {
+        if (!bound_value(bound->upper ? rating->has_max : rating->has_min,
+                         bound->upper ? &rating->max : &rating->min,
+                         bound->dimension, &value)) {
+            continue;
+        }
+        bool beyond = (bool)(bound->upper ? bound->value > value
+                                          : bound->value < value);
+        if (relation == BOUND_EQUAL ? value == bound->value
+                                    : beyond == (relation == BOUND_BEYOND)) {
             return true;
         }
     }
     return false;
 }
 
-/* True when only the absolute maximum of the record has this bound. */
-static bool only_absolute(const CpPartRecord *record, const CpRailStatement *s,
-                          bool upper)
+/* True when the bound is that of an absolute maximum and of no recommended
+ * rating, or when it is beyond an absolute maximum and beyond each recommended
+ * rating. */
+static bool only_absolute(const CpPartRecord *record, const StatedBound *bound)
 {
-    CpDimension wanted = cp_rail_slot_dimension(s->slot);
-    int64_t bound = upper ? s->high : s->low;
-    return (bool)((upper ? s->has_high : s->has_low)
-        && list_has(&record->absolute_maximum, wanted, upper, bound)
-        && !list_has(&record->recommended, wanted, upper, bound));
-}
-
-static bool is_limit(const CpRailDeclaration *d, CpRailSlot slot)
-{
-    return (bool)(slot == CP_RAIL_SUPPLY || slot == CP_RAIL_INPUT_MAX
-                  || slot == CP_RAIL_UNPOWERED_MAX
-                  || (d->kind == CP_RAIL_DECL_SOURCE && slot <= CP_RAIL_PEAK));
+    return (bool)((list_has(&record->absolute_maximum, bound, BOUND_EQUAL)
+                   && !list_has(&record->recommended, bound, BOUND_EQUAL))
+                  || (list_has(&record->absolute_maximum, bound, BOUND_BEYOND)
+                      && !list_has(&record->recommended, bound,
+                                   BOUND_INSIDE)));
 }
 
 /* A limit that only the absolute maximum of the record supports is not an
- * operating limit. */
+ * operating limit. The capacity of a source is its low bound, and the record
+ * has it as a maximum. */
 static void resolve_statement(const CpRailDeclaration *d, CpRailStatement *s,
                               const CpPartRecord *record)
 {
+    bool capacity = (bool)(d->kind == CP_RAIL_DECL_SOURCE
+                           && s->slot <= CP_RAIL_PEAK);
+    bool range = (bool)(s->slot == CP_RAIL_SUPPLY
+                        || s->slot == CP_RAIL_INPUT_MAX
+                        || s->slot == CP_RAIL_UNPOWERED_MAX);
+    CpDimension dimension = cp_rail_slot_dimension(s->slot);
+    const StatedBound low = {dimension, capacity, s->low};
+    const StatedBound high = {dimension, true, s->high};
     if (s->rating[0] != '\0') {
         resolve_named(s, record);
         return;
     }
-    if (is_limit(d, s->slot) && !s->scaled
-        && (only_absolute(record, s, true) || only_absolute(record, s, false))) {
+    if ((capacity || range) && !s->scaled
+        && ((s->has_low && only_absolute(record, &low))
+            || (range && s->has_high && only_absolute(record, &high)))) {
         s->rating_state = CP_RAIL_RATING_ABSOLUTE;
     }
 }
@@ -671,37 +694,50 @@ void cp_rail_apply_record(CpRailFacts *facts, const CpPartRecord *record,
 
 /* Agreement of the pins */
 
+#define TYPE(type) (1U << (unsigned)(type))
+#define NOT_A_SIGNAL (TYPE(CP_PIN_POWER_IN) | TYPE(CP_PIN_NO_CONNECT) \
+                      | TYPE(CP_PIN_FREE))
+#define ONE_SIDED (TYPE(CP_PIN_OPEN_COLLECTOR) | TYPE(CP_PIN_OPEN_EMITTER))
+#define ALWAYS_ON (TYPE(CP_PIN_OUTPUT) | TYPE(CP_PIN_POWER_OUT))
+
+/* The types that contradict a role. A role must not hide that the pin can
+ * drive a level, or that it always drives. Other types are not a conflict, but
+ * the role is then an assumption of the result. */
 static bool role_conflict(CpRailRole role, CpPinType type)
 {
-    bool open_type = (bool)(type == CP_PIN_OPEN_COLLECTOR
-                            || type == CP_PIN_OPEN_EMITTER);
-    if (type == CP_PIN_POWER_IN || type == CP_PIN_NO_CONNECT) {
-        return true;
-    }
-    switch (role) {
-    case CP_RAIL_INPUT:
-        return (bool)(type == CP_PIN_OUTPUT || type == CP_PIN_POWER_OUT
-                      || open_type);
-    case CP_RAIL_OPEN_DRAIN:
-    case CP_RAIL_OPEN_DRAIN_IO:
-        return (bool)(type == CP_PIN_INPUT || type == CP_PIN_OUTPUT);
-    case CP_RAIL_OUTPUT:
-    case CP_RAIL_TRI_STATE:
-    case CP_RAIL_BIDIRECTIONAL:
-        return (bool)(type == CP_PIN_INPUT || open_type);
-    case CP_RAIL_PULL_UP:
-    default:
-        return false;
-    }
+    static const unsigned conflicts[] = {0U,
+        [CP_RAIL_INPUT] = NOT_A_SIGNAL | ALWAYS_ON | ONE_SIDED
+            | TYPE(CP_PIN_TRI_STATE),
+        [CP_RAIL_OUTPUT] = NOT_A_SIGNAL | ONE_SIDED | TYPE(CP_PIN_INPUT),
+        [CP_RAIL_OPEN_DRAIN] = NOT_A_SIGNAL | ALWAYS_ON | TYPE(CP_PIN_INPUT)
+            | TYPE(CP_PIN_TRI_STATE) | TYPE(CP_PIN_OPEN_EMITTER),
+        [CP_RAIL_TRI_STATE] = NOT_A_SIGNAL | ALWAYS_ON | ONE_SIDED
+            | TYPE(CP_PIN_INPUT),
+        [CP_RAIL_BIDIRECTIONAL] = NOT_A_SIGNAL | ALWAYS_ON | ONE_SIDED
+            | TYPE(CP_PIN_INPUT),
+        [CP_RAIL_PULL_UP] = ~(TYPE(CP_PIN_TYPE_NONE) | TYPE(CP_PIN_PASSIVE)),
+        [CP_RAIL_OPEN_DRAIN_IO] = NOT_A_SIGNAL | ALWAYS_ON | TYPE(CP_PIN_INPUT)
+            | TYPE(CP_PIN_TRI_STATE) | TYPE(CP_PIN_OPEN_EMITTER)};
+    return (bool)((size_t)role < sizeof conflicts / sizeof conflicts[0]
+                  && (conflicts[role] & TYPE(type)) != 0U);
 }
 
-static bool use_conflict(CpRailUse use, CpPinType type)
+/* A pin that can drive and that takes a supply current needs a port too, so
+ * that the driver stays visible. */
+static bool use_conflict(const CpRailPin *pin)
 {
-    if (use == CP_RAIL_USE_OUTPUT) {
-        return (bool)(type == CP_PIN_INPUT || type == CP_PIN_POWER_IN);
+    const unsigned drivers = ONE_SIDED | TYPE(CP_PIN_TRI_STATE)
+        | TYPE(CP_PIN_BIDIRECTIONAL);
+    unsigned type = TYPE(pin->type);
+    if (pin->use == CP_RAIL_USE_NONE) {
+        return false;
     }
-    return (bool)(use != CP_RAIL_USE_NONE
-                  && (type == CP_PIN_OUTPUT || type == CP_PIN_POWER_OUT));
+    if (pin->use == CP_RAIL_USE_OUTPUT) {
+        return (bool)((type & (NOT_A_SIGNAL | TYPE(CP_PIN_INPUT)
+                               | TYPE(CP_PIN_OPEN_COLLECTOR))) != 0U);
+    }
+    return (bool)((type & ALWAYS_ON) != 0U
+                  || (pin->port < 0 && (type & drivers) != 0U));
 }
 
 typedef struct {
@@ -720,7 +756,7 @@ static void check_group(const Group *g, int component, const CpRailSpan *pins)
         CpRailPin *pin = &f->pins[at];
         int here = f->graph.pins[at].net_index;
         if (g->port ? role_conflict((CpRailRole)g->d->choice, pin->type)
-                    : use_conflict(pin->use, pin->type)) {
+                    : use_conflict(pin)) {
             g->d->pin_conflict = true;
         }
         if (here < 0) {

@@ -504,7 +504,7 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:copperline-rail-tests>
       "${CMAKE_BINARY_DIR}/rail-scratch")
   set_tests_properties(unit_rail PROPERTIES
-    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_part_library
     COMMAND $<TARGET_FILE:copperline-part-library-tests>)

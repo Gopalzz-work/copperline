@@ -398,6 +398,49 @@ foreach(name IN ITEMS broken absent)
   expect_result("rails ${name}" error OFF)
 endforeach()
 
+# Two results with one identifier are an error, also through the server.
+file(READ "${root}/rails/nominal.rails.json" text)
+string(REPLACE "\"loads\": [" "\"loads\": [{\"id\": \"ldo\", \"components\": [\"c_u1\"], \"pins\": [\"2\"], \"no_load\": \"x\", \"supply\": {\"cases\": [\"nominal\"], \"min\": 0, \"max\": 1, \"unit\": \"V\", \"evidence\": \"x\"}}, "
+  text "${text}")
+file(WRITE "${root}/rails/repeated.rails.json" "${text}")
+compare("rails repeated" "" check_rails
+  "{\"model\":\"rails/repeated.rails.json\"}"
+  check rails "${root}/rails/repeated.rails.json")
+expect_result("rails repeated" error OFF)
+cp_json_assert_eq("${out}" "duplicate_result" "rails repeated" error reason)
+
+# The spelling of the path is not a part of a report. The server uses the
+# canonical root, and the command line has a root with a link in it, as each
+# temporary directory of macOS has. Each tool that reads one file has this rule.
+if(NOT WIN32)
+  file(CREATE_LINK "${root}" "${base}/linked" RESULT result SYMBOLIC)
+  cp_assert_eq("${result}" "0" "a link to the root")
+  set(MCP_ROOT "${base}/linked")
+  foreach(name IN ITEMS broken absent)
+    foreach(row IN ITEMS "check_rails|model|check;rails"
+        "check_requirements|file|check;requirements"
+        "check_part|record|check;part"
+        "inspect_circuit_json|file|inspect;--circuit-json")
+      string(REPLACE "|" ";" row "${row}")
+      list(GET row 0 tool)
+      list(GET row 1 member)
+      list(SUBLIST row 2 -1 command)
+      compare("linked ${tool} ${name}" "" "${tool}"
+        "{\"${member}\":\"${name}.json\"}"
+        ${command} "${base}/linked/${name}.json")
+      expect_result("linked ${tool} ${name}" error OFF)
+    endforeach()
+  endforeach()
+  foreach(name IN ITEMS nominal overload repeated)
+    compare("linked rails ${name}" "" check_rails
+      "{\"model\":\"rails/${name}.rails.json\"}"
+      check rails "${base}/linked/rails/${name}.rails.json")
+  endforeach()
+  set(MCP_ROOT "${root}")
+  file(REMOVE "${base}/linked")
+endif()
+file(REMOVE "${root}/rails/repeated.rails.json")
+
 # Part evidence
 compare("matched part" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=]
@@ -600,7 +643,11 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 52)
+set(compare_expected 53)
+if(NOT WIN32)
+  set(compare_expected 64)
+endif()
+if(NOT compare_count EQUAL compare_expected)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

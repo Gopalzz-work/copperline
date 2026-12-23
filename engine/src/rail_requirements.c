@@ -2,8 +2,9 @@
 #include "requirements_internal.h"
 #include "text.h"
 
-/* The requirements that a rail or a sequence names. A voltage or a current
- * requirement that no declaration names is not checked, and it stays visible. */
+/* The requirements that a rail or a sequence names. A requirement that no
+ * declaration names is not checked. Only a reviewed statement takes it out of
+ * the scope. */
 
 typedef struct {
     const CpRailEval *eval;
@@ -291,10 +292,11 @@ static void check_unused(const Job *job)
         cp_rail_not_applicable(r, CP_RAIL_CODE_OUT_OF_SCOPE);
     } else if (measurement == CP_MEASUREMENT_VOLTAGE
                || measurement == CP_MEASUREMENT_STEADY_STATE_VOLTAGE
-               || measurement == CP_MEASUREMENT_CURRENT) {
+               || measurement == CP_MEASUREMENT_CURRENT
+               || measurement == CP_MEASUREMENT_TIME) {
         block(job, r, CP_RAIL_CODE_NO_RAIL_FOR_REQUIREMENT);
     } else {
-        cp_rail_not_applicable(r, CP_RAIL_CODE_MEASUREMENT);
+        block(job, r, CP_RAIL_CODE_MEASUREMENT);
     }
 }
 
