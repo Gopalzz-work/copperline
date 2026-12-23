@@ -14,8 +14,6 @@
 #include "../src/schem_expect.h"
 #include "../src/snapshot_compare.h"
 #include "../src/schem_overview.h"
-#include "../src/schem_expect.h"
-#include "../src/snapshot_compare.h"
 #include "../src/text.h"
 
 enum {

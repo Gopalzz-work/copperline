@@ -321,7 +321,7 @@ static bool compare_part(CpCheck *c, const CpSnapComponent *part)
 
 /* The netlist of KiCad has the statements of one unit only. If another unit
  * has others, it depends on KiCad which part is fitted. */
-static bool compare_units(CpCheck *c)
+bool cp_check_units(CpCheck *c)
 {
     const CpSnapshot *s = &c->sides[0].snapshot;
     if (!find_parents(c)) {
@@ -402,7 +402,7 @@ static bool check_design(CpCheck *c, const CpCheckRequest *request)
             side->snapshot.drawing_count;
     }
     c->done[CP_PART_DRAWINGS] = true;
-    if (!compare_units(c) || !save_again(c)) {
+    if (!cp_check_units(c) || !save_again(c)) {
         return false;
     }
     c->done[CP_PART_IDENTIFIERS] = true;

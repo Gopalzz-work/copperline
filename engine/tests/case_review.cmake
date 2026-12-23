@@ -78,6 +78,45 @@ cp_snapshot("${base}/first" first)
 cp_snapshot("${base}/out" second)
 cp_assert_unchanged("${first}" "${second}" "same input, same package")
 
+# Remove all findings from the recorded report of KiCad.
+function(clean_rules)
+  file(READ "${base}/stub/bin/answers/rules.json" clean)
+  string(JSON sheets LENGTH "${clean}" sheets)
+  math(EXPR last "${sheets} - 1")
+  foreach(index RANGE ${last})
+    string(JSON clean SET "${clean}" sheets ${index} violations "[]")
+  endforeach()
+  file(WRITE "${base}/stub/bin/answers/rules.json" "${clean}")
+endfunction()
+
+# The recorded netlist has the first unit of a part only. If another unit has
+# other attributes, no list of unfitted parts is certain, and no exit is 0.
+fresh(units)
+clean_rules()
+review("units" 0)
+results("units" no_errors no_errors warnings TRUE)
+page_has("units" index.html "<h2 id=\"unfitted\">Unfitted parts</h2>\n<p>None.</p>")
+set_statement("${base}/project/outer.kicad_sch" "(dnp no)" "(dnp yes)"
+  "(sheet\n" "\"LEFT\"" "(sheet\n")
+review("units differ" 3)
+results("units differ" incomplete incomplete warnings FALSE)
+cp_json_assert_eq("${out}" "unit_attributes_differ" "units differ" electrical
+  unfitted_problem reason)
+cp_json_assert_eq("${out}" "U2" "units differ" electrical unit_differences 0
+  reference)
+cp_json_assert_eq("${out}" "do not populate" "units differ" electrical
+  unit_differences 0 this_unit)
+page_has("units differ" index.html "NOT CERTAIN. The units of a part")
+page_has("units differ" index.html "<p>KiCad states none.</p>")
+# Copperline cannot find which units are in a rule area.
+fresh(units)
+clean_rules()
+add_area("${base}/project/units.kicad_sch" "(dnp no)" "(dnp yes)")
+review("units area" 3)
+results("units area" incomplete incomplete warnings FALSE)
+cp_json_assert_eq("${out}" "rule_area_units" "units area" electrical
+  unfitted_problem reason)
+
 # A clean report of KiCad and a clear drawing are the only way to exit 0.
 fresh()
 set(clean "${text}")

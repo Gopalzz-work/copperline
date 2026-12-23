@@ -38,8 +38,9 @@ const char *cp_review_electrical_result(const CpReview *review)
     if (review->rule_errors > 0U) {
         return "errors";
     }
-    /* A rule that is off can hide an error. */
-    return review->rules_off > 0U ? "incomplete" : "no_errors";
+    /* A rule that is off can hide an error, and a unit an unfitted part. */
+    return review->rules_off > 0U || review->units.status != CP_STATUS_OK
+        ? "incomplete" : "no_errors";
 }
 
 const char *cp_review_drawing_result(const CpReview *review)
@@ -238,6 +239,23 @@ static void write_function(CpJsonWriter *w, const CpReview *r, size_t pin)
     cp_json_write_optional(w, "function", function);
 }
 
+/* The units with other attributes than the first unit of the part. */
+static void write_units(CpJsonWriter *w, const CpReview *r)
+{
+    const CpComparison *c = &r->check.comparison;
+    write_error(w, "unfitted_problem", &r->units);
+    cp_json_write_array(w, "unit_differences");
+    for (size_t i = 0U; i < c->stored; ++i) {
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "reference", c->items[i].subject);
+        cp_json_write_text(w, "path", c->items[i].path);
+        cp_json_write_text(w, "first_unit", c->items[i].expected);
+        cp_json_write_text(w, "this_unit", c->items[i].actual);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 static void write_open_pins(CpJsonWriter *w, const CpReview *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
@@ -272,6 +290,7 @@ static void write_open_pins(CpJsonWriter *w, const CpReview *r)
         }
     }
     cp_json_write_end(w);
+    write_units(w, r);
 }
 
 static void write_electrical(CpJsonWriter *w, const CpReview *r)

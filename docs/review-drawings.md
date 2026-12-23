@@ -43,6 +43,8 @@ The electrical result and the drawing result are separate. The result of the rev
 
 **Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other pin on its net and no no-connect mark. The pins of a symbol that are at one place and go to no other pin are open too, although KiCad gives them one net. If a label or a power symbol gives a name to the net of an open pin, the list has the name. `review.json` has the identifier of each object in a finding of KiCad. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object. If more than one page uses the file and KiCad does not say which use it is, the finding is on each of these pages.
 
+The netlist of KiCad has the attributes of one unit of a part only. If the units of a part do not have the same attributes, it depends on KiCad if the part is fitted. The electrical result is then `incomplete`, or `errors` if there is an error, `unfitted_problem` has the reason `unit_attributes_differ`, and `unit_differences` lists the units. The attributes are those of the symbol and of the sheets above it. A rule area with attributes on a sheet with such a unit gives `rule_area_units`.
+
 An ignored rule hides its findings. The package lists all rules that KiCad ignores. If the project turns off a rule that KiCad has on in a new project, the review is not complete: the electrical result is `incomplete` with `rules_turned_off`, or `errors` if there is an error.
 
 **Drawing part.** An error can make a person read another circuit. A warning makes the drawing hard to read.

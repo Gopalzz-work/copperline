@@ -225,6 +225,7 @@ static void start_check(CpReview *r)
     side->project[0] = '\0';
     side->files.count = 0U;
     cp_snap_reset(&side->snapshot);
+    cp_compare_reset(&c->comparison, CP_COMPARE_DESIGN);
 }
 
 /* The review read the source, and KiCad reads a copy. Both must be the same. */
@@ -310,6 +311,19 @@ static bool open_copy(CpReview *r)
     return same_source(r);
 }
 
+/* KiCad states one unit of a part. If another unit has other attributes, the
+ * list of unfitted parts is not certain. */
+static void check_units(CpReview *r)
+{
+    CpCheck *c = &r->check;
+    if (note(r, &r->units, cp_check_units(c)) && c->comparison.count > 0U) {
+        cp_error_set(&r->units, CP_STATUS_GATE, "incomplete_check",
+            "unit_attributes_differ",
+            "The units of a part do not have the same attributes, so it depends on KiCad if the part is fitted.",
+            "Give each unit of the part, and each sheet above it, the same attributes in KiCad.");
+    }
+}
+
 /* The electrical part: the netlist and the rules check of KiCad. */
 static bool run_electrical(CpReview *r)
 {
@@ -320,6 +334,9 @@ static bool run_electrical(CpReview *r)
     }
     r->has_netlist = note(r, &r->electrical,
                           cp_side_netlist(c, side, "netlist"));
+    if (r->has_netlist) {
+        check_units(r);
+    }
     CpError rules_error;
     cp_error_clear(&rules_error);
     r->has_rules = note(r, &rules_error, cp_side_rules(c, side, "rules"));
@@ -537,6 +554,7 @@ static bool make_review(CpReview *r)
     cp_index_order(r->finding_order, r->finding_count, order_findings, r);
     (void)note(r, &r->drawing, cp_review_draw(r));
     r->complete = (bool)(r->has_netlist && r->has_rules && r->rules_off == 0U
+                         && r->units.status == CP_STATUS_OK
                          && r->drawing.status == CP_STATUS_OK);
     return (bool)(make_digest(r) && r->error.status == CP_STATUS_OK
                   && cp_review_publish(r));
@@ -576,6 +594,7 @@ static void start(CpReview *r, const CpReviewRequest *request,
     r->word_used = 1U;
     cp_error_clear(&r->error);
     cp_error_clear(&r->electrical);
+    cp_error_clear(&r->units);
     cp_error_clear(&r->drawing);
     start_check(r);
 }

@@ -238,6 +238,7 @@ static void write_results(const CpHtml *page)
         cp_sink_text(sink, " There is no netlist, so there is no pin index and no list of open pins.");
     }
     write_problem(page, &r->electrical);
+    write_problem(page, &r->units);
     cp_sink_text(sink, "</td></tr>\n<tr><td>Drawing</td>");
     cp_html_cell(page, result_words(cp_review_drawing_result(r)));
     cp_sink_text(sink, "<td>");

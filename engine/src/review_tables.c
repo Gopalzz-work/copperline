@@ -243,15 +243,40 @@ void cp_html_open_pins(const CpHtml *page, int instance)
     cp_sink_text(page->sink, shown == 0U ? "<p>None.</p>\n" : "</table>\n");
 }
 
+/* A part in this list can be fitted or not. */
+static void write_units(const CpHtml *page)
+{
+    const CpComparison *c = &page->review->check.comparison;
+    if (page->review->units.status == CP_STATUS_OK) {
+        return;
+    }
+    cp_sink_text(page->sink, "<p class=\"bad\">NOT CERTAIN. ");
+    cp_html_text(page->sink, page->review->units.message);
+    cp_sink_text(page->sink, "</p>\n");
+    for (size_t i = 0U; i < c->stored; ++i) {
+        cp_sink_text(page->sink, i == 0U
+            ? "<table>\n<tr><th>Part</th><th>First unit</th><th>Other unit</th></tr>\n<tr>"
+            : "<tr>");
+        cp_html_cell(page, c->items[i].subject);
+        cp_html_cell(page, c->items[i].expected);
+        cp_html_cell(page, c->items[i].actual);
+        cp_sink_text(page->sink, "</tr>\n");
+    }
+    cp_sink_text(page->sink, c->stored == 0U ? "" : "</table>\n");
+}
+
 void cp_html_unfitted(const CpHtml *page)
 {
     const CpReview *r = page->review;
     const CpSnapshot *s = snapshot_of(page);
     size_t shown = 0U;
+    const char *none = r->units.status == CP_STATUS_OK
+        ? "<p>None.</p>\n" : "<p>KiCad states none.</p>\n";
     cp_sink_text(page->sink, "<h2 id=\"unfitted\">Unfitted parts</h2>\n");
     if (not_possible(page)) {
         return;
     }
+    write_units(page);
     for (size_t i = 0U; i < s->component_count; ++i) {
         const CpSnapComponent *c = &s->components[r->component_order[i]];
         if (c->fitted) {
@@ -265,7 +290,7 @@ void cp_html_unfitted(const CpHtml *page)
         cp_sink_text(page->sink, "</tr>\n");
         shown++;
     }
-    cp_sink_text(page->sink, shown == 0U ? "<p>None.</p>\n" : "</table>\n");
+    cp_sink_text(page->sink, shown > 0U ? "</table>\n" : none);
 }
 
 static void write_end(const CpHtml *page, size_t pin)

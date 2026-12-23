@@ -303,6 +303,9 @@ typedef struct {
     bool drawn_monochrome;
     /* Why a part of the result is missing. */
     CpError electrical;
+    /* Why the fitted parts are not certain. The netlist of KiCad has the
+     * attributes of one unit of a part only. */
+    CpError units;
     CpError drawing;
     size_t rule_errors;
     size_t rule_warnings;

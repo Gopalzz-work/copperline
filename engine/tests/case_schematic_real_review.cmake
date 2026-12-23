@@ -4,6 +4,7 @@
 cmake_policy(SET CMP0054 NEW)
 set(real_case "schematic-real-review")
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/check_units.cmake" NO_POLICY_SCOPE)
 short_profile(Device power Amplifier_Operational)
 set(profile short)
 set(name dual-follower)
@@ -77,6 +78,20 @@ foreach(drawing IN LISTS drawings)
   endif()
 endforeach()
 kicad_nets("${base}/plain" ${name} plain_nets components)
+
+# KiCad does not say that unit 2 of U2 is not fitted. The review says that the
+# list is not certain.
+file(COPY "${UNITS}/project/" DESTINATION "${base}/units")
+review(units 3)
+cp_json_assert_on("${out}" "units: complete" complete)
+set_statement("${base}/units/outer.kicad_sch" "(dnp no)" "(dnp yes)" "(sheet\n"
+  "\"LEFT\"" "(sheet\n")
+file(REMOVE_RECURSE "${base}/units-review")
+review(units 3)
+cp_json_assert_off("${out}" "units: complete" complete)
+cp_json_assert_eq("${out}" "unit_attributes_differ" "units" electrical
+  unfitted_problem reason)
+cp_json_assert_eq("${out}" "U2" "units" electrical unit_differences 0 reference)
 
 # Faults that look connected. KiCad has the same nets as before.
 wire(one 152.4 50.8 177.8 50.8)

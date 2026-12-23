@@ -70,7 +70,6 @@
 #include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
-#include "../src/text.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 

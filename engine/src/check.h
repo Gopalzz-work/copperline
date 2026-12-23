@@ -126,6 +126,10 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
 CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
                            CpCheck *check);
 
+/* Compare the attributes of the units of each part of the first side. The
+ * comparison has the differences. False when they are not known. */
+bool cp_check_units(CpCheck *check);
+
 /* Steps of a side, in check_side.c. */
 bool cp_side_copy(CpCheck *check, CpCheckSide *side, const char *project,
                   CpRoundtripMode mode, bool older);
