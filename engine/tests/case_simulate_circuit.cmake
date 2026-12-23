@@ -542,6 +542,10 @@ simulate("total time" 6 incomplete)
 foreach(number RANGE 1 19)
   run_is("total time" ${number} not_checked timeout)
 endforeach()
+cp_json_assert_match("${out}" "did not end" "total time: first run"
+  tests 0 runs 0 detail)
+cp_json_assert_match("${out}" "did not start" "total time: second run"
+  tests 0 runs 1 detail)
 set(CLI "${real_cli}")
 solver()
 simulate("total time of the real program" 0 pass)

@@ -688,6 +688,11 @@ bool cp_simulate_run(CpSimulation *s, size_t run)
     char raw[CP_PATH_CAP];
     char log[CP_PATH_CAP];
     CpError *error = &s->report.error;
+    if (cp_sim_tool_expired(&s->tool)) {
+        stop(s, run, CP_SIM_REASON_TIMEOUT,
+             "The time for all runs is used, so this run did not start.");
+        return true;
+    }
     if (!make_name(names.deck, run, ".cir") || !make_name(names.raw, run, ".raw")
         || !make_name(names.log, run, ".log")
         || !store_deck(s, run, names.deck)
