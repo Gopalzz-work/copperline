@@ -268,7 +268,7 @@ run_local_part() {
   COPPERLINE_TEST_PART="$part" CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
   local_status=$?
   set -e
-  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
+  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds with the build"
   if [[ $local_status -ne 0 ]]; then
     show_local_failure "c-cpp local exited with status ${local_status} (tests '${part}')"
     exit 1
@@ -288,6 +288,7 @@ run_local_part() {
     show_local_failure "c-cpp local did not produce normal or TEST logs"
     exit 1
   fi
+  echo "tests '${part}': $(grep -m 1 'Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()

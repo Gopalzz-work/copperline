@@ -124,7 +124,8 @@ list(LENGTH all all_count)
 message(STATUS "PASS parts: ${count_other} other, ${count_real-kicad} real KiCad and ${count_real-schematic} real schematic of ${all_count}, with 2 fixture tests in each")
 
 # A wrong name must not run all tests or no tests.
-foreach(part IN ITEMS "kicad" "OTHER" "other;real-kicad" "schematic")
+foreach(part IN ITEMS "kicad" "OTHER" "other;real-kicad" "schematic"
+    "real-schematic-x")
   set(ENV{COPPERLINE_TEST_PART} "${part}")
   execute_process(COMMAND "${CTEST_COMMAND}" -N WORKING_DIRECTORY "${base}/list"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
@@ -135,7 +136,8 @@ foreach(part IN ITEMS "kicad" "OTHER" "other;real-kicad" "schematic")
 endforeach()
 message(STATUS "PASS an unknown part is refused")
 
-# This case finds a test that no part runs, and a test that each part runs.
+# This case finds a test that no part runs, a test that each part runs, a test in
+# the wrong part, and a part without a fixture test.
 file(READ "${base}/list/CTestCustom.cmake" original)
 set(lost "${original}
 if(NOT \"\${cp_test_part}\" STREQUAL \"\")
@@ -145,7 +147,21 @@ endif()
 set(lost_fault "none:unit_path_join")
 string(REPLACE "unit_path_join" "no_such_test" twice "${original}")
 set(twice_fault "more:unit_path_join")
-foreach(proof IN ITEMS lost twice)
+set(moved "${original}
+if(\"\${cp_test_part}\" STREQUAL \"other\")
+  list(APPEND CTEST_CUSTOM_TESTS_IGNORE unit_path_join)
+elseif(\"\${cp_test_part}\" STREQUAL \"real-kicad\")
+  list(REMOVE_ITEM CTEST_CUSTOM_TESTS_IGNORE unit_path_join)
+endif()
+")
+set(moved_fault "wrong:unit_path_join")
+set(no_fixture "${original}
+if(\"\${cp_test_part}\" STREQUAL \"other\")
+  list(APPEND CTEST_CUSTOM_TESTS_IGNORE production_cleanup)
+endif()
+")
+set(no_fixture_fault "fixture:production_cleanup")
+foreach(proof IN ITEMS lost twice moved no_fixture)
   file(WRITE "${base}/list/CTestCustom.cmake" "${${proof}}")
   part_faults(faults)
   if(NOT "${faults}" STREQUAL "${${proof}_fault}")
