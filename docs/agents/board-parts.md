@@ -56,7 +56,7 @@ copperline_part(geom
 
 Add these files too:
 
-- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result. Each source needs at least one branch, such as an `if`, in a program that the check measures. Without it, the check stops with `zero_measurement`.
+- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result. Each source needs at least one branch, such as an `if`, in a program that the check measures. Without it, the check stops with `zero_measurement`. So put a table alone, such as the refusals of a command, into a file with functions: a file that has only data has no measurement, and no threshold can be correct for it.
 - `docs/changes/geom.md` with the changelog text, links to the documents and the manual C review.
 - `docs/agents/regression-properties/geom.md` with one row for each corrected defect.
 
