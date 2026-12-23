@@ -129,7 +129,7 @@ If you decided about a wire, a symbol or a complete file, a pin can also have th
 
 `design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change with `"requested": false` that nobody asked for blocks the preview (`unexpected_change`), and so does a requested change that KiCad does not read (`requested_change_missing`).
 
-`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at a different label in each run. Copperline shows such a pair as one unchanged finding.
+`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at different labels in each run. Copperline shows such a pair as one unchanged finding.
 
 ## What is not checked
 

@@ -112,23 +112,32 @@ static void test_findings(void)
     static const char names[] = "multiple_net_names";
     CpComparison *c = &eval.effect;
     cp_compare_reset(c, CP_COMPARE_DESIGN);
-    add_finding(CP_DIFF_FINDING_NEW, "pin_not_connected", "same");
-    add_finding(CP_DIFF_FINDING_NEW, names, "A and B");
-    add_finding(CP_DIFF_FINDING_NEW, names, "A and C");
-    add_finding(CP_DIFF_FINDING_FIXED, names, "A and D");
-    add_finding(CP_DIFF_FINDING_FIXED, names, "A and B");
-    add_finding(CP_DIFF_FINDING_FIXED, "pin_not_connected", "same");
+    add_finding(CP_DIFF_FINDING_NEW, "pin_not_connected",
+                "warning: open: Pin 1");
+    add_finding(CP_DIFF_FINDING_NEW, names,
+                "warning: A and B: Label 'A'; Hierarchical Label 'B'");
+    add_finding(CP_DIFF_FINDING_NEW, names, "warning: A and C: Label 'A'");
+    add_finding(CP_DIFF_FINDING_FIXED, names, "warning: A and D: Label 'A'");
+    add_finding(CP_DIFF_FINDING_NEW, names, "warning: a cut text");
+    add_finding(CP_DIFF_FINDING_FIXED, names, "warning: another cut text");
+    add_finding(CP_DIFF_FINDING_FIXED, names,
+                "warning: A and B: Label 'B'; Label 'A'");
+    add_finding(CP_DIFF_FINDING_FIXED, "pin_not_connected",
+                "warning: open: Pin 1");
     cp_eval_pair_findings(c);
-    check((bool)(c->classes[CP_FINDING_NEW] == 2U
-                 && c->classes[CP_FINDING_FIXED] == 2U
-                 && c->classes[CP_FINDING_MOVED] == 1U && c->count == 4U
-                 && c->stored == 4U
-                 && c->part_differences[CP_PART_FINDINGS] == 4U),
+    check((bool)(c->classes[CP_FINDING_NEW] == 3U
+                 && c->classes[CP_FINDING_FIXED] == 3U
+                 && c->classes[CP_FINDING_MOVED] == 1U && c->count == 6U
+                 && c->stored == 6U
+                 && c->part_differences[CP_PART_FINDINGS] == 6U),
           "findings", "counts");
-    check((bool)(cp_text_is(c->items[0].actual, "same")
-                 && cp_text_is(c->items[1].actual, "A and C")
-                 && cp_text_is(c->items[2].expected, "A and D")
-                 && cp_text_is(c->items[3].expected, "same")),
+    check((bool)(cp_text_is(c->items[0].actual, "warning: open: Pin 1")
+                 && cp_text_is(c->items[1].actual,
+                               "warning: A and C: Label 'A'")
+                 && cp_text_is(c->items[2].expected,
+                               "warning: A and D: Label 'A'")
+                 && cp_text_is(c->items[5].expected,
+                               "warning: open: Pin 1")),
           "findings", "items");
 }
 

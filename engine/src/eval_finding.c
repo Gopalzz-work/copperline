@@ -1,11 +1,39 @@
+#include <string.h>
 #include "eval.h"
 #include "text.h"
 
-/* KiCad reports a net with two names one time, at any of its labels. The label
- * can be another one in the next run of the same files. The two reports are
- * then one finding: the rule, the sheet and both names are equal. For each
- * other rule, the item is the place of the error, and a finding at another item
- * stays a new finding. */
+/* The length of the text before the list of the items, which starts after the
+ * last ": ". The first one ends the severity. Return 0 for a text without a
+ * list, such as a cut text. A name with this mark gives a longer text, and the
+ * pair stays two findings. */
+static size_t length_without_items(const char *text)
+{
+    size_t marks = 0U;
+    size_t length = 0U;
+    for (size_t at = 0U; at + 1U < (size_t)CP_COMPARE_TEXT_CAP; ++at) {
+        if (text[at] == '\0') {
+            break;
+        }
+        if (text[at] == ':' && text[at + 1U] == ' ') {
+            marks++;
+            length = at;
+        }
+    }
+    return marks > 1U ? length : 0U;
+}
+
+static bool same_description(const char *left, const char *right)
+{
+    const size_t length = length_without_items(left);
+    return (bool)(length != 0U && length == length_without_items(right)
+                  && memcmp(left, right, length) == 0);
+}
+
+/* KiCad reports a net with two names one time, at any of its labels. The order
+ * and the kinds of the labels can be different in the next run of the same
+ * files. The two reports are then one finding: the rule, the sheet and both
+ * names are equal. For each other rule, the item is the place of the error, and
+ * a finding at another item stays a new finding. */
 static bool is_same(const CpDifference *found, const CpDifference *fixed)
 {
     static const char rule[] = "multiple_net_names";
@@ -14,7 +42,7 @@ static bool is_same(const CpDifference *found, const CpDifference *fixed)
                   && cp_text_is(found->subject, rule)
                   && cp_text_is(fixed->subject, rule)
                   && cp_text_is(found->path, fixed->path)
-                  && cp_text_is(found->actual, fixed->expected));
+                  && same_description(found->actual, fixed->expected));
 }
 
 static void remove_item(CpComparison *c, size_t index)
