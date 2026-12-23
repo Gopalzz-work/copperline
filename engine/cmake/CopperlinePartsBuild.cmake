@@ -11,19 +11,27 @@ foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
 endforeach()
 
 # main.c calls cp_parts_run() before its own commands. Each command has one small
-# function with direct calls. Parts that share a command name are tried in the
-# order of the part files.
+# function with direct calls. It calls the function of the next command if it does
+# not accept the arguments, so the functions stay short for any number of commands.
+# Parts that share a command name are tried in the order of the part files.
 set(_cp_headers "")
 set(_cp_functions "")
-set(_cp_number 0)
-set(_cp_calls "")
+set(_cp_next cp_parts_run_none)
 set(_cp_usage "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
   list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
-  math(EXPR _cp_number "${_cp_number} + 1")
-  set(_cp_function "cp_parts_run_${_cp_number}")
+  foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
+    string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
+  endforeach()
+endforeach()
+# C needs a function before its first call, so the last command comes first.
+list(LENGTH CP_PART_COMMANDS _cp_number)
+set(_cp_keys ${CP_PART_COMMANDS})
+list(REVERSE _cp_keys)
+foreach(_cp_key IN LISTS _cp_keys)
+  get_filename_component(_cp_name "${_cp_key}" NAME)
   set(_cp_condition "!cp_text_is(argv[1], \"${_cp_name}\")")
   if(CP_COMMAND_${_cp_key}_ACCEPTS)
     string(APPEND _cp_condition
@@ -31,20 +39,18 @@ foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   endif()
   string(APPEND _cp_functions
 "/* ${_cp_key} */
-static bool ${_cp_function}(int argc, char **argv, FILE *out, int *status)
+static bool cp_parts_run_${_cp_number}(int argc, char **argv, FILE *out, int *status)
 {
     if (${_cp_condition}) {
-        return false;
+        return ${_cp_next}(argc, argv, out, status);
     }
     *status = ${CP_COMMAND_${_cp_key}_HANDLER}(argc, argv, out);
     return true;
 }
 
 ")
-  string(APPEND _cp_calls "\n        || ${_cp_function}(argc, argv, out, status)")
-  foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
-    string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
-  endforeach()
+  set(_cp_next "cp_parts_run_${_cp_number}")
+  math(EXPR _cp_number "${_cp_number} - 1")
 endforeach()
 list(REMOVE_DUPLICATES _cp_headers)
 list(JOIN _cp_headers "" _cp_headers)
@@ -63,14 +69,24 @@ static const char *const cp_parts_usage[] = {
 @_cp_usage@    NULL
 };
 
+/* No part accepts the arguments, so main.c handles them. */
+static bool cp_parts_run_none(int argc, char **argv, FILE *out, int *status)
+{
+    (void)argc;
+    (void)argv;
+    (void)out;
+    (void)status;
+    return false;
+}
+
 @_cp_functions@/* Run the first command that accepts the arguments. Return false if no part
- * accepts them, so that main.c handles them. */
+ * accepts them. */
 static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
 {
     if (argc < 2) {
         return false;
     }
-    return (bool)(false@_cp_calls@);
+    return @_cp_next@(argc, argv, out, status);
 }
 
 #endif
@@ -163,14 +179,17 @@ foreach(_cp_name IN LISTS CP_PART_PROGRAMS)
 endforeach()
 
 # Replace @NAME@ with the value of the build variable. An unknown name is an
-# error, because a test with an empty value can pass without a check.
+# error, because a test with an empty value can pass without a check. The pattern
+# has all characters that string(CONFIGURE) accepts. A name with other characters
+# than A-Z, 0-9 and _ or a name of a function argument is not a build variable.
 function(copperline_part_expand out_var case)
   set(result "")
   foreach(value IN LISTS ARGN)
-    string(REGEX MATCHALL "@[A-Z_]+@" names "${value}")
+    string(REGEX MATCHALL "@[A-Za-z0-9/_.+-]+@" names "${value}")
     foreach(name IN LISTS names)
       string(REPLACE "@" "" name "${name}")
-      if("${${name}}" STREQUAL "")
+      if(NOT name MATCHES "^[A-Z][A-Z0-9_]+$" OR name MATCHES "^ARG"
+         OR "${${name}}" STREQUAL "")
         cp_part_fail("unknown_variable" "Case '${case}' uses @${name}@, but the build has no such value.")
       endif()
     endforeach()

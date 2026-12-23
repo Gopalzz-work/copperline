@@ -54,6 +54,7 @@ copperline_part(zz_sample
 #define COPPERLINE_ZZ_SAMPLE_H
 #include <stdbool.h>
 #include <stdio.h>
+#define CP_ZZ_ARGUMENTS(count) ((count) == 3 ? 1 : 0)
 int cp_zz_sample_run(int argc, char **argv, FILE *out);
 bool cp_zz_inspect_accepts(int argc, char **argv);
 bool cp_aa_inspect_accepts(int argc, char **argv);
@@ -69,7 +70,7 @@ int cp_zz_inspect_run(int argc, char **argv, FILE *out);
 #include "zz_sample.h"
 int cp_zz_sample_run(int argc, char **argv, FILE *out)
 {
-    if (argc != 3) {
+    if (!CP_ZZ_ARGUMENTS(argc)) {
         return 2;
     }
     return fprintf(out, "zz %.0f\n", cbrt(strtod(argv[2], NULL))) < 0 ? 1 : 0;
@@ -163,4 +164,10 @@ function(cp_parts_add_command root part command handler accepts)
     USAGE \"${command} ${part}\"
 )
 ")
+endfunction()
+
+# Give one entry of an llvm-cov export. All its measurements have this result.
+function(cp_parts_coverage_entry out_var source percent functions)
+  set(measure "\"count\":10,\"percent\":${percent}")
+  set(${out_var} "{\"filename\":\"/repo/${source}\",\"summary\":{\"functions\":${functions},\"lines\":{${measure}},\"branches\":{${measure}}}}" PARENT_SCOPE)
 endfunction()

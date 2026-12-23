@@ -19,7 +19,7 @@ This review is for the hooks in `engine/src/main.c` and the generated header `co
 | Subject | Review result |
 | --- | --- |
 | Function pointers (rule 9) | None. The build writes one small function for each command. It compares the command name, calls the `ACCEPTS` function of the part and then its handler, all by name. The fuzz program has a table with function pointers, but it is test code. |
-| Control flow and size | No loop or recursion for the commands. `cp_parts_run` has one line for each command. With 27 commands, the clang-tidy policy with its limit of 60 lines passes. |
+| Control flow and size | No loop or recursion for the commands. Each command has one function, which calls the next one if it does not accept the arguments. The depth of the calls is the number of commands, and no function grows with it. |
 | Fixed bounds | The number of commands is known at build time. The loop for the help lines stops at the size of the constant array. |
 | Generated text | The loader accepts only function names that start with `cp_`, and command and usage text without quotation marks or backslashes. |
 | Errors | A failed write of the help text gives exit `1`. The handler checks its arguments and its writes, and its result is the exit code. |
