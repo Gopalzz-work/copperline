@@ -4,10 +4,10 @@
     {
       "name": "local",
       "displayName": "c-cpp local",
-      "description": "The local verifier stops the tests at 300 seconds. This preset leaves out the board tests, and .github/checks/verify.sh runs them as a separate step.",
+      "description": "The local verifier reads at most 256 compile entries and stops the tests at 300 seconds. This preset leaves out engine/parts. .github/checks/verify.sh builds and tests it in its own steps.",
       "generator": "Ninja",
       "cacheVariables": {
-        "COPPERLINE_BOARD_TESTS": "OFF"
+        "COPPERLINE_BOARD_PARTS": "OFF"
       }
     }
   ]

@@ -158,9 +158,10 @@ write_pass_logs() {
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
   done
-  cmake -DLIST=sources -P .github/checks/parts.cmake >> "$normal_log"
-  printf -- '-- NOT RUN: %d board tests\n' \
-    "$(cmake -DLIST=cases -P .github/checks/parts.cmake | wc -l)" >> "$normal_log"
+  printf -- '-- Board parts NOT BUILT and NOT TESTED: %d sources, %d tests, %d fuzz modes (x)\n' \
+    "$(cmake -DLIST=sources -P .github/checks/parts.cmake | wc -l)" \
+    "$(cmake -DLIST=cases -P .github/checks/parts.cmake | wc -l)" \
+    "$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake | wc -l)" >> "$normal_log"
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
