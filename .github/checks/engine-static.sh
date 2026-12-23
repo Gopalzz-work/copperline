@@ -99,6 +99,8 @@ sources=(
   engine/src/schem_arrange.c
   engine/src/schem_layout_plan.c
   engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
   engine/src/schem_layout_check.c
   engine/src/schem_write.c
   engine/src/sheet_read.c

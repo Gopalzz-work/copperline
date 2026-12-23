@@ -98,6 +98,8 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_arrange.c
   engine/src/schem_layout_plan.c
   engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
   engine/src/schem_layout_check.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
@@ -781,7 +783,7 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers)
+    foreach(_real_case IN ITEMS kicad local numbers detail)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
