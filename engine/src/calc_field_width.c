@@ -33,8 +33,9 @@ typedef struct {
 static void solve(Search *search, double width)
 {
     CpFieldTrace trace = search->trace;
+    const int32_t change = trace.width_upper_nm - trace.width_lower_nm;
     trace.width_lower_nm = (int32_t)width;
-    trace.width_upper_nm += trace.width_lower_nm - search->trace.width_lower_nm;
+    trace.width_upper_nm = trace.width_lower_nm + change;
     (void)cp_field_line(&trace, search->work, &search->line);
 }
 
@@ -148,10 +149,11 @@ static bool is_usable(const CpFieldTrace *trace, const CpFieldGoal *goal,
     if (trace == NULL || goal == NULL || work == NULL) {
         return false;
     }
-    /* All face widths stay in the range of a coordinate. */
+    /* All face widths and their difference stay in the range of a coordinate. */
     const int64_t change = (int64_t)trace->width_upper_nm - trace->width_lower_nm;
     return (bool)(isfinite(goal->impedance) && goal->impedance > 0.0
                   && goal->tolerance > 0.0 && goal->tolerance < 1.0
+                  && trace->width_lower_nm >= 0 && trace->width_upper_nm >= 0
                   && goal->width_min_nm > 0
                   && goal->width_min_nm <= goal->width_max_nm
                   && goal->width_min_nm + change > 0

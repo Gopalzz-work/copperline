@@ -48,6 +48,10 @@ static void test_exact_loop(void)
     const double exact = 2e-10 * log(ratio + sqrt(ratio * ratio - 1.0));
     check((bool)(cp_via_inductance(&path, &result)
                  && fabs(result.value - exact) <= 1e-9 * exact), "two diameters");
+    /* The stated error: 10 % less, and 15 % more than for an even current. */
+    const double even = 2e-10 * log(1.0 / (0.1 * 0.3));
+    check((bool)(result.low <= 0.9001 * exact && result.high >= 1.1499 * even),
+          "range of a loop");
     turned.diameter_nm = path.return_diameter_nm;
     turned.return_diameter_nm = path.diameter_nm;
     check((bool)(cp_via_inductance(&turned, &other)
@@ -55,22 +59,27 @@ static void test_exact_loop(void)
           "the signal via and the return via can change places");
 }
 
-/* A known return via at the ends of the range of an unknown one. */
+/* The range without a return via includes the range with one, for each distance
+ * from 1.5 to 20 diameters. */
 static void test_unknown_return(void)
 {
+    static const int32_t distances[] = {600000, 700000, 1000000, 3000000, 8000000};
     CpViaPath path = {1600000, 400000, 0, 0};
     CpCalcResult alone;
     CpCalcResult loop;
     check(cp_via_inductance(&path, &alone), "no return via");
     path.return_diameter_nm = 400000;
-    path.return_distance_nm = 600000;
-    check((bool)(cp_via_inductance(&path, &loop)
-                 && fabs(loop.value - alone.low) <= 1e-6 * loop.value),
+    for (size_t i = 0U; i < sizeof distances / sizeof distances[0]; ++i) {
+        path.return_distance_nm = distances[i];
+        check((bool)(cp_via_inductance(&path, &loop)
+                     && alone.low <= loop.low * (1.0 + 1e-9)
+                     && loop.high <= alone.high * (1.0 + 1e-9)),
+              "the range includes a known return via");
+    }
+    check(loop.high >= 0.999 * alone.high, "return via at 20 diameters");
+    path.return_distance_nm = distances[0];
+    check((bool)(cp_via_inductance(&path, &loop) && loop.low <= 1.001 * alone.low),
           "return via at 1.5 diameters");
-    path.return_distance_nm = 8000000;
-    check((bool)(cp_via_inductance(&path, &loop)
-                 && fabs(loop.value - alone.high) <= 1e-6 * loop.value),
-          "return via at 20 diameters");
 }
 
 /* From a separate field calculation in cylinder coordinates: a via with a barrel
@@ -94,6 +103,11 @@ static void test_capacitance(void)
     }
     /* Less than two times the capacitance of a cylinder in a deep hole. */
     check((bool)(result.high <= 1.44e-12), "end of the range");
+    /* A short via with a large hole, six planes and a pad on each layer. */
+    const CpViaHole wide = {1000000, 1000000, 2500000, 2.0};
+    check((bool)(cp_via_capacitance(&wide, &changed) && changed.low <= 0.162e-12
+                 && 0.162e-12 <= changed.high),
+          "more capacitance than a cylinder in a deep hole");
     other.permittivity = 2.35;
     check((bool)(cp_via_capacitance(&other, &changed)
                  && fabs(2.0 * changed.value - result.value) <= 1e-9 * result.value),

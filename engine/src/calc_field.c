@@ -5,8 +5,8 @@
 #include "calc_field_solve.h"
 
 /* The limits of the model, in the order of field_limits. */
-enum { SIZE = 0, PERMITTIVITY = 1, SLOPE = 2, SKIN_DEPTH = 3, SKIN_EFFECT = 4,
-       WAVE = 5 };
+enum { SIZE = 0, PERMITTIVITY = 1, CONTRAST = 2, SLOPE = 3, SKIN_DEPTH = 4,
+       SKIN_EFFECT = 5, WAVE = 6 };
 
 static const double vacuum_impedance = 376.730313668;
 static const double light_speed = 299792458.0;
@@ -15,14 +15,16 @@ static const double vacuum_permeability = 1.25663706212e-6;
 static const double copper_resistivity = 1.72e-8; /* ohm metre at 20 degC */
 static const double nanometre = 1e-9;
 static const double grid_error_limit = 0.015;
-/* The dispersion of an outer trace is below this factor * size^1.5. The size is
- * that of the cross section in wavelengths. From the equations of Kirschning
- * and Jansen for one trace and for a pair, with permittivities from 2 to 15. */
-static const double dispersion_factor = 0.8;
+/* The dispersion is below this factor * size^1.5. The size is that of the cross
+ * section in wavelengths. From a separate solution of the full field, and from
+ * the equations of Kirschning and Jansen for one trace and for a pair. */
+static const double dispersion_factor = 1.0;
 
 static const CpCalcLimit field_limits[] = {
     {"length in the cross section", CP_CALC_METRE, 1e-6, 1e-2},
     {"relative permittivity", CP_CALC_RATIO, 1.0, 20.0},
+    {"highest permittivity of a dielectric divided by the lowest", CP_CALC_RATIO,
+     1.0, 3.0},
     {"difference of the face widths divided by the trace thickness", CP_CALC_RATIO,
      0.0, 2.0},
     {"skin depth divided by the smallest side of the trace", CP_CALC_RATIO, 0.0,
@@ -41,7 +43,8 @@ static const CpCalcModel field_model = {
     "Includes the grid, the skin effect of copper at the lowest frequency and the "
     "dispersion at the highest frequency. Does not include the tolerances of the "
     "board, losses, rough copper, the glass in the laminate, or an edge, a slot "
-    "or a split in a plane.",
+    "or a split in a plane. Two planes with different dielectrics between them "
+    "must have vias that connect them near the trace.",
     CP_CALC_ERROR_ESTIMATE,
     field_limits,
     sizeof field_limits / sizeof field_limits[0]
@@ -53,7 +56,6 @@ typedef struct {
     CpFieldMode mode;
     CpFieldRange real; /* With the dielectrics. */
     CpFieldRange air;
-    CpFieldRange thin; /* In air, with thinner copper for the skin effect. */
     double skin;       /* What the thinner copper adds to the impedance. */
 } Solution;
 
@@ -146,6 +148,38 @@ static bool check_cover(CpCalcResult *result, const CpFieldTrace *trace)
                                             "solder mask permittivity")));
 }
 
+static CpFieldRange add_layers(CpFieldRange range, const CpFieldLayer *layers,
+                               size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        range.low = fmin(range.low, layers[i].permittivity);
+        range.high = fmax(range.high, layers[i].permittivity);
+    }
+    return range;
+}
+
+/* The lowest and the highest permittivity of the dielectrics, without the air. */
+static CpFieldRange find_permittivity(const CpFieldTrace *trace)
+{
+    CpFieldLayer beside = trace->lower[0];
+    if (trace->upper_count > 0U) {
+        beside.permittivity = trace->side_permittivity;
+    } else if (trace->coat.permittivity > 0.0) {
+        beside.permittivity = trace->coat.permittivity;
+    }
+    const CpFieldRange first = {beside.permittivity, beside.permittivity};
+    return add_layers(add_layers(first, trace->lower, trace->lower_count),
+                      trace->upper, trace->upper_count);
+}
+
+/* The thickness of the solder mask in nanometres, or 0. */
+static double coat_height(const CpFieldTrace *trace)
+{
+    const int32_t height = trace->coat.laminate_nm > trace->coat.trace_nm
+                               ? trace->coat.laminate_nm : trace->coat.trace_nm;
+    return trace->upper_count == 0U ? (double)height : 0.0;
+}
+
 /* False if the cross section has no solution. */
 static bool check_trace(CpCalcResult *result, const CpFieldTrace *trace)
 {
@@ -165,14 +199,17 @@ static bool check_trace(CpCalcResult *result, const CpFieldTrace *trace)
         return false;
     }
     const double height = height_of(trace->lower, trace->lower_count)
-                          + height_of(trace->upper, trace->upper_count);
+                          + height_of(trace->upper, trace->upper_count)
+                          + coat_height(trace);
+    const CpFieldRange permittivity = find_permittivity(trace);
     const double slope = fabs((double)trace->width_lower_nm
                               - (double)trace->width_upper_nm)
                          / (double)trace->thickness_nm;
     return (bool)(cp_calc_require(result, SIZE, height * nanometre)
                   && cp_calc_require(result, SLOPE, slope)
-                  && cp_calc_require(result, PERMITTIVITY,
-                                     trace->lower[0].permittivity));
+                  && cp_calc_require(result, PERMITTIVITY, permittivity.high)
+                  && cp_calc_require(result, CONTRAST,
+                                     permittivity.high / permittivity.low));
 }
 
 /* The frequencies change the error only. Without them the result is a guide. */
@@ -231,36 +268,9 @@ static CpFieldTrace make_thin(const CpFieldTrace *trace, int32_t depth)
 /* One permittivity in the full cross section, or 0. */
 static double uniform_permittivity(const CpFieldTrace *trace)
 {
-    double value = trace->lower[0].permittivity;
-    const double side = trace->upper_count > 0U ? trace->side_permittivity : 1.0;
-    bool same = (bool)(value >= side && value <= side
-                       && !(trace->coat.permittivity > 0.0)
-                       && (trace->upper_plane || value <= 1.0));
-    for (size_t i = 0U; i < trace->lower_count; ++i) {
-        same = (bool)(same && trace->lower[i].permittivity >= value
-                      && trace->lower[i].permittivity <= value);
-    }
-    for (size_t i = 0U; i < trace->upper_count; ++i) {
-        same = (bool)(same && trace->upper[i].permittivity >= value
-                      && trace->upper[i].permittivity <= value);
-    }
-    if (!same) {
-        value = 0.0;
-    }
-    return value;
-}
-
-static double highest_permittivity(const CpFieldTrace *trace)
-{
-    double value = trace->upper_count > 0U ? trace->side_permittivity
-                                           : fmax(trace->coat.permittivity, 1.0);
-    for (size_t i = 0U; i < trace->lower_count; ++i) {
-        value = fmax(value, trace->lower[i].permittivity);
-    }
-    for (size_t i = 0U; i < trace->upper_count; ++i) {
-        value = fmax(value, trace->upper[i].permittivity);
-    }
-    return value;
+    const CpFieldRange range = find_permittivity(trace);
+    return range.high <= range.low && (trace->upper_plane || range.high <= 1.0)
+               ? range.high : 0.0;
 }
 
 /* The part of the cross section that has most of the field, in metres. */
@@ -270,15 +280,11 @@ static double field_size(const CpFieldTrace *trace, CpFieldMode mode)
                                       ? trace->width_lower_nm
                                       : trace->width_upper_nm);
     const double height = 2.0 * height_of(trace->lower, trace->lower_count)
+                          + (double)trace->thickness_nm + coat_height(trace)
                           + height_of(trace->upper, trace->upper_count);
     const double across = mode == CP_FIELD_EVEN
                               ? 2.0 * width + (double)trace->pair_gap_nm : width;
     return (across + height) * nanometre;
-}
-
-static double middle(CpFieldRange range)
-{
-    return (range.low + range.high) / 2.0;
 }
 
 /* Solve all modes. The thin copper needs a grid of its own. */
@@ -301,21 +307,38 @@ static bool solve_modes(const CpFieldTrace *trace, double depth,
     }
     good = (bool)(good && cp_field_grid_build(&thin, &work->grid));
     for (size_t i = 0U; good && i < count; ++i) {
-        good = cp_field_solve(&thin, solutions[i].mode, true, work,
-                              &solutions[i].thin);
-        solutions[i].skin = sqrt(middle(solutions[i].air)
-                                 / middle(solutions[i].thin)) - 1.0;
+        double upper = 1.0;
+        good = cp_field_solve_upper(&thin, solutions[i].mode, work, &upper);
+        solutions[i].skin = sqrt(solutions[i].air.high / upper) - 1.0;
     }
     return good;
 }
 
-/* The movement of the surfaces, in whole nanometres. The effect increases in
- * proportion, so more than the limit is not necessary. */
+/* The shortest distance from the trace to other copper, in nanometres. */
+static double nearest_copper(const CpFieldTrace *trace)
+{
+    double nearest = height_of(trace->lower, trace->lower_count);
+    if (trace->upper_plane) {
+        nearest = fmin(nearest, height_of(trace->upper, trace->upper_count));
+    }
+    if (trace->pair_gap_nm > 0) {
+        nearest = fmin(nearest, (double)trace->pair_gap_nm);
+    }
+    if (trace->ground_gap_nm > 0) {
+        nearest = fmin(nearest, (double)trace->ground_gap_nm);
+    }
+    return nearest;
+}
+
+/* The movement of the surfaces, in whole nanometres. More than the limit is not
+ * necessary. Without a frequency it is the one that adds about the limit of the
+ * skin effect: it then makes the gap wider by two times this ratio. */
 static double thin_depth(const CpFieldTrace *trace)
 {
     const double most = floor(smallest_side(trace) * field_limits[SKIN_DEPTH].high);
     const double needed = trace->frequency_low_hz > 0.0
-                              ? ceil(skin_depth(trace->frequency_low_hz)) : most;
+        ? ceil(skin_depth(trace->frequency_low_hz))
+        : ceil(2.0 * field_limits[SKIN_EFFECT].high * nearest_copper(trace));
     return fmax(fmin(needed, most), 1.0);
 }
 
@@ -324,7 +347,7 @@ static double thin_depth(const CpFieldTrace *trace)
 static void find_band(const CpFieldTrace *trace, double depth,
                       const Solution *solutions, size_t count, CpFieldLine *line)
 {
-    const double wave = light_speed / sqrt(highest_permittivity(trace));
+    const double wave = light_speed / sqrt(find_permittivity(trace).high);
     double deepest = smallest_side(trace) * field_limits[SKIN_DEPTH].high;
     double largest = 0.0;
     for (size_t i = 0U; i < count; ++i) {
@@ -355,7 +378,7 @@ static void finish_mode(const CpFieldTrace *trace, const Solution *s,
     if (impedance->state == CP_CALC_OPEN) {
         const double needed = skin_depth(trace->frequency_low_hz);
         const double size = field_size(trace, s->mode) * trace->frequency_high_hz
-                            * sqrt(highest_permittivity(trace)) / light_speed;
+                            * sqrt(find_permittivity(trace).high) / light_speed;
         added = s->skin * needed / depth;
         spread = uniform_permittivity(trace) > 0.0
                      ? 0.0 : dispersion_factor * size * sqrt(size);

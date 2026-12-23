@@ -89,6 +89,16 @@ static void test_planes(void)
     check((bool)(holds(&near, 400.0 / 617.0) && holds(&near, 417.0 / 617.0)),
           "the current is on one of the faces of the trace");
     check(near.value > far.value, "the near plane has more current");
+    /* The field equation in two planes for a wire at a quarter of the distance
+     * between them: the resistance moves current to the far plane. */
+    turned = (CpReturnTrace){1000, 1000, 100000, 299000, 35000, 3e6};
+    check((bool)(cp_return_plane(&turned, &near) && holds(&near, 0.7343)),
+          "resistance of the near plane");
+    turned.height_nm = 299000;
+    turned.other_height_nm = 100000;
+    turned.frequency_hz = 3e6;
+    check((bool)(cp_return_plane(&turned, &far) && holds(&far, 0.2657)),
+          "resistance of the far plane");
 }
 
 static double even_part(double x)
@@ -178,6 +188,9 @@ static void test_other_refusals(void)
           "a share without a frequency can guide");
     check((bool)(!cp_return_within(&trace, 200000, &result) && result.has_value),
           "a share within a distance without a frequency can guide");
+    const CpReturnTrace small = {1000, 1000, 2000, 1500, 35000, 0.0};
+    check((bool)(!cp_return_within(&small, 1000000, &result) && result.has_value),
+          "a rounding error does not remove the value");
     check((bool)(!cp_return_plane(&outer, &result)
                  && result.reason == CP_CALC_REASON_MISSING_INPUT),
           "one plane has no share");

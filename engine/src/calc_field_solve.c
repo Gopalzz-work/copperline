@@ -37,7 +37,7 @@ typedef struct {
     double y;
 } Side;
 
-static const double stop_ratio = 1e-6;
+static const double stop_ratio = 1e-5;
 
 /* The stream function has one value along each edge that no flux crosses: the
  * symmetry line of a trace or of equal voltages, and the open end of the grid. */
@@ -400,28 +400,50 @@ static void iterate(const Problem *problem, CpFieldWork *work)
     }
 }
 
+/* The energy of the field for one half of the cross section. */
+static double solve(const Problem *problem, CpFieldWork *work)
+{
+    assemble(problem, work);
+    factorize(work, work->grid.columns * work->grid.rows);
+    iterate(problem, work);
+    return field_energy(problem, work);
+}
+
+static bool is_usable(const CpFieldTrace *trace, const CpFieldWork *work)
+{
+    return (bool)(trace != NULL && work != NULL && work->grid.columns >= 2U
+                  && work->grid.rows >= 2U
+                  && work->grid.columns <= (size_t)CP_FIELD_LINE_CAP
+                  && work->grid.rows <= (size_t)CP_FIELD_LINE_CAP);
+}
+
+bool cp_field_solve_upper(const CpFieldTrace *trace, CpFieldMode mode,
+                          CpFieldWork *work, double *capacitance)
+{
+    if (!is_usable(trace, work) || capacitance == NULL) {
+        return false;
+    }
+    const Problem potential = {trace, mode, true, false};
+    const double energy = solve(&potential, work);
+    *capacitance = mode == CP_FIELD_SINGLE ? 2.0 * energy : energy;
+    return (bool)(energy > 0.0);
+}
+
 bool cp_field_solve(const CpFieldTrace *trace, CpFieldMode mode, bool air,
                     CpFieldWork *work, CpFieldRange *capacitance)
 {
-    if (trace == NULL || work == NULL || capacitance == NULL
-        || work->grid.columns < 2U || work->grid.rows < 2U
-        || work->grid.columns > (size_t)CP_FIELD_LINE_CAP
-        || work->grid.rows > (size_t)CP_FIELD_LINE_CAP) {
+    if (!is_usable(trace, work) || capacitance == NULL) {
         return false;
     }
     const double halves = mode == CP_FIELD_SINGLE ? 2.0 : 1.0;
-    double energy[2] = {0.0, 0.0};
-    for (size_t i = 0U; i < 2U; ++i) {
-        const Problem problem = {trace, mode, air, (bool)(i == 1U)};
-        assemble(&problem, work);
-        factorize(work, work->grid.columns * work->grid.rows);
-        iterate(&problem, work);
-        energy[i] = field_energy(&problem, work);
-    }
-    if (!(energy[0] > 0.0) || !(energy[1] > 0.0)) {
+    const Problem potential = {trace, mode, air, false};
+    const Problem flux = {trace, mode, air, true};
+    const double upper = solve(&potential, work);
+    const double lower = solve(&flux, work);
+    if (!(upper > 0.0) || !(lower > 0.0)) {
         return false;
     }
-    capacitance->high = halves * energy[0];
-    capacitance->low = halves / energy[1];
+    capacitance->high = halves * upper;
+    capacitance->low = halves / lower;
     return true;
 }

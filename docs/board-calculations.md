@@ -43,7 +43,7 @@ The calculation solves the static field of the cross section two times on one gr
 Two effects depend on the frequency, so the lowest and the highest frequency of the signal are inputs:
 
 - **Skin effect.** At a low frequency the current goes deeper into the copper and the impedance increases. Wheeler's rule gives the increase: move each copper surface back by half of the skin depth.
-- **Dispersion.** At a high frequency an outer trace does not have the static field. The limit is 0.8 × size^1.5, with the size of the cross section in wavelengths. This limit is above the equations of Kirschning and Jansen for one trace and for a pair.
+- **Dispersion.** At a high frequency the field is not the static one. The error range includes size^1.5, with the size of the cross section in wavelengths. The size includes the solder mask and the thickness of the trace. The [separate calculations](#separate-calculations) of the full field stay below this limit.
 
 ### Error and valid range
 
@@ -51,20 +51,23 @@ Two effects depend on the frequency, so the lowest and the highest frequency of 
 | --- | --- |
 | Grid | Usually below ± 0.5 %. Above ± 1.5 % the result is NOT CHECKED. |
 | Skin effect | Only increases the impedance, by 5 % or less. |
-| Dispersion | 2.5 % or less. 0 if all dielectrics are equal. |
+| Dispersion | 3.2 % or less. 0 if one dielectric fills the space between two planes. |
 
 | Input | Valid range |
 | --- | --- |
 | Widths, thicknesses and gaps | 1 µm to 10 mm |
-| All dielectric layers together | 10 mm or less |
+| All dielectric layers and the solder mask together | 10 mm or less |
 | Relative permittivity | 1 to 20 |
+| Highest permittivity of a dielectric divided by the lowest | 3 or less |
 | Difference between the two face widths | 2 × the thickness of the trace or less |
 | Skin depth at the lowest frequency | A third of the smallest side of the trace or less |
 | Size of the cross section | 0.1 wavelengths or less |
 
-For example, an outer trace that is 0.39 mm wide and 0.2 mm above its plane is valid from 32 MHz to 18 GHz. `band_low_hz` and `band_high_hz` give this band.
+For example, an outer trace that is 0.39 mm wide and 0.2 mm above its plane is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate.
 
 The error range does not include the tolerances of the board, losses, rough copper or the glass in the laminate. The fabricator controls the width, the thickness and the permittivity, so ask for a controlled impedance if the limit is tight. The model has solid planes and connects all ground copper. An edge, a slot or a split near the trace makes the result incorrect.
+
+If an inner trace is between two planes with different dielectrics, connect the planes with vias near the trace. Without these vias, a part of the signal goes into the space between the planes. The error range does not include this effect.
 
 ## Width for an impedance
 
@@ -72,11 +75,11 @@ The error range does not include the tolerances of the board, losses, rough copp
 
 | State | Meaning |
 | --- | --- |
-| FOUND | `width_nm` gives the target. From `low_nm` to `high_nm` the impedance is within the tolerance, with its full error range. |
+| FOUND | `width_nm` gives the target, or is the permitted width that is nearest to it. From `low_nm` to `high_nm` the impedance is within the tolerance, with its full error range. |
 | NONE | No width in the search range gives the impedance. |
 | NOT CHECKED | An input is missing or outside the range, or the error range is too wide for the tolerance. |
 
-For example, 50 Ω ± 10 % on the outer trace above needs 0.364 mm. Widths from 0.318 mm to 0.431 mm are permitted.
+For example, a rectangular outer trace is 35 µm thick and 0.2 mm above its plane. The permittivity is 4.3 and the signal has frequencies from 200 MHz to 5 GHz. For 50 Ω ± 10 % the width is 0.359 mm. Widths from 0.314 mm to 0.424 mm are permitted.
 
 ## Via
 
@@ -85,8 +88,10 @@ For example, 50 Ω ± 10 % on the outer trace above needs 0.364 mm. Widths from 
 | Model | Use | Error range |
 | --- | --- | --- |
 | Inductance with a known return via | The nearest via that has the return current, between the same two planes | From 10 % below the value to about 15 % above it. A near return via has a wider range. |
-| Inductance without a return via | The return path is not known | For a return via at 1.5 to 20 diameters. For a via of 1.6 mm × 0.41 mm: 0.6 to 2.4 nH for a value of 1.2 nH. |
+| Inductance without a return via | The return path is not known | For a return via with the same diameter at 1.5 to 20 diameters. For a via of 1.6 mm × 0.41 mm: 0.55 to 2.72 nH for a value of 1.2 nH. |
 | Capacitance | Pads and clearance holes | From 0.1 × the value to 1.4 × that of a cylinder in a deep hole. For the via in the [examples](#published-examples): 0.05 to 1.0 pF for a value of 0.53 pF. |
+
+Both inductance models are for plated vias, where the current is in the wall. A solid via has more inductance at a low frequency.
 
 The equation for the capacitance does not contain the number of planes. The real capacitance depends on it, so the range is wide. Use the value to compare vias, not as an accurate value.
 
@@ -107,14 +112,15 @@ The error range includes the position of the current in the trace and the resist
 
 | Example | Published | Calculated range | Source |
 | --- | --- | --- | --- |
-| Via 1.6 mm long and 0.41 mm wide | 1.2 nH | 0.62 to 2.36 nH, value 1.20 nH | Johnson and Graham 7.3 |
+| Via 1.6 mm long and 0.41 mm wide | 1.2 nH | 0.55 to 2.72 nH, value 1.20 nH | Johnson and Graham 7.3 |
 | Same board, 0.71 mm pad in a 1.27 mm hole | 0.53 pF | 0.05 to 1.01 pF, value 0.53 pF | Johnson and Graham 7.2 |
 | 10 mil via, 40 mil between planes, return via at 20 mil and 120 mil | 0.54 and 1.41 nH, measured | 0.48 to 0.65 nH and 1.16 to 1.49 nH | [Johnson, newsletter 6.08](https://www.sigcon.com/Pubs/news/6_08.htm) |
 | Return current within 1, 3 and 20 heights | 50 %, 80 % and 97 % | Values 50 %, 80 % and 97 % | Ott 10.6 |
 | Return current in two planes, one three times farther away | 75 % and 25 % | Values 75 % and 25 % | Ott 10.6 |
-| Outer trace, 600 µm wide, 635 µm high, permittivity 4.1 | 75.3 Ω | 73.0 to 76.9 Ω | [Steer 3.5](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Microwave_and_RF_Design_II_-_Transmission_Lines_(Steer)/03%3A_Planar_Transmission_Lines/3.05%3A_Microstrip_Transmission_Lines) |
+| Outer trace, 600 µm wide, 635 µm high, permittivity 4.1 | 75.3 Ω | 72.6 to 77.3 Ω | [Steer 3.5](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Microwave_and_RF_Design_II_-_Transmission_Lines_(Steer)/03%3A_Planar_Transmission_Lines/3.05%3A_Microstrip_Transmission_Lines) |
+| Width for 75.3 Ω on the same board | 600 µm | 593 µm | Steer 3.5 |
 | Inner trace, 0.5 mm wide, 1 mm between planes, permittivity 5.6 | 42.77 Ω ± 1 % | 41.8 to 42.2 Ω | [Steer 3.7](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Microwave_and_RF_Design_II_-_Transmission_Lines_(Steer)/03%3A_Planar_Transmission_Lines/3.07%3A_Stripline) |
-| Pair, 500 µm wide and high, 250 µm gap, permittivity 10 | 74 Ω differential, 29.5 Ω common | 72.2 to 75.0 Ω and 28.6 to 30.3 Ω | [Steer 5.6](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Microwave_and_RF_Design_II_-_Transmission_Lines_(Steer)/05%3A_Coupled_Lines_and_Applications/5.06%3A_Formulas_for_Impedance_of_Coupled_Microstrip_Lines) |
+| Pair, 500 µm wide and high, 250 µm gap, permittivity 10 | 74 Ω differential, 29.5 Ω common | 71.9 to 75.2 Ω and 28.4 to 30.4 Ω | [Steer 5.6](https://eng.libretexts.org/Bookshelves/Electrical_Engineering/Electronics/Microwave_and_RF_Design_II_-_Transmission_Lines_(Steer)/05%3A_Coupled_Lines_and_Applications/5.06%3A_Formulas_for_Impedance_of_Coupled_Microstrip_Lines) |
 
 The examples of Steer have a trace without thickness. The calculation uses 3.5 µm, which decreases the impedance by about 1 %. The test permits this difference.
 
@@ -128,9 +134,11 @@ We wrote separate programs for these comparisons. They are not in the repository
 | --- | --- |
 | Boundary elements, without a grid: 7 impedances of outer, inner, coated and paired traces | The largest difference is 0.09 %. |
 | Eddy currents in the copper of an outer trace, 33 MHz to 5 GHz | The skin effect adds 2.88 % to 0.18 % to the impedance. The model gives 3.18 % to 0.26 %. |
+| Eddy currents at 300 MHz: a pair and ground copper with a gap of 60 µm, and an inner trace | The skin effect adds 3.03 %, 3.01 % and 2.54 %. The model gives 3.05 %, 3.05 % and 2.59 %. |
+| Full field up to a size of 0.1 wavelengths: a search for the largest dispersion of outer traces, traces with solder mask, pairs, and inner traces between connected planes | The impedance changes by 0.96 × size^1.5 or less, and the delay by 0.55 × size^1.5 or less. The model permits 1.00 × size^1.5. Ground copper on the same layer was not included. |
 | Eddy currents in a plane of 15 to 70 µm, 100 kHz to 1 GHz | The return current is in the range of the model. |
 | Field of a via in cylinder coordinates, 1 to 20 planes | The capacitance is in the range of the model. |
-| 720 random cross sections | All have a result. The largest grid error is ± 1.4 %. |
+| 720 random cross sections | All have a result. The largest grid error is ± 0.9 %. |
 
 The tests also compare the solver with exact solutions: the edge of a wide trace between two planes (Cohn), and layers in series.
 

@@ -59,8 +59,8 @@ typedef struct {
     CpCalcResult common; /* Only for a pair: the common-mode impedance. */
     /* Delay for each metre of one trace, or of the differential signal. */
     CpCalcResult delay;
-    /* The frequencies for which the neglected effects stay small. Only with a
-     * stated frequency. */
+    /* The frequencies for which the neglected effects stay small, from the skin
+     * effect at the stated frequency. Without one it is an estimate. */
     double band_low_hz;
     double band_high_hz;
 } CpFieldLine;

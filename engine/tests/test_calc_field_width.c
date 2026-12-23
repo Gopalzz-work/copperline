@@ -114,8 +114,8 @@ static void test_model_range(void)
     const CpFieldGoal goal = {25.0, 0.25, 300000, 1500000};
     CpFieldWidth width;
     trace.frequency_high_hz = 1.25e10;
-    /* The width and three times the height are then 0.1 wavelengths. */
-    const double widest = 0.1 * 299792458.0 / (sqrt(4.2) * 1.25e10) * 1e9 - 600000.0;
+    /* The width, the thickness and three times the height are 0.1 wavelengths. */
+    const double widest = 0.1 * 299792458.0 / (sqrt(4.2) * 1.25e10) * 1e9 - 617000.0;
     check((bool)(cp_field_width(&trace, &goal, &work, &width)
                  && (double)width.high_nm <= widest
                  && (double)width.high_nm >= 0.99 * widest),
@@ -179,7 +179,7 @@ static void check_goal(const CpFieldTrace *trace, CpFieldGoal goal, const char *
 
 static void test_goals(void)
 {
-    const CpFieldTrace trace = outer_trace();
+    CpFieldTrace trace = outer_trace();
     CpFieldWidth width;
     check_goal(&trace, (CpFieldGoal){0.0, 0.1, 100000, 200000}, "no impedance");
     check_goal(&trace, (CpFieldGoal){(double)NAN, 0.1, 100000, 200000}, "NaN");
@@ -188,6 +188,16 @@ static void test_goals(void)
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 0, 200000}, "no width");
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 200001, 200000}, "no range");
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 20000, 200000}, "no upper face");
+    trace.width_lower_nm = INT32_MIN;
+    trace.width_upper_nm = INT32_MIN;
+    check_goal(&trace, goal_50, "negative widths");
+    trace.width_lower_nm = 0;
+    trace.width_upper_nm = -20000;
+    check_goal(&trace, goal_50, "negative upper face");
+    trace.width_lower_nm = -20000;
+    trace.width_upper_nm = 0;
+    check_goal(&trace, goal_50, "negative lower face");
+    trace = outer_trace();
     check_goal(NULL, goal_50, "no trace");
     check(!cp_field_width(&trace, NULL, &work, &width), "no goal");
     check(!cp_field_width(&trace, &goal_50, NULL, &width), "no work");

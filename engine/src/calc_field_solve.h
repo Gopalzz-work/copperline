@@ -22,4 +22,9 @@ typedef struct {
 bool cp_field_solve(const CpFieldTrace *trace, CpFieldMode mode, bool air,
                     CpFieldWork *work, CpFieldRange *capacitance);
 
+/* Solve only for the upper bound, in air. This is faster. The bounds of two
+ * similar cross sections have nearly the same error. */
+bool cp_field_solve_upper(const CpFieldTrace *trace, CpFieldMode mode,
+                          CpFieldWork *work, double *capacitance);
+
 #endif

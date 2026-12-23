@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include "../src/calc.h"
 #include "../src/calc_field.h"
+#include "../src/calc_field_width.h"
 #include "../src/calc_return.h"
 #include "../src/calc_via.h"
 
@@ -78,6 +79,21 @@ static bool microstrip_delay(const double *in, CpCalcResult *result)
     CpFieldLine line;
     const bool ok = cp_field_line(&trace, &work, &line);
     *result = line.delay;
+    return ok;
+}
+
+/* The width for an impedance of 75.3 ohm, from 0.1 mm to 3 mm. */
+static bool microstrip_width(const double *in, CpCalcResult *result)
+{
+    const CpFieldTrace trace = outer_trace(in);
+    const CpFieldGoal goal = {75.3, 0.05, 100000, 3000000};
+    CpFieldWidth width;
+    const bool ok = cp_field_width(&trace, &goal, &work, &width);
+    *result = width.line.impedance;
+    result->unit = CP_CALC_METRE;
+    result->value = (double)width.width_nm * 1e-9;
+    result->low = (double)width.low_nm * 1e-9;
+    result->high = (double)width.high_nm * 1e-9;
     return ok;
 }
 
@@ -192,6 +208,10 @@ static const Example examples[] = {
      {{600.0, "um", "mil"}, {3.5, "um", "mil"}, {635.0, "um", "mil"},
       {4.1, "", NULL}, {5.0, "GHz", "MHz"}, {7.0, "GHz", "MHz"}},
      CP_CALC_OHM, 75.3, 0.003, 0.0},
+    {"width of an outer trace", microstrip_width,
+     {{600.0, "um", NULL}, {3.5, "um", NULL}, {635.0, "um", "mil"},
+      {4.1, "", NULL}, {5.0, "GHz", NULL}, {7.0, "GHz", NULL}},
+     CP_CALC_METRE, 600e-6, 0.0, 0.03},
     {"delay of an outer trace", microstrip_delay,
      {{600.0, "um", NULL}, {3.5, "um", NULL}, {635.0, "um", "mil"},
       {4.1, "", NULL}, {5.0, "GHz", NULL}, {7.0, "GHz", NULL}},

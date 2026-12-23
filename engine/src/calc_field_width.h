@@ -28,8 +28,8 @@ typedef struct {
      * error range is too wide for the tolerance. */
     CpCalcReason reason;
     const char *subject;
-    /* The width for the target. It can only guide if the state is NOT CHECKED. 0:
-     * not known. */
+    /* The width for the target, or the examined width that is nearest to it. It can
+     * only guide if the state is NOT CHECKED. 0: not known. */
     int32_t width_nm;
     /* Only for FOUND: at low and at high, and between them, the impedance with
      * its full error range is within the tolerance. */

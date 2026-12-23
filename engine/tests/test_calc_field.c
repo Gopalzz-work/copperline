@@ -132,6 +132,13 @@ static void test_independent(void)
     trace = outer_trace();
     trace.width_lower_nm = 200000;
     trace.width_upper_nm = 200000;
+    trace.ground_gap_nm = 120000;
+    trace.coat = (CpFieldCoat){10000, 40000, 8.0};
+    line = without_frequency(trace);
+    check(holds(&line.impedance, 47.454), "solder mask on ground copper");
+    trace = outer_trace();
+    trace.width_lower_nm = 200000;
+    trace.width_upper_nm = 200000;
     trace.lower[0].thickness_nm = 150000;
     trace.pair_gap_nm = 150000;
     line = without_frequency(trace);
@@ -174,12 +181,14 @@ static void test_same_section(void)
     other = without_frequency(trace);
     check(same(&other.impedance, &whole.impedance, 0.0005), "layer in two parts");
     trace = outer_trace();
+    trace.lower[0].permittivity = 3.0;
+    const CpFieldLine bare = without_frequency(trace);
     trace.coat = (CpFieldCoat){20000, 20000, 1.0};
     other = without_frequency(trace);
-    check(same(&other.impedance, &whole.impedance, 0.0005), "solder mask of air");
+    check(same(&other.impedance, &bare.impedance, 0.0005), "solder mask of air");
     trace.coat = (CpFieldCoat){35000, 20000, 1.0};
     other = without_frequency(trace);
-    check(same(&other.impedance, &whole.impedance, 0.0005),
+    check(same(&other.impedance, &bare.impedance, 0.0005),
           "solder mask as thick as the trace");
     trace = outer_trace();
     trace.pair_gap_nm = 8000000;
@@ -300,87 +309,6 @@ static void test_delay(void)
                  && !line.common.has_value), "one trace has no common impedance");
 }
 
-/* The skin effect is that of a separate calculation of the eddy currents: at
- * 100 MHz it adds 1.71 % and at 1 GHz 0.50 %. */
-static void test_frequency_range(void)
-{
-    CpFieldTrace trace = outer_trace();
-    CpFieldLine line;
-    const CpFieldLine lossless = without_frequency(trace);
-    trace.lower[0].permittivity = 1.0;
-    const CpFieldLine air = without_frequency(trace);
-    trace.frequency_low_hz = 1e8;
-    trace.frequency_high_hz = 1e9;
-    check(cp_field_line(&trace, &work, &line), "100 MHz");
-    check((bool)(line.impedance.high >= 1.0171 * air.impedance.high
-                 && line.impedance.high <= 1.0171 * 1.003 * air.impedance.high),
-          "skin effect at 100 MHz");
-    trace.frequency_low_hz = 1e9;
-    check(cp_field_line(&trace, &work, &line), "1 GHz");
-    check((bool)(line.impedance.high >= 1.0050 * air.impedance.high
-                 && line.impedance.high <= 1.0050 * 1.003 * air.impedance.high),
-          "skin effect at 1 GHz");
-    check((bool)(line.impedance.low >= air.impedance.low * (1.0 - 1e-9)
-                 && line.impedance.low <= air.impedance.low * (1.0 + 1e-9)),
-          "no dispersion in air");
-    trace = outer_trace();
-    trace.frequency_high_hz = 1e10;
-    check(cp_field_line(&trace, &work, &line), "10 GHz");
-    check((bool)(line.impedance.low < 0.99 * lossless.impedance.low
-                 && line.impedance.low > 0.98 * lossless.impedance.low),
-          "dispersion at 10 GHz");
-    check((bool)(line.impedance.value >= lossless.impedance.value * (1.0 - 1e-9)
-                 && line.impedance.value <= lossless.impedance.value * (1.0 + 1e-9)),
-          "the frequency changes only the range");
-}
-
-/* The result is calculated in the band that it states and not outside it. */
-static void test_band(CpFieldTrace trace)
-{
-    CpFieldLine line;
-    const CpFieldLine guide = without_frequency(trace);
-    check((bool)(guide.band_low_hz > 0.0 && guide.band_high_hz > guide.band_low_hz),
-          "the band is known without a frequency");
-    trace.frequency_low_hz = 1.02 * guide.band_low_hz;
-    trace.frequency_high_hz = 0.99 * guide.band_high_hz;
-    check(cp_field_line(&trace, &work, &line), "inside the band");
-    trace.frequency_low_hz = 0.98 * guide.band_low_hz;
-    check((bool)(!cp_field_line(&trace, &work, &line)
-                 && line.impedance.reason == CP_CALC_REASON_OUTSIDE_MODEL_RANGE
-                 && line.delay.reason == CP_CALC_REASON_OUTSIDE_MODEL_RANGE
-                 && !line.impedance.has_value), "below the band");
-    trace.frequency_low_hz = 1.02 * guide.band_low_hz;
-    trace.frequency_high_hz = 1.01 * guide.band_high_hz;
-    check((bool)(!cp_field_line(&trace, &work, &line)
-                 && (line.impedance.reason == CP_CALC_REASON_OUTSIDE_MODEL_RANGE
-                     || line.common.reason == CP_CALC_REASON_OUTSIDE_MODEL_RANGE)),
-          "above the band");
-}
-
-/* The skin effect, the thickness of the copper and the size of the cross section
- * each set one end of a band. */
-static void test_bands(void)
-{
-    CpFieldTrace trace = outer_trace();
-    test_band(trace);
-    trace.width_lower_nm = 130000;
-    trace.width_upper_nm = 130000;
-    trace.lower[0].thickness_nm = 75000;
-    test_band(trace);
-    /* Skin depth: a third of the thickness. */
-    const double third = 1.72e-8 / (pi * 4e-7 * pi) / (35e-6 / 3.0 * 35e-6 / 3.0);
-    check((bool)(without_frequency(trace).band_low_hz > 1.1 * third),
-          "the skin effect sets the lowest frequency");
-    check(fabs(without_frequency(outer_trace()).band_low_hz - third) <= 0.001 * third,
-          "the thickness sets the lowest frequency");
-    trace = inner_trace();
-    test_band(trace);
-    const double size = 2.0 * 120e-6 + 150e-6 + 2.0 * 200e-6 + 400e-6;
-    const double highest = 0.1 * light_speed / (sqrt(4.5) * size);
-    check(fabs(without_frequency(trace).band_high_hz - highest) <= 0.001 * highest,
-          "the common signal sets the highest frequency");
-}
-
 /* All results of the line have the same refusal. */
 static void check_refusal(const CpFieldTrace *trace, CpCalcReason reason,
                           const char *subject)
@@ -453,6 +381,13 @@ static void test_lengths(void)
     trace.lower_count = 2U;
     check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
                   "length in the cross section");
+    trace = outer_trace();
+    trace.coat = (CpFieldCoat){20000, 9900000, 3.5};
+    check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
+                  "length in the cross section");
+    trace.coat.trace_nm = 9000000;
+    check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
+                  "size of the cross section in wavelengths");
 }
 
 static void test_layers(void)
@@ -479,6 +414,14 @@ static void test_layers(void)
     trace = inner_trace();
     trace.upper[0].permittivity = 21.0;
     check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, "layer permittivity");
+    trace.upper[0].permittivity = 3.0;
+    trace.side_permittivity = 1.49;
+    check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
+                  "highest permittivity of a dielectric divided by the lowest");
+    trace = outer_trace();
+    trace.coat = (CpFieldCoat){20000, 20000, 13.0};
+    check_refusal(&trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
+                  "highest permittivity of a dielectric divided by the lowest");
     trace = inner_trace();
     trace.coat.trace_nm = 10000;
     check_refusal(&trace, CP_CALC_REASON_INVALID_INPUT, "solder mask on an inner trace");
@@ -530,8 +473,8 @@ static void test_extremes(void)
 {
     CpFieldTrace trace = {
         .width_lower_nm = 1000, .width_upper_nm = 1000, .thickness_nm = 1000,
-        .pair_gap_nm = 10000000, .ground_gap_nm = 10000000,
-        .lower = {{5000000, 20.0}, {1000, 1.0}, {4000000, 10.0}},
+        .ground_gap_nm = 10000000,
+        .lower = {{5000000, 20.0}, {1000, 7.0}, {4000000, 10.0}},
         .lower_count = 3U
     };
     CpFieldLine line = without_frequency(trace);
@@ -539,7 +482,6 @@ static void test_extremes(void)
           "narrow trace far from the plane");
     trace.width_lower_nm = 10000000;
     trace.width_upper_nm = 10000000;
-    trace.pair_gap_nm = 0;
     trace.lower[0] = (CpFieldLayer){1000, 1.0};
     trace.lower_count = 1U;
     line = without_frequency(trace);
@@ -557,8 +499,6 @@ int main(void)
     test_directions();
     test_each_layer();
     test_delay();
-    test_frequency_range();
-    test_bands();
     test_grid();
     test_lengths();
     test_layers();

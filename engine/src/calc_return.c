@@ -182,8 +182,9 @@ bool cp_return_within(const CpReturnTrace *trace, int32_t distance_nm,
                            half * ((double)i + 0.5) / (double)OFFSETS};
         value += share_within(wire, distance) / (double)OFFSETS;
     }
+    /* At a large distance, rounding can put the value above the highest share. */
     return cp_calc_finish(result, value,
                           fmin(share_within(above, distance),
                                share_within(below, distance)),
-                          share_within(best, distance));
+                          fmax(value, share_within(best, distance)));
 }

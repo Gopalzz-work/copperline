@@ -14,6 +14,11 @@ static const double electric = 5.563250281e-11;
 static const double return_near = 1.5;
 static const double return_far = 20.0;
 
+/* The inductance of a real loop divided by that of the ideal one: the lowest and
+ * the highest ratio. */
+static const double loop_low = 0.9;
+static const double loop_high = 1.15;
+
 enum { SIZE = 0, SHAPE = 1, SPACING = 2, PERMITTIVITY = 2, CLEARANCE = 3 };
 
 static const CpCalcLimit alone_limits[] = {
@@ -26,8 +31,9 @@ static const CpCalcModel alone_model = {
     "Inductance of one round via with a return path at a distance that is not "
     "known: (mu0 / 2 pi) h (ln(4 h / d) + 1).",
     "Johnson and Graham (1993), 7.3.",
-    "The range is for a return via between 1.5 and 20 diameters away. State the "
-    "nearest return via to make the range smaller.",
+    "The range is that of the model with a return via, for one with the same "
+    "diameter at 1.5 to 20 diameters. State the nearest return via to make the "
+    "range smaller.",
     CP_CALC_ERROR_ESTIMATE,
     alone_limits,
     sizeof alone_limits / sizeof alone_limits[0]
@@ -45,9 +51,10 @@ static const CpCalcModel loop_model = {
     "round conductors with the current on their surface.",
     "The exact field of two cylinders. Johnson (2003), newsletter 6.08, for the "
     "comparison with measurements.",
-    "Includes 10 % below for the ends, 15 % above for small planes, and a current "
-    "that is in the full via. Six published measurements are in the range. More "
-    "return vias decrease the inductance.",
+    "Includes 10 % below for the ends, 15 % above for small planes, and an even "
+    "current around the plated wall. Does not include the field in a solid via "
+    "at a low frequency. Six published measurements are in the range. More return "
+    "vias decrease the inductance.",
     CP_CALC_ERROR_ESTIMATE,
     loop_limits,
     sizeof loop_limits / sizeof loop_limits[0]
@@ -93,6 +100,32 @@ static double metres(int32_t length)
     return (double)length * nanometre;
 }
 
+/* A via and its return via. All lengths are in metres. */
+typedef struct {
+    double length;
+    double radius;
+    double return_radius;
+    double distance;
+} Loop;
+
+/* Two ideal conductors: most current is on the sides that are near each other. */
+static double ideal_inductance(const Loop *loop)
+{
+    const double ratio = (loop->distance * loop->distance
+                          - loop->radius * loop->radius
+                          - loop->return_radius * loop->return_radius)
+                         / (2.0 * loop->radius * loop->return_radius);
+    return magnetic * loop->length * acosh(ratio);
+}
+
+/* The same with an even current around each via, which has more inductance. */
+static double even_inductance(const Loop *loop)
+{
+    return magnetic * loop->length
+           * log(loop->distance * loop->distance
+                 / (loop->radius * loop->return_radius));
+}
+
 static bool find_alone(const CpViaPath *path, CpCalcResult *result)
 {
     cp_calc_start(result, &alone_model, CP_CALC_HENRY);
@@ -102,11 +135,14 @@ static bool find_alone(const CpViaPath *path, CpCalcResult *result)
     }
     const double length = metres(path->length_nm);
     const double diameter = metres(path->diameter_nm);
+    const Loop near = {length, diameter / 2.0, diameter / 2.0,
+                       return_near * diameter};
+    const Loop far = {length, near.radius, near.radius, return_far * diameter};
     (void)cp_calc_require(result, SHAPE, length / diameter);
     return cp_calc_finish(result,
                           magnetic * length * (log(4.0 * length / diameter) + 1.0),
-                          magnetic * length * 2.0 * acosh(return_near),
-                          magnetic * length * 2.0 * acosh(return_far));
+                          loop_low * ideal_inductance(&near),
+                          loop_high * even_inductance(&far));
 }
 
 static bool find_loop(const CpViaPath *path, CpCalcResult *result)
@@ -118,20 +154,17 @@ static bool find_loop(const CpViaPath *path, CpCalcResult *result)
         || !check_length(result, path->return_distance_nm, "return via distance")) {
         return false;
     }
-    const double length = metres(path->length_nm);
-    const double signal = metres(path->diameter_nm) / 2.0;
-    const double back = metres(path->return_diameter_nm) / 2.0;
-    const double distance = metres(path->return_distance_nm);
-    (void)cp_calc_require(result, SHAPE, length / (2.0 * signal));
-    if (!cp_calc_require(result, SPACING, distance / (signal + back))) {
+    const Loop loop = {metres(path->length_nm), metres(path->diameter_nm) / 2.0,
+                       metres(path->return_diameter_nm) / 2.0,
+                       metres(path->return_distance_nm)};
+    (void)cp_calc_require(result, SHAPE, loop.length / (2.0 * loop.radius));
+    if (!cp_calc_require(result, SPACING,
+                         loop.distance / (loop.radius + loop.return_radius))) {
         return false;
     }
-    const double ratio = (distance * distance - signal * signal - back * back)
-                         / (2.0 * signal * back);
-    const double surface = magnetic * length * acosh(ratio);
-    const double full = magnetic * length
-                        * log(distance * distance / (signal * back));
-    return cp_calc_finish(result, surface, 0.9 * surface, 1.15 * full);
+    const double value = ideal_inductance(&loop);
+    return cp_calc_finish(result, value, loop_low * value,
+                          loop_high * even_inductance(&loop));
 }
 
 bool cp_via_inductance(const CpViaPath *path, CpCalcResult *result)
