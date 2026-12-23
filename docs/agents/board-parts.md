@@ -62,10 +62,10 @@ ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failur
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` leaves out all board tests and its build log says `NOT RUN`. To run all board tests, also those with KiCad 10.0.9, use a separate build:
+`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 256 compile entries. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh` and all hosted jobs build and test all parts. To run all board tests, also those with KiCad 10.0.9, use a separate build:
 
 ```sh
-cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON
+cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build/parts-kicad
 bash .github/checks/parts.sh run build/parts-kicad
 ```
