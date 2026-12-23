@@ -101,32 +101,37 @@ static CpGeomCircle link_circle(const CpGeomNet *net, uint32_t state, double eno
 
 /* The circles of one via. The narrower one of two layers limits a way through the via. So a
  * circle that is wider than those of all other layers does not need its real width. In a large
- * plane, this saves most of the time. layers has one bit for each layer with copper. */
+ * plane, this saves most of the time. layers has one bit for each layer with copper. Widths that
+ * are proportional to scales are equal in the order of the passages. */
 typedef struct {
+    uint32_t link;
     uint32_t layers;
+    double scales[CP_GEOM_MAX_LAYERS];
     CpGeomCircle circles[CP_GEOM_MAX_LAYERS];
 } Joints;
 
 /* Return the layers with a circle that can be wider than enough. */
-static uint32_t measure_joints(const CpGeomNet *net, uint32_t link, double enough, Joints *joints)
+static uint32_t measure_joints(const CpGeomNet *net, double enough, Joints *joints)
 {
     uint32_t open = 0U;
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         if ((joints->layers & (1U << i)) != 0U) {
-            joints->circles[i] = link_circle(net, link * net->layer_count + i, enough);
-            open |= joints->circles[i].width < enough ? 0U : 1U << i;
+            const double limit = enough * joints->scales[i];
+            joints->circles[i] = link_circle(net, joints->link * net->layer_count + i,
+                                             limit);
+            open |= joints->circles[i].width < limit ? 0U : 1U << i;
         }
     }
     return open;
 }
 
-static void measure_link(const CpGeomNet *net, uint32_t link, Joints *joints)
+static void measure_link(const CpGeomNet *net, Joints *joints)
 {
     const uint32_t layers = joints->layers;
     double enough = first_width;
     /* The loop ends when at most one circle can be wider. */
     for (int i = 0; i < (int)WIDTH_STEPS && (joints->layers & (joints->layers - 1U)) != 0U; ++i) {
-        joints->layers = measure_joints(net, link, enough, joints);
+        joints->layers = measure_joints(net, enough, joints);
         enough *= 4.0;
     }
     joints->layers = layers;
@@ -137,14 +142,16 @@ static bool add_link(CpMeasure *m, uint32_t link)
 {
     const CpMeasurePassages *graph = &m->passages;
     const CpGeomNet *net = graph->net;
-    Joints joints = {.layers = 0U};
+    Joints joints = {.link = link};
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         joints.layers |= net->state[link * net->layer_count + i].triangle >= 0 ? 1U << i : 0U;
+        joints.scales[i] = graph->thick
+            ? (double)m->stack.copper[0] / (double)m->stack.copper[i] : 1.0;
     }
     if ((joints.layers & (joints.layers - 1U)) == 0U) {
         return true; /* The via connects no two layers. */
     }
-    measure_link(net, link, &joints);
+    measure_link(net, &joints);
     for (uint32_t i = 0U; i < net->layer_count; ++i) {
         const CpGeomStep step = {
             .key = joints.circles[i].width, .root = (int32_t)(cp_measure_first_link(graph) + link),
@@ -156,11 +163,12 @@ static bool add_link(CpMeasure *m, uint32_t link)
     return true;
 }
 
-bool cp_measure_passages(CpMeasure *m, CpGeomNet *net)
+bool cp_measure_passages(CpMeasure *m, CpGeomNet *net, bool thick)
 {
     CpMeasurePassages *graph = &m->passages;
     uint64_t count = 0U;
     graph->net = net;
+    graph->thick = thick;
     graph->passage_count = 0U;
     graph->end_count = 0U;
     graph->door_count = 0U;
@@ -169,7 +177,7 @@ bool cp_measure_passages(CpMeasure *m, CpGeomNet *net)
         graph->first[i] = (uint32_t)count;
         count += net->layers[i].triangle_count;
     }
-    /* One more node is for cp_measure_narrow_branch. */
+    /* One more node is for cp_measure_find_ways. */
     if (count + net->link_count >= (uint64_t)CP_MEASURE_PASS_NODES - (uint64_t)CP_MEASURE_ENDS) {
         cp_measure_geom_failed(m, CP_GEOM_FULL);
         return false;
@@ -304,11 +312,25 @@ bool cp_measure_end(CpMeasure *m, uint32_t pad, bool pin)
 
 /* ---- Order ------------------------------------------------------------------------------ */
 
-/* The widest passage is first. The numbers of the nodes decide between equal ones. */
+/* The number that makes a cross-section from a width. */
+static int32_t thickness_of(const CpMeasure *m, const CpGeomStep *step)
+{
+    const CpMeasurePassages *graph = &m->passages;
+    return graph->thick ? m->stack.copper[cp_measure_node_layer(graph, (uint32_t)step->left)] : 1;
+}
+
+double cp_measure_passage_size(const CpMeasure *m, uint32_t passage)
+{
+    return m->steps[passage].key * (double)thickness_of(m, &m->steps[passage]);
+}
+
+/* The widest passage is first. The numbers of the nodes decide between equal ones. During the
+ * sort, right is the thickness. */
 static bool is_before(const CpGeomStep *one, const CpGeomStep *two)
 {
-    if (one->key > two->key || one->key < two->key) {
-        return (bool)(one->key > two->key);
+    const double sizes[2] = {one->key * (double)one->right, two->key * (double)two->right};
+    if (sizes[0] > sizes[1] || sizes[0] < sizes[1]) {
+        return (bool)(sizes[0] > sizes[1]);
     }
     return (bool)(one->root < two->root || (one->root == two->root && one->left < two->left));
 }
@@ -348,6 +370,9 @@ static void sort_passages(CpMeasure *m)
     const uint32_t count = m->passages.passage_count;
     CpGeomStep *from = m->steps;
     CpGeomStep *to = &m->steps[count];
+    for (uint32_t i = 0U; i < count; ++i) {
+        from[i].right = thickness_of(m, &from[i]);
+    }
     for (uint32_t size = 1U; size < count; size *= 2U) {
         for (uint32_t i = 0U; i < count; i += 2U * size) {
             const Parts parts = {i, smaller(i + size, count), smaller(i + 2U * size, count)};
@@ -488,19 +513,31 @@ static bool join_sets(CpMeasure *m, uint32_t passage)
     return true;
 }
 
+/* area joins the triangles of a layer only. Add the passage if it is between two triangles. */
+static void join_area(CpMeasurePassages *graph, const CpGeomStep *step)
+{
+    if ((uint32_t)step->root < cp_measure_first_link(graph)) {
+        graph->area[cp_measure_set_of(graph->area, (uint32_t)step->root)] =
+            cp_measure_set_of(graph->area, (uint32_t)step->left);
+    }
+}
+
 /* The passage that limits the widest way between two ends, or CP_BOARD_NONE. No way goes
- * through the node of a third end. */
+ * through the node of a third end. After it, area has the copper that is at least as wide as
+ * this passage, because add_join needs it. */
 static uint32_t find_limit(CpMeasure *m, const CpMeasureTie *join)
 {
     enum { BOTH = 3 };
     CpMeasurePassages *graph = &m->passages;
     const uint32_t nodes[2] = {graph->first_end + join->one, graph->first_end + join->two};
     cp_measure_sets_start(graph->root, graph->node_count);
-    cp_measure_zero(graph->mark, graph->node_count * sizeof graph->mark[0]);
+    cp_measure_sets_start(graph->area, graph->node_count);
+    cp_measure_clear(graph->mark, graph->node_count);
     for (uint32_t i = 0U; i < graph->passage_count; ++i) {
         const uint32_t node = (uint32_t)m->steps[i].root;
         const uint32_t other = cp_measure_set_of(graph->root, (uint32_t)m->steps[i].left);
         uint32_t marks = graph->mark[other];
+        join_area(graph, &m->steps[i]);
         if (node >= graph->first_end) {
             marks |= node == nodes[0] ? 1U : 0U;
             marks |= node == nodes[1] ? 2U : 0U;
@@ -542,17 +579,14 @@ bool cp_measure_passages_ready(CpMeasure *m)
     sort_passages(m);
     cp_measure_sets_start(graph->root, graph->node_count);
     cp_measure_sets_start(graph->area, graph->node_count);
-    cp_measure_zero(graph->order, graph->node_count * sizeof graph->order[0]);
+    cp_measure_clear(graph->order, graph->node_count);
     for (uint32_t i = 0U; i < graph->node_count; ++i) {
         graph->head[i] = i < graph->first_end || graph->ends[i - graph->first_end].apart
             ? (uint32_t)NONE : i - graph->first_end + 1U;
     }
     for (uint32_t i = 0U; done && i < graph->passage_count; ++i) {
         const uint32_t root = (uint32_t)m->steps[i].root;
-        if (root < cp_measure_first_link(graph)) {
-            graph->area[cp_measure_set_of(graph->area, root)] =
-                cp_measure_set_of(graph->area, (uint32_t)m->steps[i].left);
-        }
+        join_area(graph, &m->steps[i]);
         done = root >= graph->first_end && graph->ends[root - graph->first_end].apart
             ? reach_apart(m, i) : join_sets(m, i);
     }

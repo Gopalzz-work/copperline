@@ -294,6 +294,119 @@ static void test_no_exchange(void)
     CHECK(mt_note_has(ranks, "C1 has more than one rank."), "two ranks");
 }
 
+/* A capacitor on the row of the pin. What it has in common with the first one decides. */
+typedef struct {
+    const char *what;
+    const char *library;
+    const char *locked;
+    const char *side; /* "F" or "B" */
+    int angle;
+    const char *nets[2];
+    const char *size;
+    bool exchange;
+} Other;
+
+static void other_capacitor(const char *name, int32_t gap, const Other *form)
+{
+    mt_add("(footprint \"%s\" (layer \"%s.Cu\") (uuid %s) (at %.6f 40 %d) %s\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n",
+           form->library, form->side, name, (double)beside(gap).x / 1e6, form->angle, form->locked,
+           name);
+    for (int i = 0; i < 2; ++i) {
+        /* A part that is turned by 180 degrees has its pads at the same places. */
+        const bool left = (bool)((i == 0) != (form->angle == 180));
+        mt_add("(pad \"%d\" smd rect (at %s 0 %d) (size %s) (layers \"%s.Cu\") (net \"%s\")"
+               " (uuid %s_%d))\n", i + 1, left ? "-0.8" : "0.8", form->angle, form->size,
+               form->side, form->nets[i], name, i + 1);
+    }
+    mt_add(")\n");
+}
+
+/* Two capacitors change their places only if nothing else changes. Both have the wrong order. */
+static void test_equal_parts(void)
+{
+    static const Other first = {"", "T:P2", "", "F", 0, {"VDD", "GND"}, "0.8 0.9", true};
+    static const Other others[] = {
+        {"an equal part", "T:P2", "", "F", 0, {"VDD", "GND"}, "0.8 0.9", true},
+        {"another footprint", "T:P3", "", "F", 0, {"VDD", "GND"}, "0.8 0.9", false},
+        {"a locked part", "T:P2", "(locked yes)", "F", 0, {"VDD", "GND"}, "0.8 0.9", false},
+        {"another side", "T:P2", "", "B", 0, {"VDD", "GND"}, "0.8 0.9", false},
+        {"another angle", "T:P2", "", "F", 90, {"VDD", "GND"}, "0.8 0.9", false},
+        {"the same places after a turn", "T:P2", "", "F", 180, {"VDD", "GND"}, "0.8 0.9", false},
+        {"another net at each pad", "T:P2", "", "F", 0, {"GND", "VDD"}, "0.8 0.9", false},
+        {"another size of the pads", "T:P2", "", "F", 0, {"VDD", "GND"}, "0.8 0.8", false}};
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        for (int turn = 0; turn < 2; ++turn) {
+            mt_board();
+            chip();
+            other_capacitor("C1", 1 * MM, turn == 0 ? &first : &others[i]);
+            other_capacitor("C2", 5 * MM, turn == 0 ? &others[i] : &first);
+            CHECK(mt_open(), others[i].what);
+            const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER,
+                                                "S2:C1 S1:C2 V:U1.1", -1, 0);
+            mt_expect(item, CP_OBL_FAIL, 1 * MM, 0);
+            CHECK((mt_fix(item)[0] != '\0') == others[i].exchange, others[i].what);
+        }
+    }
+}
+
+/* C1 also has a line of copper to y = 37 mm. At the place of C2, a trace of another net can be
+ * there. The search for equal parts does not see this, but the check of each correction does. */
+static void test_drawing_of_part(void)
+{
+    static const int32_t traces[] = {38500 * UM, 36500 * UM};
+    for (size_t i = 0U; i < 2U; ++i) {
+        mt_board();
+        chip();
+        mt_add("(footprint \"T:P2\" (layer \"F.Cu\") (uuid C1) (at %.6f 40)\n"
+               "(property \"Reference\" \"C1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(fp_line (start 0.8 0) (end 0.8 -3) (stroke (width 0.2) (type solid))"
+               " (layer \"F.Cu\") (uuid C1_l))\n"
+               "(pad \"1\" smd rect (at -0.8 0) (size 0.8 0.9) (layers \"F.Cu\") (net \"VDD\")"
+               " (uuid C1_1))\n"
+               "(pad \"2\" smd rect (at 0.8 0) (size 0.8 0.9) (layers \"F.Cu\") (net \"GND\")"
+               " (uuid C1_2)))\n", (double)beside(1 * MM).x / 1e6);
+        capacitor("C2", "100n", 6 * MM);
+        mt_track("F.Cu", (CpBoardPoint){56 * MM, traces[i]}, (CpBoardPoint){60 * MM, traces[i]},
+                 200 * UM, "SIG");
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER,
+                                            "S2:C1.1 S1:C2.1 V:U1.1", -1, 0);
+        mt_expect(item, CP_OBL_FAIL, 1 * MM, 0);
+        CHECK((mt_fix(item)[0] != '\0') == (i == 1U), "the line and the trace");
+    }
+}
+
+/* The last capacitor is turned, so it cannot change its place. The fix for the others is a part of
+ * the way, and its value is the one that the board has then. */
+static void test_part_of_order(void)
+{
+    mt_board();
+    chip();
+    capacitor("C1", "1u", 1 * MM);
+    capacitor("C2", "100n", 5 * MM);
+    mt_two_pads("C3", "10n", beside(9 * MM), 90, "VDD", "GND");
+    CHECK(mt_open(), "three capacitors");
+    const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER,
+                                        "S3:C1.1 S2:C2.1 S1:C3.1 V:U1.1", -1, 0);
+    mt_expect(item, CP_OBL_FAIL, 2 * MM, 0);
+    CHECK(mt_fix(item)[0] == '\0', "an exchange of C1 and C2 does not make the number smaller");
+    mt_again();
+    chip();
+    capacitor("C1", "1u", 1 * MM);
+    capacitor("C2", "100n", 5 * MM);
+    capacitor("C3", "10u", 9 * MM);
+    mt_two_pads("C4", "4u7", beside(13 * MM), 90, "VDD", "GND");
+    CHECK(mt_open(), "four capacitors");
+    const uint32_t four = mt_obligation(CP_OBL_DECOUPLING_VALUE_ORDER,
+                                        "S2:C1.1 S1:C2.1 S4:C3.1 S3:C4.1 V:U1.1", -1, 0);
+    mt_expect(four, CP_OBL_FAIL, 2 * MM, 0);
+    CHECK(mt_fix(four)[0] != '\0' && mt_predicted(four) == 1 * MM, "one of two is then correct");
+    CHECK(mt_open_fixed(four), "open the board with the edits");
+    mt_expect(four, CP_OBL_FAIL, 1 * MM, 0);
+    CHECK(mt_fix(four)[0] == '\0', "no more fix");
+}
+
 /* The pin moves away from its nearest capacitor. The pin is not in the subjects. */
 static void test_edit(void)
 {
@@ -330,5 +443,8 @@ void test_measure_value(void)
     test_same_distance();
     test_four();
     test_no_exchange();
+    test_equal_parts();
+    test_drawing_of_part();
+    test_part_of_order();
     test_edit();
 }

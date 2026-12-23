@@ -42,24 +42,8 @@ static bool pin_gap(CpMeasure *m, uint32_t capacitor, const CpMeasureObject *pin
     return good;
 }
 
-/* The two largest distances of a capacitor and a pin. */
-typedef struct {
-    CpMeasureGap worst;
-    int64_t next;
-} PinGaps;
-
-static void add_gap(PinGaps *gaps, const CpMeasureGap *gap)
-{
-    if (!gaps->worst.found || gap->distance > gaps->worst.distance) {
-        gaps->next = gaps->worst.found ? gaps->worst.distance : 0;
-        gaps->worst = *gap;
-    } else if (gap->distance > gaps->next) {
-        gaps->next = gap->distance;
-    }
-}
-
 /* All pins that one capacitor serves. */
-static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, PinGaps *gaps)
+static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, CpMeasureGap *worst)
 {
     const CpBoardRef part = {CP_BOARD_KIND_FOOTPRINT, m->objects[capacitor].part};
     for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SERVES, &i); ++i) {
@@ -72,52 +56,111 @@ static void capacitor_gaps(CpMeasure *m, uint32_t capacitor, PinGaps *gaps)
             cp_measure_say(m, " has no pad on the net of the pin.");
         } else {
             cp_measure_examined(m, 1U);
-            add_gap(gaps, &gap);
+            *worst = !worst->found || gap.distance > worst->distance ? gap : *worst;
         }
     }
 }
 
-static void find_pin_gaps(CpMeasure *m, PinGaps *gaps)
+/* The largest distance of a capacitor and a pin. */
+static void find_pin_gap(CpMeasure *m, CpMeasureGap *worst)
 {
-    const PinGaps none = {{.found = false}, 0};
-    *gaps = none;
+    const CpMeasureGap none = {.found = false};
+    *worst = none;
     for (uint32_t i = 0U; cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
         if (m->objects[i].part != CP_BOARD_NONE
             && cp_measure_first_of_part(m, (unsigned)SUBJECT, i)) {
-            capacitor_gaps(m, i, gaps);
+            capacitor_gaps(m, i, worst);
         }
     }
 }
 
 static void pin_distance(CpMeasure *m)
 {
-    PinGaps gaps;
-    find_pin_gaps(m, &gaps);
-    if (!gaps.worst.found) {
+    CpMeasureGap worst;
+    find_pin_gap(m, &worst);
+    if (!worst.found) {
         return;
     }
-    const CpMeasureRange range = {gaps.worst.distance, gaps.worst.distance,
-                                  cp_measure_gap_error(m, &gaps.worst)};
+    const CpMeasureRange range = {worst.distance, worst.distance, cp_measure_gap_error(m, &worst)};
     cp_measure_value(m, range);
-    cp_measure_gap_place(m, &gaps.worst);
-    cp_measure_say_object(m, gaps.worst.one);
+    cp_measure_gap_place(m, &worst);
+    cp_measure_say_object(m, worst.one);
     cp_measure_say(m, " is ");
-    cp_measure_say_mm(m, gaps.worst.distance);
+    cp_measure_say_mm(m, worst.distance);
     cp_measure_say(m, " from ");
-    cp_measure_say_object(m, gaps.worst.two);
+    cp_measure_say_object(m, worst.two);
     cp_measure_say(m, ".");
 }
 
-/* Move the farthest capacitor to the pin. */
+/* The first subject of this part. */
+static uint32_t subject_of(const CpMeasure *m, uint32_t part)
+{
+    uint32_t i = 0U;
+    while (cp_measure_object_next(m, (unsigned)SUBJECT, &i) && m->objects[i].part != part) {
+        ++i;
+    }
+    return i;
+}
+
+/* The pad of the capacitor for each pin that it serves, with the pads of this pin. */
+static bool make_pull(CpMeasure *m, uint32_t capacitor, CpMeasurePull *pull)
+{
+    uint32_t pins[CP_MEASURE_PULLS] = {0U};
+    bool good = true;
+    for (uint32_t i = 0U; good && cp_measure_object_next(m, (unsigned)SERVES, &i); ++i) {
+        CpMeasureGap gap = {.found = false};
+        good = (bool)(pull->count < (uint32_t)CP_MEASURE_PULLS
+                      && pin_gap(m, capacitor, &m->objects[i], &gap) && gap.found);
+        if (good) {
+            pull->pads[pull->count] = gap.one.index;
+            pins[pull->count] = i;
+            pull->count++;
+        }
+    }
+    cp_geom_shapes_clear(&m->shapes);
+    for (uint32_t i = 0U; good && i < pull->count; ++i) {
+        pull->first[i] = m->shapes.shape_count;
+        for (uint32_t pad = 0U; good && cp_measure_pad_next(m, &m->objects[pins[i]], &pad); ++pad) {
+            const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+            good = cp_measure_all_shapes(m, ref, &m->shapes);
+        }
+    }
+    pull->first[pull->count] = m->shapes.shape_count;
+    return good;
+}
+
+/* Move the farthest capacitor near all pins that it serves, and measure all of them again. The
+ * next step moves the next capacitor. */
+static bool move_capacitors(CpMeasure *m, int64_t most)
+{
+    CpMeasureGap worst;
+    for (uint32_t i = 0U; i <= (uint32_t)CP_MEASURE_EDITS; ++i) {
+        CpMeasurePull pull = {.count = 0U};
+        int64_t moved = 0;
+        find_pin_gap(m, &worst);
+        if (!worst.found) {
+            return false;
+        }
+        pull.most = most - cp_measure_gap_error(m, &worst);
+        if (worst.distance <= pull.most) {
+            m->fix.predicted = worst.distance;
+            return true;
+        }
+        const uint32_t part = m->index->pads[worst.one.index].footprint;
+        if (!make_pull(m, subject_of(m, part), &pull)
+            || !cp_measure_fix_pull(m, &pull, &moved)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 static void fix_pin_distance(CpMeasure *m, const CpOblLimit *limit)
 {
-    PinGaps gaps;
-    int64_t moved = 0;
-    find_pin_gaps(m, &gaps);
-    if (gaps.worst.found && limit->has_max
-        && cp_measure_fix_move(m, gaps.worst.one.index, gaps.worst.two, limit->max, &moved)) {
-        m->fix.predicted = moved > gaps.next ? moved : gaps.next;
-    }
+    m->parts_moved = true;
+    const bool good = (bool)(limit->has_max && move_capacitors(m, limit->max));
+    m->parts_moved = false;
+    m->fix.count = good ? m->fix.count : 0U;
 }
 
 /* ---- The own ground via ------------------------------------------------------------- */
@@ -183,6 +226,9 @@ static bool find_grounds(CpMeasure *m, uint32_t net, Ground *worst)
             continue;
         }
         cp_measure_examined(m, 1U);
+        if (m->answer->value.incomplete) {
+            return false; /* With copper that is not known, a nearer via is possibly there. */
+        }
         if (!ground.found) {
             place_ground(m, &ground);
             cp_measure_say_object(m, ref);
@@ -204,7 +250,7 @@ static void own_ground_via(CpMeasure *m)
         cp_measure_incomplete(m, "The obligation does not name the ground net.");
         return;
     }
-    if (!find_grounds(m, net, &worst) || !worst.found) {
+    if (!cp_measure_planes_known(m) || !find_grounds(m, net, &worst) || !worst.found) {
         return;
     }
     const CpBoardRef pad = {CP_BOARD_KIND_PAD, worst.pad};
@@ -238,7 +284,8 @@ static void fix_own_ground_via(CpMeasure *m, const CpOblLimit *limit)
         int64_t distance = ground.own.distance;
         if (good && ground.pad != CP_BOARD_NONE
             && (!ground.found || distance + ground.own.error > limit->max)) {
-            const CpMeasureVia via = {limit->max, {0, 0}, ground.pad, false, true, 0};
+            const int64_t most = limit->max - cp_measure_fix_way(m, ground.pad);
+            const CpMeasureVia via = {most, {0, 0}, ground.pad, false, true, 0};
             good = cp_measure_fix_via(m, &via, &distance);
         }
         worst = ground.pad != CP_BOARD_NONE && distance > worst ? distance : worst;

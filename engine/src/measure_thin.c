@@ -15,6 +15,7 @@ enum {
     /* The distances of the line around the pad. */
     RING_STEP = 100000,
     RING_STEPS = 20,
+    WIDER = 100000,
     /* Two widths of one spoke can differ by this. */
     SAME = 2 * CP_GEOM_ROUND_ERROR_NM + 2 * CP_GEOM_GRID_ERROR_NM
 };
@@ -162,6 +163,20 @@ static bool add_spokes(CpMeasure *m, const Connection *connection, int64_t *sum)
 
 /* ---- The narrowest place -------------------------------------------------------------- */
 
+/* The positions beside a via that is an edit of the fix. */
+static CpGeomStatus new_via_exits(const CpMeasure *m, const Connection *connection,
+                                  const CpGeomMesh *mesh, CpGeomPositions *exits)
+{
+    const CpMeasureLayerOf on = {connection->net, connection->via.layer};
+    const CpGeomPort middle = {m->fix.edits[connection->via.via.index].at, on.layer, 0};
+    CpMeasureAdded added;
+    if (!cp_measure_trial_added(m, connection->via.via.index, on, &added)) {
+        return CP_GEOM_BAD_INPUT;
+    }
+    const CpGeomShapes list = {.shapes = &added.shape, .shape_count = 1U};
+    return cp_geom_shape_exits(&list, middle, mesh, exits);
+}
+
 /* Put the positions beside the pad or the via into CpMeasure.ports[side]. */
 static bool read_exits(CpMeasure *m, const Connection *connection, uint32_t side,
                        uint32_t *count)
@@ -173,8 +188,10 @@ static bool read_exits(CpMeasure *m, const Connection *connection, uint32_t side
     if (mesh == NULL) {
         return false;
     }
-    const CpGeomStatus status = cp_geom_board_layer_exits(m->index, ref, connection->via.layer,
-                                                          mesh, &m->others, &exits);
+    const CpGeomStatus status = ref.kind == CP_BOARD_KIND_NONE
+        ? new_via_exits(m, connection, mesh, &exits)
+        : cp_geom_board_layer_exits(m->index, ref, connection->via.layer, mesh, &m->others,
+                                    &exits);
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);
         return false;
@@ -248,6 +265,7 @@ static bool look_at_copper(CpMeasure *m, Connection *connection)
 static bool look_at_pad(CpMeasure *m, Connection *connection)
 {
     const bool alone = m->alone;
+    const bool unchecked = m->unchecked;
     connection->narrow.found = false;
     if (!cp_measure_near_via(m, connection->pad.index, &connection->via)) {
         return false;
@@ -257,8 +275,10 @@ static bool look_at_pad(CpMeasure *m, Connection *connection)
     }
     /* Only the piece of copper of the pad has an effect. */
     m->alone = true;
+    m->unchecked = true;
     const bool good = look_at_copper(m, connection);
     m->alone = alone;
+    m->unchecked = unchecked;
     cp_measure_reads_piece(m, connection->net, connection->via.layer,
                            m->index->pads[connection->pad.index].position);
     return good;
@@ -378,21 +398,49 @@ static bool widen_tracks(CpMeasure *m, Connection *connection)
     return true;
 }
 
+/* Measure the pad after the edits: its nearest via can be another one. cp_measure_trial has the
+ * copper. */
+static bool is_wide_after(CpMeasure *m, uint32_t pad)
+{
+    Connection connection = {.pad = pad_ref(pad), .net = m->index->pads[pad].net};
+    return (bool)(cp_measure_trial_near_via(m, pad, &connection.via)
+                  && (!connection.via.found || connection.via.distance == 0
+                      || (look_at_copper(m, &connection) && !is_thin(&connection))));
+}
+
+/* A new via with a track that is as wide as the pad. The copper beside the track can give its
+ * width an error, so try a wider one also. */
+static bool add_via(CpMeasure *m, const Connection *connection)
+{
+    const uint32_t before = m->fix.count;
+    for (int32_t more = 0; more <= (int32_t)WIDER; more += (int32_t)WIDER) {
+        const CpMeasureVia via = {connection->via.distance - 1, {0, 0}, connection->pad.index,
+                                  false, false, (int32_t)connection->side + more};
+        int64_t space = 0;
+        const bool good = (bool)(cp_measure_fix_via(m, &via, &space)
+                                 && cp_measure_trial(m, connection->net) != NULL
+                                 && is_wide_after(m, connection->pad.index));
+        cp_measure_trial_end(m);
+        if (good) {
+            return true;
+        }
+        m->fix.count = before;
+    }
+    return false;
+}
+
 /* Wider tracks are best. If they do not help, a new via goes beside the pad. It must be nearer
  * than the old one. */
 static bool fix_connection(CpMeasure *m, Connection *connection)
 {
     const uint32_t before = m->fix.count;
-    int64_t space = 0;
     const bool wider = widen_tracks(m, connection);
     cp_measure_trial_end(m);
     if (wider) {
         return true;
     }
     m->fix.count = before;
-    const CpMeasureVia via = {connection->via.distance - 1, {0, 0}, connection->pad.index, false,
-                              false, (int32_t)connection->side};
-    return cp_measure_fix_via(m, &via, &space);
+    return add_via(m, connection);
 }
 
 static bool fix_part(CpMeasure *m, uint32_t part)
@@ -412,6 +460,48 @@ static bool fix_part(CpMeasure *m, uint32_t part)
     return true;
 }
 
+static uint32_t net_of_edit(const CpMeasure *m, uint32_t edit)
+{
+    const CpMeasureEdit *record = &m->fix.edits[edit];
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    return record->kind == CP_MEASURE_EDIT_WIDTH && cp_measure_edit_object(m, record, &ref)
+        ? m->index->tracks[ref.index].net : cp_board_net_find(m->index, record->net);
+}
+
+/* Measure all pads of this net after the last edit. */
+static bool is_net_wide(CpMeasure *m, uint32_t net)
+{
+    bool good = (bool)(cp_measure_trial(m, net) != NULL);
+    for (uint32_t i = 0U; good && cp_measure_object_next(m, (unsigned)SUBJECT, &i); ++i) {
+        const uint32_t part = m->objects[i].part;
+        if (part == CP_BOARD_NONE || !cp_measure_first_of_part(m, (unsigned)SUBJECT, i)) {
+            continue;
+        }
+        const CpBoardFootprint *record = &m->index->footprints[part];
+        for (uint32_t k = record->first_pad; good && k < record->first_pad + record->pad_count;
+             ++k) {
+            good = (bool)(m->index->pads[k].net != net || is_wide_after(m, k));
+        }
+    }
+    cp_measure_trial_end(m);
+    return good;
+}
+
+/* An edit for one pad can give another one a new way to a via. */
+static bool is_all_wide(CpMeasure *m)
+{
+    bool good = true;
+    for (uint32_t i = 0U; good && i < m->fix.count; ++i) {
+        const uint32_t net = net_of_edit(m, i);
+        bool first = true;
+        for (uint32_t k = 0U; first && k < i; ++k) {
+            first = (bool)(net_of_edit(m, k) != net);
+        }
+        good = (bool)(!first || (net != CP_BOARD_NONE && is_net_wide(m, net)));
+    }
+    return good;
+}
+
 void cp_measure_fix_thin(CpMeasure *m, const CpOblLimit *limit)
 {
     bool found = (bool)(limit->has_max && limit->max >= 0);
@@ -420,7 +510,7 @@ void cp_measure_fix_thin(CpMeasure *m, const CpOblLimit *limit)
                        || !cp_measure_first_of_part(m, (unsigned)SUBJECT, i)
                        || fix_part(m, m->objects[i].part));
     }
-    if (!found) {
+    if (!found || !is_all_wide(m)) {
         m->fix.count = 0U;
     }
     m->fix.predicted = 0;

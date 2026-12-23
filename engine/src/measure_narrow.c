@@ -64,16 +64,13 @@ static double radius_of(const CpGeomShape *shape)
     return area > 0.0 ? fmin(0.5 * product / area, most) + (double)shape->radius : most;
 }
 
-static void add_edges(const CpGeomShapes *list, Corner *corner)
+static void add_edge(const CpGeomShape *shape, Corner *corner)
 {
-    for (uint32_t i = 0U; i < list->shape_count; ++i) {
-        const CpGeomShape *shape = &list->shapes[i];
-        int64_t depth = 0;
-        if (shape->radius > 0 && cp_geom_depth(shape, corner->at, &depth) == CP_GEOM_OK
-            && (corner->contact ? depth >= -(int64_t)SAME
-                                : is_near(depth, 0) && !is_beside(shape, corner->at))) {
-            corner->radius = fmax(corner->radius, radius_of(shape));
-        }
+    int64_t depth = 0;
+    if (shape->radius > 0 && cp_geom_depth(shape, corner->at, &depth) == CP_GEOM_OK
+        && (corner->contact ? depth >= -(int64_t)SAME
+                            : is_near(depth, 0) && !is_beside(shape, corner->at))) {
+        corner->radius = fmax(corner->radius, radius_of(shape));
     }
 }
 
@@ -103,12 +100,33 @@ static bool is_track(const CpGeomShape *shape, const CpGeomNeck *neck, bool cont
     return contact ? from >= 0 : (bool)(is_near(from, 0) && is_near(to, 0));
 }
 
+/* The same for a track of an edit. It has no object. */
+static bool find_new_track(const CpMeasure *m, uint32_t net, const CpGeomNeck *neck, bool contact,
+                           CpMeasureNarrow *narrow)
+{
+    const CpMeasureLayerOf on = {net, (CpBoardLayer)neck->layer};
+    for (uint32_t i = 0U; m->trial_on && i < m->fix.count; ++i) {
+        const int32_t width = m->fix.edits[i].width;
+        CpMeasureAdded added;
+        if (cp_measure_trial_added(m, i, on, &added) && added.track && is_near(neck->width, width)
+            && is_track(&added.shape, neck, contact)) {
+            narrow->width = width;
+            narrow->error = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A person gives a track the width of the limit. An error would then hide the result, so a
  * neck between the two edges of one track has the width from the file. */
 static void find_track(CpMeasure *m, uint32_t net, const CpGeomNeck *neck, CpMeasureNarrow *narrow)
 {
     const CpBoardNet *record = &m->index->nets[net];
     const bool contact = (bool)(neck->from.x == neck->to.x && neck->from.y == neck->to.y);
+    if (find_new_track(m, net, neck, contact, narrow)) {
+        return;
+    }
     for (uint32_t i = 0U; i < record->track_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + record->pad_count + i];
         const CpBoardLayer layer = m->index->tracks[ref.index].layer;
@@ -148,9 +166,20 @@ static void find_error(CpMeasure *m, uint32_t net, const CpGeomNeck *neck, CpMea
             continue;
         }
         cp_geom_shapes_clear(&m->others);
-        if (cp_measure_trial_shapes(m, ref, (CpBoardLayer)neck->layer, &m->others)) {
-            add_edges(&m->others, &corners[0]);
-            add_edges(&m->others, &corners[1]);
+        if (!cp_measure_trial_shapes(m, ref, (CpBoardLayer)neck->layer, &m->others)) {
+            continue;
+        }
+        for (uint32_t k = 0U; k < m->others.shape_count; ++k) {
+            add_edge(&m->others.shapes[k], &corners[0]);
+            add_edge(&m->others.shapes[k], &corners[1]);
+        }
+    }
+    const CpMeasureLayerOf on = {net, (CpBoardLayer)neck->layer};
+    for (uint32_t i = 0U; m->trial_on && i < m->fix.count; ++i) {
+        CpMeasureAdded added;
+        if (cp_measure_trial_added(m, i, on, &added)) {
+            add_edge(&added.shape, &corners[0]);
+            add_edge(&added.shape, &corners[1]);
         }
     }
     narrow->error = neck_error(corners, neck->width);

@@ -17,9 +17,12 @@
  * next pad.
  *
  * The answer for a pad depends only on the copper near the pads and vias that it met. area is
- * a box around all of this. */
+ * a box around all of this. It is the same for each order of the pads that are asked for. The
+ * search itself does not look for copper that is not known, because its results stay for the next
+ * pad. cp_measure_own_via does this in the area of each pad. */
 
 enum {
+    CELLS_LINE = 128, /* CP_MEASURE_OWN_CELLS is the square of this. */
     /* A way can be shorter than the straight distance by its error. */
     WAY_ERROR = 4 * CP_GEOM_ROUND_ERROR_NM,
     /* Two ways with the same length can differ by a part of the error. The order uses this
@@ -138,6 +141,14 @@ static CpBoardBox link_box(const CpMeasure *m, const Search *search, uint32_t li
     return m->link_boxes[search->first_link + link];
 }
 
+static void grow(CpBoardBox *area, CpBoardBox box)
+{
+    area->min.x = box.min.x < area->min.x ? box.min.x : area->min.x;
+    area->min.y = box.min.y < area->min.y ? box.min.y : area->min.y;
+    area->max.x = box.max.x > area->max.x ? box.max.x : area->max.x;
+    area->max.y = box.max.y > area->max.y ? box.max.y : area->max.y;
+}
+
 /* The place of the via or pad of a link in the list of the net. The pads are first. */
 static uint32_t link_item(const CpMeasure *m, const Search *search, uint32_t link)
 {
@@ -185,7 +196,7 @@ static uint32_t part_of(const CpMeasure *m, uint32_t net, uint32_t pad)
 }
 
 /* The pad can use this via: the via is on the same copper, reaches a plane on another layer,
- * and is in no pad of another part. */
+ * and is in no pad of another part. Another pad can have it already. */
 static bool is_useful(CpMeasure *m, const Search *search, const CpMeasureOwnStart *from,
                       uint32_t link)
 {
@@ -202,23 +213,183 @@ static bool is_useful(CpMeasure *m, const Search *search, const CpMeasureOwnStar
                       == part_of(m, search->net, from->pad));
 }
 
-/* Add the nearest useful via after this one. */
-static bool add_next(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *last)
+/* ---- The next via of a pad ----------------------------------------------------------- */
+
+static int64_t middle(int32_t low, int32_t high)
 {
-    const CpMeasureOwnStart *from = &m->own.starts[last->start];
-    const CpBoardBox box = pad_box(m, search->net, from->pad);
-    CpMeasureOwnTurn best = {INT64_MAX, 0, last->start, 0U, false};
-    for (uint32_t i = 0U; i < search->ground->net->link_count; ++i) {
-        const double gap = cp_measure_box_gap(box, link_box(m, search, i)) - (double)WAY_ERROR;
+    return ((int64_t)low + high) / (int64_t)HALF;
+}
+
+static int64_t larger(int64_t one, int64_t two)
+{
+    return one > two ? one : two;
+}
+
+/* The column or, with down, the row of a place. One beside the grid has the cell at its edge. */
+static int32_t cell_of(const CpMeasureOwnGrid *grid, int64_t place, bool down)
+{
+    const int64_t at = place - (down ? grid->box.min.y : grid->box.min.x);
+    const int32_t count = down ? grid->down : grid->across;
+    const int64_t cell = at < 0 ? 0 : at / grid->size;
+    return cell < count ? (int32_t)cell : count - 1;
+}
+
+/* The cell with the middle of a via. */
+static uint32_t cell_of_link(const CpMeasure *m, const Search *search, uint32_t link)
+{
+    const CpMeasureOwnGrid *grid = &m->own.grid;
+    const CpBoardBox box = link_box(m, search, link);
+    const int32_t x = cell_of(grid, middle(box.min.x, box.max.x), false);
+    const int32_t y = cell_of(grid, middle(box.min.y, box.max.y), true);
+    return (uint32_t)y * (uint32_t)grid->across + (uint32_t)x;
+}
+
+/* Set the box of the grid and its cells, with about two vias in each. */
+static void size_grid(CpMeasure *m, const Search *search)
+{
+    CpMeasureOwnGrid *grid = &m->own.grid;
+    const uint32_t count = search->ground->net->link_count;
+    CpBoardBox all = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    int32_t line = 1;
+    grid->half = 0;
+    for (uint32_t i = 0U; i < count; ++i) {
+        const CpBoardBox box = link_box(m, search, i);
+        const CpBoardPoint at = {(int32_t)middle(box.min.x, box.max.x),
+                                 (int32_t)middle(box.min.y, box.max.y)};
+        const CpBoardBox point = {at, at};
+        grow(&all, point);
+        grid->half = larger(grid->half, larger((int64_t)box.max.x - at.x,
+                                               (int64_t)box.max.y - at.y));
+    }
+    while (line < (int32_t)CELLS_LINE && (uint32_t)line * (uint32_t)line * (uint32_t)HALF < count) {
+        line++;
+    }
+    const int64_t width = count > 0U ? (int64_t)all.max.x - all.min.x : 0;
+    const int64_t height = count > 0U ? (int64_t)all.max.y - all.min.y : 0;
+    grid->box = all;
+    grid->size = larger(width, height) / line + 1;
+    grid->across = (int32_t)(width / grid->size) + 1;
+    grid->down = (int32_t)(height / grid->size) + 1;
+}
+
+/* Put each via into its cell. In a cell, the vias keep their order. */
+static void fill_grid(CpMeasure *m, const Search *search)
+{
+    CpMeasureOwnGrid *grid = &m->own.grid;
+    const uint32_t count = search->ground->net->link_count;
+    size_grid(m, search);
+    const uint32_t cells = (uint32_t)grid->across * (uint32_t)grid->down;
+    cp_measure_clear(grid->first, sizeof grid->first / sizeof grid->first[0]);
+    for (uint32_t i = 0U; i < count; ++i) {
+        grid->first[cell_of_link(m, search, i)]++;
+    }
+    uint32_t end = 0U;
+    for (uint32_t i = 0U; i <= cells; ++i) {
+        end += grid->first[i];
+        grid->first[i] = end;
+    }
+    /* first has the end of each cell. Each via makes it one less, so it is the start at last. */
+    for (uint32_t i = count; i > 0U; --i) {
+        const uint32_t cell = cell_of_link(m, search, i - 1U);
+        grid->first[cell]--;
+        grid->links[grid->first[cell]] = i - 1U;
+    }
+}
+
+/* The search of the next via: the cells below the box of the pad, and the best one so far. */
+typedef struct {
+    const Search *search;
+    const CpMeasureOwnTurn *last;
+    CpBoardBox box;
+    int32_t low[2];
+    int32_t high[2];
+    int64_t beside; /* The pad is at most this far beside the grid. */
+    CpMeasureOwnTurn best;
+} Next;
+
+/* Look at the vias of one cell. A via that a pad has already cannot be the next one. */
+static void look_at_cell(CpMeasure *m, Next *next, int32_t x, int32_t y)
+{
+    const CpMeasureOwnGrid *grid = &m->own.grid;
+    const CpMeasureOwnTurn *last = next->last;
+    if (x < 0 || y < 0 || x >= grid->across || y >= grid->down) {
+        return;
+    }
+    const uint32_t cell = (uint32_t)y * (uint32_t)grid->across + (uint32_t)x;
+    for (uint32_t k = grid->first[cell]; k < grid->first[cell + 1U]; ++k) {
+        const uint32_t i = grid->links[k];
+        const double gap = cp_measure_box_gap(next->box, link_box(m, next->search, i))
+            - (double)WAY_ERROR;
         const int64_t distance = gap > 0.0 ? (int64_t)gap : 0;
         const bool later = (bool)(distance > last->distance
                                   || (distance == last->distance && i > last->link));
-        if (later && distance < best.distance && is_useful(m, search, from, i)) {
-            best.distance = distance;
-            best.link = i;
+        const bool nearer = (bool)(distance < next->best.distance
+                                   || (distance == next->best.distance && i < next->best.link));
+        if (later && nearer && m->own.takers[i] == 0U
+            && is_useful(m, next->search, &m->own.starts[last->start], i)) {
+            next->best.distance = distance;
+            next->best.link = i;
         }
     }
-    return (bool)(best.distance == INT64_MAX || add_turn(m, search->net, &best));
+}
+
+/* Look at the cells that are this number of steps away from those below the pad. */
+static void look_at_ring(CpMeasure *m, Next *next, int32_t ring)
+{
+    const int32_t left = next->low[0] - ring;
+    const int32_t right = next->high[0] + ring;
+    const int32_t top = next->low[1] - ring;
+    const int32_t bottom = next->high[1] + ring;
+    for (int32_t y = top < 0 ? 0 : top; y <= bottom && y < m->own.grid.down; ++y) {
+        const bool all = (bool)(ring == 0 || y == top || y == bottom);
+        for (int32_t x = left < 0 ? 0 : left; all && x <= right && x < m->own.grid.across; ++x) {
+            look_at_cell(m, next, x, y);
+        }
+        if (!all) {
+            look_at_cell(m, next, left, y);
+            look_at_cell(m, next, right, y);
+        }
+    }
+}
+
+static Next start_next(const CpMeasure *m, const Search *search, const CpMeasureOwnTurn *last)
+{
+    const CpMeasureOwnGrid *grid = &m->own.grid;
+    const CpBoardBox box = pad_box(m, search->net, m->own.starts[last->start].pad);
+    const Next next = {
+        .search = search, .last = last, .box = box,
+        .low = {cell_of(grid, box.min.x, false), cell_of(grid, box.min.y, true)},
+        .high = {cell_of(grid, box.max.x, false), cell_of(grid, box.max.y, true)},
+        .beside = larger(larger((int64_t)grid->box.min.x - box.max.x,
+                                (int64_t)box.min.x - grid->box.max.x),
+                         larger((int64_t)grid->box.min.y - box.max.y,
+                                (int64_t)box.min.y - grid->box.max.y)),
+        .best = {INT64_MAX, 0, last->start, UINT32_MAX, false}};
+    return next;
+}
+
+/* Add the nearest useful via after this one. The cells come in rings around the pad. A ring is
+ * left out if all its vias came before, and the search ends if all others are farther than
+ * the best one. */
+static bool add_next(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *last)
+{
+    const CpMeasureOwnGrid *grid = &m->own.grid;
+    const int32_t rings = grid->across + grid->down;
+    Next next = start_next(m, search, last);
+    const int64_t beside = larger(next.beside, 0);
+    for (int32_t ring = 0; search->ground->net->link_count > 0U && ring < rings; ++ring) {
+        const int64_t least = (ring - 1) * grid->size - grid->half - (int64_t)WAY_ERROR - 1;
+        /* No middle in the ring is farther than the diagonal of a square with this side. */
+        const int64_t side = beside + (ring + 1) * grid->size;
+        const int64_t most = side + side / (int64_t)HALF;
+        if (least > next.best.distance) {
+            break;
+        }
+        if (most >= last->distance) {
+            look_at_ring(m, &next, ring);
+        }
+    }
+    return (bool)(next.best.distance == INT64_MAX || add_turn(m, search->net, &next.best));
 }
 
 /* The pad is on the main area of the only ground plane, or its own hole reaches a plane. */
@@ -273,14 +444,6 @@ static bool add_pad(CpMeasure *m, const Search *search, uint32_t pad)
 
 /* ---- The pairs ----------------------------------------------------------------------- */
 
-static void grow(CpBoardBox *area, CpBoardBox box)
-{
-    area->min.x = box.min.x < area->min.x ? box.min.x : area->min.x;
-    area->min.y = box.min.y < area->min.y ? box.min.y : area->min.y;
-    area->max.x = box.max.x > area->max.x ? box.max.x : area->max.x;
-    area->max.y = box.max.y > area->max.y ? box.max.y : area->max.y;
-}
-
 /* Add all pads that can be as near to the via. more is true if there was a new one. */
 static bool add_rivals(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *turn,
                        bool *more)
@@ -301,6 +464,36 @@ static bool add_rivals(CpMeasure *m, const Search *search, const CpMeasureOwnTur
     return true;
 }
 
+/* A nearer via belongs to another pad, so the answer also depends on the area of this pad. */
+static void grow_by_taken(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *turn)
+{
+    CpMeasureOwn *own = &m->own;
+    const CpMeasureOwnStart *start = &own->starts[turn->start];
+    const CpBoardBox box = pad_box(m, search->net, start->pad);
+    const int64_t more = (turn->distance > 0 ? turn->distance : 0) + (int64_t)AREA_MORE;
+    for (uint32_t i = 0U; i < search->ground->net->link_count; ++i) {
+        if (own->takers[i] != 0U && cp_measure_boxes_near(box, link_box(m, search, i), more)
+            && is_useful(m, search, start, i)) {
+            grow(&own->areas[start->pad], own->areas[own->takers[i] - 1U]);
+        }
+    }
+}
+
+/* The pad has its via before a pad gets this one, in each order of the search. */
+static bool has_via_before(const CpMeasure *m, const Search *search, uint32_t pad,
+                           const CpMeasureOwnTurn *turn)
+{
+    const CpMeasureOwn *own = &m->own;
+    if (own->links[pad] == 0U || own->links[pad] == on_plane) {
+        return false;
+    }
+    if (own->distance[pad] / UNIT != turn->distance / UNIT) {
+        return (bool)(own->distance[pad] / UNIT < turn->distance / UNIT);
+    }
+    return (bool)(uuid_order(m, pad_ref(m, search->net, pad),
+                             pad_ref(m, search->net, own->starts[turn->start].pad)) < 0);
+}
+
 /* The pad gets this via. A pad with another via was possibly nearer, so its area counts too. */
 static void set_via(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *turn)
 {
@@ -310,16 +503,17 @@ static void set_via(CpMeasure *m, const Search *search, const CpMeasureOwnTurn *
     const int64_t distance = turn->distance > 0 ? turn->distance : 0;
     const int64_t more = distance + (int64_t)AREA_MORE;
     CpBoardBox *area = &own->areas[start->pad];
+    grow_by_taken(m, search, turn);
     own->takers[turn->link] = start->pad + 1U;
     own->links[start->pad] = turn->link + 1U;
-    own->distance[start->pad] = distance;
+    own->distance[start->pad] = turn->distance;
     own->error[start->pad] = turn->error;
     own->layer[start->pad] = start->layer;
     grow(area, cp_measure_larger_box(pad_box(m, search->net, start->pad), more));
     grow(area, cp_measure_larger_box(via, more));
     for (uint32_t i = 0U; i < own->pad_count; ++i) {
-        if (own->links[i] != 0U && own->links[i] != on_plane
-            && cp_measure_boxes_near(pad_box(m, search->net, i), via, more)) {
+        if (i != start->pad && cp_measure_boxes_near(pad_box(m, search->net, i), via, more)
+            && has_via_before(m, search, i, turn)) {
             grow(area, own->areas[i]);
         }
     }
@@ -355,7 +549,6 @@ static bool look(CpMeasure *m, const Search *search)
         return false;
     }
     if (own->takers[turn.link] != 0U) {
-        grow(&own->areas[pad], own->areas[own->takers[turn.link] - 1U]);
         return true;
     }
     if (!turn.known) {
@@ -396,10 +589,11 @@ static bool open_net(CpMeasure *m, Search *search, CpMeasureGround *ground)
     own->start_count = 0U;
     own->turn_count = 0U;
     cp_measure_zero(own->active, own->pad_count * sizeof own->active[0]);
-    cp_measure_zero(own->waiting, own->pad_count * sizeof own->waiting[0]);
-    cp_measure_zero(own->links, own->pad_count * sizeof own->links[0]);
-    cp_measure_zero(own->owners, ground->net->link_count * sizeof own->owners[0]);
-    cp_measure_zero(own->takers, ground->net->link_count * sizeof own->takers[0]);
+    cp_measure_clear(own->waiting, own->pad_count);
+    cp_measure_clear(own->links, own->pad_count);
+    cp_measure_clear(own->owners, ground->net->link_count);
+    cp_measure_clear(own->takers, ground->net->link_count);
+    fill_grid(m, search);
     own->text = m->planes.text;
     own->name = m->planes.name;
     own->layers = m->planes.layers;
@@ -452,26 +646,29 @@ bool cp_measure_own_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *result)
         return true;
     }
     const bool alone = m->alone;
+    const bool unchecked = m->unchecked;
+    const CpBoardLayerSet all = cp_measure_layer_set(cp_measure_all_layers(m));
     m->alone = true;
+    m->unchecked = true;
     const bool good = find_via(m, &search, place);
     m->alone = alone;
-    if (!good) {
-        own->text = 0U;
-        cp_measure_reads_net(m, search.net);
-        return false;
-    }
-    result->found = (bool)(own->links[place] != 0U);
+    m->unchecked = unchecked;
+    result->found = (bool)(good && own->links[place] != 0U);
     if (!result->found) {
+        own->text = good ? own->text : 0U;
         cp_measure_reads_net(m, search.net);
+        cp_measure_reads_copper(m, search.net, all, NULL);
+        return good;
+    }
+    if (own->links[place] == on_plane) {
+        cp_measure_reads_area(m, all, own->areas[place]);
         return true;
     }
-    cp_measure_reads_area(m, cp_measure_layer_set(cp_measure_all_layers(m)), own->areas[place]);
-    if (own->links[place] != on_plane) {
-        result->via = search.ground->refs[own->links[place] - 1U];
-        result->layer = own->layer[place];
-        result->distance = own->distance[place];
-        result->error = own->error[place];
-    }
+    cp_measure_reads_copper(m, search.net, all, &own->areas[place]);
+    result->via = search.ground->refs[own->links[place] - 1U];
+    result->layer = own->layer[place];
+    result->distance = own->distance[place] > 0 ? own->distance[place] : 0;
+    result->error = own->error[place];
     return true;
 }
 
@@ -527,15 +724,12 @@ bool cp_measure_near_next(CpMeasure *m, const CpGeomNet *geom, CpMeasureNear *ne
 }
 
 /* The answer depends on the copper of the layer as far as the via that was found. */
-void cp_measure_near_reads(CpMeasure *m, const CpMeasureNear *near, const CpMeasureOwnVia *found)
+static void near_reads(CpMeasure *m, const CpMeasureNear *near, const CpMeasureOwnVia *found)
 {
-    if (found->found) {
-        cp_measure_reads_area(m, cp_measure_layer_set(1U << near->layer),
-                              cp_measure_larger_box(near->from,
-                                                    found->distance + (int64_t)AREA_MORE));
-    } else {
-        cp_measure_reads_layer(m, near->net, near->layer);
-    }
+    const CpBoardBox area = cp_measure_larger_box(near->from,
+                                                  found->distance + (int64_t)AREA_MORE);
+    cp_measure_reads_copper(m, near->net, cp_measure_layer_set(1U << near->layer),
+                            found->found ? &area : NULL);
 }
 
 /* Look at the vias of one layer until each other one is farther in a straight line. */
@@ -585,6 +779,7 @@ bool cp_measure_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near)
     const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
     const uint32_t net = m->index->pads[pad].net;
     const bool alone = m->alone;
+    const bool unchecked = m->unchecked;
     CpGeomLink own;
     *near = none;
     if (net == CP_BOARD_NONE) {
@@ -595,13 +790,15 @@ bool cp_measure_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near)
         return true;
     }
     m->alone = true;
+    m->unchecked = true;
     const bool good = near_on_layers(m, pad, near);
     m->alone = alone;
+    m->unchecked = unchecked;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const CpMeasureNear search = {.net = net, .layer = (CpBoardLayer)i,
                                       .from = m->index->pads[pad].box};
         if (cp_board_copper_at(m->index, ref, (CpBoardLayer)i) != NULL) {
-            cp_measure_near_reads(m, &search, near);
+            near_reads(m, &search, near);
         }
     }
     return good;

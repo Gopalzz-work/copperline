@@ -1,12 +1,29 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "measure_testing.h"
+#include "../src/measure_work.h"
 
 /* The own ground via of a capacitor and the width of its connections. The pads are 0.8 mm x
  * 0.9 mm, and their middle is 0.8 mm beside the middle of the part. */
 
+/* As in test_measure_speed.c: a sanitizer makes the program slower. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
+    || __has_feature(memory_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+#define SANITIZER 1
+#endif
+#endif
+
 enum {
+#ifdef SANITIZER
+    FACTOR = 10,
+#else
+    FACTOR = 1,
+#endif
     ROW = 24,      /* Capacitors in the random test. */
     WAY = 1200,    /* A way starts a little inside the edge of a pad: see CpGeomRim. */
     VIA_HALF = 300 * UM,
@@ -168,6 +185,7 @@ static void test_via_in_pad(void)
 
 typedef struct {
     int32_t x; /* In micrometres, on one wide trace. */
+    char name[16];
     char uuid[CP_OBL_UUID_CAP];
     int32_t distance; /* In micrometres, or -1 without a via. */
     bool used;
@@ -211,61 +229,57 @@ static int32_t random_below(int32_t limit)
     return (int32_t)((random_state >> 16U) % (unsigned)limit);
 }
 
-/* Capacitors and vias on one trace. The straight distance is then the way along the copper.
- * The positions have a grid, so that some distances are the same. */
-static void random_row(unsigned seed)
+static Spot make_spot(const char *name, const char *pad, int32_t x)
 {
-    static Spot pads[ROW];
-    static Spot vias[ROW];
+    Spot spot = {.x = x, .distance = -1, .used = false};
+    char text[24];
+    (void)snprintf(spot.name, sizeof spot.name, "%s", name);
+    (void)snprintf(text, sizeof text, "%s%s", name, pad);
+    mt_uuid(text, strlen(text), spot.uuid);
+    return spot;
+}
+
+/* A via with its middle in a pad is the nearest one of this pad. */
+static void match_inside(Spot *pads, size_t pad_count, Spot *vias, size_t via_count)
+{
+    for (size_t i = 0U; i < pad_count * via_count; ++i) {
+        Spot *pad = &pads[i / via_count];
+        Spot *via = &vias[i % via_count];
+        if (abs(via->x - pad->x) <= PAD_HALF / UM) {
+            pad->used = true;
+            pad->distance = 0;
+            via->used = true;
+        }
+    }
+}
+
+/* Capacitors and vias on one trace. The straight distance is then the way along the copper. */
+static void check_row(Spot *pads, size_t pad_count, Spot *vias, size_t via_count, unsigned seed)
+{
     static uint32_t items[ROW];
-    const size_t via_count = 4U + (size_t)random_below(ROW - 4);
     mt_board();
     ground_plane("In1.Cu");
     mt_track("F.Cu", at_um(2000, 40000), at_um(98000, 40000), 900 * UM, "GND");
-    for (size_t i = 0U; i < (size_t)ROW; ++i) {
-        char name[16];
+    for (size_t i = 0U; i < pad_count; ++i) {
+        const char *name = pads[i].name;
+        char text[40];
         /* The capacitor is turned by 90 degrees, so only pad 2 is on the trace. */
-        (void)snprintf(name, sizeof name, "C%u", 100U + (unsigned)random_below(100) * 24U
-                                                      + (unsigned)i);
-        pads[i].x = 4000 + (int32_t)i * 3800 + 250 * random_below(8);
-        pads[i].distance = -1;
-        pads[i].used = false;
         mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid %s) (at %.6f 40)\n"
                "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
                "(pad \"1\" smd rect (at 0 -3) (size 0.8 0.9) (layers \"F.Cu\") (net \"VDD\")\n"
                " (uuid %s_1))\n"
                "(pad \"2\" smd rect (at 0 0) (size 0.8 0.9) (layers \"F.Cu\") (net \"GND\")\n"
                " (uuid %s_2)))\n", name, (double)pads[i].x / 1000.0, name, name, name);
-        char text[40];
-        (void)snprintf(text, sizeof text, "%s_2", name);
-        mt_uuid(text, strlen(text), pads[i].uuid);
         (void)snprintf(text, sizeof text, "S:%s R:=GND", name);
         items[i] = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, text, -1, 90 * MM);
     }
     for (size_t i = 0U; i < via_count; ++i) {
-        char name[16];
-        (void)snprintf(name, sizeof name, "v%u", (unsigned)random_below(1000) * 24U + (unsigned)i);
-        vias[i].x = 3000 + 250 * random_below(376);
-        vias[i].used = false;
-        mt_uuid(name, strlen(name), vias[i].uuid);
-        mt_via(name, at_um(vias[i].x, 40000), "GND");
-        /* A via in a pad belongs to its part: keep the middle outside. */
-        for (size_t k = 0U; k < (size_t)ROW; ++k) {
-            vias[i].used = (bool)(vias[i].used || abs(vias[i].x - pads[k].x) <= PAD_HALF / UM);
-        }
+        mt_via(vias[i].name, at_um(vias[i].x, 40000), "GND");
     }
-    /* A via with its middle in a pad is the nearest one of this pad. */
-    for (size_t i = 0U; i < via_count; ++i) {
-        for (size_t k = 0U; vias[i].used && k < (size_t)ROW; ++k) {
-            if (abs(vias[i].x - pads[k].x) <= PAD_HALF / UM) {
-                pads[k].used = true;
-                pads[k].distance = 0;
-            }
-        }
-    }
-    match(pads, (size_t)ROW, vias, via_count);
-    CHECK(mt_open(), "open a random row");
-    for (size_t i = 0U; i < (size_t)ROW; ++i) {
+    match_inside(pads, pad_count, vias, via_count);
+    match(pads, pad_count, vias, via_count);
+    CHECK(mt_open(), "open a row");
+    for (size_t i = 0U; i < pad_count; ++i) {
         const CpOblResult *result = mt_judge(items[i]);
         const int64_t wanted = (int64_t)pads[i].distance * UM;
         const bool same = pads[i].distance < 0 ? result->measured.absent
@@ -273,10 +287,312 @@ static void random_row(unsigned seed)
                                                               <= WAY);
         CHECK(same, "the via of the pad");
         if (!same) {
-            printf("seed %u pad %u at %d: %lld, not %lld\n", seed, (unsigned)i, pads[i].x,
+            printf("seed %u %s at %d: %lld, not %lld\n", seed, pads[i].name, pads[i].x,
                    (long long)result->measured.low, (long long)wanted);
         }
     }
+}
+
+/* The positions have a grid, so that some distances are the same. */
+static void random_row(unsigned seed)
+{
+    static Spot pads[ROW];
+    static Spot vias[ROW];
+    const size_t via_count = 4U + (size_t)random_below(ROW - 4);
+    for (size_t i = 0U; i < (size_t)ROW; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "C%u", 100U + (unsigned)random_below(100) * 24U
+                                                      + (unsigned)i);
+        pads[i] = make_spot(name, "_2", 4000 + (int32_t)i * 3800 + 250 * random_below(8));
+    }
+    for (size_t i = 0U; i < via_count; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "v%u", (unsigned)random_below(1000) * 24U + (unsigned)i);
+        vias[i] = make_spot(name, "", 3000 + 250 * random_below(376));
+    }
+    check_row(pads, (size_t)ROW, vias, via_count, seed);
+}
+
+/* The distances of the first pad to two vias, or of two pads to the first via, are the same. The
+ * smaller UUID decides, and another pad shows which one it was. */
+static void test_ties(void)
+{
+    static const char *const pad_names[2] = {"C1", "C2"};
+    static const char *const via_names[2] = {"v1", "v2"};
+    for (size_t turn = 0U; turn < 2U; ++turn) {
+        Spot two_vias[2] = {make_spot(via_names[turn], "", 40000),
+                            make_spot(via_names[1U - turn], "", 50000)};
+        Spot one[2] = {make_spot("C5", "_2", 45000), make_spot("C6", "_2", 30000)};
+        check_row(one, 2U, two_vias, 2U, (unsigned)turn);
+        Spot two_pads[2] = {make_spot(pad_names[turn], "_2", 40000),
+                            make_spot(pad_names[1U - turn], "_2", 50000)};
+        Spot other[2] = {make_spot("v5", "", 45000), make_spot("v6", "", 65000)};
+        check_row(two_pads, 2U, other, 2U, (unsigned)turn);
+    }
+}
+
+/* Each pad gets the farther one of its two vias, because the next pad has the nearer one. So an
+ * edit of the first pad changes the via of the last one, and the kept answer must not stay. */
+static void test_edit_of_rival(void)
+{
+    static const int32_t vias[] = {22800, 28700, 35000};
+    static const int32_t pads[] = {20000, 25700, 31800};
+    static const int64_t before[] = {2100 * UM, 2300 * UM, 2500 * UM};
+    static const int64_t after[] = {54300 * UM, 2200 * UM, 2400 * UM};
+    uint32_t items[3] = {0U, 0U, 0U};
+    mt_board();
+    for (int step = 0; step < 2; ++step) {
+        mt_again();
+        ground_plane("In1.Cu");
+        mt_track("F.Cu", at_um(2000, 40000), at_um(98000, 40000), 900 * UM, "GND");
+        for (int i = 0; i < 3; ++i) {
+            char text[24];
+            char name[8];
+            (void)snprintf(name, sizeof name, "v%d", i);
+            mt_via(name, at_um(vias[i], 40000), "GND");
+            (void)snprintf(name, sizeof name, "C%d", i);
+            mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid %s) (at %.6f 40)\n"
+                   "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
+                   "(pad \"2\" smd rect (at 0 0) (size 0.8 0.9) (layers \"F.Cu\") (net \"GND\")"
+                   " (uuid %s_2)))\n", name,
+                   step == 1 && i == 0 ? 90.0 : (double)pads[i] / 1000.0, name, name);
+            (void)snprintf(text, sizeof text, "S:%s R:=GND", name);
+            if (step == 0) {
+                items[i] = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, text, -1, 90 * MM);
+            }
+        }
+        CHECK(mt_open(), "open a row with three pads");
+        for (int i = 2; i >= 0; --i) {
+            mt_expect(items[i], CP_OBL_PASS, step == 0 ? before[i] : after[i], WAY);
+        }
+    }
+}
+
+/* ---- A large area of copper ----------------------------------------------------------------- */
+
+typedef struct {
+    CpBoardPoint at;
+    bool used;
+    size_t inside; /* A via: the number of pads that have it in them. */
+    double distance; /* In millimetres, or -1 without a via. */
+    uint32_t item;
+} Pin;
+
+/* The distance of a pad with a side of 0.6 mm to a via of 0.5 mm. It is less than 0 for a via in
+ * the pad, which comes before one that touches the pad. */
+static double pin_distance(const Pin *pad, const Pin *via)
+{
+    const double x = fabs((double)pad->at.x - via->at.x) / MM - 0.3;
+    const double y = fabs((double)pad->at.y - via->at.y) / MM - 0.3;
+    if (x <= 0.0 && y <= 0.0) {
+        return -1.0;
+    }
+    return fmax(0.0, hypot(fmax(0.0, x), fmax(0.0, y)) - 0.25);
+}
+
+/* The pads and vias of one board. */
+typedef struct {
+    Pin *pads;
+    size_t pad_count;
+    Pin *vias;
+    size_t via_count;
+} Pins;
+
+/* A via in a pad belongs to the part of this pad. */
+static bool can_pair(const Pin *pad, const Pin *via)
+{
+    return (bool)(!pad->used && !via->used
+                  && (via->inside == 0U || pin_distance(pad, via) < 0.0));
+}
+
+/* Another pair with the same pad or via is as good within the error of the measurement. */
+static bool is_unclear(const Pins *pins, const Pin *one, const Pin *two)
+{
+    const double error = 0.02;
+    const double least = pin_distance(one, two);
+    bool found = false;
+    for (size_t i = 0U; least >= 0.0 && i < pins->pad_count * pins->via_count; ++i) {
+        const Pin *pad = &pins->pads[i / pins->via_count];
+        const Pin *via = &pins->vias[i % pins->via_count];
+        found = (bool)(found || ((pad == one) != (via == two) && can_pair(pad, via)
+                                 && pin_distance(pad, via) < least + error));
+    }
+    return found;
+}
+
+/* All pairs, the shortest first. Return false if more than one answer is correct. */
+static bool match_pins(const Pins *pins)
+{
+    bool clear = true;
+    for (size_t round = 0U; round < pins->pad_count; ++round) {
+        Pin *best[2] = {NULL, NULL};
+        for (size_t i = 0U; i < pins->pad_count * pins->via_count; ++i) {
+            Pin *pad = &pins->pads[i / pins->via_count];
+            Pin *via = &pins->vias[i % pins->via_count];
+            if (can_pair(pad, via)
+                && (best[0] == NULL || pin_distance(pad, via) < pin_distance(best[0], best[1]))) {
+                best[0] = pad;
+                best[1] = via;
+            }
+        }
+        if (best[0] == NULL || best[1] == NULL) {
+            break;
+        }
+        clear = (bool)(clear && !is_unclear(pins, best[0], best[1]));
+        best[0]->distance = fmax(0.0, pin_distance(best[0], best[1]));
+        best[0]->used = true;
+        best[1]->used = true;
+    }
+    return clear;
+}
+
+/* Write pads and vias of GND on one area of the top side, above the ground plane. Some pads have a
+ * hole of their own, and need no via. A via that would be in such a pad, or in two pads, is not on
+ * the board. */
+static void write_pour(const Pins *pins, bool holes)
+{
+    Pin *pads = pins->pads;
+    Pin *vias = pins->vias;
+    ground_plane("In1.Cu");
+    ground_plane("F.Cu");
+    for (size_t i = 0U; i < pins->pad_count; ++i) {
+        const bool hole = (bool)(holes && i % 8U == 7U);
+        pads[i].used = hole;
+        pads[i].distance = hole ? 0.0 : -1.0;
+        mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid C%u) (at %.6f %.6f)\n"
+               "(property \"Reference\" \"C%u\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"2\" %s rect (at 0 0) (size 0.6 0.6) %s) (net \"GND\") (uuid p%u)))\n",
+               (unsigned)i, (double)pads[i].at.x / 1e6, (double)pads[i].at.y / 1e6, (unsigned)i,
+               hole ? "thru_hole" : "smd", hole ? "(drill 0.3) (layers \"*.Cu\""
+                                                : "(layers \"F.Cu\"", (unsigned)i);
+    }
+    for (size_t i = 0U; i < pins->via_count; ++i) {
+        vias[i].inside = 0U;
+        vias[i].used = false;
+        for (size_t k = 0U; k < pins->pad_count; ++k) {
+            const bool in = (bool)(pin_distance(&pads[k], &vias[i]) < 0.0);
+            vias[i].inside += in ? 1U : 0U;
+            vias[i].used = (bool)(vias[i].used || (in && pads[k].used) || vias[i].inside > 1U);
+        }
+        if (vias[i].used) {
+            continue;
+        }
+        mt_add("(via (at %.6f %.6f) (size 0.5) (drill 0.2) (layers \"F.Cu\" \"B.Cu\")"
+               " (net \"GND\") (uuid z%u))\n", (double)vias[i].at.x / 1e6,
+               (double)vias[i].at.y / 1e6, (unsigned)i);
+    }
+}
+
+static CpBoardPoint random_place(int32_t across, int32_t down)
+{
+    const int32_t x = random_below(across);
+    return at_um(3000 + x, 3000 + random_below(down));
+}
+
+/* Compare each pad with the answer of all pairs. */
+static void compare_pour(const Pins *pins)
+{
+    for (size_t i = 0U; i < pins->pad_count; ++i) {
+        const Pin *pad = &pins->pads[i];
+        const CpOblResult *result = mt_judge(pad->item);
+        const double value = result->measured.absent ? -1.0 : (double)result->measured.high / MM;
+        const bool same = (bool)(fabs(value - pad->distance) <= 0.02);
+        CHECK(same, "the same as all pairs");
+        if (!same) {
+            printf("C%u at %d, %d: %.4f, not %.4f\n", (unsigned)i, pad->at.x, pad->at.y, value,
+                   pad->distance);
+        }
+    }
+}
+
+/* A board with many pads in and around a wide field of vias, or with some pads around a narrow
+ * field. */
+static Pins random_pins(bool wide)
+{
+    enum { PADS = 40, VIAS = 80 };
+    static Pin pads[PADS];
+    static Pin vias[VIAS];
+    const Pins pins = {pads, wide ? (size_t)PADS : (size_t)PADS / 4U, vias,
+                       wide ? 1U + (size_t)random_below(VIAS) : 8U + (size_t)random_below(16)};
+    const int32_t across = 500 + random_below(wide ? 80000 : 6000);
+    const int32_t down = 500 + random_below(wide ? 60000 : 6000);
+    mt_board();
+    for (size_t i = 0U; i < pins.pad_count; ++i) {
+        const bool far = (bool)(!wide || i % 3U == 0U);
+        char text[24];
+        pads[i].at = random_place(far ? 90000 : across, far ? 70000 : down);
+        (void)snprintf(text, sizeof text, "S:C%u R:=GND", (unsigned)i);
+        pads[i].item = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, text, -1, 120 * MM);
+    }
+    for (size_t i = 0U; i < pins.via_count; ++i) {
+        vias[i].at = random_place(across, down);
+    }
+    return pins;
+}
+
+/* The search looks at the nearest vias only. Its answer is that of a comparison of all pairs, also
+ * after an edit. Return the number of boards that had only one correct answer. */
+static int random_pour(bool wide)
+{
+    const Pins pins = random_pins(wide);
+    int clear = 0;
+    for (int step = 0; step < 3; ++step) {
+        mt_again();
+        write_pour(&pins, true);
+        CHECK(mt_open(), "open a random area");
+        if (match_pins(&pins)) {
+            compare_pour(&pins);
+            clear++;
+        }
+        pins.pads[random_below((int32_t)pins.pad_count)].at = random_place(90000, 70000);
+        if (step == 0) {
+            pins.vias[0].at = random_place(90000, 70000);
+        }
+    }
+    return clear;
+}
+
+/* The middle of a large via is farther than that of the other vias, but its edge is nearer. */
+static void test_large_via(void)
+{
+    mt_board();
+    ground_plane("In1.Cu");
+    ground_plane("F.Cu");
+    mt_two_pads("C1", "100n", at_um(39500, 40000), 0, "VDD", "GND");
+    for (int i = 0; i < 150; ++i) {
+        mt_add("(via (at %.6f %.6f) (size 0.5) (drill 0.2) (layers \"F.Cu\" \"B.Cu\")"
+               " (net \"GND\") (uuid z%d))\n", 43.0 + 0.8 * (i % 15), 40.0 + 0.8 * (i / 15), i);
+    }
+    mt_add("(via (at 48 40) (size 12) (drill 0.2) (layers \"F.Cu\" \"B.Cu\") (net \"GND\")"
+           " (uuid large))\n");
+    CHECK(mt_open(), "open the board with a large via");
+    const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, ground_objects, -1,
+                                        2 * MM);
+    /* C1.2 ends at 40.7 mm, and the large via starts at 42 mm. */
+    mt_expect(item, CP_OBL_PASS, 1300 * UM, 4 * WAY);
+}
+
+/* One check on a large area took 11 s before the vias had a grid, and 0.6 s after it. */
+static void test_time_of_pour(void)
+{
+    enum { PADS = 2000, VIAS = 1000, LIMIT = 3 };
+    static Pin pads[PADS];
+    static Pin vias[VIAS];
+    const Pins pins = {pads, (size_t)PADS, vias, (size_t)VIAS};
+    random_state = 5U;
+    for (size_t i = 0U; i < pins.pad_count; ++i) {
+        pads[i].at = at_um(3000 + 2000 * (int32_t)(i % 46U), 3000 + 1700 * (int32_t)(i / 46U));
+    }
+    for (size_t i = 0U; i < pins.via_count; ++i) {
+        vias[i].at = random_place(94000, 74000);
+    }
+    mt_board();
+    write_pour(&pins, false);
+    CHECK(mt_open(), "open a large area");
+    (void)mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, "S:C0 R:=GND", -1, 3 * MM);
+    const double time = mt_time_all();
+    CHECK(time <= (double)LIMIT * (double)FACTOR, "the time of one check");
+    printf("one check on a large area: %.2f s\n", time);
 }
 
 /* ---- The width of the connections -------------------------------------------------------- */
@@ -492,6 +808,182 @@ static void test_fix_thin(void)
     }
 }
 
+/* ---- Fixes with more than one new object -------------------------------------------------- */
+
+/* The smallest distance between two objects of different nets. All copper is on the top side or on
+ * all layers, so the distance in the plane is the correct one. */
+static int64_t least_space(uint32_t item)
+{
+    CpMeasure *m = mt_work(item);
+    const CpBoardIndex *index = m->index;
+    const uint32_t counts[3] = {index->counts.pads, index->counts.tracks, index->counts.vias};
+    static const CpBoardKind kinds[3] = {CP_BOARD_KIND_PAD, CP_BOARD_KIND_TRACK, CP_BOARD_KIND_VIA};
+    CpBoardRef list[64];
+    uint32_t nets[64];
+    uint32_t count = 0U;
+    CpMeasureGap gap = {.found = false};
+    for (uint32_t kind = 0U; kind < 3U; ++kind) {
+        for (uint32_t i = 0U; i < counts[kind] && count < 64U; ++i) {
+            const CpBoardRef ref = {kinds[kind], i};
+            CpBoardFacts facts;
+            CHECK(cp_board_facts(index, ref, &facts), "the net of an object");
+            list[count] = ref;
+            nets[count] = facts.net;
+            count++;
+        }
+    }
+    for (uint32_t i = 0U; i < count * count; ++i) {
+        if (i / count < i % count && nets[i / count] != nets[i % count]) {
+            CHECK(cp_measure_gap(m, list[i / count], list[i % count], &gap), "a distance");
+        }
+    }
+    CHECK(count < 64U && gap.found, "all objects");
+    return gap.distance;
+}
+
+/* The fix is good, and no copper of the board is then nearer than 0.2 mm to another net. */
+static void expect_space(uint32_t item)
+{
+    expect_fixed(item, 0);
+    const int64_t space = least_space(item);
+    CHECK(space >= 200 * UM, "0.2 mm between two nets");
+    if (space < 200 * UM) {
+        printf("%lld nm between two nets\n", (long long)space);
+    }
+}
+
+static CpBoardPoint at_mm(double x, double y)
+{
+    const CpBoardPoint result = {(int32_t)lround(x * MM), (int32_t)lround(y * MM)};
+    return result;
+}
+
+/* A part with two pads of width x height, apart from its middle. */
+static void wide_pads(const char *name, CpBoardPoint at, CpBoardPoint size, int32_t apart)
+{
+    mt_add("(footprint \"T:C\" (layer \"F.Cu\") (uuid %s) (at %.6f %.6f)\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n",
+           name, (double)at.x / 1e6, (double)at.y / 1e6, name);
+    for (int i = 0; i < 2; ++i) {
+        mt_add("(pad \"%d\" smd rect (at %.6f 0) (size %.6f %.6f) (layers \"F.Cu\")"
+               " (net \"%s\") (uuid %s_%d))\n", i + 1, (i == 0 ? -1.0 : 1.0) * (double)apart / 1e6,
+               (double)size.x / 1e6, (double)size.y / 1e6, i == 0 ? "VDD" : "GND", name, i + 1);
+    }
+    mt_add(")\n");
+}
+
+/* The traces of the two pads are thin and go up beside each other. The fix cannot give both the
+ * width of a pad if they are too near. */
+static void test_two_traces(void)
+{
+    static const double places[] = {0.9, 1.0, 1.15, 1.19, 1.2, 1.4};
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        const double half = places[i] / 2.0;
+        mt_board();
+        ground_plane("In1.Cu");
+        wide_pads("C1", at_mm(20, 20), at_mm(1, 1), 1 * MM);
+        for (int side = -1; side < 2; side += 2) {
+            const char *net = side < 0 ? "VDD" : "GND";
+            mt_track("F.Cu", at_mm(20 + side, 20), at_mm(20 + side * half, 17), 250 * UM, net);
+            mt_track("F.Cu", at_mm(20 + side * half, 17), at_mm(20 + side * half, 12), 250 * UM,
+                     net);
+            mt_track("F.Cu", at_mm(20 + side * half, 12), at_mm(20 + 3 * side, 9), 250 * UM, net);
+            mt_via(side < 0 ? "v1" : "v2", at_mm(20 + 3 * side, 9), net);
+        }
+        CHECK(mt_open(), "open the board with two traces");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_THIN_CONNECTION, thin_objects, -1, 0);
+        mt_expect(item, CP_OBL_FAIL, 2 * CP_OBL_SCALE, 0);
+        expect_space(item);
+    }
+}
+
+/* C1.2 of GND is opposite to C2.1 of VDD, and a trace beside each thin connection does not permit
+ * a wide one. So each pad gets a new via, and they have to find their places beside each other. */
+static void test_opposite_vias(void)
+{
+    static const double places[] = {4.4, 4.8, 5.0, 5.4, 6.0, 7.0};
+    static const double height[] = {0.0, 0.3};
+    static const char *const vias[] = {"v1", "v2", "v3", "v4"};
+    for (size_t i = 0U; i < 12U; ++i) {
+        mt_board();
+        ground_plane("In1.Cu");
+        const CpBoardBox box = {{1 * MM, 1 * MM}, {99 * MM, 79 * MM}};
+        mt_plane("VDD", "In2.Cu", box, NULL, 0U);
+        for (int k = 0; k < 4; ++k) {
+            const CpBoardPoint at = at_mm(20 + (k / 2) * places[i % 6U], 20 + (k / 2)
+                                                                             * height[i / 6U]);
+            const double x = (double)at.x / MM + (k % 2 == 0 ? -1.2 : 1.2);
+            const double y = (double)at.y / MM;
+            const double down = k % 2 == 0 ? -4.0 : 4.0;
+            const char *net = k % 2 == 0 ? "VDD" : "GND";
+            if (k % 2 == 0) {
+                wide_pads(k == 0 ? "C1" : "C2", at, at_mm(1.2, 1.2), 1200 * UM);
+            }
+            mt_track("F.Cu", at_mm(x, y), at_mm(x, y + down), 150 * UM, net);
+            mt_via(vias[k], at_mm(x, y + down), net);
+            mt_track("F.Cu", at_mm(x + 0.45, y + down / 3), at_mm(x + 0.45, y + 0.8 * down),
+                     100 * UM, "SIG");
+        }
+        CHECK(mt_open(), "open the board with two capacitors");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_THIN_CONNECTION, "S:C1 S:C2", -1, 0);
+        mt_expect(item, CP_OBL_FAIL, 4 * CP_OBL_SCALE, 0);
+        expect_space(item);
+    }
+}
+
+/* The new track does not go over another via of the net, because the pad would then use this via. A
+ * via that is nearer to another pad of its copper belongs to this pad. So the value after the fix
+ * is always the one that the fix gives. */
+static void test_fix_beside_ground(void)
+{
+    enum { SEEDS = 60 };
+    int fixes = 0;
+    for (unsigned seed = 1U; seed <= (unsigned)SEEDS; ++seed) {
+        random_state = seed;
+        mt_board();
+        ground_plane("In1.Cu");
+        mt_two_pads("C1", "100n", at_um(20000, 20000), 0, "VDD", "GND");
+        for (unsigned i = 0U; i < 6U; ++i) {
+            char name[8];
+            (void)snprintf(name, sizeof name, "v%u", i);
+            mt_via(name, at_um(20000 + random_below(4000), 18000 + random_below(4000)), "GND");
+        }
+        const CpBoardPoint pad = at_um(20600 + random_below(3500), 18500 + random_below(3000));
+        mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid R1) (at %.6f %.6f)\n"
+               "(property \"Reference\" \"R1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" smd rect (at 0 0) (size 0.5 0.5) (layers \"F.Cu\") (net \"GND\")"
+               " (uuid R1_1)))\n", (double)pad.x / 1e6, (double)pad.y / 1e6);
+        mt_track("F.Cu", at_um(20800, 20000), pad, 300 * UM, "GND");
+        CHECK(mt_open(), "open the board with other ground copper");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, ground_objects, -1,
+                                            2 * MM);
+        if (mt_judge(item)->state != CP_OBL_PASS && mt_fix(item)[0] != '\0') {
+            fixes++;
+            expect_fixed(item, WAY);
+        }
+    }
+    CHECK(fixes >= (int)SEEDS / 10, "some boards have a fix");
+}
+
+/* The limit is not longer than the way to the new via with its error. */
+static void test_fix_at_limit(void)
+{
+    static const int64_t limits[] = {249 * UM, 250 * UM, 280 * UM, 290 * UM, 500 * UM, 530 * UM};
+    for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
+        mt_board();
+        ground_plane("In1.Cu");
+        mt_two_pads("C1", "100n", at_um(20000, 20000), 0, "VDD", "GND");
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = mt_obligation(CP_OBL_DECOUPLING_OWN_GROUND_VIA, ground_objects, -1,
+                                            limits[i]);
+        CHECK(mt_judge(item)->state == CP_OBL_FAIL, "no via");
+        CHECK((mt_fix(item)[0] != '\0') == (limits[i] >= 290 * UM), "a fix that meets the limit");
+        if (mt_fix(item)[0] != '\0') {
+            expect_fixed(item, WAY);
+        }
+    }
+}
+
 void test_measure_own(void)
 {
     test_one();
@@ -503,10 +995,24 @@ void test_measure_own(void)
         random_state = seed;
         random_row(seed);
     }
+    test_ties();
+    test_edit_of_rival();
+    int clear = 0;
+    for (unsigned seed = 1U; seed <= 8U; ++seed) {
+        random_state = seed;
+        clear += random_pour((bool)(seed % 2U == 0U));
+    }
+    test_large_via();
+    CHECK(clear >= 8, "most random areas have one answer");
+    test_time_of_pour();
     test_thin_track();
     test_spokes();
     test_without_via();
     test_fix_own();
     test_no_fix();
     test_fix_thin();
+    test_two_traces();
+    test_opposite_vias();
+    test_fix_beside_ground();
+    test_fix_at_limit();
 }

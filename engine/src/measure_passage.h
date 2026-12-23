@@ -17,7 +17,9 @@
  *
  * The passages are in CpMeasure.steps, the widest one first. A search in geom.h uses the same
  * array, so do not call one between the functions below. key is the width of a passage, root
- * and left are its two nodes, and right and side belong to cp_measure_narrow_branch. */
+ * and left are its two nodes, and right and side are free for a search. With thick, the order is
+ * that of the cross-sections: the width times the thickness of the layer. All words such as
+ * widest and narrowest then speak of the cross-section. */
 
 enum {
     CP_MEASURE_PASS_NODES = 524288,
@@ -59,6 +61,7 @@ typedef struct {
     CpGeomNet *net;
     uint32_t first[CP_GEOM_MAX_LAYERS + 1]; /* The node of the first triangle of a layer. */
     uint32_t first_end; /* The nodes of the vias are before it. */
+    bool thick;
     uint32_t node_count;
     uint32_t passage_count;
     uint32_t end_count;
