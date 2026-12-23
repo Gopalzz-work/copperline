@@ -1163,7 +1163,7 @@ static void check_problem(const char *value, CpSimReason reason)
 static void test_problems(void)
 {
     static const char *const bad[] = {"", "DNP", "10kF", "100nF", "10 mystery",
-                                      "NTC", "10k\302\261" "1%", "1 000",
+                                      "NTC", "10k\302\261\061%", "1 000",
                                       "10 1%", "10uH", "1H", "1F", "10kHz",
                                       "100n", "10u", "22p", "0.9m"};
     start();
