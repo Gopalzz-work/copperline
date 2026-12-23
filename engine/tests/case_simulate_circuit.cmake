@@ -1,5 +1,5 @@
 # Ticket #20 without KiCad and without ngspice: the stubs give recorded answers
-# of KiCad 10.0.8 and of ngspice 42. The case changes one answer or one input at
+# of KiCad and of ngspice 42. The case changes one answer or one input at
 # a time.
 cmake_policy(SET CMP0007 NEW)
 cmake_policy(SET CMP0054 NEW)
@@ -49,8 +49,9 @@ cp_json_length("${out}" tests tests)
 cp_assert_eq("${tests}" "3" "pass: tests")
 cp_json_length("${out}" runs tests 0 runs)
 cp_assert_eq("${runs}" "17" "pass: runs")
+file(STRINGS "${base}/stub/bin/stub-version.txt" kicad_version)
 foreach(item IN ITEMS "0=bench=A" "1=requirements=" "2=model=1" "3=design="
-    "4=netlist=KiCad 10.0.8")
+    "4=netlist=KiCad ${kicad_version}")
   string(REPLACE "=" ";" item "${item}")
   list(GET item 0 index)
   list(GET item 1 role)

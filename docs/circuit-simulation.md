@@ -321,7 +321,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | `unit_spice_data` | The filter of the models with the texts that ngspice changes silently, the result file and the measurements |
 | `unit_spice_bench` | The bench, the times of the steps, the binding of the pins and the input of ngspice |
 | `installed_simulate_circuit` | The command with recorded answers: each value, a violation, each failure of the program, each refused input |
-| `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, forms of the models of manufacturers, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
+| `installed_simulate_real` | The tested KiCad and ngspice 42: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, forms of the models of manufacturers, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
 | `fuzz_replay` | The modes `circuit-bench`, `spice-model` and `spice-raw` |
 
 `COPPERLINE_REAL_NGSPICE_TESTS` is `AUTO`, `ON` or `OFF`. The test needs ngspice 42 and the tested KiCad. With `ON`, a missing program or another version stops the configuration. With `AUTO`, the configuration states it and leaves the test out. The production job uses `ON`. The hand calculation is in [the fixture](../fixtures/simulation/README.md).
