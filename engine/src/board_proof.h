@@ -217,8 +217,14 @@ const char *cp_proof_code_name(CpProofCode code);
 
 /* The parts of the judge. */
 
-/* A clearance rule does not match the copies of the filled areas. */
+/* A clearance rule does not match the copies of the filled areas. KiCad keeps the
+ * distance of a rule for clearance when it fills the zones, so only a weaker rule
+ * can hide it. It does not do this for physical_clearance and one net. */
 bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy);
+/* Something can hide the limit of a rule of this type, and its condition possibly
+ * has another result on the board of the stricter checks. */
+bool cp_proof_moved_rule(const CpRulesFacts *facts, const CpProofCopyFacts *copy,
+                         size_t type);
 /* A rule has a constraint of this type. */
 bool cp_proof_uses_type(const CpRules *rules, const char *type);
 /* The clearance of copper to an opening of the solder mask is larger than the

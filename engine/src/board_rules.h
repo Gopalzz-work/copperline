@@ -56,6 +56,9 @@ typedef struct {
     CpRuleSpan test;
     /* KiCad can calculate this expression in another way than it looks. */
     bool unsafe_test;
+    /* The same as of_override and of_identity of CpRule, for the expression. */
+    bool test_override;
+    bool test_identity;
 } CpRuleConstraint;
 
 typedef enum {
@@ -88,6 +91,12 @@ typedef struct {
     CpRuleSeverity severity;
     /* The condition possibly selects a zone but not the copy of its area. */
     bool of_zones;
+    /* The condition possibly has another result on the board of the stricter
+     * checks: it uses the local clearance, which this board does not have, or it
+     * finds an object by its UUID or its path, and the copy of a filled area has
+     * the UUID and the net of its zone. */
+    bool of_override;
+    bool of_identity;
     CpRuleScope scope;
     /* The condition uses the second object, or the layer. */
     bool second;
@@ -175,9 +184,13 @@ typedef struct {
     size_t suppressing;
     /* The types whose limits have no known order. */
     bool unordered[CP_RULES_TYPES];
-    /* A rule for clearance or physical_clearance has a condition of this kind.
-     * See CpRule. */
-    bool of_zones;
+    /* The types with a weaker later limit, or with a rule that hides its
+     * violations. */
+    bool weaker_of[CP_RULES_TYPES];
+    /* The types that have a rule with a condition of this kind. See CpRule. */
+    bool of_zones[CP_RULES_TYPES];
+    bool of_override[CP_RULES_TYPES];
+    bool of_identity[CP_RULES_TYPES];
 } CpRulesFacts;
 
 typedef struct {

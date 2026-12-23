@@ -46,12 +46,15 @@ static void compare_later(const CpRules *rules, size_t at, CpRulesFacts *facts)
         if (!same_group(first, later)) {
             continue;
         }
+        bool weaker = false;
         const bool known = (bool)(
             !cp_rules_type_is(later->type, CP_RULE_GROUPED)
             && same_severity(rules, first, later)
             && first->within_pairs == later->within_pairs
-            && compare_ends(&first->min, &later->min, true, &facts->weaker)
-            && compare_ends(&first->max, &later->max, false, &facts->weaker));
+            && compare_ends(&first->min, &later->min, true, &weaker)
+            && compare_ends(&first->max, &later->max, false, &weaker));
+        facts->weaker = (bool)(facts->weaker || weaker);
+        facts->weaker_of[later->type] = (bool)(facts->weaker_of[later->type] || weaker);
         if (!known) {
             facts->unordered[later->type] = true;
         }
@@ -101,18 +104,33 @@ static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
                   || unsafe_value(&c->min) || unsafe_value(&c->max));
 }
 
+static bool hides(const CpRule *rule)
+{
+    return (bool)(rule->severity == CP_RULE_SEVERITY_IGNORE
+                  || rule->severity == CP_RULE_SEVERITY_EXCLUDE);
+}
+
+/* What the condition of the constraint, or its assertion, says for its type. */
+static void add_condition(const CpRules *rules, const CpRuleConstraint *c,
+                          CpRulesFacts *facts)
+{
+    const CpRule *rule = &rules->rules[c->rule];
+    const size_t type = c->type;
+    facts->unordered[type] = (bool)(facts->unordered[type] || wrong_condition(rules, c));
+    facts->weaker_of[type] = (bool)(facts->weaker_of[type] || hides(rule));
+    facts->of_zones[type] = (bool)(facts->of_zones[type] || rule->of_zones);
+    facts->of_override[type] = (bool)(facts->of_override[type] || rule->of_override
+                                      || c->test_override);
+    facts->of_identity[type] = (bool)(facts->of_identity[type] || rule->of_identity
+                                      || c->test_identity);
+}
+
 void cp_rules_facts(const CpRules *rules, CpRulesFacts *facts)
 {
-    facts->limits = false;
-    facts->weaker = false;
-    facts->suppressing = 0U;
-    facts->of_zones = false;
-    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
-        facts->unordered[i] = false;
-    }
+    static const CpRulesFacts none = {0};
+    *facts = none;
     for (size_t i = 0U; i < rules->rule_count; ++i) {
-        if (rules->rules[i].severity == CP_RULE_SEVERITY_IGNORE
-            || rules->rules[i].severity == CP_RULE_SEVERITY_EXCLUDE) {
+        if (hides(&rules->rules[i])) {
             facts->suppressing++;
             facts->weaker = true;
         }
@@ -124,13 +142,7 @@ void cp_rules_facts(const CpRules *rules, CpRulesFacts *facts)
             facts->limits = true;
             compare_later(rules, i, facts);
         }
-        facts->unordered[c->type] =
-            (bool)(facts->unordered[c->type] || wrong_condition(rules, c));
-        if (rules->rules[c->rule].of_zones
-            && (strcmp(cp_rules_type_name(c->type), "clearance") == 0
-                || strcmp(cp_rules_type_name(c->type), "physical_clearance") == 0)) {
-            facts->of_zones = true;
-        }
+        add_condition(rules, c, facts);
     }
 }
 

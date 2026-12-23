@@ -48,6 +48,7 @@ static void judge_order(const CpProofInput *input, CpProofResult *result)
     for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
         const char *name = cp_rules_type_name(i);
         if (input->facts->unordered[i]
+            || cp_proof_moved_rule(input->facts, input->copy, i)
             || (input->project.pair_profile && cp_text_is(name, CP_PROOF_PAIR_GAP))
             || (cp_text_is(name, "silk_clearance")
                 && cp_proof_silk_range(input->rules, &input->project))) {

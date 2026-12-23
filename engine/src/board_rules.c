@@ -492,11 +492,13 @@ static bool uses_only(const char *text, CpRuleSpan condition,
 /* A copied area is a graphic polygon with the net and the shape of the filled
  * area. Each part of the condition must give the same result for the two. The
  * area functions do not: for a zone KiCad uses its outline, which can be larger
- * than the filled area. */
+ * than the filled area. The zones of the board and the copies are not in a
+ * footprint. */
 static bool same_for_areas(const char *text, CpRuleSpan condition)
 {
     static const char *const same[] = {"netclass", "netname", "hasnetclass",
-        "hasexactnetclass", "indiffpair"};
+        "hasexactnetclass", "indiffpair", "memberoffootprint", "memberofsheet",
+        "memberofsheetorchildren", "hascomponentclass"};
     return uses_only(text, condition, same, sizeof same / sizeof same[0], true);
 }
 
@@ -536,6 +538,30 @@ static CpRuleScope find_scope(const char *text, CpRuleSpan condition)
         ? CP_RULE_SCOPE_NETS : CP_RULE_SCOPE_ANY;
 }
 
+/* KiCad takes a text of 36 hexadecimal digits and hyphens for a UUID. */
+static bool has_uuid(const char *text, CpRuleSpan condition)
+{
+    static const char digits[] = "0123456789-abcdefABCDEF";
+    size_t length = 0U;
+    size_t longest = 0U;
+    for (size_t i = 0U; i < condition.len; ++i) {
+        const char c = text[condition.start + i];
+        length = c != '\0' && strchr(digits, c) != NULL ? length + 1U : 0U;
+        longest = length > longest ? length : longest;
+    }
+    return (bool)(longest >= 36U);
+}
+
+/* memberOf is the old name of memberOfGroup. fromTo follows the connections of
+ * the copper, and a copy is copper too. */
+static bool uses_identity(const char *text, CpRuleSpan condition)
+{
+    return (bool)(has_uuid(text, condition)
+                  || uses_variable(text, condition, "memberof")
+                  || uses_variable(text, condition, "memberofgroup")
+                  || uses_variable(text, condition, "fromto"));
+}
+
 /* A condition with a backslash or with an unknown form can contain each
  * property. */
 static void read_expression(const char *text, CpRuleSpan expression, CpRule *rule) // NOLINT(bugprone-easily-swappable-parameters)
@@ -544,6 +570,8 @@ static void read_expression(const char *text, CpRuleSpan expression, CpRule *rul
         && !cp_rules_text_has(text + expression.start, expression.len, "\\", 1U));
     const CpRuleSpan inner = {expression.start + 1U, plain ? expression.len - 2U : 0U};
     rule->of_zones = (bool)(!plain || !same_for_areas(text, inner));
+    rule->of_override = (bool)(!plain || uses_variable(text, inner, "clearance_override"));
+    rule->of_identity = (bool)(!plain || uses_identity(text, inner));
     rule->scope = plain ? find_scope(text, inner) : CP_RULE_SCOPE_ANY;
     rule->second = (bool)(!plain || uses_variable(text, inner, "b")
                           || uses_variable(text, inner, "ab"));
@@ -574,6 +602,8 @@ static bool read_assertion(Reader *r, CpRuleConstraint *c)
     }
     read_expression(r->lexer.text, c->test, &rule);
     c->unsafe_test = (bool)(rule.second || rule.by_layer || rule.unsafe);
+    c->test_override = rule.of_override;
+    c->test_identity = rule.of_identity;
     return true;
 }
 

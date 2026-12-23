@@ -53,6 +53,11 @@ copperline_part(proof
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=hidden-limits"
     REAL_KICAD
     TIMEOUT 120
+  CASE installed_board_proof_changed_board
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=changed-board"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_board_proof_hidden_shorts
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=hidden-shorts"

@@ -32,7 +32,25 @@ static const struct {
 
 bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy)
 {
-    return (bool)(facts->of_zones && facts->weaker && copy->fills > 1U);
+    bool found = false;
+    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
+        const char *name = cp_rules_type_name(i);
+        found = (bool)(found || (facts->of_zones[i]
+            && (cp_text_is(name, "physical_clearance")
+                || (facts->weaker_of[i] && cp_text_is(name, "clearance")))));
+    }
+    return (bool)(found && copy->fills > 1U);
+}
+
+bool cp_proof_moved_rule(const CpRulesFacts *facts, const CpProofCopyFacts *copy,
+                         size_t type)
+{
+    const char *name = cp_rules_type_name(type);
+    const bool local = (bool)(copy->overrides > 0U
+        && (cp_text_is(name, "clearance") || cp_text_is(name, "hole_clearance")));
+    const bool moved = (bool)((facts->of_override[type] && copy->overrides > 0U)
+                              || (facts->of_identity[type] && copy->fills > 0U));
+    return (bool)(moved && (facts->weaker_of[type] || local));
 }
 
 bool cp_proof_class_priority(const CpProofProject *project,
@@ -134,7 +152,7 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
         && (facts->weaker || (facts->limits && (overrides || copy->fills > 1U))));
     open_checks(&needs, (bool)!rules->understood);
     for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
-        if (facts->unordered[i]) {
+        if (facts->unordered[i] || cp_proof_moved_rule(facts, copy, i)) {
             open_type(&needs, cp_rules_type_name(i));
         }
     }

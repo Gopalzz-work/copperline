@@ -27,10 +27,10 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `nothing_to_check` | `not_checked` | The board has no track, via, copper pad or filled zone. A rule area is not copper. |
 | `parity_not_run` | `not_checked` | KiCad did not compare the board with the schematic. |
 | `rules_not_understood` | `not_checked` | KiCad applies the rules, but Copperline does not know a form at `line`. This includes each text variable, such as `${NAME}`, because KiCad replaces it before it reads the rules, also in a comment. |
-| `rule_order` | `not_checked` | Copperline cannot prove the strictest limit of this constraint. A limit is a calculation, for example `1mm + 1mm`, or a time, two rules for an optional check have different severities, two rules have a limit for a group, a rule can have another limit at a place that KiCad does not examine, KiCad does not use the condition of a rule, or the silkscreen clearance of the board is larger than its edge clearance. See [Strictest limit](#strictest-limit). |
+| `rule_order` | `not_checked` | Copperline cannot prove the strictest limit of this constraint. A limit is a calculation, for example `1mm + 1mm`, or a time, two rules for an optional check have different severities, two rules have a limit for a group, a rule can have another limit at a place that KiCad does not examine, KiCad does not use the condition of a rule, the condition can have another result on the board of the stricter checks, or the silkscreen clearance of the board is larger than its edge clearance. See [Strictest limit](#strictest-limit). |
 | `stricter_not_run`, `stricter_not_loaded` | `not_checked` | A necessary check with stricter rules did not run, or KiCad did not apply its rules. |
 | `fills_not_copied` | `not_checked` | A zone of a footprint is filled. |
-| `zone_rules` | `not_checked` | The file has a weaker rule, the board has two or more filled areas, and the condition of a rule for `clearance` or `physical_clearance` can be different for a filled area and its copy. KiCad does not compare the filled areas themselves with either rule. Copperline knows this for `NetClass`, `NetName`, `hasNetclass`, `hasExactNetclass`, `inDiffPair` and a comparison such as `A.Type == 'Track'`. |
+| `zone_rules` | `not_checked` | The board has two or more filled areas, and the condition of a rule for `physical_clearance`, or of a rule for `clearance` in a file with a weaker one, can be different for a filled area and its copy. KiCad does not compare two filled areas with `physical_clearance`, and it does not keep this distance between two zones of one net. Copperline knows that the result is the same for `NetClass`, `NetName`, `hasNetclass`, `hasExactNetclass`, `inDiffPair`, `hasComponentClass`, `memberOfFootprint`, `memberOfSheet`, `memberOfSheetOrChildren` and a comparison such as `A.Type == 'Track'`. |
 | `zero_clearance` | `not_checked` | The project permits a clearance of 0: the minimum clearance of the board is 0, and a net class has the clearance or the differential pair gap 0, or the class `Default` has no such value. KiCad looks for a short only between two objects with a clearance above 0. |
 | `tuning_profile` | `not_checked` | A net class has a tuning profile, and the severity of `tuning_profile_track_geometries` is `ignore`. This is the default of KiCad. |
 | `class_priority` | `not_checked` | A net has two net classes, and KiCad uses the smaller clearance or microvia diameter of the two, or only one of their two tuning profiles. Copperline also reports it if it cannot test this: a project has more than 64 classes, or the name of a class is very long or has a special character, such as a quote. |
@@ -82,6 +82,15 @@ Copperline does up to three checks and joins their findings:
 | `strictest` | The same board | The limits in order, with the strictest last, and no severity that hides | A later limit is weaker, a rule hides a violation, or both a custom limit and one of the other two causes are present |
 
 A finding that is not in the first check is `hidden`. It blocks a release in the same way as each other finding. A finding that is a warning in the first check and an error in a stricter one is `hidden` too.
+
+The board of the stricter checks has two differences from the saved one, and some conditions can then have another result: it has no local clearances, and the copy of a filled area has the UUID and the copper of its zone. If something can hide the limit of such a rule, Copperline reports `rule_order`:
+
+| The condition uses | If the board has |
+| --- | --- |
+| `Clearance_Override` | A local clearance of a pad or a footprint |
+| `memberOfGroup`, `memberOf`, `fromTo`, or the UUID of a rule area or zone, for example in `intersectsArea` | A filled area |
+
+A limit can be hidden by a later weaker rule for the same constraint and by a severity that hides. A local clearance can hide each limit for `clearance` and `hole_clearance`. Put the strictest rule last, or use a condition on the nets or on the name of an area.
 
 A clearance rule can also hide a short. KiCad reports crossing tracks and shorts only if the clearance of the two objects is above 0 and its rule does not have the severity `ignore`.
 
@@ -171,7 +180,7 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
-| Two objects of the same net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`. | Not reported |
+| Two objects of the same net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
 | Two microvias | `hole_to_hole` | Not reported |
 | A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
 | A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
@@ -238,7 +247,7 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | B2: another violation, the same number | `installed_board_proof_same_count` |
 | B5: one misspelled constraint | `installed_board_proof_broken_rules` |
 | B6: an ignored check and an exclusion | `installed_board_proof_ignored` |
-| L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
+| L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_changed_board`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
 | Objects that KiCad does not examine | `installed_board_proof_not_examined`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 

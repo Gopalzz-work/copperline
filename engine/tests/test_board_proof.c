@@ -1615,7 +1615,7 @@ static void test_zone_rules(void)
             condition, types[i / count], types[i / count]);
         reset();
         set_rules(scratch);
-        check(rules.understood && facts.weaker && facts.of_zones == zone, condition);
+        check(rules.understood && facts.weaker, condition);
         copy.fills = 2U;
         judge_needs();
         check((problem(CP_PROOF_ZONE_RULES, "a.kicad_dru") != NULL) == zone, condition);
@@ -1626,6 +1626,84 @@ static void test_zone_rules(void)
         judge_needs();
         check(problem(CP_PROOF_ZONE_RULES, NULL) == NULL, "one filled area");
     }
+}
+
+/* A condition with another result on the board of the stricter checks. It counts
+ * only if something can hide the limit of its rule. */
+static void test_moved_rules(void)
+{
+    static const struct {
+        const char *type;
+        const char *condition;
+        const char *later;
+        size_t overrides;
+        size_t fills;
+        bool moved;
+    } cases[] = {
+        {"clearance", "A.Clearance_Override > 0mm", "", 1U, 0U, true},
+        {"clearance", "A.Clearance_Override > 0mm", "", 0U, 1U, false},
+        {"hole_clearance", "B.clearance_override > 0mm", "", 1U, 0U, true},
+        {"edge_clearance", "A.Clearance_Override > 0mm", "", 1U, 0U, false},
+        {"edge_clearance", "A.Clearance_Override > 0mm", "edge_clearance", 1U, 0U, true},
+        {"edge_clearance", "A.Clearance_Override > 0mm", "track_width", 1U, 0U, false},
+        {"edge_clearance", "A.NetName == 'IN'", "edge_clearance", 1U, 1U, false},
+        {"hole_clearance", "A.memberOfGroup('G')", "hole_clearance", 0U, 1U, true},
+        {"hole_clearance", "A.memberOf('G')", "hole_clearance", 0U, 1U, true},
+        {"hole_clearance", "A.memberOf('G')", "hole_clearance", 0U, 0U, false},
+        {"hole_clearance", "A.memberOf('G')", "", 0U, 1U, false},
+        {"hole_clearance", "A.memberOf('G')", "", 1U, 1U, true},
+        {"hole_clearance", "A.memberOfFootprint('J1')", "hole_clearance", 0U, 1U, false},
+        {"track_width", "A.fromTo('a', 'b')", "track_width", 0U, 1U, true},
+        {"track_width", "A.intersectsArea('66666666-0000-4000-8000-00000000000A')",
+         "track_width", 0U, 1U, true},
+        {"track_width", "A.intersectsArea('66666666-0000-4000-8000-00000000000')",
+         "track_width", 0U, 1U, false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        int len = snprintf(scratch, sizeof scratch, V "(rule a (condition \"%s\")"
+            " (constraint %s (min 1mm)))\n", cases[i].condition, cases[i].type);
+        if (cases[i].later[0] != '\0') {
+            /* The same limit first, so that each type has a weaker one. */
+            len = snprintf(scratch, sizeof scratch, V "(rule a (condition \"%s\")"
+                " (constraint %s (min 1mm)))\n(rule b (constraint %s (min 2mm)))\n"
+                "(rule c (constraint %s (min 0.5mm)))\n", cases[i].condition,
+                cases[i].type, cases[i].later, cases[i].later);
+        }
+        check(len > 0 && (size_t)len < sizeof scratch, "rules");
+        reset();
+        set_rules(scratch);
+        copy.overrides = cases[i].overrides;
+        copy.fills = cases[i].fills;
+        judge_needs();
+        check(rules.understood
+              && (problem(CP_PROOF_RULE_ORDER, cases[i].type) != NULL) == cases[i].moved,
+              cases[i].condition);
+        check((result.verdict == CP_PROOF_NOT_CHECKED) == cases[i].moved, cases[i].type);
+    }
+    reset();
+    set_rules(V "(rule a (severity ignore) (condition \"A.memberOf('G')\")"
+              " (constraint disallow via))\n");
+    copy.fills = 1U;
+    judge_needs();
+    check(problem(CP_PROOF_RULE_ORDER, "disallow") != NULL
+          && state("items_not_allowed") == CP_PROOF_CHECK_NOT_CHECKED, "a hidden group rule");
+    set_rules(V "(rule a (severity ignore) (constraint assertion"
+              " \"A.Clearance_Override > 0mm\"))\n");
+    copy.overrides = 1U;
+    judge_needs();
+    check(problem(CP_PROOF_RULE_ORDER, "assertion") != NULL, "a hidden assertion");
+    /* KiCad does not keep the distance between two zones of one net. */
+    set_rules(V "(rule a (condition \"A.Type == 'Zone'\")"
+              " (constraint physical_clearance (min 1mm)))\n");
+    copy.overrides = 0U;
+    copy.fills = 2U;
+    judge_needs();
+    check(problem(CP_PROOF_ZONE_RULES, NULL) != NULL, "physical_clearance without a weaker rule");
+    set_rules(V "(rule a (condition \"A.Type == 'Zone'\")"
+              " (constraint clearance (min 1mm)))\n(rule b (constraint track_width (min 1mm)))"
+              "\n(rule c (constraint track_width (min 0.5mm)))\n");
+    judge_needs();
+    check(problem(CP_PROOF_ZONE_RULES, NULL) == NULL && result.verdict == CP_PROOF_PASS,
+          "a weaker rule of another type");
 }
 
 static void test_rule_forms(void)
@@ -2072,6 +2150,7 @@ int main(void)
     test_hidden_severity();
     test_rule_facts();
     test_zone_rules();
+    test_moved_rules();
     test_rule_forms();
     test_rule_files();
     test_rule_damage();

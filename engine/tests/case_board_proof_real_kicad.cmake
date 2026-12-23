@@ -416,6 +416,65 @@ elseif(PART STREQUAL "hidden-limits")
     prove(outline-${name})
     expect(outline-${name} ${expected})
   endforeach()
+elseif(PART STREQUAL "changed-board")
+  # L1: the board of the stricter checks has no local clearances, and a copy has
+  # the UUID of its zone. A condition that uses one of these can match nothing
+  # there. In each control, a condition on the nets shows the violation.
+  function(zone out number net layers corners)
+    set(points "")
+    foreach(corner IN LISTS corners)
+      string(REPLACE "," " " corner "${corner}")
+      string(APPEND points "(xy ${corner})")
+    endforeach()
+    set(${out} "\t(zone (net \"${net}\") (layers ${layers}) (uuid \"66666666-0000-4000-8000-00000000000${number}\") (name \"Z${number}\") (hatch edge 0.5) (connect_pads (clearance 0.1)) (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5) (island_removal_mode 1) (island_area_min 0)) (polygon (pts ${points})))\n"
+      PARENT_SCOPE)
+  endfunction()
+  function(compare name condition control constraint later not_checked hidden)
+    foreach(kind moved control)
+      set(test "${condition}")
+      set(expected not_checked "${not_checked}")
+      if(kind STREQUAL "control")
+        set(test "${control}")
+        set(expected fail "${hidden}")
+      endif()
+      make_project(${name}-${kind} BOARD "${board}" RULES
+        "${rule_start}(rule \"strict\" (condition \"${test}\") ${constraint})\n${later}"
+        REPLACE "\"pattern\": \"IN\"" "\"pattern\": \"none\"")
+      set(file "${base}/${name}-${kind}/proof.kicad_pcb")
+      if(name STREQUAL "local")
+        file(READ "${file}" text)
+        string(REPLACE "(uuid \"44444444-0000-4000-8000-000000000106\")"
+          "(clearance 0.4) (uuid \"44444444-0000-4000-8000-000000000106\")" text "${text}")
+        file(WRITE "${file}" "${text}")
+      endif()
+      prove(${name}-${kind})
+      expect(${name}-${kind} ${expected})
+    endforeach()
+  endfunction()
+  set(board "")
+  compare(local "A.Clearance_Override > 0mm" "A.NetName == 'IN'"
+    "(constraint clearance (min 2mm))" "" "rule_order|clearance|||" "hidden|clearance|2||")
+  # A via near a zone on two layers. The group has the zone.
+  zone(both 1 OUT "\"F.Cu\" \"B.Cu\"" "5,15.7;35,15.7;35,30;5,30")
+  set(board "${both}\t(group \"HV\" (uuid \"77777777-0000-4000-8000-000000000001\") (members \"66666666-0000-4000-8000-000000000001\"))\n\t(via (at 20 15) (size 0.6) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"A\") (uuid \"88888888-0000-4000-8000-000000000003\"))\n\t(segment (start 20 15) (end 20 10) (width 0.3) (layer \"B.Cu\") (net \"A\") (uuid \"88888888-0000-4000-8000-000000000004\"))\n")
+  compare(group "A.memberOfGroup('HV')" "A.NetName == 'OUT'"
+    "(layer \"F.Cu\") (constraint hole_clearance (min 2mm))"
+    "(rule \"later\" (constraint hole_clearance (min 0.2mm)))\n"
+    "rule_order|hole_clearance|||" "hidden|hole_clearance|1||")
+  # A narrow track in the zone, which the rule finds by its UUID or its name.
+  zone(area 1 OUT "\"F.Cu\" \"B.Cu\"" "26,8;36,8;36,30;26,30")
+  set(board "${area}\t(segment (start 31 10) (end 31 25) (width 0.15) (layer \"F.Cu\") (net \"OUT\") (uuid \"55555555-0000-4000-8000-000000000002\"))\n")
+  compare(uuid "A.intersectsArea('66666666-0000-4000-8000-000000000001')"
+    "A.intersectsArea('Z1')" "(constraint track_width (min 1mm))"
+    "(rule \"later\" (constraint track_width (min 0.1mm)))\n"
+    "rule_order|track_width|||" "hidden|track_width|2||")
+  # Two zones of one net. KiCad does not keep the distance when it fills them.
+  zone(left 1 IN "\"B.Cu\"" "2,20;10,20;10,30;2,30")
+  zone(right 2 IN "\"B.Cu\"" "10.5,20;20,20;20,30;10.5,30")
+  set(board "${left}${right}")
+  compare(net "A.Type == 'Zone' && B.Type == 'Zone'" "A.NetName == 'IN' && B.NetName == 'IN'"
+    "(constraint physical_clearance (min 2mm))" ""
+    "zone_rules|proof.kicad_dru|||" "hidden|clearance|1||")
 elseif(PART STREQUAL "hidden-shorts")
   # L1: two tracks of different nets cross, and a clearance rule hides it.
   # KiCad reports no violation of the saved board.
