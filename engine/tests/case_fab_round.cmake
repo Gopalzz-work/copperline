@@ -1,0 +1,103 @@
+# A board with a round outline, cutouts, a net tie and parts in one BOM row. Its
+# files have the drill origin of the board as their origin.
+cmake_policy(VERSION 3.22)
+cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/fab_helpers.cmake")
+cp_fab_begin("fab-round")
+set(p "${base}/package")
+set(board "${fab_fixture}/fab-round.kicad_pcb")
+function(cp_fab_round)
+  cp_make_empty("${p}")
+  file(COPY "${fab_fixture}/round/" DESTINATION "${p}")
+endfunction()
+function(cp_fab_other_board old new label)
+  file(COPY_FILE "${board}" "${base}/other.kicad_pcb")
+  cp_fab_change("${base}/other.kicad_pcb" "${old}" "${new}")
+  cp_fab_check(3 "${label}" "${p}" --board "${base}/other.kicad_pcb")
+  set(report "${report}" PARENT_SCOPE)
+endfunction()
+
+# The only failures are the drawings that this package does not have.
+cp_fab_round()
+cp_fab_check(3 "round board" "${p}" --board "${board}")
+foreach(check layers export drill connections outline placement bom board_length board_width
+    track_width clearance hole_size via_diameter edge_clearance silk_clearance)
+  cp_fab_expect_state("${report}" "${check}" "pass" "round board")
+endforeach()
+foreach(axis "x;3" "y;27")
+  list(GET axis 0 name)
+  list(GET axis 1 value)
+  cp_json_assert_eq("${report}" "${value}" "round board" "gerber_origin" "${name}")
+endforeach()
+# The copper of the net tie is a drawing, so the comparison cannot explain it.
+cp_fab_expect_reason("${report}" "copper" "copper_graphics" "fab-round-F_Cu.gtl" "round board")
+
+# Another outline of the board: the circle, the round corners and the triangle.
+cp_fab_other_board("(end 27 15)" "(end 27.1 15)" "larger circle")
+cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "larger circle")
+cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "larger circle")
+cp_fab_other_board("(end 14 17)" "(end 14.2 17)" "larger cutout")
+cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "larger cutout")
+cp_fab_other_board("(xy 17.5 16.5)" "(xy 17.5 16)" "other triangle")
+cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "other triangle")
+cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other triangle")
+
+# Positions in the report are positions of the board, not of the file.
+cp_fab_other_board("(at 22.5 20)" "(at 22.5 20.4)" "moved via")
+cp_fab_expect_failure("${report}" "drill" "hole_extra" "" "board" "moved via")
+if(NOT "${report}" MATCHES "\"code\":\"hole_extra\"[^}]*\"x\":22[.]5,\"y\":20,")
+  message(FATAL_ERROR "The position is not a position of the board: ${report}")
+endif()
+
+# Without the net tie, the copper connects two nets.
+cp_fab_other_board("(net_tie_pad_groups \"1,2\")" "" "no net tie")
+cp_fab_expect_failure("${report}" "connections" "short_circuit" "" "" "no net tie")
+
+# One row of the BOM has the parts R1 to R3.
+foreach(change "R1-R2;bom_part_missing;R3" "R1-R4;bom_part_extra;R4" "R1-C3;bom_part_extra;R1-C3")
+  list(GET change 0 range)
+  list(GET change 1 code)
+  list(GET change 2 part)
+  cp_fab_round()
+  cp_fab_change("${p}/fab-round-bom.csv" "R1-R3" "${range}")
+  cp_fab_check(3 "${range}" "${p}" --board "${board}")
+  cp_fab_expect_failure("${report}" "bom" "${code}" "${part}" "" "${range}")
+endforeach()
+cp_fab_round()
+cp_fab_change("${p}/fab-round-bom.csv" "R1-R3" "R3-R1")
+cp_fab_check(3 "R3-R1" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-round-bom.csv" "" "R3-R1")
+cp_fab_expect_state("${report}" "bom" "not_checked" "R3-R1")
+
+# An outline with a gap and copper outside of the outline.
+cp_fab_round()
+cp_fab_change("${p}/fab-round-Edge_Cuts.gm1" "X16000000Y13000000D01*" "X15700000Y13000000D01*\nX16000000Y13000000D02*")
+cp_fab_check(3 "open outline" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "edge_clearance" "open_outline" "outline" "" "open outline")
+cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "open outline")
+cp_fab_round()
+cp_fab_change("${p}/fab-round-B_Cu.gbl" "M02*" "%LPD*%\nD10*\nX40000000Y0D03*\nM02*")
+cp_fab_check(3 "copper outside" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "edge_clearance" "outside_board" "" "fab-round-B_Cu.gbl" "copper outside")
+cp_fab_expect_failure("${report}" "copper" "copper_extra" "" "fab-round-B_Cu.gbl" "copper outside")
+
+# A clear image removes copper. The check does not calculate that, so it does
+# not judge the copper at all.
+cp_fab_round()
+cp_fab_change("${p}/fab-round-B_Cu.gbl" "M02*" "%LPC*%\nD10*\nX19500000Y10000000D03*\nM02*")
+cp_fab_check(3 "clear image" "${p}" --board "${board}")
+foreach(check connections copper outline placement track_width clearance edge_clearance)
+  cp_fab_expect_state("${report}" "${check}" "not_checked" "clear image")
+endforeach()
+
+# Coordinates with fewer decimals are not the coordinates of the board.
+cp_fab_round()
+file(READ "${p}/fab-round-B_Cu.gbl" text)
+string(REPLACE "%FSLAX46Y46*%" "%FSLAX45Y45*%" text "${text}")
+string(REGEX REPLACE "([XY]-?[0-9]*)0([XYDIJ])" "\\1\\2" text "${text}")
+string(REGEX REPLACE "([XY]-?[0-9]*)0([XYDIJ])" "\\1\\2" text "${text}")
+file(WRITE "${p}/fab-round-B_Cu.gbl" "${text}")
+cp_fab_check(3 "five decimals" "${p}" --board "${board}")
+cp_fab_expect_reason("${report}" "copper" "rounded_coordinates" "fab-round-B_Cu.gbl" "five decimals")
+cp_fab_expect_state("${report}" "placement" "not_checked" "five decimals")
+message(STATUS "PASS installed_fab_round")

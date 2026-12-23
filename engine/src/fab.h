@@ -1,0 +1,278 @@
+#ifndef COPPERLINE_FAB_H
+#define COPPERLINE_FAB_H
+
+#include "board_index.h"
+#include "drill_read.h"
+#include "fab_files.h"
+#include "fab_netlist.h"
+#include "fab_profile.h"
+#include "fab_table.h"
+#include "gerber_grid.h"
+
+/* The memory of one fabrication check. It is one object, because only one check
+ * runs at a time. See docs/fabrication-check.md for the checks. */
+
+enum {
+    CP_FAB_MAX_PLACED = 16384,
+    CP_FAB_MAX_ROTATIONS = 1024,
+    CP_FAB_SLOTS = 1048576,
+    CP_FAB_MAX_TIES = 256,
+    CP_FAB_MAX_OUTLINE = 8192,
+    /* The error of a measured distance. A drill file has steps of 0.001 mm. */
+    CP_FAB_MEASURE_NM = 1000,
+    /* The netlist rounds a position to 0.0001 inch. */
+    CP_FAB_POSITION_NM = 3000
+};
+
+/* The objects of one copper layer in the store. */
+typedef struct {
+    size_t file;
+    size_t first;
+    size_t end;
+    bool complete;
+    unsigned decimals;
+} CpFabLayer;
+
+/* One row of the placement file. The angle is in 10^-6 degrees,
+ * counterclockwise as in KiCad. The names are positions in the store. */
+typedef struct {
+    uint32_t reference;
+    uint32_t value;
+    uint32_t footprint;
+    CpGerberPoint at;
+    int32_t angle;
+    bool bottom;
+} CpFabPlaced;
+
+/* One part of the BOM. */
+typedef struct {
+    uint32_t reference;
+    uint32_t footprint;
+} CpFabBought;
+
+/* How the assembler places one footprint. All angles are in 10^-6 degrees.
+ * correction is added to the angle of KiCad. pin_angle is the direction from the
+ * middle of the part to the pin, at the angle 0 of the assembler and seen from
+ * the top of the board. reviewed is true when the digest of the review fits. */
+typedef struct {
+    char footprint[CP_NAME_CAP];
+    char value[CP_NAME_CAP];
+    char pin[CP_FAB_ID_CAP];
+    char source[CP_FAB_TEXT_CAP];
+    char evidence[CP_FAB_TEXT_CAP];
+    int32_t correction;
+    int32_t pin_angle;
+    bool top;
+    bool bottom;
+    bool clockwise;
+    bool reviewed;
+    char digest[32];
+} CpFabRotation;
+
+/* Two nets that a net tie of the board connects. */
+typedef struct {
+    uint32_t left;
+    uint32_t right;
+    bool reached;
+} CpFabTie;
+
+typedef struct {
+    CpFabFiles files;
+    /* The first package of a comparison. */
+    CpFabFiles other_files;
+    CpFabStack stack;
+    int32_t thickness;
+    char job_project[CP_GERBER_PROJECT_CAP];
+    CpGerberStore store;
+    CpGerberTables tables;
+    CpGerberGrid grid;
+    CpGerberHits hits;
+    CpDrillList drills;
+    CpFabNetlist netlist;
+    /* All drill files and the netlist were read. */
+    bool drills_ready;
+    bool netlist_ready;
+    /* The origin of the netlist in the coordinates of the drill files. */
+    CpGerberPoint netlist_origin;
+    CpFabLayer layers[CP_FAB_MAX_LAYERS];
+    size_t layer_count;
+    bool copper_ready;
+    /* The connections: the parent of each object, and the first object that
+     * touches each point of the netlist and each hole. */
+    uint32_t parents[CP_GERBER_MAX_OBJECTS];
+    uint32_t point_objects[CP_FAB_MAX_POINTS];
+    uint32_t hole_objects[CP_DRILL_MAX_HOLES];
+    /* The net and one point of each piece of copper, for the root object. */
+    uint32_t piece_points[CP_GERBER_MAX_OBJECTS];
+    uint32_t order[CP_FAB_MAX_POINTS];
+    /* The holes by rising x of their middle. */
+    uint32_t hole_order[CP_DRILL_MAX_HOLES];
+    /* The position of the board that is the origin of the Gerber files. The
+     * package does not give it reliably, so the copper comparison finds it. */
+    CpBoardPoint origin;
+    bool origin_known;
+    bool hole_found[CP_DRILL_MAX_HOLES];
+    /* The nearest other object of each object, for one check on one layer. */
+    int32_t near_gap[CP_GERBER_MAX_OBJECTS];
+    uint32_t near_object[CP_GERBER_MAX_OBJECTS];
+    CpGerberPoint near_point[CP_GERBER_MAX_OBJECTS];
+    /* A hash table of the Gerber objects of one layer, by their position. */
+    uint32_t slots[CP_FAB_SLOTS];
+    bool matched[CP_GERBER_MAX_OBJECTS];
+    /* The objects of the outline, the masks and the legends. */
+    CpFabLayer outline;
+    /* The shapes of the board on the outline layer. */
+    uint32_t outline_shapes[CP_FAB_MAX_OUTLINE];
+    size_t outline_shape_count;
+    uint64_t outline_work;
+    bool outline_closed;
+    CpFabLayer masks[2];
+    CpFabLayer silks[2];
+    CpFabTie ties[CP_FAB_MAX_TIES];
+    size_t tie_count;
+    CpFabPlaced placed[CP_FAB_MAX_PLACED];
+    size_t placed_count;
+    bool placed_ready;
+    CpFabBought bought[CP_FAB_MAX_PLACED];
+    size_t bought_count;
+    bool bought_ready;
+    CpFabRotation rotations[CP_FAB_MAX_ROTATIONS];
+    size_t rotation_count;
+    bool has_rotations;
+    CpFabProfile profile;
+    CpJsonTree tree;
+    /* The nets of the test plan with access, by their node in the tree. */
+    bool access[CP_JSON_TREE_MAX_NODES];
+    CpFabRow header;
+    CpFabRow row;
+    /* The board of the user. has_board is false when there is none. */
+    CpBoardWorkspace board_file;
+    CpBoardIndex board;
+    bool has_board;
+    char board_sha256[CP_SHA256_CAP];
+    size_t exceptions;
+    CpFabResults results;
+    char text[CP_FAB_TEXT_BYTES];
+} CpFabWork;
+
+/* The inputs of the check. Each path except directory and profile can be
+ * NULL. */
+typedef struct {
+    const char *directory;
+    const char *profile;
+    const char *board;
+    const char *rotations;
+    const char *access;
+} CpFabInputs;
+
+/* Read a text file of the user, such as a profile, to work->text. */
+bool cp_fab_read_input(CpFabWork *work, const char *path, size_t *len, CpError *error);
+bool cp_fab_load_profile(CpFabWork *work, const char *path, CpError *error);
+/* Run all checks. Return false when an input cannot be used: then there are no
+ * results. Failures of the package are in the results. */
+bool cp_fab_check(CpFabWork *work, const CpFabInputs *inputs, CpError *error);
+/* Compare two exports of one board after the removal of their dates. */
+typedef struct {
+    char name[CP_NAME_CAP];
+    CpFabCode code;
+} CpFabDifference;
+typedef struct {
+    CpFabDifference differences[CP_FAB_MAX_FILES * 2];
+    size_t count;
+    size_t compared;
+} CpFabSame;
+bool cp_fab_same_package(CpFabWork *work, const char *left, const char *right,
+                         CpFabSame *same, CpError *error);
+/* No check failed. */
+bool cp_fab_ok(const CpFabResults *results);
+/* Each check passed or does not apply. */
+bool cp_fab_complete(const CpFabResults *results);
+
+/* Steps of the check, in this order. Each step writes its results. */
+/* The files, the job file and the exports that they come from. */
+void cp_fab_check_files(CpFabWork *work);
+/* The package record, after all files have their hash. */
+void cp_fab_check_record(CpFabWork *work);
+/* Read the netlist, the drill files and the copper, and compare them. */
+void cp_fab_read_netlist(CpFabWork *work);
+void cp_fab_read_drills(CpFabWork *work);
+/* KiCad gives the netlist relative to the drill origin of the board, also when
+ * the other files are absolute. Find this origin and correct the netlist. */
+void cp_fab_align_netlist(CpFabWork *work);
+void cp_fab_check_holes(CpFabWork *work);
+void cp_fab_read_copper(CpFabWork *work);
+void cp_fab_connect(CpFabWork *work);
+/* Read the outline, the masks and the legends behind the copper. */
+void cp_fab_read_outline(CpFabWork *work);
+void cp_fab_read_sides(CpFabWork *work);
+/* The limits of the profile. */
+void cp_fab_check_sizes(CpFabWork *work);
+void cp_fab_check_hole_pairs(CpFabWork *work);
+void cp_fab_check_spacing(CpFabWork *work);
+void cp_fab_check_silk(CpFabWork *work);
+
+/* The checks that need the board of the user. */
+bool cp_fab_open_board(CpFabWork *work, const char *path, CpError *error);
+void cp_fab_close_board(CpFabWork *work);
+/* The pairs of nets that a net tie of the board connects. */
+void cp_fab_find_ties(CpFabWork *work);
+/* Compare the parts of the board with the BOM. */
+void cp_fab_check_board_bom(CpFabWork *work);
+void cp_fab_board_name(const CpFabWork *work, CpBoardText text, char out[CP_FAB_OBJECT_CAP]);
+/* A position of the board in the Gerber and drill files. */
+CpGerberPoint cp_fab_to_gerber(CpBoardPoint origin, CpBoardPoint point);
+void cp_fab_check_copper(CpFabWork *work);
+/* Compare the holes of the pads and vias with the drill files. */
+void cp_fab_check_board_holes(CpFabWork *work);
+/* Compare the outline of the board with the outline file. */
+void cp_fab_check_board_outline(CpFabWork *work);
+void cp_fab_check_placement(CpFabWork *work);
+/* Reviewed rotation records and the plan for the tests. */
+bool cp_fab_load_rotations(CpFabWork *work, const char *path, CpError *error);
+/* The record for a part, or NULL. A record with a value has priority. */
+const CpFabRotation *cp_fab_rotation_find(const CpFabWork *work, const CpFabPlaced *placed);
+/* The reviewed correction of a part in 10^-6 degrees, or 0. */
+int32_t cp_fab_correction(const CpFabWork *work, const CpFabPlaced *placed);
+void cp_fab_check_rotation(CpFabWork *work);
+bool cp_fab_check_access(CpFabWork *work, const char *path, CpError *error);
+/* The placement file and the BOM. */
+void cp_fab_read_placement(CpFabWork *work);
+void cp_fab_read_bom(CpFabWork *work);
+/* Read a placement file that is not in a package. */
+bool cp_fab_placement_file(CpFabWork *work, const char *path, CpError *error);
+/* Write the parts with their reviewed corrections to a new CSV file. */
+bool cp_fab_placement_write(CpFabWork *work, const char *path, CpError *error);
+void cp_fab_check_bom(CpFabWork *work);
+
+/* Helpers of the steps. */
+size_t cp_fab_placed_find(const CpFabWork *work, uint32_t reference);
+size_t cp_fab_bought_find(const CpFabWork *work, uint32_t reference);
+/* A measured value of an object, for one check of a limit. */
+typedef struct {
+    CpFabCheckId check;
+    int32_t value;
+    CpGerberPoint at;
+    const char *object;
+    const char *other;
+} CpFabMeasure;
+/* Compare a value with the limit of the profile. */
+void cp_fab_judge(CpFabWork *work, const CpFabMeasure *measure);
+/* Say that a check looked at count objects. */
+void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count);
+/* Compare the least material at a hole with the tolerance of the hole. */
+void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure);
+/* The largest distance that a check must look at. */
+int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId last);
+const char *cp_fab_net_name(const CpFabWork *work, uint32_t object);
+CpGerberPoint cp_fab_hole_middle(const CpDrillHole *hole);
+CpGerberProbe cp_fab_hole_probe(const CpDrillHole *hole);
+void cp_fab_place(CpFabFinding *finding, CpGerberPoint at);
+/* Write a name such as "U1 pin 3", "via" or "hole" for a point. */
+void cp_fab_point_name(const CpFabWork *work, const CpFabPoint *point,
+                       char out[CP_FAB_OBJECT_CAP]);
+uint32_t cp_fab_root(CpFabWork *work, uint32_t object);
+void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right);
+/* Read one Gerber file of the package behind the objects in the store. */
+bool cp_fab_load_gerber(CpFabWork *work, size_t file, CpGerberFile *facts);
+
+#endif

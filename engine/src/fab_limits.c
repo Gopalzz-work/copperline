@@ -1,0 +1,253 @@
+#include "fab.h"
+#include "text.h"
+#include <math.h>
+
+enum {
+    /* A stack-up of KiCad has the sum of its layers, for example 1.6003 mm. */
+    THICKNESS_STEP_NM = 50000
+};
+
+void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count)
+{
+    work->results.checks[check].run = true;
+    work->results.checks[check].examined += count;
+}
+
+const char *cp_fab_net_name(const CpFabWork *work, uint32_t object)
+{
+    if (object >= work->store.object_count) {
+        return "";
+    }
+    uint32_t net = work->store.objects[object].net;
+    return net == 0U ? "no net" : &work->store.names[net];
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void report(CpFabWork *work, const CpFabMeasure *measure, CpFabCode code, int32_t limit)
+{
+    CpFabFinding finding;
+    cp_fab_finding_init(&finding, measure->check, code);
+    cp_fab_text(finding.object, measure->object);
+    cp_fab_text(finding.other, measure->other);
+    cp_fab_place(&finding, measure->at);
+    finding.has_values = true;
+    finding.measured = measure->value;
+    finding.limit = limit;
+    cp_fab_fail(&work->results, &finding);
+}
+
+static bool offered(const CpFabLimit *limit, int32_t value)
+{
+    bool found = (bool)(limit->value_count == 0U);
+    for (size_t i = 0U; i < limit->value_count; ++i) {
+        int64_t difference = (int64_t)limit->values[i] - value;
+        found = (bool)(found || (difference <= (int64_t)THICKNESS_STEP_NM
+                                 && difference >= -(int64_t)THICKNESS_STEP_NM));
+    }
+    return found;
+}
+
+static void keep_least(CpFabCheckResult *result, int32_t value)
+{
+    if (!result->has_least || value < result->least) {
+        result->has_least = true;
+        result->least = value;
+    }
+}
+
+void cp_fab_judge(CpFabWork *work, const CpFabMeasure *measure)
+{
+    CpFabCheckResult *result = &work->results.checks[measure->check];
+    const CpFabLimit *limit = cp_fab_check_limit(&work->profile, measure->check);
+    int64_t value = (int64_t)measure->value + CP_FAB_MEASURE_NM;
+    result->run = true;
+    keep_least(result, measure->value);
+    if (limit == NULL) {
+        cp_fab_block(&work->results, measure->check, CP_FAB_MISSING_LIMIT,
+                     cp_fab_check_name(measure->check));
+        return;
+    }
+    if (limit->min.given && value < limit->min.value) {
+        report(work, measure, CP_FAB_BELOW_LIMIT, limit->min.value);
+    } else if (limit->max.given
+               && (int64_t)measure->value - CP_FAB_MEASURE_NM > limit->max.value) {
+        report(work, measure, CP_FAB_ABOVE_LIMIT, limit->max.value);
+    } else if (!offered(limit, measure->value)) {
+        report(work, measure, CP_FAB_NOT_OFFERED, limit->values[0]);
+    } else if (limit->recommended.given && value < limit->recommended.value) {
+        result->advised++;
+    }
+}
+
+void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure)
+{
+    CpFabMeasure worst = *measure;
+    const CpFabLimit *size = cp_fab_check_limit(&work->profile, measure->check);
+    const CpFabLimit *position = cp_fab_profile_limit(&work->profile, CP_FAB_HOLE_POSITION);
+    cp_fab_count(work, measure->check, 1U);
+    if (size == NULL || position == NULL) {
+        cp_fab_block(&work->results, measure->check, CP_FAB_MISSING_LIMIT,
+                     size == NULL ? cp_fab_check_name(measure->check)
+                         : "hole_position_tolerance");
+        return;
+    }
+    /* No copper is near enough for the largest tolerance. */
+    if (measure->value >= (int32_t)CP_GERBER_MAX_NM) {
+        return;
+    }
+    /* The largest hole at the end of its position tolerance. */
+    worst.value -= size->plus.value / 2 + position->max.value;
+    keep_least(&work->results.checks[measure->check], worst.value);
+    if ((int64_t)worst.value + CP_FAB_MEASURE_NM < 0) {
+        report(work, &worst, CP_FAB_BELOW_LIMIT, 0);
+    }
+}
+
+int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId last)
+{
+    int32_t reach = 0;
+    for (size_t i = (size_t)first; i <= (size_t)last; ++i) {
+        const CpFabLimit *limit = cp_fab_check_limit(&work->profile, (CpFabCheckId)i);
+        if (limit != NULL) {
+            reach = limit->min.value > reach ? limit->min.value : reach;
+            reach = limit->recommended.value > reach ? limit->recommended.value : reach;
+        }
+    }
+    const CpFabLimit *size = cp_fab_check_limit(&work->profile, CP_FAB_NPTH_HOLE_TOLERANCE);
+    const CpFabLimit *position = cp_fab_profile_limit(&work->profile, CP_FAB_HOLE_POSITION);
+    bool holes = (bool)(first <= CP_FAB_NPTH_HOLE_CLEARANCE && last >= CP_FAB_NPTH_HOLE_CLEARANCE);
+    if (holes && size != NULL && position != NULL) {
+        int32_t worst = size->plus.value / 2 + position->max.value;
+        reach = worst > reach ? worst : reach;
+    }
+    return reach;
+}
+
+static void copper_sizes(CpFabWork *work, const CpFabLayer *layer)
+{
+    for (size_t i = layer->first; i < layer->end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        bool pad = (bool)(object->kind == CP_GERBER_FLASH
+                          && object->function == CP_GERBER_FUNCTION_VIA_PAD);
+        bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);
+        if (pad || line) {
+            CpFabMeasure measure = {pad ? CP_FAB_VIA_DIAMETER : CP_FAB_TRACK_WIDTH, object->width,
+                                    object->a, cp_fab_net_name(work, (uint32_t)i),
+                                    work->files.files[layer->file].name};
+            cp_fab_count(work, measure.check, 1U);
+            cp_fab_judge(work, &measure);
+        }
+    }
+}
+
+static CpFabCheckId hole_check(const CpDrillHole *hole)
+{
+    bool slot = (bool)(hole->a.x != hole->b.x || hole->a.y != hole->b.y);
+    if (hole->plated) {
+        return slot ? CP_FAB_SLOT_WIDTH : CP_FAB_HOLE_SIZE;
+    }
+    return slot ? CP_FAB_NPTH_SLOT_WIDTH : CP_FAB_NPTH_HOLE_SIZE;
+}
+
+static void run_checks(CpFabWork *work, CpFabCheckId first, CpFabCheckId last)
+{
+    for (size_t i = (size_t)first; i <= (size_t)last; ++i) {
+        cp_fab_count(work, (CpFabCheckId)i, 0U);
+    }
+}
+
+void cp_fab_check_sizes(CpFabWork *work)
+{
+    run_checks(work, CP_FAB_HOLE_SIZE, CP_FAB_NPTH_SLOT_WIDTH);
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        const CpDrillHole *hole = &work->drills.holes[i];
+        CpFabMeasure measure = {hole_check(hole), hole->diameter, cp_fab_hole_middle(hole),
+                                hole->via ? "via" : "hole", work->files.files[hole->file].name};
+        cp_fab_count(work, measure.check, 1U);
+        cp_fab_judge(work, &measure);
+    }
+    if (!work->drills_ready) {
+        for (size_t i = (size_t)CP_FAB_HOLE_SIZE; i <= (size_t)CP_FAB_NPTH_SLOT_WIDTH; ++i) {
+            cp_fab_block(&work->results, (CpFabCheckId)i, CP_FAB_BLOCKED_BY_FILE, "drill");
+        }
+    }
+    cp_fab_count(work, CP_FAB_TRACK_WIDTH, 0U);
+    cp_fab_count(work, CP_FAB_VIA_DIAMETER, 0U);
+    for (size_t i = 0U; i < work->layer_count; ++i) {
+        copper_sizes(work, &work->layers[i]);
+    }
+    if (work->thickness > 0) {
+        CpFabMeasure measure = {CP_FAB_BOARD_THICKNESS, work->thickness, {0, 0}, "board", ""};
+        cp_fab_count(work, CP_FAB_BOARD_THICKNESS, 1U);
+        cp_fab_judge(work, &measure);
+    } else {
+        cp_fab_block(&work->results, CP_FAB_BOARD_THICKNESS, CP_FAB_BLOCKED_BY_FILE, "gerber_job");
+    }
+}
+
+/* The largest distance from the middle of a hole to its edge. */
+static int32_t hole_reach(const CpFabWork *work)
+{
+    double largest = 0.0;
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        const CpDrillHole *hole = &work->drills.holes[i];
+        double length = hypot((double)hole->a.x - (double)hole->b.x,
+                              (double)hole->a.y - (double)hole->b.y);
+        largest = fmax(largest, (length + (double)hole->diameter) / 2.0);
+    }
+    return (int32_t)ceil(fmin(largest, (double)CP_GERBER_MAX_NM));
+}
+
+static void hole_pair(CpFabWork *work, const CpDrillHole *left, const CpDrillHole *right)
+{
+    CpGerberProbe a = cp_fab_hole_probe(left);
+    CpGerberProbe b = cp_fab_hole_probe(right);
+    CpFabCheckId check = left->via || right->via ? CP_FAB_VIA_HOLE_TO_HOLE : CP_FAB_HOLE_TO_HOLE;
+    double gap = cp_gerber_probe_distance(&a, &b);
+    if (left->to <= right->from || right->to <= left->from
+        || gap > (double)cp_fab_reach(work, check, check)) {
+        return;
+    }
+    CpFabMeasure measure = {check, (int32_t)floor(gap), cp_fab_hole_middle(left),
+                            left->via ? "via" : "hole", right->via ? "via" : "hole"};
+    cp_fab_judge(work, &measure);
+}
+
+/* The holes are in the order of x, so stop at the first one that is too far. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void hole_pairs(CpFabWork *work, size_t index, int64_t window)
+{
+    const CpDrillHole *hole = &work->drills.holes[work->hole_order[index]];
+    int64_t x = cp_fab_hole_middle(hole).x;
+    for (size_t i = index + 1U; i < work->drills.count; ++i) {
+        const CpDrillHole *other = &work->drills.holes[work->hole_order[i]];
+        if ((int64_t)cp_fab_hole_middle(other).x - x > window) {
+            return;
+        }
+        hole_pair(work, hole, other);
+    }
+}
+
+void cp_fab_check_hole_pairs(CpFabWork *work)
+{
+    int64_t window = 2LL * hole_reach(work)
+        + cp_fab_reach(work, CP_FAB_HOLE_TO_HOLE, CP_FAB_VIA_HOLE_TO_HOLE);
+    size_t vias = 0U;
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        vias += work->drills.holes[work->hole_order[i]].via ? 1U : 0U;
+        hole_pairs(work, i, window);
+    }
+    size_t holes = work->drills.count - vias;
+    bool one = (bool)(work->drills.count < 2U);
+    cp_fab_count(work, CP_FAB_VIA_HOLE_TO_HOLE, one ? 0U : vias);
+    cp_fab_count(work, CP_FAB_HOLE_TO_HOLE, holes < 2U ? 0U : holes);
+    for (size_t i = (size_t)CP_FAB_HOLE_TO_HOLE; i <= (size_t)CP_FAB_VIA_HOLE_TO_HOLE; ++i) {
+        CpFabCheckId check = (CpFabCheckId)i;
+        if (!work->drills_ready) {
+            cp_fab_block(&work->results, check, CP_FAB_BLOCKED_BY_FILE, "drill");
+        } else if (work->results.checks[check].examined > 0U
+                   && cp_fab_check_limit(&work->profile, check) == NULL) {
+            cp_fab_block(&work->results, check, CP_FAB_MISSING_LIMIT, cp_fab_check_name(check));
+        }
+    }
+}

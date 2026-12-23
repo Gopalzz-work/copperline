@@ -1,0 +1,99 @@
+# Check of fabrication packages (#71).
+copperline_part(fab
+  SOURCES
+    engine/src/drill_read.c
+    engine/src/fab_access.c
+    engine/src/fab_board.c
+    engine/src/fab_board_holes.c
+    engine/src/fab_board_outline.c
+    engine/src/fab_check.c
+    engine/src/fab_cli.c
+    engine/src/fab_connect.c
+    engine/src/fab_copper.c
+    engine/src/fab_files.c
+    engine/src/fab_holes.c
+    engine/src/fab_json.c
+    engine/src/fab_limits.c
+    engine/src/fab_netlist.c
+    engine/src/fab_outline.c
+    engine/src/fab_package.c
+    engine/src/fab_parts.c
+    engine/src/fab_place.c
+    engine/src/fab_placement.c
+    engine/src/fab_profile.c
+    engine/src/fab_report.c
+    engine/src/fab_result.c
+    engine/src/fab_rotation.c
+    engine/src/fab_same.c
+    engine/src/fab_spacing.c
+    engine/src/fab_table.c
+    engine/src/gerber_grid.c
+    engine/src/gerber_macro.c
+    engine/src/gerber_read.c
+    engine/src/gerber_store.c
+    engine/src/json_scan.c
+    engine/src/json_tree.c
+    engine/src/json_write.c
+    engine/src/sha256.c
+    engine/src/sink.c
+
+  COMMAND check
+    HEADER engine/src/fab_cli.h
+    HANDLER cp_fab_cli_run
+    ACCEPTS cp_fab_cli_accepts
+    USAGE "check package <directory> --profile <profile.json> [--board <board.kicad_pcb>] [--rotations <records.json>] [--access <plan.json>]"
+          "check same-package <directory> <directory>"
+          "check fab-profile <profile.json>"
+          "check rotations <records.json>"
+  COMMAND export
+    HEADER engine/src/fab_cli.h
+    HANDLER cp_fab_cli_run
+    ACCEPTS cp_fab_cli_accepts
+    USAGE "export placement <placement.csv> --rotations <records.json> --output <new.csv>"
+
+  FUZZ fab-gerber
+    FILES engine/tests/fuzz_fab.c
+    FUNCTION cp_fuzz_fab_gerber
+  FUZZ fab-drill
+    FILES engine/tests/fuzz_fab.c
+    FUNCTION cp_fuzz_fab_drill
+  FUZZ fab-netlist
+    FILES engine/tests/fuzz_fab.c
+    FUNCTION cp_fuzz_fab_netlist
+  FUZZ fab-table
+    FILES engine/tests/fuzz_fab.c
+    FUNCTION cp_fuzz_fab_table
+  FUZZ fab-profile
+    FILES engine/tests/fuzz_fab.c
+    FUNCTION cp_fuzz_fab_profile
+
+  PROGRAM copperline-fab-tests
+    FILES engine/tests/test_fab.c
+
+  CASE unit_fab
+    RUN copperline-fab-tests
+    ARGS "@SOURCE_DIR@/fixtures/fab"
+    TIMEOUT 60
+  CASE installed_fab_package
+    SCRIPT engine/tests/case_fab_package.cmake
+    TIMEOUT 120
+  CASE installed_fab_documents
+    SCRIPT engine/tests/case_fab_documents.cmake
+    TIMEOUT 60
+  CASE installed_fab_profile
+    SCRIPT engine/tests/case_fab_profile.cmake
+    TIMEOUT 60
+  CASE installed_fab_rotation
+    SCRIPT engine/tests/case_fab_rotation.cmake
+    TIMEOUT 60
+  CASE installed_fab_round
+    SCRIPT engine/tests/case_fab_round.cmake
+    TIMEOUT 60
+  CASE installed_fab_usage
+    SCRIPT engine/tests/case_fab_usage.cmake
+    TIMEOUT 60
+  CASE installed_fab_real_kicad
+    SCRIPT engine/tests/case_fab_real_kicad.cmake
+    REAL_KICAD
+    TIMEOUT 120
+)

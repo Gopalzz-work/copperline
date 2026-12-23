@@ -1,0 +1,311 @@
+{
+  "schema": "copperline.fab-profile.v1",
+  "process": "JLCPCB FR-4",
+  "revision": "2026-12-23",
+  "sources": [
+    {
+      "id": "capabilities",
+      "document": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "read": "2026-12-23"
+    }
+  ],
+  "boards": [
+    {
+      "id": "2-layer-1oz",
+      "layers_min": 1,
+      "layers_max": 2,
+      "outer_copper_oz": 1
+    },
+    {
+      "id": "2-layer-2oz",
+      "layers_min": 1,
+      "layers_max": 2,
+      "outer_copper_oz": 2
+    },
+    {
+      "id": "multilayer-1oz",
+      "layers_min": 3,
+      "layers_max": 32,
+      "outer_copper_oz": 1,
+      "inner_copper_oz": [0.5, 1]
+    },
+    {
+      "id": "multilayer-2oz",
+      "layers_min": 3,
+      "layers_max": 32,
+      "outer_copper_oz": 2,
+      "inner_copper_oz": [0.5, 1, 2]
+    }
+  ],
+  "limits": [
+    {
+      "id": "board_length",
+      "boards": ["2-layer-1oz", "2-layer-2oz"],
+      "min": 3,
+      "max": 670,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of a 2-layer board: 670 x 600 mm. The page also has 1020 x 600 mm for some orders. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_length",
+      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "min": 3,
+      "max": 663,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of a multilayer board: 663 x 593 mm. The page also has 1016 x 596 mm for some orders. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_width",
+      "boards": ["2-layer-1oz", "2-layer-2oz"],
+      "min": 3,
+      "max": 600,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of a 2-layer board: 670 x 600 mm. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_width",
+      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "min": 3,
+      "max": 593,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of a multilayer board: 663 x 593 mm. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_thickness",
+      "values": [0.4, 0.6, 0.8, 1.0, 1.2, 1.6, 2.0],
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Board thickness: these values. 2.5 mm and more are only for 12 layers and more, so they are not here."
+    },
+    {
+      "id": "track_width",
+      "boards": ["2-layer-1oz"],
+      "min": 0.1,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 1 oz, 1 or 2 layers"
+    },
+    {
+      "id": "track_width",
+      "boards": ["2-layer-2oz"],
+      "min": 0.16,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 2 oz, 2 layers"
+    },
+    {
+      "id": "track_width",
+      "boards": ["multilayer-1oz"],
+      "min": 0.09,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 1 oz, multilayer"
+    },
+    {
+      "id": "track_width",
+      "boards": ["multilayer-2oz"],
+      "min": 0.15,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 2 oz, multilayer"
+    },
+    {
+      "id": "clearance",
+      "boards": ["2-layer-1oz"],
+      "min": 0.1,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 1 oz, 1 or 2 layers"
+    },
+    {
+      "id": "clearance",
+      "boards": ["2-layer-2oz"],
+      "min": 0.16,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 2 oz, 2 layers"
+    },
+    {
+      "id": "clearance",
+      "boards": ["multilayer-1oz"],
+      "min": 0.09,
+      "recommended": 0.1,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 1 oz, multilayer. A pad has 0.1 mm to a track; Copperline does not separate the two."
+    },
+    {
+      "id": "clearance",
+      "boards": ["multilayer-2oz"],
+      "min": 0.15,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum track width and spacing, 2 oz, multilayer"
+    },
+    {
+      "id": "hole_size",
+      "min": 0.15,
+      "max": 6.3,
+      "recommended": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Drill diameter 0.15 to 6.3 mm. 0.2 mm is preferred for a via. 0.1 mm has restrictions, so it is not here."
+    },
+    {
+      "id": "npth_hole_size",
+      "min": 0.5,
+      "max": 6.3,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum hole without plating 0.50 mm. Drill diameter up to 6.3 mm."
+    },
+    {
+      "id": "slot_width",
+      "min": 0.5,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum plated slot 0.5 mm. The page also has 0.35 mm for multilayer boards, but a remark on it says 0.5 mm."
+    },
+    {
+      "id": "npth_slot_width",
+      "min": 1.0,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum slot without plating 1.0 mm"
+    },
+    {
+      "id": "via_diameter",
+      "min": 0.25,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum via hole and diameter 0.15 mm and 0.25 mm"
+    },
+    {
+      "id": "annular_width",
+      "boards": ["2-layer-1oz"],
+      "min": 0.18,
+      "recommended": 0.25,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Annular ring of a plated hole, 1 oz, 2 layers"
+    },
+    {
+      "id": "annular_width",
+      "boards": ["multilayer-1oz"],
+      "min": 0.15,
+      "recommended": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Annular ring of a plated hole, 1 oz, multilayer"
+    },
+    {
+      "id": "annular_width",
+      "boards": ["2-layer-2oz", "multilayer-2oz"],
+      "min": 0.254,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Annular ring of a plated hole, 2 oz"
+    },
+    {
+      "id": "via_annular_width",
+      "min": 0.05,
+      "recommended": 0.075,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "The via diameter must be 0.1 mm larger than the hole, and 0.15 mm is preferred. The ring is half of this."
+    },
+    {
+      "id": "hole_to_hole",
+      "min": 0.45,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Hole to hole clearance of pads with different nets"
+    },
+    {
+      "id": "via_hole_to_hole",
+      "min": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Hole to hole clearance of vias"
+    },
+    {
+      "id": "hole_clearance",
+      "min": 0.28,
+      "recommended": 0.35,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Plated hole to track"
+    },
+    {
+      "id": "via_hole_clearance",
+      "min": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Via hole to track"
+    },
+    {
+      "id": "npth_hole_clearance",
+      "min": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Hole without plating to track"
+    },
+    {
+      "id": "inner_hole_clearance",
+      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "min": 0.3,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Inner layer: plated hole to copper"
+    },
+    {
+      "id": "inner_via_hole_clearance",
+      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "min": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Inner layer: via hole to copper"
+    },
+    {
+      "id": "edge_clearance",
+      "min": 0.2,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Copper to a routed board edge. The value for a V-cut is 0.4 mm and is not here."
+    },
+    {
+      "id": "silk_line_width",
+      "recommended": 0.15,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Minimum line width of the legend. It is advice here: a thin line can be hard to read, but it does not change the circuit."
+    },
+    {
+      "id": "silk_clearance",
+      "recommended": 0.15,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Pad to silkscreen. It is advice here, for the same reason."
+    },
+    {
+      "id": "plated_hole_tolerance",
+      "plus": 0.13,
+      "minus": 0.08,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Finished size of a plated hole: +0.13 mm and -0.08 mm"
+    },
+    {
+      "id": "hole_position_tolerance",
+      "max": 0.075,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Hole position tolerance 0.075 mm"
+    }
+  ],
+  "bom_fields": ["LCSC"]
+}

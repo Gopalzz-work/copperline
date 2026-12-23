@@ -1,0 +1,281 @@
+# Check of fabrication files
+
+Copperline checks the files that go to a board fabricator before you order the board. It reads the files again and compares them with each other, with the board and with the limits of the fabricator. It does not need a KiCad installation, and it never changes the package or the board.
+
+| Question | Section |
+| --- | --- |
+| How do I run the check? | [Commands](#commands) |
+| Which files does a package need? | [Files of a package](#files-of-a-package) |
+| What does each check compare? | [Checks](#checks) |
+| How do I use another fabricator? | [Fabrication profiles](#fabrication-profiles) |
+| How do I correct the rotation of a part? | [Rotation records](#rotation-records) |
+| How do I plan the tests of the first board? | [Test access](#test-access) |
+| What does a code mean, and what is the next step? | [Codes](#codes) |
+| What does the check not find? | [Limits of the check](#limits-of-the-check) |
+
+Copperline does not make the package yet. [Export the files with KiCad](#export-the-files). The command that exports a package and proves the board with KiCad is a later part of [issue #71](https://github.com/Gopalzz-work/copperline/issues/71). Until then, the check `kicad_proof` is always NOT CHECKED.
+
+## Commands
+
+```text
+copperline check package <directory> --profile <profile.json>
+    [--board <board.kicad_pcb>] [--rotations <records.json>] [--access <plan.json>]
+copperline check same-package <directory> <directory>
+copperline check fab-profile <profile.json>
+copperline check rotations <records.json>
+copperline export placement <placement.csv> --rotations <records.json> --output <new.csv>
+```
+
+Each command writes one JSON document. All lengths in a report are millimetres.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | All checks passed. |
+| `2` | An input cannot be used. The document names the item and the reason. |
+| `3` | A check failed, or a check is NOT CHECKED. `check package` always ends with `3` until `kicad_proof` exists, so read `ok` and `not_checked`. |
+
+`check package` has the result `ok` when no check failed, and `complete` when no check is open. A package is ready only when both are `true`. `failures` comes first, then `not_checked` with a reason and the next step for each item. `checks` has the state of each check, the number of its objects and the lowest value that it found. A check that looked at no object is never a pass.
+
+Give `--board` always when you have the board. Without it, Copperline compares the files only with each other.
+
+`check same-package` compares two exports of the same board. It ignores only the lines with a date and the record of the package. All other bytes must be equal.
+
+## Export the files
+
+These commands of KiCad 10 make the files that the check reads. Use an empty directory.
+
+```sh
+kicad-cli pcb export gerbers -l F.Cu,In1.Cu,In2.Cu,B.Cu,F.Paste,B.Paste,F.Silkscreen,B.Silkscreen,F.Mask,B.Mask,Edge.Cuts -o out/ board.kicad_pcb
+kicad-cli pcb export drill --excellon-separate-th -o out/ board.kicad_pcb
+kicad-cli pcb export pos --format csv --units mm --exclude-dnp -o out/board-pos.csv board.kicad_pcb
+kicad-cli pcb export ipcd356 -o out/board.d356 board.kicad_pcb
+kicad-cli pcb export step -o out/board.step board.kicad_pcb
+kicad-cli pcb export pdf --mode-single -l F.Fab,F.Courtyard,Edge.Cuts -o out/board-assembly.pdf board.kicad_pcb
+kicad-cli pcb render --side top -o out/board-top.png board.kicad_pcb
+kicad-cli sch export bom --exclude-dnp --fields "Reference,Value,Footprint,QUANTITY,DNP,LCSC" --labels "Refs,Value,Footprint,Qty,DNP,LCSC" -o out/board-bom.csv board.kicad_sch
+```
+
+To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`.
+
+## Files of a package
+
+Copperline finds the function of a file from its type and its content. The first part of the name is not used.
+
+| File | Found by |
+| --- | --- |
+| Copper, mask, paste, silkscreen and outline | `.g*`, for example `.gtl` or `.gbr`, with the Gerber X2 attribute `TF.FileFunction` |
+| Drill files | `.drl` in the Excellon format |
+| Gerber job file | `.gbrjob` |
+| Netlist | IPC-D-356, `.d356` or `.ipc` |
+| Placement | CSV with the columns for the reference, position, rotation and side |
+| BOM | CSV with the columns for the reference, value and footprint |
+| 3D model, assembly drawing and picture | `.step`, `.stp`, `.pdf`, `.png`, `.jpg`, `.jpeg` or `.svg` |
+| Record of the package | `copperline-package.json` |
+
+A missing file, a second file with the same function and an unknown file are failures. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result.
+
+## Checks
+
+| Check | Comparison |
+| --- | --- |
+| `files` | All necessary files are there one time and can be read. |
+| `record` | The files and the board have the SHA-256 values of the record. |
+| `layers` | The copper layers are complete and agree with the job file. |
+| `export` | All files come from one project, revision and origin. |
+| `drill` | The holes of the drill files, the netlist and the board are equal in both directions. |
+| `connections` | The copper of the Gerber files and the holes connect the pads of each net, and no two nets. |
+| `copper` | Each track, via, pad and filled zone of the board is in the Gerber files, and the files have no other copper. This finds a changed fill or teardrop. |
+| `outline` | The board and the outline file have the same lines. |
+| `placement` | Each part has the position, side and rotation of the board. |
+| `rotation` | Pin 1 of the part and of the model of the assembler are at the same place. |
+| `bom` | The BOM and the placement have the same parts, and the necessary fields have a value. |
+| `test_access` | A probe can touch each net of the plan. |
+| `kicad_proof` | Always NOT CHECKED until Copperline can export the package. |
+
+The other checks have the name of a [limit](#limits). A measured distance can be 0.001 mm too small, because a drill file has steps of 0.001 mm. So a value fails only when it is more than 0.001 mm out of the limit.
+
+## Fabrication profiles
+
+A profile has the limits of one process of one fabricator. `profiles/fab-jlcpcb.json` is the profile for JLCPCB FR-4 boards. Its values come from the capability page of JLCPCB, read on 23 December 2026. Read the page again before an order, because a fabricator can change it.
+
+### Write a custom profile
+
+1. Copy `profiles/fab-jlcpcb.json` to a new file outside the package.
+2. Change `process`, `revision` and `sources`. Each source has an `id`, a `document` and the date `read`.
+3. Write one entry in `boards` for each group of layers and outer copper that has its own limits.
+4. Write each limit with `unit` `mm`, its `source` and the `evidence`: the words or the place in the document.
+5. Leave out a limit that the fabricator does not state. Never copy the value from another profile.
+6. Run `check fab-profile`. For each kind of board, `missing_limits` lists the limits without a value.
+
+Copperline uses only the profile that you give. A limit without a value is NOT CHECKED for that field, and the other fields stay checked. A profile without an entry for the layers and copper of the board judges no limit.
+
+A limit can have these members:
+
+| Member | Meaning |
+| --- | --- |
+| `min`, `max` | The board fails outside of these values. |
+| `recommended` | A lower value is counted as `advised` and is not a failure. |
+| `values` | The only values that the fabricator offers. |
+| `plus`, `minus` | The tolerance of a hole diameter. |
+| `boards` | The kinds of boards for this limit. Without it, the limit is for all of them. |
+
+### Limits
+
+| Limit | Measured value |
+| --- | --- |
+| `board_length`, `board_width` | The longer and the shorter side of the outline |
+| `board_thickness` | The thickness in the job file |
+| `track_width` | Width of each track and arc |
+| `clearance` | Distance between copper of different nets on one layer |
+| `hole_size`, `npth_hole_size` | Diameter of a hole with and without plating |
+| `slot_width`, `npth_slot_width` | Width of a slot with and without plating |
+| `via_diameter` | Copper diameter of a via |
+| `annular_width`, `via_annular_width` | Least copper ring at a pad and at a via |
+| `hole_to_hole`, `via_hole_to_hole` | Distance between the edges of two holes. The second one is for each pair with a via. |
+| `hole_clearance`, `via_hole_clearance`, `npth_hole_clearance` | Distance from the hole edge to copper of another net |
+| `inner_hole_clearance`, `inner_via_hole_clearance` | The same distance on inner layers |
+| `edge_clearance` | Distance from copper to the board edge |
+| `silk_line_width`, `silk_clearance` | Width of a legend line, and its distance to a mask opening |
+| `plated_hole_tolerance`, `npth_hole_tolerance` | See below |
+| `hole_position_tolerance` | Largest position error of a hole (`max`) |
+
+The tolerance checks use the worst hole: the largest diameter (`plus`) at the end of the position tolerance. For a plated hole, that hole must stay in its copper pad. For a hole without plating, it must not touch copper. The check needs both the tolerance of the diameter and `hole_position_tolerance`.
+
+## Rotation records
+
+An assembler can have another zero position for a part than KiCad. A wrong rotation puts a part on the board in the wrong direction. Copperline corrects a rotation only from a record that a person reviewed. A part without such a record is listed as NOT CHECKED.
+
+```json
+{
+  "schema": "copperline.rotation-records.v1",
+  "assembler": "Name of the assembler",
+  "records": [
+    {
+      "footprint": "SOT-23",
+      "side": "top",
+      "correction": 180,
+      "pin": "1",
+      "pin_angle": 135,
+      "turns": "counterclockwise",
+      "source": "The part model in the viewer of the assembler, with its date",
+      "evidence": "With rotation 0, pin 1 is at the top left"
+    }
+  ]
+}
+```
+
+- `footprint` is the name in the placement file. `value` is optional. A record with a value has priority over a record without one.
+- `correction` is added to the rotation of KiCad, in degrees.
+- `pin_angle` is the direction from the middle of the part to the pin when the assembler uses the rotation 0: 0 is right, 90 is up, seen from the top of the board. `turns` is the direction in which the assembler turns the part.
+- Choose a pin that is not in the middle of the part. Without pin 1 in another place, the record cannot find the direction.
+
+To review a record, compare it with the model of the assembler. Run `check rotations`: it gives the `digest` of each record. Then add this member with your own name:
+
+```json
+"review": {"reviewer": "Your name", "date": "2026-12-23", "digest": "fnv1a64:..."}
+```
+
+After each change of the record the digest is another one, and the review is not valid. An agent must not write a review for a person. Copperline has no records of its own, because none is reviewed yet.
+
+`export placement` writes a new file with the corrected rotations and the column names of JLCPCB. It never replaces a file. Its report lists the parts without a reviewed record; their rotation stays the same. Put the corrected file in the package in the place of the KiCad file, and give the same records with `--rotations`. The check then compares the corrected rotation with the board, and pin 1 with the record.
+
+## Test access
+
+The plan of the first tests lists each net that a test needs:
+
+```json
+{
+  "schema": "copperline.test-access.v1",
+  "probe_diameter": 1,
+  "nets": [
+    {"net": "GND", "method": "probe"},
+    {"net": "LED_A", "method": "other", "evidence": "The LED is on when the net is good."}
+  ]
+}
+```
+
+For `probe`, a pad or via of the net must be at least as large as the probe, with an opening in the mask at the same place. For `other`, write how the test finds a fault of the net. Net names are the names in the Gerber files.
+
+## Codes
+
+| Code | Meaning | Next step |
+| --- | --- | --- |
+| `missing_file` | The package does not have this file. | Export the complete package again from the approved board. |
+| `duplicate_file` | Two files of the package have the same function. | Remove the old file, or export the package to an empty directory. |
+| `unexpected_file` | The file is not a part of a fabrication package. | Remove the file, or export the package to an empty directory. |
+| `unreadable_file` | The file cannot be read completely. | Export the complete package again from the approved board. |
+| `hash_mismatch` | The file is not the one in the package record. | Export the complete package again from the approved board. |
+| `not_in_record` | The package record does not list this file. | Remove the file, or export the package to an empty directory. |
+| `board_changed` | The package record is for other bytes of the board. | Export the complete package again from the approved board. |
+| `job_mismatch` | The file and the Gerber job file do not agree. | Export the complete package again from the approved board. |
+| `layer_order` | The copper layers are not a complete sequence from top to bottom. | Export the complete package again from the approved board. |
+| `other_export` | The file comes from another project or revision, or it uses another origin. | Export the complete package again from the approved board. |
+| `hole_missing` | No drill file has this hole of the netlist. | Export the complete package again from the approved board. |
+| `hole_extra` | The netlist does not have this hole. | Export the complete package again from the approved board. |
+| `point_without_copper` | The Gerber file has no copper at this pad of the netlist. | Look for exchanged or old Gerber files, then export the package again. |
+| `open_net` | The copper in the Gerber and drill files does not connect all pads of the net. | Complete the connection on the board, then export the package again. |
+| `short_circuit` | The copper in the Gerber and drill files connects two nets. | Separate the nets on the board. If a net tie connects them, use --board to name the board. |
+| `track_missing` | The Gerber file does not have this track of the board. | Export the complete package again from the approved board. |
+| `fill_differs` | The Gerber file does not have this filled zone or teardrop of the board. | Export the approved board without a new zone fill, or approve the new fill. |
+| `via_differs` | The drill or Gerber files do not have this via of the board. | Export the complete package again from the approved board. |
+| `pad_differs` | The Gerber file does not have this pad of the board. | Export the complete package again from the approved board. |
+| `copper_extra` | The Gerber file has copper that is not on the board. | Export the complete package again from the approved board. |
+| `outline_missing` | The outline file does not have this line of the board outline. | Export the complete package again from the approved board. |
+| `outline_extra` | The outline file has a line that is not on the board. | Export the complete package again from the approved board. |
+| `part_missing` | The placement file does not have this part of the board. | Export the complete package again from the approved board. |
+| `part_extra` | The board does not have this part of the placement file. | Export the complete package again from the approved board. |
+| `part_position` | The part has another position on the board. | Export the complete package again from the approved board. |
+| `part_side` | The part is on the other side of the board. | Export the complete package again from the approved board. |
+| `part_rotation` | The part has another rotation on the board. | Export the placement file again. When there are rotation records, use export placement to correct it. |
+| `pin_1_mismatch` | The rotation and its record do not put pin 1 on the pad of pin 1. | Compare the record with the part model of the assembler, then correct and review the record. |
+| `bom_part_missing` | The BOM does not have this part of the board. | Export the BOM again. |
+| `bom_part_extra` | The board does not have this part of the BOM. | Export the BOM again. |
+| `bom_field_empty` | A necessary field of the BOM is empty. | Complete the field in the schematic, then export the BOM again. |
+| `bom_footprint` | The BOM and the placement file have different footprints for this part. | Export the complete package again from the approved board. |
+| `no_test_access` | No open test pad, plated pad or via of this net is large enough for a probe. | Add a test point, or record another method that finds the fault. |
+| `below_limit` | The value is below the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
+| `above_limit` | The value is above the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
+| `not_offered` | The fabrication profile does not offer this value. | Change the board, or use a profile of a process that can make it. |
+| `outside_board` | The object is outside the board outline. | Change the board, or use a profile of a process that can make it. |
+| `open_outline` | The board outline is not one closed line. | Close the outline on the Edge.Cuts layer, then export the package again. |
+| `content_differs` | The file has other content in the second export, not only another date. | Look for a change of the board, the settings or the KiCad version between the exports. |
+| `not_run` | The check did not run. | Correct the other findings first. |
+| `nothing_examined` | The package has no object for this check. | Make sure that the package is complete. |
+| `missing_input` | The check needs an input that is not there. | Give the named input. |
+| `missing_limit` | The fabrication profile does not state this limit. | Ask the fabricator, then add the limit with its source to the profile. |
+| `blocked_by_file` | The check needs a file that is missing or cannot be read. | Correct the named file first. |
+| `clear_image` | A Gerber file removes material from its image. Copperline does not calculate such an image. | Examine the named file in a Gerber viewer. |
+| `rounded_coordinates` | The Gerber file has fewer than 6 decimals, so it cannot be equal to the board. | Export the Gerber files with a precision of 6. |
+| `copper_graphics` | The board has drawings on a copper layer. Copperline does not compare them. | Examine the drawings in a Gerber viewer. |
+| `unknown_rotation` | No rotation record covers this part. | Compare the part with the model of the assembler, then add a reviewed record. |
+| `rotation_not_reviewed` | The rotation record of this part has no valid review. | Compare the record with the part model of the assembler, then review it. |
+| `no_pin_direction` | The part has no pad of the pin in the record, or the pad is in the middle of the part. | Name another pin in the rotation record. |
+| `limit_reached` | The package is larger than a documented limit of this check. | Use another tool for this check. |
+| `no_kicad_proof` | The package has no proof of the ERC, the DRC, the unrouted connections and the schematic parity. | Do these checks in KiCad before you release the package. |
+
+## Limits of the check
+
+The check has these fixed limits. A package that is larger gives `limit_reached` and never a pass.
+
+| Item | Largest number |
+| --- | --- |
+| Files, and size of one file | 128 files, 64 MiB |
+| Copper layers | 64 |
+| Gerber objects, and points of them, in all layers | 524,288 and 4,194,304 |
+| Holes, and points of the netlist | 65,536 and 131,072 |
+| Lines of the outline | 8,192 |
+| Placed parts, and rotation records | 16,384 and 1,024 |
+| Size of a profile, record or plan | 256 KiB |
+
+The check does not find these faults:
+
+- **Mask bridges:** the width of the mask between two openings.
+- **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
+- **Special edges:** castellated holes, V-cuts, milled plated edges and panels.
+- **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
+- **Curves and round corners of the outline:** the check compares some points and the box of the shape, not each point.
+- **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.
+
+Copperline refuses these Gerber files, because KiCad does not write them: polygon apertures (`P`), step and repeat, aperture blocks, image rotation and mirroring. A file with a clear image (`%LPC*%`) on copper is read, but its copper stays NOT CHECKED.
+
+The check does not replace a look at the files in the viewer of the fabricator before you pay.

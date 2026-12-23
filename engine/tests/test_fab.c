@@ -1,0 +1,490 @@
+/* Unit tests for the readers and the geometry of the fabrication check.
+ * Usage: copperline-fab-tests <fixtures/fab directory> */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/drill_read.h"
+#include "../src/fab_netlist.h"
+#include "../src/fab_table.h"
+#include "../src/gerber_grid.h"
+#include "../src/gerber_macro.h"
+#include "../src/gerber_read.h"
+
+enum { TEXT_CAP = 262144, MM = 1000000, ROUNDS = 12, RANDOM_OBJECTS = 60 };
+
+static int failures = 0;
+static CpGerberStore store;
+static CpGerberTables tables;
+static CpGerberGrid grid;
+static CpGerberHits hits;
+static CpDrillList drills;
+static CpFabNetlist netlist;
+static CpGerberFile file;
+static CpGerberError error;
+static char scratch[TEXT_CAP];
+static char input[TEXT_CAP];
+
+static void check(bool ok, const char *label)
+{
+    if (!ok) {
+        failures++;
+        printf("FAIL %s (line %u: %s)\n", label, (unsigned)error.line,
+               error.message == NULL ? "" : error.message);
+    }
+}
+
+static bool near(double left, double right, double step)
+{
+    return fabs(left - right) <= step;
+}
+
+static bool gerber(const char *text, size_t len)
+{
+    cp_gerber_store_init(&store);
+    return cp_gerber_read(text, len, 7U, &tables, &store, &file, &error);
+}
+
+/* A complete file with 6 decimals in millimetres around body. */
+static bool gerber_body(const char *body)
+{
+    int written = snprintf(scratch, sizeof scratch,
+        "%%TF.FileFunction,Copper,L1,Top*%%\n%%FSLAX46Y46*%%\nG04 test*\n%%MOMM*%%\n"
+        "%%LPD*%%\nG01*\n%sM02*\n", body);
+    return written > 0 && (size_t)written < sizeof scratch && gerber(scratch, (size_t)written);
+}
+
+static double gap_at(double x, double y, uint32_t object)
+{
+    CpGerberPoint at = {(int32_t)lround(x * MM), (int32_t)lround(y * MM)};
+    CpGerberProbe probe = {at, at, 0};
+    return cp_gerber_probe_gap(&store, &probe, object) / MM;
+}
+
+/* The distance from a location to an object, in mm. */
+static void distance(double x, double y, double expected, const char *label)
+{
+    bool ok = store.object_count > 0U && near(gap_at(x, y, 0U), expected, 0.0006);
+    if (!ok) {
+        printf("  distance at %g %g: %g, expected %g\n", x, y,
+               store.object_count > 0U ? gap_at(x, y, 0U) : -1.0, expected);
+    }
+    check(ok, label);
+}
+
+static void test_apertures(void)
+{
+    check(gerber_body("%ADD10C,2*%\nD10*\nX1000000Y2000000D03*\n"), "circle");
+    check(file.decimals == 6U && file.end_object == 1U && store.objects[0].file == 7U, "one object");
+    check(store.objects[0].kind == CP_GERBER_FLASH && store.objects[0].width == 2 * MM, "flash");
+    distance(5, 2, 3, "right of a circle");
+    distance(1, 2, -1, "middle of a circle");
+    check(gerber_body("%ADD11R,2X1*%\nD11*\nX0Y0D03*\n"), "rectangle");
+    distance(2, 0, 1, "right of a rectangle");
+    distance(0, 1.5, 1, "above a rectangle");
+    distance(1.3, 0.9, 0.5, "corner of a rectangle");
+    check(gerber_body("%ADD12O,3X1*%\nD12*\nX0Y0D03*\n"), "obround");
+    distance(2, 0, 0.5, "end of an obround");
+    distance(1.4, 0.8, sqrt(0.16 + 0.64) - 0.5, "corner of an obround");
+    check(gerber_body("%ADD10C,2X1*%\nD10*\nX0Y0D03*\n") == (error.status == CP_GERBER_OK),
+          "a hole in an aperture is read or refused");
+}
+
+static void test_macros(void)
+{
+    check(gerber_body("%AMM1*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro circle");
+    distance(3, 0, 1, "macro circle");
+    check(gerber_body("%AMM1*1,1,2,1,0,90*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "turned macro circle");
+    distance(0, 3, 1, "turned macro circle");
+    check(gerber_body("%AMM1*20,1,1,0,0,4,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro line");
+    distance(5, 0, 1, "macro line");
+    distance(2, 1, 0.5, "side of a macro line");
+    check(gerber_body("%AMM1*21,1,$1,$2,0,0,$3*%\n%ADD10M1,4X2X90*%\nD10*\nX0Y0D03*\n"),
+          "macro rectangle with parameters");
+    distance(2, 0, 1, "turned macro rectangle");
+    distance(0, 3, 1, "top of the turned macro rectangle");
+    check(gerber_body("%AMM1*4,1,3,0,0,2,0,2,2,0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
+          "macro outline");
+    distance(3, 1, 1, "macro outline");
+    distance(0, 1, sqrt(0.5), "side of a macro outline");
+    check(gerber_body("%AMM1*5,1,4,0,0,2,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"), "macro polygon");
+    distance(2, 0, 1, "macro polygon");
+    check(gerber_body("%AMM1*0 a comment*$3=$1x2+$2/4-(1)*1,1,$3,0,0*%\n%ADD10M1,1X4*%\nD10*\nX0Y0D03*\n"),
+          "calculation in a macro");
+    distance(2, 0, 1, "calculation in a macro");
+    static const char *const refused[] = {
+        "%AMM1*1,0,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*7,0,0,2,1,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*1,1,$9x*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*1,1,((2),0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*1,1,1/0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*4,1,900,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*20,1,1,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*0 a comment*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%ADD10M9*%\nD10*\nX0Y0D03*\n"};
+    for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
+        check(!gerber_body(refused[i]) && error.status != CP_GERBER_OK, refused[i]);
+    }
+}
+
+static void test_draws(void)
+{
+    check(gerber_body("%ADD10C,0.5*%\nD10*\nX0Y0D02*\nX4000000D01*\n"), "line");
+    check(store.objects[0].kind == CP_GERBER_LINE && store.objects[0].width == MM / 2
+          && store.objects[0].b.x == 4 * MM, "ends of a line");
+    distance(2, 1, 0.75, "line");
+    distance(5, 0, 0.75, "end of a line");
+    /* A quarter circle around 0 0 from 2 0 to 0 2. */
+    check(gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX2000000Y0D02*\nG03*\nX0Y2000000I-2000000J0D01*\n"),
+          "arc");
+    check(store.objects[0].kind == CP_GERBER_ARC, "kind of an arc");
+    distance(0, 0, 1.9, "center of an arc");
+    distance(2, 2, 2 * sqrt(2) - 2 - 0.1, "outside of an arc");
+    check(gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX2000000Y0D02*\nG02*\nX0Y2000000I-2000000J0D01*\n"),
+          "clockwise arc");
+    distance(-2, 0, -0.1, "long way of an arc");
+    distance(sqrt(2), sqrt(2), 2 * sin(3.14159265358979 / 8) * 2 - 0.1, "open part of an arc");
+    check(gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX2000000Y0D02*\nG03*\nX2000000Y0I-2000000J0D01*\n"),
+          "full circle");
+    distance(-3, 0, 0.9, "full circle");
+    distance(0, 0, 1.9, "inside of a full circle");
+    check(gerber_body("G36*\nX0Y0D02*\nX4000000D01*\nY3000000D01*\nX0D01*\nY0D01*\nG37*\n"), "region");
+    check(store.objects[0].kind == CP_GERBER_REGION, "kind of a region");
+    distance(2, 1, -1, "inside of a region");
+    distance(6, 1, 2, "outside of a region");
+}
+
+static void test_state(void)
+{
+    check(gerber_body("%TO.N,VCC*%\n%TO.P,R1,2,x*%\n%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,1*%\n%TD*%\n"
+                      "D10*\n%TO.N,A\\u0042*%\n%TO.P,R1,2*%\nX0Y0D03*\n%TD*%\nX1Y0D03*\n"), "attributes");
+    check(store.object_count == 2U, "two flashes");
+    check(strcmp(&store.names[store.objects[0].part], "R1") == 0
+          && strcmp(&store.names[store.objects[0].pin], "2") == 0, "pin");
+    check(store.objects[0].function == CP_GERBER_FUNCTION_SMD_PAD, "aperture function");
+    check(store.objects[1].net == 0U && store.objects[1].part == 0U, "deleted attributes");
+    check(strcmp(file.function, "Copper,L1,Top") == 0, "file function");
+    check(gerber_body("%ADD10C,1*%\nD10*\n%LPC*%\nX0Y0D03*\n") && file.clear_objects == 1U, "clear object");
+    static const char inches[] = "%FSLAX23Y23*%\n%MOIN*%\n%ADD10C,0.1*%\nD10*\nX1000Y0D03*\nM02*\n";
+    check(gerber(inches, sizeof inches - 1U) && file.decimals == 3U, "inches");
+    check(store.objects[0].a.x == 25400000 && store.objects[0].width == 2540000, "inches to mm");
+}
+
+static void test_bad_gerber(void)
+{
+    static const char *const bodies[] = {
+        "D10*\nX0Y0D03*\n", "%ADD10C,1*%\nX0Y0D03*\n", "%ADD10C,1*%\nD10*\nX0Y0*\n",
+        "%ADD10C,-1*%\nD10*\nX0Y0D03*\n", "%ADD10C,x*%\n", "%ADD9C,1*%\n", "%ADD10P,2X4X0*%\nD10*\nX0Y0D03*\n", "%ADD10Q*%\nD10*\nX0Y0D03*\n",
+        "%MOIN*%\n", "%SRX2Y2I1J1*%\n", "%LPX*%\n", "%XX*%\n", "%AM*%\n",
+        "%ADD10R,1X1*%\nD10*\nX0Y0D02*\nX1000000D01*\n",
+        "%ADD10C,1*%\nD10*\nG74*\nG02*\nX0Y0D02*\nX1000000I1J0D01*\n",
+        "%ADD10C,1*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000I0J0D01*\n",
+        "G36*\nX0Y0D02*\nX1000000D01*\nY1000000D01*\nG37*\n", "G36*\nX0Y0D03*\nG37*\n", "G36*\n",
+        "%ADD10C,1*%\nD10*\nX9999999999Y0D03*\n", "%ADD10C,1*%\nD10*\nX1.5Y0D03*\n",
+        "G55*\n", "Q1*\n", "%ADD10C,1*%\n%ADD10C,1*%\nD10*\nX0Y0D05*\n", "M02*\nX0Y0D02*\n"};
+    for (size_t i = 0U; i < sizeof bodies / sizeof bodies[0]; ++i) {
+        check(!gerber_body(bodies[i]) && error.status != CP_GERBER_OK && error.line > 0U, bodies[i]);
+    }
+    static const char *const files[] = {
+        "", "M02*\n", "%MOMM*%\nM02*\n", "%FSLAX46Y46*%\nM02*\n", "%FSLIX46Y46*%\n%MOMM*%\nM02*\n",
+        "%FSTAX46Y46*%\n%MOMM*%\nM02*\n", "%FSLAX47Y47*%\n%MOMM*%\nM02*\n", "%FSLAX46Y45*%\n%MOMM*%\nM02*\n",
+        "%FSLAX46Y46*%\n%MOMM*%\n", "%FSLAX46Y46*%\n%MOMM*%\nG04 x", "%FSLAX46Y46*\n%MOMM*%\nM02*\n",
+        "X0Y0D02*\n%FSLAX46Y46*%\n%MOMM*%\nM02*\n"};
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        check(!gerber(files[i], strlen(files[i])), files[i]);
+    }
+}
+
+static size_t load(const char *directory, const char *name)
+{
+    char path[1024];
+    int written = snprintf(path, sizeof path, "%s/mini/%s", directory, name);
+    FILE *stream = written > 0 && (size_t)written < sizeof path ? fopen(path, "rb") : NULL;
+    if (stream == NULL) {
+        printf("FAIL cannot open %s\n", name);
+        failures++;
+        return 0U;
+    }
+    size_t len = fread(input, 1U, sizeof input, stream);
+    check(fclose(stream) == 0 && len > 0U && len < sizeof input, name);
+    return len;
+}
+
+typedef enum { GERBER, DRILL, NETLIST } Kind;
+
+static bool read_kind(Kind kind, size_t len)
+{
+    if (kind == GERBER) {
+        return gerber(input, len);
+    }
+    if (kind == DRILL) {
+        drills.count = 0U;
+        return cp_drill_read(input, len, 0U, &drills, &error);
+    }
+    cp_gerber_store_init(&store);
+    return cp_fab_netlist_read(input, len, &store, &netlist, &error);
+}
+
+/* A file that lost its end is not a complete file. */
+static void test_truncation(const char *directory)
+{
+    static const struct { const char *name; Kind kind; const char *end; } files[] = {
+        {"fab-mini-F_Cu.gtl", GERBER, "M02*"}, {"fab-mini-Edge_Cuts.gm1", GERBER, "M02*"},
+        {"fab-mini-B_Mask.gbs", GERBER, "M02*"}, {"fab-mini-PTH.drl", DRILL, "M30"},
+        {"fab-mini-NPTH.drl", DRILL, "M30"}, {"fab-mini.d356", NETLIST, "999"}};
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        size_t len = load(directory, files[i].name);
+        size_t end = 0U;
+        for (size_t at = 0U; at + strlen(files[i].end) <= len; ++at) {
+            end = memcmp(&input[at], files[i].end, strlen(files[i].end)) == 0 ? at + strlen(files[i].end) : end;
+        }
+        check(end > 0U && read_kind(files[i].kind, len), files[i].name);
+        for (size_t cut = 0U; cut < end; ++cut) {
+            if (read_kind(files[i].kind, cut)) {
+                printf("  %s is accepted with %u bytes\n", files[i].name, (unsigned)cut);
+                check(false, "truncated file");
+                break;
+            }
+        }
+    }
+}
+
+static bool drill_body(const char *header, const char *body)
+{
+    int written = snprintf(scratch, sizeof scratch, "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\n%s%%\nG90\nG05\n%sM30\n",
+                           header, body);
+    drills.count = 0U;
+    return written > 0 && (size_t)written < sizeof scratch
+        && cp_drill_read(scratch, (size_t)written, 3U, &drills, &error);
+}
+
+static void test_drill(void)
+{
+    check(drill_body("METRIC\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.300\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C1.0\n",
+                     "T1\nX1.5Y-2.0\nY3.0\nT2\nX1.0Y1.0G85X3.0Y1.0\n"), "drill file");
+    check(drills.count == 3U && drills.holes[0].via && !drills.holes[2].via
+          && drills.holes[0].diameter == 300000 && drills.holes[1].a.x == 1500000
+          && drills.holes[1].a.y == 3 * MM && drills.holes[2].b.x == 3 * MM
+          && drills.holes[0].from == 1U && drills.holes[0].to == 4U && drills.holes[0].plated,
+          "holes and slot");
+    check(drill_body("INCH\nT1C0.0394\n", "T1\nX1.0Y0.0\n") && drills.holes[0].a.x == 25400000
+          && drills.holes[0].diameter == 1000760, "drill file in inches");
+    static const struct { const char *header; const char *body; } bad[] = {
+        {"METRIC\nT1C0.3\n", "X1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T2\nX1.0Y1.0\n"},
+        {"T1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1Y1\n"},
+        {"METRIC\nT1C0.0\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\n"}, {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0G85\n"},
+        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0Z3\n"}, {"METRIC\nT1C0.3\n", "T1\nR5X1.0\n"},
+        {"FURLONG\nT1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1.0.0Y1.0\n"},
+        {"METRIC\nT1C0.3\n", "T1\nX9999.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nM30\nX1.0Y1.0\n"},
+        {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"}};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check(!drill_body(bad[i].header, bad[i].body) && error.status != CP_GERBER_OK, bad[i].body);
+    }
+    CpDrillSpan span;
+    check(cp_drill_span("NonPlated,1,2,NPTH", &span) && !span.plated && span.to == 2U, "span");
+    check(!cp_drill_span("Plated,1", &span) && !cp_drill_span("Plated,0,2,PTH", &span)
+          && !cp_drill_span("Plated,1,65,PTH", &span) && !cp_drill_span("Copper,L1,Top", &span), "bad span");
+}
+
+static bool netlist_lines(const char *lines)
+{
+    int written = snprintf(input, sizeof input, "P  JOB   x\nP  UNITS CUST 0\n%s999\n", lines);
+    return written > 0 && read_kind(NETLIST, (size_t)written);
+}
+
+static void test_netlist(void)
+{
+    static const char good[] =
+        "P  NNAMEM0001 Net-(U1-EXT_RST#)\n"
+        "317M0001            J1    -2    D0394PA00X+001969Y-004437X0669Y0669R000 S0      \n"
+        "327GND              D1    -1          A01X+007874Y-003543X0394Y0472R000 S2      \n"
+        "367N/C              H1         MD0866UA00X+001378Y-001378X0866Y0000R000 S0      \n";
+    check(netlist_lines(good) && netlist.count == 3U, "netlist");
+    check(strcmp(&store.names[netlist.points[0].net], "Net-(U1-EXT_RST#)") == 0, "long net name");
+    check(netlist.points[0].drill == 394 * 2540 && netlist.points[0].plated
+          && netlist.points[0].at.x == 1969 * 2540 && netlist.points[0].at.y == -4437 * 2540
+          && netlist.points[1].drill == 0 && netlist.points[1].side == 1U
+          && !netlist.points[2].plated && netlist.points[2].net == 0U, "netlist points");
+    static const char *const bad[] = {
+        "317GND              J1    -2    D0394PA00X+00196", "999 more\n",
+        "317GND              J1    -2    D0394PA00Z+001969Y-004437X0669Y0669R000 S0      \n",
+        "317GND              J1    -2    D039xPA00X+001969Y-004437X0669Y0669R000 S0      \n",
+        "378GND              J1    -2    D0394PA00X+001969Y-004437X0669Y0669R000 S0      \n",
+        "P  NNAME00001\n", "P  NNAME00001 A\nP  NNAME00001 B\n", "P  UNITS CUST 1\n"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check(!netlist_lines(bad[i]) && error.status != CP_GERBER_OK, bad[i]);
+    }
+}
+
+static void test_table(void)
+{
+    static const char text[] = "\xEF\xBB\xBF" "Ref,\"Val\"\r\n\r\n\"R1\",\"10k, \"\"5%\"\"\"\nR2,\n\"open,1\n";
+    static CpFabRow row;
+    CpFabTable table;
+    cp_fab_table_init(&table, text, sizeof text - 1U);
+    check(cp_fab_table_next(&table, &row) == CP_FAB_ROW_OK && row.count == 2U
+          && strcmp(row.cells[0], "Ref") == 0 && strcmp(row.cells[1], "Val") == 0, "header");
+    check(cp_fab_column(&row, "Value", "Val") == 1U
+          && cp_fab_column(&row, "X", "Y") == (size_t)CP_FAB_MAX_COLUMNS, "column");
+    check(cp_fab_table_next(&table, &row) == CP_FAB_ROW_OK
+          && strcmp(row.cells[1], "10k, \"5%\"") == 0, "quotes");
+    check(cp_fab_table_next(&table, &row) == CP_FAB_ROW_OK && row.count == 2U
+          && row.cells[1][0] == '\0', "empty cell");
+    check(cp_fab_table_next(&table, &row) == CP_FAB_ROW_BAD, "open quote");
+    static const char *const bad[] = {"a\"b,c\n", "\"a\"b\n",
+        ",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,\n"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        cp_fab_table_init(&table, bad[i], strlen(bad[i]));
+        CpFabRowStatus status = cp_fab_table_next(&table, &row);
+        check(status == CP_FAB_ROW_BAD || (i == 0U && status == CP_FAB_ROW_OK), bad[i]);
+    }
+    cp_fab_table_init(&table, "\n\n", 2U);
+    check(cp_fab_table_next(&table, &row) == CP_FAB_ROW_END, "no row");
+}
+
+static uint32_t random_state = 71U;
+
+static int32_t random_to(int32_t limit)
+{
+    random_state = (random_state * 1664525U) + 1013904223U;
+    return (int32_t)((random_state >> 8U) % (uint32_t)limit);
+}
+
+static void random_objects(void)
+{
+    size_t used = 0U;
+    int written = snprintf(input, sizeof input,
+        "%%ADD10C,0.3*%%\n%%ADD11R,1X0.6*%%\n%%ADD12O,0.4X1.2*%%\nG75*\n");
+    used = written > 0 ? (size_t)written : 0U;
+    for (int i = 0; i < (int)RANDOM_OBJECTS; ++i) {
+        int x = random_to(20 * MM);
+        int y = random_to(20 * MM);
+        int size = 100000 + random_to(3 * MM);
+        switch (random_to(4)) {
+        case 0:
+            written = snprintf(&input[used], sizeof input - used, "D%d*\nX%dY%dD03*\n", 10 + random_to(3), x, y);
+            break;
+        case 1:
+            written = snprintf(&input[used], sizeof input - used, "D10*\nG01*\nX%dY%dD02*\nX%dY%dD01*\n", x, y,
+                               x + size, y + random_to(3 * MM));
+            break;
+        case 2:
+            written = snprintf(&input[used], sizeof input - used,
+                "D10*\nX%dY%dD02*\nG03*\nX%dY%dI%dJ0D01*\nG01*\n", x, y, x + (2 * size), y, size);
+            break;
+        default:
+            written = snprintf(&input[used], sizeof input - used,
+                "G36*\nX%dY%dD02*\nX%dD01*\nY%dD01*\nX%dY%dD01*\nG37*\n", x, y, x + size, y + size, x, y);
+            break;
+        }
+        used += written > 0 ? (size_t)written : 0U;
+    }
+}
+
+static bool hit(uint32_t object)
+{
+    for (size_t i = 0U; i < hits.count; ++i) {
+        if (hits.objects[i] == object) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The point starts an edge of an object. The last point of a line does not. */
+static bool starts_edge(uint32_t point)
+{
+    const CpGerberShape *shape = &store.shapes[store.owners[point]];
+    return shape->object != CP_GERBER_NO_OBJECT
+        && (shape->area || shape->count == 1U || point + 1U < shape->first + shape->count);
+}
+
+/* The grid finds the same objects and the same pairs as a complete search. */
+static void test_grid(void)
+{
+    static bool pair[RANDOM_OBJECTS][RANDOM_OBJECTS];
+    for (int round = 0; round < (int)ROUNDS; ++round) {
+        int32_t margin = 1 + random_to(MM);
+        random_objects();
+        check(gerber_body(input) && store.object_count == (size_t)RANDOM_OBJECTS, "random objects");
+        check(cp_gerber_grid_build(&grid, &store, 0U, store.object_count, margin), "grid");
+        for (int i = 0; i < 100; ++i) {
+            CpGerberPoint a = {random_to(22 * MM), random_to(22 * MM)};
+            CpGerberPoint b = {a.x + random_to(2 * MM), a.y + random_to(2 * MM)};
+            CpGerberProbe probe = {a, i % 2 == 0 ? a : b, random_to(MM)};
+            cp_gerber_find(&grid, &probe, margin, &hits);
+            for (uint32_t object = 0U; object < store.object_count; ++object) {
+                check(hit(object) == (cp_gerber_probe_gap(&store, &probe, object) <= (double)margin),
+                      "object near a probe");
+            }
+        }
+        memset(pair, 0, sizeof pair);
+        CpGerberPairs pairs;
+        cp_gerber_pairs_start(&pairs);
+        while (cp_gerber_pairs_next(&grid, &pairs)) {
+            uint32_t left = store.shapes[store.owners[pairs.a]].object;
+            uint32_t right = store.shapes[store.owners[pairs.b]].object;
+            bool close = cp_gerber_edge_gap(&store, pairs.a, pairs.b) <= (double)margin;
+            pair[left][right] = pair[left][right] || close;
+            pair[right][left] = pair[right][left] || close;
+        }
+        for (uint32_t a = 0U; a < store.point_count; ++a) {
+            for (uint32_t b = a + 1U; b < store.point_count && starts_edge(a); ++b) {
+                if (!starts_edge(b)) {
+                    continue;
+                }
+                uint32_t left = store.shapes[store.owners[a]].object;
+                uint32_t right = store.shapes[store.owners[b]].object;
+                if (left != right && !pair[left][right]
+                    && cp_gerber_edge_gap(&store, a, b) <= (double)margin) {
+                    pair[left][right] = true;
+                    check(false, "pair of near edges");
+                }
+            }
+        }
+    }
+}
+
+static void test_probe(void)
+{
+    CpGerberPoint zero = {0, 0};
+    CpGerberPoint right = {10 * MM, 0};
+    CpGerberPoint up = {5 * MM, 4 * MM};
+    CpGerberPoint top = {5 * MM, 9 * MM};
+    CpGerberProbe slot = {zero, right, MM};
+    CpGerberProbe other = {up, top, MM};
+    check(near(cp_gerber_probe_distance(&slot, &other), 2.0 * MM, 1.0), "gap of two slots");
+    CpGerberProbe crossed = {{5 * MM, -4 * MM}, top, MM};
+    check(cp_gerber_probe_distance(&slot, &crossed) < 0.0, "slots that cross");
+    check(gerber_body("%ADD10C,2*%\nD10*\nX0Y0D03*\n"), "pad");
+    CpGerberProbe hole = {{100000, 0}, {100000, 0}, MM / 2};
+    check(near(cp_gerber_probe_ring(&store, &hole, 0U), 400000.0, 600.0), "ring");
+    CpGerberProbe outside = {{900000, 0}, {900000, 0}, MM / 2};
+    check(cp_gerber_probe_ring(&store, &outside, 0U) < 0.0, "hole outside of its pad");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("Usage: copperline-fab-tests <fixtures/fab directory>\n");
+        return 2;
+    }
+    test_apertures();
+    test_macros();
+    test_draws();
+    test_state();
+    test_bad_gerber();
+    test_truncation(argv[1]);
+    test_drill();
+    test_netlist();
+    test_table();
+    test_grid();
+    test_probe();
+    if (failures > 0) {
+        printf("%d checks failed\n", failures);
+        return 1;
+    }
+    printf("PASS fab readers and geometry\n");
+    return 0;
+}

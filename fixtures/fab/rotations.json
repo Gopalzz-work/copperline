@@ -1,0 +1,61 @@
+{
+  "schema": "copperline.rotation-records.v1",
+  "assembler": "Fixture assembly house",
+  "records": [
+    {
+      "footprint": "LED_0805",
+      "side": "top",
+      "correction": 180,
+      "pin": "1",
+      "pin_angle": 0,
+      "turns": "counterclockwise",
+      "source": "Copperline test fixture. This assembler does not exist.",
+      "evidence": "Pin 1 of the model is at 0 degrees when the rotation is 0.",
+      "review": {
+        "reviewer": "Test fixture, not a person",
+        "date": "2026-12-23",
+        "digest": "fnv1a64:309621ae59e39b80"
+      }
+    },
+    {
+      "footprint": "Header_1x02",
+      "side": "top",
+      "correction": 90,
+      "pin": "1",
+      "pin_angle": 0,
+      "turns": "counterclockwise",
+      "source": "Copperline test fixture. This assembler does not exist.",
+      "evidence": "Pin 1 of the model is at 0 degrees when the rotation is 0.",
+      "review": {
+        "reviewer": "Test fixture, not a person",
+        "date": "2026-12-23",
+        "digest": "fnv1a64:b2bbaf03f10e1506"
+      }
+    },
+    {
+      "footprint": "R_0603",
+      "side": "top",
+      "correction": 0,
+      "pin": "1",
+      "pin_angle": 180,
+      "turns": "counterclockwise",
+      "source": "Copperline test fixture. This assembler does not exist.",
+      "evidence": "Pin 1 of the model is at 180 degrees when the rotation is 0.",
+      "review": {
+        "reviewer": "Test fixture, not a person",
+        "date": "2026-12-23",
+        "digest": "fnv1a64:2ee6e3c1fef64026"
+      }
+    },
+    {
+      "footprint": "C_0603",
+      "side": "bottom",
+      "correction": -90,
+      "pin": "1",
+      "pin_angle": 90,
+      "turns": "clockwise",
+      "source": "Copperline test fixture. This assembler does not exist.",
+      "evidence": "Pin 1 of the model is at 90 degrees when the rotation is 0."
+    }
+  ]
+}
