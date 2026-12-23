@@ -15,6 +15,8 @@ copperline("detail" 0 generate schematic "${base}/stage/plan.json" --output
   "${base}/detail")
 electrical_rules("${base}/detail" input-stage)
 kicad_nets("${base}/detail" input-stage nets components)
+# The intent of the plan does not depend on the style.
+intent_check("${base}/stage" "${base}/detail")
 set(expected "C1.1 R1.2 R2.1 U1.3
 C1.2 C2.2 C3.2 C4.2 C5.2 C6.2 C7.2 J1.8 R10.2 R2.2 R4.2 R6.2 R8.2 U1.4 U2.4
 C2.1 R3.2 R4.1 U1.5
@@ -36,11 +38,18 @@ cp_assert_eq("${nets}" "${expected}" "detail: nets of the input")
 
 # The headings, and the state of the part that is not fitted.
 file(READ "${base}/detail/inputs.kicad_sch" text)
-foreach(heading IN ITEMS "Four input channels" "Interface" "Reference voltage"
-    "Signal conditioning" "LM358DR" "Supply bypass" "Bias" "Test points")
+foreach(heading IN ITEMS "Four input channels" "Signal paths" "Reference voltage"
+    "Interface" "Supply pins and bypass")
   string(FIND "${text}" "(text \"${heading}\"" at)
   if(at EQUAL -1)
     cp_fail("detail: no heading ${heading}")
+  endif()
+endforeach()
+# The pull resistor and the test points are on the wires of the channels.
+foreach(heading IN ITEMS "Bias" "Test points")
+  string(FIND "${text}" "(text \"${heading}\"" at)
+  if(NOT at EQUAL -1)
+    cp_fail("detail: a heading without a part: ${heading}")
   endif()
 endforeach()
 string(REGEX MATCHALL "\\(dnp yes\\)" absent "${text}")

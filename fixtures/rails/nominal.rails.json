@@ -1,0 +1,574 @@
+{
+  "schema": "copperline.rail-model.v1",
+  "plan": "board.plan.json",
+  "requirements": "requirements.json",
+  "cases": ["nominal", "worst_case"],
+  "rails": [
+    {
+      "net": "V5",
+      "return": "GND",
+      "requirements": ["PWR-02"],
+      "peak_rule": "all_coincide",
+      "evidence": "Host supply note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:e16e449a94c24d7a"}
+    },
+    {
+      "net": "V3V3",
+      "return": "GND",
+      "requirements": ["PWR-01"],
+      "peak_rule": "one_at_a_time",
+      "ready_after": "V5",
+      "ready": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0.5,
+        "max": 2,
+        "unit": "ms",
+        "evidence": "Regulator figure 12"
+      },
+      "evidence": "Firmware note: the sensors measure while the controller waits",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:5292883fd39b0802"}
+    },
+    {
+      "net": "V3V3A",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "ready_after": "V3V3",
+      "ready": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0,
+        "max": 0.1,
+        "unit": "ms",
+        "evidence": "Filter calculation, revision A"
+      },
+      "evidence": "Both sensors can measure at the same time",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:7dae3acb25d4c50e"}
+    }
+  ],
+  "returns": [
+    {
+      "net": "GND",
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2,
+        "unit": "A",
+        "evidence": "Header page 3: two contacts of 1 A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2,
+        "unit": "A",
+        "evidence": "Header page 3: two contacts of 1 A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2,
+        "unit": "A",
+        "evidence": "Header page 3: two contacts of 1 A"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:cfac9b97dd9a9baf"}
+    }
+  ],
+  "sources": [
+    {
+      "id": "host",
+      "component": "c_j1",
+      "kind": "external",
+      "pins": ["1"],
+      "voltage": [
+        {
+          "cases": ["nominal"],
+          "value": 5,
+          "unit": "V",
+          "evidence": "Host interface note, revision A"
+        },
+        {
+          "cases": ["worst_case"],
+          "min": 4.75,
+          "max": 5.25,
+          "unit": "V",
+          "evidence": "Host interface note, revision A"
+        }
+      ],
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 500,
+        "unit": "mA",
+        "evidence": "Host interface note, revision A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 800,
+        "unit": "mA",
+        "evidence": "Host interface note, revision A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 900,
+        "unit": "mA",
+        "evidence": "Host interface note, revision A"
+      },
+      "evidence": "Host interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:4861b35670a690f5"}
+    },
+    {
+      "id": "ldo",
+      "component": "c_u1",
+      "kind": "linear",
+      "pins": ["3"],
+      "input_pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "input voltage", "conditions": "full load, -40 to 85 degC"}
+      },
+      "voltage": [
+        {
+          "cases": ["nominal"],
+          "value": 3.3,
+          "unit": "V",
+          "evidence": "Regulator page 5: 3.3 V, 2 percent"
+        },
+        {
+          "cases": ["worst_case"],
+          "min": 3.234,
+          "max": 3.366,
+          "unit": "V",
+          "evidence": "Regulator page 5: 3.3 V, 2 percent"
+        }
+      ],
+      "dropout": {"cases": ["nominal", "worst_case"], "max": 300, "unit": "mV", "evidence": "Regulator page 6"},
+      "quiescent": [
+        {"cases": ["nominal"], "max": 2, "unit": "mA", "evidence": "Regulator page 5"},
+        {"cases": ["worst_case"], "max": 5, "unit": "mA", "evidence": "Regulator page 5"}
+      ],
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 300,
+        "unit": "mA",
+        "evidence": "Regulator page 5, table 3"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 350,
+        "unit": "mA",
+        "evidence": "Regulator page 7: current limit"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 350,
+        "unit": "mA",
+        "evidence": "Regulator page 7: current limit"
+      },
+      "evidence": "Regulator page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:d8a1118f1b1ff8ed"}
+    },
+    {
+      "id": "filter",
+      "component": "c_fb1",
+      "kind": "pass",
+      "pins": ["2"],
+      "input_pins": ["1"],
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 20,
+        "unit": "mV",
+        "evidence": "Ferrite page 2: 0.1 ohm at 200 mA"
+      },
+      "continuous": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "startup": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "peak": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "evidence": "Ferrite page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:536e86da7f625401"}
+    }
+  ],
+  "loads": [
+    {
+      "id": "controller",
+      "components": ["c_u2"],
+      "pins": ["1", "2"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 85 degC"}
+      },
+      "continuous": [
+        {"cases": ["nominal"], "max": 80, "unit": "mA", "evidence": "Controller page 22"},
+        {"cases": ["worst_case"], "max": 120, "unit": "mA", "evidence": "Controller page 22"}
+      ],
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 150,
+        "unit": "mA",
+        "evidence": "Controller page 23"
+      },
+      "peak": [
+        {"cases": ["nominal"], "max": 100, "unit": "mA", "evidence": "Controller page 22"},
+        {"cases": ["worst_case"], "max": 180, "unit": "mA", "evidence": "Controller page 22"}
+      ],
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:c39044979a693cdd"}
+    },
+    {
+      "id": "sensors",
+      "components": ["c_u3", "c_u4"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 85 degC"}
+      },
+      "continuous": [
+        {"cases": ["nominal"], "max": 8, "unit": "mA", "evidence": "Sensor page 7"},
+        {"cases": ["worst_case"], "max": 12, "unit": "mA", "evidence": "Sensor page 7"}
+      ],
+      "startup": {"cases": ["nominal", "worst_case"], "max": 20, "unit": "mA", "evidence": "Sensor page 7"},
+      "peak": [
+        {"cases": ["nominal"], "max": 15, "unit": "mA", "evidence": "Sensor page 7"},
+        {"cases": ["worst_case"], "max": 30, "unit": "mA", "evidence": "Sensor page 7"}
+      ],
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:b67608ad3b7ecb18"}
+    },
+    {
+      "id": "sda-pull-up",
+      "components": ["c_r1"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 1.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 1.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 1.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:6b7a7c4b467c0f67"}
+    },
+    {
+      "id": "irq-pull-up",
+      "components": ["c_r2"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.5,
+        "unit": "mA",
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:e13340dcd92b268f"}
+    },
+    {
+      "id": "decoupling",
+      "components": ["c_c1"],
+      "pins": ["1"],
+      "no_load": "A ceramic capacitor takes no steady current",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:047594a69a5146b3"}
+    }
+  ],
+  "interfaces": [
+    {
+      "net": "HOST_TX",
+      "evidence": "Host interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:171012814ac24300"}
+    },
+    {
+      "net": "SDA",
+      "evidence": "Open-drain bus of the controller and the sensors",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:09676475e3e49efb"}
+    },
+    {
+      "net": "IRQ",
+      "evidence": "Wired-or interrupt of the sensors",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:12fabf6efec6f67d"}
+    }
+  ],
+  "ports": [
+    {
+      "id": "host-tx",
+      "components": ["c_j1"],
+      "pins": ["3"],
+      "role": "output",
+      "voh": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2.4,
+        "max": 3.3,
+        "unit": "V",
+        "evidence": "Host interface note, revision A"
+      },
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "V",
+        "evidence": "Host interface note, revision A"
+      },
+      "evidence": "Host interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:b04f106f89556ac8"}
+    },
+    {
+      "id": "controller-rx",
+      "components": ["c_u2"],
+      "pins": ["4"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input high level 0.7 VDD"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input low level 0.3 VDD"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Recommended conditions: input at most VDD + 0.3 V"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 24: tolerant input without supply"
+      },
+      "evidence": "Controller page 24",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:f5a3eeefb9b20347"}
+    },
+    {
+      "id": "controller-irq",
+      "components": ["c_u2"],
+      "pins": ["6"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input high level 0.7 VDD"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input low level 0.3 VDD"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Recommended conditions: input at most VDD + 0.3 V"
+      },
+      "evidence": "Controller page 24",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:5996b823190cf7f2"}
+    },
+    {
+      "id": "controller-sda",
+      "components": ["c_u2"],
+      "pins": ["5"],
+      "role": "open_drain_io",
+      "supply_pin": "1",
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "V",
+        "evidence": "Controller page 24"
+      },
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input high level 0.7 VDD"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input low level 0.3 VDD"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Recommended conditions: input at most VDD + 0.3 V"
+      },
+      "evidence": "Controller page 24",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:f35f9d2f12e1481e"}
+    },
+    {
+      "id": "sensor-sda",
+      "components": ["c_u3", "c_u4"],
+      "pins": ["3"],
+      "role": "open_drain_io",
+      "supply_pin": "1",
+      "vol": {"cases": ["nominal", "worst_case"], "max": 0.4, "unit": "V", "evidence": "Sensor page 8"},
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input high level 0.7 VDD"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Electrical table: input low level 0.3 VDD"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Recommended conditions: input at most VDD + 0.3 V"
+      },
+      "evidence": "Sensor page 8",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:ab976f5fb7a77811"}
+    },
+    {
+      "id": "sensor-int",
+      "components": ["c_u3", "c_u4"],
+      "pins": ["4"],
+      "role": "open_drain",
+      "supply_pin": "1",
+      "vol": {"cases": ["nominal", "worst_case"], "max": 0.4, "unit": "V", "evidence": "Sensor page 8"},
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Recommended conditions: input at most VDD + 0.3 V"
+      },
+      "evidence": "Sensor page 8",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:6d10ea0f2ff6d8a8"}
+    },
+    {
+      "id": "sda-high",
+      "components": ["c_r1"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 100,
+        "unit": "mV",
+        "evidence": "Leakage of three pins in 2.4 kohm"
+      },
+      "evidence": "Bus calculation, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:d56ac0e2b663efb4"}
+    },
+    {
+      "id": "irq-high",
+      "components": ["c_r2"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 50,
+        "unit": "mV",
+        "evidence": "Leakage of three pins in 10 kohm"
+      },
+      "evidence": "Bus calculation, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:33b7c4274c7afefc"}
+    }
+  ],
+  "connectors": [
+    {
+      "component": "c_j1",
+      "mating_part": "Host cable CPT-CBL-4",
+      "contacts": [
+        {"pin": "1", "net": "V5", "role": "power_in", "mate_pin": "1", "mate_role": "power_out"},
+        {"pin": "2", "net": "GND", "role": "return", "mate_pin": "2", "mate_role": "return"},
+        {
+          "pin": "3",
+          "net": "HOST_TX",
+          "role": "signal_in",
+          "mate_pin": "3",
+          "mate_role": "signal_out"
+        },
+        {"pin": "4", "net": "GND", "role": "return", "mate_pin": "4", "mate_role": "return"}
+      ],
+      "evidence": "Host cable drawing, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:2f8acf9355b183b2"}
+    }
+  ],
+  "sequences": [
+    {
+      "id": "input-first",
+      "first": "V5",
+      "then": "V3V3",
+      "delay": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0.1,
+        "max": 5,
+        "unit": "ms",
+        "evidence": "Controller page 19: at most 5 ms"
+      },
+      "requirements": ["SEQ-01"],
+      "evidence": "Controller page 19",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:fbd8ffdd460b543c"}
+    },
+    {
+      "id": "logic-before-sensors",
+      "first": "V3V3",
+      "then": "V3V3A",
+      "delay": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0,
+        "unit": "ms",
+        "evidence": "Sensor page 9: not before the bus"
+      },
+      "evidence": "Sensor page 9",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:bf7490afc24e79bc"}
+    }
+  ],
+  "out_of_scope": [
+    {
+      "requirement": "THM-01",
+      "reason": "The thermal analysis of the case covers this requirement",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:743fac47807fed94"}
+    }
+  ]
+}

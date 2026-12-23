@@ -7,6 +7,7 @@
 #include "inspect.h"
 #include "native.h"
 #include "part_resolve.h"
+#include "rail.h"
 #include "relayout.h"
 #include "requirements_input.h"
 #include "schem_run.h"
@@ -50,6 +51,7 @@ typedef union {
     CpCircuitInspect circuit;
     CpRequirementsWork requirements;
     CpPartStorage part;
+    CpRailRun rail;
     CpMcpSchematicStorage schematic;
 } CpMcpStorage;
 

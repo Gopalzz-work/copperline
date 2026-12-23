@@ -22,6 +22,91 @@ static void add_scopes(CpText *t, const CpEvalRequest *r)
     }
 }
 
+static bool is_link(const CpEval *e, const char *id)
+{
+    for (size_t i = 0U; i < e->link_count; ++i) {
+        if (cp_text_is(e->links[i].id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the sheet with this UUID is in the path of an instance. */
+static bool is_in_path(const char *instance, const char *uuid)
+{
+    if (uuid[0] == '\0') {
+        return false;
+    }
+    for (size_t i = 0U; instance[i] != '\0'; ++i) {
+        size_t same = 0U;
+        while (uuid[same] != '\0' && instance[i + same] == uuid[same]) {
+            same++;
+        }
+        if (uuid[same] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool belongs_to_sheet(const CpMergeItem *item, const CpMergeItem *sheet)
+{
+    return (bool)(sheet->class_of == CP_MERGE_SHEET
+                  && (cp_text_is(item->object, "file")
+                      || is_in_path(item->instance, sheet->uuid)));
+}
+
+/* This link keeps a part or a sheet that the proposal removes, and the item is
+ * a wire in the same sheet file, or a removed file or place of the sheet. */
+static bool needs_item(const CpEval *e, size_t link, const CpMergeItem *item)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *removed = &e->items.items[i];
+        if (cp_text_is(removed->id, e->links[link].id)) {
+            return (bool)(cp_eval_removes_value(e, link)
+                && (belongs_to_sheet(item, removed)
+                    || (item->class_of == CP_MERGE_WIRING
+                        && cp_text_is(item->file, removed->file))));
+        }
+    }
+    return false;
+}
+
+static bool belongs_to_removal(const CpEval *e, const CpMergeItem *item)
+{
+    if (item->source != CP_MERGE_PROPOSED || item->proposed[0] != '\0'
+        || item->decision != CP_MERGE_UNDECIDED || is_link(e, item->id)) {
+        return false;
+    }
+    for (size_t i = 0U; i < e->link_count; ++i) {
+        if (needs_item(e, i, item)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The units of one part need the same decision about a text. They can be in
+ * more than one sheet file. */
+static const char *option_for(const CpEval *e, const char *id)
+{
+    const CpMergeItem *item = NULL;
+    for (size_t i = 0U; i < e->items.count && item == NULL; ++i) {
+        item = cp_text_is(e->items.items[i].id, id) ? &e->items.items[i] : NULL;
+    }
+    for (size_t i = 0U; item != NULL && i < e->items.count; ++i) {
+        const CpMergeItem *other = &e->items.items[i];
+        if (other->decision == CP_MERGE_TAKE && item->attribute[0] != '\0'
+            && item->reference[0] != '\0'
+            && cp_text_is(other->reference, item->reference)
+            && cp_text_is(other->attribute, item->attribute)) {
+            return "--take";
+        }
+    }
+    return "--keep";
+}
+
 /* The same command with a decision for each open item. To keep the work of the
  * person is the choice that loses nothing. */
 static void add_decisions(CpText *t, const CpEval *e)
@@ -32,14 +117,17 @@ static void add_decisions(CpText *t, const CpEval *e)
                    e->choices.items[i].id);
     }
     for (size_t i = 0U; i < e->items.count; ++i) {
-        if (cp_merge_needs_decision(&e->items.items[i])
-            && e->items.items[i].decision == CP_MERGE_UNDECIDED) {
-            cp_command_option(t, "--keep", e->items.items[i].id);
+        if ((cp_merge_needs_decision(&e->items.items[i])
+             && e->items.items[i].decision == CP_MERGE_UNDECIDED)
+            || belongs_to_removal(e, &e->items.items[i])) {
+            cp_command_option(t, option_for(e, e->items.items[i].id),
+                              e->items.items[i].id);
         }
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
         if (!e->links[i].kept && !cp_eval_is_repeated(e, i)) {
-            cp_command_option(t, "--keep", e->links[i].id);
+            cp_command_option(t, option_for(e, e->links[i].id),
+                              e->links[i].id);
         }
     }
     for (size_t i = 0U; i < e->classes.count; ++i) {

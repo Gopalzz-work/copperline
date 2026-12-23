@@ -22,6 +22,18 @@ static CpCheckSide *side_of(CpEval *e, CpEvalRevisionId id)
 static const char *const side_names[CP_REV_COUNT] = {"baseline", "current",
                                                      "proposed", "merged"};
 
+bool cp_eval_adds_place(const CpEval *e)
+{
+    for (size_t i = 0U; e != NULL && i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (item->class_of == CP_MERGE_SHEET && item->attribute[0] == '\0'
+            && item->baseline[0] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A check does not know the revision. The merged project can have a reference
  * two times although the other three projects are correct. */
 static void name_side(CpEval *e, CpEvalRevisionId id)
@@ -30,9 +42,13 @@ static void name_side(CpEval *e, CpEvalRevisionId id)
     cp_text_init(&text, e->error.message, sizeof e->error.message);
     if (id == CP_REV_MERGED
         && cp_text_is(e->error.reason, "duplicate_reference")) {
-        cp_text_add(&text, "The person and the proposal gave the same reference to different parts. ");
-        (void)cp_copy(e->error.recovery, sizeof e->error.recovery,
-            "Change the reference of this part in the current project in KiCad, or use another one in the plan. Then make a new preview.");
+        const bool place = cp_eval_adds_place(e);
+        cp_text_add(&text, place
+            ? "The person and the proposal gave the same reference to different parts, or one of them added this part to a sheet and the other one added a place of this sheet. "
+            : "The person and the proposal gave the same reference to different parts. ");
+        (void)cp_copy(e->error.recovery, sizeof e->error.recovery, place
+            ? "Make the proposal again from the current project, and use the current project as the baseline."
+            : "Change the reference of this part in the current project in KiCad, or use another one in the plan. Then make a new preview.");
     } else {
         cp_text_add(&text, "In the ");
         cp_text_add(&text, side_names[id]);
@@ -166,6 +182,54 @@ static bool accept(CpEval *e, const char *id, bool *kept)
     return true;
 }
 
+static CpEvalLink *add_link(CpEval *e, size_t difference)
+{
+    if (e->link_count >= (size_t)CP_EVAL_MAX_LINKS) {
+        (void)cp_eval_refuse(e, CP_STATUS_INPUT, "limit_exceeded",
+            "The change needs more decisions than the report can list.",
+            "Use the last accepted revision as the baseline.");
+        return NULL;
+    }
+    CpEvalLink *link = &e->links[e->link_count];
+    link->difference = difference;
+    link->kept = false;
+    link->replaced = false;
+    e->link_count++;
+    return link;
+}
+
+/* One link for each item of the proposal that replaces the value. */
+static bool link_items(CpEval *e, size_t difference, const CpMergeItem *item)
+{
+    const CpDifference *d = &e->human.items[difference];
+    while (item != NULL) {
+        CpEvalLink *link = add_link(e, difference);
+        if (link == NULL) {
+            return false;
+        }
+        link->replaced = true;
+        (void)cp_copy(link->id, sizeof link->id, item->id);
+        item = cp_eval_find_replacement(e, d,
+            (size_t)(item - e->items.items) + 1U);
+    }
+    return true;
+}
+
+static bool link_change(CpEval *e, size_t difference)
+{
+    const CpDifference *d = &e->human.items[difference];
+    const CpMergeItem *item = cp_eval_find_replacement(e, d, 0U);
+    if (item != NULL) {
+        return link_items(e, difference, item);
+    }
+    CpEvalLink *link = add_link(e, difference);
+    if (link == NULL) {
+        return false;
+    }
+    link_id(d, link->id);
+    return accept(e, link->id, &link->kept);
+}
+
 /* A person must see each change that needs a decision. A note, for example
  * about another reference, needs none. A connection is never in one statement,
  * and a setting of the project can change a value in each sheet. */
@@ -177,22 +241,14 @@ static bool list_links(CpEval *e)
             "Use the last accepted revision as the baseline.");
     }
     for (size_t i = 0U; i < e->human.stored; ++i) {
-        const CpDifference *item = &e->human.items[i];
-        if (item->level != CP_LEVEL_BLOCKING || cp_eval_is_shown(e, item)) {
-            continue;
+        const CpDifference *d = &e->human.items[i];
+        if (cp_eval_has_two_decisions(e, d)) {
+            return cp_eval_refuse(e, CP_STATUS_INPUT, "invalid_decision",
+                "The units of one part have different decisions, and then they would have different texts.",
+                "Give the same decision for each unit of the part.");
         }
-        CpEvalLink *link = &e->links[e->link_count];
-        link->difference = i;
-        link->kept = false;
-        const CpMergeItem *other = cp_eval_find_replacement(e, item);
-        link->replaced = (bool)(other != NULL);
-        e->link_count++;
-        if (other != NULL) {
-            (void)cp_copy(link->id, sizeof link->id, other->id);
-            continue;
-        }
-        link_id(item, link->id);
-        if (!accept(e, link->id, &link->kept)) {
+        if (d->level == CP_LEVEL_BLOCKING && !cp_eval_is_shown(e, d)
+            && !link_change(e, i)) {
             return false;
         }
     }

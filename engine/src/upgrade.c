@@ -51,6 +51,7 @@ bool cp_upgrade_locate(CpUpgrade *u, const char *project)
     CpContext *context = u->context;
     cp_context_init(context);
     if (!cp_project_locate(context, project, &u->error)
+        || !cp_check_temporary(context->root_dir, &u->error)
         || !cp_project_load_profile(context, &u->error)
         || !cp_copy(u->directory, sizeof u->directory, context->root_dir)
         || !cp_copy(u->project, sizeof u->project, context->project_name)) {
@@ -314,14 +315,26 @@ static bool stage_project(CpUpgrade *u)
 
 /* The comparison */
 
+/* The copy is the first one with a record of its KiCad. No result of an earlier
+ * KiCad can exist, so a person must accept that. */
+static bool is_first_record(const CpUpgrade *u)
+{
+    const CpCheck *c = u->check;
+    return (bool)(!u->recorded.present && !u->conversion
+                  && u->evidence == CP_EVIDENCE_NONE
+                  && c->verdict == CP_VERDICT_INSPECTION
+                  && !c->sides[0].older && c->resave.blocking == 0U
+                  && c->comparison.blocking == 0U);
+}
+
 /* Only a complete check with an accepted source and a known result permits an
  * adoption. Each other result blocks it, also one that is new to this code. */
 static const char *adoption_state(const CpUpgrade *u, CpStatus status)
 {
     const CpCheck *c = u->check;
+    const bool first = is_first_record(u);
     const bool wanted = u->evidence == CP_EVIDENCE_NONE
-        ? (bool)(c->basis == CP_SOURCE_RECORDED
-                 || c->basis == CP_SOURCE_FORMAT)
+        ? (bool)(c->basis == CP_SOURCE_RECORDED || first)
         : (bool)(c->basis == CP_SOURCE_EVIDENCE);
     if (!c->complete || !wanted || c->error.status != CP_STATUS_OK
         || c->comparison.blocking > 0U) {
@@ -331,7 +344,8 @@ static const char *adoption_state(const CpUpgrade *u, CpStatus status)
         && c->comparison.review == 0U) {
         return "ready_for_confirmation";
     }
-    return c->verdict == CP_VERDICT_REVIEW && status == CP_STATUS_GATE
+    return (c->verdict == CP_VERDICT_REVIEW || first)
+        && status == CP_STATUS_GATE
         ? "needs_review" : "blocked";
 }
 

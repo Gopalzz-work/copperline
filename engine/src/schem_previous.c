@@ -376,13 +376,16 @@ static void describe_replacement(CpSchemRun *run, CpSchemSymbolReview *review,
 }
 
 #ifdef COPPERLINE_TEST_FAULTS
-/* The later steps read another directory, as after a change of the files. */
+/* The later steps read another directory, as after a change of the files. The
+ * path is canonical, as that of --previous, because the reader compares it with
+ * the path of the opened file. Without one, each later read fails. */
 static void use_other_previous(CpSchemRun *run)
 {
     char other[CP_PATH_CAP] = {0};
     if (cp_platform_env_get("COPPERLINE_TEST_OTHER_PREVIOUS", other,
-                            sizeof other) == CP_ENV_OK) {
-        put(run->previous, sizeof run->previous, other);
+                            sizeof other) == CP_ENV_OK
+        && !cp_platform_canonical(run->previous, other)) {
+        run->previous[0] = '\0';
     }
 }
 #endif

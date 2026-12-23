@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "../src/check.h"
 #include "../src/kicad_run.h"
 #include "../src/schem_symbol.h"
@@ -71,6 +72,7 @@ static void build(CpSnapshot *s)
     item->x = -1270100;
     item->y = 2540000;
     (void)cp_snap_add_ignored(s, "footprint_filter");
+    (void)cp_snap_add_setting(s, "rule_severities.pin_to_pin", "ignore");
     (void)cp_snap_add_drawing(s, "a.svg", "fnv1a64:0000000000000001");
 }
 
@@ -103,7 +105,10 @@ static void test_round_trip(void)
                  && cp_text_is(origin.kind, "project")
                  && origin.input_count == 1U && second.has_findings
                  && second.all_fields && second.sheet_count == 1U
-                 && second.items[0].x == -1270100), "round trip", "members");
+                 && second.items[0].x == -1270100
+                 && second.setting_count == 1U
+                 && cp_text_is(cp_snap_text(&second, second.settings[0].value),
+                               "ignore")), "round trip", "members");
     cp_compare_reset(&result, CP_COMPARE_UPGRADE);
     cp_compare_design(&first, &second, &compare_work, &result);
     cp_compare_findings(&first, &second, &compare_work, &result);
@@ -172,6 +177,8 @@ static void test_refused(void)
         {"\"nets\":[", "\"nets\":{"},
         {"\"findings\":[", "\"findings\":[7,"},
         {"\"x\":-", "\"x\":\"-"},
+        {"\"rule_settings\":[", "\"rule_settings\":[7,"},
+        {"\"rule_settings\":[", "\"other_settings\":["},
         {"copperline.expectation.v1", "copperline.expectation.v2"}};
     CpError error = {0};
     build(&first);
@@ -211,10 +218,12 @@ static void test_take_findings(void)
     second.finding_count = 0U;
     second.item_count = 0U;
     second.ignored_count = 0U;
+    second.setting_count = 0U;
     second.has_findings = false;
     check((bool)(cp_snap_take_findings(&second, &first)
                  && second.has_findings && second.finding_count == 1U
-                 && second.ignored_count == 1U && second.items[0].x == -1270100
+                 && second.ignored_count == 1U && second.setting_count == 1U
+                 && second.items[0].x == -1270100
                  && cp_text_is(cp_snap_text(&second, second.items[0].uuid),
                                "u1")), "findings", "taken");
 }
@@ -235,7 +244,9 @@ static const char sheet[] =
     " (sheet (at 20 20) (size 10 5) " ID("7")
     " (property \"Sheetname\" \"A\" (at 0 0 0))"
     " (pin \"IN\" input (at 20 22 180) " ID("8") "))"
-    " (text \"note\" (at 1 1 0) " ID("9") "))";
+    " (text \"note\" (at 1 1 0) " ID("9") ")"
+    " (rule_area (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)"
+    " (polyline (pts (xy 1 1) (xy 2 2)) " ID("d") ")))";
 
 /* The number of differences of one kind after one change of the text. */
 static size_t marks_after(const char *from, const char *to, CpDiffKind kind)
@@ -284,6 +295,24 @@ static void test_marks(void)
         {"(pin \"1\" " ID("6") ")", "", CP_DIFF_ID_MISSING},
         {"(pin \"1\" " ID("6") ")", "(pin \"1\" " ID("6") ") (pin \"2\" "
             ID("c") ")", CP_DIFF_ID_ADDED},
+        {"(mirror x)", "(mirror x) (body_style 2)", CP_DIFF_OBJECT_TEXT},
+        {"(mirror x)", "(mirror x) (dnp yes)", CP_DIFF_OBJECT_STATE},
+        {"(mirror x)", "(mirror x) (in_bom no)", CP_DIFF_OBJECT_STATE},
+        {"(mirror x)", "(mirror x) (on_board no)", CP_DIFF_OBJECT_STATE},
+        {"(mirror x)", "(mirror x) (exclude_from_sim yes)",
+         CP_DIFF_OBJECT_STATE},
+        {"(mirror x)", "(mirror x) (in_pos_files no)", CP_DIFF_OBJECT_STATE},
+        {"(on_board yes)", "(on_board no)", CP_DIFF_OBJECT_STATE},
+        {"(xy 2 2)", "(xy 2 3)", CP_DIFF_OBJECT_MOVED},
+        {"(size 10 5)", "(size 10 5) (dnp yes)", CP_DIFF_OBJECT_STATE},
+        {"(size 10 5)", "(size 10 5) (property \"Owner\" \"x\")",
+         CP_DIFF_OBJECT_FIELD},
+        {"(mirror x)", "(mirror x) (property \"MPN\" \"1\")",
+         CP_DIFF_OBJECT_FIELD},
+        {"(mirror x)", "(mirror x) (property private \"MPN\" \"1\")",
+         CP_DIFF_OBJECT_FIELD},
+        {"(label \"OUT\"", "(label \"OUT\" (property \"Netclass\" \"A\")",
+         CP_DIFF_OBJECT_FIELD},
         {ID("6"), ID("5"), CP_DIFF_ID_REPEATED},
         {ID("6"), "(uuid \"none\")", CP_DIFF_ID_INVALID}};
     for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
@@ -294,16 +323,119 @@ static void test_marks(void)
     check((bool)(marks_after("(at 5 5)", "(at 5.0 5.000)",
                              CP_DIFF_OBJECT_MOVED) == 0U
                  && result.count == 0U
-                 && result.compared[CP_PART_PLACEMENT] == 8U),
+                 && result.compared[CP_PART_PLACEMENT] == 9U),
           "marks", "the same numbers");
+    /* A newer format states a default, or has another word for it. */
+    static const char *const same[] = {"(mirror x) (dnp no) (in_bom yes)",
+        "(mirror x) (body_style 1)", "(mirror x) (convert 1)",
+        "(mirror x) (property \"New\" \"\")",
+        "(mirror x) (property \"New\" \"~\")"};
+    for (size_t i = 0U; i < sizeof same / sizeof same[0]; ++i) {
+        (void)marks_after("(mirror x)", same[i], CP_DIFF_OBJECT_STATE);
+        check(result.count == 0U, "marks are equal", same[i]);
+    }
     check((bool)(cp_marks_has_id(&before, "60000000-0000-4000-8000-000000000001")
                  && !cp_marks_has_id(&before,
                         "60000000-0000-4000-8000-000000000002")),
           "marks", "search");
+    /* Another object with the UUID of the sheet does not hide the sheet. */
+    static const char id[] = "70000000-0000-4000-8000-000000000001";
+    (void)marks_after(ID("2"), ID("7"), CP_DIFF_ID_REPEATED);
+    const CpMark *found = cp_marks_find(&after, id, CP_MARK_SHEET);
+    check((bool)(found != NULL && found->kind == CP_MARK_SHEET
+                 && cp_marks_find(&after, id, CP_MARK_JUNCTION) != NULL
+                 && cp_marks_find(&after, id, CP_MARK_SYMBOL) == NULL),
+          "marks", "search of a kind");
+    (void)marks_after(ID("7"), "", CP_DIFF_ID_MISSING);
+    check((bool)(cp_marks_find(&after, "", CP_MARK_SHEET) == NULL
+                 && cp_marks_find(&after, id, CP_MARK_SHEET) == NULL),
+          "marks", "an object without a UUID");
     for (size_t cut = 0U; cut < sizeof sheet - 2U; ++cut) {
         check((bool)(cp_marks_read(&after, sheet, cut) != CP_KLIB_OK),
               "marks", "a cut sheet");
     }
+}
+
+/* A text above the budget of one text is compared too. */
+static void test_long_field(void)
+{
+    static char text[2][4096];
+    size_t length = 0U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        char value[1501];
+        memset(value, 'x', sizeof value - 1U);
+        value[sizeof value - 1U] = '\0';
+        value[1400] = i == 0U ? 'a' : 'b';
+        length = (size_t)snprintf(text[i], sizeof text[i],
+            "(kicad_sch (version 20260306) (generator \"x\") " ID("a")
+            " (symbol (lib_id \"L:R\") (at 1 1 0) (unit 1) " ID("5")
+            " (property \"Note\" \"%s\")))", value);
+    }
+    check((bool)(cp_marks_read(&before, text[0], length) == CP_KLIB_OK
+                 && cp_marks_read(&after, text[1], length) == CP_KLIB_OK),
+          "long field", "read");
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_marks_compare(&before, &after, "a", &result);
+    check((bool)(result.count == 1U
+                 && result.items[0].kind == CP_DIFF_OBJECT_FIELD),
+          "long field", "compared");
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_marks_compare(&before, &before, "a", &result);
+    check(result.count == 0U, "long field", "equal");
+}
+
+/* One symbol with many fields, in the order of the file or the other one. */
+static size_t many_fields(char *text, size_t cap, bool turned)
+{
+    size_t used = (size_t)snprintf(text, cap,
+        "(kicad_sch (version 20260306) (generator \"x\") " ID("a")
+        " (symbol (lib_id \"L:R\") (at 1 1 0) (unit 1) " ID("5"));
+    for (size_t i = 0U; i < (size_t)CP_MARKS_MAX_FIELDS; ++i) {
+        const size_t number = turned ? (size_t)CP_MARKS_MAX_FIELDS - 1U - i : i;
+        used += (size_t)snprintf(&text[used], cap - used,
+            "(property \"n%06zu\" \"%c\")", number,
+            turned && number == 7U ? 'b' : 'a');
+    }
+    return used + (size_t)snprintf(&text[used], cap - used, "))");
+}
+
+/* The time for the fields of one object is not the square of their number, and
+ * a field of a sheet behind a pin with a field belongs to the sheet. */
+static void test_many_fields(void)
+{
+    static char text[2][(size_t)CP_MARKS_MAX_FIELDS * 32U];
+    const size_t left = many_fields(text[0], sizeof text[0], false);
+    const size_t right = many_fields(text[1], sizeof text[1], true);
+    const clock_t start = clock();
+    check((bool)(cp_marks_read(&before, text[0], left) == CP_KLIB_OK
+                 && cp_marks_read(&after, text[1], right) == CP_KLIB_OK),
+          "many fields", "read");
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_marks_compare(&before, &after, "a", &result);
+    check((bool)(result.count == 1U
+                 && result.items[0].kind == CP_DIFF_OBJECT_FIELD
+                 && strstr(result.items[0].subject, "n000007") != NULL),
+          "many fields", "one change");
+    check((bool)((clock() - start) / CLOCKS_PER_SEC < 20), "many fields",
+          "time");
+    static const struct {
+        const char *to;
+        size_t count;
+    } pins[] = {
+        {"(pin \"IN\" input (property \"P\" \"1\") (at 20 22 180) ", 1U},
+        {"(property \"Z\" \"1\") (pin \"IN\" input (property \"P\" \"1\")"
+         " (property \"A\" \"1\") (at 20 22 180) ", 3U}};
+    for (size_t i = 0U; i < sizeof pins / sizeof pins[0]; ++i) {
+        check((bool)(marks_after("(pin \"IN\" input (at 20 22 180) ",
+                                 pins[i].to, CP_DIFF_OBJECT_FIELD)
+                     == pins[i].count), "fields of a pin", pins[i].to);
+    }
+    check((bool)(marks_after(ID("8") ")", ID("8")
+                             " (property \"P\" \"1\")) (property \"Z\" \"2\")",
+                             CP_DIFF_OBJECT_FIELD) == 2U
+                 && strstr(result.items[0].subject, ": Z") != NULL
+                 && strstr(result.items[1].subject, ": P") != NULL),
+          "fields of a pin", "a field of the sheet behind the pin");
 }
 
 /* Notes do not take the place of a blocking difference. */
@@ -414,13 +546,70 @@ static void test_completion(void)
     }
 }
 
+/* A difference by the save of an upgraded target is never lost, and a source
+ * without a basis has one next step. */
+static void test_upgrade_verdict(void)
+{
+    static CpCheck state;
+    static const struct {
+        CpDiffKind kind;
+        CpVerdict verdict;
+        CpCheckResult save;
+    } saves[] = {
+        {CP_DIFF_ID_ADDED, CP_VERDICT_PASS, CP_RESULT_PASS},
+        {CP_DIFF_LINES, CP_VERDICT_REVIEW, CP_RESULT_REVIEW},
+        {CP_DIFF_OBJECT_FIELD, CP_VERDICT_FAIL, CP_RESULT_FAIL}};
+    static const char *const words[] = {"--toolchain-only", "--convert",
+                                        "--evidence"};
+    state.mode = CP_CHECK_UPGRADE;
+    for (size_t i = 0U; i < (size_t)CP_PART_COUNT; ++i) {
+        state.done[i] = true;
+    }
+    for (size_t i = 0U; i < 3U; ++i) {
+        cp_compare_reset(&state.comparison, CP_COMPARE_UPGRADE);
+        cp_compare_reset(&state.resave, CP_COMPARE_UPGRADE);
+        state.comparison.compared[CP_PART_COMPONENTS] = 1U;
+        state.comparison.compared[CP_PART_CONNECTIVITY] = 1U;
+        cp_error_clear(&state.error);
+        state.basis = CP_SOURCE_RECORDED;
+        (void)cp_compare_add(&state.resave, saves[i].kind, "a", "1", "2");
+        (void)cp_check_conclude(&state);
+        check((bool)(state.verdict == saves[i].verdict
+                     && state.parts[CP_PART_RESAVE] == saves[i].save),
+              "save of the target", cp_diff_name(saves[i].kind));
+        state.basis = CP_SOURCE_NONE;
+        (void)cp_copy(state.evidence_problem, sizeof state.evidence_problem,
+                      "no_evidence");
+        state.sides[0].older = (bool)(i == 1U);
+        state.recorded.present = (bool)(i == 2U);
+        state.sides[1].board = true;
+        /* The longest counts must not push the next step out. */
+        for (size_t k = 0U; k < (size_t)CP_PART_COUNT; ++k) {
+            state.comparison.compared[k] = 65535U;
+        }
+        for (size_t k = 0U; k < (size_t)CP_FINDING_CLASSES; ++k) {
+            state.comparison.classes[k] = 8192U;
+        }
+        check(cp_check_conclude(&state) == CP_STATUS_GATE, "next step",
+              "status");
+        const char *step = cp_check_next_step(&state);
+        check((bool)(step != NULL && strstr(step, words[i]) != NULL
+                     && strstr(state.summary, step) != NULL
+                     && strstr(state.summary, "board was not") != NULL),
+              "next step", state.summary);
+    }
+}
+
 int main(void)
 {
+    test_upgrade_verdict();
     test_completion();
     test_round_trip();
     test_refused();
     test_take_findings();
     test_marks();
+    test_long_field();
+    test_many_fields();
     test_note_budget();
     test_drawing();
     test_drawing_version();

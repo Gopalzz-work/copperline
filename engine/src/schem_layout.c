@@ -25,6 +25,9 @@ static const Paper papers[CP_LAYOUT_PAPERS] = {{"A4", 297000000, 210000000},
     {"A3", 420000000, 297000000}, {"A2", 594000000, 420000000},
     {"A1", 841000000, 594000000}, {"A0", 1189000000, 841000000}};
 
+const char cp_layout_overview_legend[] =
+    "Signals go from left to right. Power is above the blocks, and feedback is below them.";
+
 int64_t cp_layout_text_width(const char *text)
 {
     return ((int64_t)cp_schem_columns(text) + 1) * CHARACTER;
@@ -297,8 +300,8 @@ bool cp_layout_sheet(const CpSchematic *design, size_t sheet, CpLayout *layout,
         return cp_layout_simple(design, sheet, layout, error);
     case CP_STYLE_DETAIL:
         return cp_layout_detail(design, sheet, layout, error);
-    /* Ticket #13 adds the overview style. */
     case CP_STYLE_OVERVIEW:
+        return cp_layout_overview(design, sheet, layout, error);
     default:
         return cp_schem_refuse(error, "unsupported_style",
             design->sheets[sheet].file,

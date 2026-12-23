@@ -153,6 +153,16 @@ static void write_pins(CpJsonWriter *w, const CpDifference *item)
     cp_json_write_end(w);
 }
 
+/* A part or a field that is not there has no value. */
+static void write_value(CpJsonWriter *w, const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (value == NULL) {
+        cp_json_write_null(w, name);
+    } else {
+        cp_json_write_text(w, name, value);
+    }
+}
+
 /* The changed connections, or the other changes that no item shows. */
 static void write_links(CpJsonWriter *w, const CpEval *e, bool connections)
 {
@@ -173,11 +183,10 @@ static void write_links(CpJsonWriter *w, const CpEval *e, bool connections)
         cp_json_write_text(w, "current", item->actual);
         write_pins(w, item);
         if (!connections) {
-            const char *result = cp_eval_value_in(&e->effect, item);
-            cp_json_write_optional(w, "proposed",
-                                   cp_eval_value_in(&e->requested, item));
-            cp_json_write_text(w, "result",
-                               result[0] != '\0' ? result : item->actual);
+            write_value(w, "proposed", cp_eval_value_in(e, &e->requested, item,
+                                                        item->expected));
+            write_value(w, "result", cp_eval_value_in(e, &e->effect, item,
+                                                      item->actual));
         }
         cp_json_write_optional(w, "decision", link->kept ? "keep" : "");
         write_member(w, cp_eval_link_member(item->kind));

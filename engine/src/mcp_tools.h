@@ -11,7 +11,7 @@
 /* The tools of the MCP server. Each tool calls the operation that the command
  * line calls, and writes the report of the command line. */
 enum {
-    CP_MCP_TOOL_COUNT = 10,
+    CP_MCP_TOOL_COUNT = 11,
     CP_MCP_MAX_PARAMETERS = 6,
     CP_MCP_MAX_OUTSTANDING = 64,
     CP_MCP_MAX_CLAIMS = 40,
@@ -27,10 +27,11 @@ typedef enum {
     CP_MCP_OP_INSPECT_CIRCUIT_JSON = 3,
     CP_MCP_OP_CHECK_REQUIREMENTS = 4,
     CP_MCP_OP_CHECK_PART = 5,
-    CP_MCP_OP_CHECK_SCHEMATIC = 6,
-    CP_MCP_OP_LOOKUP_NET = 7,
-    CP_MCP_OP_PREVIEW_VALUE = 8,
-    CP_MCP_OP_PREVIEW_BLOCK = 9
+    CP_MCP_OP_CHECK_RAILS = 6,
+    CP_MCP_OP_CHECK_SCHEMATIC = 7,
+    CP_MCP_OP_LOOKUP_NET = 8,
+    CP_MCP_OP_PREVIEW_VALUE = 9,
+    CP_MCP_OP_PREVIEW_BLOCK = 10
 } CpMcpOperation;
 
 typedef enum {

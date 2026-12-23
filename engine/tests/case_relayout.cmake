@@ -23,7 +23,8 @@ cp_assert_eq("${result}" "0" "source project: ${out}")
 file(MAKE_DIRECTORY "${base}/source/notes/deep")
 file(WRITE "${base}/source/notes/deep/text.txt" "line 1\r\nline 2")
 file(WRITE "${base}/source/notes/empty.txt" "")
-# A program file. The engine itself is too large for a project with sanitizers.
+# The program for the tests is small in each build. The size of the command
+# itself goes past the budget for one file in a build with sanitizers.
 file(COPY "${STUB_EXE}" DESTINATION "${base}/source/notes")
 file(GLOB_RECURSE names RELATIVE "${base}/source" "${base}/source/*")
 list(LENGTH names name_count)

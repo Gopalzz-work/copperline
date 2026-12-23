@@ -97,6 +97,8 @@ typedef struct {
     char name[CP_NAME_CAP];
     bool missing;
     bool requested;
+    /* A pin that shows one of these nets does not have the correct class. */
+    bool certain;
     bool kept;
     /* The first nets of the merged snapshot. */
     size_t nets[CP_EVAL_CLASS_NETS];
@@ -119,8 +121,12 @@ typedef struct {
     uint64_t expected;
     uint64_t removed;
     uint64_t moved;
-    /* The changes that have this net. */
+    /* The changes that have this net. Only pins from other nets expect a
+     * doubtful one, and a pin that shows the net can deny it. */
     uint64_t wrong;
+    uint64_t doubtful;
+    uint64_t asked;
+    uint64_t denied;
     /* The net continues a net of the baseline. */
     bool home;
 } CpEvalClassNet;
@@ -395,13 +401,22 @@ bool cp_eval_is_link(CpDiffKind kind);
  * the same change. */
 bool cp_eval_is_shown(const CpEval *e, const CpDifference *item);
 /* The proposal replaces a value that the person changed with a setting. Return
- * the item of the proposal without a decision, or NULL. */
+ * the next item of the proposal without a decision, or NULL. A part with more
+ * than one unit has one item for each. */
 const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
-                                            const CpDifference *item);
-/* The value of the proposal or of the result for a change of the person, or an
- * empty text. */
-const char *cp_eval_value_in(const CpComparison *comparison,
-                             const CpDifference *item);
+                                            const CpDifference *item,
+                                            size_t from);
+/* True when one side adds a sheet symbol. */
+bool cp_eval_adds_place(const CpEval *e);
+/* True when units of this part have different decisions about one text. */
+bool cp_eval_has_two_decisions(const CpEval *e, const CpDifference *item);
+/* True when this link is about a value that the proposal removes. */
+bool cp_eval_removes_value(const CpEval *e, size_t link);
+/* The value of the right side of this comparison for a change of the person, or
+ * NULL if the part or the field is not there. same is the value of the left
+ * side. */
+const char *cp_eval_value_in(const CpEval *e, const CpComparison *comparison,
+                             const CpDifference *item, const char *same);
 /* True when an earlier link has the same decision. */
 bool cp_eval_is_repeated(const CpEval *e, size_t link);
 /* Count the differences of the result that nobody asked for, and the requested

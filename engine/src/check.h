@@ -51,8 +51,7 @@ typedef enum {
 typedef enum {
     CP_SOURCE_NONE = 0,
     CP_SOURCE_RECORDED = 1,
-    CP_SOURCE_FORMAT = 2,
-    CP_SOURCE_EVIDENCE = 3
+    CP_SOURCE_EVIDENCE = 2
 } CpSourceBasis;
 
 /* One private copy of a project and what KiCad read from it. */
@@ -87,8 +86,8 @@ typedef struct {
     CpErcWork erc_work;
     CpCompareWork compare_work;
     CpMarks marks[2];
-    /* comparison is against the intent or the source. resave is the project
-     * before and after KiCad saved it again. */
+    /* comparison is against the intent or the source. resave is the project,
+     * or the target of an upgrade, before and after KiCad saved it again. */
     CpComparison comparison;
     CpComparison resave;
     bool done[CP_PART_COUNT];
@@ -98,6 +97,16 @@ typedef struct {
     bool item_known[CP_SNAP_MAX_ITEMS];
     /* True for a sheet file with a difference in its objects. */
     bool file_differs[CP_MAX_SHEETS];
+    /* True for a sheet file with an identifier that only the target has. */
+    bool ids_added[CP_MAX_SHEETS];
+    /* For each sheet of the first side: the sheet above it, the statements of
+     * its sheet symbol, and those of the rule areas on it. */
+    size_t sheet_parent[CP_MAX_SHEETS];
+    unsigned sheet_state[CP_MAX_SHEETS];
+    unsigned area_state[CP_MAX_SHEETS];
+    /* For each unit of the first side: its sheet, and its statements. */
+    size_t unit_sheet[CP_SNAP_MAX_UNITS];
+    unsigned unit_state[CP_SNAP_MAX_UNITS];
     char drawings[CP_MAX_SHEETS + 1][CP_NAME_CAP];
     char text[CP_JSON_PULL_BYTES + 1];
     char other[CP_CONVERT_MAX_BYTES + 1];
@@ -129,8 +138,15 @@ bool cp_side_draw(CpCheck *check, CpCheckSide *side, const char *output);
 /* Read the objects of one sheet file. */
 bool cp_side_marks(CpCheck *check, const CpCheckSide *side, const char *file,
                    CpMarks *marks);
-bool cp_side_resave(CpCheck *check, const CpCheckSide *side);
+/* Save one sheet file again with KiCad. */
+bool cp_side_resave(CpCheck *check, const CpCheckSide *side, const char *file);
 /* True when the project has a file with this name. */
+/* False with an error if the directory for temporary files is in this project. */
+bool cp_check_temporary(const char *root, CpError *error);
+/* Start the run of KiCad with a private directory. It must not be in one of the
+ * projects, so this is before the directory exists. A project can be NULL. */
+bool cp_check_open_kicad(CpCheck *check, const char *const projects[],
+                         size_t count);
 bool cp_side_has_file(const CpCheckSide *side, const char *file);
 /* True for the file with the local state of the KiCad window. It is not part of
  * the design. */
@@ -142,6 +158,11 @@ bool cp_check_files(CpCheck *check);
 /* The verdict and the summary, in check_verdict.c. */
 CpStatus cp_check_conclude(CpCheck *check);
 const char *cp_check_result_name(CpCheckResult result);
+
+/* The one step that gives an accepted source, or NULL if there is one. */
+const char *cp_check_next_step(const CpCheck *check);
+/* True when a board exists, so that no result about it is a gap. */
+bool cp_check_has_board(const CpCheck *check);
 
 /* What no check examines. */
 typedef struct {

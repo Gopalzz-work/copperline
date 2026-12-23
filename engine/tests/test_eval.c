@@ -257,6 +257,8 @@ typedef struct {
     size_t extra;
     /* Only the proposal gave each missing class. */
     bool requested;
+    /* Each pin of the net came from another net. */
+    bool uncertain;
 } ClassCase;
 
 static void test_class(const ClassCase *item, size_t turn)
@@ -273,6 +275,8 @@ static void test_class(const ClassCase *item, size_t turn)
         missing += change->missing ? change->net_count : 0U;
         extra += change->missing ? 0U : change->net_count;
         requested = (bool)(requested || change->requested);
+        check((bool)(change->certain != item->uncertain), "certain class",
+              item->label);
     }
     check((bool)(classes.complete && missing == item->missing
                  && extra == item->extra && requested == item->requested),
@@ -283,52 +287,63 @@ static void test_classes(void)
 {
     static const ClassCase cases[] = {
         {"no change", {"Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"class of the proposal", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
-                                   "Vab+ Gcd"}, 0U, 0U, false},
+                                   "Vab+ Gcd"}, 0U, 0U, false, false},
         {"class of the proposal lost", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
-                                        "Vab Gcd"}, 1U, 0U, true},
+                                        "Vab Gcd"}, 1U, 0U, true, false},
         {"class of the person lost", {"Vab Gcd", "Vab+ Gcd", "Vab Gcd",
-                                      "Vab Gcd"}, 1U, 0U, false},
+                                      "Vab Gcd"}, 1U, 0U, false, false},
         {"one class of each side", {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd",
-                                    "Vab+* Gcd"}, 0U, 0U, false},
+                                    "Vab+* Gcd"}, 0U, 0U, false, false},
         {"one class of each side, one lost",
-         {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd", "Vab+ Gcd"}, 1U, 0U, true},
+         {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd", "Vab+ Gcd"}, 1U, 0U, true, false},
         {"two classes, one lost", {"Vab Gcd", "Vab Gcd", "Vab+* Gcd",
-                                   "Vab+ Gcd"}, 1U, 0U, true},
+                                   "Vab+ Gcd"}, 1U, 0U, true, false},
         {"one of two equal directives", {"Vab Gcd", "Vab+ Gcd", "Vab+ Gcd+",
-                                         "Vab+ Gcd"}, 1U, 0U, true},
+                                         "Vab+ Gcd"}, 1U, 0U, true, false},
         {"two nets", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd+", "Vab Gcd"},
-         2U, 0U, true},
+         2U, 0U, true, false},
         {"class taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd", "Vab Gcd"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"class not taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd",
-                                  "Vab+ Gcd"}, 0U, 1U, false},
+                                  "Vab+ Gcd"}, 0U, 1U, false, false},
         {"directive on the wrong net", {"Vabc+ Gdef", "Vabc+ Gdef",
                                         "Vabd+ Gcef", "Vabd Gcef+"},
-         1U, 1U, false},
+         1U, 1U, false, false},
         {"pin moved to another class", {"Vabc+ Gde", "Vab+ Gcde",
                                         "Vabc+ Gde", "Vab+ Gcde"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"moved pin and new class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
-                                     "Vab+ Gcde"}, 0U, 0U, false},
+                                     "Vab+ Gcde"}, 0U, 0U, false, false},
         {"moved pin and lost class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
-                                      "Vab Gcde"}, 1U, 0U, true},
+                                      "Vab Gcde"}, 1U, 0U, true, false},
         {"new net with a class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd+"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"new net without its class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd"},
-         1U, 0U, true},
+         1U, 0U, true, false},
         {"separated net without its class",
-         {"Vabcd", "Vabcd", "Vab Ncd+", "Vab Ncd"}, 1U, 0U, true},
+         {"Vabcd", "Vabcd", "Vab Ncd+", "Vab Ncd"}, 1U, 0U, true, false},
         {"new pin on a net that lost its class",
-         {"Vab+ Gcd", "Vab Gcd", "Vabx+ Gcd", "Vabx Gcd"}, 0U, 0U, false},
+         {"Vab+ Gcd", "Vab Gcd", "Vabx+ Gcd", "Vabx Gcd"}, 0U, 0U, false, false},
         {"new pin on a net with a class of the person",
-         {"Vab Gcd", "Vab+ Gcd", "Vabx Gcd", "Vabx+ Gcd"}, 0U, 0U, false},
+         {"Vab Gcd", "Vab+ Gcd", "Vabx Gcd", "Vabx+ Gcd"}, 0U, 0U, false, false},
+        {"class of the person lost with the last pin",
+         {"Gabc Vd", "Gab Vcd+", "Gabc", "Gab Vc"}, 1U, 0U, false, true},
+        {"class of the proposal lost with the last pin",
+         {"Gabc Vd", "Gabc", "Gab Vcd+", "Gab Vc"}, 1U, 0U, true, true},
+        {"class of a net whose first pins are removed",
+         {"Gabc Vde+", "Gab Vcde+", "Gabc", "Gab Vc"}, 1U, 0U, false, true},
+        {"moved pin and class taken away",
+         {"Gabc Vde+", "Gab Vcde+", "Gabc Vde", "Gab Vcde"}, 0U, 0U, false, false},
+        {"class of a net that a pin left for a new one",
+         {"Vabc Gde", "Vabc+ Gde", "Vab Gde Nc", "Vab+ Gde Nc"},
+         0U, 0U, false, false},
         {"decided part", {"Vabc Gde", "Vabc< Gde", "Vab< Gc<de+",
-                          "Vabc< Gde+"}, 0U, 0U, false},
+                          "Vabc< Gde+"}, 0U, 0U, false, false},
         {"decided part and lost class", {"Va<b< Gcd", "Va<b< Gcd",
                                          "Va<b<+ Gcd", "Va<b< Gcd"},
-         1U, 0U, true}};
+         1U, 0U, true, false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (size_t turn = 0U; turn < 26U; ++turn) {
             test_class(&cases[i], turn);
@@ -526,6 +541,36 @@ static void test_next(void)
     check((bool)!cp_eval_next(&eval, next, 16U), "next", "too small");
 }
 
+/* The units of one part can be on two sheets, and need the same decision. */
+static void test_next_units(void)
+{
+    static const char *const files[] = {"a.kicad_sch", "b.kicad_sch"};
+    static const char *const ids[] = {"0123456789abcde0", "0123456789abcde1"};
+    char next[1024];
+    eval.state = CP_EVAL_RECONCILE;
+    eval.items.count = 2U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpMergeItem *item = &eval.items.items[i];
+        cp_zero_bytes(item, sizeof *item);
+        item->source = CP_MERGE_CONFLICT;
+        (void)cp_copy(item->id, sizeof item->id, ids[i]);
+        (void)cp_copy(item->file, sizeof item->file, files[i]);
+        (void)cp_copy(item->reference, sizeof item->reference, "U1");
+        (void)cp_copy(item->attribute, sizeof item->attribute, "Value");
+    }
+    eval.items.items[0].decision = CP_MERGE_TAKE;
+    check((bool)(cp_eval_next(&eval, next, sizeof next)
+                 && cp_text_is(next, "copperline eval '/a b/$c' --baseline /base"
+                        " --proposed /new --scope bias.kicad_sch:R1"
+                        " --take 0123456789abcde1")), "next, units", next);
+    (void)cp_copy(eval.items.items[1].attribute,
+                  sizeof eval.items.items[1].attribute, "Footprint");
+    check((bool)(cp_eval_next(&eval, next, sizeof next)
+                 && cp_text_is(next, "copperline eval '/a b/$c' --baseline /base"
+                        " --proposed /new --scope bias.kicad_sch:R1"
+                        " --keep 0123456789abcde1")), "next, attribute", next);
+}
+
 /* A change that the plan cannot state has no member. */
 static void test_members(void)
 {
@@ -551,6 +596,7 @@ int main(void)
     test_parts();
     test_findings();
     test_next();
+    test_next_units();
     test_members();
     if (failures > 0) {
         return 1;

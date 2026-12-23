@@ -29,7 +29,7 @@ endif()
 cp_run("${base}" out err result "${BENCH_FIXTURE}" "${base}/pin/panel" large)
 cp_assert_eq("${result}" "2" "unknown size")
 
-cp_install_stub("${base}/kicad" "10.0.8" "${part_commit}")
+cp_install_stub("${base}/kicad" "10.0.9" "${part_commit}")
 file(STRINGS "${base}/kicad/bin/stub-version.txt" release)
 cp_install_stub("${base}/other" "${release}"
   "0000000000000000000000000000000000000000")
