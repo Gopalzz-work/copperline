@@ -2,7 +2,7 @@
 
 `copperline review` shows what the evidence of a design proves, which decisions of a person are open, and if the exact revision is approved.
 
-**Status.** This document is the contract for ticket #25. The user did not confirm the method in [Authority](#authority) yet.
+**Status.** This document is the contract for ticket #25. On 2026-12-23, the maintainer chose a signing key with a password as the method in [Authority](#authority).
 
 ## Terms
 
