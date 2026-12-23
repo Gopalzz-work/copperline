@@ -56,7 +56,8 @@ typedef struct {
     uint32_t contact_count;
     const CpCopperRange *sources; /* The heat of each part into the board. */
     uint32_t source_count;
-    const CpSheetPatch *losses; /* The heat of the current, or NULL. */
+    const CpSheetPatch *losses; /* The heat of the current, or NULL. With it, the
+                                   temperatures are estimates. */
     uint32_t loss_count;
     CpCopperRange loss_scale; /* The real heat divided by losses. */
     CpCopperRange copper;  /* Conductivity. */
@@ -92,8 +93,9 @@ void cp_heat_still_air(CpCalcResult *result, const CpHeatAir *air);
 void cp_heat_solve(CpSheetWork *work, const CpHeatBoard *board, CpHeatAnswer *answer);
 /* Solve both until the temperature of the copper and its resistance agree. The
  * copper of the net is taken between the ambient and the highest temperature of
- * the board. net needs room for losses. Its temperature is not used, and the
- * losses of the board are those of the net. */
+ * the board. net needs room for CP_COPPER_MIN_LOSSES or more losses. Its temperature
+ * is not used, and the losses of the board are those of the net. All results are
+ * estimates. If one of the two parts has no result, the other has none. */
 void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard *board,
                    CpHeatJoule *answer);
 

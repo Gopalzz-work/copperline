@@ -30,7 +30,7 @@ typedef struct {
     int32_t y;
     uint32_t parent;
     uint32_t child; /* The first of 4 cells, or CP_TREE_NONE. */
-    uint32_t near[CP_TREE_SIDES]; /* The cell across a side: not smaller than
+    uint32_t beside[CP_TREE_SIDES]; /* The cell across a side: not smaller than
                                      this cell, or CP_TREE_NONE. */
     uint32_t point[CP_TREE_SIDES]; /* The number of the point at a corner. */
     uint64_t inside; /* The full cell is copper. */

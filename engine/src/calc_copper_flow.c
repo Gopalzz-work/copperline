@@ -30,12 +30,14 @@ typedef struct {
     double value[CP_SHEET_KINDS]; /* Sheet conductance of the cell. */
     double power[CP_SHEET_KINDS]; /* In the cell. */
     double least;                 /* Power of the smallest loss patch. */
-    double carry;                 /* Power that waits for a patch. */
+    CpSheetPatch carry;           /* Power that waits for a patch. */
+    double crowd;                 /* The highest flow for each part of a barrel. */
     uint32_t next[CP_SHEET_KINDS]; /* The first node of the next layer. */
 } Scan;
 
 static const double m_per_nm = 1e-9;
-/* A window with less copper than this part is taken as if it had this part. */
+/* A window with less copper than this part has only a corner of the copper, if
+ * the copper continues outside of it. It is taken as if it had this part. */
 static const double least_copper = 0.125;
 
 static double potential_at(const double *solution, uint32_t node)
@@ -76,13 +78,6 @@ static double leave(const Scan *scan, uint32_t slot, const double *solution, dou
     return flow->surface + flow->down + up;
 }
 
-/* True if the triangle is fully in a contact, which has one potential. */
-static bool in_contact(const CpMeshTriangle *triangle, const uint32_t *slots)
-{
-    return (bool)(slots[triangle->node] == slots[triangle->across[0]]
-                  && slots[triangle->node] == slots[triangle->across[1]]);
-}
-
 static double triangle_area(const Scan *scan, const CpMeshTriangle *triangle)
 {
     const double size = (double)cp_tree_size(&scan->work->tree, scan->cell) * m_per_nm;
@@ -108,9 +103,6 @@ static void find_worst(const Scan *scan, const CpMeshTriangle *triangle,
         const double heat = patches ? cp_mesh_part(triangle) * work->heat[scan->cell] : 0.0;
         flow->gain = heat - leave(scan, triangle->node, solution,
                                   triangle_area(scan, triangle), flow);
-    }
-    if (in_contact(triangle, work->worst[HERE])) {
-        flow->gain = 0.0;
     }
 }
 
@@ -257,20 +249,50 @@ static void add_quarter(const Scan *scan, int64_t x, int64_t y, CpSheetTile *win
     }
 }
 
-/* Compare the mean flow in a window with the highest one. x and y are its middle. */
-static void check_window(const Scan *scan, int64_t x, int64_t y)
+/* The flow and the copper in a window. x and y are its middle. */
+static CpSheetTile make_window(const Scan *scan, int64_t x, int64_t y)
 {
-    CpSheetPeak *peak = &scan->result->density[scan->layer];
     const int32_t quarter = scan->result->window_nm / 4;
-    const double side = (double)scan->result->window_nm * m_per_nm;
-    const double least = least_copper * side * side;
     CpSheetTile window = {{0.0, 0.0}, {0.0, 0.0}};
     add_quarter(scan, x - quarter, y - quarter, &window);
     add_quarter(scan, x + quarter, y - quarter, &window);
     add_quarter(scan, x - quarter, y + quarter, &window);
     add_quarter(scan, x + quarter, y + quarter, &window);
-    if (raise_peak(peak, window.sum[CP_SHEET_BEST] / fmax(window.area[CP_SHEET_BEST], least),
-                   window.sum[CP_SHEET_WORST] / fmax(window.area[CP_SHEET_WORST], least))) {
+    return window;
+}
+
+/* True if no window beside this one has much more copper: then the copper is
+ * narrower than the window, and the window is not only at its corner. */
+static bool is_narrow(const Scan *scan, int64_t x, int64_t y, double area) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int64_t half = scan->result->window_nm / 2;
+    double most = 0.0;
+    for (int64_t i = 0; i < 9; ++i) {
+        const CpSheetTile beside = make_window(scan, x + (i % 3 - 1) * half,
+                                               y + (i / 3 - 1) * half);
+        most = fmax(most, beside.area[CP_SHEET_BEST]);
+    }
+    return (bool)(2.0 * area >= most);
+}
+
+/* Compare the mean flow in a window with the highest one. */
+static void check_window(const Scan *scan, int64_t x, int64_t y)
+{
+    CpSheetPeak *peak = &scan->result->density[scan->layer];
+    const double side = (double)scan->result->window_nm * m_per_nm;
+    const CpSheetTile window = make_window(scan, x, y);
+    const double area = window.area[CP_SHEET_BEST];
+    const double other = window.area[CP_SHEET_WORST];
+    double least = least_copper * side * side;
+    if (area < least && is_narrow(scan, x, y, area)) {
+        least = 0.0;
+    }
+    if (!(area > 0.0)) {
+        return;
+    }
+    const double best = window.sum[CP_SHEET_BEST] / fmax(area, least);
+    const double worst = other > 0.0 ? window.sum[CP_SHEET_WORST] / fmax(other, least) : best;
+    if (raise_peak(peak, best, worst)) {
         peak->at.x = (int32_t)x;
         peak->at.y = (int32_t)y;
         peak->layer = scan->layer;
@@ -321,23 +343,37 @@ static void find_potential(const Scan *scan, const CpMeshTriangle *triangles, ui
     }
 }
 
+/* Write the power that waits. When the list is full, the last patch gets it. */
+static void write_loss(Scan *scan)
+{
+    CpSheetResult *result = scan->result;
+    CpSheetPatch *losses = scan->problem->losses;
+    if (losses == NULL || scan->problem->loss_capacity == 0U || !(scan->carry.flow > 0.0)) {
+        return;
+    }
+    if (result->loss_count < scan->problem->loss_capacity) {
+        losses[result->loss_count] = scan->carry;
+        result->loss_count++;
+    } else {
+        losses[result->loss_count - 1U].flow += scan->carry.flow;
+    }
+    scan->carry.flow = 0.0;
+}
+
 /* Add power to the list. A small one waits for the next, so that the list has
  * room for all. */
 static void add_loss(Scan *scan, CpBoardPoint at, int32_t size, uint32_t layer, double power) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    CpSheetResult *result = scan->result;
-    scan->carry += power;
-    if (scan->problem->losses == NULL || !(scan->carry > scan->least)
-        || result->loss_count >= scan->problem->loss_capacity) {
+    if (!(power > 0.0)) {
         return;
     }
-    CpSheetPatch *patch = &scan->problem->losses[result->loss_count];
-    patch->at = at;
-    patch->size = size;
-    patch->layer = layer;
-    patch->flow = scan->carry;
-    scan->carry = 0.0;
-    result->loss_count++;
+    scan->carry.at = at;
+    scan->carry.size = size;
+    scan->carry.layer = layer;
+    scan->carry.flow += power;
+    if (scan->carry.flow > scan->least) {
+        write_loss(scan);
+    }
 }
 
 static void scan_cell(Scan *scan)
@@ -438,6 +474,28 @@ static void mark_hole(Scan *scan, const CpSheetContact *contact, double error)
     }
 }
 
+/* Keep the hole with the highest flow for each part of its plating. This is not
+ * always the hole with the highest flow. */
+static void keep_hole(Scan *scan, uint32_t index, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
+                      const double flow[CP_SHEET_KINDS])
+{
+    const CpSheetContact *contact = &scan->problem->contacts[index];
+    CpSheetPeak *peak = &scan->result->barrel;
+    const double low = fmin(fabs(flow[0]), fabs(flow[1]));
+    const double high = fmax(fabs(flow[0]), fabs(flow[1]));
+    const double crowd = high / contact->barrel[CP_SHEET_WORST];
+    if (peak->found && crowd <= scan->crowd) {
+        return;
+    }
+    scan->crowd = crowd;
+    peak->low = low;
+    peak->high = high;
+    peak->at = contact->area.start;
+    peak->layer = layer;
+    peak->found = true;
+    scan->result->barrel_contact = index;
+}
+
 /* The flow between two layers in one hole. */
 static void scan_hole(Scan *scan, uint32_t index, uint32_t layer)
 {
@@ -472,11 +530,7 @@ static void scan_hole(Scan *scan, uint32_t index, uint32_t layer)
     const CpBoardBox box = cp_shape_box(&scan->problem->drawing, &contact->area);
     add_loss(scan, box.min, box.max.x - box.min.x, layer, half);
     add_loss(scan, box.min, box.max.x - box.min.x, layer + 1U, half);
-    if (raise_peak(&scan->result->barrel, fabs(flow[0]), fabs(flow[1]))) {
-        scan->result->barrel.at = contact->area.start;
-        scan->result->barrel.layer = layer;
-        scan->result->barrel_contact = index;
-    }
+    keep_hole(scan, index, layer, flow);
 }
 
 static void scan_holes(Scan *scan)
@@ -497,7 +551,8 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
 {
     const CpFlowSum none = {0.0, 0.0, 0.0};
     const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false};
-    Scan scan = {work, problem, result, sum, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0, 0.0, {0U, 0U}};
+    Scan scan = {work, problem, result, sum, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0,
+                 {{0, 0}, 0, 0U, 0.0}, 0.0, {0U, 0U}};
     *sum = none;
     result->potential = empty;
     result->barrel = empty;
@@ -516,9 +571,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
         scan_layer(&scan);
     }
     scan_holes(&scan);
-    if (problem->losses != NULL && result->loss_count > 0U) {
-        problem->losses[result->loss_count - 1U].flow += scan.carry;
-    }
+    write_loss(&scan);
 }
 
 /* The part of cp_flow_extra from one cell of the layer of scan. */
@@ -549,7 +602,8 @@ static double extra_of_cell(Scan *scan, uint32_t cell, const double *solution, b
 double cp_flow_extra(CpSheetWork *work, const CpSheetProblem *problem, // NOLINT(bugprone-easily-swappable-parameters)
                      const double *solution, bool patches, const double *other)
 {
-    Scan scan = {work, problem, NULL, NULL, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0, 0.0, {0U, 0U}};
+    Scan scan = {work, problem, NULL, NULL, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0,
+                 {{0, 0}, 0, 0U, 0.0}, 0.0, {0U, 0U}};
     double total = 0.0;
     for (uint32_t layer = 0U; layer < problem->layer_count && problem->board; ++layer) {
         step_layer(&scan, layer, CP_SHEET_WORST);

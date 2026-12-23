@@ -16,7 +16,7 @@ static void start_cell(CpTreeCell *cell, int32_t x, int32_t y, uint32_t parent) 
     cell->parent = parent;
     cell->child = CP_TREE_NONE;
     for (uint32_t i = 0U; i < (uint32_t)CP_TREE_SIDES; ++i) {
-        cell->near[i] = CP_TREE_NONE;
+        cell->beside[i] = CP_TREE_NONE;
         cell->point[i] = CP_TREE_NONE;
     }
     cell->inside = 0U;
@@ -176,7 +176,7 @@ static void connect_leaf(CpTree *tree, uint32_t leaf)
         if (across != CP_TREE_NONE && tree->cells[across].level > cell->level) {
             across = tree->cells[across].parent;
         }
-        cell->near[side] = across;
+        cell->beside[side] = across;
     }
     cell->point[0] = point_number(tree, cell->x, cell->y);
     cell->point[1] = point_number(tree, cell->x + size, cell->y);
@@ -195,7 +195,7 @@ void cp_tree_connect(CpTree *tree)
 
 bool cp_tree_divided(const CpTree *tree, uint32_t cell, uint32_t side)
 {
-    const uint32_t across = tree->cells[cell].near[side];
+    const uint32_t across = tree->cells[cell].beside[side];
     return (bool)(across != CP_TREE_NONE && !cp_tree_leaf(tree, across));
 }
 

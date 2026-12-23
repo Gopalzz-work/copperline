@@ -103,9 +103,8 @@ static void test_ring(void)
  * ground plane as a second equal resistance. A node of its network is the same
  * as a disc with a radius of 0.1985 squares. Columns and rows start at 1.
  *
- * The article stops its iteration when no node changes by more than 1 uV. The
- * same iteration, from the answer for 1/2 oz, gives all its printed values. It
- * stops 0.55 mV too low: the network itself has the volts in exact. */
+ * The article stops its iteration when no node changes by more than 1 uV. That is
+ * up to 0.55 mV too low: the network itself has the volts in exact. */
 typedef struct {
     double column;
     double row;
@@ -115,6 +114,78 @@ typedef struct {
 
 /* With the last printed digit and the error of this calculation. */
 static const double stop_error = 7e-4;
+
+static const Node nodes[] = {
+    {12.0, 5.0, 0.9929, 0.99344}, {1.0, 1.0, 0.9952, 0.99575}, {15.0, 1.0, 0.9939, 0.99447},
+    {1.0, 20.0, 0.9991, 0.99920}, {15.0, 20.0, 0.9966, 0.99699}
+};
+
+enum { PLANE_COLUMNS = 15, PLANE_ROWS = 20, PLANE_SWEEPS = 20000 };
+
+/* The plane with a border, so that each square has four neighbours. */
+typedef struct {
+    double volts[PLANE_ROWS + 2][PLANE_COLUMNS + 2];
+    double square; /* Resistance of a square and of its ground. */
+} Plane;
+
+/* The voltage of a square from its neighbours. The border has no resistance to
+ * it, so it is left out. */
+static double plane_volts(const Plane *plane, int row, int column) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const int steps[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    double sum = row == 5 && column == 12 ? -10.0 * plane->square : 0.0;
+    double count = 0.0;
+    for (size_t i = 0U; i < 4U; ++i) {
+        const int r = row + steps[i][0];
+        const int c = column + steps[i][1];
+        if (r >= 1 && r <= PLANE_ROWS && c >= 1 && c <= PLANE_COLUMNS) {
+            sum += plane->volts[r][c];
+            count += 1.0;
+        }
+    }
+    return sum / count;
+}
+
+/* Repeat until no voltage changes by more than stop. The source has 1 V. */
+static void settle_plane(Plane *plane, double thickness, double stop) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    double most = INFINITY;
+    plane->square = 2.0 * CP_COPPER_RESISTIVITY * (1.0 + 0.00393 * 5.0) / thickness;
+    for (int i = 0; i < (int)PLANE_SWEEPS && most > stop; ++i) {
+        most = 0.0;
+        for (int k = 0; k < (int)PLANE_ROWS * (int)PLANE_COLUMNS; ++k) {
+            const int row = k / (int)PLANE_COLUMNS + 1;
+            const int column = k % (int)PLANE_COLUMNS + 1;
+            const double next = row == 18 && column == 3 ? 1.0
+                                                         : plane_volts(plane, row, column);
+            most = fmax(most, fabs(next - plane->volts[row][column]));
+            plane->volts[row][column] = next;
+        }
+    }
+}
+
+/* The printed digits come from the stop of the article: with its order of the
+ * calculations, from 1/2 oz to 3 oz of copper, the same digits appear. */
+static void test_published_stop(void)
+{
+    static Plane plane;
+    for (size_t i = 0U; i < sizeof plane.volts / sizeof plane.volts[0]; ++i) {
+        for (size_t k = 0U; k < sizeof plane.volts[0] / sizeof plane.volts[0][0]; ++k) {
+            plane.volts[i][k] = 1.0;
+        }
+    }
+    settle_plane(&plane, 0.5 * 35.6e-6, 1e-12);
+    settle_plane(&plane, 3.0 * 35.6e-6, 1e-6);
+    for (size_t i = 0U; i < sizeof nodes / sizeof nodes[0]; ++i) {
+        const double volts = plane.volts[(size_t)nodes[i].row][(size_t)nodes[i].column];
+        check(fabs(volts - nodes[i].printed) < 0.6e-4, "SLYT273: digits after an early stop");
+    }
+    settle_plane(&plane, 3.0 * 35.6e-6, 1e-12);
+    for (size_t i = 0U; i < sizeof nodes / sizeof nodes[0]; ++i) {
+        const double volts = plane.volts[(size_t)nodes[i].row][(size_t)nodes[i].column];
+        check(fabs(volts - nodes[i].exact) < 1e-5, "SLYT273: digits after the full iteration");
+    }
+}
 
 static void add_node(double column, double row, double current) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -134,10 +205,6 @@ static CpCopperNet make_plane(double thickness)
 
 static void test_published_plane(void)
 {
-    static const Node nodes[] = {
-        {12.0, 5.0, 0.9929, 0.99344}, {1.0, 1.0, 0.9952, 0.99575}, {15.0, 1.0, 0.9939, 0.99447},
-        {1.0, 20.0, 0.9991, 0.99920}, {15.0, 20.0, 0.9966, 0.99699}
-    };
     double mil = 0.0;
     clear_drawing(0.0);
     add_shape(box(0U, 0.0, 0.0, 75.0, 100.0));
@@ -164,6 +231,32 @@ static void test_published_plane(void)
     check((bool)(answer.drop[1].state == CP_CALC_CALCULATED
                  && fabs(1.0 - 2.0 * answer.drop[1].low - nodes[0].printed) > stop_error),
           "SLYT273: another unit does not match");
+}
+
+/* O9, Einarsson, "Power and signal integrity of printed circuit boards" (Chalmers
+ * 2025), table 4.11: the density of 2 A in tracks of 35 um, from another solver. */
+static void test_published_density(void)
+{
+    static const double rows[3][2] = {{0.5, 114.0}, {0.9, 63.5}, {1.3, 44.0}};
+    double milliamperes = 0.0;
+    check(cp_calc_quantity(2.0, "mA", CP_CALC_AMPERE, &milliamperes), "2 mA");
+    for (size_t i = 0U; i < 6U; ++i) {
+        const double width = rows[i / 2U][0];
+        const double density = 1e6 * rows[i / 2U][1];
+        clear_drawing(0.0);
+        add_shape(box(0U, 0.0, 0.0, 6.0, width));
+        add_pad(box(0U, 0.0, 0.0, 1.0, width), 0U, 0U);
+        add_pad(box(0U, 5.0, 0.0, 6.0, width), 0U, 1U);
+        add_terminal(0.0);
+        /* One unit changed: 2 A is read as 2 mA. */
+        add_terminal(i % 2U == 0U ? 2.0 : milliamperes);
+        const CpCopperNet net = make_net(1U, target);
+        drawing.sheets[0].thickness = exactly(35e-6);
+        cp_copper_solve(&work, &net, &answer);
+        check((bool)(answer.density.state == CP_CALC_CALCULATED
+                     && contains(&answer.density, density) == (i % 2U == 0U)),
+              "table 4.11: density in a track");
+    }
 }
 
 /* O9, ROHM "Resistance of copper foil": 3 mm x 50 mm x 35 um at 25 degC has
@@ -263,6 +356,8 @@ int main(void)
     test_ring();
     test_holes();
     test_published_plane();
+    test_published_stop();
+    test_published_density();
     if (failures > 0) {
         printf("%d calc_copper checks failed\n", failures);
         return 1;

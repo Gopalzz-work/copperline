@@ -6,6 +6,7 @@
 
 enum {
     START_LEVEL = 5,       /* Larger cells could reach the side of the tree. */
+    START_SIZE = 128,      /* A multiple of it can be divided 6 times. */
     WINDOW_PARTS = 64,     /* The window is this many of its largest power of 2. */
     ERROR_BINS = 64,
     CONTACT_PASSES = 2 * CP_TREE_MAX_LEVEL,
@@ -34,6 +35,7 @@ typedef struct {
     double open;        /* The part of it in cells that can be smaller. */
     double highest;     /* The highest range in one of these cells. */
     uint32_t nodes;     /* Of the larger network. */
+    uint32_t links;
     uint32_t max_cells; /* Do not divide more cells after this count. */
     bool bounded;       /* The worst solution has a path for each terminal. */
 } Run;
@@ -64,6 +66,30 @@ static bool layers_valid(const CpSheetProblem *problem)
     return true;
 }
 
+/* Copper on a layer without data would be ignored. */
+static bool shapes_valid(const CpSheetProblem *problem)
+{
+    if (problem->drawing.shapes == NULL
+        || problem->drawing.shape_count > (uint32_t)CP_COPPER_MAX_SHAPES) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < problem->drawing.shape_count; ++i) {
+        const uint8_t layer = problem->drawing.shapes[i].layer;
+        if (layer >= problem->layer_count && layer != (uint8_t)CP_COPPER_BOARD_LAYER) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A larger contact could be too large for the products of its coordinates. */
+static bool size_valid(const CpSheetProblem *problem, const CpCopperShape *area)
+{
+    const CpBoardBox box = cp_shape_box(&problem->drawing, area);
+    return (bool)((int64_t)box.max.x - box.min.x <= (int64_t)CP_COPPER_MAX_EXTENT_NM
+                  && (int64_t)box.max.y - box.min.y <= (int64_t)CP_COPPER_MAX_EXTENT_NM);
+}
+
 static bool contact_valid(const CpSheetProblem *problem, const CpSheetContact *contact)
 {
     const CpCopperShape *area = &contact->area;
@@ -77,10 +103,11 @@ static bool contact_valid(const CpSheetProblem *problem, const CpSheetContact *c
     if (polygon) {
         return (bool)(area->point_count >= 3U && problem->drawing.points != NULL
                       && area->first_point <= problem->drawing.point_count
-                      && area->point_count <= problem->drawing.point_count - area->first_point);
+                      && area->point_count <= problem->drawing.point_count - area->first_point
+                      && size_valid(problem, area));
     }
     return (bool)((area->form == CP_COPPER_TRACK || area->form == CP_COPPER_DISC)
-                  && area->width > 0);
+                  && area->width > 0 && size_valid(problem, area));
 }
 
 static bool contacts_valid(const CpSheetProblem *problem)
@@ -130,7 +157,8 @@ static bool problem_valid(const CpSheetProblem *problem)
                   && problem->window_nm >= (int32_t)CP_SHEET_MIN_WINDOW_NM
                   && problem->window_nm < (int32_t)CP_COPPER_MAX_EXTENT_NM / 2
                   && problem->target > 0.0 && isfinite(problem->target)
-                  && layers_valid(problem) && contacts_valid(problem) && sources_valid(problem));
+                  && layers_valid(problem) && shapes_valid(problem) && contacts_valid(problem)
+                  && sources_valid(problem));
 }
 
 /* Round the size of the window so that it can be divided many times. */
@@ -143,12 +171,15 @@ static int32_t round_window(int32_t window_nm)
     return (window_nm + step / 2) / step * step;
 }
 
-/* Stay below the largest network: a new cell adds at most 5 nodes to a layer. */
+/* Stay below the largest network: a new cell adds at most 5 nodes and 12 links to
+ * a layer. */
 static void limit_cells(Run *run)
 {
     const uint32_t count = run->work->tree.count;
-    const uint32_t room = (uint32_t)CP_NET_MAX_NODES - run->nodes; /* None at the start. */
-    const uint32_t more = room / (5U * run->problem->layer_count);
+    const uint32_t nodes = (uint32_t)CP_NET_MAX_NODES - run->nodes; /* None at the start. */
+    const uint32_t links = (uint32_t)CP_NET_MAX_LINKS - run->links;
+    const uint32_t room = nodes / 5U < links / 12U ? nodes / 5U : links / 12U;
+    const uint32_t more = room / run->problem->layer_count;
     uint32_t most = run->problem->max_cells < (uint32_t)CP_TREE_MAX_CELLS - 256U
         ? run->problem->max_cells : (uint32_t)CP_TREE_MAX_CELLS - 256U;
     if (most > count + more) {
@@ -178,7 +209,8 @@ static bool frame_drawing(CpSheetWork *work, const CpSheetProblem *problem, int3
     const int64_t tall = high[1] - low[1] + 2 * (int64_t)problem->edge_nm;
     const double needed = spare * (double)(wide > tall ? wide : tall);
     int64_t size = window_nm;
-    for (int i = 0; i < 31 && (double)size < needed; ++i) {
+    /* It must be possible to divide the square as often as at the start. */
+    for (int i = 0; i < 31 && ((double)size < needed || size % START_SIZE != 0); ++i) {
         size *= 2;
     }
     const int64_t x = (low[0] + high[0] - size) / 2;
@@ -309,6 +341,22 @@ static void settle_terminals(Run *run)
     }
 }
 
+/* The first terminal with a pad that has no copper, or CP_SHEET_NO_TERMINAL. */
+static uint32_t find_bare(const CpSheetWork *work, const CpSheetProblem *problem)
+{
+    for (uint32_t i = 0U; i < problem->contact_count; ++i) {
+        const CpSheetContact *contact = &problem->contacts[i];
+        bool used = false;
+        for (uint32_t k = 0U; k <= (uint32_t)contact->bottom - contact->top; ++k) {
+            used = (bool)(used || work->joint_used[CP_SHEET_BEST][work->joint[i] + k]);
+        }
+        if (!used && contact->terminal != CP_SHEET_NO_TERMINAL) {
+            return contact->terminal;
+        }
+    }
+    return CP_SHEET_NO_TERMINAL;
+}
+
 /* The first terminal without a path to the ground. */
 static uint32_t find_open(const CpSheetWork *work, const CpSheetProblem *problem,
                           CpSheetKind kind)
@@ -340,7 +388,9 @@ static CpSheetStatus solve_kind(Run *run, CpSheetKind kind)
     if (status != CP_SHEET_SOLVED) {
         return status;
     }
-    const uint32_t open = find_open(work, run->problem, kind);
+    const uint32_t bare = find_bare(work, run->problem);
+    const uint32_t open = bare != CP_SHEET_NO_TERMINAL ? bare
+                                                       : find_open(work, run->problem, kind);
     if (open != CP_SHEET_NO_TERMINAL) {
         run->result->terminal = open;
         return kind == CP_SHEET_BEST ? CP_SHEET_OPEN : CP_SHEET_UNBOUNDED;
@@ -350,6 +400,7 @@ static CpSheetStatus solve_kind(Run *run, CpSheetKind kind)
     }
     run->result->power[kind] = net_power(work, work->solution[kind]);
     run->nodes = work->node_count > run->nodes ? work->node_count : run->nodes;
+    run->links = work->net.used_links > run->links ? work->net.used_links : run->links;
     if (work->lost) {
         return kind == CP_SHEET_BEST ? CP_SHEET_INVALID : CP_SHEET_UNBOUNDED;
     }
@@ -383,6 +434,7 @@ static CpSheetStatus solve_round(Run *run)
     CpSheetResult *result = run->result;
     cp_tree_connect(&work->tree);
     run->nodes = 0U;
+    run->links = 0U;
     result->terminal = CP_SHEET_NO_TERMINAL;
     CpSheetStatus status = solve_kind(run, CP_SHEET_BEST);
     if (status != CP_SHEET_SOLVED) {
@@ -481,11 +533,11 @@ static void split_peaks(Run *run)
 }
 
 /* Divide the cells with the most error. */
-static void refine(Run *run, bool far)
+static void refine(Run *run, bool rough)
 {
     CpSheetWork *work = run->work;
     const uint32_t count = work->tree.count;
-    const double threshold = find_threshold(run, far ? part_far : part_near);
+    const double threshold = find_threshold(run, rough ? part_far : part_near);
     if (run->bounded) {
         split_peaks(run);
     }
@@ -584,6 +636,15 @@ static uint32_t only_source(const CpSheetProblem *problem)
     return sources == 1U ? only : CP_SHEET_NO_TERMINAL;
 }
 
+/* The power of the only source is its flow times its potential. */
+static void only_range(CpSheetResult *result, uint32_t only, double flow) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double least = result->power[CP_SHEET_BEST] * (1.0 - slack) / flow;
+    const double most = result->power[CP_SHEET_WORST] * (1.0 + slack) / flow;
+    result->low[only] = fmin(least, most);
+    result->high[only] = fmax(least, most);
+}
+
 /* The potential of a terminal for a flow of 1 into it, in the present network. */
 static bool unit_power(Run *run, uint32_t terminal, CpSheetKind kind, double *power)
 {
@@ -608,7 +669,9 @@ static bool unit_power(Run *run, uint32_t terminal, CpSheetKind kind, double *po
  * solutions, for the real flows and for a flow of 1 into t. The error of such a
  * product is not more than the root of the ranges of both powers:
  *
- *     |V - (V_best + V_worst) / 2| <= sqrt(range(all) * range(t)) / 2 */
+ *     |V - (V_best + V_worst) / 2| <= sqrt(range(all) * range(t)) / 2
+ *
+ * For the only source, V follows from the full power. */
 static CpSheetStatus find_ranges(Run *run)
 {
     CpSheetWork *work = run->work;
@@ -640,14 +703,18 @@ static CpSheetStatus find_ranges(Run *run)
         const double best = cp_mesh_potential(work, CP_SHEET_BEST, node);
         const double middle = 0.5 * (best + result->high[i]);
         double low = 0.0;
-        if (i != only && !unit_power(run, i, CP_SHEET_BEST, &low)) {
+        if (i == only) {
+            continue;
+        }
+        if (!unit_power(run, i, CP_SHEET_BEST, &low)) {
             return CP_SHEET_NOT_CONVERGED;
         }
-        const double error = i == only ? range / fabs(problem->terminals[i].flow)
-                                       : sqrt(range * fmax(high[i] - low, 0.0));
-        const double half = 0.5 * error + slack * fabs(middle);
+        const double half = 0.5 * sqrt(range * fmax(high[i] - low, 0.0)) + slack * fabs(middle);
         result->low[i] = middle - half;
         result->high[i] = middle + half;
+    }
+    if (only != CP_SHEET_NO_TERMINAL) {
+        only_range(result, only, problem->terminals[only].flow);
     }
     return CP_SHEET_SOLVED;
 }
@@ -670,7 +737,7 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
         return;
     }
     work->hopeful = false;
-    Run run = {work, problem, result, {0.0, 0.0, 0.0}, 0.0, 0.0, 0.0, 0U, 0U, false};
+    Run run = {work, problem, result, {0.0, 0.0, 0.0}, 0.0, 0.0, 0.0, 0U, 0U, 0U, false};
     limit_cells(&run);
     start_cells(&run);
     settle_terminals(&run);

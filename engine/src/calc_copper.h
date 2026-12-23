@@ -22,6 +22,10 @@ typedef struct {
  * Plated copper can be higher. */
 #define CP_COPPER_RESISTIVITY 1.7241e-8
 
+/* The room for the losses when they heat the board. Each place then has at most
+ * 0.2 % of the power, or it is one square of the solution. */
+enum { CP_COPPER_MIN_LOSSES = 1024 };
+
 /* One copper layer. */
 typedef struct {
     CpCopperRange thickness;
@@ -57,13 +61,20 @@ typedef struct {
     uint32_t terminal_count;
     CpCopperRange resistivity; /* At 20 degC. */
     CpCopperRange temperature; /* Of the copper, in degC. */
+    bool heats; /* For cp_heat_joule: the temperature is an estimate and not an
+                   input, so the drops and the power are estimates too. There must
+                   be room for the losses. */
     CpCopperRange edge; /* Distance between the drawn and the real edge. Only the
                            high value has an effect, in both directions. At most
                            1 mm. */
-    int32_t window_nm;   /* The density is the mean in a square of this size. */
+    int32_t window_nm;   /* The density is the mean over the copper in a square of
+                            this size. Use at most the width of the narrowest
+                            copper: a shorter neck looks less dense. */
     double target;       /* Range of the power to stop at, or 0 for 2 %. */
     uint32_t max_cells;  /* 0 for the largest number. */
-    CpSheetPatch *losses; /* Receives the places of the power, or NULL. */
+    CpSheetPatch *losses; /* Receives the places of the power, or NULL. Their sum
+                             is always the power. With little room, the places
+                             are not accurate. */
     uint32_t loss_capacity;
 } CpCopperNet;
 

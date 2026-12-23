@@ -166,6 +166,15 @@ static void test_air_inputs(void)
     check(refused(&result, CP_CALC_REASON_INVALID_INPUT), "air: none");
 }
 
+/* With one source, its temperature follows from the power without a loss of
+ * accuracy: the two must have the same limits. */
+static bool same_limits(double heat)
+{
+    const CpSheetResult *sheet = &answer.sheet;
+    return (bool)(sheet->low[0] * heat <= sheet->power[CP_SHEET_BEST] * (1.0 + 1e-5)
+                  && sheet->high[0] * heat >= sheet->power[CP_SHEET_WORST] * (1.0 - 1e-5));
+}
+
 /* A round board with full copper and a source in its middle on both layers. The
  * answer is from the Bessel functions of the ring around the source. */
 static void test_disc(void)
@@ -182,6 +191,9 @@ static void test_disc(void)
     check((bool)(contains(&answer.source[0], 25.0 + rise)
                  && answer.source[0].high - answer.source[0].low < 0.06 * rise),
           "disc: temperature of the source");
+    check((bool)(same_limits(1.5)
+                 && answer.source[0].model->error_kind == CP_CALC_ERROR_BOUND),
+          "disc: limits of the power");
     check((bool)(contains(&answer.peak, 25.0 + rise)
                  && fabs((double)answer.peak_at.x) < 5.1e6
                  && fabs((double)answer.peak_at.y) < 5.1e6), "disc: place of the peak");
@@ -248,6 +260,14 @@ static void test_published_board(void)
     check((bool)(contains(&answer.source[0], 25.0 + 500.0 / 15.29)
                  && answer.source[0].high - answer.source[0].low < 2.0),
           "SNVA419: 15.29 cm2 for 1 W");
+    /* One unit changed: the coefficient of 0.001 W/(K cm2) is read for 1 in2. */
+    CpHeatBoard wrong = board;
+    wrong.top = exactly(1e-3 / (0.0254 * 0.0254));
+    wrong.bottom = wrong.top;
+    cp_heat_solve(&work, &wrong, &answer);
+    check((bool)(answer.source[0].state == CP_CALC_CALCULATED
+                 && answer.source[0].low > 25.0 + 1.5 * 500.0 / 15.29),
+          "SNVA419: another unit does not match");
 }
 
 /* O4: a pad of 5 mm x 5 mm on an island of copper, 9 vias of 0.3 mm to a full
@@ -282,9 +302,16 @@ static void test_moved_vias(void)
            answer.source[0].high);
     check(cp_calc_judge(&answer.source[0], &limit) == CP_CALC_VERDICT_FAIL,
           "O4: vias out of the pad fail");
+    check(same_limits(1.5), "O4: limits of the power");
     check((bool)(answer.peak_layer == 0U && answer.peak_at.x > 27000000
                  && answer.peak_at.x < 33000000 && answer.peak_at.y > 17000000
                  && answer.peak_at.y < 23000000), "O4: the failure is at the pad");
+    /* Four times the heat gives more than 300 degC, where no input is valid. */
+    sources[0] = exactly(6.0);
+    cp_heat_solve(&work, &moved, &answer);
+    check((bool)(refused(&answer.source[0], CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
+                 && refused(&answer.peak, CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
+                 && answer.peak.given > 300.0), "a board that is too hot for the model");
 }
 
 /* A strip that is the full board, so that all of it has one temperature. */
@@ -305,6 +332,14 @@ static CpCopperNet draw_heater(double current)
     return net;
 }
 
+/* No result can stay when the other half has none: the resistance of the copper
+ * needs its temperature. */
+static bool joule_refused(CpCalcReason reason)
+{
+    return (bool)(refused(&joule.copper.power, reason) && refused(&joule.copper.drop[1], reason)
+                  && refused(&joule.copper.density, reason) && refused(&joule.heat.peak, reason));
+}
+
 static void test_joule(void)
 {
     CpCopperNet net = draw_heater(10.0);
@@ -320,22 +355,67 @@ static void test_joule(void)
     check((bool)(contains(&joule.heat.peak, 25.0 + rise)
                  && joule.heat.peak.high < 25.0 + 1.2 * rise), "joule: temperature");
     check(contains(&joule.copper.power, rise * cooling), "joule: power");
+    check((bool)(joule.copper.drop[1].model->error_kind == CP_CALC_ERROR_ESTIMATE
+                 && joule.copper.power.model->error_kind == CP_CALC_ERROR_ESTIMATE
+                 && joule.heat.source[0].model->error_kind == CP_CALC_ERROR_ESTIMATE),
+          "joule: the results are estimates");
+    board.top.given = false;
+    cp_heat_joule(&work, &net, &board, &joule);
+    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
+                 && joule.copper.power.subject == joule.heat.peak.subject),
+          "joule: a missing input of the board");
+    board.top = exactly(10.0);
+    net.loss_capacity = 5U;
+    cp_heat_joule(&work, &net, &board, &joule);
+    check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: few places for the losses");
     /* Here the copper has no constant temperature. */
     net = draw_heater(45.0);
     cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule.heat.peak.state == CP_CALC_NOT_CHECKED
-                 && refused(&joule.copper.power, CP_CALC_REASON_NOT_CONVERGED)),
-          "joule: no constant temperature");
+    check(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE), "joule: no constant temperature");
     net.edge.given = false;
     cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(refused(&joule.copper.power, CP_CALC_REASON_MISSING_INPUT)
-                 && refused(&joule.heat.peak, CP_CALC_REASON_MISSING_INPUT)),
+    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
+                 && joule.copper.power.subject == joule.heat.peak.subject),
           "joule: a missing input of the net");
     net.losses = NULL;
     cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule.heat.peak.state == CP_CALC_NOT_CHECKED
-                 && joule.copper.power.state == CP_CALC_NOT_CHECKED), "joule: no room");
+    check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: no room");
+    cp_heat_joule(&work, NULL, &board, &joule);
+    check(joule_refused(CP_CALC_REASON_NOTHING_EXAMINED), "joule: no net");
     cp_heat_joule(&work, &net, &board, NULL);
+}
+
+/* The heat of a current that the caller supplies. */
+static void test_board_losses(void)
+{
+    static const CpSheetPatch loss = {{27500000, 17500000}, 5000000, 0U, 1.5};
+    draw_pad(0.0);
+    CpHeatBoard board = make_board(0U);
+    board.contacts = &drawing.contacts[1]; /* Only the holes. */
+    board.contact_count = drawing.contact_count - 1U;
+    board.losses = patches;
+    board.loss_count = 1U;
+    board.loss_scale = exactly(1.0);
+    patches[0] = loss;
+    cp_heat_solve(&work, &board, &answer);
+    check((bool)(answer.peak.state == CP_CALC_CALCULATED && answer.peak.low > 80.0),
+          "losses: heat");
+    patches[0].flow = 0.0;
+    cp_heat_solve(&work, &board, &answer);
+    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "losses: no heat");
+    patches[0].flow = -1.5;
+    cp_heat_solve(&work, &board, &answer);
+    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: negative heat");
+    patches[0].flow = (double)NAN;
+    cp_heat_solve(&work, &board, &answer);
+    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: not a number");
+    patches[0].flow = 1.5;
+    board.loss_scale = range(-1.0, 1.0);
+    cp_heat_solve(&work, &board, &answer);
+    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: negative scale");
+    board.loss_scale.given = false;
+    cp_heat_solve(&work, &board, &answer);
+    check(refused(&answer.peak, CP_CALC_REASON_MISSING_INPUT), "losses: missing scale");
 }
 
 /* Holes and sources that are not usable. */
@@ -422,6 +502,7 @@ int main(void)
     test_published_board();
     test_moved_vias();
     test_joule();
+    test_board_losses();
     test_board_inputs();
     test_board_contacts();
     if (failures > 0) {

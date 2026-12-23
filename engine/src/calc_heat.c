@@ -12,7 +12,8 @@ enum {
     BOARD_AMBIENT = 5,
     BOARD_THICKNESS = 6,
     BOARD_INSULATION = 7,
-    BOARD_SHEETS = 8
+    BOARD_SHEETS = 8,
+    BOARD_HOTTEST = 9
 };
 
 /* The limits of the models of still air. */
@@ -47,7 +48,8 @@ static const CpCalcLimit board_limits[] = {
     {"ambient temperature", CP_CALC_DEGC, -55.0, 150.0},
     {"copper thickness", CP_CALC_METRE, 5e-6, 1e-3},
     {"insulation thickness", CP_CALC_METRE, 2e-5, 5e-3},
-    {"copper layers", CP_CALC_RATIO, 2.0, 32.0}
+    {"copper layers", CP_CALC_RATIO, 2.0, 32.0},
+    {"highest board temperature", CP_CALC_DEGC, -55.0, 300.0}
 };
 static const CpCalcLimit vertical_limits[] = {
     {"surface temperature", CP_CALC_DEGC, -20.0, 200.0},
@@ -100,9 +102,16 @@ static const CpCalcModel source_model = {
     board_source,
     "The exact solution for each input in the given tolerances is in the range. The model has "
     "one temperature through each layer and one coefficient on each side. It does not include "
-    "the part itself, wires, or air that other parts heat. The places of the heat of the "
-    "current are an estimate.",
+    "the part itself, wires, or air that other parts heat.",
     CP_CALC_ERROR_BOUND, board_limits, sizeof board_limits / sizeof board_limits[0]
+};
+static const CpCalcModel warm_source_model = {
+    "heat.board_source_with_current.v1",
+    "Constant heat flow in the copper, the insulation and the holes, with the heat of a current",
+    board_source,
+    "An estimate: the range is that of heat.board_source.v1, but the places of the heat of the "
+    "current are only calculated.",
+    CP_CALC_ERROR_ESTIMATE, board_limits, sizeof board_limits / sizeof board_limits[0]
 };
 static const CpCalcModel peak_model = {
     "heat.board_peak.v1", "Highest temperature of the board", board_source,
@@ -131,8 +140,6 @@ static const int32_t start_square_nm = 1000000;
 static const double default_target = 0.02;
 /* The two solutions agree when the temperatures are this near, in K. */
 static const double joule_step = 0.5;
-/* No model here is valid above this temperature. */
-static const double hottest = 300.0;
 
 void cp_heat_slab(CpCalcResult *result, const CpHeatSlab *slab)
 {
@@ -305,6 +312,31 @@ static bool examine_holes(CpCalcResult *result, const CpHeatBoard *board)
     return true;
 }
 
+static bool take_heat(CpCalcResult *result, const CpCopperRange *heat, const char *name)
+{
+    if (!cp_copper_have(result, heat, name)) {
+        return false;
+    }
+    if (heat->low < 0.0) {
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, name);
+        return false;
+    }
+    return true;
+}
+
+static bool add_losses(CpCalcResult *result, const CpHeatBoard *board, double *sum)
+{
+    *sum = 0.0;
+    for (uint32_t i = 0U; i < board->loss_count; ++i) {
+        *sum += board->losses[i].flow;
+        if (!(board->losses[i].flow >= 0.0) || !isfinite(*sum)) {
+            cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "heat of the current");
+            return false;
+        }
+    }
+    return true;
+}
+
 /* There must be heat, and none of it negative. */
 static bool examine_sources(CpCalcResult *result, const CpHeatBoard *board)
 {
@@ -316,21 +348,18 @@ static bool examine_sources(CpCalcResult *result, const CpHeatBoard *board)
         return false;
     }
     for (uint32_t i = 0U; i < board->source_count; ++i) {
-        const CpCopperRange *source = &board->sources[i];
-        if (!cp_copper_have(result, source, "heat of a source")) {
+        if (!take_heat(result, &board->sources[i], "heat of a source")) {
             return false;
         }
-        if (source->low < 0.0) {
-            cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "heat of a source");
-            return false;
-        }
-        most = fmax(most, source->high);
+        most = fmax(most, board->sources[i].high);
     }
     if (board->loss_count > 0U) {
-        if (!cp_copper_have(result, &board->loss_scale, "heat of the current")) {
+        double sum = 0.0;
+        if (!take_heat(result, &board->loss_scale, "heat of the current")
+            || !add_losses(result, board, &sum)) {
             return false;
         }
-        most = fmax(most, board->loss_scale.high);
+        most = fmax(most, sum * board->loss_scale.high);
     }
     if (!(most > 0.0)) {
         cp_calc_refuse(result, CP_CALC_REASON_NOTHING_EXAMINED, "heat sources");
@@ -468,19 +497,39 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     return false;
 }
 
+/* The highest temperature that the solution permits. */
+static double find_highest(const CpHeatBoard *board, const Scale *scale,
+                           const CpSheetResult *sheet)
+{
+    double rise = fmax(sheet->potential.high, 0.0);
+    for (uint32_t i = 0U; i < board->source_count; ++i) {
+        rise = fmax(rise, sheet->high[i]);
+    }
+    return board->ambient.high + rise * scale->high;
+}
+
+/* Finish a temperature. No result is valid if a part of the board is too hot. */
+static void finish_rise(CpCalcResult *result, const CpHeatBoard *board, const Scale *scale,
+                        const double rise[2], double highest)
+{
+    const double low = board->ambient.low + rise[0] * scale->low;
+    const double high = fmin(board->ambient.high + rise[1] * scale->high, highest);
+    if (cp_calc_require(result, (size_t)BOARD_HOTTEST, highest)) {
+        (void)cp_calc_finish(result, 0.5 * (low + high), low, high);
+    }
+}
+
 static void finish_heat(const CpHeatBoard *board, const Scale *scale, CpHeatAnswer *answer)
 {
     const CpSheetResult *sheet = &answer->sheet;
-    double highest = board->ambient.high;
+    const double highest = find_highest(board, scale, sheet);
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
         CpCalcResult *source = &answer->source[i];
         if (i >= board->source_count) {
             cp_calc_refuse(source, CP_CALC_REASON_NOTHING_EXAMINED, "heat source");
         } else if (accept(source, sheet)) {
-            const double low = board->ambient.low + sheet->low[i] * scale->low;
-            const double high = board->ambient.high + sheet->high[i] * scale->high;
-            highest = fmax(highest, high);
-            (void)cp_calc_finish(source, 0.5 * (low + high), low, high);
+            const double rise[2] = {sheet->low[i], sheet->high[i]};
+            finish_rise(source, board, scale, rise, highest);
         }
     }
     if (!accept(&answer->peak, sheet)) {
@@ -490,17 +539,18 @@ static void finish_heat(const CpHeatBoard *board, const Scale *scale, CpHeatAnsw
         cp_calc_refuse(&answer->peak, CP_CALC_REASON_NOTHING_EXAMINED, "board");
         return;
     }
-    const double low = board->ambient.low + sheet->potential.low * scale->low;
-    const double high = fmax(highest, board->ambient.high + sheet->potential.high * scale->high);
+    const double rise[2] = {sheet->potential.low, INFINITY};
     answer->peak_at = sheet->potential.at;
     answer->peak_layer = sheet->potential.layer;
-    (void)cp_calc_finish(&answer->peak, 0.5 * (low + high), low, high);
+    finish_rise(&answer->peak, board, scale, rise, highest);
 }
 
-static void start_heat(CpHeatAnswer *answer)
+static void start_heat(const CpHeatBoard *board, CpHeatAnswer *answer)
 {
+    const CpCalcModel *source = board != NULL && board->loss_count > 0U ? &warm_source_model
+                                                                       : &source_model;
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
-        cp_calc_start(&answer->source[i], &source_model, CP_CALC_DEGC);
+        cp_calc_start(&answer->source[i], source, CP_CALC_DEGC);
     }
     cp_calc_start(&answer->peak, &peak_model, CP_CALC_DEGC);
     answer->peak_at.x = 0;
@@ -517,9 +567,12 @@ void cp_heat_solve(CpSheetWork *work, const CpHeatBoard *board, CpHeatAnswer *an
     if (answer == NULL) {
         return;
     }
-    start_heat(answer);
+    start_heat(board, answer);
     if (work == NULL || board == NULL) {
         cp_calc_refuse(&answer->peak, CP_CALC_REASON_NOTHING_EXAMINED, "board");
+        for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
+            cp_calc_refuse(&answer->source[i], CP_CALC_REASON_NOTHING_EXAMINED, "board");
+        }
         return;
     }
     bool ok = examine_board(&answer->peak, board);
@@ -550,40 +603,60 @@ void cp_heat_solve(CpSheetWork *work, const CpHeatBoard *board, CpHeatAnswer *an
     finish_heat(board, &scale, answer);
 }
 
-/* No agreement: the copper gets hotter in each round. */
-static void refuse_joule(CpHeatJoule *answer)
+/* Take the reason of the cause for a result that must not stay. */
+static void withdraw(CpCalcResult *result, const CpCalcResult *cause)
 {
-    cp_calc_refuse(&answer->heat.peak, CP_CALC_REASON_NOT_CONVERGED, "copper temperature");
-    cp_calc_refuse(&answer->copper.power, CP_CALC_REASON_NOT_CONVERGED, "copper temperature");
-    cp_calc_refuse(&answer->copper.density, CP_CALC_REASON_NOT_CONVERGED, "copper temperature");
-    cp_calc_refuse(&answer->copper.hole_density, CP_CALC_REASON_NOT_CONVERGED,
-                   "copper temperature");
-    cp_calc_refuse(&answer->copper.hole_current, CP_CALC_REASON_NOT_CONVERGED,
-                   "copper temperature");
-    for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
-        cp_calc_refuse(&answer->heat.source[i], CP_CALC_REASON_NOT_CONVERGED,
-                       "copper temperature");
-        cp_calc_refuse(&answer->copper.drop[i], CP_CALC_REASON_NOT_CONVERGED,
-                       "copper temperature");
+    if (result->state != CP_CALC_NOT_CHECKED) {
+        cp_calc_start(result, result->model, result->unit);
+        (void)cp_calc_use(result, cause);
     }
 }
 
-/* Give the heat of the current to the board. Without a power, loss_scale is not
- * given, and the results of the board name it as missing. */
+/* The current and the heat need each other: without one, the other has no
+ * result. */
+static void withdraw_all(CpHeatJoule *answer, const CpCalcResult *cause)
+{
+    const CpCalcResult reason = *cause;
+    withdraw(&answer->heat.peak, &reason);
+    withdraw(&answer->copper.power, &reason);
+    withdraw(&answer->copper.density, &reason);
+    withdraw(&answer->copper.hole_density, &reason);
+    withdraw(&answer->copper.hole_current, &reason);
+    for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
+        withdraw(&answer->heat.source[i], &reason);
+        withdraw(&answer->copper.drop[i], &reason);
+    }
+}
+
+/* Give the heat of the current to the board. */
 static void use_losses(CpHeatBoard *heated, const CpCopperNet *net,
                        const CpCopperAnswer *copper)
 {
     const CpCalcResult *power = &copper->power;
-    const CpCopperRange missing = {false, 0.0, 0.0};
     heated->losses = net->losses;
-    heated->loss_count = 1U;
-    heated->loss_scale = missing;
-    if (power->state == CP_CALC_CALCULATED && power->value > 0.0) {
-        heated->loss_count = copper->sheet.loss_count;
-        heated->loss_scale.given = true;
-        heated->loss_scale.low = power->low / power->value;
-        heated->loss_scale.high = power->high / power->value;
+    heated->loss_count = copper->sheet.loss_count;
+    heated->loss_scale.given = true;
+    heated->loss_scale.low = power->low / power->value;
+    heated->loss_scale.high = power->high / power->value;
+}
+
+/* Solve the current and then the heat. False if one of them has no result. */
+static bool solve_both(CpSheetWork *work, const CpCopperNet *net, CpHeatBoard *heated,
+                       CpHeatJoule *answer)
+{
+    cp_copper_solve(work, net, &answer->copper);
+    if (answer->copper.power.state != CP_CALC_CALCULATED) {
+        start_heat(heated, &answer->heat);
+        withdraw_all(answer, &answer->copper.power);
+        return false;
     }
+    use_losses(heated, net, &answer->copper);
+    cp_heat_solve(work, heated, &answer->heat);
+    if (answer->heat.peak.state != CP_CALC_CALCULATED) {
+        withdraw_all(answer, &answer->heat.peak);
+        return false;
+    }
+    return true;
 }
 
 void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard *board,
@@ -593,7 +666,7 @@ void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard 
         return;
     }
     answer->rounds = 0U;
-    if (net == NULL || board == NULL || net->losses == NULL) {
+    if (net == NULL || board == NULL) {
         cp_copper_solve(work, NULL, &answer->copper);
         cp_heat_solve(work, NULL, &answer->heat);
         return;
@@ -601,23 +674,20 @@ void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard 
     CpCopperNet warm = *net;
     CpHeatBoard heated = *board;
     warm.temperature = board->ambient;
+    warm.heats = true;
+    heated.loss_count = 1U; /* There is heat of a current, also before it is known. */
     for (uint32_t i = 0U; i < (uint32_t)JOULE_ROUNDS; ++i) {
         answer->rounds = i + 1U;
-        cp_copper_solve(work, &warm, &answer->copper);
-        use_losses(&heated, net, &answer->copper);
-        cp_heat_solve(work, &heated, &answer->heat);
-        const CpCalcResult *peak = &answer->heat.peak;
-        if (peak->state != CP_CALC_CALCULATED || peak->high > hottest) {
-            break;
+        if (!solve_both(work, &warm, &heated, answer)) {
+            return;
         }
         /* The copper of the first solution must not be cooler than the second. */
-        const double spare = warm.temperature.high - peak->high;
+        const double spare = warm.temperature.high - answer->heat.peak.high;
         if (spare >= 0.0 && spare <= 3.0 * joule_step) {
             return;
         }
-        warm.temperature.high = peak->high + joule_step;
+        warm.temperature.high = answer->heat.peak.high + joule_step;
     }
-    if (answer->heat.peak.state == CP_CALC_CALCULATED) {
-        refuse_joule(answer);
-    }
+    cp_calc_refuse(&answer->heat.peak, CP_CALC_REASON_NOT_CONVERGED, "copper temperature");
+    withdraw_all(answer, &answer->heat.peak);
 }

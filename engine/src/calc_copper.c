@@ -33,6 +33,9 @@ static const CpCalcLimit drill_limit = {
     "plating divided by drill radius", CP_CALC_RATIO, 0.0, 1.0
 };
 static const CpCalcLimit edge_limit = {"edge tolerance", CP_CALC_METRE, 0.0, 1e-3};
+static const CpCalcLimit current_limit = {
+    "highest current of a terminal", CP_CALC_AMPERE, 1e-9, 1e5
+};
 
 static const char source_text[] =
     "Ohm's law in thin sheets. Limits of the power by the principles of Dirichlet and Thomson.";
@@ -51,18 +54,27 @@ static const CpCalcModel drop_model = {
     "solder, parts and the current through the thickness of a layer are not included.",
     CP_CALC_ERROR_BOUND, trace_limits, 3U
 };
+static const CpCalcModel warm_drop_model = {
+    "copper.warm_sheet_drop.v1",
+    "Direct current in the drawn copper of all layers and holes, at an estimated temperature",
+    source_text,
+    "An estimate: the range is that of copper.sheet_drop.v1, for copper between the ambient and "
+    "the calculated highest temperature of the board.",
+    CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
+};
 static const CpCalcModel density_model = {
-    "copper.sheet_density.v1", "Highest mean current density in a square window", source_text,
+    "copper.sheet_density.v1", "Highest mean current density of the copper in a square window",
+    source_text,
     "An estimate: the difference between two solutions, the tolerances, and 5 % for the place "
     "and the rotation of the window. At a sharp inner corner the density depends on the size of "
-    "the window.",
+    "the window. In a neck that is narrower and shorter than the window it is higher.",
     CP_CALC_ERROR_ESTIMATE, density_limits, sizeof density_limits / sizeof density_limits[0]
 };
 static const CpCalcModel hole_model = {
     "copper.hole_density.v1", "Current in the plating of the hole with the highest density",
     source_text,
-    "An estimate: the difference between two solutions and the tolerances. The current is taken "
-    "as equal around the hole.",
+    "An estimate: the difference between two solutions, the tolerances, and 0.1 % for the "
+    "rounding. The current is taken as equal around the hole.",
     CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
 };
 
@@ -71,6 +83,8 @@ static const double pi = 3.14159265358979323846;
 static const double m_per_nm = 1e-9;
 /* The place and the rotation of the window change the density by up to 4 %. */
 static const double window_error = 0.05;
+/* The current in a hole is a small difference between two potentials. */
+static const double hole_error = 1e-3;
 static const double default_target = 0.02;
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
@@ -214,12 +228,16 @@ static bool examine_terminals(CpCalcResult *result, const CpCopperNet *net)
         cp_calc_refuse(result, CP_CALC_REASON_NOTHING_EXAMINED, "current of a terminal");
         return false;
     }
-    return true;
+    return cp_calc_require_range(result, &current_limit, most);
 }
 
 /* Check all inputs for one result. */
 static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
 {
+    if (net == NULL) {
+        cp_calc_refuse(result, CP_CALC_REASON_NOTHING_EXAMINED, "net");
+        return false;
+    }
     if (net->sheets == NULL || net->sheet_count == 0U
         || net->sheet_count > (uint32_t)CP_COPPER_MAX_LAYERS || net->drawing.shapes == NULL
         || net->drawing.shape_count == 0U) {
@@ -228,6 +246,11 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
     }
     if (net->contacts == NULL || net->contact_count > (uint32_t)CP_SHEET_MAX_CONTACTS) {
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "contacts");
+        return false;
+    }
+    if (net->heats && (net->losses == NULL
+                       || net->loss_capacity < (uint32_t)CP_COPPER_MIN_LOSSES)) {
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "room for the losses");
         return false;
     }
     bool ok = examine_terminals(result, net);
@@ -248,10 +271,11 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
 
 static void start_answer(const CpCopperNet *net, CpCopperAnswer *answer)
 {
+    const CpCalcModel *drop = net != NULL && net->heats ? &warm_drop_model : &drop_model;
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
-        cp_calc_start(&answer->drop[i], &drop_model, CP_CALC_VOLT);
+        cp_calc_start(&answer->drop[i], drop, CP_CALC_VOLT);
     }
-    cp_calc_start(&answer->power, &drop_model, CP_CALC_WATT);
+    cp_calc_start(&answer->power, drop, CP_CALC_WATT);
     cp_calc_start(&answer->density, &density_model, CP_CALC_AMPERE_PER_SQUARE_METRE);
     cp_calc_start(&answer->hole_density, &hole_model, CP_CALC_AMPERE_PER_SQUARE_METRE);
     cp_calc_start(&answer->hole_current, &hole_model, CP_CALC_AMPERE);
@@ -262,11 +286,17 @@ static void start_answer(const CpCopperNet *net, CpCopperAnswer *answer)
     answer->density_layer = 0U;
     answer->sheet.status = CP_SHEET_INVALID;
     answer->sheet.loss_count = 0U;
-    for (uint32_t i = 0U; net != NULL && i < net->sheet_count
-         && net->sheet_count <= (uint32_t)CP_COPPER_MAX_LAYERS && net->sheets != NULL; ++i) {
-        const double window = (double)net->window_nm * m_per_nm;
-        (void)cp_calc_require(&answer->density, (size_t)LIMIT_EXTRA,
-                              window / net->sheets[i].thickness.high);
+}
+
+/* The density is constant through the thickness only in a larger window. */
+static void examine_window(CpCalcResult *density, const CpCopperNet *net)
+{
+    if (!examine_net(density, net)) {
+        return;
+    }
+    for (uint32_t i = 0U; i < net->sheet_count; ++i) {
+        (void)cp_calc_require(density, (size_t)LIMIT_EXTRA,
+                              (double)net->window_nm * m_per_nm / net->sheets[i].thickness.high);
     }
 }
 
@@ -381,17 +411,18 @@ static void finish_hole(const CpCopperNet *net, CpCopperAnswer *answer)
     answer->hole = answer->sheet.barrel_contact;
     const CpCopperContact *contact = &net->contacts[answer->hole];
     const double drill = (double)contact->area.width * m_per_nm;
-    const double low = peak->low / cp_copper_plating_area(drill, contact->plating.high);
-    const double high = peak->high / cp_copper_plating_area(drill, contact->plating.low);
+    const double least = peak->low * (1.0 - hole_error);
+    const double most = peak->high * (1.0 + hole_error);
+    const double low = least / cp_copper_plating_area(drill, contact->plating.high);
+    const double high = most / cp_copper_plating_area(drill, contact->plating.low);
     (void)cp_calc_finish(&answer->hole_density, 0.5 * (low + high), low, high);
-    (void)cp_calc_finish(&answer->hole_current, 0.5 * (peak->low + peak->high), peak->low,
-                         peak->high);
+    (void)cp_calc_finish(&answer->hole_current, 0.5 * (least + most), least, most);
 }
 
 static bool examine_all(const CpCopperNet *net, CpCopperAnswer *answer)
 {
     bool ok = examine_net(&answer->power, net);
-    (void)examine_net(&answer->density, net);
+    examine_window(&answer->density, net);
     (void)examine_net(&answer->hole_density, net);
     (void)examine_net(&answer->hole_current, net);
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
@@ -409,11 +440,7 @@ void cp_copper_solve(CpSheetWork *work, const CpCopperNet *net, CpCopperAnswer *
         return;
     }
     start_answer(net, answer);
-    if (work == NULL || net == NULL) {
-        cp_calc_refuse(&answer->power, CP_CALC_REASON_NOTHING_EXAMINED, "net");
-        return;
-    }
-    if (!examine_all(net, answer)) {
+    if (!examine_all(work == NULL ? NULL : net, answer)) {
         return;
     }
     make_problem(net, layers, work->contacts, terminals, &problem);

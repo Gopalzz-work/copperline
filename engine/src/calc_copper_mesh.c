@@ -22,10 +22,10 @@ static uint32_t corner_slot(uint32_t cell, uint32_t corner)
 /* Two cells of the same size share the node on their common side. */
 static uint32_t shared_side(const CpTree *tree, uint32_t cell, uint32_t side)
 {
-    const uint32_t near = tree->cells[cell].near[side];
-    if ((side == 1U || side == 2U) && near != CP_TREE_NONE
-        && tree->cells[near].level == tree->cells[cell].level) {
-        return side_slot(near, side + 2U < 4U ? side + 2U : side - 2U);
+    const uint32_t beside = tree->cells[cell].beside[side];
+    if ((side == 1U || side == 2U) && beside != CP_TREE_NONE
+        && tree->cells[beside].level == tree->cells[cell].level) {
+        return side_slot(beside, side + 2U < 4U ? side + 2U : side - 2U);
     }
     return side_slot(cell, side);
 }
@@ -46,8 +46,8 @@ static void cross_diagonal(const CpTree *tree, uint32_t cell, uint32_t corner, /
 static void cross_side(const CpTree *tree, uint32_t cell, uint32_t side, uint32_t half, // NOLINT(bugprone-easily-swappable-parameters)
                        CpMeshTriangle *triangle)
 {
-    const uint32_t near = tree->cells[cell].near[side];
-    const uint32_t child = tree->cells[near].child + ((side + 3U - half) & 3U);
+    const uint32_t beside = tree->cells[cell].beside[side];
+    const uint32_t child = tree->cells[beside].child + ((side + 3U - half) & 3U);
     triangle->across_cell[0] = child;
     triangle->across[0] = side_slot(child, (side + 2U) & 3U);
     triangle->shared[0] = false;

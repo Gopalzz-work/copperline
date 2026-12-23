@@ -25,6 +25,7 @@ void cp_net_clear(CpNet *net)
         return;
     }
     net->link_count = 0U;
+    net->used_links = 0U;
     net->level_count = 0U;
     net->steps = 0U;
     net->direct = false;
@@ -353,6 +354,7 @@ bool cp_net_prepare(CpNet *net, uint32_t node_count)
         || node_count > (uint32_t)CP_NET_MAX_NODES) {
         return false;
     }
+    net->used_links = net->link_count; /* The coarse levels use the same list. */
     net->levels[0].first_node = 0U;
     net->levels[0].node_count = node_count;
     net->levels[0].first_entry = 0U;

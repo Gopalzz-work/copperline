@@ -60,6 +60,7 @@ typedef struct {
     double flow[CP_NET_MAX_NODES];
     double factor[CP_NET_DIRECT * CP_NET_DIRECT];
     uint32_t link_count;
+    uint32_t used_links; /* Of the full network. */
     uint32_t level_count;
     uint32_t steps; /* Of the last solution. */
     bool direct;    /* The last level has a factor. */

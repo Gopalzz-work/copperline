@@ -29,7 +29,7 @@ static void check(bool ok, const char *label)
     }
 }
 
-static bool near(double a, double b)
+static bool close_to(double a, double b)
 {
     return (bool)(fabs(a - b) <= 1e-6 * fabs(b));
 }
@@ -63,8 +63,8 @@ static void test_small_network(void)
     current[0] = 1.0;
     current[3] = 1.0;
     check(cp_net_solve(net, current, potential), "network: solved");
-    check((bool)(near(potential[0], 6.0 / 7.0) && near(potential[1], 2.0 / 7.0)
-                 && near(potential[2], 3.0 / 7.0)), "network: potentials");
+    check((bool)(close_to(potential[0], 6.0 / 7.0) && close_to(potential[1], 2.0 / 7.0)
+                 && close_to(potential[2], 3.0 / 7.0)), "network: potentials");
     check((bool)(cp_net_connected(net, 2U) && !cp_net_connected(net, 3U)
                  && !cp_net_connected(net, 5U) && !cp_net_connected(NULL, 0U)
                  && potential[3] == 0.0), "network: nodes without a path");
@@ -102,8 +102,8 @@ static void test_large_networks(void)
     cp_net_link(net, (uint32_t)CHAIN - 1U, CP_NET_GROUND, 1.0);
     current[0] = 1.0;
     check((bool)(cp_net_prepare(net, (uint32_t)CHAIN) && cp_net_solve(net, current, potential)
-                 && near(potential[0], (double)CHAIN)
-                 && near(potential[CHAIN / 2], (double)CHAIN / 2.0)), "network: chain");
+                 && close_to(potential[0], (double)CHAIN)
+                 && close_to(potential[CHAIN / 2], (double)CHAIN / 2.0)), "network: chain");
     cp_net_clear(net);
     for (uint32_t i = 1U; i <= (uint32_t)STAR; ++i) {
         cp_net_link(net, 0U, i, 1.0);
@@ -111,7 +111,7 @@ static void test_large_networks(void)
     }
     check((bool)(cp_net_prepare(net, (uint32_t)STAR + 1U)
                  && cp_net_solve(net, current, potential)
-                 && near(potential[0], 1.001 / (1e-3 * (double)STAR))), "network: star");
+                 && close_to(potential[0], 1.001 / (1e-3 * (double)STAR))), "network: star");
 }
 
 /* The leaves fill the square, and neighbours differ by a factor of 2 or less. */
@@ -127,7 +127,7 @@ static bool tree_is_balanced(void)
         }
         area += size * size;
         for (uint32_t side = 0U; side < (uint32_t)CP_TREE_SIDES; ++side) {
-            const uint32_t across = tree.cells[i].near[side];
+            const uint32_t across = tree.cells[i].beside[side];
             ok = (bool)(ok && (across == CP_TREE_NONE
                                || tree.cells[across].level == tree.cells[i].level
                                || tree.cells[across].level + 1U == tree.cells[i].level));
@@ -232,7 +232,7 @@ static void test_comb(void)
 
 /* A strip of 6 mm x 1 mm with a pad at each end. */
 typedef struct {
-    CpBoardPoint points[4];
+    CpBoardPoint points[8]; /* The last 4 are a very large square. */
     CpCopperShape shape;
     CpSheetLayer layer;
     CpSheetContact contacts[2];
@@ -250,6 +250,8 @@ static void make_strip(Strip *strip)
     *strip = empty;
     for (size_t i = 0U; i < 4U; ++i) {
         strip->points[i] = corners[i];
+        strip->points[i + 4U].x = i == 0U || i == 3U ? INT32_MIN : INT32_MAX;
+        strip->points[i + 4U].y = i < 2U ? INT32_MIN : INT32_MAX;
     }
     strip->shape = polygon;
     strip->layer.copper[CP_SHEET_BEST] = 1000.0;
@@ -310,6 +312,7 @@ static bool spoil_drawing(Strip *strip, int which)
     case 16: strip->layer.surface[CP_SHEET_BEST] = NAN; break;
     case 17: strip->layer.gap[CP_SHEET_BEST] = 1.0; break;
     case 18: problem->board = true; break; /* Without a board material. */
+    case 19: strip->shape.layer = 1U; break; /* It has no data. */
     default: return false;
     }
     return true;
@@ -340,6 +343,12 @@ static bool spoil_source(Strip *strip, int which)
     case 16: problem->window_nm = (int32_t)CP_SHEET_MIN_WINDOW_NM - 1; break;
     case 17: problem->window_nm = (int32_t)CP_COPPER_MAX_EXTENT_NM / 2; break;
     case 18: problem->target = 0.0; break;
+    case 19: strip->contacts[1].area.width = INT32_MAX; break;
+    case 20: strip->contacts[1].area.form = CP_COPPER_TRACK;
+             strip->contacts[1].area.end.y = INT32_MIN; break;
+    case 21: strip->contacts[1].area = strip->shape;
+             strip->contacts[1].area.first_point = 4U;
+             problem->drawing.point_count = 8U; break;
     default: return false;
     }
     return true;
@@ -366,7 +375,7 @@ static void test_invalid(void)
         make_strip(&strip);
         count++;
     }
-    check(count == 38, "strip: all parts");
+    check(count == 42, "strip: all parts");
     CpSheetResult result;
     cp_sheet_solve(NULL, &strip.problem, &result);
     check(result.status == CP_SHEET_INVALID, "strip: no memory");
@@ -395,6 +404,30 @@ static void test_special(void)
     check((bool)(result.status == CP_SHEET_OPEN && result.terminal == 0U), "strip: no ground");
 }
 
+/* Copper of 1600 nm x 1000 nm with 0.8 squares between its pads. The smallest
+ * squares are not much smaller. */
+static void test_small_drawing(void)
+{
+    static Strip strip;
+    CpSheetResult result;
+    make_strip(&strip);
+    for (size_t i = 0U; i < 4U; ++i) {
+        strip.points[i].x = strip.points[i].x > 0 ? 1600 : 0;
+        strip.points[i].y = strip.points[i].y > 0 ? 1000 : 0;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        const int32_t x = i == 0U ? -10000 : 11600;
+        const CpBoardPoint middle = {x, 500};
+        strip.contacts[i].area.start = middle;
+        strip.contacts[i].area.end = middle;
+        strip.contacts[i].area.width = 20800;
+    }
+    strip.problem.window_nm = (int32_t)CP_SHEET_MIN_WINDOW_NM;
+    cp_sheet_solve(&work, &strip.problem, &result);
+    check((bool)(result.status == CP_SHEET_SOLVED && result.power[CP_SHEET_BEST] < 0.8e-3
+                 && result.power[CP_SHEET_WORST] > 0.8e-3), "a drawing of 1600 nm");
+}
+
 int main(void)
 {
     test_small_network();
@@ -404,6 +437,7 @@ int main(void)
     test_comb();
     test_invalid();
     test_special();
+    test_small_drawing();
     if (failures > 0) {
         printf("%d calc_copper_parts checks failed\n", failures);
         return 1;
