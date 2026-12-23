@@ -258,6 +258,7 @@ A hidden power input is refused, because KiCad connects it to a global net that 
 | Statements of part numbers and values in the circuit | 4,096, and 64 for one component |
 | `overrides` of all components | 1,024 |
 | Components, pins and nets of the circuit | 512, 2,048 and 512 |
+| Name of the output directory | 110 bytes, because a name has at most 127 bytes and the suffix `.copperline-stage` has 17. A name of 111 to 127 bytes gives `limit_exceeded` before a file is written. |
 | Manifest | 8 MiB. Copperline refuses a design with a larger one before it writes a file (`limit_exceeded`). |
 
 The limits of the circuit are those of [Circuit JSON](circuit-json.md).
