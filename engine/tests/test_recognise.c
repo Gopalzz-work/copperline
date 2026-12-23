@@ -558,6 +558,16 @@ static void test_large_nets(void)
     }
     ADD_LARGE("C1|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|+1V8\n.2||passive|GND\n");
     check_time("many supply pins with a capacitor", 1U);
+    large_used = 0U;
+    ADD_LARGE("U1|SO8|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|HO|output|G\n.3|VS|passive|KH\n.4|VB|passive|B\n");
+    for (unsigned i = 1U; i <= 250U; ++i) {
+        ADD_LARGE("Q%u|MODULE|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n.3|S|passive|SW\n", i);
+        for (unsigned k = 4U; k < 250U; ++k) {
+            ADD_LARGE(".%u|KS|passive|K%u\n", k, (i + k) % 250U);
+        }
+    }
+    ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|SW\n.2||passive|GND\n");
+    check_time("many transistors with many pads", 0U);
 }
 
 /* The facts of a match are the same with and without a set for the obligations. */

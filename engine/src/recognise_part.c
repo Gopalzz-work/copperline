@@ -327,10 +327,18 @@ static void look_at_nets(CpRcCircuit *c)
             continue;
         }
         if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
-            c->r->chips[net] |= cp_rc_pad_bits(c, pad) | CP_RC_CHIP;
-        } else if (cp_rc_net_class(c, cp_rc_part_across(c, part, net)) == CP_RC_NET_GROUND
-                   && cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR) {
+            bool back = (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
+                ? c->r->parts[part].drives : cp_rc_is_high_return(c, pad);
+            c->r->chips[net] |= cp_rc_pad_bits(c, pad) | CP_RC_CHIP | (back ? CP_RC_RETURN : 0U);
+            continue;
+        }
+        if (cp_rc_net_class(c, cp_rc_part_across(c, part, net)) != CP_RC_NET_GROUND) {
+            continue;
+        }
+        if (cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR) {
             c->r->capacitors[net]++;
+        } else if (cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR && cp_rc_low_value(c, part)) {
+            c->r->chips[net] |= CP_RC_SHUNT;
         }
     }
 }

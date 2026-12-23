@@ -67,7 +67,7 @@ static const uint32_t weak_switch = (uint32_t)CP_RC_PIN_SOURCE | (uint32_t)CP_RC
 /* Find a sense resistor from the net to ground. */
 static uint32_t ground_shunt(const CpRcCircuit *c, uint32_t net)
 {
-    uint32_t pads = cp_rc_net_pads(c, net);
+    uint32_t pads = net != CP_BOARD_NONE && (c->r->chips[net] & CP_RC_SHUNT) != 0U ? cp_rc_net_pads(c, net) : 0U;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
         if (cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR && cp_rc_low_value(c, part)
@@ -410,28 +410,14 @@ static bool several_nets(const CpRcCircuit *c, uint32_t part, uint32_t bits)
  * "SW" or "AHS" is only a return. "VS" can also be a supply pin. */
 static bool has_return(const CpRcCircuit *c, uint32_t net)
 {
-    uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
-        uint32_t pad = cp_rc_net_pad(c, net, i);
-        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        if (cp_rc_class_of(c, part) != CP_RC_PART_IC) {
-            continue;
-        }
-        bool back = (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
-            ? (bool)(cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE)
-            : cp_rc_is_high_return(c, pad);
-        if (back) {
-            return true;
-        }
-    }
-    return false;
+    return (bool)((c->r->chips[net] & CP_RC_RETURN) != 0U);
 }
 
 /* True if the pad can be the source pin for the driver beside this source pad. Its
  * name can show it. A transistor with one gate can also have a pin with another name,
- * such as "SENSE", or a second pin "S". */
+ * such as "SENSE", or a second pin "S". several is true for more than one gate. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool is_beside(const CpRcCircuit *c, uint32_t source, uint32_t pad)
+static bool is_beside(const CpRcCircuit *c, uint32_t source, uint32_t pad, bool several)
 {
     static const uint32_t others = (uint32_t)CP_RC_PIN_GATE | (uint32_t)CP_RC_PIN_DRAIN;
     uint32_t net = cp_rc_pad_of(c, pad)->net;
@@ -439,7 +425,7 @@ static bool is_beside(const CpRcCircuit *c, uint32_t source, uint32_t pad)
     if (net == cp_rc_pad_of(c, source)->net || !cp_rc_net_real(c, net)) {
         return false;
     }
-    if (!several_nets(c, cp_rc_pad_of(c, pad)->footprint, (uint32_t)CP_RC_PIN_GATE)) {
+    if (!several) {
         return (bool)((bits & others) == 0U);
     }
     return (bool)((bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) != 0U
@@ -453,12 +439,12 @@ static bool returns_beside(const CpRcCircuit *c, uint32_t source)
 {
     uint32_t part = cp_rc_pad_of(c, source)->footprint;
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    bool several = several_nets(c, part, (uint32_t)CP_RC_PIN_GATE);
     bool found = false;
     for (uint32_t i = 0U; i < fp->pad_count && fp->pad_count <= (uint32_t)LINE_PADS && !found; ++i) {
         uint32_t pad = fp->first_pad + i;
-        found = (bool)(is_beside(c, source, pad)
-                       && cp_rc_net_pads(c, cp_rc_pad_of(c, pad)->net) <= (uint32_t)LINE_PADS
-                       && has_return(c, cp_rc_pad_of(c, pad)->net));
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        found = (bool)(net != CP_BOARD_NONE && has_return(c, net) && is_beside(c, source, pad, several));
     }
     return found;
 }
@@ -1798,13 +1784,14 @@ static uint32_t return_pad(const CpRcCircuit *c, uint32_t chip, uint32_t power)
         || cp_rc_net_class(c, source) == CP_RC_NET_SUPPLY) {
         return CP_BOARD_NONE;
     }
+    bool several = several_nets(c, part, (uint32_t)CP_RC_PIN_GATE);
     for (uint32_t i = 0U; i < driver->pad_count; ++i) {
         uint32_t back = driver->first_pad + i;
-        uint32_t pad = cp_rc_part_pad_on(c, part, cp_rc_pad_of(c, back)->net);
         bool returns = (bool)((cp_rc_pad_bits(c, back)
                                & ((uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH)) != 0U
                               || cp_rc_is_high_return(c, back));
-        if (returns && pad != CP_BOARD_NONE && is_beside(c, power, pad)) {
+        uint32_t pad = returns ? cp_rc_part_pad_on(c, part, cp_rc_pad_of(c, back)->net) : CP_BOARD_NONE;
+        if (pad != CP_BOARD_NONE && is_beside(c, power, pad, several)) {
             return pad;
         }
     }

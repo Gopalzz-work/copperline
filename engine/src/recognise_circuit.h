@@ -17,6 +17,10 @@ enum {
 #define CP_RC_CHIP UINT32_C(0x80000000)
 /* The net is a switch node of a converter. */
 #define CP_RC_SWITCHED UINT32_C(0x40000000)
+/* In chips: a gate driver has the return of its high output on the net. */
+#define CP_RC_RETURN UINT32_C(0x20000000)
+/* In chips: a resistor with a low value connects the net to ground. */
+#define CP_RC_SHUNT UINT32_C(0x10000000)
 
 typedef struct {
     CpRecognition *r;

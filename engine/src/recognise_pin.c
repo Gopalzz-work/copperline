@@ -178,6 +178,8 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         if (c->r->parts[part].high) {
             mark_return(c, part);
         }
+        c->r->parts[part].drives = (bool)(cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U)
+                                          != CP_BOARD_NONE);
         c->r->parts[part].floating = (bool)(c->r->parts[part].high
             && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE);
     }

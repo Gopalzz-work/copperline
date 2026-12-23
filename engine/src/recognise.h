@@ -104,6 +104,7 @@ typedef struct {
     bool series; /* A resistor of at most 1 kohm. */
     bool high;   /* A gate driver with an output for a high transistor. */
     bool floating; /* The same, and no pin with a name such as "SW" or "OUT". */
+    bool drives;   /* It has an output for the gate of a transistor. */
     bool gated;    /* A pin "G" and few different pin names, as a transistor. */
 } CpRecogPart;
 
