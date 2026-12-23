@@ -31,9 +31,12 @@ typedef struct {
     bool old;
     const char *value;
     const char *bom_path;
+    const char *simulation;
+    const char *drawings;
 } Model;
 
-static const Model good_model = {(size_t)MADE, false, "5.01", "bom/bom.csv"};
+static const Model good_model = {(size_t)MADE, false, "5.01", "bom/bom.csv",
+    "sim", "drawings"};
 static char design[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char toolchain[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char conditions[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -144,11 +147,11 @@ typedef struct {
     bool made;
 } Input;
 
-/* "bom" gets its path from the model. */
+/* The model gives the paths that are NULL. */
 static const Input inputs[] = {{"p1", "part", "part.json", false},
-    {"bom", "bom", NULL, true}, {"dr", "drawings", "drawings", true},
+    {"bom", "bom", NULL, true}, {"dr", "drawings", NULL, true},
     {"as", "assumptions", "assume.md", false},
-    {"si", "simulation", "sim", false},
+    {"si", "simulation", NULL, false},
     {"tp", "test_points", "bom/tp.csv", true},
     {"be", "bench_procedure", "bench.md", false},
     {"sc", "schematic_check", "check.json", true}};
@@ -171,6 +174,17 @@ static void add_uses(CpText *out, bool old)
     cp_text_add(out, "]");
 }
 
+static const char *input_path(const Model *m, const Input *input)
+{
+    if (input->path != NULL) {
+        return input->path;
+    }
+    if (strcmp(input->kind, "simulation") == 0) {
+        return m->simulation;
+    }
+    return strcmp(input->kind, "drawings") == 0 ? m->drawings : m->bom_path;
+}
+
 static void write_review(const Model *m)
 {
     bool first = true;
@@ -186,8 +200,7 @@ static void write_review(const Model *m)
         cp_text_add(&out, "\",\"kind\":\"");
         cp_text_add(&out, inputs[i].kind);
         cp_text_add(&out, "\",\"path\":\"");
-        cp_text_add(&out, inputs[i].path == NULL ? m->bom_path
-                                                 : inputs[i].path);
+        cp_text_add(&out, input_path(m, &inputs[i]));
         cp_text_add(&out, "\"");
         if (inputs[i].made) {
             cp_text_add(&out, ",\"made_from\":[");
@@ -786,12 +799,68 @@ static void test_failed_directories(void)
                 "incomplete_handoff", "approved directory");
         remove_tree("out");
     }
-    /* The simulation of another program. */
+}
+
+/* Each report of a simulation that the input has, and no other file. */
+static void test_simulation_reports(void)
+{
+    static const char good[] = CHECK_REPORT("simulate_circuit", "true", "true");
+    static const char open_run[] =
+        CHECK_REPORT("simulate_circuit", "true", "false");
+    static const struct {
+        const char *input;
+        const char *path;
+        const char *text;
+        bool complete;
+    } cases[] = {{"sim", "source/sim/other.csv", "1,2", true},
+        {"sim", "source/sim/other.json", "{\"complete\":false}", true},
+        {"sim", "source/sim/other.json", "1", true},
+        {"sim", "source/sim/my-report.json", "x", true},
+        {"sim", "source/sim/other.json",
+         CHECK_REPORT("check_rails", "false", "false"), true},
+        {"sim", "source/sim/other.json", open_run, false},
+        {"sim", "source/sim/OTHER.JSON", open_run, false},
+        {"sim", "source/sim/deep/report.json", good, true},
+        {"sim", "source/sim/deep/report.json", open_run, false},
+        {"sim", "source/sim/variation.json",
+         CHECK_REPORT("simulate_variation", "true", "true"), true},
+        {"sim", "source/sim/variation.json",
+         CHECK_REPORT("simulate_variation", "false", "true"), false},
+        {"sim", "source/sim/variation.json",
+         CHECK_REPORT("simulate_variation", "false", "false"), false},
+        {"sim", "source/sim/variation.json", "{\"schema\":", false},
+        {"sim/report.json", "source/sim/report.json", good, true},
+        {"sim/report.json", "source/sim/report.json", open_run, false},
+        {"sim/report.json", "source/sim/report.json",
+         CHECK_REPORT("simulate_circuit", "false", "true"), false},
+        {"sim/other.json", "source/sim/other.json", "{}", true},
+        {"sim/other.json", "source/sim/other.json", open_run, false},
+        {"sim/other.csv", "source/sim/other.csv", "1,2", true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        Model m = good_model;
+        write_design();
+        make_directory("source/sim/deep");
+        write_file(cases[i].path, cases[i].text);
+        m.simulation = cases[i].input;
+        record(&m);
+        const CpStatus status = make("out");
+        check((bool)(status == (cases[i].complete ? CP_STATUS_OK
+                                                  : CP_STATUS_GATE)
+                     && handoff.complete == cases[i].complete
+                     && handoff.missing_count == 0U
+                     && handoff.review.blocking_inputs
+                         == (cases[i].complete ? 0U : 1U)),
+              cases[i].path, cases[i].text);
+        remove_tree("out");
+    }
+    /* One page is not the directory of the drawings. */
+    Model page = good_model;
     write_design();
-    remove_file("source/sim/report.json");
-    record(&good_model);
-    check((bool)(make("out") == CP_STATUS_OK && handoff.complete),
-          "failed directory", "other program");
+    page.drawings = "drawings/index.html";
+    record(&page);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "one page");
+    check((bool)(handoff.review.blocking_inputs == 1U && !handoff.complete),
+          "drawings", "one page");
     remove_tree("out");
 }
 
@@ -832,6 +901,7 @@ static void test_blocked(void)
     remove_tree("out");
     test_failed_check();
     test_failed_directories();
+    test_simulation_reports();
     /* No file with the evidence. */
     write_design();
     remove_file("source/sim/result.txt");

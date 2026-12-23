@@ -1,6 +1,7 @@
 #include "review_internal.h"
 #include "json_pull.h"
 #include "text.h"
+#include <string.h>
 
 /* The result in the report of a check. A person can give each file as an input,
  * so a text that is not such a report did not pass. The review drawings have a
@@ -121,4 +122,68 @@ bool cp_review_check_passed(const char *kind, const char *text, size_t length)
                   && result.ok && result.complete
                   && starts_with(result.schema, "copperline.")
                   && operation_fits(kind, result.operation));
+}
+
+static char lower(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+}
+
+/* The end is in small letters. */
+static bool ends_with(const char *name, const char *end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = strlen(name);
+    size_t k = strlen(end);
+    while (i > 0U && k > 0U && lower(name[i - 1U]) == end[k - 1U]) {
+        i--;
+        k--;
+    }
+    return (bool)(k == 0U);
+}
+
+static bool has_name(const char *path, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const size_t all = strlen(path);
+    const size_t length = strlen(name);
+    return (bool)(ends_with(path, name)
+                  && (all == length || path[all - length - 1U] == '/'));
+}
+
+bool cp_review_is_json_name(const char *name)
+{
+    return ends_with(name, ".json");
+}
+
+/* True if the text says that it is a report of a simulation, up to the first
+ * error of the text. */
+static bool is_simulation_report(const char *text, size_t length)
+{
+    if (!cp_json_pull_init(&pull, text, length)
+        || !cp_json_pull_object(&pull)) {
+        return false;
+    }
+    while (cp_json_pull_member(&pull)) {
+        const bool operation = cp_text_is(pull.text, "operation");
+        if (!cp_json_pull_value(&pull)) {
+            return false;
+        }
+        if (operation) {
+            return (bool)(cp_json_pull_string(&pull)
+                          && starts_with(pull.text, "simulate_"));
+        }
+        if (!cp_json_pull_skip(&pull)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool cp_review_simulation_passed(const char *name, const char *text,
+                                 size_t length)
+{
+    const bool ours = (bool)(has_name(name, "report.json")
+                             || has_name(name, "variation.json")
+                             || is_simulation_report(text, length));
+    return (bool)(!ours || cp_review_check_passed(CP_REVIEW_KIND_SIMULATION,
+                                                  text, length));
 }

@@ -2,7 +2,7 @@
 # selects one of four independent parts:
 #   complete  the brief to the package, its offline replay, MCP, an edit, and an
 #             interrupted copy
-#   edited    a person changed a value and a net class
+#   edited    a person changed a value and the class of a net
 #   blocked   an old stock response, a failed simulation and a missing model
 #   upgrade   K1 to K4: from EARLIER_KICAD_CLI to the pinned KiCad
 # No part gives an approval. That is for a person: see docs/release-review.md.
@@ -326,7 +326,7 @@ elseif(PART STREQUAL "blocked")
   cp_json_assert_eq("${out}" "missing_input" "missing model" error reason)
   cp_assert_absent("${base}/none" "missing model")
 elseif(PART STREQUAL "edited")
-  # A person changed one value and one net class. No requirement names them, and
+  # A person changed one value and the class of one net. No requirement names them, and
   # the package is still not complete. Also, the end of the soft start can be
   # before or after its limit. The engine then gives a value and no result.
   run(real "project" 0 generate schematic "${panel}/panel.plan.json" --output
@@ -370,7 +370,6 @@ elseif(PART STREQUAL "edited")
     name "\"P\"")
   rules_are("net class" "net class POWER: clearance" net_settings classes 1
     clearance "0.05")
-  file(WRITE "${base}/person/panel.kicad_pro" "${changed}")
   file(APPEND "${base}/other/panel.kicad_dru" "\n")
   same_rules("${base}/rules" "${base}/other")
   cp_assert_eq("${rules_differ}" "panel.kicad_dru" "custom rules")
@@ -421,6 +420,11 @@ elseif(PART STREQUAL "edited")
     "${knob} ${class}")
   cp_json_assert_off("${rules_report}" "sheets: field of a label" ok)
 
+  # The project files of the person have the calculated rules. Only the sheet has
+  # another class.
+  file(READ "${base}/person/control.kicad_sch" text)
+  string(REPLACE "${knob}" "${knob} ${class}" text "${text}")
+  file(WRITE "${base}/person/control.kicad_sch" "${text}")
   file(COPY "${panel}/" DESTINATION "${base}/panel")
   set_soft_start(5.70)
   make_package("edited" OFF "${base}/panel" "-DPROJECT=${base}/person")
@@ -428,6 +432,8 @@ elseif(PART STREQUAL "edited")
   cp_json_assert_off("${out}" "edited" complete)
   expect_list("edited" "blocking;inputs" schematic-check)
   expect_list("edited" "blocking;inputs" constraints)
+  file(READ "${source}/evidence/constraints.json" text)
+  cp_json_assert_eq("${text}" "net_class_in_sheet" "edited: rules" error reason)
   expect_list("edited" "blocking;inputs" system-simulation)
   string(JSON count LENGTH "${out}" blocking inputs)
   cp_assert_eq("${count}" "3" "edited: inputs ${out}")

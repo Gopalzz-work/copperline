@@ -58,6 +58,12 @@ bool cp_review_is_check_kind(const char *kind);
 bool cp_review_check_passed(const char *kind, const char *text, size_t length);
 /* True for the 'drawings.json' of complete review drawings without an error. */
 bool cp_review_drawings_passed(const char *text, size_t length);
+/* A name that ends with '.json', in capital letters or not. */
+bool cp_review_is_json_name(const char *name);
+/* False for a report of 'copperline simulate' without a result, and for a file
+ * with the name of such a report and other content. */
+bool cp_review_simulation_passed(const char *name, const char *text,
+                                 size_t length);
 
 /* The canonical path of a file of the review. missing is set, and there is no
  * error, when nothing has this name. */

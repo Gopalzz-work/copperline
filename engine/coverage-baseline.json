@@ -5,17 +5,17 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
   "measured_utc": "2026-12-23",
   "provenance": {
-   "measured_revision": "7bc5f58a4e833e8805ec75372e1562edc57d1893",
-   "measured_tree": "6ea61a7ec6ccae88bd17edc43cff1997edacfd1e",
+   "measured_revision": "4dc8ab532e54d5f82b19ce55db958a2044ff7a34",
+   "measured_tree": "dad389710ab4ba9003b2282caf454b041dd17164",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "11bf74e08e96d093f0d5bf0d65fb13e936942438d65b70eeac08ea605ab7e1d8",
-   "profile_files": 17043,
-   "test_count": 122,
+   "export_sha256": "adcea456d0e01423d57fe0dfbec6dc638ae340fa2c2a9d4e44856c375833cc41",
+   "profile_files": 17068,
+   "test_count": 124,
    "source_sha256": {
     "engine/src/main.c": "454ac9d54d6a71661d4c0c45dcd07fa3ba92ad832a76e8c33587c96fe30d5473",
     "engine/src/inspect.c": "b0820bedd544189469f8289d68ed2da264db4e16388fe2d0f0c075476c845779",
@@ -292,9 +292,9 @@
     "engine/src/upgrade_cli.c": "a3112344d39d1c87a2735d45026eab9d845b9f2d9a1d425fbbf5bc28bf82a098",
     "engine/src/decision_record.c": "c3b33cae4a5c034fcd4eba522cb8aee5ca415cdfeb2d9b10931cf96cfd9de7a9",
     "engine/src/decision_log.c": "23bc3249a1f6feec3907f8245d6fffe6d0dea544511d4c4d30925792711f6ca0",
-    "engine/src/review.c": "b7873b83d5bd512d21d295a845c7ac9a4cc1a03726a5a384b65941a36c4dd2b7",
+    "engine/src/review.c": "2430313592987bb744c925363c4f0501d618b21b36ea46beef7c6fbc647b4a2f",
     "engine/src/review_input.c": "9032b1e82f3e00952a823fc76496ae2c6977bacca6d467153fcddbebaeb83dc7",
-    "engine/src/review_check.c": "a0a1aaf9d3641fd33086f7f329a09c81aae4f6a0f4f7cf33b27c71d8e646949b",
+    "engine/src/review_check.c": "b048ab83a0309af811b21641e917607a7180a6c9ae30a570c8fe7645fbcc631f",
     "engine/src/review_rows.c": "33ef0ea170703282ae4ec153d7c9ce125f75af02a8d0b4017404df723d998d88",
     "engine/src/review_items.c": "32b656ea5aa5cdd5e44e66071cd25b7f2702de580c33cd9af473be4d9b2d7ea4",
     "engine/src/review_find.c": "9053cf28bebfa8b687019a9b350459f3c75a5af83c5339d86134465434f5941e",
@@ -341,21 +341,21 @@
    }
   },
   "total": {
-   "lines_count": 117414,
-   "lines_covered": 109737,
-   "lines_percent": 93.46,
-   "branches_count": 71414,
-   "branches_covered": 59496,
-   "branches_percent": 83.31
+   "lines_count": 118272,
+   "lines_covered": 110563,
+   "lines_percent": 93.48,
+   "branches_count": 71540,
+   "branches_covered": 59623,
+   "branches_percent": 83.34
   },
   "files": {
    "engine/src/main.c": {
-    "lines_count": 403,
-    "lines_covered": 388,
-    "lines_percent": 96.28,
-    "branches_count": 322,
-    "branches_covered": 269,
-    "branches_percent": 83.54
+    "lines_count": 413,
+    "lines_covered": 398,
+    "lines_percent": 96.37,
+    "branches_count": 330,
+    "branches_covered": 276,
+    "branches_percent": 83.64
    },
    "engine/src/inspect.c": {
     "lines_count": 768,
@@ -546,8 +546,8 @@
     "lines_covered": 151,
     "lines_percent": 96.18,
     "branches_count": 82,
-    "branches_covered": 68,
-    "branches_percent": 82.93
+    "branches_covered": 69,
+    "branches_percent": 84.15
    },
    "engine/src/part_record.c": {
     "lines_count": 1006,
@@ -1842,8 +1842,8 @@
     "lines_covered": 112,
     "lines_percent": 91.8,
     "branches_count": 82,
-    "branches_covered": 64,
-    "branches_percent": 78.05
+    "branches_covered": 65,
+    "branches_percent": 79.27
    },
    "engine/src/netlist_read.c": {
     "lines_count": 559,
@@ -1882,8 +1882,8 @@
     "lines_covered": 206,
     "lines_percent": 83.74,
     "branches_count": 204,
-    "branches_covered": 124,
-    "branches_percent": 60.78
+    "branches_covered": 126,
+    "branches_percent": 61.76
    },
    "engine/src/command_text.c": {
     "lines_count": 50,
@@ -2550,28 +2550,28 @@
     "branches_percent": 84.01
    },
    "engine/src/review.c": {
-    "lines_count": 351,
-    "lines_covered": 322,
-    "lines_percent": 91.74,
-    "branches_count": 198,
-    "branches_covered": 156,
-    "branches_percent": 78.79
+    "lines_count": 420,
+    "lines_covered": 381,
+    "lines_percent": 90.71,
+    "branches_count": 234,
+    "branches_covered": 184,
+    "branches_percent": 78.63
    },
    "engine/src/review_input.c": {
-    "lines_count": 518,
-    "lines_covered": 484,
-    "lines_percent": 93.44,
-    "branches_count": 340,
-    "branches_covered": 275,
-    "branches_percent": 80.88
+    "lines_count": 563,
+    "lines_covered": 533,
+    "lines_percent": 94.67,
+    "branches_count": 374,
+    "branches_covered": 312,
+    "branches_percent": 83.42
    },
    "engine/src/review_check.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 81,
+    "lines_covered": 81,
+    "lines_percent": 100.0,
+    "branches_count": 82,
+    "branches_covered": 77,
+    "branches_percent": 93.9
    },
    "engine/src/review_rows.c": {
     "lines_count": 284,
@@ -2582,12 +2582,12 @@
     "branches_percent": 89.23
    },
    "engine/src/review_items.c": {
-    "lines_count": 187,
-    "lines_covered": 182,
-    "lines_percent": 97.33,
-    "branches_count": 130,
-    "branches_covered": 119,
-    "branches_percent": 91.54
+    "lines_count": 210,
+    "lines_covered": 205,
+    "lines_percent": 97.62,
+    "branches_count": 148,
+    "branches_covered": 138,
+    "branches_percent": 93.24
    },
    "engine/src/review_find.c": {
     "lines_count": 279,
@@ -2606,28 +2606,28 @@
     "branches_percent": 88.46
    },
    "engine/src/review_report.c": {
-    "lines_count": 396,
-    "lines_covered": 374,
-    "lines_percent": 94.44,
-    "branches_count": 154,
-    "branches_covered": 131,
-    "branches_percent": 85.06
+    "lines_count": 428,
+    "lines_covered": 409,
+    "lines_percent": 95.56,
+    "branches_count": 162,
+    "branches_covered": 141,
+    "branches_percent": 87.04
    },
    "engine/src/review_decide.c": {
-    "lines_count": 415,
-    "lines_covered": 395,
-    "lines_percent": 95.18,
-    "branches_count": 282,
-    "branches_covered": 236,
-    "branches_percent": 83.69
+    "lines_count": 422,
+    "lines_covered": 398,
+    "lines_percent": 94.31,
+    "branches_count": 286,
+    "branches_covered": 239,
+    "branches_percent": 83.57
    },
    "engine/src/review_show.c": {
     "lines_count": 306,
-    "lines_covered": 282,
-    "lines_percent": 92.16,
+    "lines_covered": 284,
+    "lines_percent": 92.81,
     "branches_count": 124,
-    "branches_covered": 84,
-    "branches_percent": 67.74
+    "branches_covered": 90,
+    "branches_percent": 72.58
    },
    "engine/src/review_sign.c": {
     "lines_count": 12,
@@ -2646,100 +2646,100 @@
     "branches_percent": 84.68
    },
    "engine/src/output_stage.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 134,
+    "lines_covered": 96,
+    "lines_percent": 71.64,
+    "branches_count": 88,
+    "branches_covered": 45,
+    "branches_percent": 51.14
    },
    "engine/src/table_write.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 34,
+    "lines_covered": 34,
+    "lines_percent": 100.0,
+    "branches_count": 34,
+    "branches_covered": 32,
+    "branches_percent": 94.12
    },
    "engine/src/bom.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 202,
+    "lines_covered": 187,
+    "lines_percent": 92.57,
+    "branches_count": 122,
+    "branches_covered": 87,
+    "branches_percent": 71.31
    },
    "engine/src/bom_cli.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 97,
+    "lines_covered": 93,
+    "lines_percent": 95.88,
+    "branches_count": 72,
+    "branches_covered": 54,
+    "branches_percent": 75.0
    },
    "engine/src/handoff.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 209,
+    "lines_covered": 167,
+    "lines_percent": 79.9,
+    "branches_count": 118,
+    "branches_covered": 79,
+    "branches_percent": 66.95
    },
    "engine/src/handoff_check.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 244,
+    "lines_covered": 230,
+    "lines_percent": 94.26,
+    "branches_count": 164,
+    "branches_covered": 142,
+    "branches_percent": 86.59
    },
    "engine/src/handoff_collect.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 239,
+    "lines_covered": 207,
+    "lines_percent": 86.61,
+    "branches_count": 130,
+    "branches_covered": 96,
+    "branches_percent": 73.85
    },
    "engine/src/handoff_list.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 141,
+    "lines_covered": 139,
+    "lines_percent": 98.58,
+    "branches_count": 116,
+    "branches_covered": 100,
+    "branches_percent": 86.21
    },
    "engine/src/handoff_names.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 96,
+    "lines_covered": 94,
+    "lines_percent": 97.92,
+    "branches_count": 112,
+    "branches_covered": 105,
+    "branches_percent": 93.75
    },
    "engine/src/handoff_page.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 263,
+    "lines_covered": 261,
+    "lines_percent": 99.24,
+    "branches_count": 106,
+    "branches_covered": 100,
+    "branches_percent": 94.34
    },
    "engine/src/handoff_report.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 158,
+    "lines_covered": 154,
+    "lines_percent": 97.47,
+    "branches_count": 98,
+    "branches_covered": 76,
+    "branches_percent": 77.55
    },
    "engine/src/handoff_cli.c": {
-    "lines_count": 100,
-    "lines_covered": 90,
-    "lines_percent": 90.0,
-    "branches_count": 100,
-    "branches_covered": 80,
-    "branches_percent": 80.0
+    "lines_count": 74,
+    "lines_covered": 72,
+    "lines_percent": 97.3,
+    "branches_count": 76,
+    "branches_covered": 60,
+    "branches_percent": 78.95
    },
    "engine/src/authority_ssh.c": {
     "lines_count": 362,
