@@ -130,6 +130,7 @@ A driver states `voh` (`min`, optional `max`) and `vol` (`max`). A receiver stat
 - Each fitted pin of a signal needs a port, also a passive pin. Without a port, its effect on the levels is not known, and the result is `undeclared_port`. For a part that does not change the levels, for example a test point, state a load for the pin with the reason `no_load`. The results then have the assumption `no_load_on_signal`.
 - There is no role for a pull-down or a divider. Such a net is not checked.
 - An input that is connected to a rail or to a return needs a port too, also if a load or the input of a source has the pin. Those declarations state a current, and the port states the limits of the pin. Without a port, `scope:net/<net>` names the pin with `undeclared_port`. The same applies to each other pin with a logic level. A part record with the type `unspecified` is not complete, so `scope:component/<id>` names the part.
+- A pin of the type `no_connect` that has a net and no declaration gives `undeclared_load` on a rail, and `undeclared_port` on a signal or on a return. A port cannot correct this, because the type is a conflict with each role. On a rail or a signal, a load with the reason `no_load` is sufficient, but not on a return. Correct the circuit. If the data sheet permits a connection, for example for a pin without an internal connection, the type in the part record is `free`.
 - An output, a pull-up or the output of a source on a return is a failure, also without a port. A pin with the type `power_out` on a return, for example the negative output of an isolated converter, is not checked.
 
 The type of the pin in the part record must agree with the role:
@@ -323,7 +324,7 @@ All values are 64-bit integers with 10^12 steps for 1 V, 1 A or 1 ms. The input 
 
 ## Limits of the check
 
-The check does not examine these items. `not_checked` lists them in each report, except the groups of stated numbers.
+The check does not examine these items. `not_checked` lists them in each report, except the stated numbers.
 
 - Temperature, power loss and derating.
 - Voltage dips, overshoot, inrush waveforms and the duration of a peak.
@@ -333,14 +334,29 @@ The check does not examine these items. `not_checked` lists them in each report,
 - The order at power-down.
 - Tolerances that the model does not state, and faults.
 - The voltage rating of a part with `no_load` and without `supply`.
-- Three groups of stated numbers that no other fact of the model reaches: `input_max` and `unpowered_max` of the only driver of a net, `vih`, `input_max` and `unpowered_max` of an input on a return, and `ready` of a rail if `out_of_scope` excludes the sequences and no requirement uses the time.
+- The stated numbers in the table below.
 - The documents of the evidence, the mating part, and the identity of a reviewer.
+
+The check does not compare these stated numbers, because no other fact of the model reaches them. A check can be complete with a wrong value here.
+
+| Number | Where |
+| --- | --- |
+| `vil` | An input on a rail |
+| `vih`, `input_max`, `unpowered_max` | An input on a return |
+| `vih` | A `bidirectional` pin, if no other pin gives a high level to the net |
+| `vil` | A `bidirectional` or `open_drain_io` pin, if no other pin gives a low level to the net |
+| `input_max`, `unpowered_max` | A pin, if no other pin gives a high level to the net |
+| `unpowered_max` | A pin that has its supply each time that the pins that give a high level have theirs |
+| `drop` of a pull-up | A net that also has a pin with the role `output` |
+| `ready` of a rail | `out_of_scope` excludes the sequences, and no requirement uses the time |
 
 These limits need a person:
 
 - A rail with two sources is `multiple_sources`. The check does not divide the current, also not for sources that never supply at the same time.
 - A net has one level. A series resistor or a level shifter between two nets needs a port on each side.
 - A rail with an isolated source has its own return. The current through a barrier capacitor is not examined.
+- A contact with the role `power_out` supplies the mating board. If its pin has a load with `no_load`, the budget of the rail does not contain the current of that board. State the current in the load.
+- A connector that has only signals and no declaration in `connectors` is not recognised, so its contacts are not compared. The check asks for a connector only for an external source.
 - The report says that one peak occurs at a time if the rail says so. It cannot prove it.
 
 | Limit | Value |

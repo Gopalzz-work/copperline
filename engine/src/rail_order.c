@@ -334,7 +334,8 @@ static bool is_connected(CpPinType type)
 /* True for a pin that must not be on a rail or on a return without a port. A
  * load or the input of a source states a current, but not the limits of the
  * pin. An output on such a net is a failure of the result drive, and so is the
- * output of a source on a return. */
+ * output of a source on a return. A rail names an unconnected pin in its
+ * budget, but a return has no budget of its pins. */
 static bool needs_port(const CpRailFacts *f, int pin)
 {
     const CpRailPin *p = &f->pins[pin];
@@ -342,7 +343,8 @@ static bool needs_port(const CpRailFacts *f, int pin)
     if (p->port >= 0 || p->use == CP_RAIL_USE_OUTPUT) {
         return false;
     }
-    return (bool)((ret && p->type == CP_PIN_POWER_OUT)
+    return (bool)((ret && (p->type == CP_PIN_POWER_OUT
+                           || p->type == CP_PIN_NO_CONNECT))
                   || (p->type != CP_PIN_OUTPUT
                       && cp_rail_signal_type(p->type)));
 }

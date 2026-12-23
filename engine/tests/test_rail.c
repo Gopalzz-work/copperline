@@ -348,6 +348,15 @@ typedef struct {
 #define CONVERTER {MODEL, "\"id\": \"ldo\"", "\"linear\",", "\"switching\", \"efficiency\": {" BOTH ", \"min\": 0.9, \"evidence\": \"x\"},"}
 #define FIT_R9 {PLAN, "\"c_r9\"", "false", "true"}
 #define PARTS_R9(member) {MODEL, "\"loads\": [", "[", "[{\"id\": \"r9\", \"components\": [\"c_r9\"], \"pins\": [\"1\"], " member "}, "}
+/* A pin type for a pin without an internal connection. */
+#define GND_TYPE(type) {CONTROLLER, "\"GND\"", "power_in", type}, \
+    {CONTROLLER, "\"GND\"", "\"no_connect\": false", "\"no_connect\": true"}
+/* An input with each number. pin and supply are pins of one component. */
+#define PORT_OF(components, pin, supply) "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"role\": \"input\", \"supply_pin\": \"" supply "\", " \
+    "\"vih\": {" BOTH ", \"of_supply\": 0.7, \"min\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"vil\": {" BOTH ", \"of_supply\": 0.3, \"max\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"input_max\": {" BOTH ", \"of_supply\": 1, \"max\": 0.3, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"unpowered_max\": {" BOTH ", \"max\": 3.6, \"unit\": \"V\", \"evidence\": \"x\"}, \"evidence\": \"x\"}, "
 #define NEW_LOAD "{\"id\": \"cable\", \"components\": [\"c_j1\"], \"pins\": [\"3\"], \"no_load\": \"test\"}, "
 
 static const Rule g_rules[] = {
@@ -647,6 +656,17 @@ static const Rule g_rules[] = {
      {"drive:GND", FAIL, "output_on_rail", NULL, NULL, "c_u1", ""}},
     {"undeclared power output on a return", {{CONTROLLER, "\"GND\"", "power_in", "power_out"}},
      {"scope:net/GND", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a return", {GND_TYPE("no_connect")},
+     {"scope:net/GND", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a rail", {{CIRCUIT, "\"t_u2_3\"", "n_gnd", "n_v3v3"}, GND_TYPE("no_connect")},
+     {"rail:V3V3/nominal/continuous", OPEN, "undeclared_load", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a signal", {{CIRCUIT, "\"t_u2_3\"", "n_gnd", "n_sda"}, GND_TYPE("no_connect")},
+     {"drive:SDA", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin with a port on a return", {GND_TYPE("no_connect"),
+        {MODEL, "\"ports\": [", "[", PORT_OF("\"c_u2\"", "3", "1")}},
+     {"logic_low:GND/nominal", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"free pin on a return", {GND_TYPE("free")},
+     {"return:GND/worst_case/continuous", PASS, "", "0.151 A", "1.849 A", "", "c_j1"}},
     {"pull-up to a return", {{CIRCUIT, "\"t_r2_2\"", "n_irq", "n_gnd"}},
      {"drive:GND", FAIL, "output_on_rail", NULL, NULL, "c_r2", ""}},
     /* The type of a pin against its role */
@@ -1100,62 +1120,174 @@ static void check_tied_pin(TestState *state, const TiedPin *item,
     check_cond(state, loaded, item->label, g_run.error.error.reason);
     if (type == NULL) {
         check_cond(state, g_full.ok, item->label, "the control does not pass");
-    } else if (port) {
+    }
+    if (port) {
         check_cond(state, (bool)(find_result(&g_full, item->id) == NULL),
                    item->label, "a pin with a port is not declared");
-    } else {
+    }
+    bool unspecified = (bool)(type != NULL
+                              && strstr(type, "unspecified") != NULL);
+    if (type != NULL && port && !unspecified) {
+        check_cond(state, (bool)(g_full.ok && g_full.complete), item->label,
+                   "a complete port does not pass");
+    } else if (type != NULL) {
         check_cond(state, (bool)(!g_full.ok && !g_full.complete), item->label,
                    "the check is complete");
         check_cond(state, names_pin(item->id, item->component, item->pin,
-                                    strstr(type, "unspecified") != NULL),
+                                    unspecified),
                    item->label, "the pin is not named");
     }
 }
 
-#define PORT_OF(components, pin) "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"role\": \"input\", \"evidence\": \"x\"}, "
 #define LOAD_OF(components, pin) {MODEL, "\"loads\": [", "[", "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"no_load\": \"x\"}, "}
 #define ONE_SUPPLY_PIN {MODEL, "\"id\": \"controller\"", "[\"1\", \"2\"]", "[\"1\"]"}
 
 static void test_tied_pins(TestState *state)
 {
-    static const char *const types[] = {"\"input\"", "\"unspecified\""};
+    static const char *const types[] = {"\"input\"", "\"unspecified\"",
+                                        "\"no_connect\""};
     static const TiedPin pins[] = {
         {"input in the load of a part", CONTROLLER, "\"number\": \"2\"",
-         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u2\"", "2"),
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u2\"", "2", "1"),
          "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
         {"input with no load on a rail", CONTROLLER, "\"number\": \"2\"",
-         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\"", "2")}, PORT_OF("\"c_u2\"", "2"),
+         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\"", "2")},
+         PORT_OF("\"c_u2\"", "2", "1"),
          "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
         /* The pins 2 of the sensors are on the return. */
         {"input in a load on a rail and on a return", SENSOR,
          "\"number\": \"2\"",
          {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\", \"c_u3\", \"c_u4\"", "2")},
-         PORT_OF("\"c_u3\", \"c_u4\"", "2"), "scope:net/GND",
+         PORT_OF("\"c_u3\", \"c_u4\"", "2", "1"), "scope:net/GND",
          "scope:component/c_u4", "component:c_u4/2"},
         {"input of a source", REGULATOR, "\"number\": \"1\"",
-         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u1\"", "1"),
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u1\"", "1", "1"),
          "scope:net/V5", "scope:component/c_u1", "component:c_u1/1"}};
+    static const Edit marked = {CONTROLLER, "\"number\": \"3\"",
+        "\"no_connect\": false", "\"no_connect\": true"};
     static const Edit alone[] = {LOAD_OF("\"c_u2\"", "3"),
         {CONTROLLER, "\"number\": \"3\"", "\"power_in\"", "\"input\""},
+        {MODEL, NULL, NULL, NULL}};
+    static const Edit unconnected[] = {
+        {SENSOR, "\"number\": \"2\"", "\"power_in\"", "\"no_connect\""},
+        {SENSOR, "\"number\": \"2\"", "\"no_connect\": false",
+         "\"no_connect\": true"},
         {MODEL, NULL, NULL, NULL}};
     evaluate_originals(state);
     for (size_t i = 0U; i < sizeof pins / sizeof pins[0]; ++i) {
         check_tied_pin(state, &pins[i], NULL, false);
-        for (size_t k = 0U; k < sizeof types / sizeof types[0]; ++k) {
+        for (size_t k = 0U; k < 2U; ++k) {
             check_tied_pin(state, &pins[i], types[k], false);
             check_tied_pin(state, &pins[i], types[k], true);
         }
     }
+    check_cond(state, evaluate_change(state, "unconnected pins", unconnected),
+               "unconnected pins", g_run.error.error.reason);
+    check_cond(state, (bool)(!g_full.ok && !g_full.complete
+                             && blocks_pin("scope:net/GND", "component:c_u3/2")
+                             && blocks_pin("scope:net/GND", "component:c_u4/2")),
+               "unconnected pins", "a pin is not named");
     /* A load that is only on a return has no result of its own. */
     for (size_t k = 0U; k < sizeof types / sizeof types[0]; ++k) {
-        Edit edits[3] = {alone[0], alone[1], alone[2]};
+        Edit edits[4] = {alone[0], alone[1], alone[2], alone[2]};
         edits[1].with = types[k];
+        edits[2] = k == 2U ? marked : alone[2];
         check_cond(state, evaluate_change(state, "input on a return", edits),
                    "input on a return", g_run.error.error.reason);
         check_cond(state, (bool)(!g_full.complete
             && names_pin("scope:net/GND", "scope:component/c_u2",
                          "component:c_u2/3", (bool)(k == 1U))),
                    "input on a return", "the pin is not named");
+    }
+}
+
+/* Numbers without a comparison */
+
+typedef struct {
+    const char *label;
+    Edit setup[6];
+    size_t count;
+    Edit silent;   /* It changes a number that no rule compares. */
+    Edit compared; /* The control: a number of the same declaration or net. */
+} SilentNumber;
+
+/* The document lists each number that a complete check does not compare. */
+static void test_silent_numbers(TestState *state)
+{
+#define TIED_INPUT(part, components, pin, supply) \
+    {part, "\"number\": \"" pin "\"", "\"power_in\"", "\"input\""}, \
+    {MODEL, "\"ports\": [", "[", PORT_OF(components, pin, supply)}
+#define LINE "\n        "
+#define SENSOR_INPUTS {MODEL, "\"sensor-sda\"", "\"open_drain_io\"", "\"input\""}, \
+    {MODEL, "\"sensor-sda\"", "\"vol\": {" BOTH ", \"max\": 0.4, \"unit\": \"V\", \"evidence\": \"Sensor page 8\"},", ""}
+#define ONE_DRIVER SENSOR_INPUTS, {PLAN, "\"c_r1\"", "true", "false"}, \
+    {MODEL, "\"controller-sda\"", "\"open_drain_io\",", "\"bidirectional\", \"voh\": {" BOTH ", \"min\": 2.9, \"unit\": \"V\", \"evidence\": \"x\"},"}
+#define IN_PORT(id, slot, find, with) {MODEL, "\"id\": \"" id "\"", "\"" slot "\": {" BOTH ", " find, "\"" slot "\": {" BOTH ", " with}
+#define OF_FILE(id, slot, find, with) {MODEL, "\"id\": \"" id "\"", "\"" slot "\": {" LINE BOTH "," LINE find, "\"" slot "\": {" BOTH ", " with}
+#define FILE_HIGH "\"of_supply\": 0.7," LINE "\"min\": 0"
+#define FILE_LOW "\"of_supply\": 0.3," LINE "\"max\": 0"
+#define FILE_TOP "\"of_supply\": 1," LINE "\"max\": 0.3"
+#define HIGH "\"of_supply\": 0.7, \"min\": 0"
+#define LOW "\"of_supply\": 0.3, \"max\": 0"
+#define TOP "\"of_supply\": 1, \"max\": 0.3"
+#define VOLTS(slot, bound) "\"" slot "\": {" BOTH ", " bound ", \"unit\": \"V\", \"evidence\": \"x\"}, "
+#define R9_ON_HOST FIT_R9, {CIRCUIT, "\"t_r9_2\"", "n_gnd", "n_host_tx"}
+#define R9_PULL_UP R9_ON_HOST, PARTS_R9("\"supply\": {" BOTH ", \"min\": 0, \"max\": 50, \"unit\": \"V\", \"evidence\": \"x\"}, " R9_CURRENT("continuous") ", " R9_CURRENT("startup") ", " R9_CURRENT("peak")), \
+    {MODEL, "\"ports\": [", "[", "[{\"id\": \"tied\", \"components\": [\"c_r9\"], \"pins\": [\"2\"], \"role\": \"pull_up\", \"supply_pin\": \"1\"," \
+     " \"drop\": {" BOTH ", \"max\": 0.1, \"unit\": \"V\", \"evidence\": \"x\"}, \"evidence\": \"x\"}, "}
+#define R9_CURRENT(mode) "\"" mode "\": {" BOTH ", \"max\": 1, \"unit\": \"mA\", \"evidence\": \"x\"}"
+    static const SilentNumber numbers[] = {
+        {"vil of an input on a rail", {TIED_INPUT(CONTROLLER, "\"c_u2\"", "2", "1")}, 2U,
+         IN_PORT("tied", "vil", LOW, "\"max\": -9"),
+         IN_PORT("tied", "vih", HIGH, "\"min\": 9")},
+        {"vih of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "vih", HIGH, "\"min\": 9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"input_max of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "input_max", TOP, "\"max\": -9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"unpowered_max of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "unpowered_max", "\"max\": 3.6", "\"max\": -9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"vih of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "vih", FILE_HIGH, "\"min\": 9"),
+         OF_FILE("sensor-sda", "vih", FILE_HIGH, "\"min\": 9")},
+        {"vil of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "vil", FILE_LOW, "\"max\": -9"),
+         OF_FILE("sensor-sda", "vil", FILE_LOW, "\"max\": -9")},
+        {"input_max of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "input_max", FILE_TOP, "\"max\": -9"),
+         OF_FILE("sensor-sda", "input_max", FILE_TOP, "\"max\": -9")},
+        {"vil of the only low driver", {SENSOR_INPUTS}, 2U,
+         OF_FILE("controller-sda", "vil", FILE_LOW, "\"max\": -9"),
+         OF_FILE("controller-sda", "vih", FILE_HIGH, "\"min\": 9")},
+        {"drop of a pull-up beside an output", {R9_PULL_UP,
+          {MODEL, "\"host-tx\"", "\"voh\"", VOLTS("input_max", "\"max\": 5") VOLTS("unpowered_max", "\"max\": 5") "\"voh\""}}, 5U,
+         IN_PORT("tied", "drop", "\"max\": 0.1", "\"max\": 3"),
+         OF_FILE("sda-high", "drop", "\"max\": 100", "\"max\": 3000")},
+        {"unpowered_max with the supply of the driver",
+         {R9_ON_HOST, {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_v5"}, PARTS_R9("\"no_load\": \"x\""),
+          {MODEL, "\"host-tx\"", "\"voh\"", "\"supply_pin\": \"1\", \"voh\""},
+          {MODEL, "\"ports\": [", "[", "[{\"id\": \"tied\", \"components\": [\"c_r9\"], \"pins\": [\"2\"], \"role\": \"input\", \"supply_pin\": \"1\", "
+           VOLTS("vih", "\"min\": 2") VOLTS("vil", "\"max\": 1") VOLTS("input_max", "\"max\": 5") VOLTS("unpowered_max", "\"max\": 3.6") "\"evidence\": \"x\"}, "}}, 6U,
+         IN_PORT("tied", "unpowered_max", "\"max\": 3.6", "\"max\": 0"),
+         OF_FILE("controller-rx", "unpowered_max", "\"max\": 3.6", "\"max\": 0")}};
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        const SilentNumber *n = &numbers[i];
+        Edit edits[MAX_EDITS] = {{MODEL, NULL, NULL, NULL}};
+        for (size_t k = 0U; k < n->count; ++k) {
+            edits[k] = n->setup[k];
+        }
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.ok), n->label, "the setup does not pass");
+        edits[n->count] = n->silent;
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.ok), n->label, "the number is compared");
+        edits[n->count] = n->compared;
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.counts.fail > 0U), n->label,
+                   "the control is not compared");
     }
 }
 
@@ -1733,7 +1865,8 @@ int main(int argc, char **argv)
         test_reviews(&state);
         test_dependencies(&state);
         test_tied_pins(&state);
-        test_signal_contacts(&state);
+        test_silent_numbers(&state);
+    test_signal_contacts(&state);
         test_partial_sets(&state);
         test_partial_random(&state);
         test_repeated_results(&state);

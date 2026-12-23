@@ -257,6 +257,44 @@ file(TOUCH "${base}/stub/bin/stub-upgrade-fail")
 refused("save fails" 5 kicad_exit check upgrade "${base}/project"
   --target "${base}/target")
 
+# The private directory is never made in the source or in the target.
+fresh_pair()
+cp_snapshot("${base}/project" before)
+cp_snapshot("${base}/target" target_before)
+refused_temporary("temporary files in the source" "${base}/project"
+  check upgrade "${base}/project" --target "${base}/target")
+refused_temporary("temporary files in the target" "${base}/target"
+  check upgrade "${base}/project" --target "${base}/target")
+cp_snapshot("${base}/project" after)
+cp_snapshot("${base}/target" target_after)
+cp_assert_unchanged("${before}" "${after}" "temporary files in the source")
+cp_assert_unchanged("${target_before}" "${target_after}"
+  "temporary files in the target")
+
+# The private copies must not be in the libraries of KiCad. Its probe finds a
+# directory below the share directory. The check of the copy also finds one that
+# a link of the libraries reaches.
+set(temporary "${base}/stub/share/kicad/new")
+file(MAKE_DIRECTORY "${temporary}")
+refused("temporary files in the libraries" 5 probe_failed check upgrade
+  "${base}/project")
+file(REMOVE_RECURSE "${temporary}")
+if(UNIX)
+  file(RENAME "${base}/stub/share/kicad/footprints" "${base}/linked")
+  file(CREATE_LINK "${base}/linked" "${base}/stub/share/kicad/footprints"
+    SYMBOLIC)
+  set(temporary "${base}/linked/new")
+  file(MAKE_DIRECTORY "${temporary}")
+  refused("temporary files in linked libraries" 2 invalid_destination
+    check upgrade "${base}/project")
+  file(GLOB left "${temporary}/*")
+  cp_assert_eq("${left}" "" "temporary files in linked libraries")
+  file(REMOVE_RECURSE "${temporary}")
+  file(REMOVE "${base}/stub/share/kicad/footprints")
+  file(RENAME "${base}/linked" "${base}/stub/share/kicad/footprints")
+endif()
+set(temporary "${base}/tmp")
+
 # A source of an older KiCad has no result of its own KiCad.
 fresh()
 file(TOUCH "${base}/stub/bin/stub-upgrade")

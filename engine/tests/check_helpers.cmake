@@ -54,6 +54,37 @@ function(copperline label status)
   set(out "${out}" PARENT_SCOPE)
 endfunction()
 
+# A new entry in a directory, also one that is removed again, changes the time
+# of the directory. Give the directory an old time, and look at it after the
+# command. Windows has no touch command, so there the function does nothing.
+function(old_directory directory)
+  if(UNIX)
+    execute_process(COMMAND touch -t 200001010000 "${directory}"
+      RESULT_VARIABLE result)
+    cp_assert_eq("${result}" "0" "old time of ${directory}")
+  endif()
+endfunction()
+function(is_old_directory out_result directory)
+  file(TIMESTAMP "${directory}" year "%Y")
+  if(NOT UNIX OR year STREQUAL "2000")
+    set(${out_result} ON PARENT_SCOPE)
+  else()
+    set(${out_result} OFF PARENT_SCOPE)
+  endif()
+endfunction()
+
+# The directory for temporary files is in a project: the command is refused, and
+# it makes no directory there, also not for a short time.
+function(refused_temporary label directory)
+  set(temporary "${directory}")
+  old_directory("${directory}")
+  refused("${label}" 2 temporary_in_project ${ARGN})
+  is_old_directory(old "${directory}")
+  if(NOT old)
+    cp_fail("${label}: an entry was made in ${directory}")
+  endif()
+endfunction()
+
 # An incomplete check never passes.
 function(refused label status reason)
   if(ARGN)
