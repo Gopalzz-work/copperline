@@ -352,6 +352,50 @@ check_board(narrow-slot found)
 cp_assert_eq("${found}" "" "creepage around a narrow slot")
 file(COPY_FILE "${base}/kept.kicad_dru" "${base}/rules/${name}.kicad_dru")
 
+# The stored fills of two zones with a gap of 0.05 mm. The creepage rule finds
+# it. Without this rule KiCad finds nothing, and a track is the control. A zone
+# without a pad always gives the warning isolated_copper.
+set(isolated "other: isolated_copper|warning|Isolated copper fill")
+function(filled net x layer)
+  math(EXPR right "${x}+10")
+  set(corners "(xy ${x} 5) (xy ${right} 5) (xy ${right} 15) (xy ${x} 15)")
+  if(NOT ARGN STREQUAL "")
+    set(corners "(xy ${ARGN} 5) (xy ${right} 5) (xy ${right} 15) (xy ${ARGN} 15)")
+  endif()
+  string(APPEND board "(zone (net \"${net}\") (layer \"${layer}\") (hatch edge 0.5)"
+    " (connect_pads (clearance 0)) (min_thickness 0.2)"
+    " (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))"
+    " (polygon (pts ${corners})) (filled_polygon (layer \"${layer}\")"
+    " (pts ${corners})))\n")
+  set(board "${board}" PARENT_SCOPE)
+endfunction()
+
+file(READ "${base}/kept.kicad_dru" text)
+string(REGEX REPLACE "\\(rule \"copperline creepage [^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n"
+  "" text "${text}")
+file(WRITE "${base}/rules/${name}.kicad_dru" "${text}")
+board_begin()
+filled("/V24" 10 "F.Cu")
+filled("/GND" 20 "F.Cu" 20.05)
+check_board(zones-without-creepage found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "${isolated}" "two zones without a creepage rule")
+board_begin()
+filled("/V24" 10 "F.Cu")
+track("/GND" 10 15.55 1 "F.Cu")
+check_board(zone-and-track found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "copperline clearance POWER RETURN;${isolated}"
+  "a zone and a track without a creepage rule")
+file(COPY_FILE "${base}/kept.kicad_dru" "${base}/rules/${name}.kicad_dru")
+board_begin()
+filled("/V24" 10 "F.Cu")
+filled("/GND" 20 "F.Cu" 20.05)
+check_board(zones found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "copperline creepage POWER RETURN;${isolated}"
+  "two zones with a creepage rule")
+
 # A copper line with a net on a layer that its class does not use.
 board_begin()
 string(APPEND board "(gr_line (start 5 10) (end 25 10) (stroke (width 1)"

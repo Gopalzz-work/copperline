@@ -121,7 +121,7 @@ while(index LESS count)
   list(APPEND open "${code}")
   math(EXPR index "${index}+1")
 endwhile()
-foreach(code IN ITEMS operating_cases zones local_clearances pads_without_class
+foreach(code IN ITEMS operating_cases zones zone_fills local_clearances pads_without_class
     copper_graphics creepage_between_sides narrow_slots signal_numbers part_values
     pulsed_current missing_obligations)
   if(NOT code IN_LIST open)
@@ -266,12 +266,15 @@ refuse_project("replaced word" unsupported_net_name ${sheet} "(label \"FB\""
 refuse_project("replaced word in a name" unsupported_net_name ${sheet}
   "(label \"FB\"" "(label \"{slash}A{space}B\"")
 # A field of a label can give a second class to its net.
-foreach(field IN ITEMS "Netclass" "Net Class" "NETCLASS" "Net\\x63lass")
+foreach(field IN ITEMS "(property \"Netclass\"" "(property \"Net Class\""
+    "(property \"NETCLASS\"" "(property \"Net\\x63lass\""
+    "(property private \"Netclass\"" "(property Netclass"
+    "( property\tprivate\n\"Netclass\"" "(property\"Netclass\"")
   refuse_project("field ${field}" net_class_in_sheet ${sheet} "(label \"FB\""
-    "(label \"FB\" (property \"${field}\" \"POWER\" (at 0 0 0))")
+    "(label \"FB\" ${field} \"POWER\" (at 0 0 0))")
 endforeach()
 refuse_project("field of a child sheet" net_class_in_sheet sense.kicad_sch
-  "(hierarchical_label \"" "(hierarchical_label (property\n\"Netclass\" \"POWER\") \"")
+  "(hierarchical_label \"" "(hierarchical_label (property private\n\"Netclass\" \"POWER\") \"")
 refuse_project("letter case" unsupported_net_name ${sheet} "(label \"DATA+\""
   "(label \"fb\"")
 refuse_project("damaged sheet" - ${sheet} "(kicad_sch" "(kicad_pcb")
@@ -464,7 +467,7 @@ endforeach()
 
 cp_snapshot("${input}" after)
 cp_assert_eq("${after}" "${before}" "the command changed its input")
-if(command_count LESS 55)
+if(command_count LESS 59)
   cp_fail("only ${command_count} commands ran")
 endif()
 message(STATUS "PASS installed_constraints (${command_count} commands)")

@@ -226,7 +226,7 @@ These properties of KiCad 10.0.8 give the form of the files:
 - The class of a net comes from a pattern of its name. The pattern has an escape for each special character, so it applies to one name.
 - A rule for one net (`track_length`, `skew`, `via_count`) compares names without the case of the letters, and `*` and `?` are wildcards. The command refuses names that are not clear there.
 
-Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a part that is fitted in the sheets and not in the plan, or the reverse. It refuses a label with a field `Netclass`, because KiCad then gives the net two classes, and the limits of the second one can have priority. It also refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${`, `@{` or a word in brackets such as `{lt}`. KiCad replaces these words and variables, and an incomplete variable disables all rules.
+Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a part whose mark for "not fitted" in the sheet does not agree with the plan. It does not examine this mark of a complete sheet, or the mark for "not on the board". It refuses a label with a field `Netclass`, because KiCad then gives the net two classes, and the limits of the second one can have priority. It also refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${`, `@{` or a word in brackets such as `{lt}`. KiCad replaces these words and variables, and an incomplete variable disables all rules.
 
 ## Reviews
 
@@ -321,6 +321,7 @@ A result has these members:
 - No board is examined. The width of zones, necks and thermal spokes, the number of vias that share a current, the routed length and the temperature of the board need another check. `not_checked` lists them.
 - The rail check gives the demand. A short circuit, a current limit, surge and ringing are not in it.
 - A net class has one default width for all layers. It is the larger default of its layers.
+- **Fill all zones again before each design rule check, and after each new rule file.** KiCad examines the stored fill. It does not report the clearance between the fills of two zones, not even below the limit of the process. A creepage rule reports it. In KiCad use *Fill All Zones*, or use `kicad-cli pcb drc --refill-zones --save-board`.
 - The rules find a violation only when KiCad does the design rule check. KiCad shows no violation for a net that has no copper.
 - `copperline no net class` applies to tracks, vias and zones. It does not apply to pads.
 - A pad without a net, or with a net that KiCad gives to an unused pin, has no class. Only the limits of the process apply to its distances. Near a net with a high voltage, examine these pads. A pad without a net can also make a creepage path shorter.

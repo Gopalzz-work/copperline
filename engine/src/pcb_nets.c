@@ -37,19 +37,84 @@ static bool read_text(const Finder *f, const char *name, char *text, // NOLINT(b
                       == CP_READ_OK);
 }
 
+/* A part of the text of a sheet: a bracket, a word or a quoted text without its
+ * quotation marks. */
+typedef struct {
+    const char *text;
+    size_t length;
+    size_t at; /* The end of the token. */
+    size_t start;
+    size_t count;
+    bool quoted;
+} Token;
+
+static bool is_space(char c)
+{
+    return (bool)(c == ' ' || c == '\t' || c == '\r' || c == '\n');
+}
+
+static bool is_bracket(char c)
+{
+    return (bool)(c == '(' || c == ')');
+}
+
+static void read_quoted(Token *t)
+{
+    t->quoted = true;
+    t->start = t->at + 1U;
+    t->at = t->start;
+    while (t->at < t->length && t->text[t->at] != '"') {
+        t->at += t->text[t->at] == '\\' ? 2U : 1U;
+    }
+    t->at = t->at < t->length ? t->at : t->length;
+    t->count = t->at - t->start;
+    t->at += t->at < t->length ? 1U : 0U;
+}
+
+static bool next_token(Token *t)
+{
+    while (t->at < t->length && is_space(t->text[t->at])) {
+        t->at++;
+    }
+    if (t->at >= t->length) {
+        return false;
+    }
+    t->quoted = false;
+    t->start = t->at;
+    if (t->text[t->at] == '"') {
+        read_quoted(t);
+        return true;
+    }
+    t->at++;
+    while (!is_bracket(t->text[t->start]) && t->at < t->length
+           && !is_space(t->text[t->at]) && !is_bracket(t->text[t->at])
+           && t->text[t->at] != '"') {
+        t->at++;
+    }
+    t->count = t->at - t->start;
+    return true;
+}
+
+static bool token_is(const Token *t, const char *word)
+{
+    size_t i = 0U;
+    while (!t->quoted && i < t->count && word[i] == t->text[t->start + i]
+           && word[i] != '\0') {
+        i++;
+    }
+    return (bool)(!t->quoted && i == t->count && word[i] == '\0');
+}
+
 /* True for the name of a field that gives a net class: Netclass or Net Class.
  * An escape is not decoded, so a name with a backslash is also a class. */
-static bool class_field(const char *text, size_t at, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
+static bool class_field(const Token *t)
 {
     static const char word[] = "netclass";
     size_t match = 0U;
-    for (size_t i = at; i < length; ++i) {
-        const char c = text[i];
+    for (size_t i = 0U; i < t->count; ++i) {
+        const char c = t->text[t->start + i];
         if (c == '\\') {
             return true;
-        }
-        if (c == '"' || c == '(' || c == ')') {
-            break;
         }
         if (c == ' ' || c == '_') {
             continue;
@@ -63,27 +128,21 @@ static bool class_field(const char *text, size_t at, size_t length) // NOLINT(bu
     return (bool)(match == sizeof word - 1U);
 }
 
-static bool is_space(char c)
+/* The name of a field is after the word property, and KiCad can write the word
+ * private between them. */
+static bool gives_class(const char *text, size_t length)
 {
-    return (bool)(c == ' ' || c == '\t' || c == '\r' || c == '\n');
-}
-
-/* The position after the word property and its white space, or 0. */
-static size_t after_property(const char *text, size_t at, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    static const char key[] = "(property";
-    size_t i = 0U;
-    while (key[i] != '\0' && at + i < length && text[at + i] == key[i]) {
-        i++;
+    Token t = {text, length, 0U, 0U, 0U, false};
+    bool open = false;
+    bool name = false;
+    bool found = false;
+    for (size_t i = 0U; i < length && !found && next_token(&t); ++i) {
+        const bool skip = (bool)(name && token_is(&t, "private"));
+        found = (bool)(name && !skip && class_field(&t));
+        name = (bool)(skip || (open && token_is(&t, "property")));
+        open = token_is(&t, "(");
     }
-    if (key[i] != '\0') {
-        return 0U;
-    }
-    size_t next = at + i;
-    while (next < length && is_space(text[next])) {
-        next++;
-    }
-    return next < length && text[next] == '"' ? next + 1U : 0U;
+    return found;
 }
 
 /* A label with a class field adds a second class to its net. The limits of that
@@ -95,14 +154,9 @@ static bool read_sheet(void *context, const char *name, char *text, size_t cap,
     if (!read_text(f, name, text, cap, length)) {
         return false;
     }
-    for (size_t i = 0U; i < *length; ++i) {
-        size_t at = text[i] == '(' ? after_property(text, i, *length) : 0U;
-        if (at > 0U && class_field(text, at, *length)) {
-            return refuse(f, "net_class_in_sheet", name,
-                "A field of the sheet gives a net class. Only the constraint model can give the class of a net.");
-        }
-    }
-    return true;
+    return !gives_class(text, *length)
+        ? true : refuse(f, "net_class_in_sheet", name,
+            "A field of the sheet gives a net class. Only the constraint model can give the class of a net.");
 }
 
 static bool hash_text(const char *text, size_t length, char out[32])
