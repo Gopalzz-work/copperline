@@ -8,7 +8,7 @@
 #include "../src/relayout.h"
 #include "../src/text.h"
 
-enum { SHEET_CAP = 262144, MM = 1000000, GRID = 1270000 };
+enum { SHEET_CAP = 524288, MM = 1000000, GRID = 1270000 };
 
 typedef struct {
     int failures;
@@ -289,16 +289,27 @@ static void divider(const char *reference, const char *value, int x, int y) // N
     label(name, x, y + 5, 0);
 }
 
+/* The text is less than 20 mm above the place of the part. */
+static bool directly_above(const CpMoveElement *text, const CpMoveElement *part)
+{
+    const int64_t x = part->at[0].x + part->shift[0].x - text->at[0].x
+        - text->shift[0].x;
+    const int64_t y = part->at[0].y + part->shift[0].y - text->at[0].y
+        - text->shift[0].y;
+    return (bool)(x > -10 * (int64_t)MM && x < 10 * (int64_t)MM && y > 0
+                  && y < 20 * (int64_t)MM);
+}
+
 static void test_blocks(TestState *state)
 {
     begin(" (paper \"A4\")");
-    divider("R2", "10k", 100, 100);
-    divider("R1", "10k", 60, 110);
+    divider("R2", "10k", 78, 100);
+    divider("R1", "10k", 60, 100);
     symbol("U", "U1", "Device", 100, 60);
     wire(94, 58, 90, 58);
     mark("no_connect", 94, 62);
     note("Title", 20, 14);
-    note("Filter", 58, 100);
+    note("Filter", 58, 88);
     note("A note", 150, 100);
     finish();
     check_cond(state, relayout(), "blocks: change");
@@ -313,14 +324,142 @@ static void test_blocks(TestState *state)
         const CpMoveElement *e = &run.map.elements[i];
         if (e->kind == CP_MOVE_TEXT) {
             headings += run.blocks.heading[i] && first != NULL
-                && e->shift[0].x == first->shift[0].x
-                && e->shift[0].y == first->shift[0].y ? 1U : 0U;
+                && directly_above(e, first) ? 1U : 0U;
             fixed += e->shift[0].x == 0 && e->shift[0].y == 0 ? 1U : 0U;
         }
     }
     check_cond(state, headings == 1U && fixed == 2U,
                "blocks: only the heading moves with its block");
     check_cond(state, settled(), "blocks: a second change is equal");
+}
+
+/* The text of the sheet with these words. */
+static CpMovePoint heading_place(const char *words)
+{
+    CpMovePoint found = {-1, -1};
+    char start[96];
+    (void)snprintf(start, sizeof start, "(text \"%s\"", words);
+    const char *text = strstr(result.data, start);
+    double x = 0.0;
+    double y = 0.0;
+    text = text == NULL ? NULL : strstr(text, "(at ");
+    if (text != NULL && sscanf(text, "(at %lf %lf", &x, &y) == 2) { // NOLINT(cert-err34-c)
+        found.x = (int64_t)(x * MM + 0.5);
+        found.y = (int64_t)(y * MM + 0.5);
+    }
+    return found;
+}
+
+/* Two groups with headings, and values of different widths. Each heading stays
+ * above all blocks of its group, and equal channels are at equal distances. */
+static void test_groups(TestState *state)
+{
+    begin(" (paper \"A3\")");
+    note("Low side", 30, 40);
+    divider("R4", "10k", 32, 52);
+    divider("R9", "10k", 52, 52);
+    divider("R7", "100k 0.1% 25ppm", 72, 52);
+    divider("R5", "10k", 102, 52);
+    note("High side", 130, 40);
+    divider("R1", "10k", 132, 52);
+    divider("R8", "4.7k", 146, 52);
+    divider("R2", "10k", 32, 100);
+    symbol("U", "U1", "Device", 180, 120);
+    finish();
+    check_cond(state, relayout(), "groups: change");
+    const CpMovePoint low = heading_place("Low side");
+    const CpMovePoint high = heading_place("High side");
+    const CpMovePoint parts[] = {place("R4"), place("R5"), place("R7"),
+                                 place("R9")};
+    check_cond(state, high.x < place("R1").x && high.y < place("R1").y
+               && place("R1").x < place("R8").x
+               && place("R1").y == place("R8").y,
+               "groups: the high side has its two channels");
+    check_cond(state, low.y < parts[0].y && low.x < parts[0].x
+               && (place("R1").x < low.x || place("R1").y < low.y),
+               "groups: the low side comes after the high side");
+    const int64_t pitch = parts[1].x - parts[0].x;
+    check_cond(state, pitch > 0 && parts[2].x - parts[1].x == pitch
+               && parts[3].x - parts[2].x == pitch
+               && parts[0].y == parts[3].y,
+               "groups: equal channels are at equal distances");
+    check_cond(state, place("R2").y > parts[0].y
+               || place("R2").x > parts[3].x || place("R2").x < low.x,
+               "groups: a distant part is not below a heading");
+    check_cond(state, settled(), "groups: a second change is equal");
+}
+
+/* A note above one part stays with this part, also when the names give another
+ * order. A part at the left of the note is not in the group. */
+static void test_note(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 84, 60);
+    divider("R2", "10k", 40, 60);
+    divider("R3", "10k", 65, 60);
+    note("Trim", 64, 48);
+    finish();
+    check_cond(state, relayout(), "note: change");
+    const CpMovePoint trim = heading_place("Trim");
+    const CpMovePoint part = place("R3");
+    check_cond(state, part.x > trim.x && part.x - trim.x < 8 * (int64_t)MM
+               && part.y > trim.y && part.x < place("R1").x,
+               "note: it stays above R3");
+    check_cond(state, settled(), "note: a second change is equal");
+}
+
+/* The names give the order of the ports, not the identifiers. */
+static void test_ports(TestState *state)
+{
+    static const char *const names[] = {"IN10", "VREF", "IN2", "GND"};
+    begin(" (paper \"A4\")");
+    for (int i = 0; i < 4; ++i) {
+        wire(40, 40 + i * 12, 46, 40 + i * 12);
+        label(names[i], 46, 40 + i * 12, 0);
+    }
+    finish();
+    check_cond(state, relayout(), "ports: change");
+    check_cond(state, place("GND").x < place("IN2").x
+               && place("IN2").x < place("IN10").x
+               && place("IN10").x < place("VREF").x, "ports: order");
+    const int64_t pitch = place("IN2").x - place("GND").x;
+    check_cond(state, place("VREF").x - place("IN10").x == pitch,
+               "ports: equal distances");
+    check_cond(state, settled(), "ports: a second change is equal");
+}
+
+/* No block gets directly below a text that is not a heading. */
+static void test_free_text(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    note("A free note", 12, 26);
+    divider("R1", "10k", 100, 100);
+    divider("R2", "10k", 130, 100);
+    finish();
+    check_cond(state, relayout(), "free text: change");
+    const CpMovePoint words = heading_place("A free note");
+    check_cond(state, words.x == 15240000 && words.y == 33020000,
+               "free text: it stays");
+    check_cond(state, place("R1").x > words.x + 14 * (int64_t)MM
+               || place("R1").y > words.y + 20 * (int64_t)MM,
+               "free text: no block is directly below");
+    check_cond(state, settled(), "free text: a second change is equal");
+}
+
+static void test_many_headings(TestState *state)
+{
+    begin(" (paper \"A0\")");
+    for (int i = 0; i < 260; ++i) {
+        const int x = 20 + (i % 52) * 16;
+        const int y = 30 + (i / 52) * 40;
+        char name[16];
+        (void)snprintf(name, sizeof name, "R%d", i + 1);
+        divider(name, "1k", x, y);
+        note("N", x, y - 12);
+    }
+    finish();
+    check_cond(state, !relayout(), "headings: more than the limit");
+    check_reason(state, "limit_exceeded", "headings: more than the limit");
 }
 
 /* The value covers the next resistor. The wire between them gets longer. */
@@ -596,6 +735,9 @@ static void test_random(TestState *state)
         begin(" (paper \"A3\")");
         for (int row = 0; row < 6; ++row) {
             ladder(&seed, &number, 40 + row * 14);
+            if (next_random(&seed) % 3U == 0U) {
+                note("Row", 30, 40 + row * 14 - 9);
+            }
         }
         finish();
         char name[64];
@@ -682,6 +824,11 @@ int main(void)
 {
     TestState state = {0, 0};
     test_blocks(&state);
+    test_groups(&state);
+    test_note(&state);
+    test_ports(&state);
+    test_free_text(&state);
+    test_many_headings(&state);
     test_space(&state);
     test_labels(&state);
     test_locks(&state);

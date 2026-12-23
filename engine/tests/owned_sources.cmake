@@ -76,6 +76,7 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_cli.c
   engine/src/relayout_map.c
   engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
   engine/src/relayout_place.c
   engine/src/relayout_files.c
   engine/src/relayout_report.c

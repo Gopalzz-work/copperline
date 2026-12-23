@@ -18,7 +18,7 @@ enum {
 
 static const CpSchemBox no_box = {1, 1, 0, 0};
 
-static CpSchemBox joined(const CpSchemBox *a, const CpSchemBox *b)
+CpSchemBox cp_block_joined(const CpSchemBox *a, const CpSchemBox *b)
 {
     if (a->left > a->right || b->left > b->right) {
         return a->left > a->right ? *b : *a;
@@ -52,7 +52,7 @@ static CpSchemBox wire_box(const CpMoveElement *e)
                            e->at[1].y + e->shift[1].y};
     const CpSchemBox left = around(&a, 0);
     const CpSchemBox right = around(&b, 0);
-    return joined(&left, &right);
+    return cp_block_joined(&left, &right);
 }
 
 CpSchemBox cp_block_area_box(const CpBlocks *b, const CpBlockArea *area)
@@ -232,7 +232,7 @@ static CpSchemBox body_box(const CpBlocks *b, size_t element)
     const CpReadSymbol *s = symbol_of(b, element);
     const CpMoveBodies *bodies =
         &b->map->bodies[s->definition - b->file->definitions.start];
-    const CpSchemBox box = joined(&bodies->units[0],
+    const CpSchemBox box = cp_block_joined(&bodies->units[0],
         s->unit <= (unsigned)CP_CIRCUIT_MAX_UNITS ? &bodies->units[s->unit]
                                                   : &no_box);
     return box.left > box.right ? box : moved(&box, &e->at[0]);
@@ -290,7 +290,7 @@ static bool pin_contact(CpBlocks *b, size_t element, const CpReadPin *pin,
 {
     const CpSchemBox end = around(at, 0);
     (void)pin;
-    b->core[element] = joined(&b->core[element], &end);
+    b->core[element] = cp_block_joined(&b->core[element], &end);
     return add_point(b, at, element);
 }
 
@@ -319,7 +319,7 @@ static bool measure(CpBlocks *b, size_t element)
     }
     if (e->kind == CP_MOVE_SYMBOL || e->kind == CP_MOVE_SHEET) {
         const CpSchemBox body = body_box(b, element);
-        b->core[element] = joined(&spot, &body);
+        b->core[element] = cp_block_joined(&spot, &body);
     }
     if (e->kind == CP_MOVE_SYMBOL) {
         return each_pin(b, element, pin_contact);
@@ -526,12 +526,12 @@ static void set_box(const CpBlocks *b, CpBlock *block)
     for (size_t i = 0U; i < block->area_count; ++i) {
         const CpSchemBox area =
             cp_block_area_box(b, &b->areas[block->area_first + i]);
-        block->box = joined(&block->box, &area);
+        block->box = cp_block_joined(&block->box, &area);
     }
     for (size_t i = 0U; i < block->count; ++i) {
         const CpSchemBox core =
             cp_block_core_box(b, b->member[block->first + i]);
-        block->box = joined(&block->box, &core);
+        block->box = cp_block_joined(&block->box, &core);
     }
 }
 
@@ -566,22 +566,26 @@ static bool collect_areas(CpBlocks *b)
     return true;
 }
 
-/* The space from the lower edge of a text to the block below it, or a value
- * that is too large. */
-static int64_t space_below(const CpSchemBox *text, const CpSchemBox *block)
+/* The distance from the left lower corner of a text to the left upper corner of
+ * a block below it, or a negative value when the text is not directly above. */
+static int64_t heading_distance(const CpSchemBox *text, const CpSchemBox *block)
 {
+    const int64_t down = block->top - text->bottom;
+    const int64_t side = block->left - text->left;
     const bool above = (bool)(text->left < block->right
-        && block->left < text->right && text->bottom <= block->top);
-    return above ? block->top - text->bottom : (int64_t)CP_BLOCK_GAP;
+        && block->left < text->right && down >= 0
+        && down < (int64_t)CP_BLOCK_HEADING);
+    return above ? down + (side < 0 ? -side : side) : -1;
 }
 
 static void find_heading(CpBlocks *b, const CpBlockArea *area)
 {
-    int64_t best = CP_BLOCK_GAP;
+    int64_t best = INT64_MAX;
     for (size_t k = 0U; k < b->block_count; ++k) {
-        const int64_t space = space_below(&area->box, &b->blocks[k].box);
-        if (space < best) {
-            best = space;
+        const int64_t distance =
+            heading_distance(&area->box, &b->blocks[k].box);
+        if (distance >= 0 && distance < best) {
+            best = distance;
             b->block[area->element] = (int)k;
             b->heading[area->element] = true;
         }

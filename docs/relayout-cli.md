@@ -30,21 +30,30 @@ A **block** has all elements that touch each other: symbols, child sheets, wires
 | --- | --- |
 | A block | Moves. Its elements keep their order and their contacts. |
 | The fields of a symbol or a child sheet | Move with it. |
-| A text directly above a block, with less than 5.08 mm between them | Is the heading of the nearest block and moves with it. |
-| Each other text | Stays. No block covers it. |
+| A text directly above a block, with less than 10.16 mm between them | Is a heading. It moves with the blocks of its group. |
+| Each other text | Stays. No block covers it, and no block goes directly below it. |
 | A block with a lock | Stays, with its heading. No block covers it. |
 
 If a field, a label or a wire covers another element of the same block, the command adds grid steps of 1.27 mm. It adds each step in the shortest interval that has only wires. Wires get longer. A symbol and a child sheet keep their size and their pins, and no step goes through them. The number of elements does not change.
 
 A field that covers its own symbol stays there, because this is the choice of the author.
 
+### Groups with a heading
+
+A heading names the block directly below it. The other blocks below and to the right of the heading are in the same group if each is less than 20.32 mm from another block of a group. If a block is below more than one heading, a heading above a block with the same function comes first, and then the nearest one. No other heading can be between a heading and its block.
+
+The group stays together, with the heading at its left upper corner. The block directly below the heading stays first, so a note above one part does not go to another part.
+
 ### Order on the page
 
-The blocks stay in groups in this order. The reference prefixes select the group. If a block has more than one symbol, a device comes before a connector, and a connector comes before all others.
+The blocks without a heading come first, and the groups with a heading come below them. If the page is too small for this, a group can be next to these blocks.
+
+The blocks stay in groups by function in this order. A group with a heading is at the place of the block directly below its heading. The reference prefixes select the group. If a block has more than one symbol, a device comes before a connector, and a connector comes before all others.
 
 | Group | Blocks |
 | --- | --- |
-| Connectors | `J`, `P`, `X`, `CN`, `CON`, and blocks without a symbol, such as the ports of the sheet |
+| Interface | Blocks without a symbol, such as the ports of the sheet. The labels give the order. |
+| Connectors | `J`, `P`, `CN`, `CON` |
 | Channels | Parts with two pins |
 | Devices | `U`, `IC`, `Q`, `K`, `T`, and child sheets |
 | Bypass | `C` with a pin on a supply |
@@ -53,7 +62,7 @@ The blocks stay in groups in this order. The reference prefixes select the group
 | Power flags | References that start with `#` |
 | Test points | `TP` |
 
-A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks are next to each other. The blocks of a row are aligned at the symbol that gives the block its group.
+A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. The blocks of a row are aligned at the symbol that gives the block its group.
 
 The command uses the regions of a [generated sheet](schematic-generation.md): first the space for the circuit, then the page below the heading, and then the full page. If the groups do not fit, each block gets its own place. The title block stays free. The paper and the sizes of the texts do not change.
 
@@ -100,6 +109,7 @@ Only then does the directory get its final name. The command never replaces an e
 | One file, all files | 16 MiB, 64 MiB |
 | Elements of the sheet, visible texts, text areas with bodies and pins | 16,384 each |
 | Definitions in the sheet | 1,024 |
+| Headings | 256 |
 | Added grid steps | 8,192 |
 
 ## Report
@@ -115,7 +125,7 @@ The report has the schema `copperline.relayout.v1`. It gives the sheet, its inst
 
 | Test | Evidence |
 | --- | --- |
-| `unit_relayout` | Blocks, headings, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets and generated projects stay equal, and a second change moves nothing. |
+| `unit_relayout` | Blocks, groups with headings, equal distances, the order of ports, free texts, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets and generated projects stay equal, and a second change moves nothing. |
 | `installed_relayout` | The command without KiCad: each sheet of a project, other files, locks, refusals and equal output for equal input |
 | `installed_relayout_real_kicad` | KiCad 10.0.8 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
 | `fuzz_replay` | The mode `relayout-sheet` changes damaged sheets and compares the connections |

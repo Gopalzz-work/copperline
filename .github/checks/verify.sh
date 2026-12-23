@@ -135,7 +135,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
-  relayout_map.c relayout_blocks.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -253,7 +253,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
-  relayout_map.c relayout_blocks.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -325,7 +325,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
-  relayout_map.c relayout_blocks.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

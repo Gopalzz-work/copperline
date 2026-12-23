@@ -12,8 +12,13 @@ enum {
     CP_BLOCK_MAX_POINTS = 32768,
     CP_BLOCK_MAX_STEPS = 8192,
     CP_BLOCK_GRID = 1270000,
-    /* The space between two blocks, and the limit for a heading above one. */
-    CP_BLOCK_GAP = 5080000
+    /* The space between two blocks. */
+    CP_BLOCK_GAP = 5080000,
+    /* The limit from a heading to the block below it. */
+    CP_BLOCK_HEADING = 10160000,
+    /* The limit from one block of a group to the next. */
+    CP_BLOCK_NEAR = 20320000,
+    CP_BLOCK_MAX_HEADINGS = 256
 };
 
 typedef enum {
@@ -33,20 +38,27 @@ typedef struct {
 
 /* The order of the groups on the page. */
 typedef enum {
-    CP_ROLE_CONNECTOR = 0,
-    CP_ROLE_CHANNEL = 1,
-    CP_ROLE_DEVICE = 2,
-    CP_ROLE_BYPASS = 3,
-    CP_ROLE_BIAS = 4,
-    CP_ROLE_OTHER = 5,
-    CP_ROLE_FLAG = 6,
-    CP_ROLE_TEST_POINT = 7,
-    CP_ROLE_COUNT = 8
+    CP_ROLE_INTERFACE = 0,
+    CP_ROLE_CONNECTOR = 1,
+    CP_ROLE_CHANNEL = 2,
+    CP_ROLE_DEVICE = 3,
+    CP_ROLE_BYPASS = 4,
+    CP_ROLE_BIAS = 5,
+    CP_ROLE_OTHER = 6,
+    CP_ROLE_FLAG = 7,
+    CP_ROLE_TEST_POINT = 8,
+    CP_ROLE_COUNT = 9
 } CpBlockRole;
 
 /* first and count are a range of member, and area_first and area_count are a
  * range of areas. box is the place in the source after the added space. name
- * and unit are of the symbol that gives the block its role. */
+ * and unit are of the symbol that gives the block its role, and reference_y is
+ * the height of that symbol. corner is the left upper corner of the parts
+ * without their texts, so it is at the same place in equal blocks. reach is the
+ * box with the space for the longest texts of all equal blocks.
+ *
+ * group is the block directly below the heading of the group, or CP_SCHEM_NONE.
+ * In that block, titled is true and title is the area of the heading. */
 typedef struct {
     size_t first;
     size_t count;
@@ -58,6 +70,11 @@ typedef struct {
     unsigned unit;
     uint64_t signature;
     int64_t reference_y;
+    CpMovePoint corner;
+    CpSchemBox reach;
+    int group;
+    CpSchemBox title;
+    bool titled;
     bool locked;
     bool stretched;
 } CpBlock;
@@ -82,6 +99,9 @@ typedef struct {
     size_t member[CP_MOVE_MAX_ELEMENTS];
     CpBlock blocks[CP_MOVE_MAX_ELEMENTS];
     size_t block_count;
+    /* The blocks that are not locked, in their order on the page. */
+    size_t order[CP_MOVE_MAX_ELEMENTS];
+    size_t order_count;
     CpBlockArea areas[CP_BLOCK_MAX_AREAS];
     size_t area_count;
     CpBlockPoint points[CP_BLOCK_MAX_POINTS];
@@ -98,16 +118,22 @@ bool cp_blocks_lock(CpBlocks *b, const char *uuid);
 /* Add grid steps in each block that is not locked until no text covers another
  * element. Then set the area of each block. */
 bool cp_blocks_space(CpBlocks *b);
+/* Find the role and the group of each block, and the order of the blocks. */
+bool cp_blocks_group(CpBlocks *b);
 /* Put each block that is not locked on the page of the sheet. */
 bool cp_blocks_place(CpBlocks *b);
 /* Compare the finished sheet with the drawing rules. */
 bool cp_blocks_check(const CpBlocks *b);
 
 /* Shared steps. */
+/* The box around both. A box with right below left has no area. */
+CpSchemBox cp_block_joined(const CpSchemBox *a, const CpSchemBox *b);
 CpSchemBox cp_block_area_box(const CpBlocks *b, const CpBlockArea *area);
 CpSchemBox cp_block_core_box(const CpBlocks *b, size_t element);
 bool cp_block_overlap(const CpBlocks *b, const CpBlockArea *left,
                       const CpBlockArea *right);
+/* Blocks of one group with the same parts at the same distances. */
+bool cp_block_equal(const CpBlock *one, const CpBlock *two);
 /* The name of an element for a person. */
 const char *cp_block_name(const CpBlocks *b, size_t element);
 bool cp_block_covered(const CpBlocks *b, size_t element, size_t other);

@@ -329,7 +329,7 @@ static bool fill_stage(Stage *s)
 /* Compare the pieces with an open file. */
 typedef struct {
     CpPlatformFile file;
-    char block[16384];
+    char block[4096];
     bool same;
 } Reader;
 
