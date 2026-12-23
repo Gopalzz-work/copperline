@@ -397,3 +397,71 @@ foreach(arguments IN ITEMS "simulate" "simulate;system" "simulate;circuit"
 endforeach()
 copperline("help" 0 simulate circuit --help)
 cp_assert_match("${out}" "COPPERLINE_NGSPICE" "help")
+
+# Without the variable, the first absolute directory of PATH that has the
+# program is used. A relative directory, an empty one and a directory with the
+# name of the program are not.
+fresh_bench()
+solver()
+set(without ${program_env})
+list(FILTER without EXCLUDE REGEX "^(PATH|COPPERLINE_NGSPICE)=")
+file(MAKE_DIRECTORY "${base}/directory/ngspice${EXE_SUFFIX}" "${base}/cwd/relative")
+file(COPY_FILE "${program}" "${base}/cwd/relative/ngspice${EXE_SUFFIX}")
+function(search label path)
+  set(program_env ${saved} "--unset=COPPERLINE_NGSPICE" "PATH=${path}")
+  if(ARGN)
+    refuse("${label}" 7 "${ARGN}")
+  else()
+    simulate("${label}" 0 pass)
+    values_are_right("${label}")
+  endif()
+endfunction()
+set(saved ${without})
+# A semicolon in a list of CMake must be escaped, so Windows has one directory.
+if(WIN32)
+  search("found" "${stub}")
+  search("relative" "relative" missing_simulator)
+else()
+  search("found" "relative::${base}/empty:${base}/directory:${stub}")
+  search("relative" "relative:${base}/directory:" missing_simulator)
+endif()
+search("not in PATH" "${base}/empty" missing_simulator)
+set(program_env ${without} "COPPERLINE_NGSPICE=ngspice")
+refuse("relative program" 7 invalid_simulator)
+
+# The time limit of a run: the default, both limits, and refused values.
+set(program_env ${without} "COPPERLINE_NGSPICE=${program}")
+list(FILTER program_env EXCLUDE REGEX "^COPPERLINE_SIM_TIMEOUT_MS=")
+list(APPEND program_env "--unset=COPPERLINE_SIM_TIMEOUT_MS")
+simulate("default time limit" 0 pass)
+list(POP_BACK program_env)
+set(saved ${program_env})
+foreach(value IN ITEMS "99" "60001" "1000000" "10s" "-1" "0x100" " 1000")
+  set(program_env ${saved} "COPPERLINE_SIM_TIMEOUT_MS=${value}")
+  refuse("time limit '${value}'" 7 invalid_timeout)
+endforeach()
+set(program_env ${saved} "COPPERLINE_SIM_TIMEOUT_MS=60000")
+simulate("largest time limit" 0 pass)
+
+# A name without a directory is in the working directory.
+file(REMOVE_RECURSE "${base}/cwd/new")
+cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${program_env}
+  "${CLI}" simulate circuit "${base}/project" --bench "${base}/bench/bench.json"
+  --requirements "${base}/bench/requirements.json" --output new)
+cp_assert_eq("${result}" "0" "plain name: exit ${out}${err}")
+file(READ "${base}/cwd/new/report.json" stored)
+cp_assert_eq("${stored}" "${out}" "plain name: report")
+file(REMOVE_RECURSE "${base}/cwd/new")
+
+# The directory for temporary files must exist and be writable.
+if(UNIX)
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${program_env}
+    "TMPDIR=${base}/none" "${CLI}" simulate circuit "${base}/project"
+    --bench "${base}/bench/bench.json"
+    --requirements "${base}/bench/requirements.json"
+    --output "${base}/cwd/new")
+  if(result EQUAL 0)
+    cp_fail("no temporary directory: ${out}")
+  endif()
+  cp_assert_absent("${base}/cwd/new" "no temporary directory")
+endif()
