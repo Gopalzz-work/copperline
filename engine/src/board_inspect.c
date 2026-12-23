@@ -27,12 +27,16 @@ static bool out_found(CpBoardReply *reply, bool found)
 static void out_part_pads(CpBoardReply *reply, const CpBoardFootprint *footprint)
 {
     CpBoardPage page;
+    CpBoardLayerSet copper = cp_board_layer_range(0U, reply->index->copper_count);
     cp_board_page_start(reply, &page, "pads", footprint->pad_count);
     while (cp_board_page_open(reply, &page)) {
         const CpBoardPad *pad = &reply->index->pads[footprint->first_pad + page.position];
         cp_board_json_raw(&reply->json, "{\"kind\":\"pad\"");
         cp_board_out_text(reply, "number", pad->number);
         cp_board_out_net(reply, pad->net);
+        if (!cp_board_layer_overlap(pad->layers, copper)) {
+            cp_board_out_bool(reply, "copper", false);
+        }
         cp_board_out_position(reply, pad->position);
         cp_board_json_raw(&reply->json, "}");
     }

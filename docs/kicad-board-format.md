@@ -46,7 +46,7 @@ A question reads the board, builds an index in memory and writes one JSON docume
 
 | Option | Answer |
 | --- | --- |
-| `--part U3` | Position, side, box and attributes of the part, and its pads with their nets |
+| `--part U3` | Position, side, box and attributes of the part, and its pads with their nets. A pad with `"copper": false` is on no copper layer, for example only on the paste layer |
 | `--pad U3.12` | Position, size, drill, layers and net of each pad with this number. A reference or a number can have a dot too: `U3.1.2` finds the pad `1.2` of `U3` and the pad `2` of `U3.1` |
 | `--net GND` | Number of pads, tracks, vias, zones and shapes, and each of these objects |
 | `--layer F.Cu` | Type of the layer and the number of objects on it. `others` counts all other objects, such as text boxes, tables, dimensions, images and tuning patterns. The name of the user is accepted too |

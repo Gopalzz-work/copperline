@@ -190,6 +190,7 @@ bool cp_obligation_judge(CpOblWork *work, const CpOblQuestion *question, uint64_
 {
     cp_zero_bytes(work->counts, sizeof work->counts);
     work->removed = 0U;
+    work->unmeasured = 0U;
     work->blocking = 0U;
     for (size_t i = 0U; i < work->set.count; ++i) {
         const CpObligation *item = &work->set.items[i];
@@ -204,6 +205,10 @@ bool cp_obligation_judge(CpOblWork *work, const CpOblQuestion *question, uint64_
         judge_one(work, question, i, board_hash);
         work->states[i] = (uint8_t)work->result.state;
         work->counts[work->result.state]++;
+        if (work->result.state == CP_OBL_NOT_CHECKED
+            && work->result.reason == CP_OBL_REASON_NO_MEASUREMENT) {
+            work->unmeasured++;
+        }
         if (item->mandatory && work->result.state != CP_OBL_PASS
             && work->result.state != CP_OBL_WAIVED) {
             work->blocking++;
@@ -266,6 +271,21 @@ static void put_counts(CpBoardJson *json, const CpOblWork *work)
     cp_board_json_uint(json, work->counts[CP_OBL_PASS]);
     cp_board_json_field(json, "removed");
     cp_board_json_uint(json, work->removed);
+    cp_board_json_raw(json, "}");
+}
+
+/* Say what no_measurement means. The caller cannot correct it. */
+static void put_unmeasured(CpBoardJson *json, const CpOblWork *work)
+{
+    if (work->unmeasured == 0U) {
+        return;
+    }
+    cp_board_json_field(json, "unmeasured");
+    cp_board_json_first(json, "count");
+    cp_board_json_uint(json, work->unmeasured);
+    cp_board_json_field(json, "message");
+    cp_board_json_string(json,
+        "No checker of this version measures them (reason no_measurement). No input, limit or profile changes that.");
     cp_board_json_raw(json, "}");
 }
 
@@ -411,6 +431,7 @@ bool cp_obligation_report(CpOblWork *work, const CpOblQuestion *question,
         cp_board_json_string(&json, work->path);
         put_profile(&json, work);
         put_counts(&json, work);
+        put_unmeasured(&json, work);
         if (question->number > 0U) {
             put_one(&json, work, question, board_hash);
         } else {

@@ -17,6 +17,8 @@ copperline review <board.kicad_pcb> --request approve|waive|accept|remove|adopt 
 
 **A request always gives a refusal** with the reason `engineer_required` and the exit code 3. The member `request` then has the number and the file, so the caller knows that the engineer can see it. The same request for the same board content is not added again, and `repeated` is `true`. If the request cannot be written, the reason is `request_not_written` and there is no member `request`. A request to adopt a profile needs only the profile, and not the obligations.
 
+An agent cannot change or withdraw a request. If one is wrong, it sends a new one with another reason that gives the number of the wrong one.
+
 ## For the engineer
 
 1. Get the list with `copperline review <board.kicad_pcb>`.

@@ -867,6 +867,8 @@ static void test_findings(void)
     }
     check(at != NULL && strstr(at, "{\"obligation\":\"") == NULL && !has("OB-001"), "findings",
           "a pass is only counted");
+    check(has("\"unmeasured\":{\"count\":3,\"message\":\"") && has("no_measurement"), "findings",
+          "the meaning of no_measurement");
     check(has("\"value\":5") || has("\"measured\":"), "findings", "measured value");
     /* The pages give each finding one time. */
     size_t found = 0U;
@@ -892,8 +894,8 @@ static void test_findings(void)
     question = (CpOblQuestion){0U, 0U, 0U, measure, &hash};
     add_obligations(&work->set, 1U);
     (void)obligations(work, &question, hash);
-    check(has("\"ok\":true") && has("\"complete\":true") && has("\"passed\":1"), "findings",
-          "a board that passes");
+    check(has("\"ok\":true") && has("\"complete\":true") && has("\"passed\":1")
+          && !has("unmeasured"), "findings", "a board that passes");
     cp_obl_init(&work->set);
     (void)obligations(work, &question, hash);
     check(has("\"ok\":false"), "findings", "a board without obligations does not pass");
