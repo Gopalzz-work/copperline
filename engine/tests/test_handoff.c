@@ -805,6 +805,38 @@ static void test_failed_directories(void)
     }
 }
 
+/* A valid file does not block because of its size or its nesting, and an open
+ * report of the same size does. */
+static void test_large_reports(const char *good, const char *open_run)
+{
+    enum { LARGE = 5242880, NESTED = 2000 };
+    static char large[LARGE + 1];
+    const char *const starts[] = {good, open_run, "{\"x\":1}", "["};
+    for (size_t i = 0U; i < 2U * sizeof starts / sizeof starts[0]; ++i) {
+        const char *start = starts[i / 2U];
+        const bool open = (bool)(i / 2U == 1U);
+        const bool nested = (bool)(i / 2U == 3U);
+        const size_t length = strlen(start);
+        Model m = good_model;
+        if (nested) {
+            (void)memset(large, '[', (size_t)NESTED);
+            (void)memset(&large[NESTED], ']', (size_t)NESTED);
+            large[2 * NESTED] = '\0';
+        } else {
+            (void)memset(large, ' ', (size_t)LARGE - length);
+            (void)memcpy(&large[(size_t)LARGE - length], start, length + 1U);
+        }
+        write_design();
+        write_file("source/sim/large.json", large);
+        m.simulation = i % 2U == 0U ? "sim" : "sim/large.json";
+        record(&m);
+        const CpStatus status = make("out");
+        check((bool)(status == (open ? CP_STATUS_GATE : CP_STATUS_OK)
+                     && handoff.complete == !open), "large file", start);
+        remove_tree("out");
+    }
+}
+
 /* Each report of a simulation that an input has, and no valid file of another
  * program. */
 static void test_simulation_reports(void)
@@ -878,6 +910,21 @@ static void test_simulation_reports(void)
               m.assumptions);
         remove_tree("out");
     }
+    /* The project is an input too. */
+    for (size_t i = 0U; i < 3U; ++i) {
+        static const char *const texts[] = {good, open_run, "// x"};
+        write_design();
+        make_directory("source/amp/sim");
+        write_file("source/amp/sim/start.json", texts[i]);
+        record(&good_model);
+        const CpStatus status = make("out");
+        check((bool)(status == (i == 0U ? CP_STATUS_OK : CP_STATUS_GATE)
+                     && handoff.complete == (i == 0U)
+                     && handoff.review.blocking_inputs == (i == 0U ? 0U : 1U)),
+              "in the project", texts[i]);
+        remove_tree("out");
+    }
+    test_large_reports(good, open_run);
     /* One page is not the directory of the drawings. */
     Model page = good_model;
     write_design();

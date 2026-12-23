@@ -239,6 +239,39 @@ static bool check_sheets(CpReview *review, const char *directory)
     return check_top_level(review);
 }
 
+/* Read a file again into check_text. False if it is too large or does not have
+ * this digest. */
+static bool read_again(const CpReview *review, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *hash, size_t *length)
+{
+    char found[CP_SHA256_CAP];
+    if (cp_project_read_bounded(review->root, path, check_text,
+                                (size_t)CP_REVIEW_MAX_CHECK_BYTES, length)
+        != CP_READ_OK) {
+        return false;
+    }
+    hash_text(check_text, *length, found);
+    return cp_text_is(found, hash);
+}
+
+/* An input can have files of another program. Each report of a simulation of
+ * Copperline must have a result, at each place in the directory. */
+static bool json_files_passed(const CpReview *review, const char *directory)
+{
+    char path[CP_PATH_CAP];
+    bool passed = true;
+    for (size_t i = 0U; passed && i < project_files.count; ++i) {
+        const char *name = project_files.names[i];
+        size_t length = 0U;
+        if (cp_review_is_json_name(name)) {
+            passed = (bool)(cp_path_join(path, directory, name)
+                && read_again(review, path, project_files.hashes[i], &length)
+                && cp_review_json_passed(check_text, length));
+        }
+    }
+    return passed;
+}
+
 /* The files of the design. The two records of the toolchain are not in it. */
 static bool hash_design(CpReview *review, const char *directory)
 {
@@ -263,6 +296,8 @@ static bool hash_design(CpReview *review, const char *directory)
             "The directory of the project has no KiCad project file.",
             review->inputs[CP_REVIEW_IN_DESIGN].path);
     }
+    review->inputs[CP_REVIEW_IN_DESIGN].failed =
+        (bool)!json_files_passed(review, directory);
     return check_sheets(review, directory);
 }
 
@@ -348,21 +383,6 @@ static bool read_check(CpReview *review, const char *path, CpReviewInput *input)
     return true;
 }
 
-/* Read a file again into check_text. False if it is too large or does not have
- * this digest. */
-static bool read_again(const CpReview *review, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
-                       const char *hash, size_t *length)
-{
-    char found[CP_SHA256_CAP];
-    if (cp_project_read_bounded(review->root, path, check_text,
-                                (size_t)CP_REVIEW_MAX_CHECK_BYTES, length)
-        != CP_READ_OK) {
-        return false;
-    }
-    hash_text(check_text, *length, found);
-    return cp_text_is(found, hash);
-}
-
 /* The drawings need their report at the top of the directory. */
 static bool drawings_passed(const CpReview *review, const char *directory)
 {
@@ -377,24 +397,6 @@ static bool drawings_passed(const CpReview *review, const char *directory)
                   && cp_path_join(path, directory, project_files.names[i])
                   && read_again(review, path, project_files.hashes[i], &length)
                   && cp_review_drawings_passed(check_text, length));
-}
-
-/* An input can have files of another program. Each report of a simulation of
- * Copperline must have a result, at each place in the directory. */
-static bool json_files_passed(const CpReview *review, const char *directory)
-{
-    char path[CP_PATH_CAP];
-    bool passed = true;
-    for (size_t i = 0U; passed && i < project_files.count; ++i) {
-        const char *name = project_files.names[i];
-        size_t length = 0U;
-        if (cp_review_is_json_name(name)) {
-            passed = (bool)(cp_path_join(path, directory, name)
-                && read_again(review, path, project_files.hashes[i], &length)
-                && cp_review_json_passed(check_text, length));
-        }
-    }
-    return passed;
 }
 
 /* The drawings are always a directory. */
