@@ -42,20 +42,6 @@ static bool write_parts_usage(const char **usage, FILE *out)
     return true;
 }
 
-static bool run_parts_command(int argc, char **argv, int *status)
-{
-    const size_t count = sizeof cp_parts_commands / sizeof cp_parts_commands[0];
-    for (size_t i = 0U; i < count && cp_parts_commands[i].name != NULL; i++) {
-        const CpPartsCommand *command = &cp_parts_commands[i];
-        if (argc >= 2 && cp_text_is(argv[1], command->name)
-            && (command->accepts == NULL || command->accepts(argc, argv))) {
-            *status = command->run(argc, argv, stdout);
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool write_usage(FILE *out)
 {
     const char *usage =
@@ -329,7 +315,7 @@ int copperline_main(int argc, char **argv)
         return 0;
     }
     int parts_status = 0;
-    if (run_parts_command(argc, argv, &parts_status)) {
+    if (cp_parts_run(argc, argv, stdout, &parts_status)) {
         return parts_status;
     }
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {

@@ -52,6 +52,8 @@ sources=(
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
 )
+# main.c includes generated C code from engine/parts, so its headers are checked
+# with the same policy.
 parts_sources="$(cmake -DLIST=sources -P .github/checks/parts.cmake)"
 for src in $parts_sources; do sources+=("$src"); done
 if [[ ${#sources[@]} -eq 0 ]]; then
@@ -82,10 +84,11 @@ for src in "${sources[@]}"; do
   {
     echo "file=${src}"
     echo "revision=${revision}"
-    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy ${src}"
+    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy --header-filter=/generated/ ${src}"
   } > "$file_log"
   set +e
-  clang-tidy -p "$build" --config-file=.clang-tidy "$src" >> "$file_log" 2>&1
+  clang-tidy -p "$build" --config-file=.clang-tidy \
+    --header-filter='/generated/' "$src" >> "$file_log" 2>&1
   rc=$?
   set -e
   findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"
