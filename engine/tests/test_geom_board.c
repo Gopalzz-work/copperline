@@ -274,24 +274,43 @@ static void test_unused_pairs(void)
     gt_close();
 }
 
-/* A back drill is the hole on its layers, but KiCad looks no farther than the copper
- * and the normal hole. A pad without a plated hole counts only for its first copper
- * layer. A tertiary drill has the size of the normal hole. KiCad 10.0.9 keeps the copper
- * on the same layers. The layers of a back drill have no copper. */
-static void test_unused_drills(void)
+typedef struct {
+    const char *uuid;
+    const char *layers;
+} Kept;
+
+/* Compare the layers with copper of each object of a board. */
+static void check_board(const char *body, const Kept *kept, size_t count, const char *what)
 {
+    if (!gt_open(body)) {
+        gt_check(false, what);
+        return;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        check_layers(kept[i].uuid, kept[i].layers);
+    }
+    gt_close();
+}
+
 #define VIA(x, y, size, more) \
-        "(via (at " x " " y ") (size " size ") (drill 0.4) (layers F.Cu B.Cu) " more ")\n"
+    "(via (at " x " " y ") (size " size ") (drill 0.4) (layers F.Cu B.Cu) " more ")\n"
 #define LOWER(x, y, more) \
-        "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers In2.Cu B.Cu) " more ")\n"
+    "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers In2.Cu B.Cu) " more ")\n"
+#define UPPER(x, y, more) \
+    "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers F.Cu In1.Cu) " more ")\n"
+#define PART(x, y, kind, more) \
+    "(footprint a (layer F.Cu) (at " x " " y ")\n" \
+    "(pad 1 " kind " circle (at 0 0) (size 2 2) " more "))\n"
 #define ALL "(remove_unused_layers yes) (keep_end_layers no) (net A)"
 #define DRILL(size, last) "(backdrill (size " size ") (layers B.Cu " last "))"
 #define THIRD(size) "(tertiary_drill (size " size ") (layers F.Cu In1.Cu))"
-#define UPPER(x, y, more) \
-        "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers F.Cu In1.Cu) " more ")\n"
-#define PART(x, y, kind, more) \
-        "(footprint a (layer F.Cu) (at " x " " y ")\n" \
-        "(pad 1 " kind " circle (at 0 0) (size 2 2) " more "))\n"
+
+/* A back drill is the hole on its layers, but KiCad looks no farther than the copper
+ * and the normal hole. A pad without a plated hole counts only for its first copper
+ * layer. KiCad 10.0.9 keeps the copper on the same layers. The layers of a back drill have
+ * no copper. */
+static void test_unused_drills(void)
+{
     static const char body[] =
         VIA("0", "0", "1.2", ALL "(uuid near1)")
         VIA("0.45", "0", "1.2", DRILL("0.6", "In2.Cu") ALL "(uuid near2)")
@@ -312,38 +331,69 @@ static void test_unused_drills(void)
         PART("0", "40", "thru_hole", "(drill 1) (layers *.Cu) " ALL "(uuid two1)")
         PART("1", "40", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid two2)")
         VIA("0", "45", "0.8", ALL "(uuid one1)")
-        PART("1", "45", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid one2)")
+        PART("1", "45", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid one2)");
+    static const Kept kept[] = {
+        {"near1", "++++"}, {"near2", "++--"}, {"far1", "----"}, {"far2", "----"},
+        {"large1", "----"}, {"large2", "----"}, {"lower1", "----"}, {"lower2", "++--"},
+        {"ends1", "+---"}, {"ends2", "+--+"}, {"middle1", "-+--"}, {"middle2", "-+-+"},
+        {"above1", "----"}, {"above2", "-+-+"}, {"bare1", "+---"}, {"bare2", "++++"},
+        {"two1", "----"}, {"two2", "++++"}, {"one1", "+---"}, {"one2", "++++"}
+    };
+    check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with back drills");
+}
+
+/* A tertiary drill has the size of the normal hole. */
+static void test_unused_tertiary(void)
+{
+    static const char body[] =
         VIA("0", "50", "1.2", ALL "(uuid third1)")
         VIA("0.55", "50", "1.2", THIRD("0.9") ALL "(uuid third2)")
         VIA("0", "55", "1.2", ALL "(uuid small1)")
         VIA("0.35", "55", "1.2", THIRD("0.9") ALL "(uuid small2)")
         UPPER("0", "60", ALL "(uuid upper1)")
         VIA("0.7", "60", "1.2", THIRD("0.9") "(net A) (uuid upper2)");
-#undef VIA
-#undef LOWER
-#undef UPPER
-#undef THIRD
-#undef ALL
-#undef DRILL
-#undef PART
-    static const char *const expected[][2] = {
-        {"near1", "++++"}, {"near2", "++--"}, {"far1", "----"}, {"far2", "----"},
-        {"large1", "----"}, {"large2", "----"}, {"lower1", "----"}, {"lower2", "++--"},
-        {"ends1", "+---"}, {"ends2", "+--+"}, {"middle1", "-+--"}, {"middle2", "-+-+"},
-        {"above1", "----"}, {"above2", "-+-+"}, {"bare1", "+---"}, {"bare2", "++++"},
-        {"two1", "----"}, {"two2", "++++"}, {"one1", "+---"}, {"one2", "++++"},
+    static const Kept kept[] = {
         {"third1", "----"}, {"third2", "----"}, {"small1", "++++"}, {"small2", "--++"},
         {"upper1", "----"}, {"upper2", "--++"}
     };
-    if (!gt_open(body)) {
-        gt_check(false, "open the board with back drills");
-        return;
-    }
-    for (size_t i = 0U; i < sizeof expected / sizeof expected[0]; ++i) {
-        check_layers(expected[i][0], expected[i][1]);
-    }
-    gt_close();
+    check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with tertiary drills");
 }
+
+/* A large back drill reaches the hole of a pad, but KiCad looks no farther than the copper of
+ * the pad. For a turned pad with round or cut corners, this is the copper that it really has.
+ * KiCad 10.0.9 keeps the copper on the same layers. */
+static void test_unused_corners(void)
+{
+#define TURNED(y, form, name) \
+        "(footprint a (layer F.Cu) (at 0 " y " 45)\n" \
+        "(pad 1 thru_hole " form " (at 0 0 45) (size 1.2 1.2) (drill 0.5) (layers *.Cu)\n" \
+        " " ALL " (uuid " name ")))\n"
+#define BESIDE(x, y) VIA(x, y, "0.6", DRILL("2", "B.Cu") "(net A)")
+    static const char body[] =
+        TURNED("0", "rect", "rect1") BESIDE("1.1", "0")
+        TURNED("5", "rect", "rect2") BESIDE("1.2", "5")
+        TURNED("15", "roundrect", "round1) (roundrect_rratio 0.5") BESIDE("0.85", "15")
+        TURNED("20", "roundrect", "round2) (roundrect_rratio 0.5") BESIDE("0.95", "20")
+        TURNED("25", "roundrect", "cut1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer"
+               " top_left top_right bottom_left bottom_right") BESIDE("0.7", "25")
+        TURNED("30", "roundrect", "cut2) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer"
+               " top_left top_right bottom_left bottom_right") BESIDE("0.75", "30");
+#undef TURNED
+#undef BESIDE
+    static const Kept kept[] = {
+        {"rect1", "++++"}, {"rect2", "----"}, {"round1", "++++"}, {"round2", "----"},
+        {"cut1", "++++"}, {"cut2", "----"}
+    };
+    check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with turned pads");
+}
+
+#undef VIA
+#undef LOWER
+#undef UPPER
+#undef PART
+#undef ALL
+#undef DRILL
+#undef THIRD
 
 /* A slot that is longer than the copper of its pad. The other pad touches only one end of
  * the slot, which turns with the pad. KiCad 10.0.9 keeps the copper on the same layers. */
@@ -607,7 +657,6 @@ static void test_range(void)
     gt_close();
 }
 
-/* Each list that is too short gives CP_GEOM_FULL. */
 /* A mesh of a net that gives a problem uses no memory after that. */
 static void test_failed_mesh(void)
 {
@@ -628,6 +677,7 @@ static void test_failed_mesh(void)
     gt.list.shape_capacity = shapes;
 }
 
+/* Each list that is too short gives CP_GEOM_FULL. */
 static void test_full(void)
 {
     static const char *const names[] = {
@@ -707,6 +757,8 @@ int main(int argc, char **argv)
     test_unused_hatched();
     test_unused_pairs();
     test_unused_drills();
+    test_unused_tertiary();
+    test_unused_corners();
     test_unused_slots();
     test_unused_unplated();
     test_pour();

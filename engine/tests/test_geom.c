@@ -397,6 +397,16 @@ static void test_larger_mesh(void)
         CHECK(cp_geom_mesh_add(mesh, &shapes[1]) == CP_GEOM_BAD_INPUT
             && cp_geom_mesh_finish(mesh) == CP_GEOM_BAD_INPUT, "a wrong distance");
     }
+    /* Only the two together are over the limit. */
+    board_reset();
+    CHECK(cp_geom_mesh_begin(mesh, &board.memory) == CP_GEOM_OK, "a new mesh");
+    mesh->larger = CP_GEOM_MAX_RADIUS_NM - MM + 1;
+    CHECK(cp_geom_mesh_add(mesh, &shapes[1]) == CP_GEOM_BAD_INPUT
+        && cp_geom_mesh_finish(mesh) == CP_GEOM_BAD_INPUT, "a radius that becomes too large");
+    board_reset();
+    CHECK(cp_geom_mesh_begin(mesh, &board.memory) == CP_GEOM_OK
+        && cp_geom_mesh_add(mesh, NULL) == CP_GEOM_BAD_INPUT
+        && cp_geom_mesh_finish(mesh) == CP_GEOM_BAD_INPUT, "no shape");
     for (int i = 0; i < 2; ++i) {
         board_reset();
         CHECK(cp_geom_mesh_begin(mesh, &board.memory) == CP_GEOM_OK && mesh->larger == 0,

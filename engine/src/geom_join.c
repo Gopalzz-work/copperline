@@ -423,9 +423,12 @@ CpGeomStatus cp_geom_mesh_add(CpGeomMesh *mesh, const CpGeomShape *shape)
     const bool possible =
         (bool)(mesh->larger >= 0 && mesh->larger <= (int32_t)CP_GEOM_MAX_RADIUS_NM);
     CpGeomStatus status = possible ? cp_geom_shape_check(shape) : CP_GEOM_BAD_INPUT;
-    CpGeomShape larger = *shape;
-    larger.radius += status == CP_GEOM_OK ? mesh->larger : 0;
-    status = status == CP_GEOM_OK ? cp_geom_shape_check(&larger) : status;
+    CpGeomShape larger = {NULL, 0U, 0, false};
+    if (status == CP_GEOM_OK) {
+        larger = *shape;
+        larger.radius += mesh->larger;
+        status = cp_geom_shape_check(&larger);
+    }
     if (status != CP_GEOM_OK) {
         (void)cp_geom_fail(mesh, status);
         return status;

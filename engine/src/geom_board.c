@@ -527,6 +527,32 @@ static void box_around(CpBoardBox *box, CpBoardPoint at, int32_t size)
     box->max.y = box->max.y > circle.max.y ? box->max.y : circle.max.y;
 }
 
+/* The box in the index is that of the complete rectangle, but KiCad uses the corners that a
+ * turned pad really has. */
+static void box_corners(CpBoardBox *box, const CpBoardCopper *copper, double angle)
+{
+    static const uint32_t cuts[CORNERS] = {
+        CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
+        CP_BOARD_CHAMFER_BOTTOM_RIGHT, CP_BOARD_CHAMFER_BOTTOM_LEFT
+    };
+    const Place place = {copper->center, angle};
+    const double small = (double)smaller(copper->size.x, copper->size.y);
+    const int32_t radius = (int32_t)cp_geom_round(small * corner_part(copper->round_ratio));
+    const int32_t cut = (int32_t)cp_geom_round(small * corner_part(copper->chamfer_ratio));
+    for (int i = 0; i < CORNERS; ++i) {
+        const int32_t x = i == 1 || i == 2 ? 1 : -1;
+        const int32_t y = i < 2 ? -1 : 1;
+        const int32_t right = copper->size.x / 2;
+        const int32_t low = copper->size.y / 2;
+        if ((copper->chamfer & cuts[i]) != 0U) {
+            box_around(box, placed(&place, x * (right - cut), y * low), 0);
+            box_around(box, placed(&place, x * right, y * (low - cut)), 0);
+        } else {
+            box_around(box, placed(&place, x * (right - radius), y * (low - radius)), 2 * radius);
+        }
+    }
+}
+
 /* A slot turns with its pad, so its two round ends give the box. */
 static CpBoardBox ring_box(const CpBoardIndex *index, uint32_t first, uint32_t count,
                            const Ring *ring)
@@ -536,8 +562,13 @@ static CpBoardBox ring_box(const CpBoardIndex *index, uint32_t first, uint32_t c
     const int32_t radius = smaller(hole.x, hole.y) / 2;
     const Place place = hole_place(index, ring->ref);
     for (uint32_t i = 0U; i < count; ++i) {
-        box_around(&box, index->copper[first + i].box.min, 0);
-        box_around(&box, index->copper[first + i].box.max, 0);
+        const CpBoardCopper *copper = &index->copper[first + i];
+        if (copper->outline == CP_BOARD_OUTLINE_ROUNDRECT) {
+            box_corners(&box, copper, place.angle);
+        } else {
+            box_around(&box, copper->box.min, 0);
+            box_around(&box, copper->box.max, 0);
+        }
     }
     if (hole.x > 0) {
         box_around(&box, placed(&place, radius - hole.x / 2, radius - hole.y / 2), 2 * radius);
