@@ -303,10 +303,18 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(copperline-fault-cli
-    engine/src/main.c
-    ${COPPERLINE_CORE_SOURCES}
-    ${COPPERLINE_PLATFORM_SOURCE})
+  # Only the sources with a fault hook are compiled again. All other objects come
+  # from the core library. The bundled verifier reads at most 256 compile entries.
+  set(_cp_fault_sources engine/src/main.c)
+  foreach(_cp_source IN LISTS COPPERLINE_CORE_SOURCES COPPERLINE_PLATFORM_SOURCE)
+    file(STRINGS "${_cp_source}" _cp_fault_hook
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+    if(_cp_fault_hook)
+      list(APPEND _cp_fault_sources "${_cp_source}")
+    endif()
+  endforeach()
+  add_executable(copperline-fault-cli ${_cp_fault_sources})
+  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
