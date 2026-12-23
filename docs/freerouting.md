@@ -30,9 +30,17 @@ The request names the nets that the router must not get, and the layers for new 
 
 ### Net classes
 
-The values are those of KiCad 10.0.9 for the same project: the order of the classes, the names and patterns, and the minimums of the board. A pattern with a form that Copperline cannot read in the same way is an error (`unsupported_net_pattern`). An example is a list of nets, such as `D[0..7]`.
+The values are those of KiCad 10.0.9 for the same project: the order of the classes, the names and patterns, and the minimums of the board. A pattern with a form that Copperline cannot read in the same way is an error (`unsupported_net_pattern`). Examples are a list of nets, such as `D[0..7]`, and an expression that ends with an escape, such as `VCC\$`.
 
-A pad or footprint can have a clearance of its own. The job uses it when it is larger than the clearance of the net class. It also applies to a hole without plating.
+A pad or footprint can have a clearance of its own. The job uses it when it is larger than the clearance of the net class. It also applies to a hole without plating. When the copper ring of a pad or via is narrow, or a part of the hole is outside the copper, the clearance is large enough for the hole.
+
+Some copper is an area in the job, not a pad or track: drawn copper, a pad without a position for a track, a locked track outside the board, and a hole in a layer without copper. New copper has the clearance of the net class of that copper to it, or its own clearance if that is larger. Copper without a net has the class `Default`.
+
+### Locked tracks and vias
+
+The router must keep a locked track or via. As in KiCad, each member of a locked group is locked, also in a group in that group. A tuning pattern is such a group. An arc is always locked, because the router has no arcs.
+
+An unlocked track also stays when the router cannot make it again: it is on a layer without routing, or it overlaps an area without tracks, such as the box of a copper text. The same is true for a via in an area without vias. Without this, the router changes some of these tracks, and the check refuses the complete session.
 
 ### Nets that stay with KiCad
 
@@ -51,8 +59,11 @@ The router does not get these nets. Their copper is locked. `uses` has the reaso
 | --- | --- |
 | `invalid_route_outline` | Has no closed outline, or more than one |
 | `invalid_route_layers` | Has no copper layer for new tracks |
-| `unsupported_board_copper` | Has a text box, table, dimension, barcode or image on a copper layer, a copper text with a variable, or a pad or via with a counterbore or countersink |
-| `limit_exceeded` | Has more than 32 copper layers, or is too large for the memory |
+| `unsupported_board_copper` | Has a text box, table, dimension, barcode or image on a copper layer, a copper text with a variable, a tab or a line spacing of its own, or a pad or via with a counterbore or countersink |
+| `limit_exceeded` | Has more than 32 copper layers, is too large for the memory, or has an item wider than 1 metre |
+| `limit_exceeded` | Is too complex: an outline with very many points, very many net class patterns, or more than 64 levels of locked groups |
+
+The work for one board has a limit (`CP_DSN_STEPS`). The largest demonstration board uses less than 1 % of it. A board that reaches the limit is refused after a few seconds.
 
 ### What the job does not know
 
@@ -68,7 +79,8 @@ The job is stricter than KiCad in these cases:
 
 - A drawn copper shape without a net is an area. It can close a pad that touches it.
 - A pad without a position for a track is an area.
-- A zone with a hole in its outline is not in the job. `left_out_zones` is the number of such zones, and the router connects their pads with tracks.
+- A zone with a hole in its outline is not in the job. The same applies to a zone that does not connect its pads (`connect_pads no`), also when a pad has a different rule of its own. `left_out_zones` is the number of such zones, and the router connects their pads with tracks.
+- Two pads of a footprint with the same number are not connected, also when the footprint says that they are jumpers.
 
 Freerouting ignores a track with an end outside the box of the outline. Such a locked track is an area in the job.
 
@@ -131,9 +143,9 @@ Two pieces of copper of one net are connected when they overlap, as in KiCad 10.
 
 Only the nets for the router are examined. `nets` is their number, and `skipped_nets` is the number of the other nets with two or more pads. A job without a net for the router is an error (`no_nets`), not a complete board.
 
-The outline of a zone counts as connected copper. A slot in the board, or a zone of a different net, can cut the real zone. The result field `by_zones` is the number of connections that only a zone makes. Do not call a board complete until KiCad confirms them.
+The outline of a zone counts as connected copper. A slot in the board, or a zone of a different net, can cut the real zone. A pad that KiCad does not connect to zones (`zone_connect 0`, for the pad or its footprint) is not connected by one here either. Freerouting does not know this rule, so such a connection can stay open. The result field `by_zones` is the number of connections that only a zone makes. Do not call a board complete until KiCad confirms them.
 
-After success, the tracks and vias with `added = true` replace **all** unlocked tracks and vias of the board. Remove those first. The check looked at the board without them, so old unlocked copper together with the new tracks can cause a short circuit. An unlocked track that the router kept also has `added = true`.
+After success, the tracks and vias with `added = true` replace **all** unlocked tracks and vias of the job. Remove those from the board first. `kept_tracks` and `kept_vias` of `CpDsnBoard` have one value for each track and via of the index: `true` means that it stays, `false` means that you must remove it. Do not use the word `locked` in the board file for this, because other copper stays too, such as arcs. The check looked at the board without them, so old unlocked copper together with the new tracks can cause a short circuit. An unlocked track that the router kept also has `added = true`.
 
 This check does not measure clearances. KiCad must check the board after the zones are filled again.
 
@@ -153,6 +165,8 @@ The router itself uses the temporary directory of the computer. It puts a copy o
 A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
 
 Freerouting 2.6.0 can stop with an error on a valid board (`router_error`). We saw this on one random board, where an unlocked track starts in the middle of a diagonal locked track and inside a via.
+
+Copperline limits the memory of a child process to 4,095 MiB. On Linux this is the address space, and Java reserves more than that with its usual settings on a computer with much memory. So Copperline sets `JAVA_TOOL_OPTIONS` for the router: at most 2,048 MiB for the board, and smaller areas for the program itself. It also sets `MALLOC_ARENA_MAX` when it is not set. Both are removed after the run. A board that needs more memory gives `router_error`.
 
 The router gets three quarters of the time as its own limit. Then it can save a part of the result. On a large board it can need more than the remaining quarter, and the outcome is `router_timeout`.
 
@@ -238,6 +252,17 @@ All sessions were accepted. No new track or via had a clearance, short circuit, 
 "Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the difference between the two numbers.
 
 The limit of 60 s is too short for boards with more than about 80 connections.
+
+We also routed the 13 boards with their own tracks as the start. The router can change the unlocked ones.
+
+| Result | Boards |
+| --- | --- |
+| Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer`, `kit-dev-coldfire-xilinx_5213` |
+| Complete without the connections that a zone makes. KiCad has 2, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
+| Partial: 1 and 3 missing, in KiCad 1 and 6 | `pic_programmer`, `RoyalBlue54L-Feather` |
+| `router_timeout` after 60 s | `CM5_MINIMA_3`, `tinytapeout-demo` |
+
+The clearance errors that KiCad reports are where the unlocked tracks of the demonstration board already have them, with one exception. On `StickHub`, a track and a via have a space of 149.51 µm, and the rule is 150 µm. KiCad permits 0.5 µm less than the rule. The router has a grid of 0.1 µm, so the rounded space is 149.46 µm, and KiCad reports it. Thus an unlocked track that the router did not move can get such an error.
 
 ## What is not here
 

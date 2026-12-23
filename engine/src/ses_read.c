@@ -25,7 +25,7 @@ typedef struct {
     size_t word;
     bool failed;
     const CpDsnJob *job;
-    CpSession *session;
+    CpRouterSession *session;
     CpError *error;
 } Reader;
 
@@ -351,7 +351,7 @@ static bool too_large(Reader *reader)
  * all other values were read before. */
 static bool add_wire(Reader *reader, const CpSesWire *wire)
 {
-    CpSession *session = reader->session;
+    CpRouterSession *session = reader->session;
     if (session->wire_count >= session->wire_capacity) {
         return too_large(reader);
     }
@@ -433,7 +433,7 @@ static bool read_wire(Reader *reader, uint32_t net)
 
 static bool read_via(Reader *reader, uint32_t net)
 {
-    CpSession *session = reader->session;
+    CpRouterSession *session = reader->session;
     CpSesVia via = {{0, 0}, net, 0U, reader->line, false, false};
     (void)next(reader);
     if (!read_index(reader, 'v', reader->job->via_type_count, &via.type)) {
@@ -548,7 +548,7 @@ static bool read_parts(Reader *reader)
 }
 
 bool cp_ses_read(const char *text, size_t len, const CpDsnJob *job,
-                 CpSession *session, CpError *error)
+                 CpRouterSession *session, CpError *error)
 {
     Reader reader = {text, len, 0U, 1U, TOKEN_END, 0U, 0U, false, job, session, error};
     session->wire_count = 0U;

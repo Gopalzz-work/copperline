@@ -515,8 +515,16 @@ typedef struct {
     const CpDsnRuleClass *track_width;
     const CpDsnRuleClass *via_size;
     const CpDsnRuleClass *via_drill;
+    uint64_t *steps;
     bool any;
 } Choice;
+
+static bool spend(uint64_t *steps, uint64_t count)
+{
+    bool enough = (bool)(count < *steps);
+    *steps = enough ? *steps - count : 0U;
+    return enough;
+}
 
 static bool comes_first(const CpDsnRules *rules, const CpDsnRuleClass *left,
                         const CpDsnRuleClass *right)
@@ -560,14 +568,18 @@ static bool find_classes(const CpDsnRules *rules, const char *net, Choice *choic
     for (uint32_t i = 0U; i < rules->link_count; ++i) {
         const CpDsnRuleLink *link = &rules->links[i];
         const char *text = &rules->text[link->net];
+        if (!spend(choice->steps, 1U)) {
+            return false;
+        }
         CpDsnMatch match = strcmp(text, net) == 0 ? CP_DSN_MATCH_YES : CP_DSN_MATCH_NO;
         if (link->pattern) {
-            match = cp_dsn_match(text, net);
+            match = cp_dsn_match(text, net, choice->steps);
         }
         if (match == CP_DSN_MATCH_UNKNOWN) {
             return false;
         }
         if (match == CP_DSN_MATCH_YES) {
+            (void)spend(choice->steps, rules->class_count);
             add_choice(rules, choice, &rules->text[link->class_name]);
         }
     }
@@ -611,11 +623,17 @@ static void complete(const CpDsnRules *rules, CpDsnNetRule *rule)
 }
 
 bool cp_dsn_rules_net(const CpDsnRules *rules, const char *net,
-                      CpDsnNetRule *rule, CpError *error)
+                      CpDsnNetRule *rule, uint64_t *steps, CpError *error)
 {
-    Choice choice = {NO_RULE, NULL, NULL, NULL, NULL, false};
-    if (net[0] != '\0' && (!find_classes(rules, net, &choice)
-                           || !find_member_classes(rules, net, &choice))) {
+    Choice choice = {NO_RULE, NULL, NULL, NULL, NULL, steps, false};
+    bool found = (bool)(net[0] == '\0' || (find_classes(rules, net, &choice)
+                                           && find_member_classes(rules, net, &choice)));
+    if (*steps == 0U) {
+        return refuse(error, "limit_exceeded",
+                      "The project has too many net class patterns for the nets of the board.",
+                      "Use fewer net class patterns.");
+    }
+    if (!found) {
         return refuse(error, "unsupported_net_pattern",
                       "Copperline cannot read a net class pattern of the project.",
                       "Use only the wildcards * and ? in the net class patterns.");

@@ -41,10 +41,10 @@ static bool too_small(const CpDsnBuild *build)
 static void widen(const CpDsnBuild *build, CpDsnNetRule *rule, int32_t size, // NOLINT(bugprone-easily-swappable-parameters)
                   int32_t drill)
 {
-    int32_t ring = size > drill ? (size - drill) / 2 : 0;
-    int32_t needed = build->minimums.hole_clearance - ring;
-    if (drill > 0 && needed > rule->clearance) {
-        rule->clearance = needed;
+    double ring = ((double)size - (double)drill) / 2.0;
+    double needed = (double)build->minimums.hole_clearance - ring;
+    if (drill > 0 && needed > (double)rule->clearance) {
+        rule->clearance = cp_dsn_whole(needed);
     }
 }
 
@@ -52,7 +52,7 @@ static bool net_rules(CpDsnBuild *build, const CpDsnRules *rules)
 {
     const CpBoardIndex *index = build->index;
     char name[NAME_CAP];
-    if (!cp_dsn_rules_net(rules, "", &build->default_rule, build->error)) {
+    if (!cp_dsn_rules_net(rules, "", &build->default_rule, &build->steps, build->error)) {
         return false;
     }
     build->minimums = rules->minimums;
@@ -64,7 +64,7 @@ static bool net_rules(CpDsnBuild *build, const CpDsnRules *rules)
         if (!cp_board_text_copy(index, index->nets[i].name, name, sizeof name)) {
             return cp_dsn_refuse(build, "limit_exceeded", "A net name is too long.");
         }
-        if (!cp_dsn_rules_net(rules, name, &build->rules[i], build->error)) {
+        if (!cp_dsn_rules_net(rules, name, &build->rules[i], &build->steps, build->error)) {
             return false;
         }
         widen(build, &build->rules[i], build->rules[i].via_size, build->rules[i].via_drill);
@@ -188,8 +188,22 @@ static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
     build->classes = reserve(arena, nets + 1U, sizeof *build->classes);
     build->via_types = reserve(arena, vias, sizeof *build->via_types);
     build->drills = reserve(arena, vias, sizeof *build->drills);
-    build->used_shapes = reserve(arena, index->counts.shapes + 1U, 1U);
+    build->kept_tracks = reserve(arena, index->counts.tracks, sizeof *build->kept_tracks);
+    build->kept_vias = reserve(arena, index->counts.vias, sizeof *build->kept_vias);
+    build->edges = reserve(arena, index->counts.shapes + 1U, sizeof *build->edges);
     return (bool)!arena->full;
+}
+
+static bool find_locked(CpDsnBuild *build, Arena *arena)
+{
+    uint32_t slots = cp_dsn_locked_slots(build);
+    build->locked = reserve(arena, slots, sizeof *build->locked);
+    unsigned char *done = reserve(arena, slots > 0U ? build->index->counts.others : 0U, 1U);
+    if (arena->full) {
+        return too_small(build);
+    }
+    build->locked_slots = slots;
+    return slots == 0U || cp_dsn_lock_groups(build, done);
 }
 
 static bool reserve_lists(CpDsnBuild *build, Arena *arena)
@@ -200,6 +214,10 @@ static bool reserve_lists(CpDsnBuild *build, Arena *arena)
         list->bytes = reserve(arena, list->count + 1U, cp_dsn_record_size((CpDsnListKind)i));
         list->capacity = list->count;
     }
+    build->wire_tracks = reserve(arena, build->lists[CP_DSN_LIST_WIRES].count,
+                                 sizeof *build->wire_tracks);
+    build->job_vias = reserve(arena, build->lists[CP_DSN_LIST_VIAS].count,
+                              sizeof *build->job_vias);
     return (bool)!arena->full;
 }
 
@@ -211,6 +229,43 @@ static bool complete_lists(const CpDsnBuild *build)
         }
     }
     return true;
+}
+
+static bool is_small(const CpDsnShape *shape)
+{
+    return (bool)(shape->width <= CP_DSN_MAX_NM
+                  && shape->point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS);
+}
+
+/* cp_dsn_job_check refuses these jobs too, but its reason is a wrong job. */
+static bool within_limits(const CpDsnJob *job)
+{
+    const uint32_t counts[] = {
+        job->net_count, job->via_type_count, job->pad_count, job->copper_count,
+        job->wire_count, job->via_count, job->keepout_count, job->contour_count,
+        job->plane_count, job->point_count
+    };
+    bool small = true;
+    for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
+        small = (bool)(small && counts[i] <= (uint32_t)CP_DSN_MAX_RECORDS);
+    }
+    for (uint32_t i = 0U; small && i < job->pad_count; ++i) {
+        small = (bool)(job->pads[i].clearance <= CP_DSN_MAX_NM);
+    }
+    for (uint32_t i = 0U; small && i < job->copper_count; ++i) {
+        small = is_small(&job->copper[i].shape);
+    }
+    for (uint32_t i = 0U; small && i < job->keepout_count; ++i) {
+        small = (bool)(is_small(&job->keepouts[i].shape)
+                       && job->keepouts[i].clearance <= CP_DSN_MAX_NM);
+    }
+    for (uint32_t i = 0U; small && i < job->wire_count; ++i) {
+        small = (bool)(job->wires[i].width <= CP_DSN_MAX_NM);
+    }
+    for (uint32_t i = 0U; small && i < job->plane_count; ++i) {
+        small = (bool)(job->planes[i].point_count <= (uint32_t)CP_DSN_MAX_SHAPE_POINTS);
+    }
+    return small;
 }
 
 /* ---- Result ------------------------------------------------------------ */
@@ -296,6 +351,7 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     build.index = index;
     build.error = error;
     build.keep_tracks = request->keep_tracks;
+    build.steps = CP_DSN_STEPS;
     *board = (CpDsnBoard){0};
     if (!choose_layers(&build, request)) {
         return false;
@@ -303,8 +359,12 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     if (!reserve_fixed(&build, &arena)) {
         return too_small(&build);
     }
-    if (!net_rules(&build, rules) || !run_pass(&build, request)) {
+    if (!net_rules(&build, rules) || !find_locked(&build, &arena)
+        || !run_pass(&build, request)) {
         return false;
+    }
+    if (build.lists[CP_DSN_LIST_POINTS].count > (uint32_t)CP_DSN_DRAFT_POINTS) {
+        return cp_dsn_too_complex(&build);
     }
     if (!reserve_lists(&build, &arena)) {
         return too_small(&build);
@@ -318,10 +378,17 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     fill_job(&build, &board->job);
     board->uses = build.uses;
     board->drills = build.drills;
+    board->kept_tracks = build.kept_tracks;
+    board->kept_vias = build.kept_vias;
     board->left_out_zones = build.left_out_zones;
     board->memory_used = arena.used;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
         board->routed_nets += build.uses[i] == CP_DSN_NET_ROUTED ? 1U : 0U;
     }
-    return cp_dsn_job_check(&board->job, error);
+    if (!within_limits(&board->job)) {
+        return cp_dsn_refuse(&build, "limit_exceeded",
+            "The board has a copper item that is too large, or too many of them.");
+    }
+    return (bool)(cp_dsn_keep_fixed(&build, &board->job)
+                  && cp_dsn_job_check(&board->job, error));
 }

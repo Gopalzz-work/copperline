@@ -251,6 +251,41 @@ static bool elapsed(uint64_t start, uint64_t *ms)
     return true;
 }
 
+/* The variables for the router. Copperline limits the address space of a child
+ * process (CP_CHILD_MAX_MEMORY_MIB), and with its usual settings Java reserves
+ * more than that. MALLOC_ARENA_MAX is for the C library of Linux, which reserves
+ * 64 MiB for each thread. */
+static const char *const router_variables[][2] = {
+    {"JAVA_TOOL_OPTIONS", "-Xmx2048m -XX:CompressedClassSpaceSize=128m"
+        " -XX:ReservedCodeCacheSize=128m -XX:+UseSerialGC"},
+    {"MALLOC_ARENA_MAX", "2"}
+};
+
+enum { ROUTER_VARIABLES = 2 };
+
+/* Set the variables that this process does not have, and note them in added. */
+static bool add_variables(bool added[ROUTER_VARIABLES])
+{
+    bool good = true;
+    for (size_t i = 0U; i < (size_t)ROUTER_VARIABLES; ++i) {
+        char value[2];
+        added[i] = (bool)(cp_platform_env_get(router_variables[i][0], value, sizeof value)
+                          == CP_ENV_ABSENT);
+        good = (bool)(good && (!added[i] || cp_platform_env_set(router_variables[i][0],
+                                                               router_variables[i][1])));
+    }
+    return good;
+}
+
+static bool remove_variables(const bool added[ROUTER_VARIABLES])
+{
+    bool good = true;
+    for (size_t i = 0U; i < (size_t)ROUTER_VARIABLES; ++i) {
+        good = (bool)((!added[i] || cp_platform_env_set(router_variables[i][0], NULL)) && good);
+    }
+    return good;
+}
+
 static bool run_router(const Route *route, const Stage *stage)
 {
     char design[CP_PATH_CAP];
@@ -276,9 +311,18 @@ static bool run_router(const Route *route, const Stage *stage)
     if (!cp_platform_clock_ms(&start)) {
         return fail_io(route, "clock_failed", "The clock of the computer cannot be read.");
     }
-    CpSpawnResult spawned = cp_platform_spawn_capture(argv, route->request->timeout_ms,
-        stage->path, NULL, route->storage->log, route->storage->log_capacity, &length,
-        &route->report->exit_code);
+    CpSpawnResult spawned = CP_SPAWN_FAILED;
+    bool added[ROUTER_VARIABLES];
+    bool ready = add_variables(added);
+    if (ready) {
+        spawned = cp_platform_spawn_capture(argv, route->request->timeout_ms,
+            stage->path, NULL, route->storage->log, route->storage->log_capacity, &length,
+            &route->report->exit_code);
+    }
+    if (!remove_variables(added) || !ready) {
+        return fail_io(route, "router_environment",
+            "The environment variables for the router cannot be set.");
+    }
     if (!elapsed(start, &route->report->router_ms)) {
         return fail_io(route, "clock_failed", "The clock of the computer cannot be read.");
     }

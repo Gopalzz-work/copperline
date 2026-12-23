@@ -47,7 +47,7 @@ typedef struct {
     size_t log_capacity;
     CpDsnWork links;
     CpSesWork work;
-    CpSession session;
+    CpRouterSession session;
 } CpRouterStorage;
 
 /* router_ms is the time of the router process. engine_ms is all other time.
@@ -71,8 +71,9 @@ typedef struct {
  * computer.
  *
  * Return true for every outcome except CP_ROUTER_FAILED. Then the tracks and
- * vias in storage->session with added = true replace all unlocked tracks and
- * vias of the board, except after CP_ROUTER_NOTHING. storage->work.open has the
+ * vias in storage->session with added = true replace all tracks and vias that are
+ * not locked in the job, except after CP_ROUTER_NOTHING. For a KiCad board,
+ * CpDsnBoard.kept_tracks and kept_vias name the others. storage->work.open has the
  * missing connections of each net. report->copper.skipped_nets were not
  * examined. A job without a net for the router is an error. */
 bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,

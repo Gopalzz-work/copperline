@@ -20,7 +20,9 @@ enum {
     CP_BLOCK_NEAR = 20320000,
     CP_BLOCK_MAX_HEADINGS = 256,
     /* Wires less than one grid step from one point. */
-    CP_BLOCK_MAX_NEAR = 64
+    CP_BLOCK_MAX_NEAR = 64,
+    /* The parts of a block that one command can place alone. */
+    CP_BLOCK_MAX_PARTS = 25
 };
 
 typedef enum {
@@ -116,6 +118,9 @@ typedef struct {
 bool cp_blocks_find(CpBlocks *b);
 /* Lock the block of the element with this identifier. */
 bool cp_blocks_lock(CpBlocks *b, const char *uuid);
+/* Lock each block that is not in the group of the part with this reference. The
+ * group has at most CP_BLOCK_MAX_PARTS parts. */
+bool cp_blocks_only(CpBlocks *b, const char *reference);
 /* Add grid steps in each block that is not locked until no text covers another
  * element. Then set the area of each block. */
 bool cp_blocks_space(CpBlocks *b);

@@ -97,6 +97,15 @@ static int flood(void)
     return 0;
 }
 
+/* Java must stay below the memory limit of a child process. */
+static bool memory_ok(void)
+{
+    const char *java = getenv("JAVA_TOOL_OPTIONS");
+    const char *arenas = getenv("MALLOC_ARENA_MAX");
+    return (bool)(java != NULL && strstr(java, "-Xmx2048m") != NULL && arenas != NULL
+                  && strcmp(arenas, "2") == 0);
+}
+
 /* The files of Copperline must have the design and the offline settings. */
 static bool inputs_ok(const char *design, const char *data)
 {
@@ -216,7 +225,7 @@ int main(int argc, char **argv)
         return 8;
     }
     memcpy(mode, text, strlen(text) + 1U);
-    if (!inputs_ok(argv[2], data)) {
+    if (!memory_ok() || !inputs_ok(argv[2], data)) {
         return 7;
     }
     if (strcmp(mode, "crash") == 0) {

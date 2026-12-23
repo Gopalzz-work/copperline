@@ -9,7 +9,7 @@
 
 /* A straight track of a router session. fixed means that the session marks it
  * as locked. added is set by cp_ses_check: the track is not locked copper of the
- * board. The added tracks and vias replace all unlocked ones of the board. */
+ * job. The added tracks and vias replace all unlocked ones of the job. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
@@ -43,7 +43,7 @@ typedef struct {
     uint32_t component_capacity;
     uint32_t line;
     uint32_t net;
-} CpSession;
+} CpRouterSession;
 
 /* Read a complete Specctra session that Freerouting made from a file of
  * cp_dsn_write. The reader refuses every item that it does not know, except
@@ -52,6 +52,6 @@ typedef struct {
  * footprint, a pin swap and an unknown net, layer or via are errors here. A
  * session is safe to use only after cp_ses_check accepted it too. */
 bool cp_ses_read(const char *text, size_t len, const CpDsnJob *job,
-                 CpSession *session, CpError *error);
+                 CpRouterSession *session, CpError *error);
 
 #endif

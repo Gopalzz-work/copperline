@@ -8,8 +8,9 @@
 #include "cp_limits.h"
 #include "status.h"
 
-/* The bytes that differ between the source file and the board in memory. All
- * fields are zero for a copy without an edit. */
+/* Bytes that differ between the source file and the board in memory. start is a
+ * position in the source file. All fields are zero for a copy without an
+ * edit. */
 typedef struct {
     size_t start;
     size_t old_len;
@@ -30,5 +31,11 @@ typedef struct {
  * out_path receives the complete path of the copy. */
 bool cp_board_copy_write(const CpBoardCopyRequest *request,
                          char out_path[CP_PATH_CAP], CpError *error);
+
+/* The same for a batch of edits. The changes are in the order of the file and
+ * do not overlap. They are used in place of the change in the request. */
+bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
+                               const CpBoardChange *changes, size_t count,
+                               char out_path[CP_PATH_CAP], CpError *error);
 
 #endif

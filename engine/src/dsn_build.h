@@ -65,10 +65,12 @@ typedef struct {
     CpBoardBox outline;
     CpDsnMinimums minimums;
     CpDsnNetRule default_rule;
-    /* The clearance of new areas, or 0. */
+    /* The clearance of new areas. */
     int32_t area_clearance;
     /* The clearance of the open footprint, or 0. */
     int32_t part_clearance;
+    /* Zones do not connect the pads of the open footprint. */
+    bool part_no_zone;
     CpBoardLayerSet routed_layers;
     CpDsnNetRule *rules;
     CpDsnNetUse *uses;
@@ -77,19 +79,46 @@ typedef struct {
     uint32_t class_count;
     CpDsnViaType *via_types;
     int32_t *drills;
+    /* One value for each track and via of the index: true when it stays. */
+    bool *kept_tracks;
+    bool *kept_vias;
+    /* The track or via of the index for each unlocked wire and via of the job, in
+     * the second pass. */
+    uint32_t *wire_tracks;
+    uint32_t *job_vias;
     uint32_t via_type_count;
-    unsigned char *used_shapes;
+    /* The shapes on "Edge.Cuts" that are not used yet. */
+    uint32_t *edges;
+    /* A hash table with the UUIDs of the members of locked groups. */
+    CpBoardText *locked;
+    uint32_t locked_slots;
+    /* The work that is left, so that no board needs a very long time. */
+    uint64_t steps;
     uint32_t left_out_zones;
 } CpDsnBuild;
 
 enum {
     /* The largest distance between an arc and its short straight parts. */
     CP_DSN_ARC_ERROR_NM = 500,
-    CP_DSN_ARC_PARTS = 1024
+    CP_DSN_ARC_PARTS = 1024,
+    /* The first pass counts some points that the job does not have. */
+    CP_DSN_DRAFT_POINTS = 4 * CP_DSN_MAX_RECORDS,
+    /* A step is about 5 nanoseconds. */
+    CP_DSN_STEPS = 1073741824
 };
 
 /* Set the error and return false. */
 bool cp_dsn_refuse(const CpDsnBuild *build, const char *reason, const char *message);
+
+/* Use a number of steps of the work that is left. Return false when there are not
+ * so many. Then steps is 0, and the function that adds the objects refuses the
+ * board with cp_dsn_too_complex. */
+bool cp_dsn_spend(CpDsnBuild *build, uint64_t steps);
+bool cp_dsn_too_complex(const CpDsnBuild *build);
+
+/* The clearance of the net class of copper. Copper without a net has the class
+ * "Default". */
+int32_t cp_dsn_net_clearance(const CpDsnBuild *build, uint32_t net);
 
 /* All copper layers of the board, and the part of a set with copper layers. */
 CpBoardLayerSet cp_dsn_all_layers(const CpDsnBuild *build);
@@ -120,10 +149,30 @@ void cp_dsn_path_closed(CpDsnBuild *build, const CpBoardPoint *points, uint32_t 
  * the end. */
 uint32_t cp_dsn_path_corners(const CpDsnBuild *build);
 
-/* Read the clearance that a pad or footprint has of its own. Return false when it
- * has none. */
-bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
-                          int32_t *clearance);
+/* A list in the text of an object, such as (clearance 0.5) in a pad. value is the
+ * last word of the last list with this name, as in KiCad, or empty. */
+typedef struct {
+    const char *name;
+    CpBoardText value;
+} CpDsnField;
+
+/* Find these lists in the text of an object. All names are searched together,
+ * because the text of a footprint can be long. */
+void cp_dsn_fields(const CpDsnBuild *build, const CpBoardSource *source,
+                   CpDsnField *fields, size_t count);
+/* Read a value in millimetres. Return false when there is none. */
+bool cp_dsn_field_length(const CpDsnBuild *build, const CpDsnField *field, int32_t *nm);
+/* Is a list with this name anywhere in the text of the object? */
+bool cp_dsn_has_list(const CpDsnBuild *build, const CpBoardSource *source,
+                     const char *name);
+
+/* The size of the table with the members of locked groups: a power of two, or 0
+ * for a board without such groups. */
+uint32_t cp_dsn_locked_slots(const CpDsnBuild *build);
+/* Fill the table. done has one byte for each record in others. */
+bool cp_dsn_lock_groups(CpDsnBuild *build, unsigned char *done);
+/* KiCad locks each member of a locked group, also in a group in that group. */
+bool cp_dsn_in_locked_group(const CpDsnBuild *build, CpBoardText uuid);
 
 /* Add one shape at the points from first. */
 void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t width);
@@ -137,7 +186,7 @@ void cp_dsn_outline(CpDsnBuild *build, const CpBoardCopper *copper, double angle
  * as a filled circle. That circle is then a shape already. */
 bool cp_dsn_graphic_path(CpDsnBuild *build, const CpBoardShape *shape);
 /* Add a graphic shape. */
-void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *shape);
+void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *drawn);
 
 /* Add the outline of the board and its holes from the layer "Edge.Cuts". Return
  * false when the lines do not make one closed outline. */
@@ -150,6 +199,8 @@ bool cp_dsn_pads(CpDsnBuild *build);
 void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */
 bool cp_dsn_tracks(CpDsnBuild *build);
+/* Lock the tracks and vias of the complete job that the router cannot make again. */
+bool cp_dsn_keep_fixed(CpDsnBuild *build, const CpDsnJob *job);
 /* Add the rule areas, zones, graphic copper and copper texts. */
 bool cp_dsn_areas(CpDsnBuild *build);
 

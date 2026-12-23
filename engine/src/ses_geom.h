@@ -28,6 +28,16 @@ bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap);
 /* Return true when the point is in the polygon or on its line. */
 bool cp_ses_inside(const CpBoardPoint *points, uint32_t count, CpBoardPoint point);
 
+typedef enum {
+    CP_SES_FOR_TRACKS = 0,
+    CP_SES_FOR_VIAS = 1
+} CpSesAreaUse;
+
+/* Does the shape overlap an area without tracks, or without vias, on one of these
+ * layers? */
+bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
+                    const CpBoardLayerSet *layers, CpSesAreaUse use);
+
 /* Is the shape on the board, and not in a hole of the board? */
 bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape);
 

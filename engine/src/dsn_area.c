@@ -30,6 +30,14 @@ static bool zone_path(CpDsnBuild *build, const CpBoardZone *zone)
     return (bool)(cp_dsn_path_corners(build) >= 3U);
 }
 
+/* Does KiCad leave a space around the pads of the net in this zone? */
+static bool never_connects(const CpDsnBuild *build, const CpBoardZone *zone)
+{
+    CpDsnField mode = {"connect_pads", {0U, 0U}};
+    cp_dsn_fields(build, &zone->source, &mode, 1U);
+    return cp_board_text_is(build->index, mode.value, "no");
+}
+
 /* An area without tracks or vias. A hole in it is closed too. */
 static void add_rule_area(CpDsnBuild *build, const CpBoardZone *zone,
                           CpBoardLayerSet layers)
@@ -56,7 +64,8 @@ static void add_zone(CpDsnBuild *build, const CpBoardZone *zone)
     if (zone->teardrop || zone->net == CP_BOARD_NONE) {
         return;
     }
-    if (zone->outline_count != 1U || !zone_path(build, zone)) {
+    if (zone->outline_count != 1U || never_connects(build, zone)
+        || !zone_path(build, zone)) {
         build->left_out_zones++;
         return;
     }
@@ -82,6 +91,7 @@ static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
         solid.fill = CP_BOARD_FILL_SOLID;
     }
     build->target = CP_DSN_TARGET_KEEPOUT;
+    build->area_clearance = cp_dsn_net_clearance(build, shape->net);
     build->layers = cp_dsn_layer_only(shape->layer);
     cp_dsn_graphic(build, &solid);
 }
@@ -120,6 +130,11 @@ static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
         return cp_dsn_refuse(build, "unsupported_board_copper",
             "A text on a copper layer is too long, or it has a variable.");
     }
+    /* A tab is wider than a letter. */
+    if (strchr(text, '\t') != NULL || cp_dsn_has_list(build, &label->source, "line_spacing")) {
+        return cp_dsn_refuse(build, "unsupported_board_copper",
+            "A text on a copper layer has a tab or its own line spacing.");
+    }
     measure_text(text, &letters, &lines);
     if (letters == 0U) {
         return true;
@@ -142,6 +157,7 @@ static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
         }
     }
     build->target = CP_DSN_TARGET_KEEPOUT;
+    build->area_clearance = cp_dsn_net_clearance(build, CP_BOARD_NONE);
     build->layers = cp_dsn_layer_only(label->layer);
     cp_dsn_path_area(build);
     return true;

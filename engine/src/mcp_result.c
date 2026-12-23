@@ -12,9 +12,10 @@ static const char instructions[] =
     "Each tool runs the same operation as the copperline command and returns its report. "
     "A successful call is not a verified design: read verdict, outstanding and unverified_claims. "
     "The server cannot approve, waive, sign off or name a reviewer. "
-    "It does not write files, run a shell or TSX, use the network, install software or switch the KiCad version. "
+    "lookup_net, preview_value and preview_block give fast local answers that KiCad did not check. "
+    "The server does not change files below the root, run a shell or TSX, use the network, install software or switch the KiCad version. "
     "Not supported here: round-trip copy, upgrade preview, symbol generation, routing, export and release. "
-    "The command line has no upgrade preview.";
+    "The command copperline check upgrade compares a project with its upgrade.";
 
 const char *cp_mcp_era_version(CpMcpEra era)
 {
@@ -341,6 +342,8 @@ static void write_output_schema(CpJsonWriter *w)
         "What a confirmed miss of check_part rests on: proved_differences, or reviewed_rejection for the unverified statement of a reviewer. Otherwise null.");
     write_nullable(w, "open_symbol_count", "integer",
         "Number of stock symbols that no proof rules out, also when the report was omitted. Null when check_part did not compare symbols.");
+    write_nullable(w, "session", "object",
+        "What lookup_net or a preview did again for this call: files_compared, files_parsed, files_reused, installations_checked, installations_reused, kicad_processes and full. It is not a part of the report. Null for each other tool.");
     write_nullable(w, "error", "object", "Category, reason, message and recovery.");
     write_nullable(w, "report_omitted", "object",
         "Reason, message and recovery when a finished operation has a result but the report is not in it. The other members still describe the full operation.");
@@ -353,6 +356,7 @@ static void write_output_schema(CpJsonWriter *w)
     }
     cp_json_write_text(w, NULL, "miss_basis");
     cp_json_write_text(w, NULL, "open_symbol_count");
+    cp_json_write_text(w, NULL, "session");
     cp_json_write_text(w, NULL, "error");
     cp_json_write_text(w, NULL, "report_omitted");
     cp_json_write_text(w, NULL, "report");
@@ -457,6 +461,24 @@ static void write_omission(CpJsonWriter *w, const CpError *omission)
     cp_json_write_end(w);
 }
 
+static void write_session(CpJsonWriter *w, const CpMcpView *view)
+{
+    const CpSessionWork *work = &view->work;
+    if (!view->has_work) {
+        cp_json_write_null(w, "session");
+        return;
+    }
+    cp_json_write_object(w, "session");
+    cp_json_write_bool(w, "full", work->full);
+    cp_json_write_uint(w, "files_compared", work->files_compared);
+    cp_json_write_uint(w, "files_parsed", work->files_parsed);
+    cp_json_write_uint(w, "files_reused", work->files_reused);
+    cp_json_write_uint(w, "installations_checked", work->installations_checked);
+    cp_json_write_uint(w, "installations_reused", work->installations_reused);
+    cp_json_write_uint(w, "kicad_processes", work->processes);
+    cp_json_write_end(w);
+}
+
 static void write_envelope(CpSink *sink, const CpMcpTool *tool,
                            const CpMcpView *view, const char *report)
 {
@@ -493,6 +515,7 @@ static void write_envelope(CpSink *sink, const CpMcpTool *tool,
                        (unsigned long long)view->report_limit);
     cp_json_write_bool(&w, "report_truncated",
         (bool)(!view->has_report && view->report_bytes > view->report_limit));
+    write_session(&w, view);
     write_failure(&w, &view->error);
     write_omission(&w, &view->omission);
     if (view->has_report) {

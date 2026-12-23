@@ -31,7 +31,7 @@ static CpSesItem items[ITEM_CAP];
 static uint32_t order[ITEM_CAP];
 static uint32_t open_nets[SES_CAP];
 static uint32_t links[ITEM_CAP];
-static CpSession session;
+static CpRouterSession session;
 static CpSesResult result;
 static CpError error;
 static const CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP};
@@ -46,7 +46,7 @@ static void check(bool ok, const char *label)
 
 static void reset(void)
 {
-    const CpSession empty = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
+    const CpRouterSession empty = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
                              components, SES_CAP, 0U, 0U};
     session = empty;
     cp_error_clear(&error);
@@ -636,7 +636,7 @@ static void test_row(void)
     for (uint32_t i = 0U; i < (uint32_t)JOB_PADS; ++i) {
         CpBoardPoint at = {MM(4) + (int32_t)i * MM(3), MM(2)};
         CpDsnCopper disc = {{{1U, 0U}}, {COUNT_OF(job_points) + i, 1U, MM(1), false}};
-        CpDsnPad pad = {2U, at, i, 1U, 0};
+        CpDsnPad pad = {2U, at, i, 1U, 0, false};
         more_points[COUNT_OF(job_points) + i] = at;
         copper[i] = disc;
         pads[i] = pad;

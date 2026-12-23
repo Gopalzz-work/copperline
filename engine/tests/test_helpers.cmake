@@ -54,6 +54,49 @@ function(cp_json_type out_var err_var json)
   set(${err_var} "${error}" PARENT_SCOPE)
 endfunction()
 
+# A path as a part of a command. The name of the directory for temporary files
+# can have a "~" on Windows, and then the command quotes the path.
+function(cp_command_path out_var path)
+  if("${path}" MATCHES "[^A-Za-z0-9._/:+,@=-]")
+    set(path "\"${path}\"")
+  endif()
+  set(${out_var} "${path}" PARENT_SCOPE)
+endfunction()
+
+# The history that KiCad and Git keep in a project. It has more directories than
+# a project can have.
+function(cp_write_history project text)
+  foreach(name IN ITEMS .history .git)
+    foreach(number RANGE 1 20)
+      file(MAKE_DIRECTORY "${project}/${name}/objects/${number}")
+      file(WRITE "${project}/${name}/objects/${number}/x.kicad_sch" "${text}\n")
+    endforeach()
+  endforeach()
+endfunction()
+
+# Write a text file with the line ends of KiCad. On Windows, file(WRITE) makes
+# two characters of each line end. The text must end with a line end.
+function(cp_write_text path text)
+  if(WIN32)
+    # A text such as @SOURCE@ must stay.
+    set(cp_at "@")
+    string(REPLACE "@" "${cp_at}cp_at${cp_at}" text "${text}")
+    file(CONFIGURE OUTPUT "${path}" CONTENT "${text}" @ONLY NEWLINE_STYLE UNIX)
+  else()
+    file(WRITE "${path}" "${text}")
+  endif()
+endfunction()
+
+# Change a file and give it its bytes again. On Windows, file(WRITE) changes the
+# line ends.
+function(cp_hold_file path)
+  file(COPY_FILE "${path}" "${WORK}/held-file")
+endfunction()
+
+function(cp_return_file path)
+  file(COPY_FILE "${WORK}/held-file" "${path}")
+endfunction()
+
 # A command has 30 seconds. A case sets CP_RUN_TIMEOUT for a command that does
 # much more work than the others, so that a busy machine does not stop it.
 function(cp_run workdir out_var err_var res_var)

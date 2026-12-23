@@ -8,6 +8,7 @@
 #include "../src/board.h"
 #include "../src/board_workspace.h"
 #include "../src/dsn_board.h"
+#include "../src/dsn_build.h"
 #include "../src/dsn_write.h"
 #include "../src/text.h"
 #include "parts_fuzz.h"
@@ -94,6 +95,7 @@ int cp_fuzz_router_project(const CpFuzzInput *input, unsigned *sink)
 {
     static const char *const nets[] = {"", "A", "GND", "VCC_3V3", "/usb/DP_1", "C{slash}D"};
     CpError error;
+    uint64_t steps = CP_DSN_STEPS;
     cp_error_clear(&error);
     if (!cp_dsn_rules_read(&rules, input->data, input->len, &error)) {
         if (error.reason[0] == '\0') {
@@ -103,7 +105,7 @@ int cp_fuzz_router_project(const CpFuzzInput *input, unsigned *sink)
     }
     for (size_t i = 0U; i < sizeof nets / sizeof nets[0]; ++i) {
         CpDsnNetRule rule = {-1, -1, -1, -1};
-        if (cp_dsn_rules_net(&rules, nets[i], &rule, &error)
+        if (cp_dsn_rules_net(&rules, nets[i], &rule, &steps, &error)
             && (rule.clearance < 0 || rule.track_width < 0 || rule.via_size < 0
                 || rule.via_drill < 0 || rule.via_size < rule.via_drill)) {
             broken("a net has a wrong rule");
