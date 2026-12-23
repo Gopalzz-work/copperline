@@ -46,6 +46,12 @@ typedef enum {
 CpBoardField cp_board_field_next(CpBoardBuilder *builder);
 /* Go to the end of the current list. */
 void cp_board_field_skip(CpBoardBuilder *builder);
+
+/* Move to the next child list, or to the next value, of the current list. Skip
+ * the other fields. Return false at the end of the current list. */
+bool cp_board_next_list(CpBoardBuilder *builder);
+
+bool cp_board_next_value(CpBoardBuilder *builder);
 /* The position of the token in names, or count. */
 size_t cp_board_field_pick(const CpBoardBuilder *builder, const char *const *names,
                            size_t count);

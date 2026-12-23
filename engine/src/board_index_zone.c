@@ -36,12 +36,7 @@ static void read_polygon(CpBoardBuilder *builder, CpBoardZone *zone, bool fill)
     polygon.first_arc = builder->counts.arcs;
     polygon.box = cp_board_box_empty();
     polygon.layer = (CpBoardLayer)CP_BOARD_NO_LAYER;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field != CP_BOARD_FIELD_LIST) {
-            field = cp_board_field_next(builder);
-            continue;
-        }
+    while (cp_board_next_list(builder)) {
         if (cp_board_token_is(builder, "pts")) {
             cp_board_read_points(builder, &run);
         } else if (cp_board_token_is(builder, "layer")) {
@@ -51,7 +46,6 @@ static void read_polygon(CpBoardBuilder *builder, CpBoardZone *zone, bool fill)
         } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
     polygon.point_count = run.points;
     polygon.arc_count = run.arcs;
@@ -78,48 +72,37 @@ static void read_keepout(CpBoardBuilder *builder, CpBoardZone *zone)
         "tracks", "vias", "pads", "copperpour", "footprints"
     };
     zone->rule_area = true;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
+    while (cp_board_next_list(builder)) {
         size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
-        if (field == CP_BOARD_FIELD_LIST && name < sizeof names / sizeof names[0]) {
-            if (cp_board_field_next(builder) != CP_BOARD_FIELD_END) {
-                if (cp_board_token_is(builder, "not_allowed")) {
-                    zone->keepout |= (uint32_t)1U << name;
-                }
-                cp_board_field_skip(builder);
-            }
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        if (name >= sizeof names / sizeof names[0]) {
+            cp_board_field_skip(builder);
+        } else if (cp_board_next_value(builder)) {
+            zone->keepout |= cp_board_token_is(builder, "not_allowed")
+                ? (uint32_t)1U << name : 0U;
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
 /* Read (connect_pads (clearance 0.5)). */
 static void read_connection(CpBoardBuilder *builder, CpBoardZone *zone)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "clearance")) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "clearance")) {
             cp_board_field_length(builder, &zone->clearance);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
 /* Read (attr (teardrop (type padvia))). */
 static void read_attributes(CpBoardBuilder *builder, CpBoardZone *zone)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            zone->teardrop = (bool)(zone->teardrop
-                                    || cp_board_token_is(builder, "teardrop"));
-            cp_board_field_skip(builder);
-        }
-        field = cp_board_field_next(builder);
+    while (cp_board_next_list(builder)) {
+        zone->teardrop = (bool)(zone->teardrop
+                                || cp_board_token_is(builder, "teardrop"));
+        cp_board_field_skip(builder);
     }
 }
 

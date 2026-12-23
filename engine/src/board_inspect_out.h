@@ -15,7 +15,6 @@ typedef struct {
     const CpBoardQuestion *question;
 } CpBoardReply;
 
-void cp_board_out_string(CpBoardReply *reply, const char *name, const char *value);
 /* Write a text of the board. A very long text ends with "...". */
 void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value);
 void cp_board_out_uint(CpBoardReply *reply, const char *name, uint32_t value);

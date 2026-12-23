@@ -42,31 +42,31 @@ static void read_chamfer(CpBoardBuilder *builder, uint32_t *chamfer)
     static const char *const names[] = {
         "top_left", "top_right", "bottom_left", "bottom_right"
     };
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
+    while (cp_board_next_value(builder)) {
         size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else if (name < sizeof names / sizeof names[0]) {
+        if (name < sizeof names / sizeof names[0]) {
             *chamfer |= (uint32_t)1U << name;
         }
-        field = cp_board_field_next(builder);
+    }
+}
+
+/* Read a list with one outline name, for example (shape rect). */
+static void read_outline_list(CpBoardBuilder *builder, CpBoardOutline *outline)
+{
+    if (cp_board_next_value(builder)) {
+        *outline = read_outline(builder, *outline);
+        cp_board_field_skip(builder);
     }
 }
 
 static void read_options(CpBoardBuilder *builder, CpBoardCopper *copper)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "anchor")) {
-            if (cp_board_field_next(builder) != CP_BOARD_FIELD_END) {
-                copper->anchor = read_outline(builder, copper->anchor);
-                cp_board_field_skip(builder);
-            }
-        } else if (field == CP_BOARD_FIELD_LIST) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "anchor")) {
+            read_outline_list(builder, &copper->anchor);
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -74,16 +74,12 @@ static void read_primitives(CpBoardBuilder *builder, CpBoardCopper *copper)
 {
     CpBoardRef parent = {CP_BOARD_KIND_PAD, builder->counts.pads};
     copper->first_primitive = builder->counts.shapes;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            if (cp_board_read_shape(builder, parent, NULL)) {
-                copper->primitive_count++;
-            } else {
-                cp_board_field_skip(builder);
-            }
+    while (cp_board_next_list(builder)) {
+        if (cp_board_read_shape(builder, parent, NULL)) {
+            copper->primitive_count++;
+        } else {
+            cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
     if (copper->primitive_count == 0U) {
         copper->first_primitive = 0U;
@@ -123,10 +119,7 @@ static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
         cp_board_field_point(builder, &copper->center);
         break;
     case 8U:
-        if (cp_board_field_next(builder) != CP_BOARD_FIELD_END) {
-            copper->outline = read_outline(builder, copper->outline);
-            cp_board_field_skip(builder);
-        }
+        read_outline_list(builder, &copper->outline);
         break;
     default:
         cp_board_field_skip(builder);
@@ -138,14 +131,27 @@ static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
 static void add_side(const CpBoardIndex *index, CpBoardLayerSet *layers)
 {
     uint32_t copper = index->copper_count;
-    if (copper > 0U && cp_board_layer_has(*layers, (CpBoardLayer)(copper - 1U))) {
-        for (uint32_t i = copper; i < index->layer_count; ++i) {
-            CpBoardText name = index->layers[i].name;
-            if (name.len > 1U && index->text[name.start] == 'B'
-                && index->text[name.start + 1U] == '.') {
-                cp_board_layer_add(layers, (CpBoardLayer)i);
-            }
+    if (copper == 0U || !cp_board_layer_has(*layers, (CpBoardLayer)(copper - 1U))) {
+        return;
+    }
+    for (uint32_t i = copper; i < index->layer_count; ++i) {
+        CpBoardText name = index->layers[i].name;
+        if (name.len > 1U && index->text[name.start] == 'B'
+            && index->text[name.start + 1U] == '.') {
+            cp_board_layer_add(layers, (CpBoardLayer)i);
         }
+    }
+}
+
+/* Read the name of a layer in a pad stack. "Inner" is each inner layer. */
+static void read_stack_name(CpBoardBuilder *builder, CpBoardLayerSet *layers)
+{
+    const CpBoardIndex *index = builder->index;
+    if (cp_board_text_is(index, cp_board_token_text(builder), "Inner")) {
+        *layers = cp_board_layer_range(1U,
+            index->copper_count > 0U ? index->copper_count - 1U : 0U);
+    } else {
+        cp_board_layer_add(layers, cp_board_layer_row(builder));
     }
 }
 
@@ -153,19 +159,12 @@ static void add_side(const CpBoardIndex *index, CpBoardLayerSet *layers)
  * has only a diameter. */
 static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
 {
-    const CpBoardIndex *index = builder->index;
     CpBoardCopper copper;
     init_copper(&copper);
     CpBoardField field = cp_board_field_next(builder);
     while (field != CP_BOARD_FIELD_END) {
         if (field == CP_BOARD_FIELD_VALUE) {
-            CpBoardText name = cp_board_token_text(builder);
-            if (cp_board_text_is(index, name, "Inner")) {
-                copper.layers = cp_board_layer_range(1U,
-                    index->copper_count > 0U ? index->copper_count - 1U : 0U);
-            } else {
-                cp_board_layer_add(&copper.layers, cp_board_layer_row(builder));
-            }
+            read_stack_name(builder, &copper.layers);
         } else if (via && cp_board_token_is(builder, "size")) {
             cp_board_field_length(builder, &copper.size.x);
             copper.size.y = copper.size.x;
@@ -174,7 +173,7 @@ static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
         }
         field = cp_board_field_next(builder);
     }
-    add_side(index, &copper.layers);
+    add_side(builder->index, &copper.layers);
     if (stack->count >= (size_t)STACK_CAP) {
         builder->broken = true;
         return;
@@ -185,14 +184,12 @@ static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
 
 static void read_stack(CpBoardBuilder *builder, Stack *stack, bool via)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "layer")) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "layer")) {
             read_stack_layer(builder, stack, via);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
