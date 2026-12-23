@@ -8,8 +8,26 @@ typedef struct {
     bool failed;
 } Problem;
 
+/* A requirement can be the origin of more than one value. Report it once. */
+static bool is_stored(const CpRefBlockers *blockers,
+                      const CpRefBlocker *blocker)
+{
+    for (size_t i = 0U; i < blockers->stored; ++i) {
+        const CpRefBlocker *item = &blockers->items[i];
+        if (item->instance == blocker->instance
+            && cp_text_is(item->code, blocker->code)
+            && cp_text_is(item->item, blocker->item)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void cp_ref_block(CpRefBlockers *blockers, const CpRefBlocker *blocker)
 {
+    if (is_stored(blockers, blocker)) {
+        return;
+    }
     blockers->count++;
     if (blocker->failed) {
         blockers->failed++;
@@ -442,6 +460,8 @@ static void check_parameter(const CpRefSubject *s, int element,
 static void calculate(const CpRefSubject *s, const CpRefElement *element,
                       CpRefValue *value)
 {
+    static const Problem open = {"calculation_not_checked",
+        "The check cannot calculate this value. See its reason.", false};
     const CpRefValue *a = &s->result->values[element->a];
     const CpRefValue *b = &s->result->values[element->b];
     set_state(value, CP_REF_NOT_CHECKED, "missing_input");
@@ -456,6 +476,7 @@ static void calculate(const CpRefSubject *s, const CpRefElement *element,
     } else {
         value->reason = status == CP_REF_MATH_ZERO ? "division_by_zero"
                                                    : "number_range";
+        block(s, &open, element->id, "");
     }
 }
 

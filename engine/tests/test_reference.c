@@ -457,6 +457,21 @@ static void test_circuit_errors(TestState *t)
          "verification[0].method"},
         {"\"verification\"", "\"schematic\"", "\"later\"", "invalid_value",
          "verification[0].required_at"},
+        {"{", "\"id\": \"adj", "\"id\": [], \"x\": \"", "unsupported_field",
+         "x"},
+        {"{", "\"title\": \"", "\"title\": \"\\n", "invalid_value", "title"},
+        {"\"sources\"", "[", "7, \"ports\": [", "duplicate_field", "ports"},
+        {"\"placement\"", "[", "[7, ", "malformed_field", "placement[0]"},
+        {"\"placement\"", "\"parts\": [", "\"parts\": [7, ", "unknown_item",
+         "placement[0].parts[0]"},
+        {"\"id\": \"U1\"", "\"LM317DCYR\"", "\"\"", "invalid_value",
+         "parts[0].orderable_ids[1]"},
+        {"\"id\": \"R1\"", "\"mandatory\": true", "\"mandatory\": 1",
+         "malformed_field", "parts[1].mandatory"},
+        {"\"parameters\"", "\"min\": 4.25", "\"min\": \"4.25\"",
+         "malformed_field", "parameters[0].min"},
+        {"\"parameters\"", "\"min\": 4.25", "\"min\": 4.1234567",
+         "invalid_value", "parameters[0].min"},
         {"{", "\"id\": \"GND\"", "\"id\": \"GND\", \"id\": \"GND\"",
          "duplicate_field", "ports[2].id"},
         {"{", "\"nets\": [", "\"nets\": [{\"id\": \"X\", \"meaning\": \"x\"},",
@@ -521,6 +536,8 @@ static void test_design_errors(TestState *t)
          "instances[1].parts[4].reason"},
         {"REG2", "\"fitted\": false", "\"fitted\": 0", "malformed_field",
          "instances[1].parts[4].fitted"},
+        {"REG2", "\"reason\": \"There", "\"value\": 1, \"reason\": \"There",
+         "unsupported_field", "instances[1].parts[5].value"},
         {"\"connections\"", "\"port\": \"IN\"", "\"port\": \"ADJ\"",
          "unknown_item", "instances[0].connections[0].port"},
         {"\"connections\"", "\"port\": \"OUT\"", "\"port\": \"IN\"",
@@ -536,6 +553,36 @@ static void test_design_errors(TestState *t)
         {"\"connections\"", "\"bench_vout\"", "\"vout\"", "unknown_item",
          "instances[0].requirements[0].verification[0]"}};
     expect_errors(t, g_design, edits, sizeof edits / sizeof edits[0], false);
+}
+
+/* A constant can be one number. A review needs a date and a digest. */
+static void test_circuit_forms(TestState *t)
+{
+    static const char *const review =
+        "{\"review\": {\"reviewer\": \"T. Example\", \"date\": \"%s\", "
+        "\"statement\": \"Synthetic\", \"digest\": \"%s\"},";
+    static const char *const cases[][3] = {
+        {"2026-13-01", "fnv1a64:0000000000000000", "review.date"},
+        {"2026-2-3", "fnv1a64:0000000000000000", "review.date"},
+        {"2026-02-28", "fnv1a64:00", "review.digest"}};
+    check_cond(t, (bool)(replace_after(g_circuit, "\"id\": \"vref\"",
+                                       "\"min\": 1.2,\n      \"max\": 1.3",
+                                       "\"value\": 1.25")
+                         && load_circuit(g_text, &g_changed)), "one number");
+    int vref = cp_ref_find(&g_changed, "vref");
+    check_cond(t, (bool)(vref >= 0
+                         && g_changed.elements[vref].bounds[0] == 1250000
+                         && g_changed.elements[vref].bounds[1] == 1250000),
+               "the value of one number");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char text[512];
+        (void)snprintf(text, sizeof text, review, cases[i][0], cases[i][1]);
+        check_cond(t, (bool)(replace_after(g_circuit, "{", "{", text)
+                             && !load_circuit(g_text, &g_changed)
+                             && strcmp(g_error.reason, "invalid_value") == 0
+                             && strcmp(g_error.path, cases[i][2]) == 0),
+                   cases[i][2]);
+    }
 }
 
 /* Each member of a circuit has a part in the digest, except the review. */
@@ -617,6 +664,7 @@ int main(void)
     }
     test_digest(&state);
     test_circuit_errors(&state);
+    test_circuit_forms(&state);
     check_cond(&state, load_requirements(), "the example requirements");
     check_cond(&state, load_design(g_design), "the example design");
     test_design_errors(&state);

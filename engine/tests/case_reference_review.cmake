@@ -136,6 +136,24 @@ cp_json_assert_eq("${out}" "REG3" "renamed instance" review added_instances 0)
 cp_json_assert_eq("${out}" "REG2" "renamed instance" review removed_instances
   0)
 
+# A requirement that the instance names for the first time is an added item,
+# and the binding of the new design has one more item than the new check.
+cp_ref_copy()
+string(CONCAT link "\"requirements\": [\n        {\n"
+  "          \"id\": \"RAIL-5V\"")
+cp_ref_edit("${base}/case/example.json" "{" "${link}"
+  "\"requirements\": [{\"id\": \"RAIL-3V3\", \"verification\": [\"bench_vout\"]}, {\"id\": \"RAIL-5V\"")
+cp_ref_changed("added requirement" "REG1|requirement:RAIL-3V3|added"
+  "REG1|verification:bench_vout|affected")
+cp_ref_check("${base}/case" "added requirement" 0 example.json)
+string(JSON binding GET "${out}" binding)
+file(COPY "${good}/example.json" DESTINATION "${base}/case")
+file(WRITE "${base}/case/binding.json" "${binding}")
+cp_ref_check("${base}/case" "removed requirement" 3 example.json
+  --reviewed binding.json)
+cp_part_find("${out}" "removed requirement" review needs_review --
+  item requirement:RAIL-3V3 change removed)
+
 # A binding with a changed text, another schema or a circuit file
 cp_ref_copy()
 cp_ref_edit("${base}/case/binding.json" "{" "part:R2" "part:R3")
@@ -145,4 +163,21 @@ cp_ref_error("${base}/case" "a design as a binding" unsupported_schema
   example.json --reviewed example.json)
 cp_ref_error("${base}/case" "binding for a circuit" unexpected_review
   circuit.json --reviewed binding.json)
+cp_ref_error("${base}/case" "missing binding" unreadable_file example.json
+  --reviewed none.json)
+file(READ "${good}/binding.json" text)
+string(REPLACE "\"REG2\"" "\"REG1\"" text "${text}")
+file(WRITE "${base}/case/binding.json" "${text}")
+cp_ref_error("${base}/case" "repeated instance" duplicate_item example.json
+  --reviewed binding.json)
+file(READ "${good}/binding.json" text)
+string(REPLACE "port:OUT" "port:IN" text "${text}")
+file(WRITE "${base}/case/binding.json" "${text}")
+cp_ref_error("${base}/case" "repeated item" duplicate_item example.json
+  --reviewed binding.json)
+file(READ "${good}/binding.json" text)
+string(REPLACE "\"fnv1a64:" "\"fnv1a64:g" text "${text}")
+file(WRITE "${base}/case/binding.json" "${text}")
+cp_ref_error("${base}/case" "damaged digest" invalid_value example.json
+  --reviewed binding.json)
 message(STATUS "PASS installed_reference_review")

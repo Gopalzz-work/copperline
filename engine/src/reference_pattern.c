@@ -529,6 +529,7 @@ static bool read_sources(const Loader *l)
     return true;
 }
 
+/* YYYY-MM-DD with a month of 1 to 12 and a day of 1 to 31. */
 static bool date_ok(const char *date)
 {
     const char *form = "0000-00-00";
@@ -538,7 +539,9 @@ static bool date_ok(const char *date)
             return false;
         }
     }
-    return true;
+    int month = ((date[5] - '0') * 10) + (date[6] - '0');
+    int day = ((date[8] - '0') * 10) + (date[9] - '0');
+    return (bool)(month >= 1 && month <= 12 && day >= 1 && day <= 31);
 }
 
 static bool read_review(const Loader *l)

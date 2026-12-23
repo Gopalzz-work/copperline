@@ -100,7 +100,7 @@ Each instance has these members:
 - The **origin** of a parameter is `requirement` or `source`, not both. `requirement` is the ID of a requirement, and `condition` names one of its operating conditions. Without `condition`, the limits of the requirement are the origin. `source` is a text for a condition that has no requirement.
 - The range of a parameter must include each number of its requirement, for all operating points.
 - `record` is a [part record](part-evidence.md). Each part needs a statement, also an optional one that is not fitted.
-- `requirements` compares one calculation with the limits of a requirement. `verification` lists the tests of the circuit that also apply to this requirement.
+- `requirements` compares one calculation with the limits of a requirement. `verification` lists the tests of the circuit that also apply to this requirement. Without `calculation`, `verification` needs an entry. Then the check does not compare the requirement: its state is `not_checked` with the reason `open_item`, and it is not a blocker. Its tests stay open, as all `verification` entries do.
 - A net name of the design has no space and no `/`. An internal net has the name `<instance>/<net>`, for example `REG1/ADJ`.
 
 ### Local edits
@@ -148,6 +148,7 @@ The units are those of [requirements validation](requirements.md), and `1`, `%` 
 | `incomplete_record` | The part record has missing or conflicting evidence. |
 | `pin_missing`, `pin_unexpected`, `pin_function_differs`, `no_connect_conflict` | The pins of the record and of the circuit differ. |
 | `unconnected_port`, `ports_joined` | A port has no net, or two ports have the same net. |
+| `calculation_not_checked` | The divisor can be zero, or a number is too large. |
 | `limit_failed`, `limit_not_checked` | A limit of the circuit |
 | `requirement_failed`, `requirement_not_checked` | A limit of a requirement |
 | `number_range` | A number has too many digits for the check. |
@@ -217,5 +218,6 @@ A larger file gives `limit_exceeded`.
 | --- | --- |
 | `unit_reference` | Interval arithmetic with whole numbers as the oracle, units, digests and one error for each rule of the files |
 | `installed_reference` | Two instances with values, pins and Circuit JSON; each blocker; local edits; errors |
+| `installed_reference_parts` | A part with three units, exact values, `--circuit-json` with a pin number that it cannot state, and the blockers and errors that the example cannot give |
 | `installed_reference_review` | The exact list of open items after a change of a part, a requirement, a circuit and an instance |
 | `fuzz_replay` | The modes `reference-design` and `reference-binding` |

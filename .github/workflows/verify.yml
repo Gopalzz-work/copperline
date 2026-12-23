@@ -170,7 +170,7 @@ jobs:
             installed_part_review \
             unit_mcp unit_mcp_server installed_mcp \
             installed_mcp_session \
-            unit_reference installed_reference \
+            unit_reference installed_reference installed_reference_parts \
             installed_reference_review; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"

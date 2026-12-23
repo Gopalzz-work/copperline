@@ -172,6 +172,9 @@ cp_ref_case("other revision" circuit.json "{"
   REG1 stale_reference_review adjustable-linear-regulator
   REG2 stale_reference_review adjustable-linear-regulator)
 
+cp_ref_blockers("${base}/case" "circuit file with a stale review" circuit.json
+  none stale_reference_review adjustable-linear-regulator)
+
 # Errors of the input
 file(COPY "${good}/" DESTINATION "${base}/bad")
 cp_ref_error("${base}/bad" "missing file" missing_file none.json)
@@ -190,6 +193,9 @@ cp_ref_edit("${base}/bad/example.json" "{" "../good/parts/diode.json"
   "parts/none.json")
 cp_ref_error("${base}/bad" "missing record" missing_file example.json)
 cp_json_assert_eq("${out}" "parts/none.json" "missing record" error file)
+cp_ref_edit("${base}/bad/example.json" "{" "parts/none.json" "circuit.json")
+cp_ref_error("${base}/bad" "circuit file as a record" unsupported_schema
+  example.json)
 foreach(_args IN ITEMS "" "a.json;b.json" "a.json;--reviewed"
     "a.json;--circuit-json;--circuit-json" "a.json;--other")
   cp_ref_error("${base}/bad" "usage ${_args}" usage ${_args})

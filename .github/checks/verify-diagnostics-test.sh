@@ -88,7 +88,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session \
-  unit_reference installed_reference installed_reference_review)
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"

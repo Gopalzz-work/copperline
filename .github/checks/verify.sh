@@ -172,8 +172,10 @@ test -f engine/tests/test_reference.c
 test -f engine/tests/fuzz_reference.c
 test -f engine/tests/reference_helpers.cmake
 test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_parts.cmake
 test -f engine/tests/case_reference_review.cmake
 test -f reference-circuits/adjustable-linear-regulator/circuit.json
+test -f fixtures/reference-circuits/buffered-divider.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -275,7 +277,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session \
-  unit_reference installed_reference installed_reference_review)
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
