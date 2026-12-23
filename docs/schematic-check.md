@@ -119,7 +119,7 @@ KiCad runs with `LC_ALL=C` and a private configuration in English.
 
 ## Failures of a tool
 
-Each call has a time limit, a limit for its output files and, on Linux and Windows, a limit for its memory. macOS has no memory limit.
+Each call has a time limit and a limit for its captured output. Linux and Windows also have a limit for its memory, and Linux for the size of each file. macOS has neither.
 
 | `error.reason` | Cause |
 | --- | --- |
@@ -157,6 +157,7 @@ Each of these gives `complete: false` and the verdict `incomplete`.
 | Fields | 32,768 |
 | Findings, and items in them | 8,192 and 16,384 |
 | Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
+| Memory of KiCad (Linux and Windows), one file that it writes (Linux) | 4,095 MiB and 256 MiB |
 | Length of the name of a drawing | 127 bytes. KiCad makes it from the names of the sheets. A longer name stops the check. |
 
 ## Tests
