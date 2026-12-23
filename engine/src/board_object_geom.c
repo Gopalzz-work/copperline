@@ -118,6 +118,28 @@ int64_t cp_object_angle_turn(int64_t angle)
     return rest < 0 ? rest + CP_OBJECT_TURN : rest;
 }
 
+/* KiCad writes an angle below 0.0001 degrees with an exponent, as in 1.5e-05. */
+static void add_small_angle(CpText *out, uint64_t units)
+{
+    uint64_t top = 1U;
+    unsigned power = (unsigned)ANGLE_DECIMALS;
+    while (units / top >= 10U) {
+        top *= 10U;
+        power--;
+    }
+    cp_text_uint(out, units / top);
+    uint64_t rest = units % top;
+    if (rest > 0U) {
+        cp_text_char(out, '.');
+    }
+    for (uint64_t unit = top / 10U; rest > 0U && unit > 0U; unit /= 10U) {
+        cp_text_char(out, (char)('0' + (char)(rest / unit)));
+        rest %= unit;
+    }
+    cp_text_add(out, power < 10U ? "e-0" : "e-");
+    cp_text_uint(out, power);
+}
+
 void cp_object_angle_add(CpText *out, int64_t angle)
 {
     uint64_t units = angle < 0 ? (uint64_t)-angle : (uint64_t)angle;
@@ -133,6 +155,10 @@ void cp_object_angle_add(CpText *out, int64_t angle)
     units = (units + step / 2U) / step * step;
     if (angle < 0 && units > 0U) {
         cp_text_char(out, '-');
+    }
+    if (units > 0U && units < (uint64_t)CP_OBJECT_DEGREE / 10000U) {
+        add_small_angle(out, units);
+        return;
     }
     cp_text_uint(out, units / (uint64_t)CP_OBJECT_DEGREE);
     uint64_t rest = units % (uint64_t)CP_OBJECT_DEGREE;

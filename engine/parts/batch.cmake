@@ -22,12 +22,17 @@ copperline_part(batch
 
   PROGRAM copperline-board-batch-tests
     FILES engine/tests/test_board_batch.c
+  PROGRAM copperline-board-object-tests
+    FILES engine/tests/test_board_object.c
   PROGRAM copperline-board-batch
     FILES engine/tests/board_batch_tool.c
 
   CASE unit_board_batch
     RUN copperline-board-batch-tests
     ARGS "@SOURCE_DIR@/fixtures/boards" "@WORK@"
+    TIMEOUT 60
+  CASE unit_board_object
+    RUN copperline-board-object-tests
     TIMEOUT 60
   CASE installed_board_batch_real_kicad
     SCRIPT engine/tests/case_board_batch_real_kicad.cmake

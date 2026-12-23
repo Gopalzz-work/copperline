@@ -1,0 +1,378 @@
+/* The edits of single board objects (#62). Each row has the text of one object,
+ * one edit, and the complete expected text or the reason of the refusal. The
+ * results were compared with KiCad 10.0.9. */
+#include "board_object.h"
+#include "text.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define MM INT32_C(1000000)
+#define DEG CP_OBJECT_DEGREE
+#define U1 "(uuid \"11111111-0000-4000-8000-000000000001\")"
+#define TEXT_CAP 8192
+
+typedef enum {
+    MOVE = 0,
+    CHILD,
+    CORNERS,
+    LOCK,
+    UNLOCK,
+    TEXT,
+    HIDE,
+    SHOW,
+    LAYER,
+    NET,
+    WIDTH,
+    VIA,
+    POINTS,
+    LEAVE
+} Action;
+
+typedef struct {
+    const char *label;
+    Action action;
+    const char *in;
+    const char *out;
+    const char *reason;
+    const char *value;
+    CpObjectMotion motion;
+    int32_t width;
+    int32_t drill;
+    size_t points;
+} Row;
+
+#define FLIP .motion = {.mirror = true}
+#define TURN(degrees) .motion = {.angle = (degrees) * DEG}
+#define STEP(x_mm, y_mm) .motion = {.dx = (x_mm) * MM, .dy = (y_mm) * MM}
+
+static int failures = 0;
+static CpObjectLayers layers;
+static const CpBoardPoint outline[7] = {{0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM},
+    {3 * MM, 4 * MM}, {2 * MM, 5 * MM}, {MM, 4 * MM}, {0, 3 * MM}};
+
+static const char table[] = "(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (2 \"B.Cu\" signal)"
+    " (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user \"F.Silkscreen\")"
+    " (7 \"B.SilkS\" user \"B.Silkscreen\") (31 \"F.CrtYd\" user) (29 \"B.CrtYd\" user)"
+    " (17 \"Dwgs.User\" user) (39 \"User.1\" user) (41 \"User.2\" front))";
+
+static const Row rows[] = {
+    /* Movement */
+    {"flip via with sides", MOVE,
+     "(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\") (tenting (front yes) (back no)) (net \"A\") " U1 ")",
+     "(via (at -1 2) (size 0.6) (drill 0.3) (layers \"In1.Cu\" \"B.Cu\") (tenting (front no) (back yes)) (net \"A\") " U1 ")",
+     NULL, FLIP},
+    {"flip via with one side only", MOVE,
+     "(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (tenting (front yes)) (net \"A\") " U1 ")",
+     NULL, "edit_unsupported", FLIP},
+    {"flip via with pad stack", MOVE,
+     "(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (padstack (mode front_inner_back)) " U1 ")",
+     NULL, "edit_unsupported", FLIP},
+    {"flip on a user layer of one side", MOVE,
+     "(gr_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"User.2\") " U1 ")",
+     NULL, "edit_unsupported", FLIP},
+    {"flip on a common layer", MOVE,
+     "(gr_line (start 1 0) (end 2 0) (stroke (width 0.1) (type solid)) (layer \"Dwgs.User\") " U1 ")",
+     "(gr_line (start -1 0) (end -2 0) (stroke (width 0.1) (type solid)) (layer \"Dwgs.User\") " U1 ")",
+     NULL, FLIP},
+    {"flip knockout text", MOVE,
+     "(gr_text \"A\" (at 3 4 30) (layer \"F.SilkS\" knockout) " U1 " (effects (font (size 1 1) (thickness 0.1)) (justify left top)))",
+     "(gr_text \"A\" (at -3 4 330) (layer \"B.SilkS\" knockout) " U1 " (effects (font (size 1 1) (thickness 0.1)) (justify left top mirror)))",
+     NULL, FLIP},
+    {"flip dimension", MOVE, "(dimension (type aligned) (layer \"F.SilkS\") " U1 ")", NULL,
+     "edit_unsupported", FLIP},
+    {"point list with a missing value", MOVE,
+     "(segment (start 1) (end 2 0) (width 0.1) (layer \"F.Cu\") " U1 ")", NULL,
+     "object_incomplete", STEP(1, 0)},
+    {"unclosed object", MOVE, "(segment (start 1 1) (end 2 0)", NULL, "object_incomplete",
+     STEP(1, 0)},
+    {"end outside the range", MOVE,
+     "(segment (start 0 0) (end 2146 0) (width 0.1) (layer \"F.Cu\") " U1 ")", NULL,
+     "outside_range", STEP(2, 0)},
+    {"no change", MOVE, "(segment (start 1.50 1) (end 2 0) (layer \"F.Cu\"))",
+     "(segment (start 1.50 1) (end 2 0) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
+    {"flip chamfered pad", MOVE,
+     "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (pad \"1\" smd roundrect (at 1 2)"
+     " (size 1 1) (layers \"F.Cu\" \"F.Mask\") (roundrect_rratio 0) (chamfer_ratio 0.2)"
+     " (chamfer top_left bottom_right) (tenting (front yes) (back none))))",
+     "(footprint \"L:P\" (layer \"B.Cu\") " U1 " (at -10 0 180) (pad \"1\" smd roundrect (at 1 -2 180)"
+     " (size 1 1) (layers \"B.Cu\" \"B.Mask\") (roundrect_rratio 0) (chamfer_ratio 0.2)"
+     " (chamfer top_right bottom_left) (tenting (front none) (back yes))))",
+     NULL, FLIP},
+    {"flip footprint with an image", MOVE,
+     "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (image (at 1 1) (layer \"F.SilkS\")))",
+     NULL, "edit_unsupported", FLIP},
+    {"flip footprint with a drill from one side", MOVE,
+     "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (pad \"1\" thru_hole circle (at 0 0)"
+     " (size 1 1) (backdrill (size 0.5) (layers \"B.Cu\" \"In1.Cu\")) (layers \"*.Cu\")))",
+     NULL, "edit_unsupported", FLIP},
+    /* A text or graphic of a footprint at 10 20 with an angle of 90 degrees. */
+    {"move a field", CHILD,
+     "(property \"Reference\" \"R1\" (at 1 2 90) (layer \"F.SilkS\") " U1 " (effects (font (size 1 1))))",
+     "(property \"Reference\" \"R1\" (at -2 4 90) (layer \"F.SilkS\") " U1 " (effects (font (size 1 1))))",
+     NULL, STEP(2, 3)},
+    {"turn a field", CHILD,
+     "(property \"Reference\" \"R1\" (at 1 2 90) (layer \"F.SilkS\") " U1 " (effects (font (size 1 1))))",
+     "(property \"Reference\" \"R1\" (at 1 2 180) (layer \"F.SilkS\") " U1 " (effects (font (size 1 1))))",
+     NULL, .motion = {.angle = 90 * DEG, .center = {12 * MM, 19 * MM}}},
+    {"flip a field", CHILD, "(property \"Reference\" \"R1\" (at 1 2 90) (layer \"F.SilkS\"))",
+     NULL, "edit_unsupported", FLIP},
+    {"move a pad", CHILD, "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\"))",
+     NULL, "edit_unsupported", STEP(1, 0)},
+    /* Rectangles that are not parallel to the axes */
+    {"rectangle as a polygon", CORNERS,
+     "(gr_rect (start 0 0) (end 4 2) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\") " U1 ")",
+     "(gr_poly (pts \t(xy 0 0) (xy 4 0) (xy 4 2) (xy 0 2) ) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\") " U1 ")",
+     NULL, STEP(0, 0)},
+    {"round rectangle as a polygon with arcs", CORNERS,
+     "(gr_rect (start 0 0) (end 4 2) (radius 1) (layer \"F.SilkS\"))",
+     "(gr_poly (pts \t(arc \t\t(start 0 1) \t\t(mid 0.292893 0.292893) \t\t(end 1 0) \t) "
+     "\t(arc \t\t(start 3 0) \t\t(mid 3.707107 0.292893) \t\t(end 4 1) \t) "
+     "\t(arc \t\t(start 4 1) \t\t(mid 3.707107 1.707107) \t\t(end 3 2) \t) "
+     "\t(arc \t\t(start 1 2) \t\t(mid 0.292893 1.707107) \t\t(end 0 1) \t) ) (layer \"F.SilkS\"))", NULL, STEP(0, 0)},
+    {"track without corners", CORNERS, "(segment (start 0 0) (end 4 2))",
+     "(segment (start 0 0) (end 4 2))", NULL, STEP(0, 0)},
+    /* Properties */
+    {"lock a locked object", LOCK, "(segment (start 0 0) (locked yes) (layer \"F.Cu\"))",
+     "(segment (start 0 0) (locked yes) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
+    {"lock after (locked no)", LOCK, "(segment (start 0 0) (locked no) (layer \"F.Cu\"))",
+     "(segment (start 0 0) (locked yes) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
+    {"unlock", UNLOCK, "(segment (start 0 0) (locked yes) (layer \"F.Cu\"))",
+     "(segment (start 0 0) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
+    {"unlock an object without a lock", UNLOCK, "(segment (start 0 0) (layer \"F.Cu\"))",
+     "(segment (start 0 0) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
+    {"lock a group after its UUID", LOCK, "(group \"g\" " U1 " (lib_id \"a:b\") (members))",
+     "(group \"g\" " U1 " (locked yes) (lib_id \"a:b\") (members))", NULL, STEP(0, 0)},
+    {"lock a pad", LOCK, "(pad \"1\" smd rect (at 0 0))", NULL, "edit_unsupported", STEP(0, 0)},
+    {"text loses its cache", TEXT,
+     "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\") " U1 " (render_cache \"A\" 0 (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))",
+     "(gr_text \"B\\\\\" (at 0 0) (layer \"F.SilkS\") " U1 ")", NULL, "B\\", STEP(0, 0)},
+    {"text of a footprint", TEXT, "(fp_text user \"A\" (at 0 0) (layer \"F.SilkS\"))",
+     "(fp_text user \"a\\nb\" (at 0 0) (layer \"F.SilkS\"))", NULL, "a\nb", STEP(0, 0)},
+    {"hide after (hide no)", HIDE, "(property \"Value\" \"1k\" (at 0 0) (layer \"F.Fab\") (hide no) " U1 ")",
+     "(property \"Value\" \"1k\" (at 0 0) (layer \"F.Fab\") (hide yes) " U1 ")", NULL, STEP(0, 0)},
+    {"hide a hidden field", HIDE, "(property \"Value\" \"1k\" (hide yes) " U1 ")",
+     "(property \"Value\" \"1k\" (hide yes) " U1 ")", NULL, STEP(0, 0)},
+    {"show", SHOW, "(property \"Value\" \"1k\" (at 0 0) (hide yes) " U1 ")",
+     "(property \"Value\" \"1k\" (at 0 0) " U1 ")", NULL, STEP(0, 0)},
+    {"hide a field without a position", HIDE, "(property \"ki_fp_filters\" \"R_*\")", NULL,
+     "edit_unsupported", STEP(0, 0)},
+    {"hide a text of the board", HIDE, "(gr_text \"A\" (at 0 0))", NULL, "edit_unsupported",
+     STEP(0, 0)},
+    {"track with an opening to the other side", LAYER,
+     "(segment (start 0 0) (end 1 0) (width 0.2) (layers \"F.Cu\" \"F.Mask\") (solder_mask_margin 0.1) (net \"A\"))",
+     "(segment (start 0 0) (end 1 0) (width 0.2) (layers \"B.Cu\" \"B.Mask\") (solder_mask_margin 0.1) (net \"A\"))",
+     NULL, "B.Cu", STEP(0, 0)},
+    {"track with an opening to an inner layer", LAYER,
+     "(segment (start 0 0) (end 1 0) (width 0.2) (layers \"F.Cu\" \"F.Mask\") (solder_mask_margin 0.1) (net \"A\"))",
+     "(segment (start 0 0) (end 1 0) (width 0.2) (layer \"In1.Cu\") (net \"A\"))", NULL, "In1.Cu",
+     STEP(0, 0)},
+    {"zone loses its copper", LAYER,
+     "(zone (net \"A\") (layers \"F.Cu\" \"B.Cu\") " U1 " (fill yes (thermal_gap 0.5)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))"
+     " (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 1 0) (xy 1 1))) (filled_polygon (layer \"B.Cu\") (pts (xy 0 0) (xy 1 0) (xy 1 1))))",
+     "(zone (net \"A\") (layer \"In1.Cu\") " U1 " (fill (thermal_gap 0.5)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))",
+     NULL, "In1.Cu", STEP(0, 0)},
+    {"graphic to another layer", LAYER, "(gr_circle (center 0 0) (end 1 0) (layer \"F.SilkS\"))",
+     "(gr_circle (center 0 0) (end 1 0) (layer \"B.CrtYd\"))", NULL, "B.CrtYd", STEP(0, 0)},
+    {"text to a layer of the same side", LAYER, "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\" knockout))",
+     "(gr_text \"A\" (at 0 0) (layer \"F.CrtYd\" knockout))", NULL, "F.CrtYd", STEP(0, 0)},
+    {"text to the other side", LAYER, "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\"))", NULL,
+     "edit_unsupported", "B.SilkS", STEP(0, 0)},
+    {"layer of a footprint", LAYER, "(footprint \"a\" (layer \"F.Cu\") (at 0 0))", NULL,
+     "edit_unsupported", "B.Cu", STEP(0, 0)},
+    {"net of a zone", NET, "(zone (net \"A\") (layer \"F.Cu\") (fill yes) (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 1 0) (xy 1 1))))",
+     "(zone (net \"B\") (layer \"F.Cu\") (fill))", NULL, "B", STEP(0, 0)},
+    {"zone without a net", NET, "(zone (net \"A\") (layer \"F.Cu\"))", "(zone (layer \"F.Cu\"))",
+     NULL, "", STEP(0, 0)},
+    {"zone that gets a net", NET, "(zone (layer \"F.Cu\") " U1 ")",
+     "(zone (net \"A\") (layer \"F.Cu\") " U1 ")", NULL, "A", STEP(0, 0)},
+    {"track that gets a net", NET, "(segment (start 0 0) (layer \"F.Cu\") " U1 ")",
+     "(segment (start 0 0) (layer \"F.Cu\") (net \"A\") " U1 ")", NULL, "A", STEP(0, 0)},
+    {"track without a place for a net", NET, "(segment (start 0 0))", NULL, "edit_unsupported",
+     "A", STEP(0, 0)},
+    {"net of a graphic", NET, "(gr_line (start 0 0))", NULL, "edit_unsupported", "A", STEP(0, 0)},
+    {"via with a diameter", VIA, "(via (at 0 0) (size 0.6) (drill 0.3))",
+     "(via (at 0 0) (size 0.8) (drill 0.4))", NULL, STEP(0, 0), .width = 800000, .drill = 400000},
+    {"via without a hole", VIA, "(via (at 0 0) (size 0.6))", NULL, "edit_unsupported",
+     STEP(0, 0), .width = 800000, .drill = 400000},
+    {"via with a pad stack", VIA, "(via (at 0 0) (size 0.6) (drill 0.3) (padstack (mode custom)))",
+     NULL, "edit_unsupported", STEP(0, 0), .width = 800000, .drill = 400000},
+    {"width of a text", WIDTH, "(gr_text \"A\" (at 0 0))", NULL, "edit_unsupported", STEP(0, 0),
+     .width = MM},
+    /* Points */
+    {"circle", POINTS, "(gr_circle (center 9 9) (end 8 8) (layer \"F.SilkS\"))",
+     "(gr_circle (center 0 0) (end 4 0) (layer \"F.SilkS\"))", NULL, STEP(0, 0), .points = 2U},
+    {"arc", POINTS, "(arc (start 9 9) (mid 8 8) (end 7 7) (width 0.2))",
+     "(arc (start 0 0) (mid 4 0) (end 4 3) (width 0.2))", NULL, STEP(0, 0), .points = 3U},
+    {"arc with two points", POINTS, "(arc (start 9 9) (mid 8 8) (end 7 7) (width 0.2))", NULL,
+     "invalid_points", STEP(0, 0), .points = 2U},
+    {"arc without a middle", POINTS, "(arc (start 9 9) (end 7 7) (width 0.2))", NULL,
+     "invalid_points", STEP(0, 0), .points = 3U},
+    {"polygon", POINTS, "(gr_poly (pts (xy 9 9) (xy 8 8) (xy 7 7)) (layer \"F.SilkS\"))",
+     "(gr_poly (pts (xy 0 0) (xy 4 0) (xy 4 3) (xy 3 4) (xy 2 5) (xy 1 4) (xy 0 3)) (layer \"F.SilkS\"))",
+     NULL, STEP(0, 0), .points = 7U},
+    {"polygon with an arc", POINTS,
+     "(gr_poly (pts (xy 9 9) (arc (start 8 8) (mid 7 7) (end 6 6))) (layer \"F.SilkS\"))",
+     "(gr_poly (pts (xy 0 0) (xy 4 0) (xy 4 3)) (layer \"F.SilkS\"))", NULL, STEP(0, 0),
+     .points = 3U},
+    {"polygon with two points", POINTS, "(gr_poly (pts (xy 9 9) (xy 8 8) (xy 7 7)))", NULL,
+     "invalid_points", STEP(0, 0), .points = 2U},
+    {"polygon without points", POINTS, "(gr_poly (layer \"F.SilkS\"))", NULL, "invalid_points",
+     STEP(0, 0), .points = 3U},
+    {"outline of a zone", POINTS,
+     "(zone (net \"A\") (fill yes) (polygon (pts (xy 9 9) (xy 8 8) (xy 7 7))) (filled_polygon (layer \"F.Cu\") (pts (xy 9 9) (xy 8 8) (xy 7 7))))",
+     "(zone (net \"A\") (fill) (polygon (pts (xy 0 0) (xy 4 0) (xy 4 3))))", NULL, STEP(0, 0),
+     .points = 3U},
+    {"zone with two outlines", POINTS,
+     "(zone (polygon (pts (xy 9 9) (xy 8 8) (xy 7 7))) (polygon (pts (xy 1 1) (xy 2 1) (xy 2 2))))",
+     NULL, "invalid_points", STEP(0, 0), .points = 3U},
+    {"points of a text", POINTS, "(gr_text \"A\" (at 0 0))", NULL, "invalid_points", STEP(0, 0),
+     .points = 2U},
+    /* Members of a group */
+    {"leave a group", LEAVE, "(group \"\" " U1 " (members \"" "a0000000-0000-4000-8000-000000000001"
+     "\" \"" "b0000000-0000-4000-8000-000000000001" "\"))",
+     "(group \"\" " U1 " (members \"" "a0000000-0000-4000-8000-000000000001" "\"))", NULL,
+     "B0000000-0000-4000-8000-000000000001", STEP(0, 0)},
+    {"leave another group", LEAVE, "(group \"\" " U1 " (members \"" "a0000000-0000-4000-8000-000000000001" "\"))",
+     NULL, "edit_unsupported", "b0000000-0000-4000-8000-000000000001", STEP(0, 0)}
+};
+
+static CpObjectText text_of(const char *value)
+{
+    CpObjectText text = {value, strlen(value)};
+    return text;
+}
+
+static void fail(const char *label, const char *detail)
+{
+    failures++;
+    printf("FAIL %s: %s\n", label, detail);
+}
+
+static bool run_row(const Row *row, CpText *out, CpError *error)
+{
+    static const CpObjectPlace place = {{10 * MM, 20 * MM}, 90 * CP_OBJECT_DEGREE};
+    CpObjectText in = text_of(row->in);
+    bool empty = false;
+    switch (row->action) {
+    case MOVE:
+        return cp_object_move(in, &row->motion, &layers, out, error);
+    case CHILD:
+        return cp_object_move_child(in, &place, &row->motion, &layers, out, error);
+    case CORNERS:
+        return cp_object_add_corners(in, out);
+    case LOCK:
+        return cp_object_set_locked(in, true, out, error);
+    case UNLOCK:
+        return cp_object_set_locked(in, false, out, error);
+    case TEXT:
+        return cp_object_set_text(in, row->value, out, error);
+    case HIDE:
+        return cp_object_set_hidden(in, true, out, error);
+    case SHOW:
+        return cp_object_set_hidden(in, false, out, error);
+    case LAYER:
+        return cp_object_set_layer(in, row->value, out, error);
+    case NET:
+        return cp_object_set_net(in, row->value, out, error);
+    case WIDTH:
+        return cp_object_set_width(in, row->width, out, error);
+    case VIA:
+        return cp_object_set_via(in, row->width, row->drill, out, error);
+    case POINTS:
+        return cp_object_set_points(in, outline, row->points, out, error);
+    case LEAVE:
+        return cp_object_remove_member(in, row->value, &empty, out, error);
+    default:
+        return false;
+    }
+}
+
+/* Each result must also be the same after a text before it, because a batch
+ * collects its texts in one buffer. With less space, no result is complete. */
+static void check_row(const Row *row)
+{
+    static char data[TEXT_CAP];
+    CpText out;
+    CpError error = {0};
+    cp_text_init(&out, data, sizeof data);
+    cp_text_add(&out, "before");
+    size_t start = out.len;
+    bool done = run_row(row, &out, &error);
+    if (row->out == NULL) {
+        if (done || !cp_text_is(error.reason, row->reason)) {
+            fail(row->label, done ? data + start : error.reason);
+        }
+        return;
+    }
+    if (!done || out.failed || !cp_text_is(data + start, row->out)
+        || memcmp(data, "before", start) != 0) {
+        fail(row->label, done ? data + start : error.reason);
+        return;
+    }
+    size_t need = out.len + 1U;
+    cp_text_init(&out, data, need - 1U);
+    cp_text_add(&out, "before");
+    if (run_row(row, &out, &error) && !out.failed) {
+        fail(row->label, "a result without enough space");
+    }
+}
+
+typedef struct {
+    const char *in;
+    const char *out;
+} Angle;
+
+static void test_angles(void)
+{
+    static const Angle angles[] = {{"0", "0"}, {"-90", "-90"}, {"45.5", "45.5"},
+        {"0.0000000001", "1e-10"}, {"1e-05", "1e-05"}, {"-0.0000123", "-1.23e-05"}, {"0.0001", "0.0001"}, {"1.5e+02", "150"}, {"-0", "0"},
+        {"3e2", "300"}, {"12.3456789", "12.3456789"}, {"", NULL}, {"-", NULL}, {".", NULL},
+        {"1e", NULL}, {"1e+", NULL}, {"1ex", NULL}, {"1e9999", NULL}, {"4000000", NULL},
+        {"1x", NULL}, {"1.2.3", NULL}};
+    for (size_t i = 0U; i < sizeof angles / sizeof angles[0]; ++i) {
+        char data[64];
+        CpText out;
+        int64_t angle = 0;
+        cp_text_init(&out, data, sizeof data);
+        bool read = cp_object_angle_parse(angles[i].in, strlen(angles[i].in), &angle);
+        if (read) {
+            cp_object_angle_add(&out, angle);
+        }
+        if (read != (angles[i].out != NULL) || (read && !cp_text_is(data, angles[i].out))) {
+            fail(angles[i].in, read ? data : "not read");
+        }
+    }
+}
+
+/* A layer table that is not complete is not used. */
+static void test_layers(void)
+{
+    static const char *const wrong[] = {"(layers (0 \"F.Cu\" signal)", "(layers)",
+                                        "(layers (1 \"F.Mask\" user))", "(layers (0))"};
+    static CpObjectLayers other;
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        if (cp_object_layers_read(text_of(wrong[i]), &other)) {
+            fail("layer table", wrong[i]);
+        }
+    }
+    if (!cp_object_layer_known(&layers, text_of("User.1"))
+        || cp_object_layer_known(&layers, text_of("User.3"))
+        || cp_object_layer_copper(&layers, text_of("\"B.Cu\"")) != 2U) {
+        fail("layer table", "names");
+    }
+}
+
+int main(void)
+{
+    if (!cp_object_layers_read(text_of(table), &layers)) {
+        fail("layer table", "not read");
+    }
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        check_row(&rows[i]);
+    }
+    test_angles();
+    test_layers();
+    printf("%lu rows, %d failures\n", (unsigned long)(sizeof rows / sizeof rows[0]), failures);
+    return failures == 0 ? 0 : 1;
+}

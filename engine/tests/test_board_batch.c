@@ -1059,6 +1059,181 @@ static void test_capacity(void)
     board.capacity = sizeof board_text - 1U;
 }
 
+/* A footprint with its own groups: a locked one with a line, and one with only a
+ * circle in it. */
+static const char grouped[] =
+    "\t(footprint \"L:G\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"" NEW "20\")\n\t\t(at 50 40)\n"
+    "\t\t(fp_line\n\t\t\t(start -1 0)\n\t\t\t(end 1 0)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "21\")\n\t\t)\n"
+    "\t\t(fp_circle\n\t\t\t(center 0 0)\n\t\t\t(end 1 0)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "22\")\n\t\t)\n"
+    "\t\t(fp_poly\n\t\t\t(pts\n\t\t\t\t(xy 0 0) (xy 1 0) (xy 1 1)\n\t\t\t)\n"
+    "\t\t\t(locked yes)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"" NEW "23\")\n\t\t)\n"
+    "\t\t(group \"a\"\n\t\t\t(uuid \"" NEW "24\")\n\t\t\t(locked yes)\n"
+    "\t\t\t(members \"" NEW "21\")\n\t\t)\n"
+    "\t\t(group \"b\"\n\t\t\t(uuid \"" NEW "25\")\n\t\t\t(members \"" NEW "22\")\n\t\t)\n"
+    "\t)\n"
+    "\t(gr_line\n\t\t(start 0 0)\n\t\t(end 1 0)\n\t\t(layer \"F.SilkS\")\n\t\t(uuid \"" NEW "30\")\n\t)\n"
+    "\t(gr_line\n\t\t(start 0 5)\n\t\t(end 1 5)\n\t\t(layer \"F.SilkS\")\n\t\t(uuid \"" NEW "30\")\n\t)\n";
+
+/* The groups in a footprint protect and lose their members as groups of the
+ * board do. */
+static void test_inner_groups(void)
+{
+    if (!open_body("", grouped)) {
+        return;
+    }
+    CpBoardOp edit = move_by(NEW "21", MM, 0);
+    check(refused(&edit, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "group " NEW "24") == 0,
+          "the locked group in the footprint is named");
+    edit.kind = CP_EDIT_DELETE;
+    (void)refused(&edit, 1U, "object_locked", 0U);
+    edit = move_by(NEW "23", MM, 0);
+    check(refused(&edit, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "fp_poly " NEW "23") == 0,
+          "the locked polygon in the footprint is named");
+    edit = edit_of(CP_EDIT_DELETE, NEW "22");
+    if (apply(&edit, 1U, "delete the last member of a group in a footprint")) {
+        check(!has(NEW "22") && !has(NEW "25") && has(NEW "24"),
+              "the empty group is gone and the other group stays");
+        undo();
+    }
+    edit = move_by(NEW "30", MM, 0);
+    (void)refused(&edit, 1U, "object_ambiguous", 0U);
+    CpBoardPoint points[3] = {{0, 0}, {MM, 0}, {MM, MM}};
+    CpBoardOp both[2] = {edit_of(CP_EDIT_UNLOCK, NEW "23"),
+                         edit_of(CP_EDIT_SET_POINTS, NEW "23")};
+    both[1].points = points;
+    both[1].point_count = 3U;
+    (void)refused(both, 2U, "edit_unsupported", 1U);
+}
+
+/* The absolute form: an object goes to a point or gets an angle. */
+static void test_absolute(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edit = move_by(NEW "30", 3 * MM, 4 * MM);
+    edit.absolute = true;
+    if (apply(&edit, 1U, "move a track to a point")) {
+        check_replaced("(start 1 1)\n\t\t(end 5 1)", "(start 3 4)\n\t\t(end 7 4)",
+                       "the start of the track is at the point");
+        undo();
+    }
+    edit.uuid = NEW "20";
+    if (apply(&edit, 1U, "move a footprint to a point")) {
+        check_replaced("(at 50 40 90)", "(at 3 4 90)", "the footprint is at the point");
+        undo();
+    }
+    edit.uuid = NEW "23";
+    (void)refused(&edit, 1U, "edit_unsupported", 0U);
+    edit = turn_by(NEW "20", 90 * DEG);
+    edit.absolute = true;
+    check(plan(&edit, 1U) && batch.result == batch.base, "a footprint with the angle already");
+    edit.uuid = NEW "30";
+    (void)refused(&edit, 1U, "edit_unsupported", 0U);
+}
+
+/* A new object with a wrong value. The reason names what is wrong. */
+typedef struct {
+    size_t base;
+    const char *reason;
+    size_t count;
+    const char *layer;
+    const char *last_layer;
+    int32_t width;
+    int32_t size;
+    int32_t drill;
+} WrongNew;
+
+static void test_wrong_new(void)
+{
+    static const WrongNew wrong[] = {
+        {0U, "invalid_points", 3U, "F.Cu", NULL, MM, 0, 0},
+        {0U, "layer_not_copper", 2U, "F.SilkS", NULL, MM, 0, 0},
+        {0U, "layer_not_found", 2U, "In7.Cu", NULL, MM, 0, 0},
+        {0U, "invalid_width", 2U, "F.Cu", NULL, 0, 0, 0},
+        {1U, "invalid_points", 2U, "F.Cu", NULL, MM, 0, 0},
+        {2U, "invalid_via", 1U, NULL, NULL, 0, 300000, 300000},
+        {2U, "invalid_via", 1U, "F.Cu", "F.Cu", 0, 600000, 300000},
+        {2U, "layer_not_copper", 1U, "F.Cu", "In7.Cu", 0, 600000, 300000},
+        {3U, "invalid_points", 2U, "F.Cu", NULL, 0, 0, 0},
+        {5U, "layer_not_found", 2U, "User.9", NULL, MM, 0, 0},
+        {5U, "invalid_width", 2U, "F.SilkS", NULL, 0, 0, 0},
+        {10U, "invalid_text", 1U, "F.SilkS", NULL, MM, MM, 0},
+        {10U, "layer_not_found", 1U, "User.9", NULL, MM / 10, MM, 0}
+    };
+    if (!open_body("", small_board)) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        make_specs();
+        CpObjectSpec *spec = &specs[wrong[i].base];
+        spec->point_count = wrong[i].count;
+        spec->layer = wrong[i].layer;
+        spec->last_layer = wrong[i].last_layer;
+        spec->width = wrong[i].width;
+        spec->size = wrong[i].size;
+        spec->drill = wrong[i].drill;
+        if (!refused(&creates[wrong[i].base], 1U, wrong[i].reason, 0U)) {
+            printf("  new object %lu\n", (unsigned long)i);
+        }
+    }
+    CpBoardPoint line[3] = {{0, 0}, {MM, MM}, {2 * MM, 2 * MM}};
+    make_specs();
+    specs[1].points = line;
+    (void)refused(&creates[1], 1U, "invalid_points", 0U);
+    line[1] = line[0];
+    specs[0].points = line;
+    (void)refused(&creates[0], 1U, "invalid_points", 0U);
+    make_specs();
+    specs[3].min_thickness = 0;
+    (void)refused(&creates[3], 1U, "invalid_zone", 0U);
+    specs[3].type = CP_NAME_FOOTPRINT;
+    (void)refused(&creates[3], 1U, "invalid_type", 0U);
+    specs[2].micro = true;
+    specs[2].net = "GND";
+    specs[9].net = "GND";
+    CpBoardOp nets[2] = {creates[2], creates[9]};
+    if (apply(nets, 2U, "a new microvia and polygon with a net")) {
+        check(has("(via micro\n"), "the microvia");
+        undo();
+    }
+}
+
+/* The board or its memory changes between the preview and the exchange. */
+static void test_exchange(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edit = text_edit(CP_EDIT_SET_TEXT, NEW "22", "a much longer value of the part");
+    check(plan(&edit, 1U), "a plan with a longer result");
+    board.capacity = board.len + 1U;
+    check(!cp_board_batch_apply(&batch, &board, &after, &error)
+              && cp_text_is(error.reason, "limit_exceeded")
+              && memcmp(before, board.data, board.len) == 0,
+          "a result without space changes nothing");
+    board.capacity = sizeof board_text - 1U;
+    /* A fault in the memory of the batch after the preview. */
+    char *text = &batch.memory.data[batch.patches[0].new_text + 1U];
+    char kept = *text;
+    *text = '#';
+    check(!cp_board_batch_apply(&batch, &board, &after, &error)
+              && cp_text_is(error.reason, "result_mismatch")
+              && memcmp(before, board.data, board.len) == 0,
+          "a result that is not the preview is taken back");
+    *text = kept;
+    check(plan(&edit, 1U) && cp_board_batch_apply(&batch, &board, &after, &error),
+          "the same edit without the fault");
+    board.data[2] = '#';
+    check(!cp_board_batch_undo(&batch, &board, &error)
+              && cp_text_is(error.reason, "board_changed"),
+          "undo refuses a board that changed after the batch");
+}
+
 /* Many edits in one batch, in a mixed order. */
 static void test_many(void)
 {
@@ -1160,6 +1335,10 @@ int main(int argc, char **argv)
     test_limits();
     test_crlf(boards);
     test_capacity();
+    test_inner_groups();
+    test_absolute();
+    test_wrong_new();
+    test_exchange();
     test_many();
     test_copy(argv[2]);
     printf("%d failures\n", failures);

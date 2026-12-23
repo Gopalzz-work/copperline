@@ -95,14 +95,35 @@ static int direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
     return left > right ? 1 : -1;
 }
 
+/* The number of points of a new object, or 0 for a type that Copperline cannot
+ * make. An outline has this number or more. */
+static size_t points_needed(CpObjectName type)
+{
+    switch (type) {
+    case CP_NAME_VIA:
+    case CP_NAME_GR_TEXT:
+        return 1U;
+    case CP_NAME_SEGMENT:
+    case CP_NAME_GR_LINE:
+    case CP_NAME_GR_RECT:
+    case CP_NAME_GR_CIRCLE:
+        return 2U;
+    case CP_NAME_ARC:
+    case CP_NAME_GR_ARC:
+    case CP_NAME_GR_POLY:
+    case CP_NAME_ZONE:
+        return 3U;
+    default:
+        return 0U;
+    }
+}
+
 static bool check_points(const CpObjectSpec *spec, CpError *error)
 {
-    size_t needed = 1U;
+    size_t needed = points_needed(spec->type);
     bool outline = (bool)(spec->type == CP_NAME_ZONE || spec->type == CP_NAME_GR_POLY);
-    if (spec->type == CP_NAME_ARC || spec->type == CP_NAME_GR_ARC || outline) {
-        needed = 3U;
-    } else if (spec->type != CP_NAME_VIA && spec->type != CP_NAME_GR_TEXT) {
-        needed = 2U;
+    if (needed == 0U) {
+        return invalid(error, "invalid_type", "Copperline cannot make an object of this type.");
     }
     if (spec->points == NULL || spec->point_count < needed
         || spec->point_count > (outline ? (size_t)CP_OBJECT_MAX_OUTLINE : needed)) {
