@@ -85,10 +85,11 @@ bool cp_object_is_locked(CpObjectText object)
 }
 
 /* KiCad writes the lock of a via after its layers and the rules for unused
- * layers, and the lock of a tuning pattern after its layer. */
+ * layers, of a tuning pattern after its layer, and of a group after its UUID. */
 static bool after_layers(CpObjectText object, CpObjectSpan *place)
 {
     CpObjectWalk walk;
+    bool group = (bool)(cp_object_type(object) == CP_NAME_GROUP);
     bool layers = false;
     cp_walk_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
@@ -108,7 +109,8 @@ static bool after_layers(CpObjectText object, CpObjectSpan *place)
             return true;
         }
         layers = (bool)(layers || walk.names[2] == CP_NAME_LAYERS
-                        || walk.names[2] == CP_NAME_LAYER);
+                        || walk.names[2] == CP_NAME_LAYER
+                        || (group && walk.names[2] == CP_NAME_UUID));
         if (!cp_walk_skip(&walk)) {
             return false;
         }
@@ -129,8 +131,6 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
         return first_child(object, place);
     case CP_NAME_IMAGE:
         return cp_object_child(object, CP_NAME_DATA, 0U, place);
-    case CP_NAME_GROUP:
-        return cp_object_child(object, CP_NAME_MEMBERS, 0U, place);
     case CP_NAME_SEGMENT:
     case CP_NAME_ARC:
     case CP_NAME_GR_LINE:
@@ -152,6 +152,7 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
             || cp_object_child(object, CP_NAME_LAYERS, 0U, place);
     case CP_NAME_VIA:
     case CP_NAME_GENERATED:
+    case CP_NAME_GROUP:
         return after_layers(object, place);
     default:
         return false;

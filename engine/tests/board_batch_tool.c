@@ -1,8 +1,14 @@
 /* Apply a list of edits to a board for the tests with a real KiCad.
  * Usage: copperline-board-batch <board> <edits> <output> [<project> <output>]
+ *        copperline-board-batch compare <board> <board>
  *
  * Each line of the edits is one edit with values between spaces, in millimetres
- * and degrees. "-" means an empty value. A text is the rest of its line. */
+ * and degrees. "-" means an empty value. A text is the rest of its line.
+ *
+ * compare prints each object that only one of the boards has. The order of the
+ * objects on the board and in a footprint has no meaning, because KiCad sorts
+ * them. A new text has no outlines of its letters until KiCad draws them, so
+ * the outlines are not compared. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +22,7 @@ enum {
     MAX_WORDS = 64,
     FILE_CAP = 1048576,
     MEMORY_CAP = 16777216,
+    MAX_OBJECTS = 65536,
     EDIT_BYTES = 8388608
 };
 
@@ -267,13 +274,149 @@ static size_t read_script(const char *path)
     return count;
 }
 
+typedef struct {
+    uint64_t hash;
+    CpObjectText text;
+} Hashed;
+
+typedef struct {
+    Hashed items[MAX_OBJECTS];
+    size_t count;
+} HashedBoard;
+
+static HashedBoard boards[2];
+
+static uint64_t mix(uint64_t value)
+{
+    value ^= value >> 31U;
+    value *= UINT64_C(0x9e3779b97f4a7c15);
+    return value ^ (value >> 29U);
+}
+
+/* The hash of one object. The children of a footprint count in any order. */
+static uint64_t hash_object(CpObjectText object)
+{
+    CpObjectWalk walk;
+    uint64_t sum = 0U;
+    uint64_t hash = cp_board_hash_start();
+    cp_walk_init(&walk, object);
+    for (;;) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END) {
+            return mix(sum + mix(hash));
+        }
+        if (event == CP_WALK_BAD) {
+            return 0U;
+        }
+        if (event == CP_WALK_OPEN && walk.names[walk.depth] == CP_NAME_RENDER_CACHE) {
+            (void)cp_walk_skip(&walk);
+            continue;
+        }
+        bool footprint = (bool)(walk.names[1] == CP_NAME_FOOTPRINT && walk.depth == 2U);
+        if (event == CP_WALK_OPEN) {
+            if (footprint) {
+                sum += mix(hash);
+                hash = cp_board_hash_start();
+            }
+            cp_hash_fnv1a_update(&hash, (const unsigned char *)"(", 1U);
+            cp_hash_fnv1a_update(&hash, (const unsigned char *)object.data + walk.name.start,
+                                 walk.name.len);
+        } else if (event == CP_WALK_CLOSE) {
+            cp_hash_fnv1a_update(&hash, (const unsigned char *)")", 1U);
+            if (footprint) {
+                sum += mix(hash);
+                hash = cp_board_hash_start();
+            }
+        } else {
+            cp_hash_fnv1a_update(&hash, (const unsigned char *)" ", 1U);
+            cp_hash_fnv1a_update(&hash, (const unsigned char *)object.data + walk.token.start,
+                                 walk.token.len);
+        }
+    }
+}
+
+static int compare_hashes(const void *left, const void *right)
+{
+    uint64_t a = ((const Hashed *)left)->hash;
+    uint64_t b = ((const Hashed *)right)->hash;
+    return a < b ? -1 : (a > b ? 1 : 0);
+}
+
+static void hash_board(const CpBoardWorkspace *board, HashedBoard *hashed)
+{
+    CpObjectText text = {board->data, board->len};
+    CpObjectWalk walk;
+    cp_walk_init(&walk, text);
+    for (CpWalkEvent event = cp_walk_next(&walk);
+         event != CP_WALK_END && event != CP_WALK_BAD && hashed->count < (size_t)MAX_OBJECTS;
+         event = cp_walk_next(&walk)) {
+        if (event == CP_WALK_OPEN && walk.depth == 2U) {
+            CpObjectSpan span = {walk.token.start, 0U};
+            (void)cp_walk_skip(&walk);
+            span.end = walk.token.start + 1U;
+            hashed->items[hashed->count].text = cp_object_part(text, span);
+            hashed->items[hashed->count].hash = hash_object(hashed->items[hashed->count].text);
+            hashed->count++;
+        }
+    }
+    qsort(hashed->items, hashed->count, sizeof hashed->items[0], compare_hashes);
+}
+
+static void print_object(char side, CpObjectText object)
+{
+    printf("%c %.*s\n", side, (int)object.len, object.data);
+}
+
+static int compare(const char *left_path, const char *right_path)
+{
+    const char *const paths[2] = {left_path, right_path};
+    CpBoardWorkspace work[2];
+    CpError error;
+    size_t left = 0U;
+    size_t right = 0U;
+    size_t different = 0U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (!cp_board_workspace_open(&work[i], paths[i], &error)
+            || !cp_board_read(work[i].data, work[i].len, NULL, &info, &error)) {
+            printf("cannot read %s: %s\n", paths[i], error.message);
+            return 2;
+        }
+        hash_board(&work[i], &boards[i]);
+    }
+    while (left < boards[0].count || right < boards[1].count) {
+        const Hashed *a = left < boards[0].count ? &boards[0].items[left] : NULL;
+        const Hashed *b = right < boards[1].count ? &boards[1].items[right] : NULL;
+        if (a != NULL && b != NULL && a->hash == b->hash) {
+            left++;
+            right++;
+        } else if (b == NULL || (a != NULL && a->hash < b->hash)) {
+            print_object('<', a->text);
+            left++;
+            different++;
+        } else {
+            print_object('>', b->text);
+            right++;
+            different++;
+        }
+    }
+    printf("objects %lu different %lu\n", (unsigned long)boards[0].count,
+           (unsigned long)different);
+    cp_board_workspace_release(&work[0]);
+    cp_board_workspace_release(&work[1]);
+    return different == 0U ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     CpError error;
     CpBoardWorkspace board;
     CpBatchRequest request;
+    if (argc == 4 && strcmp(argv[1], "compare") == 0) {
+        return compare(argv[2], argv[3]);
+    }
     if (argc != 4 && argc != 6) {
-        fprintf(stderr, "usage: copperline-board-batch <board> <edits> <output> [<project> <output>]\n");
+        fprintf(stderr, "usage: copperline-board-batch <board> <edits> <output> [<project> <output>]\n"
+                "       copperline-board-batch compare <board> <board>\n");
         return 2;
     }
     cp_error_clear(&error);
