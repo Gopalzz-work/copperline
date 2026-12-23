@@ -148,11 +148,12 @@ static void cut_unit(Body *b, unsigned unit, int64_t angle) // NOLINT(bugprone-e
 /* The point and the angle of a pin. Without an angle, the group is closed. */
 static CpKlibStatus take_end(Body *b, int64_t *angle)
 {
-    CpSexprToken token;
     CpKlibStatus status = cp_walk_point(&b->reader, &b->x, &b->y);
-    if (status == CP_KLIB_OK) {
-        status = cp_walk_next(&b->reader, &token);
+    if (status != CP_KLIB_OK) {
+        return status;
     }
+    CpSexprToken token;
+    status = cp_walk_next(&b->reader, &token);
     if (status != CP_KLIB_OK || token.kind == CP_SEXPR_TOKEN_CLOSE) {
         return status;
     }
