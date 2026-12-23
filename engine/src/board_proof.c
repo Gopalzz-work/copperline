@@ -92,6 +92,25 @@ static bool has_copper(const CpProofObjects *objects)
                   + objects->fills > 0U);
 }
 
+/* Objects that KiCad does not examine in one check. */
+static void judge_gaps(const CpProofInput *input, CpProofResult *result)
+{
+    const CpProofCopyFacts *copy = input->copy;
+    const struct {
+        const char *check;
+        size_t count;
+    } gaps[] = {
+        {"annular_width", copy->pad_stacks + copy->open_holes},
+        {"clearance", copy->text_boxes},
+        {"copper_edge_clearance", copy->hidden_rings},
+        {"hole_clearance", copy->loose_holes},
+        {"items_not_allowed", cp_proof_free_objects(input->rules, copy)}};
+    for (size_t i = 0U; i < sizeof gaps / sizeof gaps[0]; ++i) {
+        add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, gaps[i].check,
+                  gaps[i].count);
+    }
+}
+
 static void judge_board(const CpProofInput *input, CpProofResult *result)
 {
     if (!has_copper(&input->objects)) {
@@ -104,10 +123,7 @@ static void judge_board(const CpProofInput *input, CpProofResult *result)
     }
     add_count(result, CP_PROOF_FILLS_NOT_COPIED, CP_PROOF_NOT_CHECKED, "",
               input->copy->other_fills);
-    add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "annular_width",
-              input->copy->pad_stacks + input->copy->open_holes);
-    add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "clearance",
-              input->copy->text_boxes);
+    judge_gaps(input, result);
     if (cp_proof_mask_range(input->rules, input->copy, &input->project)) {
         add_problem(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "solder_mask_bridge");
     }
@@ -222,7 +238,11 @@ static bool with_gap(const CpProofInput *input, const char *key)
 {
     const CpProofCopyFacts *copy = input->copy;
     if (cp_text_is(key, "hole_to_hole")) {
-        return (bool)(copy->slots > 0U);
+        return (bool)(copy->slots > 0U || copy->apart_vias);
+    }
+    /* KiCad can read 30 degrees at a T junction as 60 degrees. */
+    if (cp_text_is(key, "track_angle")) {
+        return true;
     }
     if (cp_text_is(key, "starved_thermal")) {
         return (bool)(input->objects.fills > 0U

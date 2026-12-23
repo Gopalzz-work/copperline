@@ -35,7 +35,12 @@ typedef enum {
     NODE_KEEPOUT,
     NODE_MASK_EXPANSION,
     NODE_MASK_WEB,
-    NODE_FOOTPRINTS
+    NODE_FOOTPRINTS,
+    NODE_VIAS,
+    NODE_PADS,
+    NODE_CHAMFER,
+    NODE_NO_RINGS,
+    NODE_END_RINGS
 } Node;
 
 typedef struct {
@@ -78,7 +83,10 @@ static Node find_node(const char *text, Span name)
                  {"offset", NODE_OFFSET}, {"gr_text_box", NODE_TEXT_BOX},
                  {"fp_text_box", NODE_TEXT_BOX}, {"fp_text", NODE_TEXT},
                  {"property", NODE_TEXT}, {"keepout", NODE_KEEPOUT},
-                 {"footprints", NODE_FOOTPRINTS},
+                 {"footprints", NODE_FOOTPRINTS}, {"vias", NODE_VIAS},
+                 {"pads", NODE_PADS}, {"chamfer", NODE_CHAMFER},
+                 {"remove_unused_layers", NODE_NO_RINGS},
+                 {"keep_end_layers", NODE_END_RINGS},
                  {"pad_to_mask_clearance", NODE_MASK_EXPANSION},
                  {"solder_mask_margin", NODE_MASK_EXPANSION},
                  {"solder_mask_min_width", NODE_MASK_WEB}};
@@ -252,6 +260,10 @@ typedef struct {
     bool courtyard;
     bool no_copper;
     bool sized;
+    bool chamfer;
+    bool no_rings;
+    bool end_rings;
+    bool no_front;
     Pair size;
     Pair drill;
     Pair offset;
@@ -281,6 +293,14 @@ static void read_hole_part(const Walk *w, Parts *parts)
         parts->drill = read_pair(w);
     } else if (w->parent == NODE_DRILL && w->node == NODE_OFFSET) {
         parts->offset = read_pair(w);
+    } else if (direct && w->node == NODE_CHAMFER) {
+        parts->chamfer = true;
+    } else if (direct && w->node == NODE_NO_RINGS) {
+        parts->no_rings = (bool)!token_is(w, 3U, "no");
+    } else if (direct && w->node == NODE_END_RINGS) {
+        parts->end_rings = (bool)!token_is(w, 3U, "no");
+    } else if (w->parent == NODE_VIA && w->node == NODE_LAYERS) {
+        parts->no_front = (bool)!token_is(w, 3U, "\"F.Cu\"");
     } else {
         /* Not in a pad or a via. */
     }
@@ -292,22 +312,40 @@ static bool is_wider(int32_t size, int32_t drill, int32_t offset) // NOLINT(bugp
     return (bool)((int64_t)drill + 2 * shift > (int64_t)size);
 }
 
-/* Count a pad or a via with a hole that is not in its copper. Then forget its
- * sizes. */
-static void count_hole(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+static void forget_hole(Parts *parts)
 {
     static const Pair none = {0, 0};
+    parts->sized = false;
+    parts->chamfer = false;
+    parts->no_rings = false;
+    parts->end_rings = false;
+    parts->no_front = false;
+    parts->size = none;
+    parts->drill = none;
+    parts->offset = none;
+}
+
+/* A chamfer or a trapezoid has less copper than its size says. */
+static bool has_cut_corners(const Walk *w, const Parts *parts)
+{
+    return (bool)(w->node == NODE_PAD && (parts->chamfer || token_is(w, 5U, "trapezoid")));
+}
+
+/* Count a pad or a via with a hole that is not in its copper, and one without
+ * a ring on the front. Then forget its values. */
+static void count_hole(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+{
     const bool pad = (bool)(w->node == NODE_PAD && w->level == 3U
                             && token_is(w, 4U, "thru_hole"));
     if (pad || (w->node == NODE_VIA && w->level == 2U)) {
         facts->open_holes += is_wider(parts->size.x, parts->drill.x, parts->offset.x)
-            || is_wider(parts->size.y, parts->drill.y, parts->offset.y) ? 1U : 0U;
+            || is_wider(parts->size.y, parts->drill.y, parts->offset.y)
+            || has_cut_corners(w, parts) ? 1U : 0U;
+        facts->hidden_rings += parts->no_front
+            || (parts->no_rings && !parts->end_rings) ? 1U : 0U;
     }
     if (w->node == NODE_PAD || w->node == NODE_VIA) {
-        parts->sized = false;
-        parts->size = none;
-        parts->drill = none;
-        parts->offset = none;
+        forget_hole(parts);
     } else {
         read_hole_part(w, parts);
     }
@@ -348,6 +386,7 @@ static void count_pad(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
     const bool plain = token_is(w, 4U, "np_thru_hole");
     const bool plated = token_is(w, 4U, "thru_hole");
     facts->plain_holes += plain ? 1U : 0U;
+    facts->loose_holes += plain && !parts->copper ? 1U : 0U;
     facts->copper_pads += parts->copper && !plain ? 1U : 0U;
     facts->plated_holes += plated ? 1U : 0U;
     facts->pad_stacks += plated && parts->stack ? 1U : 0U;
@@ -357,10 +396,58 @@ static void count_pad(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
     parts->slot = false;
 }
 
-/* (via micro ...) */
-static bool is_microvia(const Walk *w)
+enum {
+    /* The number of B.Cu. It is larger than that of each inner layer. */
+    LAST_LAYER = 1000
+};
+
+/* The place of a copper layer in the board: 0 for "F.Cu", 1 for "In1.Cu". */
+static unsigned layer_place(const Walk *w, size_t token_number)
 {
-    return (bool)(w->node == NODE_VIA && w->level == 2U && token_is(w, 3U, "micro"));
+    CpBoardLexer lexer;
+    CpBoardToken token = {0};
+    unsigned place = 0U;
+    cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
+    for (size_t i = 0U; i < token_number; ++i) {
+        cp_board_lex_next(&lexer, &token);
+    }
+    const char *name = w->lexer.text + w->span.start + token.start;
+    if (token.len < 3U || name[1] == 'F') {
+        return 0U;
+    }
+    if (name[1] != 'I') {
+        return (unsigned)LAST_LAYER;
+    }
+    for (size_t i = 3U; i < token.len && i < 6U && name[i] >= '0' && name[i] <= '9'; ++i) {
+        place = place * 10U + (unsigned)(name[i] - '0');
+    }
+    return place;
+}
+
+/* The span of all vias: the lowest first layer and the highest last layer. If
+ * the first is below the last, two vias have no common layer. */
+typedef struct {
+    unsigned first;
+    unsigned last;
+} Vias;
+
+/* (via micro ... (layers "F.Cu" "In1.Cu")) */
+static void count_via(const Walk *w, Vias *vias, CpProofCopyFacts *facts)
+{
+    if (w->node == NODE_VIA && w->level == 2U) {
+        const bool micro = token_is(w, 3U, "micro");
+        facts->microvias += micro ? 1U : 0U;
+        facts->partial_vias += micro || token_is(w, 3U, "blind")
+            || token_is(w, 3U, "buried") ? 1U : 0U;
+    } else if (w->node == NODE_LAYERS && w->parent == NODE_VIA) {
+        const unsigned first = layer_place(w, 3U);
+        const unsigned last = layer_place(w, 4U);
+        vias->first = first > vias->first ? first : vias->first;
+        vias->last = last < vias->last ? last : vias->last;
+        facts->apart_vias = (bool)(vias->last < vias->first);
+    } else {
+        /* Not a via. */
+    }
 }
 
 /* Count the footprints without a graphic on a courtyard layer, but not the test
@@ -410,11 +497,14 @@ static void read_mask(const Walk *w, CpProofCopyFacts *facts)
     }
 }
 
-/* (keepout ... (footprints not_allowed)) */
-static bool is_part_area(const Walk *w)
+/* (keepout ... (vias not_allowed) (pads not_allowed) (footprints not_allowed)) */
+static void count_area(const Walk *w, CpProofCopyFacts *facts)
 {
-    return (bool)(w->node == NODE_FOOTPRINTS && w->parent == NODE_KEEPOUT
-                  && token_is(w, 3U, "not_allowed"));
+    if (w->parent == NODE_KEEPOUT && token_is(w, 3U, "not_allowed")) {
+        facts->part_areas += w->node == NODE_FOOTPRINTS ? 1U : 0U;
+        facts->via_areas += w->node == NODE_VIAS ? 1U : 0U;
+        facts->pad_areas += w->node == NODE_PADS ? 1U : 0U;
+    }
 }
 
 bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
@@ -425,6 +515,7 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
     static const CpProofCopyFacts none = {0};
     static const Parts no_parts = {0};
     Parts parts = no_parts;
+    Vias vias = {0U, (unsigned)LAST_LAYER};
     cp_error_clear(error);
     *facts = none;
     begin_walk(&w, text, len);
@@ -434,9 +525,9 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
         count_pad(&w, &parts, facts);
         count_courtyard(&w, &parts, facts);
         read_mask(&w, facts);
-        facts->part_areas += is_part_area(&w) ? 1U : 0U;
+        count_area(&w, facts);
         facts->text_boxes += is_text_box(&w) ? 1U : 0U;
-        facts->microvias += is_microvia(&w) ? 1U : 0U;
+        count_via(&w, &vias, facts);
         count_hole(&w, &parts, facts);
         count_fill(&w, &parts, facts);
     }

@@ -1636,6 +1636,105 @@ static void test_open_holes(void)
           && problem(CP_PROOF_NOT_EXAMINED, "annular_width")->count == 2U, "an open hole");
 }
 
+/* Vias and holes that KiCad leaves out of a check, or measures at another
+ * place. The numbers are those of the facts in the order below. */
+static void test_left_out(void)
+{
+#define PAD(type, rest) "(footprint \"f\" (pad \"1\" thru_hole " type " (size 2 2) (drill 1) " rest "))"
+#define PLAIN(layers) "(footprint \"f\" (pad \"\" np_thru_hole circle (size 1 1) (drill 1) (layers " layers ")))"
+#define VIA(type, layers) "(via " type " (size 0.6) (drill 0.3) (layers " layers "))"
+    static const struct {
+        const char *objects;
+        size_t open;
+        size_t rings;
+        size_t loose;
+        size_t partial;
+        bool apart;
+    } cases[] = {
+        {PAD("trapezoid", "(layers \"*.Cu\")"), 1U, 0U, 0U, 0U, false},
+        {PAD("roundrect", "(chamfer_ratio 0.5) (chamfer top_left)"), 1U, 0U, 0U, 0U, false},
+        {PAD("roundrect", "(roundrect_rratio 0.25)"), 0U, 0U, 0U, 0U, false},
+        {PAD("circle", "(remove_unused_layers yes) (keep_end_layers no)"), 0U, 1U, 0U, 0U, false},
+        {PAD("circle", "(remove_unused_layers yes) (keep_end_layers yes)"), 0U, 0U, 0U, 0U, false},
+        {PAD("circle", "(remove_unused_layers no)"), 0U, 0U, 0U, 0U, false},
+        {PAD("circle", "(remove_unused_layers yes)") PAD("circle", ""), 0U, 1U, 0U, 0U, false},
+        {PLAIN("\"*.Mask\""), 0U, 0U, 1U, 0U, false},
+        {PLAIN("\"*.Cu\" \"*.Mask\""), 0U, 0U, 0U, 0U, false},
+        {VIA("", "\"F.Cu\" \"B.Cu\""), 0U, 0U, 0U, 0U, false},
+        {VIA("blind", "\"F.Cu\" \"In1.Cu\""), 0U, 0U, 0U, 1U, false},
+        {VIA("blind", "\"In2.Cu\" \"B.Cu\""), 0U, 1U, 0U, 1U, false},
+        {VIA("micro", "\"F.Cu\" \"In1.Cu\"") VIA("buried", "\"In1.Cu\" \"In10.Cu\""),
+         0U, 1U, 0U, 2U, false},
+        {VIA("micro", "\"F.Cu\" \"In1.Cu\"") VIA("buried", "\"In2.Cu\" \"In10.Cu\""),
+         0U, 1U, 0U, 2U, true},
+        {VIA("buried", "\"In10.Cu\" \"B.Cu\"") VIA("", "\"F.Cu\" \"B.Cu\"")
+         VIA("buried", "\"In2.Cu\" \"In9.Cu\""), 0U, 2U, 0U, 2U, true}};
+#undef PAD
+#undef PLAIN
+#undef VIA
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpProofCopyFacts found;
+        const int len = snprintf(scratch, sizeof scratch, "(kicad_pcb %s)", cases[i].objects);
+        check(len > 0 && cp_proof_scan(scratch, (size_t)len, &found, &error), "scan");
+        check(found.open_holes == cases[i].open && found.hidden_rings == cases[i].rings
+              && found.loose_holes == cases[i].loose && found.partial_vias == cases[i].partial
+              && found.apart_vias == cases[i].apart, cases[i].objects);
+    }
+}
+
+/* The rule areas of the board and of a footprint. */
+static void test_areas(void)
+{
+    static const char text[] = "(kicad_pcb (zone (keepout (tracks not_allowed)"
+        " (vias not_allowed) (pads allowed) (footprints allowed)))"
+        " (footprint \"f\" (zone (keepout (vias allowed) (pads not_allowed)))))";
+    CpProofCopyFacts found;
+    check(cp_proof_scan(text, sizeof text - 1U, &found, &error), "scan");
+    check_count(found.via_areas, 1U, "areas for vias");
+    check_count(found.pad_areas, 1U, "areas for pads");
+    check_count(found.part_areas, 0U, "areas for footprints");
+}
+
+static bool is_gap(const char *key)
+{
+    return (bool)(result.verdict == CP_PROOF_NOT_CHECKED
+                  && state(key) == CP_PROOF_CHECK_NOT_CHECKED
+                  && problem(CP_PROOF_NOT_EXAMINED, key) != NULL);
+}
+
+static void test_left_out_result(void)
+{
+    reset();
+    copy.hidden_rings = 1U;
+    copy.loose_holes = 1U;
+    judge_needs();
+    check(is_gap("copper_edge_clearance") && is_gap("hole_clearance")
+          && problem(CP_PROOF_NOT_EXAMINED, "items_not_allowed") == NULL, "rings and holes");
+    copy.pad_areas = 1U;
+    judge_needs();
+    check(is_gap("items_not_allowed"), "an area for pads");
+    reset();
+    copy.partial_vias = 2U;
+    judge_needs();
+    check(result.verdict == CP_PROOF_PASS, "blind vias");
+    copy.via_areas = 1U;
+    judge_needs();
+    check(is_gap("items_not_allowed")
+          && problem(CP_PROOF_NOT_EXAMINED, "items_not_allowed")->count == 2U,
+          "an area for vias");
+    reset();
+    copy.loose_holes = 1U;
+    set_rules("(version 1)\n(rule \"a\" (constraint disallow hole))");
+    judge_needs();
+    check(is_gap("items_not_allowed"), "a rule for holes");
+    reset();
+    copy.apart_vias = true;
+    set_rules("(version 1)\n(rule \"a\" (constraint track_angle (min 45)))");
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_UNPROVEN
+          && state("track_angle") == CP_PROOF_CHECK_UNPROVEN, "vias apart and an angle");
+}
+
 /* A zone can be on a layer without copper. It has no copy. */
 static void test_other_layers(void)
 {
@@ -2300,6 +2399,9 @@ int main(void)
     test_fill_values();
     test_open_holes();
     test_other_layers();
+    test_left_out();
+    test_areas();
+    test_left_out_result();
     test_mask_range();
     test_microvia();
     test_pair_clearance();

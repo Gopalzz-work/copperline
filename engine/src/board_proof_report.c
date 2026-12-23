@@ -153,7 +153,7 @@ static const struct {
     {"negative_clearance",
      "The project has a clearance below 0 for this check, and KiCad then does not do the check. Set the clearance to 0 or more."},
     {"not_examined",
-     "KiCad does not examine all objects or distances of the board in this check: a plated pad with other sizes on other layers, a hole that is not in its copper, a text box on copper near a pad, or copper near a solder mask opening."},
+     "KiCad does not examine all objects or distances of the board in this check: a plated pad with other sizes on other layers, a hole that is not in its copper or on no copper layer, a via or pad without a ring on the front, a blind via in a rule area, a text box on copper near a pad, or copper near a solder mask opening."},
     {"unknown_check", "The report has a check that Copperline does not know."}
 };
 

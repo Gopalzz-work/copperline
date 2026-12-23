@@ -31,11 +31,22 @@ typedef struct {
     /* Plated pads and vias with a hole that is not in their copper. KiCad takes
      * the width of the ring without its sign. */
     size_t open_holes;
+    /* Plated pads and vias that possibly have no ring on the front. KiCad then
+     * measures the distance from the hole to the board edge. */
+    size_t hidden_rings;
+    /* Holes without copper that are on no copper layer. */
+    size_t loose_holes;
+    /* Blind, buried and microvias. */
+    size_t partial_vias;
+    /* Two vias have no common layer. */
+    bool apart_vias;
     size_t text_boxes;
     size_t slots;
     size_t no_courtyard;
-    /* Rule areas that forbid footprints. */
+    /* Rule areas that forbid footprints, vias and pads. */
     size_t part_areas;
+    size_t via_areas;
+    size_t pad_areas;
     /* The smallest expansion of the solder mask above 0, and the minimum width of
      * its webs, in nanometres. They are 0 if the board has none. */
     int64_t mask_expansion;

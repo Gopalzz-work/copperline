@@ -50,7 +50,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `ignored` | The project gives it the severity `ignore`. |
 | `no_objects` | The board has no object for it. |
 | `no_rule` | KiCad does it only with a custom rule, and there is none. |
-| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out, or if a rule gives a thermal gap or a spoke width. |
+| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out, or if a rule gives a thermal gap, a spoke width or a track angle. |
 | `not_checked` | Its list is cut, the canary did not fire, a stricter check is missing, or one of the problems above is about its limit. |
 
 A check is mandatory if KiCad gives it the severity `error` by default. Some older projects, and some templates of KiCad, have the severity `ignore` for `npth_inside_courtyard` and `pth_inside_courtyard`. Give them the severity `error`, or the result is `fail`. The checks for a missing, extra or duplicate footprint and for a different net or symbol are mandatory too. A finding of a mandatory check blocks a release with each severity. A check that Copperline does not know is mandatory.
@@ -172,8 +172,20 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | Object | Check | Result of Copperline |
 | --- | --- | --- |
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
-| A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad, or a via with less copper on an inner layer: KiCad takes the width of the ring without its sign. For a pad with a custom shape, only the anchor counts as copper | `annular_width` | `not_examined` |
+| A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad, or a via with less copper on an inner layer: KiCad takes the width of the ring without its sign. For a pad with a custom shape, only the anchor counts as copper. A trapezoid and a pad with a chamfer always count | `annular_width` | `not_examined` |
+| A hole without plating (`np_thru_hole`) that has a ring of copper | `annular_width` | Not reported |
+| A plated pad or a via that possibly has no ring on the front: the unused rings are removed and not kept on the end layers, or the via does not start on `F.Cu`. KiCad then measures from the hole, not from the rings on the other layers | `copper_edge_clearance` | `not_examined` |
+| A hole without plating that is on no copper layer, for example `*.Mask` only | `hole_clearance`, also with a rule for `physical_hole_clearance`. `items_not_allowed`, if a rule area forbids pads or a rule has `disallow` | `not_examined` |
+| A blind, buried or microvia in a rule area that forbids vias by its settings. A rule for `disallow via` with `intersectsArea` finds it | `items_not_allowed` | `not_examined` |
+| A via, if the board has two vias without a common layer. KiCad stops its search at the first via that has no common layer | `hole_to_hole`, `drilled_holes_colocated` | `unproven` for `hole_to_hole` |
+| The angle of two tracks at a T junction or a crossing: KiCad can read 30 degrees as 60 degrees, and the opposite. It does not examine an arc, or two ends with a small gap | `track_angle` | `unproven` |
+| Text, a table or a dimension on copper near or on the hole of a pad | `hole_clearance` | Not reported |
+| The second drill of a hole: a counterbore, a countersink or a backdrill | `hole_clearance` | Not reported |
+| A hole without plating near the board edge | `copper_edge_clearance` | Not reported |
+| A line on the layer `Margin`, with a rule for `physical_clearance` | `clearance` | Not reported |
 | A line, an arc or another graphic on copper, also with a net | `track_width` | Not reported |
+| A zone on a solder mask layer, and the opening of a hole without plating | `solder_mask_bridge` | Not reported |
+| Two graphics on the silkscreen, both of the board or both of one footprint | `silk_overlap` | Not reported |
 | A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
 | Copper near an opening of the solder mask, if an opening is larger than its copper and the clearance from the mask to copper is more than this difference plus the minimum width of a web | `solder_mask_bridge` | `not_examined` |
 | Two objects that both have an opening of the solder mask, for example two pads: KiCad compares them with the minimum width of a web, not with the clearance from the mask to copper | `solder_mask_bridge` | Not reported |
@@ -182,7 +194,7 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
-| Two objects of the same net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
+| Two objects of the same net, or two objects without a net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
 | Two parts of the filled area of one zone, with a rule that has a condition on `B` | `clearance`, for a rule for `physical_clearance` | Not reported |
 | A narrow part of copper that is shorter than the limit. On our board KiCad found a neck of 0.4 mm x 4 mm with a limit of 3 mm, not of 5 mm | `connection_width` | `unproven` |
 | Two microvias | `hole_to_hole` | Not reported |
@@ -252,7 +264,7 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | B5: one misspelled constraint | `installed_board_proof_broken_rules` |
 | B6: an ignored check and an exclusion | `installed_board_proof_ignored` |
 | L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_changed_board`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
-| Objects that KiCad does not examine | `installed_board_proof_not_examined`, `unit_board_proof` |
+| Objects that KiCad does not examine | `installed_board_proof_not_examined`, `installed_board_proof_left_out`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.

@@ -138,6 +138,36 @@ static void open_checks(CpProofNeeds *needs, bool all)
     }
 }
 
+/* KiCad stops only through vias at a rule area for vias, and only pads on a
+ * copper layer at one for pads. */
+size_t cp_proof_free_objects(const CpRules *rules, const CpProofCopyFacts *copy)
+{
+    const bool pads = (bool)(copy->pad_areas > 0U || cp_proof_uses_type(rules, "disallow"));
+    return (copy->via_areas > 0U ? copy->partial_vias : 0U)
+           + (pads ? copy->loose_holes : 0U);
+}
+
+/* Open the checks that do not examine an object of the board. */
+static void open_gaps(CpProofNeeds *needs, const CpRules *rules,
+                      const CpProofCopyFacts *copy)
+{
+    if (copy->pad_stacks + copy->open_holes > 0U) {
+        open_type(needs, "annular_width");
+    }
+    if (copy->text_boxes > 0U) {
+        open_type(needs, "clearance");
+    }
+    if (copy->hidden_rings > 0U) {
+        open_type(needs, "edge_clearance");
+    }
+    if (copy->loose_holes > 0U) {
+        open_type(needs, "hole_clearance");
+    }
+    if (cp_proof_free_objects(rules, copy) > 0U) {
+        open_type(needs, "disallow");
+    }
+}
+
 CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
                             const CpProofCopyFacts *copy,
                             const CpProofProject *project)
@@ -169,12 +199,7 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
     if (project->small_microvia && copy->microvias > 0U) {
         open_type(&needs, "via_diameter");
     }
-    if (copy->pad_stacks + copy->open_holes > 0U) {
-        open_type(&needs, "annular_width");
-    }
-    if (copy->text_boxes > 0U) {
-        open_type(&needs, "clearance");
-    }
+    open_gaps(&needs, rules, copy);
     if (cp_proof_silk_range(rules, project)) {
         open_type(&needs, "silk_clearance");
     }

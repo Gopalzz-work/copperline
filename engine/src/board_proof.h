@@ -227,6 +227,8 @@ bool cp_proof_moved_rule(const CpRulesFacts *facts, const CpProofCopyFacts *copy
                          size_t type);
 /* A rule has a constraint of this type. */
 bool cp_proof_uses_type(const CpRules *rules, const char *type);
+/* The number of vias and holes that KiCad does not stop at a rule area. */
+size_t cp_proof_free_objects(const CpRules *rules, const CpProofCopyFacts *copy);
 /* The clearance of copper to an opening of the solder mask is larger than the
  * distance in which KiCad looks for copper. */
 bool cp_proof_mask_range(const CpRules *rules, const CpProofCopyFacts *copy,
