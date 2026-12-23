@@ -120,6 +120,9 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_verdict.c
   engine/src/check_report.c
   engine/src/check_cli.c
+  engine/src/sim_result.c
+  engine/src/sim_report.c
+  engine/src/sim_tool.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -135,6 +138,9 @@ add_library(copperline_core STATIC
   ${COPPERLINE_CORE_SOURCES}
   ${COPPERLINE_PLATFORM_SOURCE})
 target_include_directories(copperline_core PUBLIC engine/include PRIVATE engine/src)
+if(UNIX)
+  target_link_libraries(copperline_core PUBLIC m)
+endif()
 if(WIN32)
   target_link_libraries(copperline_core PUBLIC ntdll advapi32)
   if(MSVC)
@@ -429,7 +435,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation)
+      snapshot_compare expectation sim_result)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
