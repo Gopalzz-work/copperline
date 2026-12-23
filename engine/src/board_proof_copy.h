@@ -65,8 +65,9 @@ typedef struct {
 } CpProofCopyFacts;
 
 /* True if a text can use the git revision, the path of its board file, the name of
- * the design variant, a time or a random number, such as "${VCSHASH}" and "@{vcsbranch()}". A name that is made of parts, such as
- * "${VCS${X}}", counts too, because its value is not known here. */
+ * the design variant, a time or a random number, such as "${VCSHASH}" and
+ * "@{vcsbranch()}". A name that is made of parts, such as "${VCS${X}}", counts
+ * too, because its value is not known here. */
 bool cp_proof_place_text(const char *text, size_t len);
 
 /* False if a word before the quoted text says that KiCad does not draw it: the
