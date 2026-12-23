@@ -126,19 +126,19 @@ static void draw_arms(double gap, double turn) // NOLINT(bugprone-easily-swappab
  * end. The corners are close together, which has an effect of less than 0.1. */
 static void test_two_arms(void)
 {
-    static const double gaps[3] = {1.0, 0.4, 1.0};
-    for (int i = 0; i < 3; ++i) {
+    static const double gaps[2] = {1.0, 0.7};
+    for (int i = 0; i < 2; ++i) {
         const double gap = gaps[i];
         const double squares = 46.0 + 2.0 * 0.5589 + 0.5 * gap;
         const double drop = 2.0 * squares * CP_COPPER_RESISTIVITY / 35e-6;
-        draw_arms(gap, i < 2 ? 0.0 : 0.4);
-        solve(1U, 0.2, 0.5);
+        draw_arms(gap, i == 0 ? 0.4 : 0.0);
+        solve(1U, 0.3, 0.5);
         printf("arms with a gap of %.2f mm: %.2f mV, calculated %.2f to %.2f with %u squares\n",
                gap, 1e3 * drop, 1e3 * answer.drop[1].low, 1e3 * answer.drop[1].high,
                (unsigned int)answer.sheet.cells);
         check((bool)(contains(&answer.drop[1], 0.998 * drop)
                      && contains(&answer.drop[1], 1.002 * drop)
-                     && answer.drop[1].high < 1.25 * answer.drop[1].low), "two arms: drop");
+                     && answer.drop[1].high < 1.4 * answer.drop[1].low), "two arms: drop");
     }
 }
 

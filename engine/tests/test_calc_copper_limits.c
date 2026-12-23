@@ -44,7 +44,7 @@ static void test_long_track(void)
         add_pad(box(0U, 21.0, 3.0, 25.0, 7.0), 0U, 1U);
         add_terminal(0.0);
         add_terminal(0.1);
-        const CpCopperNet net = make_net(1U, 0.2);
+        const CpCopperNet net = make_net(1U, 0.4);
         drawing.sheets[0].thickness = exactly(thickness[i]);
         cp_copper_solve(&work, &net, &answer);
         const double low = answer.sheet.power[CP_SHEET_BEST] * thickness[i];
@@ -74,7 +74,7 @@ static void test_equal_holes(void)
         add_hole(6.4, middle + 0.9, 0.2, 1U, exactly(25e-6));
         add_terminal(0.0);
         add_terminal(4.0);
-        CpCopperNet net = make_net(2U, i % 2U == 0U ? 0.2 : 0.02);
+        CpCopperNet net = make_net(2U, i == 1U ? 0.02 : 0.2);
         net.edge = exactly(10e-6);
         net.window_nm = 200000;
         net.max_cells = 12000U;

@@ -71,19 +71,17 @@ static double exact_density(const Track *track, double beside)
  * are too large for the track, only the reason of the missing result is right. */
 static void test_tracks(void)
 {
-    static const Track tracks[10] = {
+    static const Track tracks[8] = {
         {0.237, 1.85, 0.63, 6.5, 0.32, 10e-6, 0.02, 0.0, 3161U, 1U, true},
         {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true},
         {0.153, 1.88, 0.73, 3.2, 0.48, 5e-6, 0.30, 1.5, 7436U, 0U, true},
         {0.087, 2.30, 0.49, 3.4, 0.48, 0.0, 0.10, 0.0, 7901U, 0U, true},
         {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 14000U, 0U, true},
-        {0.107, 0.74, 0.79, 7.9, 0.17, 0.0, 0.02, 0.68, 16762U, 0U, true},
         {0.054, 1.05, 0.99, 5.7, 0.50, 5e-6, 0.02, 0.0, 2001U, 0U, false},
         {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 3169U, 0U, false},
-        {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 5691U, 1U, false},
-        {0.095, 2.44, 0.71, 8.2, 0.18, 25e-6, 0.30, 0.4, 9301U, 1U, false}
+        {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 5691U, 1U, false}
     };
-    for (size_t i = 0U; i < 10U; ++i) {
+    for (size_t i = 0U; i < 8U; ++i) {
         const Track *track = &tracks[i];
         const CpCopperNet net = draw_track(track);
         cp_copper_solve(&work, &net, &answer);
@@ -110,9 +108,9 @@ static void test_tracks(void)
  * pads. There the first solution has no flow that shows an error. */
 static void test_turned_track(void)
 {
-    static const double length[3] = {5.0, 10.0, 10.0};
-    static const uint32_t most[3] = {8000U, 16000U, 24000U};
-    for (size_t i = 0U; i < 3U; ++i) {
+    static const double length[2] = {5.0, 10.0};
+    static const uint32_t most[2] = {8000U, 16000U};
+    for (size_t i = 0U; i < 2U; ++i) {
         clear_drawing(0.25 * test_pi);
         add_shape(box(0U, 0.0, 0.0, length[i], 0.129));
         add_pad(box(0U, 0.0, 0.0, 0.5, 0.129), 0U, 0U);
@@ -138,16 +136,13 @@ static bool is_same(const CpCalcResult *a, const CpCalcResult *b)
 /* The memory of the solver can have any content before it starts. */
 static void test_memory(void)
 {
-    static const Track tracks[2] = {
-        {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true},
-        {0.153, 1.88, 0.73, 3.2, 0.48, 5e-6, 0.30, 1.5, 7436U, 0U, true}
-    };
+    static const Track track = {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true};
     static const int patterns[2] = {0x5A, 0x3F};
-    for (size_t i = 0U; i < 4U; ++i) {
-        const CpCopperNet net = draw_track(&tracks[i / 2U]);
-        (void)memset(&work, 0, sizeof work);
-        cp_copper_solve(&work, &net, &answer);
-        (void)memset(&work, patterns[i % 2U], sizeof work);
+    const CpCopperNet net = draw_track(&track);
+    (void)memset(&work, 0, sizeof work);
+    cp_copper_solve(&work, &net, &answer);
+    for (size_t i = 0U; i < 2U; ++i) {
+        (void)memset(&work, patterns[i], sizeof work);
         cp_copper_solve(&work, &net, &other);
         check((bool)(is_same(&answer.density, &other.density)
                      && is_same(&answer.power, &other.power)

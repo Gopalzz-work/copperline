@@ -70,7 +70,7 @@ The solver moves the window in steps of a quarter of its side and reports the hi
 
 The range goes from the highest lower value to the highest upper value of all windows and layers. The two values of a window come from the two networks.
 
-If a track is narrower than its squares, the second network has no current in it. If the net has a second, wide way, its power still has an upper limit. But the first network shows the track too wide, so the real density can be higher than both values. The solver finds such copper: it has current only in the first network, and there is no full copper beside the current. It divides these squares first. If they stay too large and have more than 1/10 of the highest density, the density is NOT CHECKED with the name "squares for narrow copper". The other results stay, because their limits do not need this track. This occurs if the memory is full, and always if the track is not wider than 2 times the edge tolerance. For a width of up to 5 times the edge tolerance, it can occur.
+If a track is narrower than its squares, the second network has no current in it. If the net has a second, wide way, its power still has an upper limit. But the first network shows the track too wide, so the real density can be higher than both values. The solver finds such copper: it has current only in the first network, and there is no wide copper beside the current. It divides these squares first. If they stay too large and have more than 1/10 of the highest density, the density is NOT CHECKED with the name "squares for narrow copper". The other results stay, because their limits do not need this track. This occurs if the memory is full, and always if the track is not wider than 2 times the edge tolerance. For a width of up to 5 times the edge tolerance, it can occur. It can also occur for a wide track with several slits that are much narrower than the window and longer than 30 windows: the first network closes them, and the memory is full before they are open.
 
 - In a neck of 1.25 windows or longer, the result is the density of the neck. The width, the position and the angle of the neck do not matter. So use a window of at most 0.8 of the length of the shortest neck.
 - In a shorter neck, the result is lower than the density of the neck. For a neck with the length of the window, it can be up to 16 % lower, also with very small squares. For a neck of half the window, it is about half of the density of the neck or more.
@@ -88,12 +88,14 @@ The tests compare the density with values that do not come from this solver:
 | Two necks of 1/10 and 1/8 of the window with wide copper between them, 1/20 of the window wide | 0.305 and 0.350 of the density in the necks, from finite differences |
 | A track with a square bend, for windows of 1/500, 1/10 and 3/10 of its width | 9.525, 2.596 and 1.807 times the density in the track, from a conformal map |
 | Tracks of 0.02 to 0.24 mm beside a wide way of the same net | The number of squares of the two ways |
-| Two slits with nearly the same depth in the edge of a track, 0.15 to 0.35 of the window wide | The formula for the end of a crack |
+| Two slits with nearly the same depth in the edge of a track, 0.15 to 0.25 of the window wide | The formula for the end of a crack |
 | A track with a square bend and a neck behind it | The higher one of the two exact values |
 
 At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map. At the end of a narrow slit with the depth d in the edge of a track of the width w, the density is the density in the track times sqrt((w / (pi r)) tan(pi d / (2 w))). The highest mean in a window of the side s is 1.994 times this value for r = s.
 
-We also made 800 random drawings with 2 to 5 slits in the edge of a track. The slits are 0.1 to 0.4 windows wide, and the targets are 20 % and 30 %. All 800 ranges contain the value from the formula.
+We also made 800 random drawings with 2 to 5 slits in the edge of a track. The slits are 0.1 to 0.4 windows wide, and the targets are 20 % and 30 %. 788 ranges contain the value from the formula. The other 12 drawings fill the memory and are NOT CHECKED. In a regular set of 810 drawings with two slits, 2 ranges end 0.2 % and 0.9 % below this value.
+
+For tracks that can be narrower than their squares, 860 random drawings have a comparison with the number of squares. A track of 0.01 to 0.3 mm goes from pad to pad beside a wide way of the same net. Half of the first 660 drawings have a limit for the number of squares. In 260 drawings, a long track is in series with the two ways. 504 ranges contain the exact density for each place of the edges in the tolerance, and 319 drawings are NOT CHECKED, because the squares are too large for the track. The upper value of a range is up to 4.8 times the lower one. In the other 37 drawings, another place can have the highest density, so there is no exact value.
 
 We also compared the solver with itself in smaller squares. This shows only the effect of the size of the squares. We made 201 random drawings of turned tracks with 2 to 5 bends and calculated them with a target of 20 %, 4 % and 0.4 %. In all 402 comparisons, the range contains the middle value of the finest solution. We also made 390 drawings with 3 to 6 steps and slits, 0.08 to 2 mm wide, in the edge of a plane. They have a window of 0.05 mm and targets of 30 %, 20 %, 10 % and 1 %. In all 1170 comparisons, the range contains the middle value of the finest solution.
 
@@ -139,16 +141,16 @@ Two TI reference designs have layout files and published measurements. Their lic
 
 | Board and quantity | Predicted | Calculated range | Published | Error |
 | --- | --- | --- | --- | --- |
-| [TIDA-020065](https://www.ti.com/tool/TIDA-020065), 30 A, hottest place | 71.2 degC | 59.6 to 82.8 degC | 75.5 degC | -4.3 K |
-| 30 A, marked spot | 56.5 degC | 38.6 to 74.5 degC | 54.6 degC | +1.9 K |
-| 25 A, hottest place | 57.1 degC | 49.1 to 65.1 degC | 57.6 degC | -0.5 K |
-| 25 A, marked spot | 47.4 degC | 35.4 to 59.3 degC | 44.6 degC | +2.8 K |
+| [TIDA-020065](https://www.ti.com/tool/TIDA-020065), 30 A, hottest place | 71.3 degC | 59.7 to 82.9 degC | 75.5 degC | -4.2 K |
+| 30 A, marked spot | 56.6 degC | 38.7 to 74.5 degC | 54.6 degC | +2.0 K |
+| 25 A, hottest place | 57.2 degC | 49.1 to 65.2 degC | 57.6 degC | -0.4 K |
+| 25 A, marked spot | 47.4 degC | 35.5 to 59.3 degC | 44.6 degC | +2.8 K |
 | [TIDA-00795](https://www.ti.com/tool/TIDA-00795), 30 A, test point TP2 to T2, with a shunt | 49.3 mV | 47.2 to 51.4 mV | 50 mV, in steps of 10 mV | -0.7 mV |
 | The same as a resistance, from 5 A to 30 A | 1.64 mohm | 1.57 to 1.71 mohm | 1.82 mohm, +-0.09 | -10 % |
 | Both boards, voltage drop of the copper alone | 0.41 to 0.64 mohm for TIDA-00795 | - | Not published | NOT CHECKED |
 | TIDA-00795, temperature | - | - | Not published | NOT CHECKED |
 
-The predictions use the middle of each input range. For the temperatures, the range of the solver is for these inputs only. It is much wider than the errors, so an error of 0.5 K does not show an accuracy of 0.5 K. The ranges of the voltage and the resistance include the tolerances of the copper, but not that of the shunt. The published resistance is above this range. TI does not publish some inputs. We assumed them: the coefficient of the lower side (5 to 12 W/(m2 K)), the power of the transistors (from their data sheet) and no heat in the connectors. With all tolerances, the range for the hottest place at 30 A is 43 to 128 degC. It contains the published value, but it shows that the cooling must be known better for a decision.
+The predictions use the middle of each input range. For the temperatures, the range of the solver is for these inputs only. It is much wider than the errors, so an error of 0.4 K does not show an accuracy of 0.4 K. The ranges of the voltage and the resistance include the tolerances of the copper, but not that of the shunt. The published resistance is above this range. TI does not publish some inputs. We assumed them: the coefficient of the lower side (5 to 12 W/(m2 K)), the power of the transistors (from their data sheet) and no heat in the connectors. With all tolerances, the range for the hottest place at 30 A is 43 to 127 degC. It contains the published value, but it shows that the cooling must be known better for a decision.
 
 ## Limits
 

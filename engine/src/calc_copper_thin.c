@@ -6,7 +6,8 @@
 enum {
     BESIDE = 9,  /* A square and the ones around it, or 8 directions. */
     STEPS = 100, /* More than the longest way has. */
-    REACH = 3    /* The length of a way in squares, and 5 times the edge tolerance. */
+    REACH = 3,   /* The way through partial squares: this many, and 5 times the edge tolerance. */
+    WIDE = 10    /* A way through this many squares of full copper is not in narrow copper. */
 };
 
 /* A square of full copper is lost if the worst solution has less than this part of the flow
@@ -50,7 +51,7 @@ static void find_direction(const CpSheetWork *work, uint32_t leaf, double along[
 }
 
 /* Follow the copper from the middle of a leaf in a direction. True if the way comes to a
- * square of full copper that is not lost. */
+ * square of full copper that is not lost, or goes through much full copper. */
 static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
                          uint32_t leaf, const int32_t direction[2])
 {
@@ -58,20 +59,24 @@ static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem,
     const uint64_t bit = UINT64_C(1) << layer;
     int64_t x = (int64_t)tree->cells[leaf].x + cp_tree_size(tree, leaf) / 2;
     int64_t y = (int64_t)tree->cells[leaf].y + cp_tree_size(tree, leaf) / 2;
-    int64_t way = 0;
+    int64_t cut = 0; /* The length of the way in squares that are only partly copper. */
+    int64_t full = 0;
     int64_t largest = 0;
     uint32_t cell = leaf;
     for (int i = 0; i < STEPS && cell != CP_TREE_NONE; ++i) {
         const int32_t size = cp_tree_size(tree, cell);
+        const bool inside = (bool)((tree->cells[cell].inside & bit) != 0U);
         largest = size > largest ? size : largest;
         if ((tree->cells[cell].touch & bit) == 0U
-            || way > REACH * largest + 5 * (int64_t)problem->edge_nm) {
+            || cut > REACH * largest + 5 * (int64_t)problem->edge_nm) {
             return false;
         }
-        if ((tree->cells[cell].inside & bit) != 0U && !is_lost(work, cell)) {
+        cut += inside ? 0 : size / 2;
+        full += inside ? size / 2 : 0;
+        if (full >= WIDE * (int64_t)cp_tree_size(tree, leaf)
+            || (inside && !is_lost(work, cell))) {
             return true;
         }
-        way += size / 2;
         x += (int64_t)direction[0] * (size / 2);
         y += (int64_t)direction[1] * (size / 2);
         cell = cp_tree_find(tree, x, y);
@@ -80,7 +85,9 @@ static bool meets_copper(const CpSheetWork *work, const CpSheetProblem *problem,
 }
 
 /* The squares at the edge of wide copper have no flow in the worst solution, but they are
- * beside full copper, seen across their flow. Narrow copper has nothing beside its flow. */
+ * beside full copper, seen across their flow. Narrow copper has nothing beside its flow.
+ * If the best solution closes a slit, also the full copper beside it is lost. But this
+ * copper is wide. */
 static bool is_thin(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
                     uint32_t leaf)
 {
