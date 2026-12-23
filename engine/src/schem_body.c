@@ -179,14 +179,23 @@ static CpKlibStatus take_hide(Body *b, bool *hidden)
 }
 
 /* The reader is after the word pin. A pin of unit 0 belongs to all units. No
- * wire comes to a hidden pin inside the body, so this pin does not cut it. */
+ * wire comes to a hidden pin of the type no_connect, so it does not cut the
+ * body. Another hidden pin can have a net, for example a passive pin. */
 static CpKlibStatus take_pin(Body *b)
 {
+    CpSexprToken type;
+    CpKlibStatus status = cp_walk_next(&b->reader, &type);
+    if (status != CP_KLIB_OK || type.kind == CP_SEXPR_TOKEN_CLOSE) {
+        return status;
+    }
+    if (type.kind != CP_SEXPR_TOKEN_ATOM) {
+        return CP_KLIB_MALFORMED;
+    }
+    const bool unused = cp_sexpr_token_is(&b->reader, &type, "no_connect");
     const unsigned last = b->unit == 0U ? (unsigned)CP_CIRCUIT_MAX_UNITS
                                         : b->unit;
     int64_t angle = NO_ANGLE;
     bool hidden = false;
-    CpKlibStatus status = CP_KLIB_OK;
     for (size_t i = 0U; i < (size_t)BODY_STEPS && status == CP_KLIB_OK; ++i) {
         char word[CP_WALK_WORD_CAP];
         status = cp_walk_child(&b->reader, word);
@@ -197,7 +206,7 @@ static CpKlibStatus take_pin(Body *b)
             : cp_text_is(word, "hide") ? take_hide(b, &hidden)
             : cp_walk_skip(&b->reader, b->reader.depth);
     }
-    for (unsigned i = b->unit; !hidden && angle >= 0 && i <= last; ++i) {
+    for (unsigned i = b->unit; !(hidden && unused) && angle >= 0 && i <= last; ++i) {
         cut_unit(b, i, angle);
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : status;

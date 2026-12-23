@@ -307,6 +307,9 @@ if(BUILD_TESTING)
       list(APPEND _cp_fault_sources "${_cp_source}")
     endif()
   endforeach()
+  # A new hook in a source starts a new configure, and the list stays correct.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${COPPERLINE_CORE_SOURCES} ${COPPERLINE_PLATFORM_SOURCE})
   add_executable(copperline-fault-cli ${_cp_fault_sources})
   target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
