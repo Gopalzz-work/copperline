@@ -92,10 +92,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session \
-  unit_schematic unit_schematic_read unit_schematic_random unit_schematic_layout \
+  unit_schematic unit_schematic_read unit_schematic_random unit_schematic_layout unit_schematic_overview \
   installed_schematic installed_schematic_review \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers)
+  installed_schematic_real_numbers
+  installed_schematic_real_overview)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -133,7 +134,7 @@ write_pass_logs() {
     mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
     mcp_server.c mcp_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
     schem_cli.c sexpr_walk.c \
     platform/interrupt.c \
