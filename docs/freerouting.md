@@ -21,7 +21,8 @@ The caller supplies all memory. A job, a session and the result use whole nanome
 - Locked tracks and vias with the type `protect`. Freerouting does not return copper with the type `fix`, so that type would hide a change.
 - Nets that the router must not change, in a class without routing. All their copper must be locked. Copperline refuses a job where it is not.
 - The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again.
-- The board outline, holes in the board, keepouts and copper zones.
+- The board outline, holes in the board, keepouts and copper zones. Each keepout has a name (`a0`), because Freerouting removes an area without a name when the centre of a surface pad with a net is in it. Do not add an area for the hole of a plated pad: the check then refuses a track to its centre.
+- A net of its own (`u5`) for each pad without a net, in a class without routing. If not, Freerouting gives such a pad the net of a pad that it overlaps, and connects tracks to it.
 - Coordinates in steps of 0.1 micrometres. The check permits a difference of 0.2 micrometres, also for an overlap of two nets.
 - An origin near the board. Each point must be at most 600 mm from it in each direction. In our tests Freerouting lost the 0.1 micrometre step at about 700 mm.
 - Unlocked tracks and vias. Freerouting can keep, change or remove them.
@@ -31,9 +32,10 @@ Copperline refuses a job before the router starts when a width is less than 1 mi
 It also refuses these pads and areas:
 
 - The position of a pad is not inside its copper on each layer (`invalid_route_pad`). Freerouting moves the centre of such a pad, so the check does not know where a track to the pad ends. The caller can use a different point in the copper as the position.
+- The position of a pad is less than half the track width of its class from the edge of the board or a hole (`invalid_route_pad`). Freerouting ends a track in that position, and its round end would leave the board. This is usual for castellated pads. Use a position farther inside the pad, or exclude the net. Pads of nets with one pad, and of nets that are not for the router, can be anywhere.
 - A wide line with more than two points. Freerouting makes one large area of it. Use a polygon, or one line for each part.
 
-Two default settings of Freerouting break the rules of the net classes, so Copperline turns them off. `fallback_to_board_vias` uses the via of the first class for other classes. The strategy `continue-auto-neck` uses tracks of 150 micrometres when a connection stays open. Then a connection can stay open, but the session is not refused for this reason.
+Two default settings of Freerouting break the rules of the net classes, so Copperline turns them off. It also turns off the escape tracks for ball grid arrays, which come back as locked tracks. `fallback_to_board_vias` uses the via of the first class for other classes. The strategy `continue-auto-neck` uses tracks of 150 micrometres when a connection stays open. Then a connection can stay open, but the session is not refused for this reason.
 
 ## What the check refuses
 
@@ -133,7 +135,7 @@ On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. The na
 
 We also routed 54 variants of the test board, for example with locked arcs, T-junctions, two locked tracks to one pad, old narrow tracks, blind vias, layers without routing and an origin 950 mm away. Two of these jobs have an error and were refused before the start, as intended. All 52 sessions were accepted.
 We also routed 24 boards with random locked tracks. All sessions were accepted: 23 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. The limit was 30 s. On a busier computer, two of these boards reached it (`router_timeout`).
-We also routed 43 boards with random pad shapes, ovals at each angle, keepouts, holes, zones, power layers and origins, with a limit of 60 s. All sessions were accepted: 39 complete and 4 partial. The test with `real` also routes a board of 40 fine-pitch pads with two net classes, once with normal tracks and once with tracks that are too wide for its pads. With the default settings of Freerouting, Copperline refused both sessions.
+We also routed 43 boards with random pad shapes, ovals at each angle, keepouts, holes, zones, power layers and origins, with a limit of 60 s. All sessions were accepted: 39 complete and 4 partial. The test with `real` also routes a board of 40 fine-pitch pads with two net classes, once with normal tracks and once with tracks that are too wide for its pads. One pad is alone in an area without tracks. With the default settings of Freerouting, or with an area without a name, Copperline refused these sessions.
 
 The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3 to 5 s for 20,000 (GCC, `-O2`, on a cloud computer with other work). A net with 5,000 pads, where each pad has a short track to its centre, needs 5 to 8 s. The slowest case that we found is one track in the session for 20,000 short locked tracks in line: 5 to 6 s. The time limit of the router does not include this.
 

@@ -123,8 +123,12 @@ static void write_outline(const CpDsnJob *job, CpText *out)
     for (uint32_t i = 0U; i < job->contour_count; ++i) {
         const CpDsnContour *contour = &job->contours[i];
         const CpBoardPoint *points = &job->points[contour->first_point];
-        cp_text_add(out, contour->hole ? "    (keepout (polygon signal 0"
-                                       : "    (boundary (path pcb 0");
+        if (contour->hole) {
+            add_id(out, "    (keepout h", i);
+            cp_text_add(out, " (polygon signal 0");
+        } else {
+            cp_text_add(out, "    (boundary (path pcb 0");
+        }
         for (uint32_t k = 0U; k <= contour->point_count; ++k) {
             add_point(out, points[k % contour->point_count], job->origin);
         }
@@ -132,13 +136,17 @@ static void write_outline(const CpDsnJob *job, CpText *out)
     }
 }
 
-static void write_keepout(const CpDsnJob *job, const CpDsnKeepout *area, CpText *out)
+/* Each area has a name, because Freerouting removes an area without a name when
+ * the centre of a surface pad is in it. */
+static void write_keepout(const CpDsnJob *job, uint32_t index, CpText *out)
 {
-    const char *name = area->tracks ? "    (wire_keepout " : "    (via_keepout ";
-    name = area->tracks && area->vias ? "    (keepout " : name;
+    const CpDsnKeepout *area = &job->keepouts[index];
+    const char *name = area->tracks ? "    (wire_keepout a" : "    (via_keepout a";
+    name = area->tracks && area->vias ? "    (keepout a" : name;
     for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
         if (cp_dsn_layer_has(&area->layers, layer)) {
-            cp_text_add(out, name);
+            add_id(out, name, index);
+            cp_text_char(out, ' ');
             add_shape(out, job, &area->shape, layer, job->origin);
             cp_text_add(out, ")\n");
         }
@@ -157,12 +165,30 @@ static void write_areas(const CpDsnJob *job, CpText *out)
         cp_text_add(out, ")\n");
     }
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
-        write_keepout(job, &job->keepouts[i], out);
+        write_keepout(job, i, out);
     }
 }
 
 /* The width and clearance here are only for items without a class. Each net
  * has a class. */
+/* The rule for copper without a class: the smallest width and the largest
+ * clearance of all classes. */
+static void write_default_rule(const CpDsnJob *job, CpText *out)
+{
+    int32_t width = job->classes[0].width;
+    int32_t clearance = job->classes[0].clearance;
+    for (uint32_t i = 1U; i < job->class_count; ++i) {
+        width = job->classes[i].width < width ? job->classes[i].width : width;
+        clearance = job->classes[i].clearance > clearance
+            ? job->classes[i].clearance : clearance;
+    }
+    cp_text_add(out, "(rule (width");
+    add_length(out, width);
+    cp_text_add(out, ") (clearance");
+    add_length(out, clearance);
+    cp_text_add(out, "))");
+}
+
 static void write_structure(const CpDsnJob *job, CpText *out)
 {
     cp_text_add(out, "  (structure\n");
@@ -177,18 +203,9 @@ static void write_structure(const CpDsnJob *job, CpText *out)
         cp_text_add(out, ")\n");
     }
     if (job->class_count > 0U) {
-        int32_t width = job->classes[0].width;
-        int32_t clearance = job->classes[0].clearance;
-        for (uint32_t i = 1U; i < job->class_count; ++i) {
-            width = job->classes[i].width < width ? job->classes[i].width : width;
-            clearance = job->classes[i].clearance > clearance
-                ? job->classes[i].clearance : clearance;
-        }
-        cp_text_add(out, "    (rule (width");
-        add_length(out, width);
-        cp_text_add(out, ") (clearance");
-        add_length(out, clearance);
-        cp_text_add(out, "))\n");
+        cp_text_add(out, "    ");
+        write_default_rule(job, out);
+        cp_text_char(out, '\n');
     }
     cp_text_add(out, "  )\n");
 }
@@ -307,6 +324,17 @@ static void write_nets(const CpDsnJob *job, const uint32_t *links, CpText *out)
         }
         cp_text_add(out, ")\n");
     }
+    /* A pad without a net gets a net of its own. If not, Freerouting gives it the
+     * net of a pad that it overlaps, and then connects tracks to it. */
+    const uint32_t *owner = links + job->net_count + job->pad_count;
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (job->pads[i].net == CP_BOARD_NONE) {
+            add_id(out, "    (net u", i);
+            add_id(out, " (pins c", owner[i]);
+            add_id(out, "-", i);
+            cp_text_add(out, "))\n");
+        }
+    }
 }
 
 static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *out)
@@ -331,6 +359,29 @@ static void write_routed_layers(const CpDsnJob *job, CpText *out)
     cp_text_char(out, ')');
 }
 
+/* The class of the pads without a net. It has no routing. */
+static void write_free_class(const CpDsnJob *job, CpText *out)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (job->pads[i].net != CP_BOARD_NONE || job->class_count == 0U) {
+            continue;
+        }
+        if (!found) {
+            add_id(out, "    (class k", job->class_count);
+            found = true;
+        }
+        add_id(out, " u", i);
+    }
+    if (found) {
+        cp_text_add(out, " (circuit");
+        write_routed_layers(job, out);
+        cp_text_add(out, ") ");
+        write_default_rule(job, out);
+        cp_text_add(out, ")\n");
+    }
+}
+
 static void write_classes(const CpDsnJob *job, CpText *out)
 {
     for (uint32_t i = 0U; i < job->class_count; ++i) {
@@ -350,6 +401,7 @@ static void write_classes(const CpDsnJob *job, CpText *out)
         add_length(out, item->clearance);
         cp_text_add(out, ")))\n");
     }
+    write_free_class(job, out);
 }
 
 static void write_wiring(const CpDsnJob *job, CpText *out)

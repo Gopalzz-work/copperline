@@ -147,7 +147,7 @@ static void test_design(void)
     area.vias = false;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
-                 && strstr(changed, "    (wire_keepout (polygon l0") != NULL
+                 && strstr(changed, "    (wire_keepout a0 (polygon l0") != NULL
                  && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l2)) (rule") != NULL
                  && strstr(changed, "(via v1 13000.1 -13000.1 (net n1))") != NULL),
           "an area without tracks, and an unlocked via");
@@ -155,7 +155,7 @@ static void test_design(void)
     area.tracks = false;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
-                 && strstr(changed, "    (via_keepout (polygon l0") != NULL), "an area without vias");
+                 && strstr(changed, "    (via_keepout a0 (polygon l0") != NULL), "an area without vias");
     check((bool)(cp_dsn_grid(50) == 1 && cp_dsn_grid(-50) == -1 && cp_dsn_grid(49) == 0
                  && cp_dsn_grid(-149) == -1), "the grid rounds in the same way for both signs");
 }
@@ -604,6 +604,49 @@ static void test_row(void)
     check(cp_ses_check(&job, &session, &work, &result, &error), "one track over a row of pads");
 }
 
+/* A track in the session at the other side of the tolerance: 0.14 micrometres. */
+static void test_tolerance(void)
+{
+    const CpDsnWire wire = {{{MM(8), 18000060}, {MM(5), 18000060}}, 2U, MM(0.25), 0U, true};
+    CpDsnJob job = job_with_wire(wire);
+    change(original, "(net n2", "(net n2", "(net n2 (wire (path l0 2500 80000 -180002"
+           " 50000 -180002) (type protect))");
+    expect_job(&job, changed, NULL, "a locked track 0.14 micrometres away");
+    change(original, "(net n2", "(net n2", "(net n2 (wire (path l0 2500 80000 -180003"
+           " 50000 -180003) (type protect))");
+    expect_job(&job, changed, "session_locked", "a locked track 0.24 micrometres away");
+}
+
+/* The end of a track with the width of the class (0.25 mm) must be on the board
+ * at each pad of a net for the router. */
+static void test_edge_pads(void)
+{
+    static const struct {
+        uint32_t pad;
+        CpBoardPoint position;
+        bool good;
+    } cases[] = {
+        {0U, {MM(0.124), MM(5)}, false}, {0U, {MM(0.126), MM(5)}, true},
+        {0U, {MM(-1), MM(5)}, false}, {0U, {MM(8.9), MM(17.5)}, false},
+        {0U, {MM(10), MM(17.5)}, false}, {0U, {MM(8.8), MM(17.5)}, true},
+        /* A net that is not for the router. */
+        {3U, {MM(0.1), MM(12)}, true}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnPad pads[JOB_PADS];
+        CpDsnJob job = test_job();
+        memcpy(pads, job_pads, sizeof pads);
+        pads[cases[i].pad].position = cases[i].position;
+        job.pads = pads;
+        bool good = cp_ses_count(&job, &work, &result, &error);
+        check((bool)(good == cases[i].good
+                     && (good || cp_text_is(error.reason, "invalid_route_pad"))), "an edge pad");
+        /* A net with one pad needs no track. */
+        pads[6].net = CP_BOARD_NONE;
+        check(cp_ses_count(&job, &work, &result, &error), "an edge pad without a connection");
+    }
+}
+
 /* Copper must reach into other copper with an end to be a connection. */
 static void test_touch(void)
 {
@@ -634,6 +677,14 @@ static void test_no_net(void)
     pads[6].net = CP_BOARD_NONE;
     check((bool)(cp_ses_count(&job, &work, &result, &error) && result.connections == 2U
                  && result.nets == 2U), "a net with one pad has no connection");
+    CpDsnWork space = {links, ITEM_CAP};
+    CpText out;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "    (net u3 (pins c0-3))\n    (net u6 (pins c1-6))\n") != NULL
+                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
+                                    " (width 250) (clearance 300)))\n") != NULL),
+          "each pad without a net has its own net");
 }
 
 /* A zone that starts to the right of vias of other nets, on their layer. */
@@ -1142,6 +1193,8 @@ int main(int argc, char **argv)
     test_round_oval();
     test_oval_stub();
     test_row();
+    test_tolerance();
+    test_edge_pads();
     test_touch();
     test_no_net();
     test_zone_edge();

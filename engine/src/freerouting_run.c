@@ -127,7 +127,7 @@ bool cp_freerouting_settings(const CpDsnJob *job, const char *result,
         "\"gui\":{\"enabled\":false},\"api_server\":{\"enabled\":false},"
         "\"mcp_server\":{\"enabled\":false},\n"
         "\"router\":{\"max_threads\":1,\"automatic_neckdown\":false,"
-        "\"fanout\":{\"fallback_to_board_vias\":false},");
+        "\"fanout\":{\"fallback_to_board_vias\":false,\"bga_escape_enabled\":false},");
     add_time_limit(out, timeout_ms);
     add_micrometres(out, ",\n\"copper_to_edge_clearance_um\":", job->edge_clearance);
     add_micrometres(out, ",\"hole_clearance_um\":", job->hole_clearance);
@@ -137,8 +137,9 @@ bool cp_freerouting_settings(const CpDsnJob *job, const char *result,
     cp_text_add(out, ",\n\"autorouter\":{\"start_necked\":false,"
         "\"fallback_strategies\":\"direct-first,fanout-retry,short-escape,open-escape,no-fanout\","
         "\"ignore_net_classes\":[");
-    for (uint32_t i = 0U; i < job->class_count; ++i) {
-        if (!job->classes[i].routed) {
+    /* The last class is for the pads without a net. */
+    for (uint32_t i = 0U; i <= job->class_count; ++i) {
+        if (i == job->class_count || !job->classes[i].routed) {
             cp_text_add(out, first ? "\"k" : ",\"k");
             cp_text_uint(out, i);
             cp_text_char(out, '"');

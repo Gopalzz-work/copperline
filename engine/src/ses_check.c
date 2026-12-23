@@ -923,11 +923,34 @@ static bool start(Check *check)
     return false;
 }
 
+/* Freerouting ends a track in the position of a pad. The end of the track must be
+ * on the board there. count_nets put the number of pads of each net in open. */
+static bool pads_in_board(const Check *check)
+{
+    const CpDsnJob *job = check->job;
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        const CpDsnPad *pad = &job->pads[i];
+        const CpDsnClass *rule = pad->net == CP_BOARD_NONE
+            ? NULL : &job->classes[job->nets[pad->net].net_class];
+        if (rule == NULL || !rule->routed || check->work->open[pad->net] < 2U) {
+            continue;
+        }
+        CpSesShape end = {&pad->position, 1U, (double)rule->width / 2.0, false, false};
+        if (!in_board(check, &end)) {
+            cp_error_set(check->error, CP_STATUS_INPUT, "invalid_input", "invalid_route_pad",
+                "A track to the position of a pad leaves the board or enters a hole.",
+                "Use a position in the pad that is farther from the edge, or exclude the net.");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
     Check check = {job, NULL, work, result, error, 0U, false};
-    if (!start(&check)) {
+    if (!start(&check) || !pads_in_board(&check)) {
         return false;
     }
     add_board(&check);

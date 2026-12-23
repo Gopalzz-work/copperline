@@ -17,8 +17,8 @@ enum {
     TEXT_CAP = 262144,
     SES_CAP = 1024,
     ITEM_CAP = 4096,
-    FINE_PADS = 40,
-    FINE_NETS = 16,
+    FINE_PADS = 41,
+    FINE_NETS = 17,
     NAMES = 16
 };
 
@@ -338,22 +338,26 @@ static void test_real(void)
 /* A board with fine-pitch pads and two routed net classes. Each class has its own
  * via. With its default settings Freerouting used the via of the first class for
  * nets of the second class, and tracks of 150 micrometres when a wide track did
- * not fit. Both sessions were refused. */
+ * not fit. The last pad is alone in an area without tracks between the others.
+ * Freerouting removed that area when it had no name. All these sessions were
+ * refused. */
 static void test_real_classes(int32_t width)
 {
     static const uint32_t pad_nets[FINE_PADS] = {
         8U, 0U, 15U, 7U, 8U, 1U, 2U, 1U, 10U, 10U,
         8U, 1U, 3U, 1U, 11U, 4U, 10U, 4U, 8U, 10U,
         0U, 1U, 1U, 12U, 13U, 9U, 2U, 3U, 1U, 3U,
-        14U, 9U, 3U, 13U, 0U, 11U, 14U, 2U, 12U, 8U
+        14U, 9U, 3U, 13U, 0U, 11U, 14U, 2U, 12U, 8U,
+        16U
     };
     const CpDsnClass classes[] = {
         {width, MM(0.15), 0U, true}, {width + MM(0.05), MM(0.2), 1U, true}
     };
     static const CpDsnViaType types[] = {{MM(0.6), {{3U, 0U}}}, {MM(0.8), {{3U, 0U}}}};
     static const CpDsnContour outline = {0U, 4U, false};
-    static CpBoardPoint points[4 + 4 * FINE_PADS] = {
-        {0, 0}, {MM(40), 0}, {MM(40), MM(40)}, {0, MM(40)}
+    static CpBoardPoint points[8 + 4 * FINE_PADS] = {
+        {0, 0}, {MM(40), 0}, {MM(40), MM(40)}, {0, MM(40)},
+        {MM(19), MM(8)}, {MM(23), MM(8)}, {MM(23), MM(25)}, {MM(19), MM(25)}
     };
     static CpDsnPad pads[FINE_PADS];
     static CpDsnCopper copper[FINE_PADS];
@@ -363,28 +367,33 @@ static void test_real_classes(int32_t width)
         CpBoardPoint at = {MM(12) + (int32_t)(i % 10U) * MM(0.65)
                                + (int32_t)(i / 20U) * MM(12),
                            MM(12) + (int32_t)(i / 10U % 2U) * MM(6) + (int32_t)(i / 20U) * MM(3)};
+        if (i == (uint32_t)FINE_PADS - 1U) {
+            at.x = MM(21);
+            at.y = MM(16);
+        }
         CpDsnPad pad = {pad_nets[i], at, i, 1U};
-        CpDsnCopper shape = {{{1U, 0U}}, {4U + 4U * i, 4U, 0, true}};
+        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}};
         CpDsnComponent part = {i, 1U};
         for (uint32_t k = 0U; k < 4U; ++k) {
             CpBoardPoint corner = {at.x + (k == 0U || k == 3U ? -MM(0.175) : MM(0.175)),
                                    at.y + (k < 2U ? -MM(0.6) : MM(0.6))};
-            points[4U + 4U * i + k] = corner;
+            points[8U + 4U * i + k] = corner;
         }
         pads[i] = pad;
         copper[i] = shape;
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
-        NULL, 0U, NULL, 0U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
+        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");
     check((bool)(report.outcome != CP_ROUTER_FAILED && report.copper.connections > 20U),
-          "the session has the vias and widths of the classes");
+          "the board has connections, and the session is accepted");
     printf("Two net classes: %lu ms, %lu vias, %lu of %lu connections missing\n",
            (unsigned long)report.router_ms, (unsigned long)report.copper.vias,
            (unsigned long)report.copper.unrouted, (unsigned long)report.copper.connections);

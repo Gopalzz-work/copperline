@@ -103,9 +103,10 @@ static bool inputs_ok(const char *design, const char *data)
     static const char *const needed[] = {
         "\"version\":\"2.6.0\"", "\"allow_telemetry\":false", "\"disable_analytics\":true",
         "\"proxy_url\":\"http://127.0.0.1:9\"", "\"no_proxy\":\"localhost\"",
-        "\"ignore_net_classes\":[\"k1\"]", "\"hole_clearance_um\":250.000",
+        "\"ignore_net_classes\":[\"k1\",\"k2\"]", "\"hole_clearance_um\":250.000",
         "\"hole_to_hole_um\":250.000", "\"copper_to_edge_clearance_um\":500.000",
-        "\"fanout\":{\"fallback_to_board_vias\":false}", "short-escape,open-escape,no-fanout\",",
+        "\"fanout\":{\"fallback_to_board_vias\":false,\"bga_escape_enabled\":false}",
+        "\"start_necked\":false", "short-escape,open-escape,no-fanout\",",
         "\"automatic_neckdown\":false", "\"api_server\":{\"enabled\":false}",
         "\"mcp_server\":{\"enabled\":false}", "/copperline-route.stage"
     };

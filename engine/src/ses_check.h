@@ -86,7 +86,9 @@ typedef struct {
 bool cp_ses_check(const CpDsnJob *job, CpSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error);
 
-/* Count the missing connections of the board without a session. */
+/* Count the missing connections of the board without a session. A pad that is so
+ * near the edge that a track to its position leaves the board is an error
+ * (invalid_route_pad), if its net is for the router and has two or more pads. */
 bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error);
 
