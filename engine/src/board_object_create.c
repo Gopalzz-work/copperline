@@ -377,7 +377,8 @@ static bool create_shape(const CpObjectSpec *spec, const CpObjectLayers *layers,
     if (spec->net != NULL && spec->net[0] != '\0' && !check_copper(spec, layers, error)) {
         return false;
     }
-    if (spec->width < 0 || (spec->width == 0 && !spec->filled)) {
+    bool open = (bool)(spec->type == CP_NAME_GR_LINE || spec->type == CP_NAME_GR_ARC);
+    if (spec->width < 0 || (spec->width == 0 && (open || !spec->filled))) {
         return invalid(error, "invalid_width",
             "A graphic needs a line width of more than 0, or a filled area.");
     }
@@ -390,7 +391,7 @@ static bool create_shape(const CpObjectSpec *spec, const CpObjectLayers *layers,
     add_length(out, 3U, "width", spec->width);
     line(out, 3U, "(type solid)");
     line(out, 2U, ")");
-    if (spec->type != CP_NAME_GR_LINE && spec->type != CP_NAME_GR_ARC) {
+    if (!open) {
         line(out, 2U, spec->filled ? "(fill yes)" : "(fill no)");
     }
     add_quoted(out, "layer", spec->layer);

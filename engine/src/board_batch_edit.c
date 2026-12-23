@@ -759,8 +759,9 @@ static bool create_object(CpBatchPlanner *planner, const CpBoardOp *edit)
         return refuse(planner, "invalid_edit", "The edit does not describe the new object.");
     }
     CpObjectSpec spec = *edit->create;
-    if (spec.text != NULL && !cp_utf8_valid(spec.text, text_length(spec.text))) {
-        return refuse(planner, "invalid_text", "The new text is not valid UTF-8.");
+    if ((spec.text != NULL && !cp_utf8_valid(spec.text, text_length(spec.text)))
+        || (spec.name != NULL && !cp_utf8_valid(spec.name, text_length(spec.name)))) {
+        return refuse(planner, "invalid_text", "The new text or name is not valid UTF-8.");
     }
     if (spec.uuid == NULL) {
         cp_object_uuid_make(made, batch->base, label, planner->edit);

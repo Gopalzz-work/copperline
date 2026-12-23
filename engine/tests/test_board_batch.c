@@ -2192,6 +2192,19 @@ static void test_wrong_new(void)
         specs[10].width = 100;
         (void)refused(&creates[10], 1U, "invalid_text", 0U);
     }
+    /* KiCad gives a line and an arc of width 0 another width. A filled area keeps it. */
+    static const size_t shapes[3] = {5U, 8U, 9U};
+    for (size_t i = 0U; i < 3U; ++i) {
+        make_specs();
+        specs[shapes[i]].width = 0;
+        specs[shapes[i]].filled = true;
+        CpBoardOp *shape = &creates[shapes[i]];
+        check(i < 2U ? refused(shape, 1U, "invalid_width", 0U) : plan(shape, 1U),
+              "the width 0 is only for an area");
+    }
+    make_specs();
+    specs[3].name = "\xff";
+    (void)refused(&creates[3], 1U, "invalid_text", 0U);
     make_specs();
     specs[3].priority = (uint32_t)INT32_MAX + 1U;
     (void)refused(&creates[3], 1U, "invalid_zone", 0U);

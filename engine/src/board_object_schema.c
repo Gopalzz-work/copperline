@@ -369,7 +369,7 @@ static const Rule rules[] = {
     {IN_FORMAT, NEED, IN_NOTHING, "suffix", "$"},
     {IN_FORMAT, NEED, IN_NOTHING, "units", "0|1|2|3"},
     {IN_FORMAT, NEED, IN_NOTHING, "units_format", "0|1|2"},
-    {IN_FORMAT, NEED, IN_NOTHING, "precision", "="},
+    {IN_FORMAT, NEED, IN_NOTHING, "precision", "0|1|2|3|4|5|6|7|8|9"},
     {IN_FORMAT, MAY, IN_NOTHING, "override_value", "$"},
     {IN_FORMAT, MAY, IN_NOTHING, "suppress_zeroes", "yes"},
     {IN_STYLE, NEED, IN_NOTHING, "thickness", ">"},

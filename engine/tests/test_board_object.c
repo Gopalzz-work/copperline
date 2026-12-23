@@ -1006,6 +1006,24 @@ static const Row rows[] = {
          " 2.206094 1.989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e"
          "-8b34-cfeb6cffbc07\") (effects (font (size 1.27 1.27)))))"),
      "", NULL, NO_MOTION},
+    {"library dimension with the most decimals", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (format (prefix \"\") (suffix"
+         " \"\") (units 0) (units_format 1) (precision 9)) (style (thickness 0.2) (arrow_l"
+         "ength 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height 0"
+         ".58642) (extension_offset 0) (keep_text_aligned yes)) (gr_text \"0.2296 in\" (at"
+         " 2.206094 1.989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e"
+         "-8b34-cfeb6cffbc07\") (effects (font (size 1.27 1.27)))))"),
+     "", NULL, NO_MOTION},
+    {"library dimension with too many decimals", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (format (prefix \"\") (suffix"
+         " \"\") (units 0) (units_format 1) (precision 10)) (style (thickness 0.2) (arrow_l"
+         "ength 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height 0"
+         ".58642) (extension_offset 0) (keep_text_aligned yes)) (gr_text \"0.2296 in\" (at"
+         " 2.206094 1.989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e"
+         "-8b34-cfeb6cffbc07\") (effects (font (size 1.27 1.27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
     {"library orthogonal dimension", CHECK,
      WHOLE("(dimension (type orthogonal) (layer \"Dwgs.User\") (uuid \"0b2385a7-3964-4779-b1"
          "9d-5d0907970b6f\") (pts (xy 0 0) (xy 5 3)) (height 2) (orientation 0) (format (p"

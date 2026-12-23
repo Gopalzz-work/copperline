@@ -34,7 +34,7 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 
 | Edit | Objects |
 | --- | --- |
-| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields, graphics, zones, dimensions, tables, images, barcodes and points, but not pads. Lines, areas, zones, dimensions, tables and text boxes in a footprint move only by a distance. |
+| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields, graphics, zones, dimensions, tables, images, barcodes and points, but not pads. Graphics, zones, dimensions, tables and text boxes in a footprint move only by a distance. |
 | Rotate around the object or a center | As for a move, but not tables, images and dimensions. An absolute angle is for footprints, texts and barcodes. |
 | Flip to the other side | As for a rotation, but not barcodes, targets, points or parts of a footprint |
 | Lock, unlock | All objects with a lock in KiCad. Pads, targets and points have none. |
