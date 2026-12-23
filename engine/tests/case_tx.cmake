@@ -448,6 +448,58 @@ foreach(kind IN ITEMS history_damaged invalid_review)
   tx_repair(${kind})
 endforeach()
 
+# The directory of the project has a new name, so its reviews name no project. The
+# undo does not start until they have the new name too.
+tx_reset()
+tx_apply(result 0)
+set(renamed "${base}/new name")
+file(RENAME "${project}" "${renamed}")
+file(RENAME "${state}" "${base}/new name.copperline")
+function(tx_undo_renamed json_var result_var)
+  tx_run(json result "${CLI}" 0 tx "new name" --checkpoint 0001)
+  string(JSON digest GET "${json}" transaction digest)
+  tx_run(json result "${CLI}" 0 tx "new name" --checkpoint 0001 --recover
+    ${digest})
+  set(${json_var} "${json}" PARENT_SCOPE)
+  set(${result_var} "${result}" PARENT_SCOPE)
+endfunction()
+tx_undo_renamed(json result)
+cp_expect_error("${result}" "${json}" 3 "gate" "approval_not_reopened"
+  "renamed project")
+cp_json_assert_match("${json}" "\\(invalid_review\\)\\. Name: amp.review.json$"
+  "renamed project" summary)
+cp_snapshot("${renamed}" found)
+cp_assert_unchanged("${new_files}" "${found}" "renamed project")
+foreach(file IN ITEMS "${amp}" "${second}" "${base}/empty.review.json")
+  file(READ "${file}" text)
+  file(WRITE "${file}.kept" "${text}")
+  string(REPLACE "\"my project\"" "\"new name\"" text "${text}")
+  file(WRITE "${file}" "${text}")
+endforeach()
+tx_undo_renamed(json result)
+cp_assert_eq("${result}" "0" "renamed project: ${json}")
+expect_records("renamed project" 3 2 1)
+foreach(file IN ITEMS "${amp}" "${second}" "${base}/empty.review.json")
+  file(RENAME "${file}.kept" "${file}")
+endforeach()
+file(REMOVE_RECURSE "${renamed}" "${base}/new name.copperline")
+
+# A review that names the project through a link is a review of the project.
+if(NOT WIN32)
+  tx_reset()
+  tx_apply(result 0)
+  cp_require_symlink("${project}" "${base}/link" "link")
+  file(READ "${second}" text)
+  file(WRITE "${base}/second.kept" "${text}")
+  string(REPLACE "\"my project\"" "\"link\"" text "${text}")
+  file(WRITE "${second}" "${text}")
+  tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+  cp_assert_eq("${result}" "0" "link: ${json}")
+  expect_records("link" 3 2 1)
+  file(RENAME "${base}/second.kept" "${second}")
+  file(REMOVE "${base}/link")
+endif()
+
 # A file that is not a review and has no history does not stop an undo. The report
 # and the summary name it.
 tx_reviews()

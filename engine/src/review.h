@@ -15,6 +15,7 @@
 #define CP_REVIEW_SCHEMA "copperline.review.v1"
 #define CP_REVIEW_REPORT_SCHEMA "copperline.review-report.v1"
 #define CP_REVIEW_SUFFIX ".review.json"
+#define CP_DECISION_SUFFIX ".decisions"
 /* The item that covers the complete manifest. */
 #define CP_REVIEW_FINAL "schematic"
 /* The word of the command for each item. No input and no item has this name. */
@@ -145,18 +146,20 @@ size_t cp_review_find_row(const CpReview *review, const char *key);
 enum { CP_REVIEW_MAX_FILES = 16 };
 
 /* A review file next to a project. problem is empty when the file names this
- * project. Else it is "unreadable_review" or "invalid_review", so the file can be
- * for each project. */
+ * project. Else it is "unreadable_review", "invalid_review" or "invalid_path", so
+ * the file can be for each project. The path then has a "?" for each character
+ * that Copperline cannot use. */
 typedef struct {
     char path[CP_PATH_CAP];
     char problem[40];
-    /* The file has a problem, and after its repair an old approval could apply. It
-     * is false for a complete file that is not a review and has no history. */
+    /* The file has a problem and a history, so an old approval could apply after a
+     * repair. */
     bool can_return;
 } CpReviewFound;
 
 /* Find each review file next to the canonical project directory that names this
- * project, and then each one with a problem. After a failure the list has
+ * project, then each one with a problem and a history, and then the other ones with
+ * a problem while the list has a place. After a failure the list has
  * the files that were found, and it is not complete. */
 bool cp_review_find(const char *project,
                     CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,

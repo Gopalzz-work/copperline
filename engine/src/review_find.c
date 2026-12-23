@@ -21,37 +21,124 @@ typedef enum {
     FILE_OF_PROJECT = 0,
     /* It was not read completely. */
     FILE_UNREADABLE = 1,
-    /* It is not a review of a project, so its repair can name each project. */
+    /* It is not a review of a project that exists, so its repair can name each
+     * project. */
     FILE_INVALID = 2,
-    FILE_KINDS = 3,
-    FILE_OTHER = 3
+    /* Copperline cannot use the name of the file. */
+    FILE_BAD_NAME = 3,
+    FILE_OTHER = 4
 } FileKind;
+
+/* The search in this order: a file with a problem must not take the place of a
+ * review, and a file without a history has no place when the list is full. */
+typedef enum {
+    PASS_PROJECT = 0,
+    PASS_HISTORY = 1,
+    PASS_NO_HISTORY = 2,
+    PASSES = 3
+} FindPass;
+
+/* The names next to the project. Too large for the stack. */
+static char review_names[MAX_NAMES][CP_NAME_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char history_names[MAX_NAMES][CP_NAME_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* A name that a report can show: a "?" for each character that Copperline cannot
+ * use on each system. */
+static void shown_name(const char *name, char out[CP_NAME_CAP])
+{
+    size_t i = 0U;
+    while (i + 1U < (size_t)CP_NAME_CAP && name[i] != '\0') {
+        const bool good = (bool)(name[i] >= ' ' && name[i] <= '~'
+                                 && name[i] != '"');
+        out[i] = '?';
+        if (good) {
+            out[i] = name[i];
+        }
+        i++;
+    }
+    out[i] = '\0';
+}
+
+/* The project of this file. A link and a file system without a difference between
+ * "A" and "a" can give it another name. */
+static FileKind project_kind(const char *parent, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *project)
+{
+    char named[CP_PATH_CAP];
+    char real[CP_PATH_CAP];
+    if (!cp_path_join(named, parent, name)) {
+        return FILE_INVALID;
+    }
+    if (cp_platform_paths_equal(named, project)
+        || (cp_platform_canonical(real, named)
+            && cp_platform_paths_equal(real, project))) {
+        return FILE_OF_PROJECT;
+    }
+    return cp_platform_entry_kind(named) == CP_ENTRY_DIR ? FILE_OTHER
+                                                         : FILE_INVALID;
+}
 
 static FileKind file_kind(const char *parent, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
                           const char *project)
 {
     static char text[CP_REVIEW_MAX_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char name[CP_NAME_CAP];
-    char named[CP_PATH_CAP];
     size_t length = 0U;
     const CpEntryKind kind = cp_platform_entry_kind(path);
+    /* Windows lists a name with other characters than it has, so the file is not
+     * there. */
+    if (!cp_platform_path_ok(path) || kind == CP_ENTRY_NONE) {
+        return FILE_BAD_NAME;
+    }
     /* The decisions of a review behind a link are at the place of the file, and
      * its project is there too. */
     if (kind != CP_ENTRY_FILE && kind != CP_ENTRY_ERROR) {
         return FILE_OTHER;
     }
-    const CpReadStatus status = cp_project_read_bounded(parent, path, text,
-        (size_t)CP_REVIEW_MAX_BYTES, &length);
-    if (status != CP_READ_OK) {
-        return status == CP_READ_MISSING ? FILE_OTHER : FILE_UNREADABLE;
+    if (cp_project_read_bounded(parent, path, text, (size_t)CP_REVIEW_MAX_BYTES,
+                                &length) != CP_READ_OK) {
+        return FILE_UNREADABLE;
     }
-    if (!cp_review_parse_project(text, length, name)
-        || !cp_review_project_name_ok(name)) {
-        return FILE_INVALID;
+    return cp_review_parse_project(text, length, name)
+        && cp_review_project_name_ok(name)
+        ? project_kind(parent, name, project) : FILE_INVALID;
+}
+
+static char lower(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+/* "<name>.review.json" and "<name>.decisions", as a report shows them. */
+static bool same_start(const char *review, const char *history)
+{
+    char left[CP_NAME_CAP];
+    char right[CP_NAME_CAP];
+    size_t i = 0U;
+    shown_name(review, left);
+    shown_name(history, right);
+    while (left[i] != '\0' && lower(left[i]) == lower(right[i])) {
+        i++;
     }
-    return cp_path_join(named, parent, name)
-        && cp_platform_paths_equal(named, project) ? FILE_OF_PROJECT
-                                                   : FILE_OTHER;
+    /* Both have the "." of the ending. */
+    return (bool)(i > 0U && cp_text_is(&left[i], &CP_REVIEW_SUFFIX[1])
+                  && cp_text_is(&right[i], &CP_DECISION_SUFFIX[1]));
+}
+
+/* Look for the directory by its name in the list, because no path is possible. */
+static bool has_listed_history(const char *parent, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t count = 0U;
+    if (cp_platform_list_matching(parent, CP_DECISION_SUFFIX, history_names,
+                                  (size_t)MAX_NAMES, &count) != CP_SCAN_OK) {
+        return true;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        if (same_start(name, history_names[i])) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* A directory that cannot be examined can have an approval. */
@@ -62,53 +149,94 @@ static bool has_history(const char *path)
         || cp_platform_entry_kind(directory) != CP_ENTRY_NONE);
 }
 
-static bool add_found(const char *path, FileKind kind,
-                      CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,
-                      CpError *error)
+static bool add_found(const char *path, FileKind kind, bool can_return,
+                      CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count)
 {
-    const char *const problem = kind == FILE_UNREADABLE ? "unreadable_review"
-        : (kind == FILE_INVALID ? "invalid_review" : "");
+    const char *problem = "";
+    if (kind == FILE_UNREADABLE) {
+        problem = "unreadable_review";
+    } else if (kind == FILE_INVALID) {
+        problem = "invalid_review";
+    } else if (kind == FILE_BAD_NAME) {
+        problem = "invalid_path";
+    }
     if (*count >= (size_t)CP_REVIEW_MAX_FILES) {
-        return refuse(error, "limit_exceeded",
-            "The project has more than 16 reviews, or files with such a name that are not reviews.",
-            NULL);
+        return false;
     }
     CpReviewFound *found = &files[*count];
     *count += 1U;
-    found->can_return = (bool)(kind == FILE_UNREADABLE
-        || (kind == FILE_INVALID && has_history(path)));
+    found->can_return = can_return;
     return (bool)(cp_copy(found->path, sizeof found->path, path)
         && cp_copy(found->problem, sizeof found->problem, problem));
+}
+
+/* It is in the list only when its directory can be there. */
+static bool add_bad_name(const char *parent, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpReviewFound files[CP_REVIEW_MAX_FILES],
+                         size_t *count)
+{
+    char path[CP_PATH_CAP];
+    char shown[CP_NAME_CAP];
+    shown_name(name, shown);
+    return (bool)(!has_listed_history(parent, name)
+        || ((cp_path_join(path, parent, shown)
+             || cp_copy(path, sizeof path, shown))
+            && add_found(path, FILE_BAD_NAME, true, files, count)));
+}
+
+/* Add the file with this number if its turn is in this pass. */
+static bool find_one(const char *parent, const char *project, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
+                     FindPass pass, CpReviewFound files[CP_REVIEW_MAX_FILES],
+                     size_t *count)
+{
+    char path[CP_PATH_CAP];
+    const char *name = review_names[at];
+    /* Windows can give two files the same name. */
+    const FileKind kind = !cp_path_join(path, parent, name)
+        || (at > 0U && cp_text_is(name, review_names[at - 1U]))
+        ? FILE_BAD_NAME : file_kind(parent, path, project);
+    if (kind == FILE_OTHER || (kind == FILE_OF_PROJECT) != (pass == PASS_PROJECT)) {
+        return true;
+    }
+    if (kind == FILE_OF_PROJECT) {
+        return add_found(path, kind, false, files, count);
+    }
+    if (kind == FILE_BAD_NAME) {
+        return (bool)(pass != PASS_HISTORY
+                      || add_bad_name(parent, name, files, count));
+    }
+    const bool history = has_history(path);
+    if (history != (pass == PASS_HISTORY)) {
+        return true;
+    }
+    return (bool)(add_found(path, kind, history, files, count) || !history);
 }
 
 bool cp_review_find(const char *project,
                     CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,
                     CpError *error)
 {
-    static char names[MAX_NAMES][CP_NAME_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char parent[CP_PATH_CAP];
     char base[CP_NAME_CAP];
-    char path[CP_PATH_CAP];
     size_t listed = 0U;
     if (project == NULL || files == NULL || count == NULL || error == NULL) {
         return false;
     }
     *count = 0U;
     if (!cp_path_split_parent(parent, base, project)
-        || cp_platform_list_matching(parent, CP_REVIEW_SUFFIX, names,
+        || cp_platform_list_matching(parent, CP_REVIEW_SUFFIX, review_names,
                                      (size_t)MAX_NAMES, &listed)
            != CP_SCAN_OK) {
         return refuse(error, "unreadable_directory",
             "The directory of the project cannot be searched for reviews. It can have 1024 files '*.review.json', each with a name shorter than 128 bytes.",
             NULL);
     }
-    /* The files with a problem must not take the place of a review. */
-    for (size_t i = 0U; i < (size_t)FILE_KINDS * listed; ++i) {
-        const FileKind wanted = (FileKind)(i / listed);
-        if (cp_path_join(path, parent, names[i % listed])
-            && file_kind(parent, path, project) == wanted
-            && !add_found(path, wanted, files, count, error)) {
-            return false;
+    for (size_t i = 0U; i < (size_t)PASSES * listed; ++i) {
+        if (!find_one(parent, project, i % listed, (FindPass)(i / listed),
+                      files, count)) {
+            return refuse(error, "limit_exceeded",
+                "The project has more than 16 reviews, or files with a history that are not reviews.",
+                NULL);
         }
     }
     return true;
@@ -225,8 +353,15 @@ bool cp_review_can_reopen(const char *file, CpError *error)
 {
     char directory[CP_PATH_CAP];
     size_t open = 0U;
-    if (file == NULL || error == NULL || !cp_decision_directory(file, directory)
-        || !read_decisions(directory, error)) {
+    if (file == NULL || error == NULL) {
+        return false;
+    }
+    if (!cp_decision_directory(file, directory)) {
+        return refuse(error, "invalid_path",
+                      "The review file must have the name <name>.review.json.",
+                      NULL);
+    }
+    if (!read_decisions(directory, error)) {
         return false;
     }
     for (size_t i = 0U; i < target_work.count; ++i) {

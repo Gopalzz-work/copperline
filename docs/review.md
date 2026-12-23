@@ -232,7 +232,7 @@ The previews of [`copperline upgrade`](upgrade.md) and [`copperline eval`](edits
 | `kind` | `review` |
 | `result` | `decisions_obsolete`, `no_decision_obsolete`, or `not_known` |
 | `review` | The name of the file next to the project, or `null` when the directory cannot be searched or has too many reviews |
-| `problem` | Why the decisions are not known, for example `invalid_review`, `unreadable_review` or `history_damaged`, or `null`. A person must then examine the review. |
+| `problem` | Why the decisions are not known, for example `invalid_review`, `unreadable_review`, `invalid_path` or `history_damaged`, or `null`. A review of a project that does not exist is `invalid_review` here. A person must then examine the review. |
 | `changed_inputs` | `design`, `toolchain`, both or none |
 | `decisions` | Each item and waiver with a decision: `id`, `effect`, `action`, `record` (its number) and `proved` |
 | `results` | Each result: `id` and `effect` |

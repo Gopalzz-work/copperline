@@ -110,7 +110,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
                                     char names[][CP_NAME_CAP], size_t max,
                                     size_t *count);
 
-/* The same for the names with this ending. Other names have no limit for their
+/* The same for the names with a start and this ending. Other names have no limit for their
  * length, and the directory can have CP_MAX_MATCH_ENTRIES names. */
 CpScanStatus cp_platform_list_matching(const char *directory, const char *suffix,
                                        char names[][CP_NAME_CAP], size_t max,

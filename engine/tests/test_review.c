@@ -1256,6 +1256,7 @@ static void test_find(void)
     cp_error_clear(&error);
     path_of("amp", project);
     path_of("amp.review.json", file);
+    make_directory("other");
     write_file("b.review.json", "{\"project\":\"other\"}");
     write_file("c.review.json", "{\"project\":7}");
     write_file("d.review.json", "{\"project\":\"amp\"}");
@@ -1280,18 +1281,32 @@ static void test_find(void)
     for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
         write_file(numbered("a", i, ".review.json"), "{");
     }
+    /* A file without a history does not count for the limit. */
+    check((bool)(cp_review_find(project, files, &count, &error)
+                 && count == (size_t)CP_REVIEW_MAX_FILES
+                 && cp_text_is(files[0].path, file)
+                 && files[1].problem[0] == '\0'
+                 && files[2].problem[0] != '\0'), "find",
+          "many files without a history");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        make_directory(numbered("a", i, ".decisions"));
+    }
     check((bool)(!cp_review_find(project, files, &count, &error)
                  && count == (size_t)CP_REVIEW_MAX_FILES
                  && cp_text_is(error.reason, "limit_exceeded")
                  && cp_text_is(files[0].path, file)
                  && files[1].problem[0] == '\0'
-                 && files[2].problem[0] != '\0'), "find", "too many");
+                 && files[2].can_return), "find", "too many");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        remove_tree(numbered("a", i, ".decisions"));
+    }
     for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
         remove_file(numbered("a", i, ".review.json"));
     }
     remove_file("a.review.json");
     remove_file("b.review.json");
     remove_file("d.review.json");
+    remove_tree("other");
     cp_error_clear(&error);
     /* Without a decision, there is no record. */
     check((bool)(cp_review_reopen_all(file, "recovery", &reopening, &error)
@@ -2142,8 +2157,10 @@ static void test_affected_digest(void)
     digest_changes(last, true, "second decision");
     write_file("e5.json", "x");
     digest_changes(last, true, "evidence");
+    make_directory("other");
     write_file("b.review.json", "{\"project\":\"other\"}");
     digest_changes(last, false, "other project");
+    remove_tree("other");
     write_file("b.review.json", "{");
     digest_changes(last, true, "unreadable");
     check((bool)(affected.review_count == 2U
@@ -2167,7 +2184,7 @@ static void test_affected_digest(void)
                                "history_damaged")), "affected", "damaged");
     remove_file("amp.decisions/0009.json");
     for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
-        write_file(numbered("a", i, ".review.json"), "{");
+        write_file(numbered("b", i, ".review.json"), "{\"project\":\"amp\"}");
     }
     digest_changes(last, true, "too many");
     check((bool)(affected.review_count == (size_t)CP_REVIEW_MAX_FILES + 1U
@@ -2176,7 +2193,7 @@ static void test_affected_digest(void)
                  && cp_text_is(affected.reviews[CP_REVIEW_MAX_FILES].problem,
                                "limit_exceeded")), "affected", "too many");
     for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
-        remove_file(numbered("a", i, ".review.json"));
+        remove_file(numbered("b", i, ".review.json"));
     }
 }
 
@@ -2422,8 +2439,16 @@ typedef enum {
     BLOCK_BROKEN_REVIEW,
     BLOCK_NO_PROJECT,
     BLOCK_BAD_PROJECT,
+    BLOCK_NEW_PROJECT,
+    BLOCK_LONG_PROJECT,
+    BLOCK_BAD_NAME,
+    BLOCK_BAD_NAME_NO_HISTORY,
     BLOCK_LARGE_FILE,
-    BLOCK_BROKEN_FILE
+    BLOCK_LARGE_FILE_NO_HISTORY,
+    BLOCK_OTHER_PROJECT,
+    BLOCK_BROKEN_FILE,
+    BLOCK_MANY_FILES,
+    BLOCK_NO_START
 } Block;
 
 /* Fill the history: records with a rejection, and the last one with the action
@@ -2480,12 +2505,13 @@ static const char *long_name(const char *end)
 }
 
 /* Many files in the directory of the project. */
-static void set_many(size_t count, const char *end, bool on)
+static void set_many(size_t count, const char *end, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
+                     bool on)
 {
     for (size_t i = 0U; i < count; ++i) {
         const char *name = numbered("many", i, end);
         if (on) {
-            write_file(name, "{\"project\":\"other\"}");
+            write_file(name, text);
         } else {
             remove_file(name);
         }
@@ -2557,18 +2583,73 @@ static void block_history(Block block, bool on)
     }
 }
 
+#ifdef _WIN32
+#define BAD_NAME "q\xE9"
+#else
+#define BAD_NAME "q\""
+#endif
+
+/* The functions of the platform refuse this name. An entry of each kind can be a
+ * history. */
+static void set_bad_name(const char *name, bool on)
+{
+    char path[CP_PATH_CAP];
+    if (on) {
+        write_file(name, "{");
+    } else {
+        path_of(name, path);
+        check((bool)(remove(path) == 0), "remove", name);
+    }
+}
+
+/* Another file next to the project. */
+static void block_file(Block block, bool on)
+{
+    static const char good[] = "{\"project\":\"amp\"}";
+    if (block == BLOCK_LARGE_FILE || block == BLOCK_LARGE_FILE_NO_HISTORY) {
+        if (on) {
+            write_file("z.review.json", good);
+        }
+        set_text("z.review.json", good, good, on);
+        if (!on) {
+            remove_file("z.review.json");
+        }
+    } else if (block == BLOCK_OTHER_PROJECT) {
+        set_file("z.review.json", "{\"project\":\"next\"}", on);
+    } else if (block == BLOCK_BROKEN_FILE) {
+        set_file("z.review.json", "{", on);
+    } else if (block == BLOCK_MANY_FILES) {
+        set_many(17U, ".review.json", "{}", on);
+    } else if (block == BLOCK_NO_START) {
+        set_file(".review.json", good, on);
+    } else if (block == BLOCK_BAD_NAME || block == BLOCK_BAD_NAME_NO_HISTORY) {
+        set_bad_name(BAD_NAME ".review.json", on);
+        if (block == BLOCK_BAD_NAME) {
+            set_bad_name(BAD_NAME ".decisions", on);
+        }
+    }
+    if (block == BLOCK_LARGE_FILE || block == BLOCK_OTHER_PROJECT) {
+        if (on) {
+            make_directory("z.decisions");
+        } else {
+            remove_tree("z.decisions");
+        }
+    }
+}
+
 static void block_directory(Block block, bool on)
 {
     static const char project[] = "\"project\":\"amp\"";
     static const char review_file[] = "amp.review.json";
+    char named[160];
     if (block == BLOCK_LONG_NAME) {
         set_file(long_name(""), "x", on);
     } else if (block == BLOCK_LONG_REVIEW) {
         set_file(long_name(".review.json"), "x", on);
     } else if (block == BLOCK_MANY_NAMES) {
-        set_many(1500U, ".json", on);
+        set_many(1500U, ".json", "{}", on);
     } else if (block == BLOCK_MANY_REVIEWS) {
-        set_many(1024U, ".review.json", on);
+        set_many(1024U, ".review.json", "{\"project\":\"next\"}", on);
     } else if (block == BLOCK_LARGE_REVIEW) {
         set_text(review_file, project, project, on);
     } else if (block == BLOCK_BROKEN_REVIEW) {
@@ -2577,14 +2658,12 @@ static void block_directory(Block block, bool on)
         set_text(review_file, project, "\"project\":7", on);
     } else if (block == BLOCK_BAD_PROJECT) {
         set_text(review_file, project, "\"project\":\"./amp\"", on);
-    } else if (block == BLOCK_LARGE_FILE) {
-        write_file("z.review.json", project);
-        set_text("z.review.json", project, project, on);
-        if (!on) {
-            remove_file("z.review.json");
-        }
-    } else if (block == BLOCK_BROKEN_FILE) {
-        set_file("z.review.json", "{", on);
+    } else if (block == BLOCK_NEW_PROJECT) {
+        set_text(review_file, project, "\"project\":\"amp2\"", on);
+    } else if (block == BLOCK_LONG_PROJECT) {
+        (void)cp_copy(named, sizeof named, "\"project\":\"");
+        (void)cp_append(named, sizeof named, long_name("\""));
+        set_text(review_file, project, named, on);
     }
 }
 
@@ -2592,12 +2671,15 @@ static void set_block(Block block, bool on)
 {
     block_history(block, on);
     block_directory(block, on);
+    block_file(block, on);
 }
 
 typedef struct {
     Block block;
     /* NULL when the undo can start. */
     const char *cause;
+    /* The next step in the message. When the undo can start, it is a text that is
+     * not in the report. */
     const char *step;
 } BlockCase;
 
@@ -2644,8 +2726,9 @@ static void try_block(const BlockCase *item, bool away)
 {
     static CpTxView view;
     static CpProjectFiles files;
-    const char *label = item->cause == NULL ? numbered("block ",
-        (size_t)item->block, "") : item->cause;
+    char label[80];
+    (void)cp_copy(label, sizeof label, item->cause == NULL
+        ? numbered("block ", (size_t)item->block, "") : item->cause);
     const bool full = (bool)(item->block == BLOCK_FULL
                              || item->block == BLOCK_FULL_BUT_OPEN);
     char project[CP_PATH_CAP];
@@ -2679,6 +2762,9 @@ static void try_block(const BlockCase *item, bool away)
     if (item->cause != NULL) {
         expect_blocked(project, name, digest, item, away);
     } else {
+        check((bool)(item->step == NULL
+                     || strstr(text_buffer, item->step) == NULL), label,
+              text_buffer);
         if (!full) {
             set_block(item->block, false);
         }
@@ -2709,12 +2795,23 @@ static void test_blocked_undo(void)
          "Correct the review file"},
         {BLOCK_BAD_PROJECT, "(invalid_review). Name: amp.review.json",
          "Correct the review file"},
+        {BLOCK_NEW_PROJECT, "(invalid_review). Name: amp.review.json",
+         "Its project must be a directory next to it"},
+        {BLOCK_LONG_PROJECT, "(invalid_review). Name: amp.review.json",
+         "Its project must be a directory next to it"},
         {BLOCK_LARGE_FILE, "(unreadable_review). Name: z.review.json",
          "256 KiB"},
+        {BLOCK_BAD_NAME, "(invalid_path). Name: q?.review.json",
+         "their earlier name"},
         {BLOCK_LONG_REVIEW, "(unreadable_directory)", "1024 files"},
         {BLOCK_MANY_REVIEWS, "(unreadable_directory)", "1024 files"},
         {BLOCK_FULL_BUT_OPEN, NULL, NULL}, {BLOCK_LONG_NAME, NULL, NULL},
-        {BLOCK_MANY_NAMES, NULL, NULL}, {BLOCK_BROKEN_FILE, NULL, NULL}};
+        {BLOCK_MANY_NAMES, NULL, NULL}, {BLOCK_BROKEN_FILE, NULL, NULL},
+        {BLOCK_LARGE_FILE_NO_HISTORY, NULL, NULL},
+        {BLOCK_MANY_FILES, NULL, "error\":{"},
+        {BLOCK_OTHER_PROJECT, NULL, "z.review.json"},
+        {BLOCK_NO_START, NULL, "\"file\":\".review.json"},
+        {BLOCK_BAD_NAME_NO_HISTORY, NULL, "q?"}};
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         try_block(&items[i], false);
         if (items[i].cause != NULL

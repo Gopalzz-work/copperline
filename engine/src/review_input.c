@@ -640,7 +640,9 @@ bool cp_review_parse_project(const char *text, size_t length,
     const CpJsonNode *n = cp_json_tree_node(&tree, node);
     if (n != NULL && n->kind == CP_JSON_TOKEN_STRING) {
         /* A name that is too long is not the name of a project. */
-        (void)cp_copy(out, CP_NAME_CAP, cp_json_tree_text(&tree, node));
+        if (!cp_copy(out, CP_NAME_CAP, cp_json_tree_text(&tree, node))) {
+            out[0] = '\0';
+        }
     }
     return true;
 }

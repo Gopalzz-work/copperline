@@ -37,18 +37,21 @@ The undo of a **finished** change does not start if a review with decisions cann
 | Cause | Next step |
 | --- | --- |
 | `history_damaged` | Repair the `.decisions` directory: put missing or changed records back, and move each other file out of it. `copperline review` names the first file with a problem. |
-| `invalid_review`: the file is not JSON, or it names no project next to it, and it has a `.decisions` directory | Correct the review file. |
+| `invalid_review`: the file is not JSON, or its `project` is not a directory next to it | Correct the review file. |
+| `invalid_path`: the name of the file has a character that Copperline cannot use. The report shows it as `?`. | Give the review file and its `.decisions` directory their earlier name. Each record has it in the member `review`. |
 | `unreadable_review` | Make the review file readable. It can have 256 KiB. |
 | `write_failed`, `unreadable_history` | Make the `.decisions` directory readable and writable. |
 | `limit_exceeded` with a name: the history has 999 records | Use the way out below, and continue with a new review file. |
-| `limit_exceeded` or `unreadable_directory` without a name | The directory of the project has more than 16 reviews of this project, more than 1024 files `*.review.json`, or such a file with a name of 128 bytes or more. Move such files out of it. |
+| `limit_exceeded` or `unreadable_directory` without a name | The directory of the project has more than 16 files that are reviews of this project or have a problem and a `.decisions` directory, more than 1024 files `*.review.json`, or such a file with a name of 128 bytes or more. Move such files out of it. |
 
 Then run the undo again. It reopens each decision, and this stays in the history.
 
 **The way out:** if a repair is not possible, move the review file and its `.decisions` directory together to another place, and keep them. The undo then starts. Copperline does not reopen a review that is not next to the project. If you put it back later, an old approval can apply again, so examine it first.
 
 - Other files in the directory of the project have no effect on the undo. Their number and the length of their names have no limit, but one search reads 1 048 576 names at most.
-- A file `*.review.json` that is not a review and has no `.decisions` directory does not stop an undo. The report lists it (`invalid_review`), and a person must examine it.
+- A file `*.review.json` with a problem and without a `.decisions` directory cannot have an approval, so it does not stop an undo. The report lists `invalid_review` and `unreadable_review` while the list has less than 16 files, and a person must examine them.
+- A review of another project that exists next to this one has no effect. The report does not list it.
+- If the project directory has a new name, its reviews name a directory that does not exist, so the undo does not start (`invalid_review`). Change `project` in each review first. **Limit:** if another directory has the old name now, Copperline sees them as reviews of that directory. The undo then starts, and it reopens nothing in them. An old approval can apply again if a person later gives the project its old name, or changes a review back.
 - A review without decisions, or with a reopening of each one, does not stop an undo.
 - A refused recovery adds no record. There is one exception: if a write fails after another review was reopened, that review stays open.
 - When a recovery runs again after a stop, it adds no second record if nobody decided in between. `new_records` is then 0.

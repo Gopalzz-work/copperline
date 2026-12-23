@@ -259,7 +259,8 @@ static void add_repair(const CpError *cause, CpText *text)
         const char *step;
     } steps[] = {
         {"history_damaged", "Repair the '.decisions' directory: put missing or changed records back, and move each other file out of it. 'copperline review' names the first file with a problem."},
-        {"invalid_review", "Correct the review file. 'copperline review' shows the problem."},
+        {"invalid_review", "Correct the review file. Its project must be a directory next to it. 'copperline review' shows other problems."},
+        {"invalid_path", "The name has a character that Copperline cannot use, shown as '?'. Give the review file and its '.decisions' directory their earlier name. Each record has it in the member 'review'."},
         {"unreadable_review", "Make the review file readable. It can have 256 KiB."},
         {"limit_exceeded", "The history has no place for another record."}};
     const char *step = cause->recovery;
@@ -284,10 +285,10 @@ static bool refuse_undo(const char *path, const CpError *cause, CpError *error)
     cp_text_init(&text, message, sizeof message);
     cp_text_init(&next, recovery, sizeof recovery);
     cp_text_add(&text, "The undo did not start, because an old approval could then apply again. No file of the project changed. The decisions of a review cannot be reopened (");
-    cp_text_add(&text, cause->reason);
+    cp_text_add(&text, cause->reason[0] == '\0' ? "internal" : cause->reason);
     cp_text_add(&text, "). ");
     if (path == NULL) {
-        cp_text_add(&next, "Move reviews of other projects and files that are not reviews out of the directory of the project. It can have 1024 files '*.review.json', each with a name shorter than 128 bytes, and 16 of them for this project. Then run the undo again.");
+        cp_text_add(&next, "Move reviews of other projects and files that are not reviews out of the directory of the project. It can have 1024 files '*.review.json', each with a name shorter than 128 bytes, and 16 of them for this project or with a problem and a '.decisions' directory. Then run the undo again.");
     } else {
         add_repair(cause, &next);
         if (cp_path_basename(name, path) == CP_PATH_NAME_OK) {

@@ -14,6 +14,7 @@ void cp_name_scan_init(CpNameScan *scan)
     scan->failed = false;
 }
 
+/* The name also has a start: ".review.json" alone names no review. */
 static bool has_suffix(const char *name, const char *suffix)
 {
     size_t length = 0U;
@@ -24,7 +25,7 @@ static bool has_suffix(const char *name, const char *suffix)
     while (suffix[tail] != '\0') {
         tail++;
     }
-    return (bool)(length >= tail && cp_text_is(&name[length - tail], suffix));
+    return (bool)(length > tail && cp_text_is(&name[length - tail], suffix));
 }
 
 bool cp_name_scan_add(CpNameScan *scan, const char *name,

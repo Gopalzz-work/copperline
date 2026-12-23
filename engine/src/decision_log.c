@@ -15,7 +15,6 @@
  * temporary file for a number that has a record can never move, so a later
  * command can remove it safely. */
 
-#define DIRECTORY_SUFFIX ".decisions"
 #define RECORD_SUFFIX ".json"
 #define UNFINISHED_SUFFIX ".new-"
 
@@ -123,7 +122,7 @@ static bool change_suffix(const char *text, const char *from, const char *to, //
 bool cp_decision_directory(const char *review, char out[CP_PATH_CAP])
 {
     return (bool)(review != NULL && out != NULL
-                  && change_suffix(review, CP_REVIEW_SUFFIX, DIRECTORY_SUFFIX,
+                  && change_suffix(review, CP_REVIEW_SUFFIX, CP_DECISION_SUFFIX,
                                    out, CP_PATH_CAP));
 }
 
@@ -195,7 +194,7 @@ static bool open_history(History *h, const char *directory, CpError *error)
     cp_zero_bytes(h, sizeof *h);
     cp_platform_dir_init(&h->dir);
     if (!cp_path_split_parent(h->parent, h->name, directory)
-        || !change_suffix(h->name, DIRECTORY_SUFFIX, CP_REVIEW_SUFFIX,
+        || !change_suffix(h->name, CP_DECISION_SUFFIX, CP_REVIEW_SUFFIX,
                           h->review, sizeof h->review)) {
         return unreadable(error);
     }
