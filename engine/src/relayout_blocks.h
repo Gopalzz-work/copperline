@@ -18,7 +18,9 @@ enum {
     CP_BLOCK_HEADING = 10160000,
     /* The limit from one block of a group to the next. */
     CP_BLOCK_NEAR = 20320000,
-    CP_BLOCK_MAX_HEADINGS = 256
+    CP_BLOCK_MAX_HEADINGS = 256,
+    /* Wires less than one grid step from one point. */
+    CP_BLOCK_MAX_NEAR = 64
 };
 
 typedef enum {
@@ -52,10 +54,10 @@ typedef enum {
 
 /* first and count are a range of member, and area_first and area_count are a
  * range of areas. box is the place in the source after the added space. name
- * and unit are of the symbol that gives the block its role, and reference_y is
- * the height of that symbol. corner is the left upper corner of the parts
- * without their texts, so it is at the same place in equal blocks. reach is the
- * box with the space for the longest texts of all equal blocks.
+ * and unit are of the symbol that gives the block its role. corner is the left
+ * upper corner of the parts without their texts, so it is at the same place in
+ * equal blocks. reach is the box with the space for the longest texts of all
+ * equal blocks.
  *
  * group is the block directly below the heading of the group, or CP_SCHEM_NONE.
  * In that block, titled is true and title is the area of the heading. */
@@ -69,7 +71,6 @@ typedef struct {
     char name[CP_NAME_CAP];
     unsigned unit;
     uint64_t signature;
-    int64_t reference_y;
     CpMovePoint corner;
     CpSchemBox reach;
     int group;
@@ -129,10 +130,15 @@ bool cp_blocks_check(const CpBlocks *b);
 /* The box around both. A box with right below left has no area. */
 CpSchemBox cp_block_joined(const CpSchemBox *a, const CpSchemBox *b);
 CpSchemBox cp_block_area_box(const CpBlocks *b, const CpBlockArea *area);
+/* The place of a connection point after the change. */
+CpMovePoint cp_block_point(const CpBlocks *b, size_t index);
 CpSchemBox cp_block_core_box(const CpBlocks *b, size_t element);
 bool cp_block_overlap(const CpBlocks *b, const CpBlockArea *left,
                       const CpBlockArea *right);
-/* Blocks of one group with the same parts at the same distances. */
+/* Find the signature, the corner and the reach of each block. */
+void cp_blocks_measure(CpBlocks *b);
+/* Blocks of one group with the same parts at the same distances and at the same
+ * place in a grid step. */
 bool cp_block_equal(const CpBlock *one, const CpBlock *two);
 /* The name of an element for a person. */
 const char *cp_block_name(const CpBlocks *b, size_t element);

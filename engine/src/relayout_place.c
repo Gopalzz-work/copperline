@@ -10,7 +10,8 @@ enum { MAX_OBSTACLES = CP_BLOCK_MAX_AREAS + CP_MOVE_MAX_ELEMENTS + 1 };
 typedef struct {
     CpLayout layout;
     CpArrangeBlock blocks[CP_MOVE_MAX_ELEMENTS];
-    /* blocks has the order of the block list. */
+    /* The grid step that a block gets before it moves in full steps. */
+    CpMovePoint steps[CP_MOVE_MAX_ELEMENTS];
     CpArrangeSection sections[CP_ARRANGE_MAX_SECTIONS];
     size_t section_count;
     CpSchemBox obstacles[MAX_OBSTACLES];
@@ -33,29 +34,33 @@ static int64_t larger(int64_t a, int64_t b)
     return a > b ? a : b;
 }
 
-/* Load the equal blocks from first, and return the position after them. Their
- * texts can have different widths. They get the largest space of all on each
- * side, so repeated channels are at equal distances. */
+/* The rest of a division by the full step of a block, also below zero. */
+static int64_t rest(int64_t value)
+{
+    const int64_t step = CP_ARRANGE_STEP;
+    const int64_t part = value % step;
+    return part < 0 ? part + step : part;
+}
+
+/* Load the equal blocks from first, and return the position after them. Each
+ * one has the space for the longest texts of all, so repeated channels are in
+ * one line and at equal distances. A block that is one grid step beside the
+ * full steps of the first one gets this step. */
 static size_t load_equal(const CpBlocks *b, Placer *p, size_t first)
 {
-    int64_t left = 0;
-    int64_t right = 0;
+    const CpBlock *one = block_at(b, first);
     size_t end = first;
-    while (end < b->order_count
-           && cp_block_equal(block_at(b, first), block_at(b, end))) {
+    while (end < b->order_count && cp_block_equal(one, block_at(b, end))) {
         const CpBlock *block = block_at(b, end);
-        left = larger(left, block->corner.x - block->box.left);
-        right = larger(right, block->box.right - block->corner.x);
+        const CpMovePoint step = {rest(one->corner.x - block->corner.x),
+                                  rest(one->corner.y - block->corner.y)};
+        const CpSchemBox *reach = &block->reach;
+        const CpArrangeBlock item = {{reach->left + step.x, reach->top + step.y,
+            reach->right + step.x, reach->bottom + step.y}, block->signature,
+            reach->top + step.y, 0, 0};
+        p->blocks[end] = item;
+        p->steps[end] = step;
         end++;
-    }
-    const int64_t down =
-        block_at(b, first)->reference_y - block_at(b, first)->corner.y;
-    for (size_t i = first; i < end; ++i) {
-        const CpBlock *block = block_at(b, i);
-        const CpArrangeBlock item = {{block->corner.x - left, block->box.top,
-            block->corner.x + right, block->box.bottom}, block->signature,
-            block->corner.y + down, 0, 0};
-        p->blocks[i] = item;
     }
     return end;
 }
@@ -108,7 +113,8 @@ static CpArrangeSection new_section(const CpBlocks *b, size_t first)
     const CpBlock *block = block_at(b, first);
     CpArrangeSection section = {first, 1U, 0, 0, {0, 0, 0, 0}};
     if (block->titled) {
-        section.title_width = block->title.right - block->title.left
+        section.title_width = block->box.left - block->reach.left
+            + block->title.right - block->title.left
             + (int64_t)CP_ARRANGE_STEP;
         section.title_height = block->title.bottom - block->title.top
             + 2 * (int64_t)CP_ARRANGE_STEP;
@@ -199,7 +205,8 @@ static void shift_element(CpMoveElement *e, const CpMovePoint *by)
 static void apply(CpBlocks *b, const Placer *p, size_t index)
 {
     const CpBlock *block = block_at(b, index);
-    const CpMovePoint by = {p->blocks[index].dx, p->blocks[index].dy};
+    const CpMovePoint by = {p->blocks[index].dx + p->steps[index].x,
+                            p->blocks[index].dy + p->steps[index].y};
     for (size_t k = 0U; k < block->count; ++k) {
         shift_element(&b->map->elements[b->member[block->first + k]], &by);
     }
@@ -213,11 +220,13 @@ static int64_t up(int64_t value)
     return (steps * step < value ? steps + 1 : steps) * step;
 }
 
-/* Put the heading at the left upper corner of its section. */
+/* Put the heading at the upper edge of its section, above the first block. */
 static void apply_heading(CpBlocks *b, const CpArrangeSection *section)
 {
     const CpBlock *block = block_at(b, section->first);
-    const CpMovePoint by = {up(section->box.left - block->title.left),
+    const int64_t left = section->box.left + block->box.left
+        - block->reach.left;
+    const CpMovePoint by = {up(left - block->title.left),
                             up(section->box.top - block->title.top)};
     for (size_t k = 0U; k < b->map->element_count; ++k) {
         if (b->heading[k] && b->block[k] == block->group) {
@@ -309,32 +318,89 @@ static bool check_crossings(const CpBlocks *b)
 }
 
 /* The number of wires that leave the point. */
-static size_t arms_at(const CpBlocks *b, const CpSchemBox *at)
+static size_t arms_at(const CpBlocks *b, const CpMovePoint *at)
 {
     size_t count = 0U;
     for (size_t i = 0U; i < b->map->element_count; ++i) {
         const CpSchemBox wire = cp_block_core_box(b, i);
-        if (b->map->elements[i].kind != CP_MOVE_WIRE || at->left < wire.left
-            || at->left > wire.right || at->top < wire.top
-            || at->top > wire.bottom) {
+        if (b->map->elements[i].kind != CP_MOVE_WIRE || at->x < wire.left
+            || at->x > wire.right || at->y < wire.top || at->y > wire.bottom) {
             continue;
         }
-        const bool end = (bool)((at->left == wire.left && at->top == wire.top)
-            || (at->left == wire.right && at->top == wire.bottom));
+        const bool end = (bool)((at->x == wire.left && at->y == wire.top)
+            || (at->x == wire.right && at->y == wire.bottom));
         count += end ? 1U : 2U;
     }
     return count;
 }
 
+/* The reader refuses wires that meet without a junction. */
 static bool check_junctions(const CpBlocks *b)
 {
     for (size_t i = 0U; i < b->map->element_count; ++i) {
-        const CpSchemBox at = cp_block_core_box(b, i);
-        if (b->map->elements[i].kind == CP_MOVE_JUNCTION
-            && arms_at(b, &at) > 3U) {
+        const CpMoveElement *e = &b->map->elements[i];
+        const CpMovePoint at = {e->at[0].x + e->shift[0].x,
+                                e->at[0].y + e->shift[0].y};
+        if (e->kind == CP_MOVE_JUNCTION && arms_at(b, &at) > 3U) {
             return cp_move_refuse(b->error, "layout_crossing",
                 cp_block_name(b, i),
                 "Four wires meet at one junction. Use two separate T junctions.");
+        }
+    }
+    return true;
+}
+
+/* Two wires that cross inside, less than one grid step from the point. */
+static bool crosses_near(const CpSchemBox *a, const CpSchemBox *b, // NOLINT(bugprone-easily-swappable-parameters)
+                         const CpMovePoint *at)
+{
+    const CpSchemBox *flat = flat_wire(a) ? a : b;
+    const CpSchemBox *steep = flat_wire(a) ? b : a;
+    const int64_t step = CP_BLOCK_GRID;
+    const int64_t dx = steep->left - at->x;
+    const int64_t dy = flat->top - at->y;
+    return (bool)(flat_wire(a) != flat_wire(b)
+        && flat->left < steep->left && steep->left < flat->right
+        && steep->top < flat->top && flat->top < steep->bottom
+        && dx < step && -dx < step && dy < step && -dy < step);
+}
+
+/* No crossing is near this pin, label, mark or wire end. A label on
+ * a crossing connects the two wires, but it looks as if it names one of them. */
+static bool clear_point(const CpBlocks *b, const CpMovePoint *at)
+{
+    CpSchemBox near[CP_BLOCK_MAX_NEAR];
+    size_t count = 0U;
+    const int64_t step = CP_BLOCK_GRID;
+    for (size_t i = 0U; i < b->map->element_count; ++i) {
+        const CpSchemBox wire = cp_block_core_box(b, i);
+        if (b->map->elements[i].kind != CP_MOVE_WIRE
+            || at->x <= wire.left - step || at->x >= wire.right + step
+            || at->y <= wire.top - step || at->y >= wire.bottom + step) {
+            continue;
+        }
+        size_t k = 0U;
+        while (k < count && !crosses_near(&near[k], &wire, at)) {
+            k++;
+        }
+        if (k < count || count == (size_t)CP_BLOCK_MAX_NEAR) {
+            return false;
+        }
+        near[count] = wire;
+        count++;
+    }
+    return true;
+}
+
+static bool check_points(const CpBlocks *b)
+{
+    for (size_t i = 0U; i < b->point_count; ++i) {
+        const size_t element = b->points[i].element;
+        const CpMovePoint at = cp_block_point(b, i);
+        if (!clear_point(b, &at)) {
+            return cp_move_refuse(b->error, "layout_crossing",
+                cp_block_name(b, element),
+                "Two wires cross within one grid step of a pin, a label or a mark. The connection is not clear.");
         }
     }
     return true;
@@ -363,5 +429,5 @@ bool cp_blocks_check(const CpBlocks *b)
                                     b->areas[k].element);
         }
     }
-    return (bool)(check_crossings(b) && check_junctions(b));
+    return (bool)(check_crossings(b) && check_junctions(b) && check_points(b));
 }

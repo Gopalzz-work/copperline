@@ -62,7 +62,7 @@ The blocks stay in groups by function in this order. A group with a heading is a
 | Power flags | References that start with `#` |
 | Test points | `TP` |
 
-A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. The blocks of a row are aligned at the symbol that gives the block its group.
+A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The blocks of a row have their upper edges at one height.
 
 The command uses the regions of a [generated sheet](schematic-generation.md): first the space for the circuit, then the page below the heading, and then the full page. If the groups do not fit, each block gets its own place. The title block stays free. The paper and the sizes of the texts do not change.
 
@@ -78,7 +78,7 @@ The command writes the copy to a private directory next to the output, reads it 
 | `symbols` | Library identifiers, definitions, values, footprints, part numbers, units, references and fitted states |
 | `names` | Labels, ports, sheet names and sheet files |
 | `identifiers` | All identifiers |
-| `places` | Each element is at its new place. A locked element is at its old place. |
+| `places` | Each symbol, wire, label and mark is at its new place, and a locked one is at its old place. The comparison of the bytes covers the texts and the child sheets. |
 | `bytes` | All other files and all other bytes of the sheet |
 
 Only then does the directory get its final name. The command never replaces an existing directory.
@@ -90,13 +90,13 @@ Only then does the directory get its final name. The command never replaces an e
 | `usage` | A missing, repeated or unknown option |
 | `missing_project`, `ambiguous_project`, `malformed_project` | The project file |
 | `unknown_sheet` | The project does not use this file |
-| `unknown_lock`, `repeated_lock` | The identifier is not in the sheet, or it is there twice |
+| `unknown_lock`, `repeated_lock` | The identifier is not in the sheet, or it is there or in the request twice |
 | `nothing_to_move` | All blocks are locked, or the sheet has none |
 | `unsupported_object` | An image, a graphic, a table, a text box or another unknown element, or a text angle that is not a multiple of 90 degrees |
 | `unsupported_paper` | The page is not A4, A3, A2, A1 or A0 in landscape |
 | `sheet_unsupported`, `sheet_malformed`, `unclear_contact`, `hidden_power_pin` | The project is not in the subset of the reader: symbols without rotation or mirror, no buses, no groups, and all sheets in one directory |
-| `layout_overlap` | An element covers another one, and more space in a wire cannot separate them. This is also a refusal for two locked blocks or two free texts. |
-| `layout_crossing` | Four wires meet at one junction, or two wires of one block cross within one grid step of a wire end |
+| `layout_overlap` | An element covers another one, and more space in a wire cannot separate them, or the sheet needs more than 8,192 added grid steps. This is also a refusal for two locked blocks or two free texts. |
+| `layout_crossing` | Four wires meet at one junction, or two wires of one block cross within one grid step of a wire end, a pin, a label or a mark |
 | `layout_page_full` | The blocks do not fit. Use a larger paper in KiCad, or divide the sheet. |
 | `path_escape` | The project directory has a link or a special file |
 | `destination_exists`, `staging_exists`, `invalid_destination` | The output directory |
@@ -110,7 +110,7 @@ Only then does the directory get its final name. The command never replaces an e
 | Elements of the sheet, visible texts, text areas with bodies and pins | 16,384 each |
 | Definitions in the sheet | 1,024 |
 | Headings | 256 |
-| Added grid steps | 8,192 |
+| Length of one visible text | 4,096 bytes |
 
 ## Report
 
@@ -125,7 +125,7 @@ The report has the schema `copperline.relayout.v1`. It gives the sheet, its inst
 
 | Test | Evidence |
 | --- | --- |
-| `unit_relayout` | Blocks, groups with headings, equal distances, the order of ports, free texts, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets and generated projects stay equal, and a second change moves nothing. |
+| `unit_relayout` | Blocks, groups with headings, equal distances, the order of ports, free texts, crossings, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets, random groups with blocks of different heights and generated projects stay equal. Each text stays above its block, and a second change moves nothing. |
 | `installed_relayout` | The command without KiCad: each sheet of a project, other files, locks, refusals and equal output for equal input |
 | `installed_relayout_real_kicad` | KiCad 10.0.8 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
 | `fuzz_replay` | The mode `relayout-sheet` changes damaged sheets and compares the connections |

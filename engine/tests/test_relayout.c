@@ -446,6 +446,93 @@ static void test_free_text(TestState *state)
     check_cond(state, settled(), "free text: a second change is equal");
 }
 
+/* The block below each text, by its name. */
+enum { MAX_NOTES = 32, NOTE_NAME = 32 };
+
+static size_t list_owners(char names[MAX_NOTES][NOTE_NAME])
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < run.map.element_count; ++i) {
+        if (run.map.elements[i].kind == CP_MOVE_TEXT
+            && count < (size_t)MAX_NOTES) {
+            const bool owned = run.blocks.heading[i];
+            const char *name = "";
+            for (size_t k = 0U; k < run.map.element_count && owned; ++k) {
+                if (run.map.elements[k].kind == CP_MOVE_SYMBOL
+                    && run.blocks.block[k] == run.blocks.block[i]) {
+                    name = cp_block_name(&run.blocks, k);
+                }
+            }
+            (void)snprintf(names[count], NOTE_NAME, "%s", name);
+            count++;
+        }
+    }
+    return count;
+}
+
+/* Each text is above the same block before and after the change. */
+static void check_owners(TestState *state, const char *name)
+{
+    static char before[MAX_NOTES][NOTE_NAME];
+    static char after[MAX_NOTES][NOTE_NAME];
+    char text[96];
+    check_cond(state, load(&source), name);
+    const size_t count = list_owners(before);
+    (void)snprintf(text, sizeof text, "%s: change", name);
+    check_cond(state, relayout(), text);
+    (void)snprintf(text, sizeof text, "%s: each text is above its block", name);
+    bool same = (bool)(load(&result) && list_owners(after) == count);
+    for (size_t i = 0U; i < count && same; ++i) {
+        same = (bool)(strcmp(before[i], after[i]) == 0);
+    }
+    check_cond(state, same, text);
+    (void)snprintf(text, sizeof text, "%s: a second change is equal", name);
+    check_cond(state, settled(), text);
+}
+
+/* A device of the group is much higher than the part below the note. */
+static void test_heights(TestState *state)
+{
+    static const char *const notes[] = {"Note", "A note with many characters"};
+    for (size_t i = 0U; i < 2U; ++i) {
+        begin(" (paper \"A3\")");
+        note(notes[i], 40, 40);
+        symbol("R", "R1", "10k", 42, 50);
+        wire(42, 47, 42, 45);
+        symbol("U", "U1", "Device", 66, 60);
+        wire(60, 58, 60, 43);
+        finish();
+        check_owners(state, notes[i]);
+        const CpMovePoint words = heading_place(notes[i]);
+        check_cond(state, place("R1").x - words.x < 10 * (int64_t)MM
+                   && place("U1").x > place("R1").x, "heights: R1 is first");
+    }
+}
+
+/* One of four equal channels is one grid step beside the full steps. */
+static void test_odd_channel(TestState *state)
+{
+    for (int k = 0; k < 4; ++k) {
+        const int right = k == 1 || k == 3 ? 1 : 0;
+        const int down = k >= 2 ? 1 : 0;
+        begin(" (paper \"A4\")");
+        divider("R1", "10k", 40, 60);
+        divider("R2", "10k", 58 + right, 60 + down);
+        divider("R3", "10k", 76, 60);
+        divider("R4", "10k", 94, 60);
+        finish();
+        check_cond(state, relayout(), "odd channel: change");
+        const CpMovePoint at[] = {place("R1"), place("R2"), place("R3"),
+                                  place("R4")};
+        const int64_t pitch = at[1].x - at[0].x;
+        check_cond(state, pitch > 0 && at[2].x - at[1].x == pitch
+                   && at[3].x - at[2].x == pitch, "odd channel: distances");
+        check_cond(state, at[0].y == at[1].y && at[1].y == at[2].y
+                   && at[2].y == at[3].y, "odd channel: heights");
+        check_cond(state, settled(), "odd channel: a second change is equal");
+    }
+}
+
 static void test_many_headings(TestState *state)
 {
     begin(" (paper \"A0\")");
@@ -550,6 +637,19 @@ static void test_locks(TestState *state)
                && cp_blocks_lock(&run.blocks, run.map.elements[7].uuid)
                && !change(), "locks: all");
     check_reason(state, "nothing_to_move", "locks: all");
+    /* Two elements with one identifier. */
+    const char *const wanted = "000000000002\")";
+    char *other = strstr(source.data, "000000000009\")");
+    check_cond(state, other != NULL && strstr(source.data, wanted) != NULL,
+               "locks: identifiers");
+    if (other != NULL) {
+        (void)memcpy(other, wanted, strlen(wanted));
+    }
+    check_cond(state, load(&source)
+               && !cp_blocks_lock(&run.blocks,
+                                  "00000000-0000-4000-8000-000000000002"),
+               "locks: two elements");
+    check_reason(state, "repeated_lock", "locks: two elements");
     check_cond(state, load(&source) && !cp_blocks_lock(&run.blocks, "x"),
                "locks: unknown");
     check_reason(state, "unknown_lock", "locks: unknown");
@@ -603,6 +703,44 @@ static void test_refusals(TestState *state)
     begin(" (paper \"A4\")");
     note("Only a text", 60, 60);
     check_refused(state, "nothing_to_move", "refusal: no block");
+}
+
+/* A wire crosses another one of its block, with something else less than one
+ * grid step away. The last case has nothing there and is clear. */
+static void test_crossings(TestState *state)
+{
+    static const char *const names[] = {"label", "no-connect mark", "junction",
+                                        "clear"};
+    for (int k = 0; k < 4; ++k) {
+        begin(" (paper \"A4\")");
+        divider("R1", "10k", 100, 60);
+        wire(40, 60, 60, 60);
+        wire(60, 60, 60, 70);
+        wire(60, 70, 50, 70);
+        wire(50, 50, 50, 70);
+        label("A", 40, 60, 180);
+        label("B", 50, 50, 0);
+        if (k == 0) {
+            label("A", 50, 60, 0);
+        } else if (k == 1) {
+            add(" (no_connect (at 63.5 76.835) ");
+            add(uuid());
+            add(")");
+        } else if (k == 2) {
+            add(" (junction (at 62.865 76.2) (diameter 0) (color 0 0 0 0) ");
+            add(uuid());
+            add(")");
+            add(" (wire (pts (xy 62.865 76.2) (xy 62.865 88.9)) ");
+            add(uuid());
+            add(")");
+        }
+        if (k < 3) {
+            check_refused(state, "layout_crossing", names[k]);
+        } else {
+            finish();
+            check_cond(state, relayout(), names[k]);
+        }
+    }
 }
 
 static void test_objects(TestState *state)
@@ -751,6 +889,54 @@ static void test_random(TestState *state)
     check_cond(state, stretched > 10U, "random: some blocks need more space");
 }
 
+/* Groups in three columns, with blocks of different heights and widths at odd
+ * and even grid steps. */
+static void random_cell(unsigned *seed, unsigned *number, int x, int y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char *const values[] = {"1k", "100k 0.1% 25ppm", "4.7k"};
+    char name[32];
+    if (next_random(seed) % 3U != 0U) {
+        (void)snprintf(name, sizeof name, "%s %u",
+                       next_random(seed) % 2U == 0U ? "Note" : "A longer note",
+                       *number);
+        note(name, x, y - 11);
+    }
+    const unsigned count = 1U + next_random(seed) % 4U;
+    int at = x + 1;
+    for (unsigned i = 0U; i < count; ++i) {
+        const bool device = (bool)(next_random(seed) % 4U == 0U);
+        const int odd = (int)(next_random(seed) % 2U);
+        (void)snprintf(name, sizeof name, "%s%u", device ? "U" : "R", *number);
+        (*number)++;
+        if (device) {
+            const int height = 4 + (int)(next_random(seed) % 12U);
+            symbol("U", name, "Device", at + 8, y + height + 2);
+            wire(at + 2, y + height, at + 2, y);
+        } else {
+            divider(name, values[next_random(seed) % 3U], at, y + odd);
+        }
+        at += device ? 22 : 18;
+    }
+}
+
+static void test_groups_random(TestState *state)
+{
+    enum { DESIGNS = 60 };
+    for (unsigned design = 0U; design < (unsigned)DESIGNS; ++design) {
+        unsigned seed = design + 1000U;
+        unsigned number = 1U;
+        begin(" (paper \"A1\")");
+        for (int cell = 0; cell < 9; ++cell) {
+            random_cell(&seed, &number, 20 + (cell % 3) * 110,
+                        60 + (cell / 3) * 60);
+        }
+        finish();
+        char name[64];
+        (void)snprintf(name, sizeof name, "groups %u", design);
+        check_owners(state, name);
+    }
+}
+
 /* Each sheet of a generated project, also one with two instances. */
 static bool give_stored(void *from, const char *name, char *text, size_t cap,
                         size_t *length)
@@ -829,6 +1015,10 @@ int main(void)
     test_ports(&state);
     test_free_text(&state);
     test_many_headings(&state);
+    test_heights(&state);
+    test_odd_channel(&state);
+    test_crossings(&state);
+    test_groups_random(&state);
     test_space(&state);
     test_labels(&state);
     test_locks(&state);

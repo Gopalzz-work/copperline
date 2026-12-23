@@ -62,6 +62,18 @@ CpSchemBox cp_block_area_box(const CpBlocks *b, const CpBlockArea *area)
                                       : moved(&area->box, &e->shift[0]);
 }
 
+/* Only the second end of a wire has its own shift. */
+CpMovePoint cp_block_point(const CpBlocks *b, size_t index)
+{
+    const CpBlockPoint *p = &b->points[index];
+    const CpMoveElement *e = &b->map->elements[p->element];
+    const bool first = (bool)(e->kind != CP_MOVE_WIRE
+        || (p->at.x == e->at[0].x && p->at.y == e->at[0].y));
+    const CpMovePoint *shift = &e->shift[first ? 0U : 1U];
+    const CpMovePoint at = {p->at.x + shift->x, p->at.y + shift->y};
+    return at;
+}
+
 CpSchemBox cp_block_core_box(const CpBlocks *b, size_t element)
 {
     const CpMoveElement *e = &b->map->elements[element];
@@ -566,26 +578,33 @@ static bool collect_areas(CpBlocks *b)
     return true;
 }
 
-/* The distance from the left lower corner of a text to the left upper corner of
- * a block below it, or a negative value when the text is not directly above. */
-static int64_t heading_distance(const CpSchemBox *text, const CpSchemBox *block)
+static int64_t distance(int64_t a, int64_t b)
 {
-    const int64_t down = block->top - text->bottom;
-    const int64_t side = block->left - text->left;
-    const bool above = (bool)(text->left < block->right
-        && block->left < text->right && down >= 0
-        && down < (int64_t)CP_BLOCK_HEADING);
-    return above ? down + (side < 0 ? -side : side) : -1;
+    return a > b ? a - b : b - a;
+}
+
+/* The distance from the left lower corner of a text to the left upper corner of
+ * a block below it, or a negative value when the text is not directly above.
+ * The space above the block for the longest text of the equal blocks belongs to
+ * the block. */
+static int64_t heading_distance(const CpSchemBox *text, const CpBlock *block)
+{
+    const CpSchemBox *box = &block->box;
+    const bool above = (bool)(text->left < box->right
+        && box->left < text->right && box->top >= text->bottom
+        && block->reach.top - text->bottom < (int64_t)CP_BLOCK_HEADING);
+    return above ? distance(block->reach.top, text->bottom)
+                       + distance(box->left, text->left)
+                 : -1;
 }
 
 static void find_heading(CpBlocks *b, const CpBlockArea *area)
 {
     int64_t best = INT64_MAX;
     for (size_t k = 0U; k < b->block_count; ++k) {
-        const int64_t distance =
-            heading_distance(&area->box, &b->blocks[k].box);
-        if (distance >= 0 && distance < best) {
-            best = distance;
+        const int64_t space = heading_distance(&area->box, &b->blocks[k]);
+        if (space >= 0 && space < best) {
+            best = space;
             b->block[area->element] = (int)k;
             b->heading[area->element] = true;
         }
@@ -621,6 +640,7 @@ bool cp_blocks_find(CpBlocks *b)
     if (!collect_areas(b)) {
         return false;
     }
+    cp_blocks_measure(b);
     find_headings(b);
     return true;
 }
@@ -638,6 +658,12 @@ bool cp_blocks_lock(CpBlocks *b, const char *uuid)
     if (i == b->map->element_count) {
         return cp_move_refuse(b->error, "unknown_lock", uuid,
             "No element of the sheet has this identifier.");
+    }
+    for (size_t k = i + 1U; k < b->map->element_count; ++k) {
+        if (cp_text_is(b->map->elements[k].uuid, uuid)) {
+            return cp_move_refuse(b->error, "repeated_lock", uuid,
+                "Two elements of the sheet have this identifier.");
+        }
     }
     if (b->block[i] != CP_SCHEM_NONE) {
         b->blocks[b->block[i]].locked = true;

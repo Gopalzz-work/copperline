@@ -171,6 +171,7 @@ This section records the additions of ticket #14. It does not claim approval.
 - **Separate proof:** `schem_layout_check.c` compares the finished drawing with the rules and uses no rule of the placement. For a layout change, the sheet reader of ticket #12 finds the nets of the source and of the copy again. `relayout_map.c` finds the bytes of the coordinates, and each other byte must be equal.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The search for groups compares each block with each other block and with at most 256 headings.
 - **Stack:** the largest frame of the new sources is less than 10 KiB (`cp_relayout_publish`, GCC 13.3.0, `-O3`). The budget is less than 16384 bytes for one function.
+- **Function pointers:** `UsePin`, `UseFolder` and `CpRelayoutPut` are exceptions from Power of Ten rule 9. Each one has a fixed set of static functions in the same source, or the writer of the staged copy, and the caller gives it directly.
 - **Static storage:** the operation objects of the command have about 470 MB. It is zero storage, so the system gives memory only for the pages that a run uses.
 - **OS calls:** the new sources contain no OS call. The copy uses the functions of `platform/` for the staged publication.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.

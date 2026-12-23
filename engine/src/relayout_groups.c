@@ -141,13 +141,11 @@ static unsigned weight(CpBlockRole role)
     return weights[role];
 }
 
-/* The role, the first reference and a height that is the same in equal
- * blocks. A block without a symbol is the interface of the sheet. */
+/* The role and the first reference. A block without a symbol is the interface of the sheet. */
 static void describe(CpBlocks *b, size_t instance, CpBlock *block)
 {
     CpBlockRole role = CP_ROLE_INTERFACE;
     unsigned best = 0U;
-    block->reference_y = b->map->elements[b->member[block->first]].at[0].y;
     (void)cp_copy(block->name, sizeof block->name,
                   cp_block_name(b, b->member[block->first]));
     for (size_t i = 0U; i < block->count; ++i) {
@@ -168,7 +166,6 @@ static void describe(CpBlocks *b, size_t instance, CpBlock *block)
             best = weight(own);
             role = own;
             block->unit = unit;
-            block->reference_y = e->at[0].y + e->shift[0].y;
             (void)cp_copy(block->name, sizeof block->name, name);
         }
     }
@@ -189,18 +186,21 @@ static void hash_number(uint64_t *hash, int64_t value)
 }
 
 /* The sum of one hash for each element, so the order in the file makes no
- * difference. Names and values are not in the hash. */
+ * difference. Names and values are not in the hash. The place in a grid step is
+ * in the hash, because a block moves in full steps only. */
 static void sign(const CpBlocks *b, CpBlock *block)
 {
     int64_t left = INT64_MAX;
     int64_t top = INT64_MAX;
-    uint64_t sum = 0U;
     for (size_t i = 0U; i < block->count; ++i) {
         const CpSchemBox core =
             cp_block_core_box(b, b->member[block->first + i]);
         left = core.left < left ? core.left : left;
         top = core.top < top ? core.top : top;
     }
+    uint64_t sum = 14695981039346656037ULL;
+    hash_number(&sum, left % (int64_t)CP_BLOCK_GRID);
+    hash_number(&sum, top % (int64_t)CP_BLOCK_GRID);
     for (size_t i = 0U; i < block->count; ++i) {
         const size_t element = b->member[block->first + i];
         const CpMoveElement *e = &b->map->elements[element];
@@ -219,6 +219,34 @@ static void sign(const CpBlocks *b, CpBlock *block)
     block->signature = sum;
     const CpMovePoint corner = {left, top};
     block->corner = corner;
+}
+
+/* Equal blocks get equal distances, so the space next to a block can have the
+ * length of a text of another one. */
+static void find_reach(const CpBlocks *b, CpBlock *block)
+{
+    block->reach = block->box;
+    for (size_t i = 0U; i < b->block_count; ++i) {
+        const CpBlock *other = &b->blocks[i];
+        if (other->signature != block->signature) {
+            continue;
+        }
+        const int64_t dx = block->corner.x - other->corner.x;
+        const int64_t dy = block->corner.y - other->corner.y;
+        const CpSchemBox moved = {other->box.left + dx, other->box.top + dy,
+                                  other->box.right + dx, other->box.bottom + dy};
+        block->reach = cp_block_joined(&block->reach, &moved);
+    }
+}
+
+void cp_blocks_measure(CpBlocks *b)
+{
+    for (size_t i = 0U; i < b->block_count; ++i) {
+        sign(b, &b->blocks[i]);
+    }
+    for (size_t i = 0U; i < b->block_count; ++i) {
+        find_reach(b, &b->blocks[i]);
+    }
 }
 
 /* Groups */
@@ -307,28 +335,6 @@ static int heading_of(const CpBlocks *b, const size_t *heads,
     return best;
 }
 
-/* Equal blocks of one group get equal distances, so the space between two
- * blocks can have the length of a text of a third one. */
-static void find_reach(const CpBlocks *b, CpBlock *block)
-{
-    block->reach = block->box;
-    for (size_t i = 0U; i < b->block_count; ++i) {
-        const CpBlock *other = &b->blocks[i];
-        if (other->role != block->role
-            || other->signature != block->signature) {
-            continue;
-        }
-        const int64_t left =
-            block->corner.x - (other->corner.x - other->box.left);
-        const int64_t right =
-            block->corner.x + (other->box.right - other->corner.x);
-        block->reach.left = left < block->reach.left ? left
-                                                     : block->reach.left;
-        block->reach.right = right > block->reach.right ? right
-                                                        : block->reach.right;
-    }
-}
-
 /* Put each block that is near this one in a group, and add it to the queue.
  * Return the new end of the queue. */
 static size_t add_near(CpBlocks *b, const size_t *heads, size_t head_count, // NOLINT(bugprone-easily-swappable-parameters)
@@ -376,9 +382,6 @@ static bool find_groups(CpBlocks *b)
             heads[count] = i;
             count++;
         }
-    }
-    for (size_t i = 0U; i < b->block_count && count > 0U; ++i) {
-        find_reach(b, &b->blocks[i]);
     }
     grow_groups(b, heads, count);
     return true;
@@ -481,8 +484,8 @@ bool cp_blocks_group(CpBlocks *b)
     find_supplies(b, instance);
     for (size_t i = 0U; i < b->block_count; ++i) {
         describe(b, instance, &b->blocks[i]);
-        sign(b, &b->blocks[i]);
     }
+    cp_blocks_measure(b);
     if (!find_groups(b)) {
         return false;
     }
