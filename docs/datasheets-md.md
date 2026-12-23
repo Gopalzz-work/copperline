@@ -151,6 +151,7 @@ An error response of the service that was saved as a file is `unavailable_eviden
 - It creates this file. If the path exists, also as a link, the import stops with `output_exists`.
 - After a failed write, it removes the partial file that it created. It removes the file by its path. If another program replaces the file at this moment, that file is removed. If the removal fails, the error says that the file stays.
 - `--reviewed` only reads. A difference is a conflict in the report.
+- The import reads only the nominal body. If the response has a nominal body and the reviewed record has the maximum body of the package drawing, the report has the conflict `reviewed_package_differs` for `body_mm`. If the response has only limits, the body is in `not_compared`. In both cases, a person must compare the record with the drawing.
 
 ## What the draft contains
 
