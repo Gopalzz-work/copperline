@@ -199,7 +199,7 @@ A read-only format uses only the header, index, length and text rules.
 | Skipped items in a report | 32, with the total number of all items |
 | Track width | 0.000001 mm to 2147.483637 mm |
 
-The commands use these exit codes and reasons. [The inspection reference](inspect-cli.md) gives the general error structure.
+The commands use these exit codes and reasons. [The inspection reference](inspect-cli.md) gives the general error structure. An error of a board command also has the members `check` (what was tested), `object` (the file, object or argument), `measured` (the value) and `limit` (what is permitted). `recovery` is the next step. None of these members is empty.
 
 | Exit | Meaning | Reasons |
 | --- | --- | --- |

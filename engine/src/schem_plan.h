@@ -9,7 +9,8 @@
 #include "schem_text.h"
 
 /* The schematic plan joins one Circuit JSON file to part records. It can select
- * the style and the functional groups of a sheet, but it has no coordinates. Keep docs/schematic-generation.md in step. */
+ * the style, the functional groups and the notes of a sheet, but it has no
+ * coordinates. Keep docs/schematic-generation.md in step. */
 enum {
     CP_PLAN_MAX_PARTS = 64,
     CP_PLAN_MAX_SHEETS = 64,
@@ -20,7 +21,12 @@ enum {
     CP_PLAN_MAX_LAYOUTS = 64,
     CP_PLAN_MAX_GROUPS = 256,
     CP_PLAN_ROLE_CAP = 256,
-    CP_PLAN_MAX_ORDER = 999
+    CP_PLAN_MAX_ORDER = 999,
+    CP_PLAN_MAX_NOTES = 256,
+    CP_PLAN_MAX_SHEET_NOTES = 32,
+    CP_PLAN_REVISION_CAP = 32,
+    CP_PLAN_NOTE_CAP = 401,
+    CP_PLAN_NOTE_SOURCE_CAP = 64
 };
 
 typedef enum {
@@ -77,6 +83,13 @@ typedef struct {
     size_t member_count;
 } CpPlanGroup;
 
+/* An engineering note of a sheet. source is the requirement or the document
+ * behind it, or an empty text. */
+typedef struct {
+    char text[CP_PLAN_NOTE_CAP];
+    char source[CP_PLAN_NOTE_SOURCE_CAP];
+} CpPlanNote;
+
 /* The style of one sheet file. sheet is its name without an extension. paper is
  * empty, or the only paper that the layout can use. */
 typedef struct {
@@ -85,6 +98,8 @@ typedef struct {
     char paper[4];
     size_t group_start;
     size_t group_count;
+    size_t note_start;
+    size_t note_count;
 } CpPlanLayout;
 
 /* What the overviews say about one child sheet. order is 0 when the plan does
@@ -106,6 +121,8 @@ typedef struct {
 typedef struct {
     char project[CP_STEM_CAP];
     char circuit[CP_PLAN_FILE_CAP];
+    /* Empty when the plan does not state it. */
+    char revision[CP_PLAN_REVISION_CAP];
     CpPlanPart parts[CP_PLAN_MAX_PARTS];
     size_t part_count;
     CpPlanComponent components[CP_CIRCUIT_MAX_COMPONENTS];
@@ -126,6 +143,8 @@ typedef struct {
     size_t layout_count;
     CpPlanGroup groups[CP_PLAN_MAX_GROUPS];
     size_t group_count;
+    CpPlanNote notes[CP_PLAN_MAX_NOTES];
+    size_t note_count;
     char members[CP_CIRCUIT_MAX_COMPONENTS][CP_NAME_CAP];
     size_t member_count;
     CpPlanOverview overview;

@@ -428,6 +428,36 @@ cp_expect_gate("malformed_thresholds" "${valid}" "${base}/malformed-thresholds.j
 file(WRITE "${base}/no-baseline.json" "{\"schema\":\"copperline.coverage-baseline.v1\",\"thresholds\":{\"total\":{\"line_percent\":75.0,\"branch_percent\":55.0},\"files\":{\"engine/src/a.c\":{\"line_percent\":70.0,\"branch_percent\":60.0},\"engine/src/b.c\":{\"line_percent\":80.0,\"branch_percent\":60.0}}}}")
 cp_expect_gate("missing_baseline" "${valid}" "${base}/no-baseline.json" FALSE "missing_baseline")
 
+# A row of a source must be an object. A string with the same JSON text, also with
+# text after it, null, an array and a missing row are not a row.
+file(READ "${thresholds_ok}" ok_text)
+foreach(part IN ITEMS thresholds baseline)
+  set(expected "missing_threshold")
+  if(part STREQUAL "baseline")
+    set(expected "invalid_thresholds")
+  endif()
+  string(JSON row GET "${ok_text}" ${part} files "engine/src/a.c")
+  string(REGEX REPLACE "[\r\n]+" " " row "${row}")
+  string(REPLACE "\"" "\\\"" row "${row}")
+  set(row_string "\"${row}\"")
+  set(row_string_more "\"${row} more\"")
+  set(row_null "null")
+  set(row_array "[1, 2]")
+  foreach(form IN ITEMS string string_more null array)
+    string(JSON text SET "${ok_text}" ${part} files "engine/src/a.c"
+      "${row_${form}}")
+    file(WRITE "${base}/row-${part}-${form}.json" "${text}")
+    cp_expect_gate("${part}_row_${form}" "${valid}"
+      "${base}/row-${part}-${form}.json" FALSE "${expected}")
+  endforeach()
+  string(REPLACE "a.c" "a_c" text "${ok_text}")
+  string(JSON other GET "${text}" ${part} files)
+  string(JSON text SET "${ok_text}" ${part} files "${other}")
+  file(WRITE "${base}/row-${part}-missing.json" "${text}")
+  cp_expect_gate("${part}_row_missing" "${valid}"
+    "${base}/row-${part}-missing.json" FALSE "${expected}")
+endforeach()
+
 # Baseline counts and percentages must be internally consistent and above the
 # reviewed floors.
 string(REPLACE

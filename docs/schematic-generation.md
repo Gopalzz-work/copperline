@@ -30,12 +30,13 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `schema` | `copperline.schematic-plan.v1` |
 | `project` | The name of the project and of its root sheet |
 | `circuit` | The Circuit JSON file |
+| `revision` | Optional. The revision for the title block of each sheet: one line with 1 to 31 bytes |
 | `parts` | `id`, `record` and optional `reviewed` (a reviewed binding, as for `check part --reviewed`) |
 | `components` | `component` (`source_component_id`), `part`, `fitted`, optional `reference`, `value` and [`overrides`](#part-numbers-and-values-of-the-circuit) |
 | `sheets` | Optional. `file` (the name without an extension), `instances`, and optional `title` and `labels` |
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
-| `layouts` | Optional. The style, the paper and the functional groups of a sheet. See [schematic layout](schematic-layout.md). |
+| `layouts` | Optional. The style, the paper, the functional groups and the engineering notes of a sheet. See [schematic layout](schematic-layout.md). |
 | `overview` | Optional. The roles and the order of the blocks of an [overview](schematic-overview.md) |
 
 Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
@@ -140,7 +141,7 @@ The same comparison with the record accepts a stock symbol and a generated symbo
 | `<sheet>.kicad_sch` | One file for each different child sheet |
 | `Copperline_Local.kicad_sym`, `sym-lib-table` | Only with a local symbol. The table path starts with `${KIPRJMOD}`. |
 | `copperline-generated.kicad_sym` | Only with a generated symbol. The definitions as Copperline generated them, to show later edits. No table names this file, and KiCad does not use it. Do not edit it. |
-| `copperline-schematic.json` | The manifest: input hashes, installation, parts with evidence, components, sheets, checks and file hashes |
+| `copperline-schematic.json` | The manifest: input hashes, installation, parts with evidence, components, sheets with the state of their [pin index](schematic-layout.md#pin-index), checks and file hashes. `revision` is `null` if the plan does not state it. |
 | `copperline-pins.json` | The pin comparison |
 | `copperline-review/` | The drawings, if available |
 | `copperline-toolchain.json` | The [toolchain selection](inspect-cli.md) |

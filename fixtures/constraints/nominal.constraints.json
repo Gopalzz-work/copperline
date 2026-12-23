@@ -1,0 +1,505 @@
+{
+  "schema": "copperline.constraint-model.v1",
+  "rails": "board.rails.json",
+  "profile": "process.profile.json",
+  "environment": {
+    "condition": "Synthetic: no coating, clean air, below 2000 m",
+    "clearance_table": "clearance",
+    "creepage": {
+      "table": "creepage"
+    },
+    "ambient": {
+      "max": 50,
+      "unit": "degC",
+      "evidence": "Enclosure note, revision A"
+    },
+    "evidence": "Enclosure note, revision A",
+    "review": {
+      "reviewer": "Fixture reviewer",
+      "date": "2026-07-31",
+      "digest": "fnv1a64:82d8786bf97fb9c0"
+    }
+  },
+  "classes": [
+    {
+      "id": "POWER",
+      "role": "power",
+      "nets": [
+        "V24",
+        "V24F"
+      ],
+      "layers": [
+        "outer"
+      ],
+      "temperature_rise": {
+        "max": 16,
+        "unit": "K",
+        "evidence": "Board temperature budget, revision A"
+      },
+      "length": {
+        "max": 50,
+        "unit": "mm",
+        "evidence": "Placement sketch, revision A"
+      },
+      "voltage_drop": {
+        "max": 200,
+        "unit": "mV",
+        "evidence": "Power budget, revision A"
+      },
+      "width": {
+        "preferred": 2,
+        "max": 5,
+        "unit": "mm"
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:3d15f16b7cc59970"
+      }
+    },
+    {
+      "id": "LOGIC",
+      "role": "power",
+      "nets": [
+        "V5"
+      ],
+      "layers": [
+        "outer",
+        "inner"
+      ],
+      "temperature_rise": {
+        "max": 16,
+        "unit": "K",
+        "evidence": "Board temperature budget, revision A"
+      },
+      "length": {
+        "max": 100,
+        "unit": "mm",
+        "evidence": "Placement sketch, revision A"
+      },
+      "voltage_drop": {
+        "max": 50,
+        "unit": "mV",
+        "evidence": "Power budget, revision A"
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:af3400b97541deef"
+      }
+    },
+    {
+      "id": "RETURN",
+      "role": "return",
+      "nets": [
+        "GND"
+      ],
+      "layers": [
+        "outer",
+        "inner"
+      ],
+      "temperature_rise": {
+        "max": 16,
+        "unit": "K",
+        "evidence": "Board temperature budget, revision A"
+      },
+      "length": {
+        "max": 50,
+        "unit": "mm",
+        "evidence": "Placement sketch, revision A"
+      },
+      "voltage_drop": {
+        "max": 200,
+        "unit": "mV",
+        "evidence": "Power budget, revision A"
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:ed69d30cd6270054"
+      }
+    },
+    {
+      "id": "SIGNAL",
+      "role": "signal",
+      "nets": [
+        "FB",
+        "SENSE_L",
+        "SENSE_R"
+      ],
+      "layers": [
+        "outer",
+        "inner"
+      ],
+      "current": {
+        "max": 1,
+        "unit": "mA",
+        "evidence": "Divider calculation"
+      },
+      "voltage": {
+        "min": 0,
+        "max": 5.1,
+        "unit": "V",
+        "evidence": "Divider calculation"
+      },
+      "temperature_rise": {
+        "max": 16,
+        "unit": "K",
+        "evidence": "Board temperature budget, revision A"
+      },
+      "voltage_drop": {
+        "not_applicable": "The inputs take less than 1 uA"
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:cfe2474132404254"
+      }
+    },
+    {
+      "id": "PAIR",
+      "role": "pair",
+      "nets": [
+        "DATA+",
+        "DATA-"
+      ],
+      "layers": [
+        "outer"
+      ],
+      "current": {
+        "max": 20,
+        "unit": "mA",
+        "evidence": "Driver page 4"
+      },
+      "voltage": {
+        "min": 0,
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Driver page 4"
+      },
+      "temperature_rise": {
+        "max": 16,
+        "unit": "K",
+        "evidence": "Board temperature budget, revision A"
+      },
+      "voltage_drop": {
+        "not_applicable": "The receiver threshold has margin for the drop"
+      },
+      "width": {
+        "preferred": 0.2,
+        "max": 0.3,
+        "unit": "mm"
+      },
+      "clearance": {
+        "preferred": 0.2,
+        "max": 0.25,
+        "unit": "mm"
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:d78bf4fa6b73c709"
+      }
+    }
+  ],
+  "width_methods": [
+    {
+      "id": "outer-tracks",
+      "layer": "outer",
+      "factor": 0.05,
+      "rise_exponent": 0.5,
+      "area_exponent": 1,
+      "area_unit": "mil2",
+      "valid": {
+        "current_max": {
+          "value": 20,
+          "unit": "A"
+        },
+        "rise_min": {
+          "value": 5,
+          "unit": "K"
+        },
+        "rise_max": {
+          "value": 40,
+          "unit": "K"
+        },
+        "width_max": {
+          "value": 10,
+          "unit": "mm"
+        }
+      },
+      "evidence": "Synthetic width rule, page 1",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:3c9e143ac8078d68"
+      }
+    },
+    {
+      "id": "inner-tracks",
+      "layer": "inner",
+      "factor": 0.025,
+      "rise_exponent": 0.5,
+      "area_exponent": 1,
+      "area_unit": "mil2",
+      "valid": {
+        "current_max": {
+          "value": 20,
+          "unit": "A"
+        },
+        "rise_min": {
+          "value": 5,
+          "unit": "K"
+        },
+        "rise_max": {
+          "value": 40,
+          "unit": "K"
+        },
+        "width_max": {
+          "value": 10,
+          "unit": "mm"
+        }
+      },
+      "evidence": "Synthetic width rule, page 1",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:97f8ca51d6e72829"
+      }
+    }
+  ],
+  "spacing_tables": [
+    {
+      "id": "clearance",
+      "kind": "clearance",
+      "condition": "Synthetic: no coating, clean air, below 2000 m",
+      "rows": [
+        {
+          "up_to": {
+            "value": 15,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 0.08,
+            "unit": "mm"
+          }
+        },
+        {
+          "up_to": {
+            "value": 30,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 0.2,
+            "unit": "mm"
+          }
+        },
+        {
+          "up_to": {
+            "value": 60,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 0.5,
+            "unit": "mm"
+          }
+        }
+      ],
+      "evidence": "Synthetic spacing rule, page 2",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:c26cdbca60cb6fb8"
+      }
+    },
+    {
+      "id": "creepage",
+      "kind": "creepage",
+      "condition": "Synthetic: no coating, clean air, below 2000 m",
+      "rows": [
+        {
+          "up_to": {
+            "value": 15,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 0.12,
+            "unit": "mm"
+          }
+        },
+        {
+          "up_to": {
+            "value": 30,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 0.6,
+            "unit": "mm"
+          }
+        },
+        {
+          "up_to": {
+            "value": 60,
+            "unit": "V"
+          },
+          "distance": {
+            "value": 1.2,
+            "unit": "mm"
+          }
+        }
+      ],
+      "evidence": "Synthetic spacing rule, page 2",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:5bc003d076e87dc1"
+      }
+    }
+  ],
+  "obligations": [
+    {
+      "id": "decoupling",
+      "kind": "placement",
+      "statement": "Put C1 at the output pin of U1 before other parts of V5.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "pins": [
+        {
+          "component": "c_u1",
+          "pin": "2"
+        },
+        {
+          "component": "c_c1",
+          "pin": "1"
+        }
+      ],
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:e87858a1530c9caa"
+      }
+    },
+    {
+      "id": "feedback",
+      "kind": "feedback",
+      "statement": "Take FB from the load side of V5, and keep it away from the motor current.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "pins": [
+        {
+          "component": "c_r1",
+          "pin": "2"
+        },
+        {
+          "component": "c_r2",
+          "pin": "1"
+        }
+      ],
+      "nets": [
+        "FB"
+      ],
+      "away_from": [
+        "V24F"
+      ],
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:65ba5efb67ba8195"
+      }
+    },
+    {
+      "id": "data-return",
+      "kind": "return_path",
+      "statement": "GND is continuous below the pair.",
+      "verification": "checker",
+      "verifier": "Return path checker of the board stage",
+      "nets": [
+        "DATA+",
+        "DATA-"
+      ],
+      "reference": "GND",
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:7fe68aea5f814b96"
+      }
+    },
+    {
+      "id": "data-pair",
+      "kind": "pair",
+      "statement": "Route the two nets as one pair with equal length.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "nets": [
+        "DATA+",
+        "DATA-"
+      ],
+      "limits": {
+        "skew": {
+          "max": 2,
+          "unit": "mm",
+          "evidence": "Driver page 5"
+        },
+        "track_length": {
+          "max": 80,
+          "unit": "mm",
+          "evidence": "Driver page 5"
+        }
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:9b5f1ad86339581b"
+      }
+    },
+    {
+      "id": "data-vias",
+      "kind": "via",
+      "statement": "The pair stays on one side of the board.",
+      "verification": "human_review",
+      "verifier": "Layout reviewer",
+      "nets": [
+        "DATA+",
+        "DATA-"
+      ],
+      "limits": {
+        "via_count": {
+          "max": 0,
+          "evidence": "Driver page 5"
+        }
+      },
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:6bac285329aa389f"
+      }
+    },
+    {
+      "id": "sense-probe",
+      "kind": "test_access",
+      "statement": "A probe can reach each sense net.",
+      "verification": "bench_test",
+      "verifier": "Production test",
+      "nets": [
+        "SENSE_L",
+        "SENSE_R"
+      ],
+      "evidence": "Design note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:687a317093e03abc"
+      }
+    }
+  ]
+}

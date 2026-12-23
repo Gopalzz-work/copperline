@@ -29,6 +29,7 @@ void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_miss_group_kills(unsigned count);
+void cp_test_delay_end(unsigned late_ms, unsigned check_ms);
 void cp_test_fail_limits(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -692,7 +693,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 8) {
+    if (argc > 12) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -735,10 +736,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 5U) {
+    if (extra_count > 9U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[9];
+    const char *argv[13];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -764,8 +765,8 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[10] = {fx->self, "--args-probe", marker,
-                            "a", "b", "c", "d", "e", "f", NULL};
+    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -773,7 +774,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "9 arguments was not rejected before launch");
+        return fail_text(label, "13 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -847,7 +848,8 @@ static int run_spawn_validation_cases(const SpawnArgsFixture *fx,
                                                      &out_len, &exit_code)
                                == CP_SPAWN_FAILED, label,
                            "below-minimum timeout accepted");
-    failures += check_bool(cp_platform_spawn_capture(echo_argv, 60001U,
+    failures += check_bool(cp_platform_spawn_capture(echo_argv,
+                                                     (unsigned)CP_CHILD_MAX_TIMEOUT_MS + 1U,
                                                      fx->root, fx->root, out,
                                                      sizeof out, &out_len,
                                                      &exit_code)
@@ -856,8 +858,10 @@ static int run_spawn_validation_cases(const SpawnArgsFixture *fx,
     out[0] = '\0';
     out_len = 0U;
     exit_code = -1;
-    CpSpawnResult result = cp_platform_spawn_capture(echo_argv, 1000U, NULL,
-                                                     NULL, out, sizeof out,
+    /* This program has more time than kicad-cli has for a small command. */
+    CpSpawnResult result = cp_platform_spawn_capture(echo_argv,
+                                                     (unsigned)CP_CHILD_MAX_TIMEOUT_MS,
+                                                     NULL, NULL, out, sizeof out,
                                                      &out_len, &exit_code);
     failures += check_bool(result == CP_SPAWN_OK && exit_code == 0
                                && out_len == 3U
@@ -884,11 +888,11 @@ static int run_spawn_args_test(const char *argv0)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker8[CP_PATH_CAP];
-    char marker9[CP_PATH_CAP];
+    char marker12[CP_PATH_CAP];
+    char marker13[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker8, fx.temp, "args8.marker")
-        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        || !cp_path_join(marker12, fx.temp, "args12.marker")
+        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
         cleanup_quiet(fx.root, true);
         cleanup_quiet(fx.temp, true);
         return fail_text(label, "marker path join failed");
@@ -897,12 +901,12 @@ static int run_spawn_args_test(const char *argv0)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *five[5] = {"a", "b", "c", "d", "e"};
-        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
-                                "8 arguments did not run as expected");
+        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
+                                label, "12 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker9, label);
+        failure = spawn_too_many_case(&fx, marker13, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
@@ -911,8 +915,8 @@ static int run_spawn_args_test(const char *argv0)
         failure = run_spawn_validation_cases(&fx, label);
     }
     cleanup_quiet(marker7, false);
-    cleanup_quiet(marker8, false);
-    cleanup_quiet(marker9, false);
+    cleanup_quiet(marker12, false);
+    cleanup_quiet(marker13, false);
     if (cleanup_result(fx.root, true) != 0
         || cleanup_result(fx.temp, true) != 0) {
         if (failure == 0) {
@@ -2540,6 +2544,10 @@ static int run_path_boundary_tests(void)
                                                         sizeof env_out)
                                        == CP_ENV_ABSENT && env_out[0] == '\0',
                                    label, "empty env differed");
+            failures += check_bool(cp_platform_env_exists(env_name)
+                                       && !cp_platform_env_exists("COPPERLINE_NO_ENV")
+                                       && !cp_platform_env_exists(NULL),
+                                   label, "existing env differed");
         }
         if (failures == 0 && setenv(env_name, "value", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
             failures += fail_text(label, "environment set failed");
@@ -4678,6 +4686,39 @@ static int run_transaction_files_test(void)
     return failures;
 }
 
+/* A program that is stopped at its time limit gives a timeout, also if the
+ * machine needs about two seconds to end it. The clock limits the wait: with
+ * slow checks, the number of checks alone gives 30 seconds. */
+static int run_late_end_test(void)
+{
+    static const struct {
+        unsigned late_ms;
+        unsigned check_ms;
+        CpSpawnResult result;
+    } cases[] = {{200U, 0U, CP_SPAWN_TIMEOUT}, {2100U, 0U, CP_SPAWN_TIMEOUT},
+                 {60000U, 10U, CP_SPAWN_FAILED}};
+    const char *const argv[] = {"/bin/sh", "-c", "sleep 30", NULL};
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char text[16] = {0};
+        size_t length = 0U;
+        int code = 0;
+        uint64_t start = 0U;
+        uint64_t end = 0U;
+        failures += check_bool(cp_platform_clock_ms(&start), "late end", "start");
+        cp_test_delay_end(cases[i].late_ms, cases[i].check_ms);
+        const CpSpawnResult result = cp_platform_spawn_capture(argv, 100U, NULL,
+            NULL, text, sizeof text, &length, &code);
+        cp_test_delay_end(0U, 0U);
+        failures += check_bool(result == cases[i].result, "late end", "result");
+        failures += check_bool(cp_platform_clock_ms(&end)
+            && end - start < 15000U, "late end", "time");
+    }
+    /* The last program ended, but nobody reaped it. */
+    failures += check_bool(waitpid(-1, NULL, 0) > 0, "late end", "reap");
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -4693,6 +4734,7 @@ int main(int argc, char **argv)
     int failures = 0;
     failures += run_interrupt_test();
     failures += run_signal_test();
+    failures += run_late_end_test();
     failures += run_cleanup_test();
 #ifdef COPPERLINE_PLATFORM_LINUX
     failures += run_limit_test();

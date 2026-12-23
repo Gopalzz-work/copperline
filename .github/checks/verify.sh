@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Only the two runs of the local verifier use a part of the tests.
+# Only the three runs of the local verifier use a part of the tests.
 unset COPPERLINE_TEST_PART
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
@@ -155,13 +155,28 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+  sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+  spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+  spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+  vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
+  stress_math.c stress_read.c stress_model.c stress_join.c stress_load.c \
+  stress_eval.c stress_values.c stress_ambient.c stress_part.c stress_network.c \
+  stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
+  stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
+  drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
+  drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
@@ -169,7 +184,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
   native_compare.c native_preview.c native_run.c native_report.c native_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
-  platform/posix.c; do
+  platform/posix.c platform/stop_posix.c platform/stop_win32.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c
@@ -256,8 +271,9 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log \
-  evidence/local-other.json evidence/local-real-kicad.json
-# The checker stops CTest after 300 seconds. So it runs two times, each time
+  evidence/local-other.json evidence/local-real-kicad.json \
+  evidence/local-real-schematic.json
+# The checker stops CTest after 300 seconds. So it runs three times, each time
 # with one part of the tests, and four tests run at the same time: a hosted Linux
 # runner has four processors. Each test has its own work directory.
 parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
@@ -267,7 +283,7 @@ run_local_part() {
   COPPERLINE_TEST_PART="$part" CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
   local_status=$?
   set -e
-  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
+  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds with the build"
   if [[ $local_status -ne 0 ]]; then
     show_local_failure "c-cpp local exited with status ${local_status} (tests '${part}')"
     exit 1
@@ -287,10 +303,11 @@ run_local_part() {
     show_local_failure "c-cpp local did not produce normal or TEST logs"
     exit 1
   fi
+  echo "tests '${part}': $(grep -m 1 '^Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()
-for test_part in other real-kicad; do
+for test_part in other real-kicad real-schematic; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done
@@ -318,13 +335,28 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+  sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+  spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+  spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+  vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
+  stress_math.c stress_read.c stress_model.c stress_join.c stress_load.c \
+  stress_eval.c stress_values.c stress_ambient.c stress_part.c stress_network.c \
+  stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
+  stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
+  drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
+  drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
@@ -368,26 +400,39 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_reference_review \
   unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
-  unit_schematic_layout unit_schematic_path unit_schematic_overview \
+  unit_schematic_layout unit_schematic_path unit_schematic_overview unit_schematic_index \
   installed_schematic installed_schematic_review \
   unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
+  unit_sim_result unit_system_sim unit_system_omc unit_system_report \
+  installed_system_simulation \
   unit_snapshot_compare \
+  unit_expectation \
+  unit_kicad_readers \
+  unit_pcb installed_constraints \
+  installed_schematic_real_kicad installed_schematic_real_local \
+  unit_stress installed_stress_check \
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check \
+  installed_constraints_real_kicad \
+  unit_spice_data unit_spice_bench \
+  installed_simulate_circuit \
+  installed_simulate_real \
+  unit_vary_math unit_vary_study installed_simulate_variation \
+  installed_variation_real \
   unit_eval installed_eval \
-  unit_expectation unit_preview \
+  unit_preview \
   unit_project_tx unit_tx_faults installed_tx \
-  unit_kicad_readers unit_sheet_merge \
+  unit_sheet_merge \
   unit_upgrade installed_upgrade \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
-  unit_relayout installed_relayout installed_relayout_real_kicad \
-  installed_schematic_real_check
-  installed_eval_real_kicad installed_upgrade_real_kicad
-  installed_native installed_session installed_native_real_kicad)
+  installed_eval_real_kicad installed_upgrade_real_kicad \
+  installed_native installed_session installed_native_real_kicad \
+  installed_schematic_real_drawings unit_drawings installed_drawings)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -406,7 +451,8 @@ bash .github/checks/parts.sh not-run "$normal_log" "${test_logs[@]}"
 #    outside the build and source trees and test the installed executable.
 rm -rf build/verify
 cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON \
+  -DCOPPERLINE_REAL_NGSPICE_TESTS=ON
 cmake --build build/verify
 jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 22' \
   build/verify/compile_commands.json
@@ -434,13 +480,28 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+  sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+  spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+  spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+  vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
+  stress_math.c stress_read.c stress_model.c stress_join.c stress_load.c \
+  stress_eval.c stress_values.c stress_ambient.c stress_part.c stress_network.c \
+  stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
+  stress_report.c stress_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
+  drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
+  drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \

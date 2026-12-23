@@ -14,6 +14,8 @@
 #   CP_PART_FUZZ_MODES       fuzz modes, with CP_FUZZ_<name>_<field>
 #   CP_PART_COMMANDS         commands as <part>/<name>, because parts can share a
 #                            name, with CP_COMMAND_<part>/<name>_<field>
+#   CP_PART_TOOLS            tools of the MCP server, sorted by name, with
+#                            CP_TOOL_<name>_<field>
 #   CP_PART_HOSTED           hosted scripts
 #   CP_PART_CASES_POSIX, _POSIX_SYNTHETIC and _WINDOWS
 #   CP_PART_CASES_REAL_KICAD
@@ -27,15 +29,16 @@ set(CP_PART_FIELDS_PROGRAM FILES)
 set(CP_PART_FIELDS_CASE RUN SCRIPT ARGS DEFINES TIMEOUT PLATFORM REAL_KICAD)
 set(CP_PART_FIELDS_FUZZ FILES FUNCTION)
 set(CP_PART_FIELDS_COMMAND HEADER HANDLER ACCEPTS USAGE)
-set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER ACCEPTS)
+set(CP_PART_FIELDS_TOOL HEADER DATA)
+set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER ACCEPTS DATA)
 # The build sets these names for each script case.
 set(CP_PART_RESERVED CLI STUB_EXE EXE_SUFFIX FIXTURES WORK SCRIPTS SOURCE_DIR
   DISCOVERY_PROBE FAULT_CLI ENGINE_WRAPPER C_COMPILER REAL_KICAD_CLI
   REAL_KICAD_SHARE REAL_KICAD_COMMIT HOST_KICAD_HIDER SANITIZER_FLAGS
-  SANITIZER_COMPILER)
+  SANITIZER_COMPILER NGSPICE_STUB_EXE DIVIDER_STUB_EXE OMC_STUB_EXE REAL_OMC)
 set(CP_PART_LISTS CP_PARTS CP_PART_SOURCES CP_PART_CONFIGURES CP_PART_PROGRAMS
   CP_PART_CASES CP_PART_FUZZ_MODES CP_PART_COMMANDS CP_PART_HOSTED
-  CP_PART_TEST_FILES CP_PART_USED_PROGRAMS)
+  CP_PART_TEST_FILES CP_PART_USED_PROGRAMS CP_PART_TOOLS)
 foreach(_cp_list IN LISTS CP_PART_LISTS)
   set(${_cp_list} "")
 endforeach()
@@ -156,6 +159,7 @@ cp_part_shared_text(CP_SHARED_CHECKS CMakeLists.txt .github/checks/verify.sh)
 cp_part_shared_text(CP_SHARED_REPLAY engine/tests/case_fuzz_replay.cmake)
 cp_part_shared_text(CP_SHARED_MAIN engine/src/main.c)
 cp_part_shared_text(CP_SHARED_CASES engine/tests/required_cases.cmake)
+cp_part_shared_text(CP_SHARED_TOOLS engine/src/mcp_tools.c)
 
 # Check one complete record. The function reads record_kind, record_name and the
 # field variables of copperline_part().
@@ -267,6 +271,18 @@ function(cp_part_check_record part kind name)
         endif()
       endif()
     endforeach()
+  elseif(kind STREQUAL "TOOL")
+    if(NOT name MATCHES "^[a-z][a-z0-9_]*$")
+      cp_part_fail("invalid_name" "Tool '${name}' of part ${part} must have only a-z, 0-9 and _.")
+    endif()
+    foreach(field HEADER DATA)
+      cp_part_need("${part}" "TOOL ${name}" "${f_${field}}" ${field})
+    endforeach()
+    cp_part_file("${part}" "${f_HEADER}" "engine/src/[a-z0-9_]+\\.h")
+    cp_part_function("${part}" "TOOL ${name}" DATA "${f_DATA}")
+    # mcp_tools.c has the tools of the first release, and the names of the
+    # operations that the server refuses.
+    cp_part_unique("${part}" tool "${name}" CP_PART_TOOLS "${CP_SHARED_TOOLS}" "\"${name}\"")
   endif()
   set(CP_PART_SOURCES "${CP_PART_SOURCES}" PARENT_SCOPE)
   set(CP_PART_HOSTED "${CP_PART_HOSTED}" PARENT_SCOPE)
@@ -288,6 +304,7 @@ macro(cp_part_store)
     set(list_CASE CP_PART_CASES)
     set(list_FUZZ CP_PART_FUZZ_MODES)
     set(list_COMMAND CP_PART_COMMANDS)
+    set(list_TOOL CP_PART_TOOLS)
     set(record_key "${record_name}")
     if(record_kind STREQUAL "COMMAND")
       set(record_key "${part}/${record_name}")
@@ -312,7 +329,8 @@ macro(cp_part_store)
     endif()
   endif()
   foreach(field IN LISTS CP_PART_FIELDS_PART CP_PART_FIELDS_PROGRAM
-      CP_PART_FIELDS_CASE CP_PART_FIELDS_FUZZ CP_PART_FIELDS_COMMAND)
+      CP_PART_FIELDS_CASE CP_PART_FIELDS_FUZZ CP_PART_FIELDS_COMMAND
+      CP_PART_FIELDS_TOOL)
     set(f_${field} "")
   endforeach()
 endmacro()
@@ -338,7 +356,7 @@ function(copperline_part part)
       endif()
       set(record_name "${word}")
       set(field "")
-    elseif(word MATCHES "^(PROGRAM|CASE|FUZZ|COMMAND)$")
+    elseif(word MATCHES "^(PROGRAM|CASE|FUZZ|COMMAND|TOOL)$")
       cp_part_store()
       set(record_kind "${word}")
       set(field NAME)
@@ -403,6 +421,12 @@ foreach(_cp_file IN LISTS _cp_part_files)
   cp_part_scan("${CP_PART_EXPECTED}" "${CMAKE_MATCH_1}")
   include("${_cp_file}")
 endforeach()
+
+# An agent keeps the list of the tools, so their order does not depend on the parts.
+list(SORT CP_PART_TOOLS)
+if(CP_PART_TOOLS AND NOT "tool" IN_LIST CP_PARTS)
+  cp_part_fail("missing_part" "The part 'tool' offers the tools of all parts, but engine/parts/tool.cmake does not exist.")
+endif()
 
 foreach(_cp_program IN LISTS CP_PART_USED_PROGRAMS)
   if(NOT _cp_program IN_LIST CP_PART_PROGRAMS)
