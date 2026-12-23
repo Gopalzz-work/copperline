@@ -1,5 +1,5 @@
-# Ticket #16 without KiCad: the stub gives recorded answers of KiCad 10.0.9. The
-# case changes one answer or one input at a time.
+# Ticket #16 without KiCad: the stub gives answers that were recorded with
+# KiCad 10.0.8 and have the version text of 10.0.9. The case changes one answer or one input at a time.
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/schematic-check")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
@@ -148,6 +148,110 @@ has_difference("units differ" differences unit_attributes_differ)
 string(JSON subject GET "${out}" differences items 0 subject)
 cp_assert_eq("${subject}" "U1" "units differ: subject")
 
+# KiCad uses the state of the symbol, of each sheet above it and of each rule
+# area around it. The recorded netlist has the first unit only, and it stays
+# the same.
+fresh(units)
+file(RENAME "${base}/expect.json" "${base}/plain.json")
+copperline("units" 0 generate expectation --project "${base}/project"
+  --output "${base}/expect.json")
+design("units" 0 pass 0)
+foreach(i RANGE 2)
+  list(GET unit_statements ${i} pair)
+  list(GET unit_names ${i} name)
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 from)
+  list(GET pair 1 to)
+  # RIGHT is one of two uses of a file, and it has U2 only.
+  fresh(units)
+  set_statement("${base}/project/outer.kicad_sch" "${from}" "${to}" "(sheet\n"
+    "\"LEFT\"" "(sheet\n")
+  design("sheet ${name}" 3 fail 1)
+  cp_json_assert_eq("${out}" "unit_attributes_differ" "sheet ${name}"
+    differences items 0 kind)
+  cp_json_assert_eq("${out}" "U2" "sheet ${name}" differences items 0 subject)
+  # OUTER is two levels above the units.
+  fresh(units)
+  set_statement("${base}/project/units.kicad_sch" "${from}" "${to}" "(sheet\n")
+  design("outer sheet ${name}" 3 fail 2)
+  has_difference("outer sheet ${name}" differences unit_attributes_differ)
+  # The symbols of U1 and U2 on the root sheet have the state of OUTER.
+  foreach(place IN ITEMS "116fe65c-7c69-5bff-a0ea-64ae49dc63e2"
+      "5f3af2f7-8a24-5c07-ae65-92fc1aa5df28"
+      "0f1450f1-79a2-5ffe-a8e5-6b593dfa26f1"
+      "88aeb833-f685-57e5-aa94-c55c5ff727b8")
+    file(READ "${base}/project/units.kicad_sch" text)
+    string(FIND "${text}" "${place}" at)
+    string(SUBSTRING "${text}" 0 ${at} head)
+    string(SUBSTRING "${text}" ${at} -1 tail)
+    string(FIND "${head}" "${from}" last REVERSE)
+    string(LENGTH "${from}" length)
+    string(SUBSTRING "${head}" 0 ${last} start)
+    math(EXPR last "${last} + ${length}")
+    string(SUBSTRING "${head}" ${last} -1 rest)
+    file(WRITE "${base}/project/units.kicad_sch" "${start}${to}${rest}${tail}")
+  endforeach()
+  design("equal ${name}" 0 pass 0)
+  # Copperline does not know if the area has the unit.
+  fresh(units)
+  add_area("${base}/project/inner.kicad_sch" "${from}" "${to}")
+  refused("area ${name}" 3 rule_area_units)
+endforeach()
+set(from "(dnp no)")
+set(to "(dnp yes)")
+fresh(units)
+add_area("${base}/project/units.kicad_sch" "${from}" "${to}")
+refused("area on the root sheet" 3 rule_area_units)
+# The area adds nothing to units that have its state.
+fresh(units)
+set_statement("${base}/project/units.kicad_sch" "${from}" "${to}" "(sheet\n")
+add_area("${base}/project/inner.kicad_sch" "${from}" "${to}")
+design("area below the sheet" 3 fail 2)
+# A sheet without a unit, and an area without a state.
+fresh(units)
+add_area("${base}/project/outer.kicad_sch" "${from}" "${to}")
+design("area without a unit" 0 pass 0)
+fresh(units)
+add_area("${base}/project/units.kicad_sch" "(exclude_from_sim no)"
+  "(exclude_from_sim yes)")
+design("area of the simulation" 0 pass 0)
+
+# A unit without a UUID has no known state, and that is never the usual one.
+fresh(units)
+file(READ "${base}/project/inner.kicad_sch" text)
+string(REGEX MATCH "\\(dnp no\\)\n\t\t\\(uuid \"[^\"]*\"\\)" found "${text}")
+if(found STREQUAL "")
+  cp_fail("the fixture has no UUID of unit 2")
+endif()
+cp_schem_edit("${base}/project/inner.kicad_sch" "${found}" "(dnp yes)")
+refused("unit without a UUID" 3 unit_not_found)
+file(RENAME "${base}/plain.json" "${base}/expect.json")
+
+# The private directory is never made in the project.
+fresh()
+cp_snapshot("${base}/project" before)
+refused_temporary("temporary files in the project" "${base}/project")
+refused_temporary("baseline in the project" "${base}/project"
+  generate expectation --project "${base}/project" --output "${base}/none.json")
+file(MAKE_DIRECTORY "${base}/project/nested")
+refused_temporary("temporary files below the project" "${base}/project/nested")
+file(REMOVE_RECURSE "${base}/project/nested")
+# The control: a directory that is made and removed again is found.
+if(UNIX)
+  file(MAKE_DIRECTORY "${base}/control")
+  old_directory("${base}/control")
+  is_old_directory(old "${base}/control")
+  cp_assert_eq("${old}" "ON" "control: old directory")
+  file(MAKE_DIRECTORY "${base}/control/short")
+  file(REMOVE_RECURSE "${base}/control/short")
+  is_old_directory(old "${base}/control")
+  cp_assert_eq("${old}" "OFF" "control: a directory for a short time")
+endif()
+file(GLOB left "${base}/project/copperline*")
+cp_assert_eq("${left}" "" "temporary files in the project")
+cp_snapshot("${base}/project" after)
+cp_assert_unchanged("${before}" "${after}" "temporary files in the project")
+
 # A report in another language, with the findings in another order.
 fresh()
 edit_answer(rules.json "Input Power pin not driven by any Output Power pins"
@@ -233,12 +337,15 @@ file(WRITE "${base}/stub/bin/answers/drawings.txt"
   "dual-follower.svg\ndual-follower-LEFT.svg\n")
 refused("one drawing less" 5 drawings_partial)
 
-# Git can give the list the line ends of Windows.
+# Git can give the list the line ends of Windows. file(WRITE) on Windows adds a
+# second CR to such a text, so the end of the line is a parameter here.
 fresh()
-file(READ "${base}/stub/bin/answers/drawings.txt" text)
-string(REPLACE "\r" "" text "${text}")
-string(REPLACE "\n" "\r\n" text "${text}")
-file(WRITE "${base}/stub/bin/answers/drawings.txt" "${text}")
+file(STRINGS "${base}/stub/bin/answers/drawings.txt" lines)
+list(JOIN lines "\n" text)
+file(CONFIGURE OUTPUT "${base}/stub/bin/answers/drawings.txt"
+  CONTENT "${text}\n" @ONLY NEWLINE_STYLE WIN32)
+file(READ "${base}/stub/bin/answers/drawings.txt" bytes HEX)
+cp_assert_match("${bytes}" "^(([2-7].)+0d0a)+$" "line ends of Windows: bytes")
 design("line ends of Windows" 0 pass 0)
 
 # A signal during a run of KiCad leaves no private copy.

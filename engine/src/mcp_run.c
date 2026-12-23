@@ -7,6 +7,7 @@
 #include "part_report.h"
 #include "part_resolve.h"
 #include "platform/platform.h"
+#include "rail.h"
 #include "report.h"
 #include "text.h"
 
@@ -26,6 +27,7 @@ typedef union {
     CpCircuitInspect circuit;
     CpRequirementsWork requirements;
     PartStorage part;
+    CpRailRun rail;
     SchematicStorage schematic;
 } Storage;
 
@@ -502,6 +504,102 @@ static bool run_part(const Run *run)
     return cp_part_report_write_sink(check, run->sink);
 }
 
+/* Rails */
+
+static void rail_items(CpMcpView *view, const CpRailCheck *check)
+{
+    for (size_t i = 0U; i < check->result_count; ++i) {
+        const CpRailResult *result = &check->results[i];
+        if (result->state == CP_EVIDENCE_PASS
+            || result->state == CP_EVIDENCE_NOT_APPLICABLE) {
+            continue;
+        }
+        CpMcpItem *item = item_add(view, cp_evidence_state_name(result->state));
+        if (item == NULL) {
+            continue;
+        }
+        bool blocked = (bool)(result->trace.blocker_count > 0U);
+        item_id(item, (const char *const[8]){result->id, NULL});
+        item_text(item, cp_rail_code_name(result->reason), "");
+        join(item->message, sizeof item->message, (const char *const[8]){
+            cp_rail_code_message(result->reason),
+            blocked ? " First input: " : NULL,
+            result->trace.blockers[0].subject, NULL});
+    }
+    size_t count = 0U;
+    const CpRailLimit *limits = cp_rail_report_limits(&count);
+    for (size_t i = 0U; i < count; ++i) {
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:",
+                                                 limits[i].code, NULL});
+            item_text(item, limits[i].code, limits[i].message);
+        }
+    }
+}
+
+static bool reviewer_known(const CpMcpView *view, const char *reviewer)
+{
+    for (size_t i = 0U; i < view->claim_count; ++i) {
+        if (cp_text_is(view->claims[i].value, reviewer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* One claim for each reviewer. The last claim says that there are more. */
+static void rail_claims(CpMcpView *view, const CpRailModel *model)
+{
+    for (size_t i = 0U; i < model->count; ++i) {
+        const char *reviewer = model->items[i].reviewer;
+        if (reviewer[0] == '\0' || reviewer_known(view, reviewer)) {
+            continue;
+        }
+        if (view->claim_count + 1U >= (size_t)CP_MCP_MAX_CLAIMS) {
+            claim_add(view, "rail_review:more", "declarations",
+                "The model names more reviewers. The report lists them with the declarations.");
+            return;
+        }
+        char id[CP_MCP_CLAIM_ID_CAP] = {0};
+        CpText text;
+        cp_text_init(&text, id, sizeof id);
+        cp_text_add(&text, "rail_review:");
+        cp_text_uint(&text, (unsigned long long)view->claim_count + 1ULL);
+        claim_add(view, id, reviewer,
+            "The model states this reviewer. Copperline did not verify the person, and the statement is not an approval.");
+    }
+}
+
+static const char *rail_verdict(const CpRailCheck *check)
+{
+    if (check->counts.fail > 0U) {
+        return "fail";
+    }
+    return check->complete ? "pass" : "incomplete";
+}
+
+static bool run_rails(const Run *run)
+{
+    CpRailRun *rail = &storage.rail;
+    CpMcpView *view = run->view;
+    view->status = cp_rail_check_run(run->path, run->root, rail);
+    if (rail->error.error.status != CP_STATUS_OK) {
+        cp_mcp_view_fail(view, &rail->error.error);
+        return cp_rail_report_write_sink(rail, run->sink);
+    }
+    view->ok = rail->check.ok;
+    view->complete = rail->check.complete;
+    view->verdict = rail_verdict(&rail->check);
+    if (!cp_copy(view->summary, sizeof view->summary,
+                 cp_rail_summary(&rail->check))) {
+        view->summary[0] = '\0';
+    }
+    rail_items(view, &rail->check);
+    rail_claims(view, &rail->facts.model);
+    return cp_rail_report_write_sink(rail, run->sink);
+}
+
 /* Schematic */
 
 /* The notes do not need an answer, so they are only in the report. */
@@ -668,6 +766,9 @@ void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,
         break;
     case CP_MCP_OP_CHECK_PART:
         written = run_part(&run);
+        break;
+    case CP_MCP_OP_CHECK_RAILS:
+        written = run_rails(&run);
         break;
     case CP_MCP_OP_CHECK_SCHEMATIC:
         written = run_schematic(&run);

@@ -141,10 +141,6 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
-  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
-  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   stock_time.c stock_record.c stock_live.c \
   stock_check.c stock_report.c stock_cli.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
@@ -152,6 +148,12 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
+  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -293,10 +295,6 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
-  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
-  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   stock_time.c stock_record.c stock_live.c \
   stock_check.c stock_report.c stock_cli.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
@@ -304,6 +302,12 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
+  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -348,6 +352,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_schematic unit_schematic_read unit_schematic_random \
   unit_schematic_layout unit_schematic_path unit_schematic_overview unit_schematic_index \
   installed_schematic installed_schematic_review \
+  unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
   unit_snapshot_compare \
@@ -355,7 +360,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_kicad_readers \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
-  unit_relayout installed_relayout installed_relayout_real_kicad installed_schematic_real_check \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check \
   installed_schematic_real_review unit_review installed_review)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
@@ -387,10 +393,6 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
-  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
-  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   stock_time.c stock_record.c stock_live.c \
   stock_check.c stock_report.c stock_cli.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
@@ -398,6 +400,12 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
+  expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
+  review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

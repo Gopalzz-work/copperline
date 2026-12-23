@@ -107,6 +107,7 @@ binaries=(
   "$build/copperline-schematic-index-tests"
   "$build/copperline-schematic-path-tests"
   "$build/copperline-relayout-tests"
+  "$build/copperline-rail-tests"
   "$build/copperline-kicad-readers-tests"
   "$build/copperline-snapshot-compare-tests"
   "$build/copperline-expectation-tests"

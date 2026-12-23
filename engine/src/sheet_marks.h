@@ -45,7 +45,9 @@ enum {
     CP_STATE_NOT_IN_POSITIONS = 16
 };
 
+/* owner is the index of the object. */
 typedef struct {
+    size_t owner;
     size_t name;
     size_t value;
 } CpMarkField;
@@ -66,6 +68,7 @@ typedef struct {
     /* Another body style than the first one, or 0. */
     unsigned body;
     unsigned state;
+    /* The range in field_order. It has the order of the names. */
     size_t field_start;
     size_t field_count;
 } CpMark;
@@ -76,6 +79,7 @@ typedef struct {
     size_t ids[CP_MARKS_MAX_IDS];
     size_t id_count;
     CpMarkField fields[CP_MARKS_MAX_FIELDS];
+    size_t field_order[CP_MARKS_MAX_FIELDS];
     size_t field_count;
     char text[CP_MARKS_TEXT_BYTES];
     size_t text_used;
@@ -91,8 +95,9 @@ void cp_marks_check(const CpMarks *marks, const char *file,
                     CpComparison *comparison);
 /* True when the file has this UUID. */
 bool cp_marks_has_id(const CpMarks *marks, const char *uuid);
-/* The object with this UUID, or NULL. */
-const CpMark *cp_marks_find(const CpMarks *marks, const char *uuid);
+/* The first object of this kind with this UUID, or NULL. */
+const CpMark *cp_marks_find(const CpMarks *marks, const char *uuid,
+                            CpMarkKind kind);
 /* The statements that are not the usual ones, for a person. */
 void cp_marks_state(unsigned state, char *out, size_t cap);
 /* Record each object and each UUID that is not equal in both files. */

@@ -8,6 +8,7 @@
 #include "part_cli.h"
 #include "part_import_cli.h"
 #include "platform/platform.h"
+#include "rail.h"
 #include "reference_cli.h"
 #include "relayout.h"
 #include "report.h"
@@ -46,14 +47,15 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
-        "       copperline check schematic <project> --expect <expectation.json>\n"
-        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline check stock <request.json> [--response <response.json>] [options]\n"
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline check rails <model.json>\n"
+        "       copperline check schematic <project> --expect <expectation.json>\n"
+        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
-        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline generate review <project> --output <new-directory> [--facts <review-facts.json>]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
@@ -62,6 +64,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Read-only comparison of build quantities with one saved stock response with check stock.\n"
         "Read-only check of reference circuits and their instances with check reference.\n"
+        "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "Review package with drawings, a pin index and findings with generate review.\n"
@@ -84,10 +87,11 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Usage: copperline inspect <project> | "
         "copperline inspect --circuit-json <file> | "
-        "copperline check requirements <file> | "
+        "copperline check requirements | "
         "copperline check part | "
         "copperline check stock | "
         "copperline check reference | "
+        "copperline check rails | "
         "copperline check schematic | "
         "copperline check upgrade | "
         "copperline import part | "
@@ -401,6 +405,9 @@ static int check_cli(CpContext *context, int argc, char **argv)
     }
     if (argc >= 3 && cp_text_is(argv[2], "reference")) {
         return cp_ref_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "rails")) {
+        return cp_rail_cli_run(argc, argv, stdout);
     }
     if (argc >= 3 && (cp_text_is(argv[2], "schematic")
                       || cp_text_is(argv[2], "upgrade"))) {

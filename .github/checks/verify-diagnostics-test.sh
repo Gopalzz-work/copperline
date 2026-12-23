@@ -101,6 +101,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_schematic unit_schematic_read unit_schematic_random \
   unit_schematic_layout unit_schematic_path unit_schematic_overview unit_schematic_index \
   installed_schematic installed_schematic_review \
+  unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
   unit_snapshot_compare \
@@ -108,7 +109,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_kicad_readers \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
-  unit_relayout installed_relayout installed_relayout_real_kicad installed_schematic_real_check \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check \
   installed_schematic_real_review unit_review installed_review)
 
 write_report() {
@@ -153,6 +155,8 @@ write_pass_logs() {
     reference_cli.c \
     part_import_input.c part_import_convert.c part_import_compare.c \
     part_import.c part_import_report.c part_import_cli.c \
+    rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+    rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
     xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
     review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \

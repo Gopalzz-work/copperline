@@ -6,7 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message stock reference-design reference-binding part-import
- *   schematic-plan schematic-manifest schematic-sheet
+ *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
  *   netlist-xml rules-json expectation sheet-marks
  *   review-sheet review-facts
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
@@ -22,6 +22,9 @@
  * schematic-plan and schematic-manifest call the loaders of the generation.
  * schematic-sheet reads a project in which each file is the input, and finds
  * its nets.
+ * rail-model loads a rail model, joins it to the fixed board of
+ * fuzz_rail_board.h, evaluates all rules and writes the report. It accepts each
+ * review, because a changed number would make each review stale.
  * netlist-xml and rules-json read an export and a rules report of KiCad for a
  * fixed small project. rules-json also reads the settings of the rules check
  * from the same text. expectation and sheet-marks read those files and compare
@@ -53,6 +56,7 @@
 #include "../src/part_import_report.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
+#include "../src/rail.h"
 #include "../src/relayout.h"
 #include "../src/requirements.h"
 #include "../src/review.h"
@@ -62,8 +66,11 @@
 #include "../src/sheet_marks.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
+#include "../src/sink.h"
+#include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
+#include "../src/text.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -93,6 +100,8 @@ static CpPartImport fuzz_import; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+static CpRailRun fuzz_rail; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_report[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -605,6 +614,50 @@ static void fuzz_relayout_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(r->blocks.block_count & 0xFFU);
 }
 
+/* The fixed sources are valid, so a failure here is an error of the harness. */
+static bool rail_sources(void)
+{
+    CpPlanError error;
+    CpRailFacts *facts = &fuzz_rail.facts;
+    cp_circuit_workspace_init(&fuzz_rail.work.circuit);
+    cp_circuit_graph_init(&facts->graph);
+    return (bool)(cp_schem_plan_load(rail_plan, sizeof rail_plan - 1U,
+                                     &fuzz_tree, &facts->plan, &error)
+        && cp_circuit_import_json(rail_circuit, sizeof rail_circuit - 1U,
+                                  &fuzz_rail.work.circuit, &facts->graph,
+                                  &fuzz_rail.error.error)
+        && cp_requirements_load(rail_requirements,
+                                sizeof rail_requirements - 1U,
+                                &facts->requirements) == CP_REQ_LOAD_OK);
+}
+
+static void fuzz_rail_model(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    CpRailFacts *facts = &fuzz_rail.facts;
+    CpSink report;
+    if (!cp_rail_model_load(fuzz_input, len, &fuzz_tree, &facts->model,
+                            &error)) {
+        *sink ^= (unsigned)(unsigned char)error.reason[0];
+        return;
+    }
+    if (!rail_sources()) {
+        abort();
+    }
+    if (!cp_rail_bind(facts, &fuzz_rail.error)) {
+        *sink ^= (unsigned)(unsigned char)fuzz_rail.error.path[0];
+        return;
+    }
+    cp_rail_bind_finish(facts);
+    for (size_t i = 0U; i < facts->model.count; ++i) {
+        facts->model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_rail_evaluate(facts, NULL, &fuzz_rail.check);
+    *sink ^= (unsigned)(fuzz_rail.check.counts.pass & 0xFFU);
+    cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
+    *sink ^= (unsigned)cp_rail_report_write_sink(&fuzz_rail, &report);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -831,6 +884,7 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"schematic-manifest", fuzz_schematic_manifest},
         {"schematic-sheet", fuzz_schematic_sheet},
         {"relayout-sheet", fuzz_relayout_sheet},
+        {"rail-model", fuzz_rail_model},
         {"netlist-xml", fuzz_netlist_xml},
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},

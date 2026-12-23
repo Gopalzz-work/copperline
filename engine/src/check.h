@@ -99,6 +99,11 @@ typedef struct {
     bool file_differs[CP_MAX_SHEETS];
     /* True for a sheet file with an identifier that only the target has. */
     bool ids_added[CP_MAX_SHEETS];
+    /* For each sheet of the first side: the sheet above it, the statements of
+     * its sheet symbol, and those of the rule areas on it. */
+    size_t sheet_parent[CP_MAX_SHEETS];
+    unsigned sheet_state[CP_MAX_SHEETS];
+    unsigned area_state[CP_MAX_SHEETS];
     /* For each unit of the first side: its sheet, and its statements. */
     size_t unit_sheet[CP_SNAP_MAX_UNITS];
     unsigned unit_state[CP_SNAP_MAX_UNITS];

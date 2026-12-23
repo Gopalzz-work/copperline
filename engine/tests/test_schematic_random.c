@@ -11,6 +11,8 @@
 #include "index_rows.h"
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
+#include "../src/schem_expect.h"
+#include "../src/snapshot_compare.h"
 #include "../src/schem_overview.h"
 #include "../src/schem_expect.h"
 #include "../src/snapshot_compare.h"
@@ -653,19 +655,6 @@ static size_t stacked_groups(void)
     return count;
 }
 
-/* The paths of the overviews by their kind. */
-static void count_routes(size_t routes[ROUTE_KINDS])
-{
-    const CpSchematic *d = &harness.design;
-    for (size_t i = 0U; i < d->sheet_count; ++i) {
-        const CpSchemSheet *sheet = &d->sheets[i];
-        for (size_t n = 0U; sheet->style == CP_STYLE_OVERVIEW
-                 && n < sheet->net_count; ++n) {
-            routes[cp_overview_route(sheet->net_start + n)]++;
-        }
-    }
-}
-
 /* Two open pins are on one net only if one graphic pin of the part has both
  * numbers ([2,3] and [6,7]), or if they are its stacked pins 8 and 9. The pins 4
  * and 5 are also at one point, but KiCad gives each pin of the type no_connect
@@ -725,6 +714,19 @@ static bool expectation_is_same(void)
     return (bool)(comparison.count == 0U
                   && comparison.compared[CP_PART_CONNECTIVITY]
                       == expected.pin_count);
+}
+
+/* The paths of the overviews by their kind. */
+static void count_routes(size_t routes[ROUTE_KINDS])
+{
+    const CpSchematic *d = &harness.design;
+    for (size_t i = 0U; i < d->sheet_count; ++i) {
+        const CpSchemSheet *sheet = &d->sheets[i];
+        for (size_t n = 0U; sheet->style == CP_STYLE_OVERVIEW
+                 && n < sheet->net_count; ++n) {
+            routes[cp_overview_route(sheet->net_start + n)]++;
+        }
+    }
 }
 
 static bool run_once(uint32_t start)

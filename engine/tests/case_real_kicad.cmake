@@ -7,7 +7,6 @@ endif()
 
 set(base "${WORK}/real-kicad")
 cp_make_empty("${base}")
-cp_private_temp("${base}")
 cp_prepare_project("${base}/project")
 cp_make_empty("${base}/empty")
 cp_make_empty("${base}/cwd")

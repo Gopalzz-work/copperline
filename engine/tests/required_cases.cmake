@@ -79,6 +79,8 @@ set(CP_MANDATORY_CASES_COMMON
   installed_schematic_review
   unit_relayout
   installed_relayout
+  unit_rail
+  installed_rail_check
   installed_upgrade_check
   installed_schematic_check
   unit_snapshot_compare
