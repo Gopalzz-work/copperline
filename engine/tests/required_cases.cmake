@@ -80,6 +80,8 @@ set(CP_MANDATORY_CASES_COMMON
   installed_upgrade
   unit_decision
   unit_decision_faults
+  unit_authority
+  unit_authority_faults
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

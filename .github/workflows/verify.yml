@@ -41,7 +41,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjq-dev ninja-build jq
+          sudo apt-get install -y libjq-dev ninja-build jq openssh-client
       - if: runner.os == 'macOS'
         run: |
           brew install jq ninja
@@ -141,6 +141,7 @@ jobs:
             project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             decision_record.c decision_log.c \
+            authority_ssh.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
@@ -195,7 +196,8 @@ jobs:
             unit_project_tx unit_tx_faults installed_tx \
             unit_kicad_readers unit_sheet_merge \
             unit_upgrade installed_upgrade \
-            unit_decision unit_decision_faults; do
+            unit_decision unit_decision_faults \
+            unit_authority unit_authority_faults; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -247,7 +249,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             sudo apt-get update
-            sudo apt-get install -y ninja-build
+            sudo apt-get install -y ninja-build openssh-client
           else
             brew install ninja
           fi
@@ -358,7 +360,7 @@ jobs:
         run: |
           mkdir evidence
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
+          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev openssh-client
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.8 for production verification
@@ -485,7 +487,7 @@ jobs:
       - name: Prepare production build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev
+          sudo apt-get install -y ninja-build jq libjq-dev openssh-client
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
       - name: Confirm production evidence names the candidate revision

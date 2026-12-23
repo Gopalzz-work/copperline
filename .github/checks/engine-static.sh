@@ -160,6 +160,7 @@ sources=(
   engine/src/upgrade_cli.c
   engine/src/decision_record.c
   engine/src/decision_log.c
+  engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
