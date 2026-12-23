@@ -49,11 +49,12 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_short` | Connects two nets |
 | `session_layer` | Has an unknown layer, or a track on a layer without routing |
 | `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
-| `session_outline` | Has copper outside the board outline or in a hole |
 | `session_keepout` | Has a track or via in an area where it is not permitted |
 | `session_placement`, `session_pins` | Moves a footprint or swaps pins |
 | `session_design`, `session_area`, `session_syntax` | Is for a different file, has a copper area, or is incomplete or not known |
 | `session_limit` | Is larger than the memory of the caller |
+
+Freerouting can put copper over the edge of the board, near a pad at the edge or in a zone that is larger than the board. Copperline does not use a track or via that leaves the outline or enters a hole. The result field `outside` is their number, and the missing connections are counted without them.
 
 Freerouting can join two locked tracks in line, split one, or add a short track from the end of a locked track to the centre of its pad. The check accepts this, because the locked copper stays the same. It examines 33 points on the centre line of such a short track, not its width. The short track is not part of the result. Freerouting does not return a locked track that has no length on the grid. The check accepts that too: the track stays on the board, and copper of a different net on it is still refused.
 

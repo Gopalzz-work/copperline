@@ -74,12 +74,6 @@ static bool net_rules(CpDsnBuild *build, const CpDsnRules *rules)
         uint32_t net = via->net < index->net_count ? via->net : index->net_count;
         widen(build, &build->rules[net], via->size, via->drill);
     }
-    build->least_clearance = build->default_rule.clearance;
-    for (uint32_t i = 0U; i < index->net_count; ++i) {
-        if (build->rules[i].clearance < build->least_clearance) {
-            build->least_clearance = build->rules[i].clearance;
-        }
-    }
     return true;
 }
 
@@ -137,6 +131,22 @@ static uint32_t find_class(CpDsnBuild *build, const CpDsnNetRule *rule, bool rou
 
 /* ---- The two passes ---------------------------------------------------- */
 
+static void measure_outline(CpDsnBuild *build)
+{
+    const CpBoardPoint *points = cp_dsn_points(build);
+    CpBoardPoint low = {INT32_MAX, INT32_MAX};
+    CpBoardPoint high = {INT32_MIN, INT32_MIN};
+    /* The points of the outline are the first ones of the job. */
+    for (uint32_t i = 0U; points != NULL && i < build->lists[CP_DSN_LIST_POINTS].count; ++i) {
+        low.x = points[i].x < low.x ? points[i].x : low.x;
+        low.y = points[i].y < low.y ? points[i].y : low.y;
+        high.x = points[i].x > high.x ? points[i].x : high.x;
+        high.y = points[i].y > high.y ? points[i].y : high.y;
+    }
+    build->outline.min = low;
+    build->outline.max = high;
+}
+
 static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
 {
     uint32_t nets = build->index->net_count;
@@ -151,6 +161,8 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     if (!cp_dsn_edges(build)) {
         return false;
     }
+    measure_outline(build);
+    cp_dsn_far_tracks(build);
     /* A line on the edge can be nearer than an arc of the edge. */
     build->minimums.edge_clearance += build->has_arcs && build->lists[0].bytes != NULL
         ? (int32_t)CP_DSN_ARC_ERROR_NM : 0;
@@ -211,22 +223,9 @@ static int32_t on_grid(int64_t value)
 /* The middle of the board, as a point of the router grid. */
 static CpBoardPoint middle_of(const CpDsnBuild *build)
 {
-    const CpBoardPoint *points = cp_dsn_points(build);
-    const CpDsnContour *contours
-        = (const CpDsnContour *)(const void *)build->lists[CP_DSN_LIST_CONTOURS].bytes;
-    CpBoardPoint low = {INT32_MAX, INT32_MAX};
-    CpBoardPoint high = {INT32_MIN, INT32_MIN};
-    for (uint32_t i = 0U; i < build->lists[CP_DSN_LIST_CONTOURS].count; ++i) {
-        for (uint32_t k = 0U; k < contours[i].point_count; ++k) {
-            CpBoardPoint point = points[contours[i].first_point + k];
-            low.x = point.x < low.x ? point.x : low.x;
-            low.y = point.y < low.y ? point.y : low.y;
-            high.x = point.x > high.x ? point.x : high.x;
-            high.y = point.y > high.y ? point.y : high.y;
-        }
-    }
-    CpBoardPoint middle = {on_grid(((int64_t)low.x + high.x) / 2),
-                           on_grid(((int64_t)low.y + high.y) / 2)};
+    const CpBoardBox *box = &build->outline;
+    CpBoardPoint middle = {on_grid(((int64_t)box->min.x + box->max.x) / 2),
+                           on_grid(((int64_t)box->min.y + box->max.y) / 2)};
     return middle;
 }
 

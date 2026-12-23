@@ -1,4 +1,5 @@
 #include "dsn_build.h"
+#include "board_number.h"
 
 #include <math.h>
 #include <string.h>
@@ -30,6 +31,38 @@ void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record)
         memcpy(&list->bytes[(size_t)list->count * size], record, size);
     }
     list->count++;
+}
+
+/* ---- Values that the index does not have -------------------------------- */
+
+bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
+                          int32_t *clearance)
+{
+    static const char word[] = "(clearance ";
+    const char *text = build->index->text;
+    uint32_t depth = 0U;
+    bool quoted = false;
+    for (uint32_t i = source->start; i < source->end; ++i) {
+        if (quoted) {
+            quoted = (bool)(text[i] != '"');
+            i += text[i] == '\\' ? 1U : 0U;
+        } else if (text[i] == '"') {
+            quoted = true;
+        } else if (text[i] == ')') {
+            depth -= depth > 0U ? 1U : 0U;
+        } else if (text[i] == '(' && depth == 1U && source->end - i > sizeof word
+                   && memcmp(&text[i], word, sizeof word - 1U) == 0) {
+            uint32_t first = i + (uint32_t)sizeof word - 1U;
+            uint32_t last = first;
+            while (last < source->end && text[last] != ')') {
+                ++last;
+            }
+            return cp_board_length_nm(&text[first], (size_t)last - first, clearance);
+        } else {
+            depth += text[i] == '(' ? 1U : 0U;
+        }
+    }
+    return false;
 }
 
 /* ---- Lines with arcs --------------------------------------------------- */
@@ -224,7 +257,7 @@ void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t wid
         CpDsnCopper copper = {build->layers, shape};
         cp_dsn_put(build, CP_DSN_LIST_COPPER, &copper);
     } else {
-        CpDsnKeepout area = {build->layers, shape, true, true};
+        CpDsnKeepout area = {build->layers, shape, true, true, build->area_clearance};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
 }

@@ -61,9 +61,14 @@ typedef struct {
     CpBoardLayerSet layers;
     bool has_arcs;
     bool keep_tracks;
+    /* The box of the board outline, in the second pass. */
+    CpBoardBox outline;
     CpDsnMinimums minimums;
     CpDsnNetRule default_rule;
-    int32_t least_clearance;
+    /* The clearance of new areas, or 0. */
+    int32_t area_clearance;
+    /* The clearance of the open footprint, or 0. */
+    int32_t part_clearance;
     CpBoardLayerSet routed_layers;
     CpDsnNetRule *rules;
     CpDsnNetUse *uses;
@@ -115,6 +120,11 @@ void cp_dsn_path_closed(CpDsnBuild *build, const CpBoardPoint *points, uint32_t 
  * the end. */
 uint32_t cp_dsn_path_corners(const CpDsnBuild *build);
 
+/* Read the clearance that a pad or footprint has of its own. Return false when it
+ * has none. */
+bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
+                          int32_t *clearance);
+
 /* Add one shape at the points from first. */
 void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t width);
 /* Add the area in the path, or a line of this width along the path. */
@@ -136,6 +146,8 @@ bool cp_dsn_edges(CpDsnBuild *build);
 /* Add the footprints with their pads, and the holes in layers without copper. A
  * pad can close its net for the router. */
 bool cp_dsn_pads(CpDsnBuild *build);
+/* Close the nets with locked tracks or vias beyond the box of the outline. */
+void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */
 bool cp_dsn_tracks(CpDsnBuild *build);
 /* Add the rule areas, zones, graphic copper and copper texts. */

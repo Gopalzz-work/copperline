@@ -352,7 +352,7 @@ static void test_unlocked(void)
     expect_job(&job, changed, "session_layer", "a moved track on a layer without routing");
     /* The old via stays in an area without vias. */
     static const CpDsnKeepout area = {{{7U, 0U}}, {COUNT_OF(job_points), 1U, MM(2), false},
-                                      true, true};
+                                      true, true, 0};
     memcpy(more_points, job_points, sizeof job_points);
     more_points[COUNT_OF(job_points)] = more_vias[1].position;
     CpDsnJob closed = job;
@@ -636,7 +636,7 @@ static void test_row(void)
     for (uint32_t i = 0U; i < (uint32_t)JOB_PADS; ++i) {
         CpBoardPoint at = {MM(4) + (int32_t)i * MM(3), MM(2)};
         CpDsnCopper disc = {{{1U, 0U}}, {COUNT_OF(job_points) + i, 1U, MM(1), false}};
-        CpDsnPad pad = {2U, at, i, 1U};
+        CpDsnPad pad = {2U, at, i, 1U, 0};
         more_points[COUNT_OF(job_points) + i] = at;
         copper[i] = disc;
         pads[i] = pad;
@@ -943,29 +943,74 @@ static void test_layers(void)
     check((bool)(session.net == 2U && session.line > 0U), "the position of the layer");
 }
 
+/* Copper over the edge is not used, and all other copper is. */
+static void expect_outside(const char *replacement, uint32_t outside, const char *label)
+{
+    CpDsnJob job = test_job();
+    change(original, "(net n0", "(net n0", replacement);
+    expect_job(&job, changed, NULL, label);
+    check(result.outside == outside, label);
+    uint32_t used = 0U;
+    for (uint32_t i = 0U; i < session.wire_count; ++i) {
+        used += session.wires[i].added ? 1U : 0U;
+    }
+    check(used == result.wires, label);
+    used = 0U;
+    for (uint32_t i = 0U; i < session.via_count; ++i) {
+        used += session.vias[i].added ? 1U : 0U;
+    }
+    check((bool)(used == result.vias && result.unrouted == 0U), label);
+}
+
 static void test_outline(void)
 {
     CpDsnJob job = test_job();
-    expect_change("(net n0", "195000 -150000", "195000 -150000\n 195000 -210000\n"
-                  " 195000 -150000", "session_outline");
+    /* The only track between the pads of n0 leaves the board and returns. */
+    change(original, "(net n0", "195000 -150000", "195000 -150000\n 195000 -210000\n"
+           " 185000 -210000\n 185000 -150000");
+    expect_job(&job, changed, NULL, "a track that leaves the board");
+    check((bool)(result.outside == 3U && result.unrouted == 1U && open_nets[0] == 1U),
+          "the net has a missing connection");
     /* The centre is on the board, but not the complete width. */
-    expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 1000 -50000"
-                  " 1000 -60000))", "session_outline");
-    change(original, "(net n0", "(net n0",
-           "(net n0 (wire (path l2 2500 1250 -50000 1250 -60000))");
-    check(accepted(&job, changed), "a track beside the edge");
-    change(original, "(net n0", "(net n0",
-           "(net n0 (wire (path l2 2500 1249 -50000 1249 -60000))");
-    check(accepted(&job, changed), "a track over the edge by the tolerance");
-    expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 1246 -50000"
-                  " 1246 -60000))", "session_outline");
+    expect_outside("(net n0 (wire (path l2 2500 1000 -50000 1000 -60000))", 1U,
+                   "a track over the edge");
+    expect_outside("(net n0 (wire (path l2 2500 1250 -50000 1250 -60000))", 0U,
+                   "a track beside the edge");
+    expect_outside("(net n0 (wire (path l2 2500 1249 -50000 1249 -60000))", 0U,
+                   "a track over the edge by the tolerance");
+    expect_outside("(net n0 (wire (path l2 2500 1246 -50000 1246 -60000))", 1U,
+                   "a track over the edge by more");
     /* The hole in the board. */
-    expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 100000 -172000"
-                  " 100000 -174000))", "session_outline");
-    expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 80000 -175000"
-                  " 120000 -175000))", "session_outline");
-    expect_change("(net n0", "(net n0", "(net n0 (via v0 300000 -100000)",
-                  "session_outline");
+    expect_outside("(net n0 (wire (path l2 2500 100000 -172000 100000 -174000))", 1U,
+                   "a track in a hole");
+    expect_outside("(net n0 (wire (path l2 2500 80000 -175000 120000 -175000))", 1U,
+                   "a track over a hole");
+    expect_outside("(net n0 (via v0 300000 -100000)", 1U, "a via at the edge");
+    /* Such copper must obey the other rules too. */
+    expect_change("(net n2", "(net n2", "(net n2 (via v1 300000 -100000)", "session_via");
+}
+
+/* Freerouting ignores a track that has an end beyond the box of the outline. */
+static void test_far_tracks(void)
+{
+    static const CpBoardPoint places[] = {
+        {0, MM(10)}, {-100, MM(10)}, {MM(30) + 100, MM(10)}, {MM(3), -100},
+        {MM(3), MM(20) + 100}
+    };
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        CpDsnWire wire = {{{MM(3), MM(10)}, places[i]}, 0U, MM(0.25), 0U, true};
+        CpDsnJob job = job_with_wire(wire);
+        check(cp_dsn_job_check(&job, &error) == (i == 0U), "the end of a locked track");
+        more_wires[JOB_WIRES].ends[0] = places[i];
+        more_wires[JOB_WIRES].ends[1].x = MM(3);
+        more_wires[JOB_WIRES].ends[1].y = MM(10);
+        check(cp_dsn_job_check(&job, &error) == (i == 0U), "the start of a locked track");
+        job = test_job();
+        memcpy(more_vias, job_vias, sizeof job_vias);
+        more_vias[0].position = places[i];
+        job.vias = more_vias;
+        check(cp_dsn_job_check(&job, &error) == (i == 0U), "a locked via");
+    }
 }
 
 static void test_keepouts(void)
@@ -1337,6 +1382,7 @@ int main(int argc, char **argv)
     test_nets();
     test_layers();
     test_outline();
+    test_far_tracks();
     test_keepouts();
     test_values();
     test_rules();

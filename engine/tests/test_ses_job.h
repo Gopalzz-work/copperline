@@ -44,14 +44,14 @@ static const CpDsnViaType job_via_types[] = {
 };
 static const CpDsnComponent job_components[] = {{0U, 4U}, {4U, 4U}};
 static const CpDsnPad job_pads[JOB_PADS] = {
-    {0U, {MM(5), MM(5)}, 0U, 1U},
-    {1U, {MM(5), MM(10)}, 1U, 1U},
-    {2U, {MM(5), MM(15)}, 2U, 1U},
-    {3U, {7000500, MM(12)}, 3U, 1U},
-    {2U, {MM(25), MM(5)}, 4U, 1U},
-    {1U, {MM(25), MM(10)}, 5U, 1U},
-    {0U, {MM(25), MM(15)}, 6U, 1U},
-    {3U, {MM(21), MM(12)}, 7U, 1U}
+    {0U, {MM(5), MM(5)}, 0U, 1U, 0},
+    {1U, {MM(5), MM(10)}, 1U, 1U, 0},
+    {2U, {MM(5), MM(15)}, 2U, 1U, 0},
+    {3U, {7000500, MM(12)}, 3U, 1U, 0},
+    {2U, {MM(25), MM(5)}, 4U, 1U, 0},
+    {1U, {MM(25), MM(10)}, 5U, 1U, 0},
+    {0U, {MM(25), MM(15)}, 6U, 1U, 0},
+    {3U, {MM(21), MM(12)}, 7U, 1U, 0}
 };
 static const CpDsnCopper job_copper[] = {
     SQUARE_PAD(5U), SQUARE_PAD(9U), SQUARE_PAD(13U),
@@ -69,7 +69,7 @@ static const CpDsnWire job_wires[JOB_WIRES] = {
 };
 static const CpDsnVia job_vias[] = {{{13000060, 13000060}, 3U, 1U, true}};
 static const CpDsnKeepout job_keepouts[] = {
-    {{{1U, 0U}}, {33U, 4U, 0, true}, true, true}
+    {{{1U, 0U}}, {33U, 4U, 0, true}, true, true, 0}
 };
 static const CpDsnContour job_contours[] = {{0U, 4U, false}, {37U, 4U, true}};
 static const CpDsnPlane job_planes[] = {{1U, 1U, 29U, 4U}};

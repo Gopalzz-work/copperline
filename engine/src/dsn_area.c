@@ -38,7 +38,7 @@ static void add_rule_area(CpDsnBuild *build, const CpBoardZone *zone,
     bool vias = (bool)((zone->keepout & (uint32_t)CP_BOARD_KEEPOUT_VIAS) != 0U);
     if ((tracks || vias) && zone_path(build, zone)) {
         CpDsnShape shape = {build->path.first, cp_dsn_path_corners(build), 0, true};
-        CpDsnKeepout area = {layers, shape, tracks, vias};
+        CpDsnKeepout area = {layers, shape, tracks, vias, 0};
         cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
     }
 }
