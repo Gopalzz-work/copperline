@@ -787,6 +787,16 @@ static const FunctionRule functions[] = {
     {"crossing_frequency", CP_BENCH_CROSSING_FREQUENCY, CP_BENCH_AC,
      HAS_LEVEL | HAS_EDGE, HAS_LEVEL | HAS_EDGE}};
 
+const char *cp_bench_function_name(CpBenchFunction function)
+{
+    for (size_t i = 0U; i < COUNT_OF(functions); ++i) {
+        if (functions[i].function == function) {
+            return functions[i].name;
+        }
+    }
+    return "";
+}
+
 static bool read_function(const Reader *r, int node, CpBenchTest *t)
 {
     static const char *const names[] = {"start", "stop", "level", "to_level",

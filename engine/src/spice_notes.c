@@ -4,7 +4,15 @@
 /* The limits of the evidence that the bench, the netlist and the requirements
  * show together. A note does not change a result. */
 
-enum { LIST_CAP = 112, LIST_ROOM = 14 };
+enum {
+    LIST_CAP = 112,
+    LIST_ROOM = 14,
+    /* The other notes of a report need the rest of its 32 places. */
+    MAX_PIN_NOTES = 16,
+    NET_TEXT = 60
+};
+
+static const char others[] = ", and others";
 
 /* Names with a comma between them. more is true if the text has no room for
  * another one. */
@@ -15,7 +23,6 @@ typedef struct {
 
 static void list_add(List *list, const char *name)
 {
-    static const char others[] = ", and others";
     CpText text;
     char next[LIST_CAP];
     if (list->more) {
@@ -108,6 +115,97 @@ static void add_ambiguous(const View *v, size_t part, List *list)
     }
 }
 
+/* The function and the terminal of a pin, for example 2 '-' = INN. */
+static bool put_pin(const View *v, size_t part, const CpBenchTerminal *t,
+                    char out[CP_SIM_DETAIL_CAP])
+{
+    char function[CP_ERROR_CAP];
+    const CpSnapPin *pin = pin_of(v, part, t);
+    CpText text;
+    cp_text_init(&text, out, (size_t)CP_SIM_DETAIL_CAP);
+    if (pin == NULL) {
+        return false;
+    }
+    const char *name = cp_deck_function(cp_snap_text(v->s, pin->function),
+                                        t->pin, function);
+    cp_text_add(&text, t->pin);
+    cp_text_add(&text, " '");
+    cp_text_add(&text, name);
+    cp_text_add(&text, "' = ");
+    cp_text_add(&text, t->terminal[0] == '\0' ? "none" : t->terminal);
+    return (bool)(text.failed || !cp_deck_same_name(name, t->terminal)
+                  || name[0] == '\0');
+}
+
+/* The pins of a part whose function is not the name of their terminal, and how
+ * many there are. A text without room for all of them says that there are more.
+ * The ports of the report have the terminal of each pin. */
+static size_t list_pins(const View *v, size_t part, // NOLINT(bugprone-easily-swappable-parameters)
+                        char out[CP_SIM_DETAIL_CAP])
+{
+    const CpBenchPart *p = &v->bench->parts[part];
+    char item[CP_SIM_DETAIL_CAP];
+    CpText text;
+    size_t count = 0U;
+    cp_text_init(&text, out, (size_t)(CP_SIM_DETAIL_CAP - LIST_ROOM));
+    cp_text_add(&text, "The function of these pins of ");
+    cp_text_add(&text, p->reference);
+    cp_text_add(&text, " is not the name of their terminal. Compare them with the datasheet: ");
+    size_t used = text.len;
+    for (size_t i = 0U; i < p->terminal_count; ++i) {
+        if (!put_pin(v, part, &v->bench->terminals[p->first_terminal + i],
+                     item)) {
+            continue;
+        }
+        cp_text_add(&text, count == 0U ? "" : ", ");
+        cp_text_add(&text, item);
+        used = text.failed ? used : text.len;
+        count++;
+    }
+    out[used] = '\0';
+    (void)cp_append(out, (size_t)CP_SIM_DETAIL_CAP, text.failed ? others : "");
+    (void)cp_append(out, (size_t)CP_SIM_DETAIL_CAP, ".");
+    return count;
+}
+
+/* cp_sim_add_note keeps one note for each code. These notes have one code, and
+ * one note for each part. */
+static bool add_part_note(CpSimReport *report, const char *text)
+{
+    if (report->note_count >= (size_t)CP_SIM_MAX_NOTES) {
+        return false;
+    }
+    CpSimNote *note = &report->notes[report->note_count];
+    if (!cp_copy(note->code, sizeof note->code, "pin_names_differ")
+        || !cp_copy(note->text, sizeof note->text, text)) {
+        return false;
+    }
+    report->note_count++;
+    return true;
+}
+
+/* Only a person can compare the function + with the terminal inp. */
+static bool note_pin_names(const View *v, CpSimReport *report)
+{
+    char text[CP_SIM_DETAIL_CAP];
+    List rest = {{0}, false};
+    size_t notes = 0U;
+    for (size_t i = 0U; i < v->bench->part_count; ++i) {
+        if (!v->circuit->parts[i].used || list_pins(v, i, text) == 0U) {
+            continue;
+        }
+        if (notes >= (size_t)MAX_PIN_NOTES) {
+            list_add(&rest, v->bench->parts[i].reference);
+        } else if (!add_part_note(report, text)) {
+            return false;
+        }
+        notes++;
+    }
+    return list_note(report, "pin_names_not_listed",
+        "The function of a pin of these parts is also not the name of its terminal. Compare them with the datasheet: ",
+        &rest);
+}
+
 /* The part of each net: 0 for none, its index plus one, or several. */
 static void find_owners(const View *v)
 {
@@ -192,6 +290,7 @@ bool cp_deck_note_pins(const CpBench *bench, const CpSnapshot *snapshot,
     return (bool)(list_note(report, "ambiguous_pins",
             "KiCad gives the same function, or none, to pins with different terminals. The netlist cannot show if the bench exchanges them: ",
             &ambiguous)
+        && note_pin_names(&v, report)
         && list_note(report, "open_pins",
             "The bench gives no terminal of the model for these pins, and another fitted part is on their nets: ",
             &open)
@@ -258,4 +357,56 @@ bool cp_deck_note_requirements(const CpBench *bench, // NOLINT(bugprone-easily-s
         && list_note(report, "tolerance_not_stated",
             "The bench states no tolerance for these parts, so each corner uses their nominal values: ",
             &parts));
+}
+
+/* Measurement */
+
+/* A long name keeps its end, which has the name in the last sheet. */
+static void put_net(CpText *text, const CpSnapshot *s, size_t net)
+{
+    const char *name = cp_snap_text(s, s->nets[net].name);
+    size_t length = 0U;
+    size_t start = 0U;
+    while (name[length] != '\0') {
+        length++;
+    }
+    if (length > (size_t)NET_TEXT) {
+        start = length - (size_t)NET_TEXT;
+        cp_text_add(text, "...");
+    }
+    /* Do not start in a character of UTF-8. */
+    while (((unsigned char)name[start] & 0xC0U) == 0x80U) {
+        start++;
+    }
+    cp_text_add(text, &name[start]);
+}
+
+bool cp_deck_measured(const CpBench *bench, const CpSnapshot *snapshot,
+                      const CpDeckCircuit *circuit, size_t test,
+                      char out[CP_SIM_DETAIL_CAP])
+{
+    CpText text;
+    if (bench == NULL || snapshot == NULL || circuit == NULL || out == NULL
+        || test >= bench->test_count) {
+        return false;
+    }
+    const CpBenchTest *t = &bench->tests[test];
+    const CpDeckEnds *ends = &circuit->ends[test];
+    cp_text_init(&text, out, (size_t)CP_SIM_DETAIL_CAP);
+    cp_text_add(&text, cp_bench_function_name(t->measure.function));
+    if (t->measure.current) {
+        cp_text_add(&text, " of the current that ");
+        cp_text_add(&text, t->elements[t->measure.source].name);
+        cp_text_add(&text, " delivers at ");
+        put_net(&text, snapshot, ends->measure_plus);
+    } else {
+        cp_text_add(&text, " of the voltage from ");
+        put_net(&text, snapshot, ends->measure_plus);
+        cp_text_add(&text, " to ");
+        put_net(&text, snapshot, ends->measure_minus);
+    }
+    cp_text_add(&text, ". The ground is ");
+    put_net(&text, snapshot, circuit->ground);
+    cp_text_char(&text, '.');
+    return (bool)!text.failed;
 }

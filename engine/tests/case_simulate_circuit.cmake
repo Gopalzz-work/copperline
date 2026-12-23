@@ -71,6 +71,12 @@ cp_assert_file_equal("${base}/output/new/run-018.raw"
 note_is("pass" ambiguous_pins "U1")
 note_is("pass" load_mode_not_simulated "")
 note_is("pass" tolerance_not_stated "")
+# The function - says nothing about the terminal inn_a, so a person compares it.
+note_is("pass" pin_names_differ "of U1 .*: 1 '' = out_a, 2 '-' = inn_a, 3 '\\+' = inp_a, .* 8 'V\\+' = vdd\\.")
+cp_json_assert_eq("${out}" "value of the voltage from /OUT_A to /GND. The ground is /GND."
+  "pass: measured voltage" tests 0 measured_as)
+cp_json_assert_eq("${out}" "time_to of the voltage from /OUT_A to /GND. The ground is /GND."
+  "pass: measured time" tests 1 measured_as)
 cp_assert_match("${out}" "resistor 10 kohm \\(r_p0\\)" "pass: value of a part")
 # The nets of the amplifier are in the order of the model, not of the pins.
 file(READ "${base}/output/new/run-018.cir" deck)
@@ -127,6 +133,8 @@ note_is("notes" tolerance_not_stated "R302")
 fresh_bench(requirements.json "\"name\": \"ngspice:dc\"," "\"name\": \"ngspice:other\", \"kind\": \"simulation\", \"required_at\": [\"schematic\"]}, {\"name\": \"ngspice:dc\",")
 simulate("coverage" 3 incomplete)
 cp_json_assert_eq("${out}" "missing_coverage" "coverage" tests 3 runs 0 reason)
+cp_json_type(kind error "${out}" tests 3 measured_as)
+cp_assert_eq("${kind}" "NULL" "coverage: nothing is measured")
 
 # Ends of the simulator. The first run or run 18 has the changed result.
 fresh_bench()

@@ -227,8 +227,9 @@ static bool read_design(CpSimulation *s, const CpSimulateRequest *request,
 
 /* The tests of the report have the indexes of the tests of the bench. If a part
  * has no usable model, no run starts, and the tolerances have no effect. */
-static bool add_test(CpSimulation *s, const CpBenchTest *test)
+static bool add_test(CpSimulation *s, size_t index)
 {
+    const CpBenchTest *test = &s->bench.tests[index];
     CpSimTolerance tolerances[CP_SIM_MAX_TOLERANCES];
     const CpSimTestRequest request = {test->id,
         cp_bench_requirement(&s->document.requirements, test->requirement),
@@ -241,15 +242,21 @@ static bool add_test(CpSimulation *s, const CpBenchTest *test)
                 "A part of a test has no value that can vary.", test->id);
         }
     }
-    return (bool)(cp_sim_add_test(&s->report, &request, &s->report.error)
-                  || refuse_item(s, "invalid_test", "A test cannot be used.",
+    if (!cp_sim_add_test(&s->report, &request, &s->report.error)) {
+        return refuse_item(s, "invalid_test", "A test cannot be used.",
+                           test->id);
+    }
+    return (bool)(cp_deck_measured(&s->bench, &s->check->sides[0].snapshot,
+                      &s->circuit, index, s->report.tests[index].measured_as)
+                  || refuse_item(s, "invalid_test",
+                                 "The measurement of a test cannot be named.",
                                  test->id));
 }
 
 static bool add_tests(CpSimulation *s)
 {
     for (size_t i = 0U; i < s->bench.test_count; ++i) {
-        if (!add_test(s, &s->bench.tests[i])) {
+        if (!add_test(s, i)) {
             return false;
         }
     }

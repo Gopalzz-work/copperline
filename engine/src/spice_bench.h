@@ -200,6 +200,8 @@ bool cp_bench_covers(const CpBenchTest *test, const CpOperatingCase *point);
 /* True if each step of the test begins at or before this time in seconds. An
  * event before a step is not an effect of the step. */
 bool cp_bench_steps_begin(const CpBenchTest *test, double time);
+/* The name of a function in a bench, or an empty text. */
+const char *cp_bench_function_name(CpBenchFunction function);
 /* The requirement of a test, or NULL. */
 const CpRequirement *cp_bench_requirement(const CpRequirementSet *set,
                                           const char *id);

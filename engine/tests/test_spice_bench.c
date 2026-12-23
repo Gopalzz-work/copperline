@@ -795,7 +795,7 @@ static void test_left_out(void)
                  && states("A test without a temperature uses 27 degC.")
                  && report.assumption_count == 4U), "left out",
           report.assumptions[0]);
-    check((bool)(report.note_count == 1U
+    check((bool)(report.note_count == 2U
                  && strstr(report.notes[0].text, "rise keeps R1") != NULL),
           "left out", report.notes[0].text);
     check((bool)(write_deck(0U, 0U) && strstr(deck, "_p5") == NULL
@@ -1017,6 +1017,139 @@ static void test_terminal_names(void)
                  && cp_text_is(error.reason, "wrong_terminal")
                  && strstr(error.message, "pin 1") != NULL), "terminal names",
           error.reason);
+    /* The pin 8 is INP, but the bench gives this terminal to the pin 3. */
+    snapshot.pins[11].function = cp_snap_store(&snapshot, "inp_8");
+    check((bool)(!bind_changed("\"function\":\"NC\"", "\"function\":\"inp\"")
+                 && cp_text_is(error.reason, "wrong_terminal")
+                 && strstr(error.message, "pin 8") != NULL), "terminal names",
+          error.message);
+    /* Two pins OUT, for example of two units: the bench selects one. */
+    snapshot.pins[11].function = cp_snap_store(&snapshot, "OUT_8");
+    check((bool)(bind_changed("\"function\":\"NC\"", "\"function\":\"OUT\"")
+                 && strstr(note("ambiguous_pins"), "U1") != NULL),
+          "terminal names", error.message);
+}
+
+/* A person must compare each function that is not the name of a terminal. */
+static void test_pin_names(void)
+{
+    start();
+    check(cp_text_is(note("pin_names_differ"),
+        "The function of these pins of U1 is not the name of their terminal. Compare them with the datasheet: "
+        "2 '-' = INN, 3 '+' = INP, 4 'V-' = VEE, 5 'V+' = VCC, 8 'NC' = none."),
+          "pin names", note("pin_names_differ"));
+    /* Exchanged inputs are not refused, but the note shows them. */
+    check((bool)(bind_changed("\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"+\",\"terminal\":\"INP\"",
+                              "\"terminal\":\"INP\"},{\"pin\":\"3\",\"function\":\"+\",\"terminal\":\"INN\"")
+                 && strstr(note("pin_names_differ"), "2 '-' = INP, 3 '+' = INN")
+                     != NULL), "pin names", note("pin_names_differ"));
+    /* Equal names, also in another case, need no comparison. */
+    snapshot.pins[7].function = cp_snap_store(&snapshot, "inn_2");
+    snapshot.pins[8].function = cp_snap_store(&snapshot, "INP");
+    snapshot.pins[9].function = cp_snap_store(&snapshot, "Vee");
+    snapshot.pins[10].function = cp_snap_store(&snapshot, "VCC_5");
+    snapshot.pins[11].function = cp_snap_store(&snapshot, "vee_8");
+    check((bool)(bind_changed(
+        "\"function\":\"-\",\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"+\",\"terminal\":\"INP\"},{\"pin\":\"4\",\"function\":\"V-\",\"terminal\":\"VEE\"},{\"pin\":\"5\",\"function\":\"V+\",\"terminal\":\"VCC\"},{\"pin\":\"8\",\"function\":\"NC\"",
+        "\"function\":\"inn\",\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"INP\",\"terminal\":\"INP\"},{\"pin\":\"4\",\"function\":\"Vee\",\"terminal\":\"VEE\"},{\"pin\":\"5\",\"function\":\"VCC\",\"terminal\":\"VCC\"},{\"pin\":\"8\",\"function\":\"vee\"")
+                 && strstr(note("pin_names_differ"), "U1") != NULL
+                 && strstr(note("pin_names_differ"), "8 'vee' = none.") != NULL
+                 && strstr(note("pin_names_differ"), "INN") == NULL),
+          "pin names", note("pin_names_differ"));
+}
+
+/* Each part has its own note, and the report has room for the other notes. */
+static void test_many_pin_names(void)
+{
+    static const char tests[] = "],\"tests\":[";
+    size_t used = (size_t)(strstr(valid, tests) - valid);
+    size_t count = 0U;
+    const char *last = "";
+    start();
+    (void)cp_copy(source, sizeof source, valid);
+    for (size_t i = 0U; i < 20U; ++i) {
+        char name[8];
+        char path[16];
+        CpText text;
+        cp_text_init(&text, name, sizeof name);
+        cp_text_char(&text, 'D');
+        cp_text_uint(&text, i);
+        cp_text_init(&text, path, sizeof path);
+        cp_text_add(&text, "/d/");
+        cp_text_uint(&text, i);
+        two_pins(name, path, "x", NET_OUT, NET_GROUND);
+        cp_text_init(&text, &source[used], sizeof source - used);
+        cp_text_add(&text, ",{\"reference\":\"");
+        cp_text_add(&text, name);
+        cp_text_add(&text, "\",\"kind\":\"diode\",\"model\":\"amp\",\"name\":\"dio\",\"path\":\"");
+        cp_text_add(&text, path);
+        cp_text_add(&text, "\",\"terminals\":[{\"pin\":\"1\",\"terminal\":\"A\"},{\"pin\":\"2\",\"terminal\":\"K\"}]}");
+        used += text.len;
+    }
+    (void)cp_copy(&source[used], sizeof source - used, strstr(valid, tests));
+    check((bool)(read_source() && bind()), "many pin names", error.message);
+    for (size_t i = 0U; i < report.note_count; ++i) {
+        if (cp_text_is(report.notes[i].code, "pin_names_differ")) {
+            last = report.notes[i].text;
+            count++;
+        }
+    }
+    check((bool)(count == 16U
+                 && strstr(last, "of D14 is not") != NULL
+                 && strstr(last, ": 1 '' = A, 2 '' = K.") != NULL
+                 && strstr(note("pin_names_not_listed"), "D15, D16, D17, D18, D19.")
+                     != NULL), "many pin names", note("pin_names_not_listed"));
+}
+
+/* One note names as many pins as it can, and says that there are more. */
+static void test_long_pin_names(void)
+{
+    static const char longer[] =
+        "A_function_with_a_long_name_that_needs_its_room";
+    start();
+    for (size_t i = 7U; i < 11U; ++i) {
+        snapshot.pins[i].function = cp_snap_store(&snapshot, longer);
+    }
+    check((bool)(bind_changed(
+        "\"function\":\"-\",\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"+\",\"terminal\":\"INP\"},{\"pin\":\"4\",\"function\":\"V-\",\"terminal\":\"VEE\"},{\"pin\":\"5\",\"function\":\"V+\"",
+        "\"function\":\"A_function_with_a_long_name_that_needs_its_room\",\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"A_function_with_a_long_name_that_needs_its_room\",\"terminal\":\"INP\"},{\"pin\":\"4\",\"function\":\"A_function_with_a_long_name_that_needs_its_room\",\"terminal\":\"VEE\"},{\"pin\":\"5\",\"function\":\"A_function_with_a_long_name_that_needs_its_room\"")
+                 && strstr(note("pin_names_differ"), "2 'A_function") != NULL
+                 && strstr(note("pin_names_differ"), ", and others.") != NULL),
+          "long pin names", error.message);
+}
+
+/* The report says which nets a test measured. */
+static void test_measured(void)
+{
+    static const char *const expected[] = {
+        "value of the voltage from /AMP to GND. The ground is GND.",
+        "time_to of the voltage from /OUT to GND. The ground is GND.",
+        "crossing_frequency of the voltage from /OUT to /IN. The ground is GND.",
+        "value of the current that vin delivers at /IN. The ground is GND."};
+    char text[CP_SIM_DETAIL_CAP];
+    char name[CP_NAME_CAP];
+    CpText longer;
+    start();
+    for (size_t i = 0U; i < sizeof expected / sizeof expected[0]; ++i) {
+        check((bool)(cp_deck_measured(&bench, &snapshot, &circuit, i, text)
+                     && cp_text_is(text, expected[i])), "measured", text);
+    }
+    check((bool)!cp_deck_measured(&bench, &snapshot, &circuit, 4U, text),
+          "measured", "no test");
+    /* The end of a long name says more than its start. */
+    cp_text_init(&longer, name, sizeof name);
+    for (size_t i = 0U; i < 20U; ++i) {
+        cp_text_add(&longer, "/\303\251t");
+    }
+    cp_text_add(&longer, "/END");
+    for (size_t i = 0U; i < 3U; ++i) {
+        snapshot.nets[i].name = cp_snap_store(&snapshot, name);
+    }
+    check((bool)(cp_deck_measured(&bench, &snapshot, &circuit, 2U, text)
+                 && strstr(text, "from ...") != NULL
+                 && strstr(text, "/END to ...") != NULL
+                 && strstr(text, "/END.") != NULL
+                 && cp_utf8_valid(text, strlen(text))), "measured", text);
 }
 
 static void check_problem(const char *value, CpSimReason reason)
@@ -1426,6 +1559,10 @@ int main(int argc, char **argv)
     test_ground();
     test_ideal_source();
     test_terminal_names();
+    test_pin_names();
+    test_many_pin_names();
+    test_long_pin_names();
+    test_measured();
     test_problems();
     test_quantities();
     test_decks();

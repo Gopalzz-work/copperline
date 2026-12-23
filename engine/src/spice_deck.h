@@ -70,8 +70,9 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
                   const CpSpiceLibrary *library, CpDeckCircuit *circuit,
                   CpSimReport *report, CpError *error);
 /* Add the notes that follow from the pins: pins that the netlist cannot tell
- * apart, pins without a terminal, and parts that are not fitted. cp_deck_bind
- * calls it. False if the report has no room. */
+ * apart, pins whose function is not the name of their terminal, pins without a
+ * terminal, and parts that are not fitted. cp_deck_bind calls it. False if the
+ * report has no room. */
 bool cp_deck_note_pins(const CpBench *bench, const CpSnapshot *snapshot,
                        CpDeckCircuit *circuit, CpSimReport *report);
 /* Add the notes that follow from the operating points of the tests: a load
@@ -80,6 +81,12 @@ bool cp_deck_note_requirements(const CpBench *bench,
                                const CpDeckCircuit *circuit,
                                const CpRequirementSet *set,
                                CpSimReport *report);
+/* What a test measures, in words: the function, the nets of the voltage or the
+ * source of the current, and the net of the ground. test is an index of
+ * bench->tests, and cp_deck_bind was successful. */
+bool cp_deck_measured(const CpBench *bench, const CpSnapshot *snapshot,
+                      const CpDeckCircuit *circuit, size_t test,
+                      char out[CP_SIM_DETAIL_CAP]);
 /* The function of a pin in the form that a bench states it: without the number
  * that KiCad adds, and empty for ~. The result is out or found. */
 const char *cp_deck_function(const char *found, const char *number, // NOLINT(bugprone-easily-swappable-parameters)

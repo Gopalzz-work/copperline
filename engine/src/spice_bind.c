@@ -491,7 +491,7 @@ static bool find_terminals(const Binder *b, const CpBenchPart *p,
 }
 
 /* Each physical pin of the part is in the bench, with the function that KiCad
- * gives. This finds two exchanged pins only if their functions differ. */
+ * gives. This says nothing about the terminal of the pin. */
 static bool check_pins(const Binder *b, const CpBenchPart *p, size_t component)
 {
     char shown[CP_ERROR_CAP];
@@ -560,26 +560,53 @@ static const char *other_terminal(const Terminals *terminals, // NOLINT(bugprone
     return NULL;
 }
 
-/* A pin with the function K must not have the terminal A of a diode. */
+/* The function of a pin of the part, without the number that KiCad adds. */
+static const char *function_of(const Binder *b, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
+                               const char *pin, char out[CP_ERROR_CAP])
+{
+    const int found = cp_snap_find_pin(b->s, b->circuit->pin_order, component,
+                                       pin);
+    return found < 0 ? "" : cp_deck_function(
+        cp_snap_text(b->s, b->s->pins[found].function), pin, out);
+}
+
+/* True if another pin of the part has this function and this terminal. */
+static bool has_twin(const Binder *b, const CpBenchPart *p, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
+                     const char *name)
+{
+    char function[CP_ERROR_CAP];
+    for (size_t i = 0U; i < p->terminal_count; ++i) {
+        const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
+        if (cp_deck_same_name(t->terminal, name)
+            && cp_deck_same_name(function_of(b, component, t->pin, function),
+                                 name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A pin with the function K must not have the terminal A of a diode, and it
+ * must not be without a terminal. So no other pin can have the terminal K,
+ * except with K itself on one net. Two pins with the function OUT, for example
+ * of two units, are equal in the netlist, and the bench selects one. */
 static bool check_functions(const Binder *b, const CpBenchPart *p,
                             size_t component, const Terminals *terminals)
 {
     char function[CP_ERROR_CAP];
     for (size_t i = 0U; i < p->terminal_count; ++i) {
         const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
-        const int found = cp_snap_find_pin(b->s, b->circuit->pin_order,
-                                           component, t->pin);
-        if (found < 0 || t->terminal[0] == '\0') {
+        const char *name = function_of(b, component, t->pin, function);
+        const char *other = other_terminal(terminals, name, t->terminal);
+        if (other == NULL
+            || (t->terminal[0] == '\0' && has_twin(b, p, component, other))) {
             continue;
         }
-        const char *name = cp_deck_function(
-            cp_snap_text(b->s, b->s->pins[found].function), t->pin, function);
-        const char *other = other_terminal(terminals, name, t->terminal);
-        if (other != NULL) {
-            return fail(b, "wrong_terminal", p->reference, &(Words){
-                ": The function of the pin ", t->pin,
-                " is the name of another terminal of the model: ", other});
-        }
+        return fail(b, "wrong_terminal", p->reference, &(Words){
+            ": The function of the pin ", t->pin,
+            t->terminal[0] == '\0'
+                ? " is the name of a terminal of the model, but the bench gives it none: "
+                : " is the name of another terminal of the model: ", other});
     }
     return true;
 }

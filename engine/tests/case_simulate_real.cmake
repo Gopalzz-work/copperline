@@ -58,6 +58,14 @@ fresh_bench(bench.json "\"terminal\": \"vss\"" "\"terminal\": \"@\""
   bench.json "\"terminal\": \"@\"" "\"terminal\": \"inp_a\"")
 simulate("wrong terminals" 3 fail)
 
+# The names of a function and of a terminal have no relation that Copperline
+# knows. The simulation of two exchanged inputs can pass, and the note shows them.
+fresh_bench(bench.json "\"terminal\": \"inn_a\"" "\"terminal\": \"@\""
+  bench.json "\"terminal\": \"inp_a\"" "\"terminal\": \"inn_a\""
+  bench.json "\"terminal\": \"@\"" "\"terminal\": \"inp_a\"")
+simulate("exchanged inputs" 0 pass)
+note_is("exchanged inputs" pin_names_differ "2 '-' = inp_a, 3 '\\+' = inn_a")
+
 # Regression: a load that starts after the event had no effect on the value, and
 # each value of its condition gave a pass.
 set(step "\"rise\": {
