@@ -82,7 +82,7 @@ Names and notes from a board can contain any bytes. Bytes that are not valid tex
 ### What is beneath a part
 
 1. Get the part with `--part`. Its line gives its `box`.
-2. Get this area on the layer of the other side, for example `--area 149,104,4,4 --layers F.Cu`. A box has the form `(left, top) to (right, bottom)`, and `--area` needs the left and top position, the width and the height.
+2. Get this area on the layer of the other side, for example `--area 100,80,10,10 --layers F.Cu`. A box has the form `(left, top) to (right, bottom)`, and `--area` needs the left and top position, the width and the height.
 3. The reply has each part, pin, net, track and via there. `covers of this area` gives the copper of the zones. If it is `100 %`, the area is full of this copper. If it is `no copper`, there is none. For other values, a table gives the percentage in 4 x 4 cells: from left to right, with `/` before the next row. `0` is a cell without copper and `100` is a full cell. The smallest area has sides of 0.5 mm. A smaller one becomes larger.
 
 The box is parallel to the edges of the picture. For a part at an angle such as 45 degrees, the corners of the box are outside the part. Compare the positions with the pins of the part.
