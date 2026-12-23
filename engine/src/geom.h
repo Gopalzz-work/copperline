@@ -18,6 +18,8 @@
  * A mesh divides one layer into triangles with copper and triangles without
  * copper. Overlapping shapes become one area, and the double line between a
  * zone and its holes is no edge. Thus a path stays in the copper that is there.
+ * The holes that are drilled in pads and vias are not cut out: near them the
+ * real copper is less.
  *
  * All coordinates and lengths are whole nanometres. Every decision about left,
  * right, inside and outside uses exact integers, and the results do not depend
@@ -26,22 +28,35 @@
  * Each measurement returns a status. The outputs have a meaning only with
  * CP_GEOM_OK, and with CP_GEOM_CUT where the function says so.
  * CP_GEOM_OFF_COPPER and CP_GEOM_NOT_CONNECTED are also results: the function
- * looked at all copper, and there is no such line. After any other status the
- * measurement did not run, so it is never a pass.
+ * looked at all copper of the mesh or net. A mesh without copper also gives
+ * them, so make sure that the net has copper. After any other status the
+ * measurement did not run, so it is never a pass. A function returns the status
+ * of a mesh that has a problem.
  *
- * The errors below are for the comparison with a limit. When the distance to
- * the limit is not larger than the error, the measurement does not decide:
- *   - A corner of a mesh is a whole nanometre. An edge or a neck can differ by
- *     CP_GEOM_GRID_ERROR_NM. A track of 250,000 nm at 45 degrees has a neck of
+ * The results have these errors. When the difference to a limit is not larger
+ * than the error, the measurement does not decide:
+ *   - A corner of a mesh is a whole nanometre, and outlines get more corners
+ *     where they cross. An edge can differ by CP_GEOM_GRID_ERROR_NM and a neck
+ *     by two times this. A track of 250,000 nm at 45 degrees has a neck of
  *     249,999 nm. The order of the shapes can change a result by this error.
  *   - Lines take the place of curves, with an error of CP_GEOM_ROUND_ERROR_NM.
- *     Round pads, vias and ends of tracks are smaller by it in a mesh. So a
- *     distance to them from outside is larger, a distance from inside to their
- *     edge is smaller, and a neck between two of them is smaller by two times
- *     the error. cp_geom_distance and cp_geom_depth use the exact radius.
- *   - The copper of a track with an arc moves by it to the middle of the arc,
- *     in a mesh and in cp_geom_distance. A distance to the outer side of the
- *     bend is larger, and a distance to the inner side is smaller.
+ *     Round pads, vias and ends of tracks are smaller by it in a mesh, and so
+ *     is their area. A distance to them from outside is larger, and a distance
+ *     from inside to their edge is smaller. cp_geom_distance and cp_geom_depth
+ *     use the exact radius.
+ *   - An arc in the line of points of a shape moves by it to the center of its
+ *     circle, in each function. For a track with an arc, a distance to the
+ *     outer side of the bend is larger, and a distance to the inner side is
+ *     smaller. The errors of two curved objects add up.
+ *   - A neck between two round edges that are almost parallel is smaller by up
+ *     to two times the error. A neck where two round outlines cross can be much
+ *     smaller: by up to 8 * CP_GEOM_ROUND_ERROR_NM * r / width, where r is the
+ *     smaller radius. Two shapes that overlap by less than two times the error
+ *     can have no connection in the mesh. CP_GEOM_NOT_CONNECTED and
+ *     CP_GEOM_OFF_COPPER then do not decide: use cp_geom_distance.
+ *   - A length along arcs is smaller. For each full turn, cp_geom_length is
+ *     smaller by up to 2,100 nm and cp_geom_path by up to 6,300 nm. The errors
+ *     of all arcs add up. cp_geom_arc_length is exact.
  * Keep docs/copper-geometry.md in step. */
 
 enum {
@@ -56,9 +71,9 @@ enum {
      * this far from it, on the inner side. */
     CP_GEOM_ROUND_ERROR_NM = 1000,
     /* The tolerance for the position of an edge in a mesh. Each point where
-     * outlines cross is rounded, and gaps of up to 3 nm between shapes that
+     * outlines cross is rounded, and very thin gaps between shapes that almost
      * touch are filled. */
-    CP_GEOM_GRID_ERROR_NM = 10,
+    CP_GEOM_GRID_ERROR_NM = 50,
     /* Sufficient points for each arc in the range. */
     CP_GEOM_ARC_POINTS = 4100
 };
@@ -75,18 +90,18 @@ typedef enum {
     /* A work array of the caller is too small. There is no result. Make the
      * arrays larger and start again. */
     CP_GEOM_FULL = 4,
-    /* An outline crosses itself, so inside and outside are not clear. Only
-     * cp_geom_mesh_finish returns it. */
+    /* An outline crosses itself, so inside and outside are not clear.
+     * cp_geom_mesh_finish finds it. */
     CP_GEOM_CROSSED = 5,
     /* The point, or each port of one end, is not on copper. */
     CP_GEOM_OFF_COPPER = 6,
-    /* There is no copper, or no copper between the ports. */
+    /* The mesh has no copper, or there is no copper between the ports. */
     CP_GEOM_NOT_CONNECTED = 7,
     /* The construction or the search used its number of steps. The number
      * depends only on the size of the input and of the arrays, not on time. */
     CP_GEOM_LIMIT = 8,
     /* All numbers are correct, but the array for the list of the results is too
-     * small. Only cp_geom_path and cp_geom_cover return it. */
+     * small. A function that can return it says so. */
     CP_GEOM_CUT = 9
 } CpGeomStatus;
 
@@ -116,13 +131,14 @@ typedef struct {
     CpBoardPoint to;
 } CpGeomGap;
 
-/* Lengths are rounded to the nearest nanometre. */
+/* The value is rounded to the nearest nanometre. */
 CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *second,
                               CpGeomGap *gap);
 
 /* How deep a point is in a shape: the distance to the edge, negative outside.
- * A via with radius r is completely in a pad when the depth is at least r. Use
- * a mesh and cp_geom_edge_distance for a zone or for a pad of several shapes. */
+ * A via with radius r is completely in a pad when the depth is at least r. At the
+ * inner side of a bend the value is a lower limit. Use a mesh and
+ * cp_geom_edge_distance for a zone or for a pad of several shapes. */
 CpGeomStatus cp_geom_depth(const CpGeomShape *shape, CpBoardPoint point,
                            int64_t *depth);
 
@@ -143,7 +159,11 @@ typedef struct {
 CpGeomStatus cp_geom_arc(const CpGeomArc *arc, CpBoardPoint *points,
                          uint32_t capacity, uint32_t *count);
 
-/* The length of a line of points, for example of a track. */
+/* The exact length of an arc, rounded to the nearest nanometre. Three points on
+ * one line give the length of the line through them. */
+CpGeomStatus cp_geom_arc_length(const CpGeomArc *arc, int64_t *length);
+
+/* The length of a line of points, for example of a track without arcs. */
 CpGeomStatus cp_geom_length(const CpBoardPoint *points, uint32_t count,
                             int64_t *length);
 
@@ -195,8 +215,12 @@ typedef struct {
     int32_t side;
 } CpGeomStep;
 
-/* The arrays of the caller. All meshes of a net can use one memory: a finished
- * mesh keeps its part, and the next one starts after it.
+/* The arrays of the caller. Start with a zeroed structure and set the arrays
+ * and their capacities. The functions set the other fields. All meshes of a net
+ * use one memory: a finished mesh keeps its part, and the next one starts after
+ * it. A mesh that is built again gets a new part, and its old part is free only
+ * after a reset. All searches in one memory share the steps, so only one can run
+ * at a time.
  *
  * An array that is too small gives CP_GEOM_FULL and never a wrong number. The
  * arrays need room for all finished meshes and for the largest mesh during its
@@ -230,7 +254,8 @@ void cp_geom_memory_reset(CpGeomMemory *memory);
 
 /* The copper of one net, or of any other set of shapes, on one layer. area is
  * in square nanometres. The box is empty for a mesh without copper. stamp
- * belongs to the last net with this mesh. */
+ * belongs to the last net with this mesh. Do not copy a mesh: the copy uses the
+ * same triangles, and a net does not find that another net changed them. */
 typedef struct {
     CpGeomMemory *memory;
     CpGeomVertex *vertices;
@@ -268,8 +293,9 @@ CpGeomStatus cp_geom_part_at(const CpGeomMesh *mesh, CpBoardPoint point,
  * does not have gives CP_GEOM_BAD_INPUT. */
 CpGeomStatus cp_geom_part_area(const CpGeomMesh *mesh, int32_t part, int64_t *area);
 
-/* The shortest line from a shape to the copper. distance is 0 when they touch.
- * Return CP_GEOM_NOT_CONNECTED for a mesh without copper. */
+/* The shortest line from a shape to the copper. from is on the shape and to is on
+ * the copper. distance is 0 when they touch. Return CP_GEOM_NOT_CONNECTED for a
+ * mesh without copper: nothing was examined. */
 CpGeomStatus cp_geom_mesh_distance(const CpGeomMesh *mesh, const CpGeomShape *shape,
                                    CpGeomGap *gap);
 
@@ -281,11 +307,12 @@ typedef enum {
     CP_GEOM_EDGE_OUTER = 1
 } CpGeomEdgeKind;
 
-/* The shortest line from a shape in the copper to an edge of the copper, for
- * example from a track to the edge of its plane. distance is 0 when an edge
- * goes through the shape. Return CP_GEOM_OFF_COPPER when no part of the shape is
- * on copper for ANY, or when the complete shape is outside all copper for OUTER,
- * for example because the mesh has no copper. */
+/* The shortest line from a shape on the copper to an edge of the copper, for
+ * example from a track to the edge of the plane beneath it. from is on the shape
+ * and to is on the edge. distance is 0 when an edge goes through the shape.
+ * Return CP_GEOM_OFF_COPPER when no part of the shape is on copper, for example
+ * above a hole, or because the mesh has no copper. A part of the shape can be
+ * above a hole: use cp_geom_cover to find it. */
 CpGeomStatus cp_geom_edge_distance(const CpGeomMesh *mesh, const CpGeomShape *shape,
                                    CpGeomEdgeKind kind, CpGeomGap *gap);
 
@@ -344,7 +371,8 @@ typedef struct {
  * cp_geom_net_init puts the links into the meshes. So a mesh serves only the
  * last net that was initialised with it. A search returns CP_GEOM_NOT_READY
  * when another net used one of the meshes later, or when a mesh was built
- * again: call cp_geom_net_init again. */
+ * again: call cp_geom_net_init again. Do not change the links, the depth or the
+ * state after it. */
 typedef struct {
     CpGeomMesh *layers;
     const int64_t *depth;
@@ -360,8 +388,7 @@ typedef struct {
 } CpGeomNet;
 
 /* Check the net and find the copper of each link. All layers must be finished
- * meshes in the same memory. A net does not permit two searches at the same
- * time. */
+ * meshes in the same memory. */
 CpGeomStatus cp_geom_net_init(CpGeomNet *net);
 
 /* A point on one layer of the net. layer is the position in CpGeomNet.layers,
