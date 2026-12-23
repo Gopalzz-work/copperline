@@ -219,7 +219,9 @@ enum {
 
 /* identity is the UUID. The objects without a UUID, for example the setup
  * and teardrops, have one identity for each name. content is the hash of the
- * object with LF line endings. */
+ * tokens of the object, without the space and the comments. The order of the parts
+ * of a footprint that KiCad sorts does not change it, except for fields with one
+ * name and groups with one object. */
 typedef struct {
     uint64_t identity[2];
     uint64_t content;
@@ -253,8 +255,11 @@ typedef struct {
     /* False when a board has more objects than the digest can hold. The changes
      * are correct then, but there can be more. */
     bool complete;
-    /* The boards differ only in the order of objects, the space between them or the
-     * line endings. */
+    /* The boards differ only in the order of objects or of the parts of a footprint,
+     * the space between tokens, comments or the line endings. The order of two objects
+     * or parts of a footprint with one UUID is also in this, and that of two groups of
+     * the board with one object and of two properties of the board with one name. KiCad
+     * writes only the first of these. */
     bool only_layout;
 } CpBoardDifference;
 
