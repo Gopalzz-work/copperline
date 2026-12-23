@@ -3,6 +3,12 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set",
   "measured_utc": "2026-12-23",
   "files": {
-    "engine/src/calc.c": {"line_percent": 92.0, "branch_percent": 87.0, "measured_line_percent": 94.31, "measured_branch_percent": 89.56}
+    "engine/src/calc.c": {"line_percent": 92.0, "branch_percent": 88.0, "measured_line_percent": 94.31, "measured_branch_percent": 90.66},
+    "engine/src/calc_field.c": {"line_percent": 97.0, "branch_percent": 90.0, "measured_line_percent": 99.05, "measured_branch_percent": 92.71},
+    "engine/src/calc_field_grid.c": {"line_percent": 93.0, "branch_percent": 86.0, "measured_line_percent": 95.51, "measured_branch_percent": 88.75},
+    "engine/src/calc_field_solve.c": {"line_percent": 96.0, "branch_percent": 91.0, "measured_line_percent": 98.22, "measured_branch_percent": 93.07},
+    "engine/src/calc_field_width.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 100.00, "measured_branch_percent": 93.42},
+    "engine/src/calc_return.c": {"line_percent": 98.0, "branch_percent": 96.0, "measured_line_percent": 100.00, "measured_branch_percent": 98.15},
+    "engine/src/calc_via.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 96.00}
   }
 }
