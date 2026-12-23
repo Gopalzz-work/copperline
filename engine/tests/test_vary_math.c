@@ -780,7 +780,7 @@ static void name_identity(CpVaryIdentity *id)
     (void)cp_copy(id->design, sizeof id->design, "fnv1a64:4");
     (void)cp_copy(id->kicad, sizeof id->kicad, "KiCad 10.0.8");
     (void)cp_copy(id->solver, sizeof id->solver, "ngspice-42 a=b,\"c\"\n%");
-    (void)cp_copy(id->generator, sizeof id->generator, CP_VARY_GENERATOR);
+    (void)cp_copy(id->generator, sizeof id->generator, cp_vary_generator);
     (void)cp_copy(id->engine, sizeof id->engine, "0.1.0");
 }
 

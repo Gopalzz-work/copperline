@@ -129,7 +129,7 @@ static bool make_identity(CpVariation *v)
                    && cp_copy(out->kicad, sizeof out->kicad,
                               netlist->revision)
                    && cp_copy(out->generator, sizeof out->generator,
-                              CP_VARY_GENERATOR)
+                              cp_vary_generator)
                    && cp_copy(out->engine, sizeof out->engine,
                               COPPERLINE_VERSION))
                   || internal(v, "The identity of the study cannot be made."));

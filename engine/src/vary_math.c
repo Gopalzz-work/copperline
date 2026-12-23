@@ -4,6 +4,8 @@
 
 /* Random numbers */
 
+const char cp_vary_generator[] = "splitmix64-counter-1";
+
 /* The finalizer of SplitMix64 (Steele, Lea and Flood, 2014). It gives a
  * different result for each argument. */
 static uint64_t mix(uint64_t value)

@@ -27,7 +27,7 @@ enum {
 };
 
 /* The generator and its use. Another name means other samples. */
-#define CP_VARY_GENERATOR "splitmix64-counter-1"
+extern const char cp_vary_generator[];
 
 typedef enum {
     CP_VARY_UNIFORM = 0,
