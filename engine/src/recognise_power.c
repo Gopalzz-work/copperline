@@ -384,7 +384,7 @@ static bool driver_returns(const CpRcCircuit *c, uint32_t net)
         bool back = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
                            || cp_rc_name_has(name, cp_rc_high_returns));
         if (back && cp_rc_class_of(c, part) == CP_RC_PART_IC
-            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE) {
+            && cp_rc_drives_high(c, part)) {
             return true;
         }
     }
@@ -1163,7 +1163,7 @@ static void possible_converter(CpRcCircuit *c, const SwitchNode *best)
                && cp_rc_class_of(c, best->parts[i]) != CP_RC_PART_TRANSISTOR) {
             i++;
         }
-        cp_rc_match_missing(c, "No IC with the pins of a converter drives $1, so $1 can switch a load.",
+        cp_rc_match_missing(c, "The names do not show that the IC of a converter drives $1, so $1 can switch a load.",
                             cp_rc_item_part(best->parts[i]));
     }
 }

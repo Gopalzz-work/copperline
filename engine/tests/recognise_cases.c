@@ -1585,7 +1585,24 @@ const RecogniseCase recognise_circuits[] = {
      ".1|K|passive|+24V\n.2|A|passive|SW\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
      "C2|C|10u\n.1||passive|+12V\n.2||passive|GND\nR1|R|90k\n.1||passive|+24V\n"
      ".2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
-     "converter L1;gate_driver U1;decoupling U1;"}
+     "converter L1;gate_driver U1;decoupling U1;"},
+    {"a memory lane whose negative strobe ends in _B",
+     "U1|BGA|FPGA\n.1|IO_L1|input|DDR_DQ0|0|0\n.2|IO_L2|input|DDR_DQ1|0|1270\n"
+     ".3|IO_L3|input|DDR_DQ2|0|2540\n.4|IO_L4|input|DDR_DQ3|0|3810\n"
+     ".5|IO_L5|input|DDR_DQ4|0|5080\n.6|IO_L6|input|DDR_DQ5|0|6350\n"
+     ".7|IO_L7|input|DDR_DQ6|0|7620\n.8|IO_L8|input|DDR_DQ7|0|8890\n"
+     ".9|IO_L9|input|DDR_DQS0|9300|7620\n.10|IO_L10|input|DDR_DQS0_B|9300|6350\n"
+     ".11|IO_L11|input|DDR_DM0|9300|5080\n.12|IO_12|input|X1|9300|3810\n"
+     ".13|IO_13|input|X2|9300|2540\n.14|GND|power_in|GND|9300|1270\n"
+     ".15|VCCO|power_in|+1V5|9300|0\nU2|BGA|AS4C\n.1|DQ0|input|DDR_DQ0|0|0\n"
+     ".2|DQ1|input|DDR_DQ1|0|1270\n.3|DQ2|input|DDR_DQ2|0|2540\n"
+     ".4|DQ3|input|DDR_DQ3|0|3810\n.5|DQ4|input|DDR_DQ4|0|5080\n"
+     ".6|DQ5|input|DDR_DQ5|0|6350\n.7|DQ6|input|DDR_DQ6|0|7620\n"
+     ".8|DQ7|input|DDR_DQ7|9300|6350\n.9|DQS|input|DDR_DQS0|9300|5080\n"
+     ".10|DQS#|input|DDR_DQS0_B|9300|3810\n.11|DM|input|DDR_DM0|9300|2540\n"
+     ".12|VSS|power_in|GND|9300|1270\n.13|VDD|power_in|+1V5|9300|0\nC1|C|1u\n"
+     ".1||passive|+1V5\n.2||passive|GND\n",
+     "memory_lane U1;decoupling U1;decoupling U2;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -2038,7 +2055,59 @@ const RecogniseCase recognise_decoys[] = {
      "L1|L_1210|10u\n.1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n"
      ".2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n"
      ".1||passive|LOAD\n.2||passive|GND\n",
-     "?converter L1;decoupling U1;"}
+     "?converter L1;decoupling U1;"},
+    {"an ideal diode with its supply pin at the output bus is not a converter",
+     "U1|SOT-23-6|CONTROLLER\n.1|VS|passive|VLOAD|0|0\n.2|GND|power_in|GND|0|1270\n"
+     ".3|OFF|input|GND|0|2540\n.4|IN|input|+48V|9300|2540\n.5|GATE|output|G|9300|1270\n"
+     ".6|OUT|input|VLOAD|9300|0\nQ1|TO-263|NMOS\n.1|G|passive|G\n.2|S|passive|+48V\n"
+     ".3|D|passive|VLOAD\nD1|D_SMA|SCHOTTKY\n.1|K|passive|VLOAD\n.2|A|passive|GND\n"
+     "D2|D_SMB|SMBJ60A\n.1|K|passive|+48V\n.2|A|passive|GND\nC1|C|1u\n.1||passive|+48V\n"
+     ".2||passive|GND\nC2|C|22u\n.1||passive|VLOAD\n.2||passive|GND\nL1|L|10u\n"
+     ".1||passive|VLOAD\n.2||passive|VFILT\nC3|C|22u\n.1||passive|VFILT\n.2||passive|GND\n"
+     "J1|Conn|X\n.1||passive|VFILT\n.2||passive|GND\n",
+     "?protection D2;decoupling U1;"},
+    {"an ideal diode with a supply pin of the type power input is not a converter",
+     "U1|SOT-23-6|CONTROLLER\n.1|VS|power_in|VLOAD|0|0\n.2|GND|power_in|GND|0|1270\n"
+     ".3|OFF|input|GND|0|2540\n.4|IN|input|+48V|9300|2540\n.5|GATE|output|G|9300|1270\n"
+     ".6|OUT|input|VLOAD|9300|0\nQ1|TO-263|NMOS\n.1|G|passive|G\n.2|S|passive|+48V\n"
+     ".3|D|passive|VLOAD\nD1|D_SMA|SCHOTTKY\n.1|K|passive|VLOAD\n.2|A|passive|GND\n"
+     "D2|D_SMB|SMBJ60A\n.1|K|passive|+48V\n.2|A|passive|GND\nC1|C|1u\n.1||passive|+48V\n"
+     ".2||passive|GND\nC2|C|22u\n.1||passive|VLOAD\n.2||passive|GND\nL1|L|10u\n"
+     ".1||passive|VLOAD\n.2||passive|VFILT\nC3|C|22u\n.1||passive|VFILT\n.2||passive|GND\n"
+     "J1|Conn|X\n.1||passive|VFILT\n.2||passive|GND\n",
+     "?protection D2;decoupling U1;decoupling U1;"},
+    {"an ideal diode with its supply pin before the transistor is not a converter",
+     "U1|SOT-23-6|CONTROLLER\n.1|VS|power_in|VBUSA|0|0\n.2|GND|power_in|GND|0|1270\n"
+     ".3|OFF|input|GND|0|2540\n.4|IN|input|VBUSA|9300|2540\n.5|GATE|output|G|9300|1270\n"
+     ".6|OUT|input|VOUT|9300|0\nQ1|TO-263|NMOS\n.1|G|passive|G\n.2|S|passive|VBUSA\n"
+     ".3|D|passive|VOUT\nD1|D_SMA|B180\n.1|K|passive|VBUSA\n.2|A|passive|GND\nC1|C|1u\n"
+     ".1||passive|VBUSA\n.2||passive|GND\nC2|C|22u\n.1||passive|VOUT\n.2||passive|GND\n"
+     "L1|L|10u\n.1||passive|VBUSA\n.2||passive|VRAW\nC3|C|22u\n.1||passive|VRAW\n"
+     ".2||passive|GND\n",
+     "decoupling U1;"},
+    {"an ideal diode and a transistor that empties its bus are not a half bridge",
+     "U1|SOT-23-6|CONTROLLER\n.1|VS|passive|VLOAD|0|0\n.2|GND|power_in|GND|0|1270\n"
+     ".3|OFF|input|GND|0|2540\n.4|IN|input|+48V|9300|2540\n.5|GATE|output|G1|9300|1270\n"
+     ".6|OUT|input|VLOAD|9300|0\nQ1|TO-263|NMOS\n.1|G|passive|G1\n.2|S|passive|+48V\n"
+     ".3|D|passive|VLOAD\nQ2|SOT-23|NMOS\n.1|G|passive|DIS\n.2|D|passive|VLOAD\n"
+     ".3|S|passive|GND\nR9|R|100\n.1||passive|DIS\n.2||passive|DIS_IO\nU2|SOIC|MCU\n"
+     ".1|PA1|input|DIS_IO|0|0\n.2|VDD|power_in|+3V3|0|1270\n.3|VSS|power_in|GND|9300|0\n"
+     "C1|C|1u\n.1||passive|+48V\n.2||passive|GND\nC2|C|22u\n.1||passive|VLOAD\n"
+     ".2||passive|GND\nC3|C|1u\n.1||passive|+3V3\n.2||passive|GND\nJ1|Conn|X\n"
+     ".1||passive|VLOAD\n.2||passive|GND\n",
+     "decoupling U1;decoupling U2;"},
+    {"the supply pin of an ideal diode shows that its bus is a supply",
+     "U1|SOT-23-6|CONTROLLER\n.1|VS|passive|LOAD_BUS_12V|0|0\n.2|GND|power_in|GND|0|1270\n"
+     ".3|OFF|input|GND|0|2540\n.4|IN|input|+48V|9300|2540\n.5|GATE|output|G1|9300|1270\n"
+     ".6|OUT|input|SNS|9300|0\nQ1|TO-263|NMOS\n.1|G|passive|G1\n"
+     ".2|S|passive|+48V\n.3|D|passive|LOAD_BUS_12V\nQ2|SOT-23|NMOS\n.1|G|passive|DIS\n"
+     ".2|D|passive|LOAD_BUS_12V\n.3|S|passive|GND\nR9|R|100\n.1||passive|DIS\n"
+     ".2||passive|DIS_IO\nU2|SOIC|MCU\n.1|PA1|input|DIS_IO|0|0\n"
+     ".2|VDD|power_in|+3V3|0|1270\n.3|VSS|power_in|GND|9300|0\nC1|C|1u\n.1||passive|+48V\n"
+     ".2||passive|GND\nC2|C|22u\n.1||passive|LOAD_BUS_12V\n.2||passive|GND\nC3|C|1u\n"
+     ".1||passive|+3V3\n.2||passive|GND\nJ1|Conn|X\n.1||passive|LOAD_BUS_12V\n"
+     ".2||passive|GND\n",
+     "decoupling U1;decoupling U1;decoupling U2;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 

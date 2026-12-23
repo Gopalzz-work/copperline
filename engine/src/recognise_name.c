@@ -652,6 +652,20 @@ static size_t lane_word(const char *name)
     return 0U;
 }
 
+/* True for a name such as "DQS0_B", the negative line of "DQS0". A strobe of a
+ * second channel also has its polarity: "DQS0_T_B". */
+static bool negative_strobe(const char *name)
+{
+    size_t at = 3U;
+    if (!cp_rc_name_starts(name, "DQS")) {
+        return false;
+    }
+    while (is_digit(name[at])) {
+        at++;
+    }
+    return (bool)(name[at] == '_' && name[at + 1U] == 'B' && name[at + 2U] == '\0');
+}
+
 int cp_rc_name_lane(const char *name, size_t *start)
 {
     int channel = second_channel(name) ? CHANNEL_BITS / LANE_BITS : 0;
@@ -662,6 +676,7 @@ int cp_rc_name_lane(const char *name, size_t *start)
         size_t len = lane_word(name + i);
         if (len > 0U) {
             int lane = lane_at(name, i, i + len);
+            channel = negative_strobe(name + i) ? 0 : channel;
             bool letter = (bool)(i > 0U && (name[i - 1U] == 'U' || name[i - 1U] == 'L'));
             *start = letter ? i - 1U : i;
             return lane < 0 ? -1 : channel + lane;

@@ -48,7 +48,7 @@ bool cp_rc_limits_voltage(const CpRcCircuit *c, uint32_t part)
     bool series = (bool)(strncmp(value, "SMF", 3U) == 0 && value[3] >= '0' && value[3] <= '9');
     return (bool)(series || cp_rc_protection_name(c, part)
                   || cp_rc_reference_has(c, part, " ZD DZ VZ ")
-                  || cp_rc_part_has(c, part, " ZEN* DZ* ZD~ 1N437* 1N47* 1N52* 1N53* 1N59* 1N74* 1N75*"
+                  || cp_rc_part_has(c, part, " ZEN* DZ* ZD~ 1N437* 1N47* 1N52* 1N533* 1N534* 1N535* 1N536* 1N537* 1N538* 1N59* 1N74* 1N75*"
                                     " 1N96* 1N97* 1N98* 2BZX* BZX* BZT* BZV* BZG* BZD* BZM* BZY*"
                                     " MM3Z* MM5Z* MMSZ* MMBZ* SMZ* SMAZ* CMZ* Z1SMA* Z2SMB* Z3SMC*"
                                     " ZMD* ZMM* ZMY* ZPD* ZPY* ZY* PZU* PZM* PDZ* UDZ* TZM* TZX* TZS*"

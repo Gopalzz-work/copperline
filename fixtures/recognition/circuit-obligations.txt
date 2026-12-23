@@ -1600,6 +1600,14 @@ current.copper_width current.density | S:G
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.7 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
+## a memory lane whose negative strobe ends in _B
+impedance.single | S:DDR_DQ0 S:DDR_DQ1 S:DDR_DQ2 S:DDR_DQ3 S:DDR_DQ4 S:DDR_DQ5 S:DDR_DQ6 S:DDR_DQ7 S:DDR_DM0
+matching.group_spread matching.via_difference matching.layers return.plane_crossings | S:DDR_DQ0 S:DDR_DQ1 S:DDR_DQ2 S:DDR_DQ3 S:DDR_DQ4 S:DDR_DQ5 S:DDR_DQ6 S:DDR_DQ7 S:DDR_DM0 S:DDR_DQS0 S:DDR_DQS0_B
+return.missing_ground_via return.ground_via_distance | S:DDR_DQ0 S:DDR_DQ1 S:DDR_DQ2 S:DDR_DQ3 S:DDR_DQ4 S:DDR_DQ5 S:DDR_DQ6 S:DDR_DQ7 S:DDR_DM0 S:DDR_DQS0 S:DDR_DQS0_B R:GND
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.15 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U2.13 R:GND
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
@@ -1770,3 +1778,36 @@ decoupling.thin_connection | S:C1.1 S:C1.2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.3 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## an ideal diode with its supply pin at the output bus is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## an ideal diode with a supply pin of the type power input is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## an ideal diode with its supply pin before the transistor is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+## an ideal diode and a transistor that empties its bus are not a half bridge
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C3.1 V:U2.2 R:GND
+decoupling.own_ground_via | S:C3.2 R:GND
+decoupling.thin_connection | S:C3.1 S:C3.2
+## the supply pin of an ideal diode shows that its bus is a supply
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C3.1 V:U2.2 R:GND
+decoupling.own_ground_via | S:C3.2 R:GND
+decoupling.thin_connection | S:C3.1 S:C3.2

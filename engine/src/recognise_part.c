@@ -206,6 +206,21 @@ static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
 
 const char cp_rc_high_returns[] = " VS~ HS~ VSA VSB VSC ";
 
+/* A controller of a load switch or of an ideal diode can have "GATE" or "HGATE",
+ * and "VS" is its supply then. */
+bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
+    bool high = false;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        high = (bool)(high || cp_rc_name_has(name, " HO~ HOA HOB HOC HIDRV~ HDRV~ VB~ HB~ BS~ BST~"
+                                                   " BSTA BSTB BSTC BOOT~ VBST~ VBOOT~ CBOOT~ "));
+    }
+    return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
+}
+
 /* True for a pin that takes or gives the power of its net, and not for the switch
  * pin of a converter or the return of a high-side gate driver. filtered: the net
  * has a capacitor to ground. */
@@ -219,8 +234,7 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
         return false;
     }
     if (cp_rc_name_has(name, cp_rc_high_returns)
-        && cp_rc_part_pin(c, cp_rc_pad_of(c, pad)->footprint, (uint32_t)CP_RC_PIN_DRIVE, 0U)
-            != CP_BOARD_NONE) {
+        && cp_rc_drives_high(c, cp_rc_pad_of(c, pad)->footprint)) {
         return false;
     }
     if (filtered) {

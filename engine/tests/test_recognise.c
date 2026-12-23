@@ -882,7 +882,7 @@ static void test_sentences(void)
         {"a switch for a load with an output diode and a filter is not a certain converter",
          "The name of U1.6 does not say that it is a switch pin.", ""},
         {"a P-channel switch for a load with a diode and a filter is not a certain converter",
-         "No IC with the pins of a converter drives Q1, so Q1 can switch a load.", ""},
+         "The names do not show that the IC of a converter drives Q1, so Q1 can switch a load.", ""},
         {"relay with two contact sets", "LINE is also at the contacts.", "LOAD_L is also at the contacts."}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
@@ -947,7 +947,7 @@ static void test_diode_names(void)
         {"D1", "1N6277A", true}, {"D1", "ZEN056V130A24LS", true}, {"D1", "Zener 15V", true}, {"D1", "ZD15", true},
         {"ZD1", "15V", true}, {"DZ1", "15V", true}, {"TVS1", "15V", true}, {"ESD1", "15V", true},
         {"D1", "B360A", false}, {"D1", "SS34", false}, {"D1", "1N4007", false}, {"D1", "1N5819", false},
-        {"D1", "1N5822", false}, {"D1", "1N5408", false}, {"D1", "1N6263", false}, {"D1", "1N4148", false},
+        {"D1", "1N5822", false}, {"D1", "1N5399", false}, {"D1", "1N5408", false}, {"D1", "1N6263", false}, {"D1", "1N4148", false},
         {"D1", "MBRS340", false}, {"D1", "SMF", false}, {"D1", "ES1D", false}, {"D1", "SK54", false},
         {"D1", "STPS3L60", false}, {"D1", "US1M", false}, {"D1", "BYV27-200", false}, {"D1", "SBR3U60", false}
     };
@@ -1355,7 +1355,8 @@ static void test_lanes(void)
         {"DQ5", 5, -1}, {"DDR_DQ31", 31, -1}, {"DQU3", 11, -1}, {"DQL7", 7, -1}, {"DQ3_B", 67, -1},
         {"DQS1_N", -1, 1}, {"DQSU", -1, 1}, {"LDQS", -1, 0}, {"PS_DDR_DQS_P2", -1, 2},
         {"DM3", -1, 3}, {"DM/TDQS", -1, 0}, {"TDQS", -1, -1}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, -1},
-        {"OSPI_DQS_3V3", -1, 0}, {"DM1_1V8", -1, 1}, {"A5", -1, -1}, {"", -1, -1}
+        {"OSPI_DQS_3V3", -1, 0}, {"DM1_1V8", -1, 1},
+        {"DDR_DQS1_B", -1, 1}, {"DQS1_T_B", -1, 9}, {"DM1_B", -1, 9}, {"A5", -1, -1}, {"", -1, -1}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         size_t start = 0U;
