@@ -125,6 +125,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -165,6 +168,12 @@ test -f engine/tests/mcp_feeder.cmake
 test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_reference.c
+test -f engine/tests/fuzz_reference.c
+test -f engine/tests/reference_helpers.cmake
+test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_review.cmake
+test -f reference-circuits/adjustable-linear-regulator/circuit.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -234,7 +243,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -262,7 +274,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session)
+  installed_mcp_session \
+  unit_reference installed_reference installed_reference_review)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -292,7 +305,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

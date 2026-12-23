@@ -109,6 +109,8 @@ modes=(
   klib-symbol
   klib-footprint
   mcp-message
+  reference-design
+  reference-binding
 )
 : > "$out/replay.log"
 mode_json=""

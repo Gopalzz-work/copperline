@@ -6,3 +6,4 @@
 *.yml text eol=lf
 # Keep fixture bytes stable across platforms for library fingerprints and snapshots.
 fixtures/** -text
+reference-circuits/** -text

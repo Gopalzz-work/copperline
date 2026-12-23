@@ -5,7 +5,7 @@
  *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
- *   mcp-message
+ *   mcp-message reference-design reference-binding
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -13,6 +13,7 @@
  * call the readers of the installed symbol and footprint libraries.
  * mcp-message calls the reader of one MCP message and the argument decoder of
  * the named tool.
+ * The reference modes call the loaders and the check of the reference circuits.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -33,6 +34,7 @@
 #include "../src/part_record.h"
 #include "../src/requirements.h"
 #include "../src/sexpr.h"
+#include "fuzz_reference.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -424,6 +426,10 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-symbol")
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
+    } else if (mode_is(mode, "reference-design")) {
+        fuzz_reference_design(fuzz_input, len, &sink);
+    } else if (mode_is(mode, "reference-binding")) {
+        fuzz_reference_binding(fuzz_input, len, &sink);
     } else if (!fuzz_part_mode(mode, len, &sink)) {
         return 2;
     }

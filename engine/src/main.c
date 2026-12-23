@@ -6,6 +6,7 @@
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "platform/platform.h"
+#include "reference_cli.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
@@ -38,11 +39,13 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
+        "Read-only check of reference circuits and their instances with check reference.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -61,6 +64,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline inspect --circuit-json <file> | "
         "copperline check requirements <file> | "
         "copperline check part <record.json> | "
+        "copperline check reference <file.json> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -363,6 +367,10 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "check")
         && cp_text_is(argv[2], "part")) {
         return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "check")
+        && cp_text_is(argv[2], "reference")) {
+        return cp_ref_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);

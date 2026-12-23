@@ -130,6 +130,20 @@ This section records the additions of ticket #24. It does not claim approval.
 - **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
 - `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
 
+## Reference circuit additions
+
+This section records the additions of ticket #11. It does not claim approval.
+
+- **Inventory:** ten sources, `engine/src/reference_*.c`, and nine headers. They are in all static, coverage and evidence lists.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation or variable-length array. Each loop has a fixed budget. The operation object is static and has about 6.4 MiB.
+- **Numbers:** 18-digit decimals with `int64_t` and `uint64_t`, and products in four 32-bit limbs. There is no floating point. Each operation rounds the minimum down and the maximum up. `unit_reference` compares 20,000 random products and quotients with whole numbers.
+- **Stack:** the largest new frame is 1792 bytes with `-O2` and 2592 bytes with `-O3`, in `load_main`. The deepest path has 8840 and 9608 bytes (GCC 13.3.0, `-fcallgraph-info=su`, without the C library).
+- **OS calls:** none. The files are read with `cp_project_read_bounded`, which keeps each file of a design in its directory.
+- **Function pointers:** none.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risks:** see [what the check does not cover](reference-circuits.md#not-checked). The digests are FNV-1a. They find changes, not manipulation.
+- `platform/win32.c`, MSVC and macOS were not compiled locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
