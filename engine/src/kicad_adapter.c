@@ -126,6 +126,16 @@ bool cp_adapter_is_tested_build(const char *version, const char *commit)
     return false;
 }
 
+static bool is_tested_version(const char *version)
+{
+    for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
+        if (cp_text_is(version, cp_profile_builds[i].version)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void trim_bounds(const Span *span, Range *range)
 {
     size_t first = 0U;
@@ -221,7 +231,7 @@ void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported)
         copy_status(out, "unsupported");
         return;
     }
-    if (!cp_text_is(build->version, cp_adapter_tested_version())) {
+    if (!is_tested_version(build->version)) {
         copy_status(out, "unsupported");
         return;
     }
@@ -868,16 +878,16 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
     }
 }
 
-bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path, // NOLINT(bugprone-easily-swappable-parameters)
-                             const char *argv[5])
+bool cp_adapter_upgrade_argv(const char *cli, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                             bool library, const char *argv[5])
 {
-    if (cli == NULL || sheet_path == NULL || argv == NULL) {
+    if (cli == NULL || path == NULL || argv == NULL) {
         return false;
     }
     argv[0] = cli;
-    argv[1] = "sch";
+    argv[1] = library ? "sym" : "sch";
     argv[2] = "upgrade";
-    argv[3] = sheet_path;
+    argv[3] = path;
     argv[4] = NULL;
     return true;
 }

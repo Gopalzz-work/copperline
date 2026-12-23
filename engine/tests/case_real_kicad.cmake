@@ -42,11 +42,11 @@ cp_json_assert_eq("${out}" "R1" "part reference" "selection" "reference")
 cp_json_assert_eq("${out}" "10k" "part value" "selection" "value")
 cp_json_assert_eq("${out}" "supported" "compatibility"
   "toolchain" "selected" "compatibility")
-cp_json_assert_eq("${out}" "10.0.8" "kicad version"
+cp_json_assert_eq("${out}" "10.0.9" "kicad version"
   "toolchain" "selected" "version")
 cp_json_assert_eq("${out}" "${REAL_KICAD_COMMIT}" "kicad commit"
   "toolchain" "selected" "commit")
-cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}" "kicad exact build"
+cp_json_assert_eq("${out}" "10.0.9+${REAL_KICAD_COMMIT}" "kicad exact build"
   "toolchain" "selected" "exact_build")
 cp_json_assert_on("${out}" "kicad supported" "toolchain" "selected" "supported")
 cp_json_assert_eq("${out}" "ok" "symbol library status"

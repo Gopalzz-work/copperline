@@ -3,6 +3,10 @@
 
 #define COPPERLINE_VERSION "0.1.0"
 #define COPPERLINE_REPORT_SCHEMA "copperline.inspect.v1"
+/* The schema of the requirements file. Its report has another schema. */
+#define COPPERLINE_REQUIREMENTS_SCHEMA "copperline.requirements/1"
+#define COPPERLINE_REQUIREMENTS_REPORT_SCHEMA "copperline.requirements.v1"
+#define COPPERLINE_PART_SCHEMA "copperline.part.v1"
 
 /* Run the command line entry point. Returns the process exit code. */
 int copperline_main(int argc, char **argv);

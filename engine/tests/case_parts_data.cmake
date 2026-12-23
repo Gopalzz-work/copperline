@@ -70,10 +70,37 @@ foreach(reader "engine-static.sh:LIST=sources" "engine-coverage.sh:LIST=programs
 endforeach()
 file(READ "${SOURCE_DIR}/.github/workflows/verify.yml" workflow)
 foreach(text "parts.sh not-run" "parts.sh hosted" "evidence/parts/")
-  if(NOT workflow MATCHES "${text}")
-    message(FATAL_ERROR "verify.yml does not have '${text}'.")
+  string(REPLACE "${text}" "# ${text}" comment "${workflow}")
+  if(NOT workflow MATCHES "\n[^#\n]*${text}" OR comment MATCHES "\n[^#\n]*${text}")
+    message(FATAL_ERROR "verify.yml does not have '${text}' outside a comment.")
   endif()
 endforeach()
+
+# The build log has each source and the notice. No test log has a board case.
+find_program(bash bash)
+if(bash AND NOT WIN32)
+  cp_list(not_run_sources sources)
+  cp_list(not_run_cases cases)
+  list(LENGTH not_run_cases count)
+  list(JOIN not_run_sources "\n" text)
+  file(WRITE "${root}/normal.log" "${text}\n-- NOT RUN: ${count} board tests\n")
+  file(WRITE "${root}/other.log" " 1/1 Test  #1: unit_path_join ....   Passed\n")
+  file(WRITE "${root}/bad.log" " 1/1 Test  #1: unit_zz_sample ....   Passed\n")
+  file(WRITE "${root}/empty.log" "")
+  foreach(proof "other|0" "other other|0" "bad other|1" "other bad|1" "other none|1"
+      "empty|1" "|1")
+    string(REPLACE "|" ";" proof "${proof};")
+    list(GET proof 0 logs)
+    list(GET proof 1 expected)
+    separate_arguments(logs)
+    list(TRANSFORM logs REPLACE "(.+)" "${root}/\\1.log")
+    execute_process(COMMAND "${bash}" "${checks}/parts.sh" not-run "${root}/normal.log" ${logs}
+      RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT result EQUAL expected)
+      message(FATAL_ERROR "parts.sh not-run ${proof}: exit ${result}: ${out}${err}")
+    endif()
+  endforeach()
+endif()
 
 # 3. The report check needs each registered case. PARTS_ONLY is the separate step
 # of verify.sh, and the other form is the complete run.
@@ -140,6 +167,8 @@ cp_change(invalid_value "\"zz-sample <number>\"" "\"other <number>\"")
 cp_change(invalid_value "    RUN copperline" "    PLATFORM linux\n    RUN copperline")
 cp_change(invalid_name "CASE unit_zz_sample" "CASE zz_sample")
 cp_change(invalid_name "COMMAND zz-sample" "COMMAND --version")
+cp_change(invalid_value "inspect zz-more <file> [--all]" "inspect zz-more|zz-less <file>")
+cp_change(invalid_value "inspect zz-more <file> [--all]" "inspect zz-more<file>")
 cp_change(invalid_name "copperline_part(zz_sample" "copperline_part(zz_other")
 cp_change(invalid_path "engine/src/zz_sample.c" "engine/tests/test_zz_sample.c")
 cp_change(missing_file "engine/tests/case_zz_sample.cmake" "engine/tests/case_zz_other.cmake")
@@ -268,6 +297,30 @@ file(WRITE "${script}" "${script_text}set(x test_zz_${more}.c)\n")
 cp_script("a file that a test script uses" "" out -DLIST=parts -P "${checks}/parts.cmake")
 file(REMOVE "${root}/engine/tests/test_zz_${more}.c")
 file(WRITE "${script}" "${script_text}")
+# A mandatory case registers the test file with its name, because CMakeLists.txt
+# can make the file name from a variable. Another name does not.
+set(required "${root}/engine/tests/required_cases.cmake")
+file(READ "${required}" required_text)
+foreach(proof "installed_zz_x case_zz_x.cmake" "unit_zz_x case_zz_x.cmake"
+    "unit_zz_x test_zz_x.c" "installed_zz_x test_zz_x.c error"
+    "unit_zz_x fuzz_zz_x.c error" "unit_zz_x case_zz_x_y.cmake error"
+    "unit_zz_x_y case_zz_x.cmake error" "zz_x case_zz_x.cmake error"
+    "#unit_zz_x test_zz_x.c error" "no-such-case test_zz_x.c error"
+    "unit_path_join test_path_join.c error" "unit_path_join case_path_join.cmake error"
+    "unit_schematic_layout case_schematic_layout.cmake error")
+  string(REPLACE " " ";" proof "${proof}")
+  list(GET proof 0 case)
+  list(GET proof 1 file)
+  file(WRITE "${root}/engine/tests/${file}" "\n")
+  file(WRITE "${required}" "${required_text}set(CP_ZZ ${case}\n)\n")
+  if(proof MATCHES ";error$")
+    cp_expect_part_error(unregistered_file)
+  else()
+    cp_script("the mandatory case ${case}" "" out -DLIST=parts -P "${checks}/parts.cmake")
+  endif()
+  file(REMOVE "${root}/engine/tests/${file}")
+endforeach()
+file(WRITE "${required}" "${required_text}")
 file(RENAME "${part}" "${root}/part.off")
 cp_expect_part_error(unregistered_file)
 file(RENAME "${root}/part.off" "${part}")
