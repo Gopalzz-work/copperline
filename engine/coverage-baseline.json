@@ -5,15 +5,15 @@
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-23",
     "provenance": {
-      "measured_revision": "904ad280f9f530a008d8b7ef94bf29a9c7c44357",
-      "measured_tree": "5e674d54879791d9057a1b218c144e8bc778e7ea",
+      "measured_revision": "0e3458f979389be715cb4ddbc3efac0c8682c049",
+      "measured_tree": "e6e51be92e7f3a73e075d24e32db4439c3621017",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
       "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
       "export_schema": "llvm.coverage.json.export",
       "export_version": "2.0.1",
-      "export_sha256": "fec60cebe9a8cc541d541d5820528080e2f21fbf9af9b0365b2ce40cd427c613",
+      "export_sha256": "ffc5dcd1a6b13b2734a63c4191687f08e56580db271069df51b1df15e79eb434",
       "profile_files": 3285,
       "test_count": 69,
       "source_sha256": {
