@@ -17,11 +17,12 @@ const char *cp_recog_kind_name(CpRecogKind kind)
 static bool fits(const CpBoardIndex *board, CpError *error)
 {
     if (board->counts.footprints <= (uint32_t)CP_RECOG_MAX_PARTS
+        && board->counts.pads <= (uint32_t)CP_RECOG_MAX_PADS
         && board->net_count <= (uint32_t)CP_RECOG_MAX_NETS) {
         return true;
     }
     cp_error_set(error, CP_STATUS_SCOPE, "unsupported_scope", "limit_exceeded",
-        "The board has more than 16384 parts or 65536 nets.",
+        "The board has more than 16384 parts, 262144 pads or 65536 nets.",
         "No circuit was recognised. Add the obligations of this board yourself.");
     return false;
 }
@@ -93,6 +94,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
         return false;
     }
     result->design_hash = hash_design(&c);
+    cp_rc_circuit_read_pins(&c);
     cp_rc_circuit_classify(&c);
     /* The order of CpRecogKind. The crystals, lanes and pairs come before the
      * clocks, because their nets are not ordinary clock lines. */

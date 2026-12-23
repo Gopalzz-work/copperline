@@ -151,3 +151,17 @@ void test_board_move(TestBoard *board, const char *reference, long x, long y)
         }
     }
 }
+
+void test_board_flip(TestBoard *board)
+{
+    for (uint32_t i = 0U; i < board->index.counts.pads; ++i) {
+        CpBoardPad *pad = &board->pads[i];
+        const CpBoardFootprint *fp = &board->footprints[pad->footprint];
+        CpBoardPoint own = {pad->position.x - fp->position.x, pad->position.y - fp->position.y};
+        own = cp_board_rotate(own, -fp->angle);
+        own.y = -own.y;
+        own = cp_board_rotate(own, fp->angle);
+        pad->position.x = fp->position.x + own.x;
+        pad->position.y = fp->position.y + own.y;
+    }
+}

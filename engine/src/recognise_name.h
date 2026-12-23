@@ -90,6 +90,8 @@ int cp_rc_name_data(const char *name);
 /* The lane of a strobe or a mask, such as "DQS1_N", "LDM" or "DQSU". Return -1
  * if the name does not say it. */
 int cp_rc_name_lane(const char *name);
+/* True if that word is a strobe. The pin "DM/TDQS" is a mask. */
+bool cp_rc_name_strobe(const char *name);
 
 /* Read a resistance such as "10m", "0R01", "R010", "0.05" or "4k7" in micro
  * ohm. The value must be the first word after the package: "R0402_22R_1%". */

@@ -11,14 +11,14 @@ Copperline finds common circuits on a KiCad board and proposes their layout obli
 | `converter` | An inductor from a switch node to an output with a capacitor to ground. The switch node has a pin with the name of a switch pin, or transistors and diodes to a supply and ground. A half bridge without an inductor also counts, for example for a motor. | Length and layers of the loop with the switched current, area of the switch node, distance of the feedback net, copper width and vias of the power path |
 | `gate_driver` | An output with the pin name of a gate drive that goes to the gate of a transistor, directly or through a resistor | Length and layers of the gate loop, copper width of the gate net |
 | `sense_resistor` | At most 1 ohm, and an amplifier or controller that measures at both ends, or at one end if the other end is ground | Start of the sense lines at the pads, side-by-side sense lines, parts between them, copper width of the measured path |
-| `thermal_pad` | A pad between the other pads with at least four times the area of each of them | Vias in the pad, contact with a plane, copper area |
+| `thermal_pad` | A pad with at least four times the area of each other pad, between them or named in the footprint. For a footprint with a tab, such as SOT-223: two times the area | Vias in the pad, contact with a plane, copper area |
 | `crystal` | The name or value of a crystal or oscillator, and signal pins that go to one IC | Distance to the chip, side, board edge, plane edge, connectors, ground beneath it, signals beneath it and near it |
 | `memory_lane` | Eight data lines from one memory to one other IC, with a strobe | Impedance, equal length, vias and layers, plane crossings, ground vias |
 | `pair` | Two nets with opposite polarity in their names or pin names, the name of a fast interface, and the same two ends | Width, gap, uncoupled length, unpaired vias, spacing, skew, differential impedance, plane crossings, ground vias |
-| `clock` | The net name of a clock, or the pin name of a clock on an IC | Board edge, layers, spacing, plane crossings, ground vias |
+| `clock` | The net name of a clock, or the pin name of a clock on an IC. A pin with several functions, such as `P1.7/SCK`, is not sufficient | Board edge, layers, spacing, plane crossings, ground vias |
 | `reset` | The net name or pin name of a reset | Board edge, plane crossings |
 | `protection` | The name of a protection part, a ground pin, and a net that goes directly to a connector | Distance to the connector, order of the path, side branches, trace width, distance of the ground via. For a common-mode choke: copper beneath it |
-| `isolation` | The name or pins of an isolation part, pads in two rows, and no common net or conducting part between the two sides | Clearance, creepage, copper between the sides |
+| `isolation` | The name or pins of an isolation part or two grounds, pads in two rows, and no common net or conducting part between the two sides. A supply module with two separate grounds needs no two rows | Clearance, creepage, copper between the sides |
 | `decoupling` | A supply pin of an IC and a capacitor from its net to ground | Distance to the pin, loop inductance, own ground via, thin connections |
 
 The names of nets, pins, parts and values are only text that someone wrote. The rules look for common words in them. They do not use a list of boards or part numbers of one manufacturer, apart from common names of protection and isolation parts. No rule contains a limit for a layout.
@@ -39,7 +39,7 @@ A check that measures an obligation gets its objects by role:
 
 | Obligations | Objects |
 | --- | --- |
-| Loop of a converter | Subjects: pads in the order of the loop. Capacitor, high element, switch node, low element, shunt if there is one, ground of the capacitor. Serves: the switch net. |
+| Loop of a converter | Subjects: pads in the order of the loop. An IC with several channels gives the pins of this channel, and a power pin such as PGND comes before AGND. Capacitor, high element, switch node, low element, shunt if there is one, ground of the capacitor. Serves: the switch net. |
 | Loop of a gate driver | Subjects: pads in the order of the loop. Driver output, both pads of the resistor, gate, source, return pin of the driver. |
 | Pair | Subjects: positive net, negative net, then the next two nets after series parts, and so on. |
 | Memory lane | Subjects: data nets, then the mask net. For matching, plane crossings and ground vias also the strobe nets. |
@@ -52,11 +52,13 @@ A check that measures an obligation gets its objects by role:
 ## Known limits
 
 - **Not recognised:** flyback, forward and SEPIC converters, charge pumps, modules with a built-in inductor, fuses, RS-485 pairs with only the names A and B, and memory lanes with a series resistor in each line.
-- **Protection** counts only if the part is directly on the net of a connector. A part after a filter or resistor is a possible match.
+- **Protection** counts only if the part is directly on the net of a connector. A part after a filter or resistor is a possible match. So is a varistor between line and neutral, because no rule applies without a ground.
 - **Old memories** without a strobe give a possible memory lane, because no length rule applies without one.
 - **Two transistors in one part** are separate only if their pins have a digit, such as S1 and S2. Without digits, all pins count as one transistor.
+- **Isolated modules** without a name such as "converter" or "isolated" are not known to isolate. If only such a module connects two grounds, an isolator between them is a possible match.
+- **Gate drivers:** the loop has no return pin if a shunt separates the source from the ground of the driver.
 - **Decoupling:** the obligations for the value and the order of several capacitors are not proposed, because the board does not say which values the IC needs.
-- **Limits of size:** 65,536 nets, 16,384 parts and 4,096 matches. A larger board gives an error, not a partial result.
+- **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 4,096 matches and 4,096 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,512 obligations, so a board with about 2,500 parts can reach the limit.
 
 ## False matches
 
@@ -64,11 +66,11 @@ A check that measures an obligation gets its objects by role:
 
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
-| 15 circuits and 19 look-alikes in the unit test | All expected | 0 | 0 |
+| 23 circuits and 24 look-alikes in the unit test | All expected | 0 | 0 |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
-| `fixtures/recognition/look-alikes.kicad_pcb` | 1, and 6 possible | 0 | 0 |
+| `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 
-These boards were made for the rules, so they do not show the error rate on other boards. The 19 KiCad demonstration boards are a better test, because other people made them. The rules give 888 matches and 36 possible matches there. An agent read the list of matches and compared the doubtful ones with the nets of the board. No engineer did this. Missed circuits were not counted. The work found these causes of false matches. Each one is now corrected and has a look-alike or name test:
+These boards were made for the rules, so they do not show the error rate on other boards. The 19 KiCad demonstration boards are a better test, because other people made them. The rules give 889 matches and 36 possible matches there. An agent read the list of matches and compared the doubtful ones with the nets of the board. No engineer did this. Missed circuits were not counted. The work found these causes of false matches. Each one is now corrected and has a look-alike or name test:
 
 - the package in a value, such as `R1206_10K`, read as a resistance;
 - clock requests, debug clocks and I2C clocks taken as fast clocks;
@@ -76,6 +78,8 @@ These boards were made for the rules, so they do not show the error rate on othe
 - the gate pin of an ideal-diode controller taken as a gate driver;
 - series capacitors of one pair matched to the net of another pair;
 - a load switch with its driver in one dual transistor taken as a half bridge.
+
+An independent review found more by reading the rules: a value such as `1 k` read as 1 ohm, a hot-swap controller taken as a gate driver, a debug line taken as a clock, and the pins of another channel in the obligations of a converter IC. The tests now also compare the objects of the obligations with lists that were written from the circuits.
 
 `.github/checks/board-recognition.sh` counts the matches on these boards again and compares them with `fixtures/recognition/demo-boards.txt`. It takes about half a minute and needs KiCad and network access:
 

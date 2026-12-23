@@ -135,7 +135,85 @@ const RecogniseCase recognise_circuits[] = {
      ".6|INB|input|RXI|4700|635\n.7|OUTA|output|TXI|4700|-635\n.8|VCC2|power_in|+5V_ISO|4700|-1905\n"
      "C1|Capacitor_SMD:C_0402|100n|s7|-6000|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
      "C2|Capacitor_SMD:C_0402|100n|s7|6000|0|0\n.1||passive|+5V_ISO\n.2||passive|GNDISO\n",
-     "isolation U1;decoupling U1;decoupling U1;"}
+     "isolation U1;decoupling U1;decoupling U1;"},
+    {"converter with three channels",
+     "U1|Package_DFN_QFN:QFN-20|TRIPLE|s1|0|0|0\n.1|GND3|power_in|GND\n.2|FB3|input|FB_C\n.3|FB2|input|FB_B\n"
+     ".5|GND2|power_in|GND\n.6|LX2|output|LX_B\n.7|VIN2|power_in|+5V\n.10|VIN1|power_in|+5V\n"
+     ".11|LX1|output|LX_A\n.12|GND1|power_in|GND\n.14|FB1|input|FB_A\n.19|VIN3|power_in|+5V\n"
+     ".20|LX3|output|LX_C\n"
+     "L1|Inductor_SMD:L_1210|2u2|s1|5000|0|0\n.1||passive|LX_A\n.2||passive|+3V3\n"
+     "C1|Capacitor_SMD:C_0805|22u|s1|9000|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|0|9000|0\n.1||passive|+3V3\n.2||passive|FB_A\n"
+     "R2|Resistor_SMD:R_0402|22k|s1|3000|9000|0\n.1||passive|FB_A\n.2||passive|GND\n"
+     "L2|Inductor_SMD:L_1210|2u2|s1|5000|5000|0\n.1||passive|LX_B\n.2||passive|+1V8\n"
+     "C2|Capacitor_SMD:C_0805|22u|s1|9000|5000|0\n.1||passive|+1V8\n.2||passive|GND\n"
+     "R3|Resistor_SMD:R_0402|100k|s1|0|10000|0\n.1||passive|+1V8\n.2||passive|FB_B\n"
+     "R4|Resistor_SMD:R_0402|22k|s1|3000|10000|0\n.1||passive|FB_B\n.2||passive|GND\n"
+     "L3|Inductor_SMD:L_1210|2u2|s1|5000|10000|0\n.1||passive|LX_C\n.2||passive|+1V2\n"
+     "C3|Capacitor_SMD:C_0805|22u|s1|9000|10000|0\n.1||passive|+1V2\n.2||passive|GND\n"
+     "R5|Resistor_SMD:R_0402|100k|s1|0|11000|0\n.1||passive|+1V2\n.2||passive|FB_C\n"
+     "R6|Resistor_SMD:R_0402|22k|s1|3000|11000|0\n.1||passive|FB_C\n.2||passive|GND\n"
+     "C4|Capacitor_SMD:C_0805|10u|s1|-2000|0|0\n.1||passive|+5V\n.2||passive|GND\n",
+     "converter U1;converter U1;converter U1;decoupling U1;"},
+    {"converter with quiet and power pins",
+     "U1|Package_DFN_QFN:QFN-16|BUCK|s1|0|0|0\n.1|SW|output|SW1\n.2|FB|input|FB\n.5|EN|input|+12V\n"
+     ".6|AGND|power_in|GND\n.7|MODE|input|GND\n.10|AVIN|power_in|+12V\n.11|PVIN|power_in|+12V\n"
+     ".12|PVIN|power_in|+12V\n.15|PGND|power_in|GND\n.16|PGND|power_in|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n.1||passive|SW1\n.2||passive|+3V3\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|6000|0\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|22u|s1|9000|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|5000|5000|0\n.1||passive|+3V3\n.2||passive|FB\n"
+     "R2|Resistor_SMD:R_0402|22k|s1|5000|7000|0\n.1||passive|FB\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"two current monitors on one supply",
+     "U1|Package_TO_SOT_SMD:SOT-23-6|INA0219|s1|0|0|0\n.1|IN+|input|+5V\n.2|IN-|input|+5V_A\n"
+     ".3|GND|power_in|GND\n.4|VS|power_in|+3V3\n"
+     "U2|Package_TO_SOT_SMD:SOT-23-6|INA0219|s1|0|9000|0\n.1|IN+|input|+5V\n.2|IN-|input|+5V_B\n"
+     ".3|GND|power_in|GND\n.4|VS|power_in|+3V3\n"
+     "R1|Resistor_SMD:R_2512|10m|s1|5000|0|0\n.1||passive|+5V\n.2||passive|+5V_A\n"
+     "R2|Resistor_SMD:R_2512|10 mOhm|s1|5000|9000|0\n.1||passive|+5V\n.2||passive|+5V_B\n"
+     "C1|Capacitor_SMD:C_0805|100n|s1|0|4000|0\n.1||passive|+3V3\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;decoupling U1;decoupling U2;"},
+    {"low-side shunt and another IC with a grounded select pin",
+     "U1|Package_SO:SOIC-8|FLASH|s1|0|0|0\n.1|CS|input|GND\n.4|GND|power_in|GND\n"
+     "U2|Package_SO:SOIC-8|PWM0001|s1|9000|0|0\n.1|CS|input|ISNS\n.2|GND|power_in|GND\n.3|COMP|passive|COMP\n"
+     "R1|Resistor_SMD:R_2512|10m|s1|15000|0|0\n.1||passive|ISNS\n.2||passive|GND\n",
+     "sense_resistor R1;"},
+    {"isolator with an isolated supply module",
+     "PS1|Converter_DCDC:Converter_DCDC_SIP-4_THT|ISOLATED-5V|s1|0|0|0\n.1|VIN|power_in|+5V|0|0|1500|1500|t\n"
+     ".2|GND|power_in|GND|2540|0|1500|1500|t\n.3|-VOUT|power_out|GND_ISO|5080|0|1500|1500|t\n"
+     ".4|+VOUT|power_out|+5V_ISO|7620|0|1500|1500|t\n"
+     "U1|Package_SO:SOIC-8|ADUM0001|s1|0|9000|0\n.1|VDD1|power_in|+5V|0|0\n.2|VIA|input|TX|0|1270\n"
+     ".4|GND1|power_in|GND|0|3810\n.8|VDD2|power_in|+5V_ISO|5400|0\n.7|VOA|output|TX_ISO|5400|1270\n"
+     ".5|GND2|power_in|GND_ISO|5400|3810\n"
+     "C1|Capacitor_SMD:C_0805|100n|s1|0|15000|0\n.1||passive|+5V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|100n|s1|6000|15000|0\n.1||passive|+5V_ISO\n.2||passive|GND_ISO\n",
+     "isolation PS1;isolation U1;decoupling U1;decoupling U1;"},
+    {"dual transistor with a gate driver",
+     "U1|Package_SO:SOIC-8|DRV0001|s1|0|0|0\n.1|VDD|power_in|+12V\n.2|HI|input|PWMH\n.3|LO|output|GL1\n"
+     ".4|GND|power_in|GND\n.5|PGND|power_in|GND\n.6|HS|passive|PHASE\n.7|HO|output|GH1\n"
+     "Q1|Package_SO:SO-8|DUAL|s1|6000|0|0\n.1|S1|passive|GND\n.2|G1|input|GL1\n.3|S2|passive|PHASE\n"
+     ".4|G2|input|GH1\n.5|D2|passive|+24V\n.7|D1|passive|PHASE\n"
+     "C1|Capacitor_SMD:C_1210|10u|s1|9000|0|0\n.1||passive|+24V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|1u|s1|0|5000|0\n.1||passive|+12V\n.2||passive|GND\n"
+     "J1|Connector:Conn_01x02|MOTOR|s1|20000|0|0\n.1|1|passive|PHASE\n.2|2|passive|GND\n",
+     "converter PHASE;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"memory with a mask pin that has a second name",
+     "U1|Package_BGA:BGA-78|DDR|s1|0|0|0\n.20|DM/TDQS|bidirectional|/DM\n.21|DQS|bidirectional|/DQS_P\n"
+     ".22|DQS#|bidirectional|/DQS_N\n.1|DQ0|bidirectional|/D0\n.2|DQ1|bidirectional|/D1\n"
+     ".3|DQ2|bidirectional|/D2\n.4|DQ3|bidirectional|/D3\n.5|DQ4|bidirectional|/D4\n.6|DQ5|bidirectional|/D5\n"
+     ".7|DQ6|bidirectional|/D6\n.8|DQ7|bidirectional|/D7\n"
+     "U2|Package_BGA:BGA-256|SOC|s1|20000|0|0\n.20|DM0|output|/DM\n.21|DQS0_P|bidirectional|/DQS_P\n"
+     ".22|DQS0_N|bidirectional|/DQS_N\n.1|DQ0|bidirectional|/D0\n.2|DQ1|bidirectional|/D1\n"
+     ".3|DQ2|bidirectional|/D2\n.4|DQ3|bidirectional|/D3\n.5|DQ4|bidirectional|/D4\n.6|DQ5|bidirectional|/D5\n"
+     ".7|DQ6|bidirectional|/D6\n.8|DQ7|bidirectional|/D7\n",
+     "memory_lane U1;pair /DQS_P;"},
+    {"regulator with a tab",
+     "U1|Package_TO_SOT_SMD:SOT-223-3_TabPin2|LDO|s1|0|0|0\n.1|GND|power_in|GND|0|0|2000|1500\n"
+     ".2|VO|power_out|+3V3|0|2300|2000|1500\n.3|VI|power_in|+5V|0|4600|2000|1500\n"
+     ".2|VO|power_out|+3V3|6300|2300|2000|3800\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n.1||passive|+5V\n.2||passive|GND\n",
+     "thermal_pad U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -220,6 +298,144 @@ const RecogniseCase recognise_decoys[] = {
      ".1|INA|input|TX|-4700|-635\n.2|GND1|power_in|GND|-4700|1905\n"
      ".3|GND2|power_in|GNDA|4700|1905\n.4|OUTA|output|TXI|4700|-635\n"
      "R1|Resistor_SMD:R_0402|0|s1|0|5000|0\n.1||passive|GND\n.2||passive|GNDA\n",
-     "?isolation U1;"}
+     "?isolation U1;"},
+    {"a hot-swap controller is not a gate driver",
+     "U1|Package_SO:MSOP-10|HOTSWAP|s1|0|0|0\n.1|SENSE|input|Net-(Q1-D)\n.2|VIN|power_in|+48V\n"
+     ".5|GND|power_in|GND\n.9|OUT|passive|VOUT1\n.10|GATE|output|Net-(Q1-G)\n"
+     "Q1|Package_TO_SOT_SMD:TO-252|NMOS|s1|8000|0|0\n.1|G|input|Net-(Q1-G)\n.2|D|passive|Net-(Q1-D)\n"
+     ".3|S|passive|VOUT1\n"
+     "R1|Resistor_SMD:R_2512|5m|s1|4000|0|0\n.1||passive|+48V\n.2||passive|Net-(Q1-D)\n"
+     "C1|Capacitor_THT:CP|220u|s1|12000|0|0\n.1||passive|VOUT1\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|1u|s1|0|5000|0\n.1||passive|+48V\n.2||passive|GND\n",
+     "sense_resistor R1;decoupling U1;"},
+    {"a debug line on a pin with a clock function is not a clock",
+     "U1|Package_SO:SOIC-14|MCU|s1|0|0|0\n.10|ICSPDAT/SCK/SCL/RC0|bidirectional|ICSPDAT\n.14|VSS|power_in|GND\n"
+     "J1|Connector:Conn_01x02|PROG|s1|9000|0|0\n.1|1|passive|ICSPDAT\n.2|2|passive|GND\n",
+     ""},
+    {"a resistor of 1 k at an amplifier is not a sense resistor",
+     "U1|Package_TO_SOT_SMD:SOT-23-5|OPAMP|s1|0|0|0\n.1|OUT|output|AOUT\n.2|V-|power_in|GND\n.3|+|input|AIN\n"
+     ".4|-|input|AFB\n"
+     "R1|Resistor_SMD:R_0402|1 k|s1|5000|0|0\n.1||passive|AFB\n.2||passive|GND\n"
+     "R2|Resistor_SMD:R_0402|10 k|s1|5000|2000|0\n.1||passive|AOUT\n.2||passive|AFB\n",
+     ""},
+    {"a varistor without a ground is only possible",
+     "RV1|Varistor:RV_Disc_D12mm|MOV-14D431K|s1|0|0|0\n.1||passive|LINE\n.2||passive|NEUTRAL\n"
+     "J1|Connector:Conn_01x02|MAINS|s1|9000|0|0\n.1|1|passive|LINE\n.2|2|passive|NEUTRAL\n",
+     "?protection RV1;"},
+    {"an unknown part between two grounds makes an isolator only possible",
+     "U1|Package_SO:SOIC-8|DRV0002|s1|0|0|0\n.1|VDD1|power_in|+5V|0|0\n.4|GND1|power_in|GND|0|3810\n"
+     ".8|VDD2|power_in|+5V_B|5400|0\n.5|GND2|power_in|GND_B|5400|3810\n"
+     "U2|Module:M1|MODULE|s1|9000|0|0\n.1|A|passive|+5V|0|0\n.2|B|passive|GND|2540|0\n.3|C|passive|GND_B|5080|0\n"
+     ".4|D|passive|+5V_B|7620|0\n",
+     "?isolation U1;?decoupling U1;?decoupling U1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
+
+/* A person or agent wrote these lists from the circuits, not from a result. */
+const RecogniseObjects recognise_objects[] = {
+    {"buck converter", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.5 S:U1.2 S:C1.2 V:SW1"},
+    {"buck converter", CP_OBL_SWITCHING_NODE_AREA,
+     "S:SW1"},
+    {"buck converter", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB A:SW1 A:L1"},
+    {"buck converter", CP_OBL_CURRENT_COPPER_WIDTH,
+     "S:VIN"},
+    {"buck converter", CP_OBL_CURRENT_COPPER_WIDTH,
+     "S:+3V3"},
+    {"buck converter", CP_OBL_DECOUPLING_PIN_DISTANCE,
+     "S:C1.1 V:U1.5 R:GND"},
+    {"buck converter", CP_OBL_DECOUPLING_OWN_GROUND_VIA,
+     "S:C1.2 R:GND"},
+    {"buck converter", CP_OBL_DECOUPLING_THIN_CONNECTION,
+     "S:C1.1 S:C1.2"},
+    {"boost converter with a diode", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:D1.1 S:D1.2 S:U1.1 S:U1.2 S:C2.2 V:Net-(D1-A)"},
+    {"buck-boost converter with two switch nodes", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.3 S:U1.5 S:C1.2 V:/LX1"},
+    {"half bridge with a gate driver and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R3.1 S:R3.2 S:C1.2 V:PHASE"},
+    {"half bridge with a gate driver and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.5"},
+    {"half bridge with a gate driver and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.4 S:R2.1 S:R2.2 S:Q2.4 S:Q2.1"},
+    {"half bridge with a gate driver and a shunt", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R3.1 S:R3.2 V:U2.3 V:U2.4"},
+    {"half bridge for a motor", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PHASE"},
+    {"half bridge in one dual transistor", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:C1.2 V:PHASE"},
+    {"crystal with load capacitors", CP_OBL_OSCILLATOR_CHIP_DISTANCE,
+     "S:Y1.1 V:U1.5 S:Y1.3 V:U1.6"},
+    {"crystal with load capacitors", CP_OBL_OSCILLATOR_GROUND_GAPS,
+     "S:Y1 S:C1 S:C2 S:XI S:XO R:GND"},
+    {"crystal with load capacitors", CP_OBL_OSCILLATOR_OTHER_SIDE,
+     "S:Y1 S:C1 S:C2 S:XI S:XO V:U1"},
+    {"crystal with load capacitors", CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE,
+     "S:Y1 S:C1 S:C2 S:XI S:XO"},
+    {"crystal with a drive resistor", CP_OBL_OSCILLATOR_CHIP_DISTANCE,
+     "S:Y1.1 V:U1.5 S:Y1.2 V:U1.6"},
+    {"oscillator module", CP_OBL_OSCILLATOR_CHIP_DISTANCE,
+     "S:X1.3 V:U1.5"},
+    {"USB pair with series resistors and protection", CP_OBL_PAIR_GAP,
+     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN"},
+    {"USB pair with series resistors and protection", CP_OBL_MATCHING_PAIR_SKEW,
+     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN"},
+    {"USB pair with series resistors and protection", CP_OBL_PROTECTION_PATH_ORDER,
+     "S:U2.1 V:J1.A6"},
+    {"USB pair with series resistors and protection", CP_OBL_PROTECTION_PATH_ORDER,
+     "S:U2.3 V:J1.A7"},
+    {"USB pair with series resistors and protection", CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
+     "S:U2.2 R:GND"},
+    {"CAN pair with a choke", CP_OBL_PAIR_GAP,
+     "S:CANH S:CANL S:CAN_H_IC S:CAN_L_IC"},
+    {"CAN pair with a choke", CP_OBL_PROTECTION_FILTER_COUPLING,
+     "S:L1"},
+    {"thermal pad", CP_OBL_HEAT_PAD_VIAS,
+     "S:U1.9"},
+    {"clock and reset", CP_OBL_CRITICAL_LAYERS,
+     "S:SCK"},
+    {"clock and reset", CP_OBL_CRITICAL_RESET_EDGE_DISTANCE,
+     "S:NRST"},
+    {"optocoupler", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U1 R:IN_A R:GND"},
+    {"digital isolator with two grounds", CP_OBL_ISOLATION_CREEPAGE,
+     "S:U1 R:GND R:GNDISO"},
+    {"converter with three channels", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C4.1 S:U1.10 S:U1.12 S:C4.2 V:LX_A"},
+    {"converter with three channels", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C4.1 S:U1.7 S:U1.5 S:C4.2 V:LX_B"},
+    {"converter with three channels", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C4.1 S:U1.19 S:U1.1 S:C4.2 V:LX_C"},
+    {"converter with three channels", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB_A A:LX_A A:L1"},
+    {"converter with three channels", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB_B A:LX_B A:L2"},
+    {"converter with three channels", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB_C A:LX_C A:L3"},
+    {"converter with quiet and power pins", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.11 S:U1.15 S:C1.2 V:SW1"},
+    {"two current monitors on one supply", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R1.1 S:R1.2 V:U1.1 V:U1.2"},
+    {"two current monitors on one supply", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R2.1 S:R2.2 V:U2.1 V:U2.2"},
+    {"low-side shunt and another IC with a grounded select pin", CP_OBL_SENSE_UNPAIRED_LENGTH,
+     "S:R1.1 S:R1.2 V:U2.1"},
+    {"isolator with an isolated supply module", CP_OBL_ISOLATION_CLEARANCE,
+     "S:PS1 R:GND R:GND_ISO"},
+    {"isolator with an isolated supply module", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U1 R:GND R:GND_ISO"},
+    {"dual transistor with a gate driver", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.7 S:Q1.4 S:Q1.3 S:U1.6"},
+    {"dual transistor with a gate driver", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.3 S:Q1.2 S:Q1.1 S:U1.5"},
+    {"memory with a mask pin that has a second name", CP_OBL_MATCHING_GROUP_SPREAD,
+     "S:/D0 S:/D1 S:/D2 S:/D3 S:/D4 S:/D5 S:/D6 S:/D7 S:/DM S:/DQS_P S:/DQS_N"},
+    {"memory with a mask pin that has a second name", CP_OBL_IMPEDANCE_SINGLE,
+     "S:/D0 S:/D1 S:/D2 S:/D3 S:/D4 S:/D5 S:/D6 S:/D7 S:/DM"},
+    {"regulator with a tab", CP_OBL_HEAT_COPPER_AREA,
+     "S:U1.2"}
+};
+
+const unsigned recognise_objects_count =
+    (unsigned)(sizeof recognise_objects / sizeof recognise_objects[0]);

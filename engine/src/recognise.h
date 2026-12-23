@@ -21,6 +21,7 @@
 enum {
     CP_RECOG_MAX_NETS = 65536,
     CP_RECOG_MAX_PARTS = 16384,
+    CP_RECOG_MAX_PADS = 262144,
     CP_RECOG_MAX_MATCHES = 4096,
     CP_RECOG_MAX_NUMBERS = 32768,
     CP_RECOG_SEEN = 16384, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
@@ -121,10 +122,11 @@ typedef struct {
 /* An obligation of this run. number is 0 for a free place. */
 typedef struct {
     uint64_t key;
+    uint64_t other;
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 7 MB, so keep it in static storage. The part
+/* All results of one board: about 9 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];
@@ -136,7 +138,9 @@ typedef struct {
     CpRecogExamined examined;
     CpRecogPart parts[CP_RECOG_MAX_PARTS];
     unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */
+    uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
     uint32_t work[CP_RECOG_MAX_NETS];
+    uint32_t more[CP_RECOG_MAX_NETS];
     CpRecogDraft draft;
     CpRecogSeen seen[CP_RECOG_SEEN];
 } CpRecognition;
@@ -145,9 +149,9 @@ typedef struct {
  * be NULL: then the matches have no obligations. The same board gives the same
  * result. A second run with the same set adds nothing, also after a part was
  * moved. On an error the set can have some of the obligations: do not save it.
- * cp_obl_derived needs design_hash. It does not change if a part moves. This
- * function does not call cp_obl_derived, because a handoff can also give
- * obligations. */
+ * The caller starts the round with cp_obl_derive_begin and ends it with
+ * cp_obl_derived, because a handoff can also give obligations.
+ * cp_obl_derived needs design_hash, which does not change if a part moves. */
 bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *set,
                   CpError *error);
 

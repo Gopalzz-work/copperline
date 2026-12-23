@@ -82,6 +82,18 @@ static void propose_line(CpRcCircuit *c, uint32_t part, uint32_t net)
                         "The traces of the protection part are wide enough.");
 }
 
+/* Say why a protection part is only a possible match. */
+static void protection_missing(CpRcCircuit *c, CpRcItem item, bool named, bool ground)
+{
+    if (!named) {
+        cp_rc_match_missing(c, "The name of $1 does not say that it is a protection part.", item);
+    } else if (!ground) {
+        cp_rc_match_missing(c, "No pin of $1 connects to a ground net.", item);
+    } else {
+        cp_rc_match_missing(c, "No net of $1 goes directly to a connector.", item);
+    }
+}
+
 static void check_protection(CpRcCircuit *c, uint32_t part)
 {
     CpRcItem item = cp_rc_item_part(part);
@@ -94,25 +106,27 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
         line = add_connectors(c, net, false) > 0U ? net : CP_BOARD_NONE;
         net = next_line(c, part, &at);
     }
-    bool named = cp_rc_protection_name(c, part);
+    bool named = (bool)(cp_rc_protection_name(c, part)
+                        || cp_rc_class_of(c, part) == CP_RC_PART_VARISTOR);
     bool simple = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_DIODE && line != CP_BOARD_NONE
                          && cp_rc_net_class(c, line) == CP_RC_NET_SIGNAL);
-    if (ground == CP_BOARD_NONE || (!named && !simple)
+    if ((ground == CP_BOARD_NONE && !named) || (!named && !simple)
         || !cp_rc_match_begin(c, CP_RECOG_PROTECTION, part, line)) {
         return;
     }
     if (named) {
         cp_rc_match_fact(c, "$1 has the name of a protection part.", item, item, item);
     }
-    cp_rc_match_fact(c, "$1 connects to $2.", cp_rc_item_pad(ground),
-                     cp_rc_item_net(cp_rc_pad_of(c, ground)->net), item);
+    if (ground != CP_BOARD_NONE) {
+        cp_rc_match_fact(c, "$1 connects to $2.", cp_rc_item_pad(ground),
+                         cp_rc_item_net(cp_rc_pad_of(c, ground)->net), item);
+    }
     if (line != CP_BOARD_NONE) {
         cp_rc_match_fact(c, "$1 goes from $2 to a connector.", cp_rc_item_net(line), item, item);
     }
-    if (!named || line == CP_BOARD_NONE) {
+    if (!named || line == CP_BOARD_NONE || ground == CP_BOARD_NONE) {
         cp_rc_match_possible(c);
-        cp_rc_match_missing(c, named ? "No net of $1 goes directly to a connector."
-                                : "The name of $1 does not say that it is a protection part.", item);
+        protection_missing(c, item, named, (bool)(ground != CP_BOARD_NONE));
         return;
     }
     at = 0U;
@@ -166,12 +180,17 @@ typedef struct {
     uint32_t net[2]; /* The ground, or else the net with the most pads. */
     size_t pads[2];
     bool named;      /* The name or class of an isolation part. */
+    bool swapped;    /* The second row has the first pad. */
+    bool supply;     /* An isolated supply module. Its pads need no two rows. */
 } Barrier;
 
+/* The side with the first pad is side 0, also if the part is on the back of the
+ * board, where KiCad mirrors it. */
 static size_t side_of(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
 {
     CpBoardPoint at = cp_rc_pad_own(c, pad);
-    return (b->vertical ? at.y : at.x) < b->split ? 0U : 1U;
+    bool second = (bool)((b->vertical ? at.y : at.x) >= b->split);
+    return second == b->swapped ? 0U : 1U;
 }
 
 /* Find the widest gap between two rows of pads. */
@@ -195,6 +214,7 @@ static bool find_split(const CpRcCircuit *c, Barrier *b)
             b->split = from + (next - from) / 2;
         }
     }
+    b->swapped = (bool)(side_of(c, b, fp->first_pad) != 0U);
     return (bool)(widest >= (int64_t)SIDE_GAP);
 }
 
@@ -241,6 +261,56 @@ static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
     return (bool)(b->pads[0] > 0U && b->pads[1] > 0U);
 }
 
+/* Get the first two ground nets of the part. Return the number of ground nets,
+ * up to three. */
+static size_t find_grounds(const CpRcCircuit *c, uint32_t part, uint32_t grounds[2])
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    size_t count = 0U;
+    grounds[0] = CP_BOARD_NONE;
+    grounds[1] = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < fp->pad_count && count < 3U; ++i) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (cp_rc_net_class(c, net) != CP_RC_NET_GROUND || net == grounds[0] || net == grounds[1]) {
+            continue;
+        }
+        if (count < 2U) {
+            grounds[count] = net;
+        }
+        count++;
+    }
+    return count;
+}
+
+/* An IC or module with more than one ground net can be an isolation part that no
+ * rule knows. It is not evidence that its grounds are connected. */
+static bool many_grounds(const CpRcCircuit *c, uint32_t part)
+{
+    uint32_t grounds[2];
+    CpRcPartClass type = cp_rc_class_of(c, part);
+    return (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
+                  && find_grounds(c, part, grounds) > 1U);
+}
+
+/* A supply module with two ground nets, such as an isolated DC/DC converter. */
+static bool find_supply(const CpRcCircuit *c, Barrier *b)
+{
+    CpRcPartClass type = cp_rc_class_of(c, b->part);
+    b->supply = (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
+                       && cp_rc_part_has(c, b->part, " CONVERTER* DCDC* DC-DC* ISOLAT* ISO* ")
+                       && find_grounds(c, b->part, b->net) == 2U);
+    b->named = b->supply;
+    return b->supply;
+}
+
+/* True if the two rows have the two ground nets, or if there are no two. */
+static bool grounds_apart(const CpRcCircuit *c, const Barrier *b)
+{
+    uint32_t grounds[2];
+    return (bool)(find_grounds(c, b->part, grounds) < 2U
+                  || (b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE));
+}
+
 static bool find_barrier(const CpRcCircuit *c, uint32_t part, Barrier *b)
 {
     static const Barrier empty = {0};
@@ -254,9 +324,11 @@ static bool find_barrier(const CpRcCircuit *c, uint32_t part, Barrier *b)
     }
     if ((type != CP_RC_PART_IC && type != CP_RC_PART_TRANSFORMER && type != CP_RC_PART_RELAY
          && type != CP_RC_PART_OTHER)
-        || fp->pad_count < (uint32_t)SIDE_PADS_MIN || fp->pad_count > (uint32_t)SIDE_PADS_MAX
-        || !find_split(c, b) || !look_at_sides(c, b)) {
+        || fp->pad_count < (uint32_t)SIDE_PADS_MIN || fp->pad_count > (uint32_t)SIDE_PADS_MAX) {
         return false;
+    }
+    if (!find_split(c, b) || !look_at_sides(c, b) || !grounds_apart(c, b)) {
+        return find_supply(c, b);
     }
     uint32_t anode = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_ANODE, 0U);
     uint32_t cathode = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_CATHODE, 0U);
@@ -270,9 +342,8 @@ static bool find_barrier(const CpRcCircuit *c, uint32_t part, Barrier *b)
 }
 
 /* The first net of the group of a net. Each step makes the way shorter. */
-static uint32_t group_of(CpRcCircuit *c, uint32_t net)
+static uint32_t group_of(const CpRcCircuit *c, uint32_t *parent, uint32_t net)
 {
-    uint32_t *parent = c->r->work;
     uint32_t at = net;
     for (uint32_t step = 0U; step < c->board->net_count && parent[at] != at; ++step) {
         parent[at] = parent[parent[at]];
@@ -281,14 +352,15 @@ static uint32_t group_of(CpRcCircuit *c, uint32_t net)
     return at;
 }
 
-static void join(CpRcCircuit *c, uint32_t left, uint32_t right)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void join(const CpRcCircuit *c, uint32_t *parent, uint32_t left, uint32_t right)
 {
-    uint32_t a = group_of(c, left);
-    uint32_t b = group_of(c, right);
+    uint32_t a = group_of(c, parent, left);
+    uint32_t b = group_of(c, parent, right);
     if (a < b) {
-        c->r->work[b] = a;
+        parent[b] = a;
     } else {
-        c->r->work[a] = b;
+        parent[a] = b;
     }
 }
 
@@ -305,7 +377,9 @@ static bool conducts(const CpRcCircuit *c, uint32_t part)
                   || !cp_rc_value_ohms(value, &micro) || micro < BRIDGE_MICRO);
 }
 
-/* Join the nets of each part. The two sides of a barrier stay apart. */
+/* Join the nets of a part in the table more. The two sides of a barrier stay
+ * apart. The table work has only the connections that are sure: not those in a
+ * part with more than one ground net. */
 static void join_part(CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -315,6 +389,10 @@ static void join_part(CpRcCircuit *c, uint32_t part)
         return;
     }
     bool split = find_barrier(c, part, &barrier);
+    if (split && barrier.supply) {
+        return;
+    }
+    bool sure = (bool)(split || !many_grounds(c, part));
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
         if (!cp_rc_net_real(c, net)) {
@@ -324,19 +402,23 @@ static void join_part(CpRcCircuit *c, uint32_t part)
         if (first[side] == CP_BOARD_NONE) {
             first[side] = net;
         } else {
-            join(c, first[side], net);
+            join(c, c->r->more, first[side], net);
+            join(c, c->r->work, first[side], sure ? net : first[side]);
         }
     }
 }
 
 /* True if no net of one side connects to the other side through other parts. */
-static bool separated(CpRcCircuit *c, const Barrier *b)
+static bool separated(const CpRcCircuit *c, uint32_t *parent, const Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    if (b->supply) {
+        return (bool)(group_of(c, parent, b->net[0]) != group_of(c, parent, b->net[1]));
+    }
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
         size_t other = 1U - side_of(c, b, fp->first_pad + i);
-        if (cp_rc_net_real(c, net) && group_of(c, net) == group_of(c, b->net[other])) {
+        if (cp_rc_net_real(c, net) && group_of(c, parent, net) == group_of(c, parent, b->net[other])) {
             return false;
         }
     }
@@ -350,18 +432,21 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     if (!find_barrier(c, part, &b)) {
         return;
     }
-    bool apart = separated(c, &b);
-    if ((!apart && !b.named) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
+    bool apart = separated(c, c->r->more, &b);
+    bool unsure = (bool)(!apart && separated(c, c->r->work, &b));
+    if ((!apart && !unsure && !b.named) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
         return;
     }
     if (b.named) {
         cp_rc_match_fact(c, "$1 has the name or the pins of an isolation part.", item, item, item);
     }
-    cp_rc_match_fact(c, "Its pads are in two rows without a common net: $1 and $2.",
+    cp_rc_match_fact(c, b.supply ? "Its pads connect to two grounds: $1 and $2."
+                            : "Its pads are in two rows without a common net: $1 and $2.",
                      cp_rc_item_net(b.net[0]), cp_rc_item_net(b.net[1]), item);
     if (!apart) {
         cp_rc_match_possible(c);
-        cp_rc_match_missing(c, "Other parts connect the two sides of $1.", item);
+        cp_rc_match_missing(c, unsure ? "Only parts with several grounds can connect the two sides of $1."
+                                : "Other parts connect the two sides of $1.", item);
         return;
     }
     cp_rc_match_fact(c, "No other part connects the two sides.", item, item, item);
@@ -378,6 +463,7 @@ void cp_rc_find_isolation(CpRcCircuit *c)
 {
     for (uint32_t net = 0U; net < c->board->net_count; ++net) {
         c->r->work[net] = net;
+        c->r->more[net] = net;
     }
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
         join_part(c, part);

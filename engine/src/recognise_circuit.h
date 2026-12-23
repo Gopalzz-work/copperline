@@ -52,6 +52,8 @@ bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net);
 /* The pad records of a net: from 0 to pad_count - 1. */
 uint32_t cp_rc_net_pads(const CpRcCircuit *c, uint32_t net);
 uint32_t cp_rc_net_pad(const CpRcCircuit *c, uint32_t net, uint32_t at);
+/* Read the function of each pin, for cp_rc_pad_bits. */
+void cp_rc_circuit_read_pins(CpRcCircuit *c);
 /* The CP_RC_PIN_ bits of a pad. */
 uint32_t cp_rc_pad_bits(const CpRcCircuit *c, uint32_t pad);
 /* The text of a name in capitals, or empty if it is too long. */
@@ -82,11 +84,39 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 /* The position of a pad in its footprint, before the rotation. */
 CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad);
+/* The channel of a pin: the digit or letter at the end of its name, such as
+ * "VIN2" or "PGNDA". 0 for a pin without one. */
+char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad);
+
+/* Which pin of a part to find. net is its net, or CP_BOARD_NONE for each net.
+ * ground accepts each ground net. channel is that of a related pin, or 0. */
+typedef struct {
+    uint32_t part;
+    uint32_t net;
+    bool ground;
+    uint32_t bits;
+    char channel;
+} CpRcPinQuery;
+
+/* How well the pin fits: 0 without one of the bits or without a net. */
+unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query);
+/* The best pin: with one of the bits, of the same channel and for power. With a
+ * net or ground, each pad there is better than none. CP_BOARD_NONE if there is
+ * no pin. */
+uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query);
+
 /* An IC pin with one of the bits on the net, or behind one series resistor of
  * at most 1 kohm. 0 accepts each IC pin. The part avoid does not count. series
  * receives the resistor or CP_BOARD_NONE. */
 uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid,
                         uint32_t *series);
+/* Find an IC with a pin at each end of the part, directly or behind one series
+ * resistor. The pin at the end with fewer pads has one of the bits, and the pin
+ * at the other end one of far_bits. pins has the order of the ends. If one end is
+ * ground, a pin at the other end is sufficient and pins has CP_BOARD_NONE for
+ * the ground. */
+bool cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
+                    uint32_t pins[2]);
 /* The words of a pin name in capitals, without a pad number at its end. */
 void cp_rc_pad_function(const CpRcCircuit *c, uint32_t pad, char out[CP_NAME_CAP]);
 /* True if the name or value of the part has one of the words. */
@@ -122,8 +152,9 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text);
 /* The capacitor from the net to ground for an obligation with this rule. serves
  * is its only object with the role SERVES, and the capacitor is its first
  * subject. If an earlier run selected a capacitor that still fits, it stays:
- * a move of parts then does not change the obligation. Otherwise it is the
- * capacitor that is nearest to the pad. */
+ * a move of parts then does not change the obligation. This is also true for an
+ * obligation that an engineer removed: it then stays removed. Otherwise it is
+ * the capacitor that is nearest to the pad. */
 uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
                                 uint32_t net, uint32_t pad);
 

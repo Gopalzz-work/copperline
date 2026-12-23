@@ -7,7 +7,7 @@ These boards test the [recognition of circuits](../../docs/circuit-recognition.m
 | `common-circuits.kicad_pcb` | One board with each kind of circuit. Its parts have no stated limits and no schematic. |
 | `look-alikes.kicad_pcb` | Circuits that look like one of the kinds and are not. The sheet name of a net, such as `/d9/`, is the number of the circuit. |
 | `common-circuits.txt`, `look-alikes.txt` | The correct matches of each board, sorted. A line that starts with `?` is a possible match. A person or agent wrote the intended circuits first and compared the lists with them. |
-| `demo-boards.txt` | The number of matches on each KiCad demonstration board: board, kind, matches, possible matches. `.github/checks/board-recognition.sh` compares it. |
+| `demo-boards.txt` | The number of matches on each KiCad demonstration board: board, kind, matches, possible matches. The line `obligations` has the number of proposed obligations. `.github/checks/board-recognition.sh` compares it. |
 
 The boards are test data. They are not useful circuits, and their parts are not routed.
 

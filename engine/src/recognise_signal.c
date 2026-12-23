@@ -245,7 +245,7 @@ static void sort_pad(const CpRcCircuit *c, uint32_t pad, Lane lanes[LANES])
         return;
     }
     Lane *item = &lanes[lane];
-    if (cp_rc_name_contains(name, "DQS")) {
+    if (cp_rc_name_strobe(name)) {
         bool known = (bool)(item->strobes > 0U && item->extra[0] == net);
         if (!known && item->strobes < 2U) {
             item->extra[item->strobes] = net;
@@ -375,6 +375,15 @@ static bool line_name(const char *net, CpRecogKind kind)
     return cp_rc_name_clock(net);
 }
 
+/* True for a pin with several functions, such as "P1.7/SCK". Its name does not
+ * say which of them the board uses. */
+static bool has_functions(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    cp_rc_pad_function(c, pad, name);
+    return (bool)(cp_rc_name_contains(name, "/") || cp_rc_name_contains(name, "{SLASH}"));
+}
+
 static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
 {
     char name[CP_NAME_CAP];
@@ -399,7 +408,8 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
             last = part;
         }
         if (type == CP_RC_PART_IC && line->pin == CP_BOARD_NONE
-            && (cp_rc_pad_bits(c, pad) & line->bit) != 0U) {
+            && (cp_rc_pad_bits(c, pad) & line->bit) != 0U
+            && (line->kind != CP_RECOG_CLOCK || !has_functions(c, pad))) {
             line->pin = pad;
         }
     }

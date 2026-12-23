@@ -5,6 +5,7 @@
  * kind. .github/checks/board-recognition.sh uses it. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "recognise_board.h"
 #include "recognise_cases.h"
 #include "../src/board_workspace.h"
@@ -84,13 +85,49 @@ static void check_evidence(const char *label)
     }
 }
 
+/* ---- Objects of the obligations ---------------------------------------- */
+
+/* Write the objects of an obligation, such as "S:C1.1 S:U1.3 V:/SW". The roles
+ * are S for a subject, V for serves, R for a reference and A for away from. */
+static void list_objects(const CpObligation *item, char out[LIST_CAP])
+{
+    size_t used = 0U;
+    out[0] = '\0';
+    for (size_t i = 0U; i < item->object_count && used + 128U < (size_t)LIST_CAP; ++i) {
+        const CpOblObject *object = cp_obl_object(&set, item, i);
+        char role = object->role == CP_OBL_ROLE_SUBJECT ? 'S'
+            : (object->role == CP_OBL_ROLE_SERVES ? 'V'
+                   : (object->role == CP_OBL_ROLE_REFERENCE ? 'R' : 'A'));
+        used += (size_t)snprintf(out + used, (size_t)LIST_CAP - used, "%s%c:%s", i == 0U ? "" : " ",
+                                 role, object->name);
+    }
+}
+
+/* Find an obligation with this rule and these objects. */
+static void check_objects(const char *label, CpOblRuleId rule, const char *objects)
+{
+    char found[LIST_CAP];
+    char last[LIST_CAP] = "no obligation with this rule";
+    for (size_t i = 0U; i < set.count; ++i) {
+        if (set.items[i].rule == rule) {
+            list_objects(&set.items[i], found);
+            if (strcmp(found, objects) == 0) {
+                return;
+            }
+            memcpy(last, found, sizeof last);
+        }
+    }
+    printf("%s: expected \"%s\"\n", label, objects);
+    check(false, label, last);
+}
+
 /* The same board gives the same result, and a second run adds nothing. */
-static void check_repeat(const char *label, const char *source)
+static void check_repeat(const char *label, const CpBoardIndex *index)
 {
     size_t count = set.count;
     for (size_t i = 0U; i < (size_t)RUNS; ++i) {
         cp_obl_init(&second_set);
-        check(cp_recognise(&again, &board.index, &second_set, &error), label, "a run failed");
+        check(cp_recognise(&again, index, &second_set, &error), label, "a run failed");
         bool same = again.match_count == result.match_count && second_set.count == count;
         for (size_t k = 0U; same && k < again.match_count; ++k) {
             same = same_matches(&result.matches[k], &again.matches[k]);
@@ -101,15 +138,14 @@ static void check_repeat(const char *label, const char *source)
         }
         check(same, label, "two runs are different");
     }
-    check(cp_recognise(&again, &board.index, &set, &error) && again.added == 0U
+    check(cp_recognise(&again, index, &set, &error) && again.added == 0U
               && set.count == count, label, "a second run added obligations");
-    check(cp_recognise(&again, &board.index, NULL, &error)
+    check(cp_recognise(&again, index, NULL, &error)
               && again.match_count == result.match_count && again.number_count == 0U,
           label, "a run without a set is different");
-    (void)source;
 }
 
-static void check_case(const RecogniseCase *item)
+static void check_case(const RecogniseCase *item, bool circuit)
 {
     char found[LIST_CAP];
     cp_obl_init(&set);
@@ -121,7 +157,15 @@ static void check_case(const RecogniseCase *item)
     check(strcmp(found, item->expected) == 0, item->name, found);
     check(result.examined.unnamed == 0U, item->name, "an obligation has no usable objects");
     check_evidence(item->name);
-    check_repeat(item->name, item->board);
+    bool listed = !circuit;
+    for (unsigned i = 0U; i < recognise_objects_count; ++i) {
+        if (strcmp(recognise_objects[i].name, item->name) == 0) {
+            check_objects(item->name, recognise_objects[i].rule, recognise_objects[i].objects);
+            listed = true;
+        }
+    }
+    check(listed, item->name, "no list of objects");
+    check_repeat(item->name, &board.index);
 }
 
 /* Remove one part, with its pads, from a board. Return false after the last. */
@@ -256,7 +300,7 @@ static void test_memory(void)
     check(strcmp(found, "memory_lane U1;memory_lane U1;pair /DDR.DQS0_P;"
                         "pair /DDR.DQS1_P;") == 0, "memory", found);
     check_evidence("memory");
-    check_repeat("memory", source);
+    check_repeat("memory", &board.index);
     (void)memory_board(source, sizeof source, false);
     check(run(source, NULL), "memory", error.message);
     list_matches(&result, found);
@@ -288,6 +332,86 @@ static void test_moved(void)
     check(cp_recognise(&result, &board.index, &set, &error)
               && strstr(result.matches[0].facts[1], "C2") != NULL, "moved",
           "a new set does not use the nearest capacitor");
+}
+
+/* The other side of the board, and another angle: no text and no obligation
+ * changes. */
+static void test_flipped(void)
+{
+    static const char *const names[] = {"digital isolator with two grounds", "optocoupler",
+                                        "isolator with an isolated supply module", "thermal pad",
+                                        "converter with three channels"};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        for (size_t turned = 0U; turned < 2U; ++turned) {
+            char source[LIST_CAP];
+            (void)snprintf(source, sizeof source, "%s", find_case(names[i])->board);
+            char *angle = strstr(source, "|0\n");
+            check(angle != NULL, "flipped", names[i]);
+            if (angle != NULL && turned == 1U) {
+                angle[1] = '9'; /* 9 degrees. */
+            }
+            cp_obl_init(&set);
+            check(run(source, &set) && set.count > 0U, "flipped", names[i]);
+            size_t count = set.count;
+            keep_texts();
+            test_board_flip(&board);
+            check(cp_recognise(&again, &board.index, &set, &error) && set.count == count
+                      && again.added == 0U && changed_texts() == 0U
+                      && again.design_hash == result.design_hash, "flipped", names[i]);
+        }
+    }
+}
+
+/* ---- Large boards ------------------------------------------------------ */
+
+static char large[2097152];
+static size_t large_used;
+
+/* The text of the largest board here needs less space than large has. */
+#define ADD_LARGE(...) \
+    (large_used += (size_t)snprintf(large + large_used, sizeof large - large_used, __VA_ARGS__))
+
+/* One ground net with many pull-down resistors, IC pins and capacitors. The work
+ * must not grow with the product of their numbers. Count the CPU time, because
+ * other tests run at the same time. A quadratic search needs minutes. */
+static void test_large(void)
+{
+    large_used = 0U;
+    ADD_LARGE("J1|Connector:Conn|X|s1|0|0|0\n.1|1|passive|GND\n.2|2|passive|+3V3\n");
+    for (unsigned i = 1U; i <= 8000U; ++i) {
+        ADD_LARGE("R%u|Resistor_SMD:R_0402|10k|s1|0|0|0\n.1||passive|S%u\n.2||passive|GND\n", i, i);
+    }
+    for (unsigned i = 1U; i <= 300U; ++i) {
+        ADD_LARGE("U%u|Package_BGA:BGA|CHIP|s1|0|0|0\n.1|VDD|power_in|+3V3\n.2|IO|bidirectional|S%u\n",
+                  i, i);
+        for (unsigned pad = 3U; pad < 100U; ++pad) {
+            ADD_LARGE(".%u|VSS_%u|power_in|GND\n", pad, pad);
+        }
+    }
+    for (unsigned i = 1U; i <= 3000U; ++i) {
+        ADD_LARGE("C%u|Capacitor_SMD:C_0402|100n|s1|%u|9000|0\n.1||passive|+3V3\n.2||passive|GND\n", i, i);
+    }
+    cp_obl_init(&set);
+    check(run(large, &set), "large", error.message);
+    clock_t start = clock();
+    check(cp_recognise(&again, &board.index, NULL, &error) && again.match_count == 300U,
+          "large", "the matches are wrong");
+    double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    printf("large board: %.2f s\n", seconds);
+    check(seconds < 5.0, "large", "too slow");
+}
+
+/* Too many matches or obligations give an error, never a partial success. */
+static void test_full(void)
+{
+    large_used = 0U;
+    for (unsigned i = 0U; i <= (unsigned)CP_RECOG_MAX_MATCHES; ++i) {
+        ADD_LARGE("R%u|Resistor_SMD:R_0402|1k|s1|0|0|0\n.1||passive|RST_%u\n", i, i);
+        ADD_LARGE(".2||passive|+3V3\nU%u|Package_SO:SO|X|s1|0|0|0\n.1|EN|input|RST_%u\n", i, i);
+    }
+    check(!run(large, NULL) && error.status == CP_STATUS_SCOPE, "full", "too many matches are accepted");
+    cp_obl_init(&set);
+    check(!run(large, &set) && error.message[0] != '\0', "full", "too many obligations are accepted");
 }
 
 /* Obligations that two circuits share have one text, and it stays. */
@@ -388,6 +512,10 @@ static void test_limits(void)
     check(!cp_recognise(&result, &changed, NULL, &error) && error.status == CP_STATUS_SCOPE,
           "limits", "too many nets are accepted");
     changed = board.index;
+    changed.counts.pads = (uint32_t)CP_RECOG_MAX_PADS + 1U;
+    check(!cp_recognise(&result, &changed, NULL, &error) && error.status == CP_STATUS_SCOPE,
+          "limits", "too many pads are accepted");
+    changed = board.index;
     changed.counts.footprints = (uint32_t)CP_RECOG_MAX_PARTS + 1U;
     check(!cp_recognise(&result, &changed, NULL, &error) && error.status == CP_STATUS_SCOPE,
           "limits", "too many parts are accepted");
@@ -460,7 +588,7 @@ static void test_lanes(void)
     } items[] = {
         {"DQ5", 5, -1}, {"DDR_DQ31", 31, -1}, {"DQU3", 11, -1}, {"DQL7", 7, -1}, {"DQ3_B", 67, -1},
         {"DQS1_N", -1, 1}, {"DQSU", -1, 1}, {"LDQS", -1, 0}, {"PS_DDR_DQS_P2", -1, 2},
-        {"DM3", -1, 3}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, 0}, {"A5", -1, -1}, {"", -1, -1}
+        {"DM3", -1, 3}, {"DM/TDQS", -1, 0}, {"TDQS", -1, -1}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, 0}, {"A5", -1, -1}, {"", -1, -1}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(cp_rc_name_data(items[i].name) == items[i].data
@@ -478,7 +606,9 @@ static void test_values(void)
         {"10m", true, 10000U}, {"0R01", true, 10000U}, {"R010", true, 10000U}, {"0.05", true, 50000U},
         {"4k7", true, UINT64_C(4700000000)}, {"22", true, 22000000U}, {"1M", true, UINT64_C(1000000000000)},
         {"0", true, 0U}, {"R0402_22R_1%", true, 22000000U}, {"R_0R001_0805", true, 1000U},
-        {"R1206_10K_1%", true, UINT64_C(10000000000)}, {"10 mOhm", true, 10000000U}, {"5mOhm", true, 5000U},
+        {"R1206_10K_1%", true, UINT64_C(10000000000)}, {"10 mOhm", true, 10000U}, {"5 m\xCE\xA9", true, 5000U},
+        {"1 k", true, UINT64_C(1000000000)}, {"1 M", true, UINT64_C(1000000000000)}, {"47 \xE2\x84\xA6 1%", true, 47000000U},
+        {"4.7 kOhm 1%", true, UINT64_C(4700000000)}, {"22 1%", true, 22000000U}, {"10 mA", true, 10000000U}, {"5mOhm", true, 5000U},
         {"DNP", false, 0U}, {"", false, 0U}, {"R", false, 0U}, {"10uF", false, 0U},
         {"999999999M", false, 0U}, {"1.2.3", false, 0U}
     };
@@ -550,12 +680,9 @@ static void check_board(const char *directory, const char *name)
     }
     printf("%s: %zu matches, %zu false, %zu missed\n", name, result.match_count, wrong, missed);
     check_evidence(name);
-    size_t count = set.count;
     keep_texts();
-    for (size_t i = 0U; i < (size_t)RUNS; ++i) {
-        check(cp_recognise(&again, &saved, &set, &error) && again.added == 0U && set.count == count
-                  && changed_texts() == 0U, name, "a later run is different");
-    }
+    check_repeat(name, &saved);
+    check(changed_texts() == 0U, name, "a later run changed a text");
     cp_board_workspace_release(&workspace);
 }
 
@@ -604,7 +731,8 @@ static void check_o1(void)
 static int print_counts(const char *path)
 {
     size_t counts[CP_RECOG_KIND_COUNT][2] = {{0U}};
-    if (!open_board(path) || !cp_recognise(&result, &saved, NULL, &error)) {
+    cp_obl_init(&set);
+    if (!open_board(path) || !cp_recognise(&result, &saved, &set, &error)) {
         printf("FAIL %s\n", error.message);
         return 1;
     }
@@ -616,6 +744,7 @@ static int print_counts(const char *path)
             printf("%s %zu %zu\n", cp_recog_kind_name((CpRecogKind)i), counts[i][0], counts[i][1]);
         }
     }
+    printf("obligations %zu 0\n", set.count);
     cp_board_workspace_release(&workspace);
     return 0;
 }
@@ -630,14 +759,17 @@ int main(int argc, char **argv)
         return 2;
     }
     for (unsigned i = 0U; i < recognise_circuit_count; ++i) {
-        check_case(&recognise_circuits[i]);
+        check_case(&recognise_circuits[i], true);
     }
     for (unsigned i = 0U; i < recognise_decoy_count; ++i) {
-        check_case(&recognise_decoys[i]);
+        check_case(&recognise_decoys[i], false);
     }
     test_removed();
     test_memory();
     test_moved();
+    test_flipped();
+    test_large();
+    test_full();
     test_shared();
     test_other_value();
     test_empty();

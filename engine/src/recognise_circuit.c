@@ -3,9 +3,6 @@
 #include "board_workspace.h"
 #include "text.h"
 
-/* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
-#define SERIES_MAX_MICRO UINT64_C(1000000000)
-
 enum {
     LABEL_CAP = 48,
     VALUES_LEN = 110 /* The space for part values in the text of a match. */
@@ -74,15 +71,7 @@ uint32_t cp_rc_net_pad(const CpRcCircuit *c, uint32_t net, uint32_t at)
 
 uint32_t cp_rc_pad_bits(const CpRcCircuit *c, uint32_t pad)
 {
-    char function[CP_NAME_CAP];
-    char number[CP_RC_WORD_CAP];
-    const CpBoardPad *item = cp_rc_pad_of(c, pad);
-    if (item->function.len == 0U
-        || !cp_board_text_copy(c->board, item->function, function, sizeof function)
-        || !cp_board_text_copy(c->board, item->number, number, sizeof number)) {
-        return 0U;
-    }
-    return cp_rc_name_pin(function, number);
+    return c->r->pins[pad];
 }
 
 void cp_rc_circuit_upper(const CpRcCircuit *c, CpBoardText text, char out[CP_NAME_CAP])
@@ -282,58 +271,6 @@ CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad)
     const CpBoardFootprint *fp = cp_rc_part_of(c, item->footprint);
     CpBoardPoint at = {item->position.x - fp->position.x, item->position.y - fp->position.y};
     return cp_board_rotate(at, -fp->angle);
-}
-
-/* ---- Lines through one series resistor --------------------------------- */
-
-/* A resistor of at most 1 kohm that connects the net to another signal. */
-static uint32_t across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
-{
-    char value[CP_NAME_CAP];
-    uint64_t micro = 0U;
-    if (cp_rc_class_of(c, part) != CP_RC_PART_RESISTOR
-        || !cp_rc_part_value(c, part, value)
-        || !cp_rc_value_ohms(value, &micro) || micro > SERIES_MAX_MICRO) {
-        return CP_BOARD_NONE;
-    }
-    uint32_t other = cp_rc_part_across(c, part, net);
-    return cp_rc_net_class(c, other) == CP_RC_NET_SIGNAL ? other : CP_BOARD_NONE;
-}
-
-/* An IC pin with one of the bits on the net itself. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static uint32_t chip_pin_on(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid)
-{
-    uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
-        uint32_t pad = cp_rc_net_pad(c, net, i);
-        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        if (part != avoid && cp_rc_class_of(c, part) == CP_RC_PART_IC
-            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)) {
-            return pad;
-        }
-    }
-    return CP_BOARD_NONE;
-}
-
-/* The same, also through one series resistor. series receives the resistor. */
-uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid,
-                        uint32_t *series)
-{
-    uint32_t found = chip_pin_on(c, net, bits, avoid);
-    uint32_t pads = found == CP_BOARD_NONE ? cp_rc_net_pads(c, net) : 0U;
-    *series = CP_BOARD_NONE;
-    for (uint32_t i = 0U; i < pads; ++i) {
-        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        uint32_t next = part == avoid ? CP_BOARD_NONE : across_resistor(c, part, net);
-        uint32_t pin = next == CP_BOARD_NONE ? CP_BOARD_NONE
-            : chip_pin_on(c, next, bits, avoid);
-        if (pin != CP_BOARD_NONE) {
-            *series = part;
-            return pin;
-        }
-    }
-    return found;
 }
 
 /* ---- Matches ----------------------------------------------------------- */
@@ -651,12 +588,14 @@ void cp_rc_hash_word(uint64_t *hash, uint32_t value)
     cp_hash_fnv1a_update(hash, bytes, sizeof bytes);
 }
 
-/* The place of the obligation in the table of this run: its own place, or a
- * free one. NULL if the table is full. */
-static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
+/* A hash of the rule and the objects. Two hashes with another start make it
+ * hard to give two obligations the same place with names in a board. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint64_t draft_key(const CpRcCircuit *c, CpOblRuleId rule, uint32_t start)
 {
     const CpRecogDraft *draft = &c->r->draft;
     uint64_t key = cp_board_hash_start();
+    cp_rc_hash_word(&key, start);
     cp_rc_hash_word(&key, (uint32_t)rule);
     for (size_t i = 0U; i < draft->count; ++i) {
         const CpOblObject *object = &draft->objects[i];
@@ -669,10 +608,20 @@ static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
         cp_hash_fnv1a_text(&key, object->name);
         cp_hash_fnv1a_text(&key, "\n");
     }
+    return key;
+}
+
+/* The place of the obligation in the table of this run: its own place, or a
+ * free one. NULL if the table is full. */
+static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
+{
+    uint64_t key = draft_key(c, rule, 0U);
+    uint64_t other = draft_key(c, rule, 1U);
     for (size_t step = 0U; step < (size_t)CP_RECOG_SEEN; ++step) {
         CpRecogSeen *place = &c->r->seen[(size_t)((key + step) % (uint64_t)CP_RECOG_SEEN)];
-        if (place->number == 0U || place->key == key) {
+        if (place->number == 0U || (place->key == key && place->other == other)) {
             place->key = key;
+            place->other = other;
             return place;
         }
     }

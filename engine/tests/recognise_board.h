@@ -16,11 +16,11 @@
 #include "../src/board_index.h"
 
 enum {
-    TB_TEXT = 1048576,
-    TB_PARTS = 2048,
-    TB_PADS = 16384,
-    TB_NETS = 8192,
-    TB_NET_TABLE = 16384
+    TB_TEXT = 4194304,
+    TB_PARTS = 16384,
+    TB_PADS = 65536,
+    TB_NETS = 16384,
+    TB_NET_TABLE = 32768
 };
 
 typedef struct {
@@ -39,5 +39,8 @@ typedef struct {
 bool test_board_make(TestBoard *board, const char *source);
 /* Move a part and its pads. */
 void test_board_move(TestBoard *board, const char *reference, long x, long y);
+/* Put each part on the other side of the board, as KiCad does: the pads are then
+ * mirrored in the vertical direction of the footprint. */
+void test_board_flip(TestBoard *board);
 
 #endif

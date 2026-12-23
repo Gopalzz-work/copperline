@@ -554,6 +554,16 @@ int cp_rc_name_lane(const char *name)
     return -1;
 }
 
+bool cp_rc_name_strobe(const char *name)
+{
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (lane_word(name + i) > 0U) {
+            return cp_rc_name_starts(name + i, "DQS");
+        }
+    }
+    return false;
+}
+
 /* The factor of a unit letter in micro ohm, or 0. */
 static uint64_t unit_factor(char c)
 {
@@ -624,6 +634,52 @@ static bool read_ohms(const char *value, uint64_t *micro)
     return true;
 }
 
+/* True for a word with only a number, such as "4.7". */
+static bool is_number(const char *word)
+{
+    size_t i = 0U;
+    while (is_digit(word[i]) || word[i] == '.' || word[i] == ',') {
+        i++;
+    }
+    return (bool)(i > 0U && word[i] == '\0');
+}
+
+/* True for "Ohm", "R" or one of the two ohm signs. */
+static bool is_ohm(const char *text)
+{
+    return (bool)(text[0] == 'O' || text[0] == 'o' || text[0] == 'R' || text[0] == 'r'
+                  || cp_rc_name_starts(text, "\xCE\xA9")
+                  || cp_rc_name_starts(text, "\xE2\x84\xA6"));
+}
+
+/* True if the text starts with a unit of resistance, such as "k" or "mOhm". */
+static bool is_unit(const char *text)
+{
+    if (is_ohm(text)) {
+        return true;
+    }
+    return (bool)(unit_factor(text[0]) > 0U
+                  && (text[1] == '\0' || text[1] == ' ' || text[1] == '_' || is_ohm(text + 1)));
+}
+
+/* Read a number and the unit after a space, such as "10 mOhm". */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool read_number_and_unit(const char *word, const char *unit, uint64_t *micro)
+{
+    char joined[CP_RC_WORD_CAP + 1];
+    size_t len = 0U;
+    while (word[len] != '\0') {
+        joined[len] = word[len];
+        len++;
+    }
+    joined[len] = 'R';
+    if (unit_factor(unit[0]) > 0U) {
+        joined[len] = unit[0];
+    }
+    joined[len + 1U] = '\0';
+    return read_ohms(joined, micro);
+}
+
 bool cp_rc_value_ohms(const char *value, uint64_t *micro)
 {
     char word[CP_RC_WORD_CAP];
@@ -636,10 +692,12 @@ bool cp_rc_value_ohms(const char *value, uint64_t *micro)
             len++;
         }
         word[len] = '\0';
+        const char *rest = value + start + len;
         if (len > 0U && !is_package(word)) {
-            return read_ohms(word, micro);
+            return *rest != '\0' && is_number(word) && is_unit(rest + 1)
+                ? read_number_and_unit(word, rest + 1, micro) : read_ohms(word, micro);
         }
-        if (value[start + len] == '\0') {
+        if (*rest == '\0') {
             return false;
         }
         start += len + 1U;
