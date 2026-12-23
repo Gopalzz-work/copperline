@@ -132,7 +132,15 @@ jobs:
             part_resolve.c part_report.c part_cli.c \
             requirements_input.c sink.c mcp_message.c mcp_path.c \
             mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
-            mcp_cli.c \
+            mcp_cli.c stock_time.c stock_record.c stock_live.c \
+            stock_check.c stock_report.c stock_cli.c \
+            reference_math.c reference_json.c reference_pattern.c \
+            reference_design.c reference_check.c reference_binding.c \
+            reference_run.c reference_report.c reference_circuit.c \
+            reference_cli.c \
+            part_import_input.c part_import_convert.c \
+            part_import_compare.c part_import.c part_import_report.c \
+            part_import_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
@@ -174,7 +182,11 @@ jobs:
             unit_part_record unit_part_library installed_part_evidence \
             installed_part_review \
             unit_mcp unit_mcp_server installed_mcp \
-            installed_mcp_session \
+            installed_mcp_session unit_stock installed_stock \
+            unit_reference installed_reference installed_reference_parts \
+            installed_reference_review \
+            unit_part_import \
+            installed_part_import \
             unit_schematic unit_schematic_read unit_schematic_random \
             installed_schematic installed_schematic_review; do
             pattern="Test[[:space:]]+#[0-9]+:"
@@ -342,7 +354,7 @@ jobs:
           sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
-      - name: Install exact KiCad 10.0.8 for production verification
+      - name: Install exact KiCad 10.0.9 for production verification
         if: matrix.check == 'verify'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
@@ -461,7 +473,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install exact KiCad 10.0.8 and official libraries
+      - name: Install exact KiCad 10.0.9 and official libraries
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
         run: |
@@ -488,9 +500,36 @@ jobs:
             evidence/production/
           if-no-files-found: error
 
+  authoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Install the pinned packages without package scripts
+        run: npm ci --ignore-scripts --prefix adapters/tscircuit
+      - name: Test the optional tscircuit adapter in isolation
+        run: bash .github/checks/authoring.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authoring
+          path: evidence/authoring/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -502,9 +541,11 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
+          AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success
+          test "$AUTHORING" = success

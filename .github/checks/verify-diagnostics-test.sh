@@ -91,7 +91,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
   installed_schematic_real_kicad installed_schematic_real_local
@@ -131,7 +134,14 @@ write_pass_logs() {
     part_match.c part_binding.c part_search.c part_resolve.c \
     part_report.c part_cli.c requirements_input.c sink.c \
     mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
-    mcp_server.c mcp_cli.c \
+    mcp_server.c mcp_cli.c stock_time.c stock_record.c stock_live.c \
+    stock_check.c stock_report.c stock_cli.c \
+    reference_math.c reference_json.c reference_pattern.c \
+    reference_design.c reference_check.c reference_binding.c \
+    reference_run.c reference_report.c reference_circuit.c \
+    reference_cli.c \
+    part_import_input.c part_import_convert.c part_import_compare.c \
+    part_import.c part_import_report.c part_import_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

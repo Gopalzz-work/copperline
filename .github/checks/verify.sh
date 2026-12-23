@@ -131,6 +131,13 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -168,6 +175,8 @@ test -f engine/tests/part_helpers.cmake
 test -f engine/tests/case_part_evidence.cmake
 test -f engine/tests/case_part_review.cmake
 test -f engine/tests/case_real_part_evidence.cmake
+test -f engine/tests/test_part_import.c
+test -f engine/tests/case_part_import.cmake
 test -f engine/tests/test_mcp.c
 test -f engine/tests/test_mcp_server.c
 test -f engine/tests/mcp_helpers.cmake
@@ -175,6 +184,17 @@ test -f engine/tests/mcp_feeder.cmake
 test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_stock.c
+test -f engine/tests/case_stock.cmake
+test -f fixtures/stock/request.json
+test -f engine/tests/test_reference.c
+test -f engine/tests/fuzz_reference.c
+test -f engine/tests/reference_helpers.cmake
+test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_parts.cmake
+test -f engine/tests/case_reference_review.cmake
+test -f reference-circuits/adjustable-linear-regulator/circuit.json
+test -f fixtures/reference-circuits/buffered-divider.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -248,6 +268,13 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -283,7 +310,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
   installed_schematic_real_kicad installed_schematic_real_local
@@ -318,6 +348,13 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -356,7 +393,7 @@ cp "$work/installed-inspect.json" evidence/production/installed-inspect.json
 jq -e '.schema == "copperline.inspect.v1" and .ok and
   .project.sheet_count == 2 and .project.parts_count == 2 and
   .selection.reference == "R1" and .selection.value == "10k" and
-  .toolchain.selected.version == "10.0.8" and
+  .toolchain.selected.version == "10.0.9" and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
@@ -483,7 +520,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 13 and
+jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -491,6 +528,9 @@ jq -e '.ok and (.cases | length) == 13 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_reference_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_import_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

@@ -42,7 +42,7 @@ cp_snapshot("${REAL_KICAD_SHARE}/symbols" before_symbols)
 # S7: a generic two-terminal part, a multi-unit part and a package variant.
 real_check(0 verified_match "resistor" "${records}/records/resistor.json")
 cp_json_assert_eq("${out}" "Device:R" "resistor" selection library_id)
-cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}" "resistor revision"
+cp_json_assert_eq("${out}" "10.0.9+${REAL_KICAD_COMMIT}" "resistor revision"
   selection library_revision)
 real_check(0 verified_match "amplifier" "${records}/stock/lm358-soic8.json")
 cp_json_assert_eq("${out}" "Amplifier_Operational:LM358" "amplifier" selection

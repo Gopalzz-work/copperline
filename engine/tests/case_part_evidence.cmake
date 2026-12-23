@@ -54,7 +54,7 @@ cp_json_assert_match("${out}" "^0\\.1 ?W$" "absolute maximum rating" part
   ratings absolute_maximum 0 max)
 cp_json_assert_eq("${out}" "Device:R" "resistor symbol" selection library_id)
 cp_json_assert_eq("${out}" "generic" "resistor basis" selection basis)
-cp_json_assert_eq("${out}" "10.0.8+${part_commit}" "library revision"
+cp_json_assert_eq("${out}" "10.0.9+${part_commit}" "library revision"
   selection library_revision)
 cp_json_assert_match("${out}" "^fnv1a64:[0-9a-f]+$" "definition hash"
   selection definition_hash)
@@ -243,7 +243,7 @@ if(issue_count LESS 560)
 endif()
 
 # The record states the reviewed library revision.
-cp_part_record(no-stock-symbol "${record}" "\"symbols\": \"10.0.8\""
+cp_part_record(no-stock-symbol "${record}" "\"symbols\": \"10.0.9\""
   "\"symbols\": \"10.0.7\"")
 cp_part_check("${kicad}" "library revision" 3 unresolved_evidence
   library_revision_changed "${record}")

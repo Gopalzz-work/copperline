@@ -109,6 +109,10 @@ modes=(
   klib-symbol
   klib-footprint
   mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
   schematic-plan
   schematic-manifest
   schematic-sheet

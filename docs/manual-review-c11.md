@@ -133,15 +133,69 @@ This section records the additions of ticket #24. It does not claim approval.
 - **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
 - `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
 
+## Ticket #10 inventory and evidence
+
+This section records the additions of ticket #10. It does not claim approval.
+
+| Item | Inventory after ticket #10 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 52 | 46 before ticket #10 plus 6: `engine/src/stock_time.c`, `stock_record.c`, `stock_live.c`, `stock_check.c`, `stock_report.c` and `stock_cli.c`. |
+| Headers | 42 | 38 before ticket #10 plus 4: `stock.h`, `stock_live.h`, `stock_report.h` and `stock_cli.h`. |
+| Owned static and coverage sources | 51 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON tree, JSON writer, bounded file reader and FNV-1a hash. The member checks of `part_record.c` are private, so `stock_record.c` has its own.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 688 bytes, in `cp_stock_report_write_sink` (GCC 13.3.0, `-O2` and `-O3`).
+- **Safe default:** the value 0 of the verdict, the freshness and the status is not a pass.
+- **Arithmetic:** the product of the quantities is checked before the multiplication. The calendar uses 64-bit integers and a bounded range of years.
+- **Search costs:** the search for a contradiction reads at most 512 parts for each of 128 items. For a part that contradicts, it can also read the 128 items. The search for a repeated reference makes at most 2048 x 2047 / 2 comparisons.
+- **Accepted risk:** the exit status and `ok` do not depend on `response.origin` or on `--as-of`. A caller that reads only the exit status can take synthetic, manual or old data for current stock. The report states this in `summary`, `not_checked`, `response.origin` and `as_of_source`. The tests and the authorized manual use need this behaviour. See [the exit status](stock-check.md#outcomes-and-exit-status).
+- **Time:** the only call is ISO C `time()`. The code assumes that `time_t` counts seconds after 1970-01-01, as on each supported platform.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `stock_record.c`, `stock_check.c` and `stock_report.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects in `stock_cli.c`.
+- Hosted checks and human review are pending. MSVC and macOS did not compile this code locally.
+
+## Reference circuit additions
+
+This section records the additions of ticket #11. It does not claim approval.
+
+- **Inventory:** ten sources, `engine/src/reference_*.c`, and nine headers. They are in all static, coverage and evidence lists. With ticket #10 there are 62 owned production C sources and 51 headers. The static and coverage lists have 61 sources, because `platform/win32.c` stays in the Windows MSVC job.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation or variable-length array. Each loop has a fixed budget. The operation object is static and has about 6.4 MiB.
+- **Numbers:** 18-digit decimals with `int64_t` and `uint64_t`, and products in four 32-bit limbs. There is no floating point. Each operation rounds the minimum down and the maximum up. `unit_reference` compares 20,000 random products and quotients with whole numbers.
+- **Stack:** the largest new frame is 1792 bytes with `-O2` and 2592 bytes with `-O3`, in `load_main`. The deepest path has 8840 and 9608 bytes (GCC 13.3.0, `-fcallgraph-info=su`, without the C library).
+- **OS calls:** none. The files are read with `cp_project_read_bounded`, which keeps each file of a design in its directory.
+- **Function pointers:** none.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risks:** see [what the check does not cover](reference-circuits.md#not-checked). The digests are FNV-1a. They find changes, not manipulation.
+- `platform/win32.c`, MSVC and macOS were not compiled locally. Human review is pending.
+
+## Ticket #9 inventory and evidence
+
+This section records the additions of ticket #9. It does not claim approval.
+
+| Item | Inventory after ticket #9 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 68 | 62 with tickets #10 and #11 plus 6: `engine/src/part_import.c`, `part_import_input.c`, `part_import_convert.c`, `part_import_compare.c`, `part_import_report.c` and `part_import_cli.c`. |
+| Headers | 54 | 51 with tickets #10 and #11 plus 3: `part_import.h`, `part_import_report.h` and `part_import_cli.h`. |
+| Owned static and coverage sources | 67 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON scanner, JSON tree, JSON writer, quantity parser, FNV-1a hash, bounded file reader and part record loader. The loader reads each draft before the report shows it.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The work storage of the command is static and has about 12.5 MB, mostly for two input files of up to 4 MiB.
+- **Stack:** the largest frame of the new sources is 4288 bytes, in `cp_import_match_package` (GCC 13.3.0, `-O3 -fstack-usage`). The budget is 16384 bytes for one function.
+- **OS calls:** the new sources call the platform functions that create, write, close and remove one file. They contain no OS call. The create function accepts only a path that does not exist.
+- **Untrusted input:** each supplier text goes through one function that refuses control characters, invisible characters and characters that change the writing direction. The credential test runs on the bytes of each input, on the decoded JSON texts and on the draft.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the six new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static CLI buffers in `part_import_cli.c`.
+- **Accepted risks:** the credential test knows only some shapes of a secret. FNV-1a finds accidental changes and does not resist a collision on purpose. The caller states the date, the outcome and the hash of the manufacturer document, and the command cannot confirm them. After a failed write, the command removes the partial file by its path and not by its identity, because the platform interface has no such function for one file. A program that replaces the file between the close and the removal can lose its file. The command does this only at a path that it created itself.
+- Local evidence: strict C11 builds with GCC 13.3 and Clang 18.1.3, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a local AFL++ run of the mode `part-import` for 120 seconds without a crash or a hang. The complete local CTest command passed without KiCad. With the installed KiCad, `installed_real_part_evidence` stopped at its limit of 30 seconds for one command in the run before these corrections.
+- The live check with an account is not done. See [the steps](datasheets-md.md#live-check-with-an-account). Hosted jobs of the exact candidate and human review are pending.
+
 ## Ticket #12 inventory and evidence
 
 This section records the additions of ticket #12. It does not claim approval.
 
 | Item | Inventory after ticket #12 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 71 | 46 before ticket #12 plus 25: `engine/src/uuid.c`, `sexpr_walk.c`, `sheet_read.c`, `sheet_nets.c`, `schem_cli.c`, `schem_define.c`, `schem_files.c`, `schem_generate.c`, `schem_layout.c`, `schem_model.c`, `schem_parts.c`, `schem_plan.c`, `schem_report.c`, `schem_run.c`, `schem_text.c`, `schem_verify.c`, `schem_write.c`, `circuit_values.c`, `library_convert.c`, `library_guard.c`, `schem_diff.c`, `schem_previous.c`, `schem_source.c`, `schem_values.c` and `symbol_children.c`. |
-| Headers | 54 | 37 before ticket #12 plus 17: `schem.h`, `schem_cli.h`, `schem_layout.h`, `schem_plan.h`, `schem_run.h`, `schem_symbol.h`, `schem_text.h`, `schem_verify.h`, `schem_write.h`, `sexpr_walk.h`, `sheet_read.h`, `uuid.h`, `library_convert.h`, `library_guard.h`, `schem_diff.h`, `schem_values.h` and `symbol_children.h`. |
-| Owned static and coverage sources | 70 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 93 | 68 with tickets #9, #10 and #11 plus 25: `engine/src/uuid.c`, `sexpr_walk.c`, `sheet_read.c`, `sheet_nets.c`, `schem_cli.c`, `schem_define.c`, `schem_files.c`, `schem_generate.c`, `schem_layout.c`, `schem_model.c`, `schem_parts.c`, `schem_plan.c`, `schem_report.c`, `schem_run.c`, `schem_text.c`, `schem_verify.c`, `schem_write.c`, `circuit_values.c`, `library_convert.c`, `library_guard.c`, `schem_diff.c`, `schem_previous.c`, `schem_source.c`, `schem_values.c` and `symbol_children.c`. |
+| Headers | 71 | 54 with tickets #9, #10 and #11 plus 17: `schem.h`, `schem_cli.h`, `schem_layout.h`, `schem_plan.h`, `schem_run.h`, `schem_symbol.h`, `schem_text.h`, `schem_verify.h`, `schem_write.h`, `sexpr_walk.h`, `sheet_read.h`, `uuid.h`, `library_convert.h`, `library_guard.h`, `schem_diff.h`, `schem_values.h` and `symbol_children.h`. |
+| Owned static and coverage sources | 92 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the token walk of `kicad_library.c` moved to `sexpr_walk.c`, and the library reader and the sheet reader use it. The part check, the toolchain discovery, the staged publication and the JSON writer are the existing ones.
 - **Separate proof:** `schem_verify.c` compares the design with the result of `sheet_read.c` and `sheet_nets.c`. They read only the staged files and use no position of the writer. They share the S-expression tokenizer, the text functions and the library reader with it. `schem_source.c` compares each embedded definition with the installed library file.

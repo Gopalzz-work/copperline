@@ -12,6 +12,10 @@
 - The [separate prototype run](https://github.com/Gopalzz-work/copperline/actions/runs/50038065462) passed all 15 jobs at `37a5dfb`. This is fixture evidence only.
 - Read-only `copperline check part` compares a part record with the installed KiCad libraries for ticket #8. See [part evidence](part-evidence.md).
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
+- Read-only `copperline check stock` compares build quantities with one saved stock response for ticket #10. Live JLCPCB lookup is off and nobody verified it. See [stock check](stock-check.md).
+- Read-only `copperline check reference` checks the instances of a reference circuit for ticket #11. See [reference circuits](reference-circuits.md). The shipped LM317 circuit needs the review of an engineer. Hosted checks and human review are pending.
+- The optional [tscircuit adapter](tscircuit-adapter.md) for ticket #7 builds trusted TSX in isolation on Linux. The evaluation recommends that TSX does not become the default front end. A person must decide.
+- Offline `copperline import part` converts a saved datasheets.md response to a draft part record for ticket #9. See [part evidence from datasheets.md](datasheets-md.md). The live check with an account is not done.
 - `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
 
 ## In progress
