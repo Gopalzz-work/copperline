@@ -18,17 +18,20 @@ enum {
 typedef struct {
     const char *suffix;
     const char *root;
+    /* The first word of the same file from a newer KiCad, or NULL. */
+    const char *new_root;
     const char *kind;
     /* Copperline works with this format and refuses each newer one. */
     unsigned (*supported)(void);
 } FileKind;
 
 static const FileKind kinds[] = {
-    {".kicad_sch", "kicad_sch", "schematic", cp_adapter_schematic_format},
-    /* KiCad gives one format to boards and footprints. */
-    {".kicad_pcb", "kicad_pcb", "board", cp_adapter_footprint_format},
-    {".kicad_sym", "kicad_symbol_lib", "symbol_library", cp_adapter_symbol_format},
-    {".kicad_mod", "footprint", "footprint", cp_adapter_footprint_format}};
+    {".kicad_sch", "kicad_sch", NULL, "schematic", cp_adapter_schematic_format},
+    /* The supported KiCad gives one format to boards and footprints. */
+    {".kicad_pcb", "kicad_pcb", NULL, "board", cp_adapter_footprint_format},
+    {".kicad_sym", "kicad_symbol_lib", NULL, "symbol_library", cp_adapter_symbol_format},
+    {".kicad_mod", "footprint", "kicad_footprint_lib", "footprint",
+     cp_adapter_footprint_format}};
 
 typedef struct {
     unsigned format;
@@ -47,6 +50,19 @@ static size_t skip_blank(const char *text, size_t at)
     return at;
 }
 
+/* KiCad keeps the comment lines at the start of a file. */
+static size_t skip_comments(const char *text)
+{
+    size_t at = skip_blank(text, 0U);
+    while (text[at] == '#') {
+        while (text[at] != '\0' && text[at] != '\n') {
+            at++;
+        }
+        at = skip_blank(text, at);
+    }
+    return at;
+}
+
 /* Read one word or one text in quotes. A longer value is cut, because it is
  * then none of the values that this file compares. */
 static bool read_value(const char *text, size_t *at, char *out, size_t cap)
@@ -61,6 +77,9 @@ static bool read_value(const char *text, size_t *at, char *out, size_t cap)
                       : (text[i] != '(' && text[i] != ')' && text[i] != ' '
                          && text[i] != '\t' && text[i] != '\r'
                          && text[i] != '\n'))) {
+        if (quoted && text[i] == '\\' && text[i + 1U] != '\0') {
+            i++;
+        }
         if (used + 1U < cap) {
             out[used] = text[i];
             used++;
@@ -95,14 +114,16 @@ static unsigned read_format(const char *text)
     return i == (size_t)FORMAT_DIGITS && text[i] == '\0' ? value : 0U;
 }
 
-static void parse_header(const char *text, const char *root, Header *header) // NOLINT(bugprone-easily-swappable-parameters)
+static void parse_header(const char *text, const FileKind *kind, Header *header)
 {
     char name[32];
     char value[CP_UUID_CAP];
-    size_t at = 0U;
+    size_t at = skip_comments(text);
     bool good = (bool)(read_open(text, &at)
                        && read_value(text, &at, name, sizeof name)
-                       && cp_text_is(name, root));
+                       && (cp_text_is(name, kind->root)
+                           || (kind->new_root != NULL
+                               && cp_text_is(name, kind->new_root))));
     /* The name of a footprint is before its format. */
     if (good && text[skip_blank(text, at)] != '(') {
         good = read_value(text, &at, value, sizeof value);
@@ -150,7 +171,7 @@ static void read_header(const char *directory, const char *name, // NOLINT(bugpr
         return;
     }
     text[length] = '\0';
-    parse_header(text, kind->root, header);
+    parse_header(text, kind, header);
 }
 
 /* The newer files of a project */
@@ -224,9 +245,6 @@ static void scan(CpUpgrade *u, const CpProjectFiles *files)
             add_file(newer, files->names[i], kind, &header);
             newer->own_board = (bool)(newer->own_board
                 || (named && cp_text_is(files->names[i], board)));
-        } else if (cp_text_is(kind->kind, "footprint")
-                   && header.format != kind->supported()) {
-            newer->old_footprint = true;
         }
     }
 }
@@ -320,27 +338,30 @@ static bool refused_newer_board(const CpUpgrade *u)
 }
 
 /* An upgrade copies the project with all its boards and libraries, so a newer
- * one stops it, also when the design does not use it. If a file of another
- * format stops the upgrade first, its report stays. */
-static bool stopped_by_other(const CpUpgrade *u, bool board, bool format)
+ * one stops it, also when the design does not use it. The first word of a newer
+ * footprint can be new, and it is then a malformed library for the copy. The
+ * error of a library has no name, so a newer library comes before other ones. */
+static bool stopped_by_other(const CpUpgrade *u, bool board, bool library)
 {
     return (bool)((board && refused_newer_board(u))
-                  || (format && u->newer.libraries > 0U
-                      && !u->newer.old_footprint));
+                  || (library && u->newer.libraries > 0U));
 }
 
 bool cp_upgrade_explain_newer(CpUpgrade *u)
 {
     static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const bool board = cp_text_is(u->error.reason, "board_incompatible");
-    const bool format = cp_text_is(u->error.reason, "unsupported_format");
+    const bool malformed = cp_text_is(u->error.reason, "malformed_library");
+    const bool library = (bool)(malformed
+        || cp_text_is(u->error.reason, "unsupported_format"));
     cp_error_clear(&ignored);
-    if ((u->error.status != CP_STATUS_SCOPE && u->error.status != CP_STATUS_ENV)
+    if ((u->error.status != CP_STATUS_SCOPE && u->error.status != CP_STATUS_ENV
+         && !malformed)
         || !cp_project_files_read(u->directory, &u->files, &ignored)) {
         return false;
     }
     const bool design = is_newer(u, u->request->project, &u->files);
-    if (!design && !stopped_by_other(u, board, format)) {
+    if (!design && !stopped_by_other(u, board, library)) {
         cp_zero_bytes(&u->newer, sizeof u->newer);
         return false;
     }
@@ -386,20 +407,16 @@ static bool open_revision(CpUpgrade *u, const char *project, const char *name) /
         || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
         return false;
     }
-    const bool design = is_newer(u, u->request->from, &u->files);
+    /* A KiCad reads the libraries of the project only when it needs them, so
+     * the next step can miss a newer one. */
+    if (is_newer(u, u->request->from, &u->files) || u->newer.libraries > 0U) {
+        return refuse_newer(u, "newer_revision",
+            "The directory of --from also has files of the newer KiCad. Give an earlier revision.");
+    }
     (void)cp_copy(u->record.source_digest, sizeof u->record.source_digest,
                   u->files.digest);
-    if (!design && cp_copy(u->output, sizeof u->output, u->directory)
-        && cp_upgrade_open_kept(u)) {
-        return true;
-    }
-    if (!design && !(u->newer.libraries > 0U
-                     && cp_text_is(u->error.reason, "unsupported_format"))) {
-        return false;
-    }
-    cp_error_clear(&u->error);
-    return refuse_newer(u, "newer_revision",
-        "The directory of --from also has files of the newer KiCad. Give an earlier revision.");
+    return (bool)(cp_copy(u->output, sizeof u->output, u->directory)
+                  && cp_upgrade_open_kept(u));
 }
 
 bool cp_upgrade_return(CpUpgrade *u)

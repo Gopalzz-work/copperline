@@ -146,7 +146,7 @@ Copperline checks that the directory is an earlier revision of the same project,
 
 **What still works with the new files:** `copperline inspect <board.kicad_pcb>` and `copperline roundtrip` can read and copy a board if its format is in [the board format data](kicad-board-format.md). No command can read a newer schematic, or edit, check or calculate the newer files.
 
-A newer sheet that the design does not use has no effect. An upgrade copies all libraries and boards of the project, so a newer one stops it, also when the design does not use the file. Remove such a file from a copy of the project and upgrade that copy. If a file of an older format stops the upgrade first, the report names only that file. A patch such as 10.0.8 to 10.0.9 keeps the file formats, so it has no effect here: the normal upgrade compares the files.
+A newer sheet that the design does not use has no effect. An upgrade copies all libraries and boards of the project, so a newer one stops it, also when the design does not use the file. Remove such a file from a copy of the project and upgrade that copy. If a board of an older format stops the upgrade first, the report names only that board. If the project also has a library that is too old or malformed, the report names the newer files first. A patch such as 10.0.8 to 10.0.9 keeps the file formats, so it has no effect here: the normal upgrade compares the files.
 
 ## Limits
 
@@ -168,7 +168,7 @@ A newer sheet that the design does not use has no effect. An upgrade copies all 
 2. After the stable release, add the schematic, symbol and footprint formats to the KiCad adapter, qualify the build, and add the writer of the board format.
 3. Look at each name in the list of `engine/tests/case_versions_names.cmake`. `kicad_library.c`, `kicad_run.c`, `schem_write.c` and `schem_generate.c` use the version in their behaviour. The other names are texts.
 
-Only `kicad_adapter.c`, `kicad_adapter.h` and the data in `profiles/` can name a KiCad version or format. `unit_versions_names` fails if other code in `engine/src` names one. It does not count comments. The names from before this rule are in a list in the test. The list is exact: a new name fails, and a removed name needs a shorter list. The test reads the text of the code. It cannot find a version that the code calculates or joins from parts, or a plain number such as `major >= 11`. A review must look for these.
+Only `kicad_adapter.c`, `kicad_adapter.h` and the data in `profiles/` can name a KiCad version or format. `unit_versions_names` fails if other code in `engine/src` names one. It does not count comments. The names from before this rule are in a list in the test. The list is exact: a new name fails, and a removed name needs a shorter list. The test reads the text of the code. It cannot find a version that the code calculates or joins from parts, a version before the name, as in "version 11 of KiCad", or a plain number such as `major >= 11`. A review must look for these.
 
 **Release candidates.** `.github/workflows/kicad-candidate.yml` runs each week from `main`. The newest release candidate saves all board fixtures, and Copperline reads the results. The check fails for a new item, a new format number, or when the major version is stable. If there are no packages for the next major version, the run passes with the warning "Not checked". It only reports: it changes no file, issue or branch. To run it with an installed release candidate:
 

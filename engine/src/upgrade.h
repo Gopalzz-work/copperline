@@ -89,8 +89,6 @@ typedef struct {
     size_t sheets;
     size_t boards;
     size_t libraries;
-    /* A footprint of an older format also stops an upgrade. */
-    bool old_footprint;
     /* The board with the name of the project is newer. */
     bool own_board;
     /* The project is a copy of --adopt, and its original can be opened. */

@@ -28,9 +28,10 @@ Reviewed files: `upgrade_newer.c`, and the changes in `upgrade.c`, `upgrade.h`, 
 | Input from files | The reader compares names and copies values with their size. A longer value is cut, and a cut value is equal to no name or UUID. The version text goes to the report only if it is printable. File names go through the JSON writer. |
 | No write | The new steps only read. The way back uses the private copy of the earlier way back. The test compares the bytes of both directories after each command. |
 | Failure | A file that cannot be read has no header, and the later steps refuse it. The project directory is back in the report after each result of the way back. |
-| Old behaviour | The steps of a preview have the same order as before. Only a preview that stopped because of a file format or a missing KiCad looks for newer files, and the board of the project is examined before the answer `up_to_date`. Each other result and its report stay, also when a file of an older format stops the upgrade before a newer one. |
+| Old behaviour | The steps of a preview have the same order as before. Only a preview that stopped because of a file format or a missing KiCad looks for newer files, and the board of the project is examined before the answer `up_to_date`. Each other result and its report stay, also when an older board stops the upgrade before a newer one. A newer library is reported before an older or malformed one, because the error of a library names no file. |
 | Correction | The summary of `--back` said that a supported KiCad is not tested, because a way back has no target. It does not name such a KiCad now. |
 | Board index | The index reads the format number from the same first lists as the reader of the board. Both use the last `version` before the first list that is not part of the header. A format without `"index": false` has the same result as before. |
+| Trial with KiCad 11.0.0-rc1 | On 2026-12-23, `kicad-cli` of the candidate saved all sheets, one child sheet, a footprint library and a symbol library of a test project. Each case gave the explanation, and the offered way back worked. These files are not in the repository. |
 | Assertions | The files have no `assert`. The desktop exception for rule 5 applies. |
 
 ### Exceptions
