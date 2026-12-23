@@ -1,0 +1,321 @@
+{
+  "schema": "copperline.layout-profile.v1",
+  "id": "copperline-starter",
+  "revision": "0.1.0",
+  "sources": [
+    {
+      "id": "ott-2009",
+      "title": "Henry W. Ott, Electromagnetic Compatibility Engineering, Wiley, 2009"
+    },
+    {
+      "id": "zheng-2019",
+      "title": "Junqi Zheng, Electromagnetic Compatibility (EMC) Design and Test Case Analysis, Wiley, 2019"
+    },
+    {
+      "id": "ganssle-2008",
+      "title": "Jack Ganssle and others, Embedded Hardware: Know It All, Newnes, 2008"
+    },
+    {
+      "id": "ashby-2008",
+      "title": "Darren Ashby and others, Circuit Design: Know It All, Newnes, 2008"
+    }
+  ],
+  "rules": [
+    {
+      "rule": "decoupling.loop_inductance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 11.7",
+          "statement": "The connection of the capacitor sets most of its inductance. The examples are for one size of capacitor, so they are not a limit."
+        }
+      ]
+    },
+    {
+      "rule": "decoupling.thin_connection",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 11.7",
+          "statement": "Vias are at the side or the end of the pad, without a thin trace between.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "decoupling.value_ratio",
+      "reason": "Values that are far apart can resonate with each other. The data sheet of the part can require other values.",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 11.4",
+          "statement": "Capacitors in parallel have the same value, or values within two to one.",
+          "max": 2,
+          "unit": "ratio"
+        },
+        {
+          "chosen": false,
+          "source": "zheng-2019",
+          "locator": "case number not recorded",
+          "statement": "Some circuits use 0.1 uF together with 1 nF. Their ratio is 100.",
+          "max": 100,
+          "unit": "ratio"
+        }
+      ]
+    },
+    {
+      "rule": "oscillator.plane_edge_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1, or Zheng 2019, cases 63, 70 and 71 (find which one gives this limit)",
+          "statement": "The oscillator stays away from the edge of its ground plane.",
+          "min": 10,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "oscillator.connector_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1, or Zheng 2019, cases 63, 70 and 71 (find which one gives this limit)",
+          "statement": "The oscillator stays away from the area of the connectors.",
+          "min": 13,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "oscillator.ground_gaps",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1, or Zheng 2019, cases 63, 70 and 71 (find which one gives this limit)",
+          "statement": "Connected ground copper is beneath the oscillator.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "oscillator.signals_beneath",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1, or Zheng 2019, cases 63, 70 and 71 (find which one gives this limit)",
+          "statement": "No other signal is beneath the oscillator.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "oscillator.signal_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1, or Zheng 2019, cases 63, 70 and 71 (find which one gives this limit)",
+          "statement": "No other signal is near the oscillator.",
+          "min": 7.6,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "return.plane_crossings",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.3",
+          "statement": "No fast trace crosses a split or a slot of its reference plane.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "return.missing_ground_via",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.3",
+          "statement": "A fast trace that changes its reference plane has a ground via between the two planes.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "return.unconnected_copper",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.3",
+          "statement": "The board has no copper that connects to nothing.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "return.ground_splits",
+      "reason": "One plane keeps the return current beneath each trace. Split it only for isolation, or if the data sheet requires it.",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "sections 17.1 to 17.4",
+          "statement": "One ground plane without splits has separate areas for analog and digital parts.",
+          "max": 0,
+          "unit": "count"
+        },
+        {
+          "chosen": false,
+          "source": "ashby-2008",
+          "locator": "locator not recorded",
+          "statement": "The analog and the digital ground are separate planes."
+        }
+      ]
+    },
+    {
+      "rule": "stackup.plane_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.4",
+          "statement": "Each signal layer is beside a plane.",
+          "max": 0.25,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "stackup.asymmetry",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.4",
+          "statement": "The build is symmetrical.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "critical.clock_edge_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.1",
+          "statement": "A fast trace stays away from the board edge by a multiple of its height above the plane.",
+          "min": 20,
+          "unit": "plane_height"
+        }
+      ]
+    },
+    {
+      "rule": "critical.reset_edge_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "zheng-2019",
+          "locator": "case 58",
+          "statement": "A sensitive trace stays away from the board edge.",
+          "min": 10,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "critical.layers",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ott-2009",
+          "locator": "section 16.3",
+          "statement": "A fast trace uses one layer if possible, or two layers beside the same plane. This is a preference and not a limit."
+        }
+      ]
+    },
+    {
+      "rule": "critical.guard_ring_gaps",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ganssle-2008",
+          "locator": "appendix C",
+          "statement": "A closed ring at the voltage of the input is around a high-impedance input.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "heat.sensitive_distance",
+      "views": [
+        {
+          "chosen": true,
+          "source": "ashby-2008",
+          "locator": "section 43.4",
+          "statement": "Hot parts stay away from electrolytic capacitors and precision parts. The source gives no number."
+        }
+      ]
+    },
+    {
+      "rule": "protection.path_order",
+      "views": [
+        {
+          "chosen": true,
+          "source": "zheng-2019",
+          "locator": "cases 62 and 72",
+          "statement": "The path goes from the connector to the protection part and then to the circuit.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "rule": "protection.trace_width",
+      "views": [
+        {
+          "chosen": true,
+          "source": "zheng-2019",
+          "locator": "cases 62 and 72",
+          "statement": "The trace of the protection part can carry the surge current.",
+          "min": 0.25,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "rule": "protection.filter_coupling",
+      "views": [
+        {
+          "chosen": true,
+          "source": "zheng-2019",
+          "locator": "case 60",
+          "statement": "No copper beneath a common-mode choke couples its two sides.",
+          "max": 0,
+          "unit": "count"
+        }
+      ]
+    }
+  ]
+}

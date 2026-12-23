@@ -53,7 +53,7 @@ typedef struct {
  * must confirm these connections after it fills the zones again.
  *
  * outside is the number of tracks and vias that are not used, because they leave
- * the board outline or enter a hole. They have added = false, and the counts are
+ * the board outline or enter a hole. It is always 0 without drop_outside. They have added = false, and the counts are
  * without them. */
 typedef struct {
     uint32_t wires;

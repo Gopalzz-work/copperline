@@ -435,12 +435,22 @@ static bool mark_added(const Check *check)
 }
 
 /* Freerouting can put copper over the edge near a pad at the edge, or in a zone that
- * is larger than the board. That copper is not used. */
-static void leave_out(const Check *check, bool *added, uint32_t *count)
+ * is larger than the board. That copper is never used. */
+typedef struct {
+    uint32_t line;
+    uint32_t net;
+} Place;
+
+static bool leave_out(const Check *check, const Place *place, bool *added, uint32_t *count)
 {
+    if (!check->job->drop_outside) {
+        return refuse_at(check, place->line, place->net, "session_outline",
+            "The router session has copper outside the board.");
+    }
     *added = false;
     *count -= 1U;
     check->result->outside++;
+    return true;
 }
 
 static bool foreign_net(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
@@ -524,7 +534,8 @@ static bool check_wire(const Check *check, CpSesWire *wire)
         return kept_out(check, wire->line, wire->net);
     }
     if (!cp_ses_on_board(check->job, &shape)) {
-        leave_out(check, &wire->added, &check->result->wires);
+        const Place place = {wire->line, wire->net};
+        return leave_out(check, &place, &wire->added, &check->result->wires);
     }
     return true;
 }
@@ -550,7 +561,8 @@ static bool check_via(const Check *check, CpSesVia *via)
         return kept_out(check, via->line, via->net);
     }
     if (!cp_ses_on_board(check->job, &shape)) {
-        leave_out(check, &via->added, &check->result->vias);
+        const Place place = {via->line, via->net};
+        return leave_out(check, &place, &via->added, &check->result->vias);
     }
     return true;
 }

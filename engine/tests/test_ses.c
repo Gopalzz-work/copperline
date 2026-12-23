@@ -943,11 +943,13 @@ static void test_layers(void)
     check((bool)(session.net == 2U && session.line > 0U), "the position of the layer");
 }
 
-/* Copper over the edge is not used, and all other copper is. */
+/* Copper over the edge refuses the session, or only that copper is not used. */
 static void expect_outside(const char *replacement, uint32_t outside, const char *label)
 {
     CpDsnJob job = test_job();
     change(original, "(net n0", "(net n0", replacement);
+    expect_job(&job, changed, outside > 0U ? "session_outline" : NULL, label);
+    job.drop_outside = true;
     expect_job(&job, changed, NULL, label);
     check(result.outside == outside, label);
     uint32_t used = 0U;
@@ -968,6 +970,9 @@ static void test_outline(void)
     /* The only track between the pads of n0 leaves the board and returns. */
     change(original, "(net n0", "195000 -150000", "195000 -150000\n 195000 -210000\n"
            " 185000 -210000\n 185000 -150000");
+    expect_job(&job, changed, "session_outline", "a track that leaves the board is refused");
+    check((bool)(session.net == 0U && session.line > 0U), "the position of the track");
+    job.drop_outside = true;
     expect_job(&job, changed, NULL, "a track that leaves the board");
     check((bool)(result.outside == 3U && result.unrouted == 1U && open_nets[0] == 1U),
           "the net has a missing connection");

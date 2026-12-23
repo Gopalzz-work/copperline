@@ -173,7 +173,7 @@ static void close_item(Expression *work)
     }
 }
 
-static void open_item(Expression *work, StateKind kind, uint32_t character)
+static void open_item(Expression *work, StateKind kind, uint32_t character) // NOLINT(bugprone-easily-swappable-parameters)
 {
     close_item(work);
     int state = add_state(work, kind);
@@ -490,6 +490,20 @@ static bool accepts(const Expression *work, const State *state, uint32_t charact
     }
 }
 
+/* Move each state over one character. */
+static void step_over(const Expression *work, const StateSet *from, uint32_t character,
+                      StateSet *to)
+{
+    clear_set(to);
+    for (size_t i = 0U; i < from->count; ++i) {
+        const State *state = &work->states[from->list[i]];
+        if (accepts(work, state, character)) {
+            put_state(to, state->next);
+        }
+    }
+    follow(work, to);
+}
+
 static bool run_expression(const Expression *work, const char *name)
 {
     StateSet sets[2];
@@ -499,18 +513,9 @@ static bool run_expression(const Expression *work, const char *name)
     put_state(&sets[0], 0);
     follow(work, &sets[0]);
     for (size_t at = 0U; at < len;) {
-        const StateSet *from = &sets[now];
-        StateSet *to = &sets[1U - now];
         uint32_t character = 0U;
         at += next_character(&name[at], len - at, &character);
-        clear_set(to);
-        for (size_t i = 0U; i < from->count; ++i) {
-            const State *state = &work->states[from->list[i]];
-            if (accepts(work, state, character)) {
-                put_state(to, state->next);
-            }
-        }
-        follow(work, to);
+        step_over(work, &sets[now], character, &sets[1U - now]);
         now = 1U - now;
     }
     for (size_t i = 0U; i < sets[now].count; ++i) {
@@ -591,7 +596,7 @@ CpDsnMatch cp_dsn_bus_member(const char *text, char member[CP_DSN_PATTERN_CAP])
 
 /* ---- Complete match ---------------------------------------------------- */
 
-static CpDsnMatch match_expression(const char *pattern, const char *name)
+static CpDsnMatch match_expression(const char *pattern, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
 {
     /* The structure is small enough for the stack. */
     Expression work;

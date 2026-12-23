@@ -136,12 +136,15 @@ static void write_outline(const CpDsnJob *job, CpText *out)
     }
 }
 
-/* The name of the clearance class for one distance. */
+/* The name of the clearance class for one distance, or nothing for the distance of
+ * the net class. */
 static void add_clearance_class(CpText *out, int32_t clearance)
 {
-    cp_text_add(out, " (clearance_class c");
-    cp_text_uint(out, (uint64_t)cp_dsn_grid(clearance));
-    cp_text_char(out, ')');
+    if (clearance > 0) {
+        cp_text_add(out, " (clearance_class c");
+        cp_text_uint(out, (unsigned long long)cp_dsn_grid(clearance));
+        cp_text_char(out, ')');
+    }
 }
 
 static void add_clearance_rule(CpText *out, int32_t clearance, int32_t *last)
@@ -150,7 +153,7 @@ static void add_clearance_rule(CpText *out, int32_t clearance, int32_t *last)
         cp_text_add(out, " (clearance");
         add_length(out, clearance);
         cp_text_add(out, " (type default_c");
-        cp_text_uint(out, (uint64_t)cp_dsn_grid(clearance));
+        cp_text_uint(out, (unsigned long long)cp_dsn_grid(clearance));
         cp_text_add(out, "))");
         *last = clearance;
     }
@@ -168,9 +171,7 @@ static void write_keepout(const CpDsnJob *job, uint32_t index, CpText *out)
             add_id(out, name, index);
             cp_text_char(out, ' ');
             add_shape(out, job, &area->shape, layer, job->origin);
-            if (area->clearance > 0) {
-                add_clearance_class(out, area->clearance);
-            }
+            add_clearance_class(out, area->clearance);
             cp_text_add(out, ")\n");
         }
     }
@@ -250,6 +251,19 @@ static void write_structure(const CpDsnJob *job, CpText *out)
     cp_text_add(out, "  )\n");
 }
 
+static void write_pin_classes(const CpDsnJob *job, const CpDsnComponent *component,
+                              CpText *out)
+{
+    for (uint32_t i = 0U; i < component->pad_count; ++i) {
+        uint32_t pad = component->first_pad + i;
+        if (job->pads[pad].clearance > 0) {
+            add_id(out, " (pin ", pad);
+            add_clearance_class(out, job->pads[pad].clearance);
+            cp_text_char(out, ')');
+        }
+    }
+}
+
 static void write_placement(const CpDsnJob *job, CpText *out)
 {
     cp_text_add(out, "  (placement\n");
@@ -257,14 +271,7 @@ static void write_placement(const CpDsnJob *job, CpText *out)
         add_id(out, "    (component i", i);
         add_id(out, " (place c", i);
         cp_text_add(out, " 0 0 front 0");
-        for (uint32_t k = 0U; k < job->components[i].pad_count; ++k) {
-            uint32_t pad = job->components[i].first_pad + k;
-            if (job->pads[pad].clearance > 0) {
-                add_id(out, " (pin ", pad);
-                add_clearance_class(out, job->pads[pad].clearance);
-                cp_text_char(out, ')');
-            }
-        }
+        write_pin_classes(job, &job->components[i], out);
         cp_text_add(out, "))\n");
     }
     cp_text_add(out, "  )\n");

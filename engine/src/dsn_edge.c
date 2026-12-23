@@ -164,19 +164,29 @@ static uint32_t leftmost(const CpDsnContour *contours, uint32_t count,
     for (uint32_t i = 0U; i < count; ++i) {
         for (uint32_t k = 0U; k < contours[i].point_count; ++k) {
             int32_t x = points[contours[i].first_point + k].x;
-            if (x < left) {
-                left = x;
-                best = i;
-            }
+            best = x < left ? i : best;
+            left = x < left ? x : left;
         }
     }
     return best;
 }
 
+static bool is_inside(const CpDsnContour *hole, const CpDsnContour *outer,
+                      const CpBoardPoint *points)
+{
+    for (uint32_t i = 0U; i < hole->point_count; ++i) {
+        if (!cp_ses_inside(&points[outer->first_point], outer->point_count,
+                           points[hole->first_point + i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* All other contours must be holes in the outer one. */
 static bool find_outer(CpDsnBuild *build)
 {
-    CpDsnContour *contours = (CpDsnContour *)(void *)build->lists[CP_DSN_LIST_CONTOURS].bytes;
+    CpDsnContour *contours = build->lists[CP_DSN_LIST_CONTOURS].bytes;
     const CpDsnList *list = &build->lists[CP_DSN_LIST_POINTS];
     const CpBoardPoint *points = cp_dsn_points(build);
     uint32_t count = build->lists[CP_DSN_LIST_CONTOURS].count;
@@ -189,12 +199,8 @@ static bool find_outer(CpDsnBuild *build)
     }
     contours[outer].hole = false;
     for (uint32_t i = 0U; i < count; ++i) {
-        for (uint32_t k = 0U; i != outer && k < contours[i].point_count; ++k) {
-            if (!cp_ses_inside(&points[contours[outer].first_point],
-                               contours[outer].point_count,
-                               points[contours[i].first_point + k])) {
-                return false;
-            }
+        if (i != outer && !is_inside(&contours[i], &contours[outer], points)) {
+            return false;
         }
     }
     return true;

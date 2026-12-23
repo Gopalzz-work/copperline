@@ -15,11 +15,12 @@
  *     cp_dsn_rules_read(&rules, project_text, project_len, &error)
  *     cp_dsn_board_job(&index, &rules, &request, &memory, &board, &error)
  *
- * The job is accepted by cp_dsn_job_check. It never permits copper that the
- * board or the net classes forbid, but it can forbid more. It does not know the
- * custom rules (.kicad_dru), the layer "Margin", the openings of the solder mask
- * and the distance between two new holes. Thus always check the routed board with
- * KiCad. */
+ * The job is accepted by cp_dsn_job_check. Its drop_outside is true: the caller
+ * can set it to false to refuse a session with copper over the edge. It never
+ * permits copper that the board or the net classes forbid, but it can forbid
+ * more. It does not know the custom rules (.kicad_dru), the layer "Margin", the
+ * openings of the solder mask and the distance between two new holes. Thus
+ * always check the routed board with KiCad. */
 
 /* The reason that the router gets a net or not. The router never gets a net
  * that has copper which it cannot connect correctly. */

@@ -165,6 +165,9 @@ typedef struct {
     uint32_t plane_count;
     const CpBoardPoint *points;
     uint32_t point_count;
+    /* What to do with a new track or via that leaves the board. If false, the
+     * complete session is refused. If true, only this copper is not used. */
+    bool drop_outside;
 } CpDsnJob;
 
 /* Check every index, count and length of a job. The other functions need a job

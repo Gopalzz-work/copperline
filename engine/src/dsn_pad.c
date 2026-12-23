@@ -111,8 +111,8 @@ static int32_t pad_clearance(const CpDsnBuild *build, const CpBoardPad *pad,
 
 static const CpDsnCopper *pad_copper(const CpDsnBuild *build, uint32_t first)
 {
-    const unsigned char *bytes = build->lists[CP_DSN_LIST_COPPER].bytes;
-    return &((const CpDsnCopper *)(const void *)bytes)[first];
+    const CpDsnCopper *copper = build->lists[CP_DSN_LIST_COPPER].bytes;
+    return &copper[first];
 }
 
 /* A place for the end of a track. */
@@ -134,7 +134,7 @@ static bool lands(const CpDsnBuild *build, const Landing *landing, CpBoardPoint 
         return true;
     }
     CpSesShape end = {&point, 1U, (double)landing->width / 2.0, false, false};
-    board.contours = (const CpDsnContour *)(const void *)contours->bytes;
+    board.contours = contours->bytes;
     board.contour_count = contours->count;
     board.points = cp_dsn_points(build);
     return cp_ses_on_board(&board, &end);
@@ -154,8 +154,9 @@ static bool find_landing(const CpDsnBuild *build, const Landing *landing,
     double wide = (double)pad->box.max.x - (double)pad->box.min.x;
     double high = (double)pad->box.max.y - (double)pad->box.min.y;
     for (uint32_t i = 0U; i < (uint32_t)PLACES * (uint32_t)PLACES; ++i) {
+        uint32_t row = i / (uint32_t)PLACES;
         double part_x = ((double)(i % (uint32_t)PLACES) + 0.5) / (double)PLACES;
-        double part_y = ((double)(i / (uint32_t)PLACES) + 0.5) / (double)PLACES;
+        double part_y = ((double)row + 0.5) / (double)PLACES;
         CpBoardPoint point = {cp_dsn_whole((double)pad->box.min.x + wide * part_x),
                               cp_dsn_whole((double)pad->box.min.y + high * part_y)};
         double x = (double)point.x - (double)middle.x;
@@ -269,23 +270,30 @@ static bool add_pad(CpDsnBuild *build, uint32_t index)
     return true;
 }
 
+static bool add_footprint(CpDsnBuild *build, const CpBoardFootprint *footprint)
+{
+    CpDsnComponent part = {build->lists[CP_DSN_LIST_PADS].count, 0U};
+    /* A footprint can have a long text, so read it one time for all its pads. */
+    build->part_clearance = 0;
+    (void)cp_dsn_own_clearance(build, &footprint->source, &build->part_clearance);
+    for (uint32_t i = 0U; i < footprint->pad_count; ++i) {
+        if (!add_pad(build, footprint->first_pad + i)) {
+            return false;
+        }
+    }
+    part.pad_count = build->lists[CP_DSN_LIST_PADS].count - part.first_pad;
+    if (part.pad_count > 0U) {
+        cp_dsn_put(build, CP_DSN_LIST_COMPONENTS, &part);
+    }
+    return true;
+}
+
 bool cp_dsn_pads(CpDsnBuild *build)
 {
     const CpBoardIndex *index = build->index;
     for (uint32_t i = 0U; i < index->counts.footprints; ++i) {
-        const CpBoardFootprint *footprint = &index->footprints[i];
-        CpDsnComponent part = {build->lists[CP_DSN_LIST_PADS].count, 0U};
-        /* A footprint can have a long text, so read it one time for all its pads. */
-        build->part_clearance = 0;
-        (void)cp_dsn_own_clearance(build, &footprint->source, &build->part_clearance);
-        for (uint32_t k = 0U; k < footprint->pad_count; ++k) {
-            if (!add_pad(build, footprint->first_pad + k)) {
-                return false;
-            }
-        }
-        part.pad_count = build->lists[CP_DSN_LIST_PADS].count - part.first_pad;
-        if (part.pad_count > 0U) {
-            cp_dsn_put(build, CP_DSN_LIST_COMPONENTS, &part);
+        if (!add_footprint(build, &index->footprints[i])) {
+            return false;
         }
     }
     return true;

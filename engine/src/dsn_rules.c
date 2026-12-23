@@ -54,8 +54,8 @@ typedef struct {
 } PlaceRow;
 
 typedef struct {
-    Place place;
     const char *key;
+    Place place;
     Field field;
 } FieldRow;
 
@@ -63,7 +63,6 @@ typedef struct {
  * its range becomes the replacement. */
 typedef struct {
     const char *key;
-    size_t offset;
     int32_t standard;
     int32_t replacement;
     int32_t lowest;
@@ -105,30 +104,30 @@ static const PlaceRow PLACES[] = {
 };
 
 static const FieldRow FIELDS[] = {
-    {PLACE_META, "version", FIELD_VERSION},
-    {PLACE_CLASS, "name", FIELD_NAME},
-    {PLACE_CLASS, "priority", FIELD_PRIORITY},
-    {PLACE_CLASS, "clearance", FIELD_CLEARANCE},
-    {PLACE_CLASS, "track_width", FIELD_TRACK},
-    {PLACE_CLASS, "via_diameter", FIELD_VIA},
-    {PLACE_CLASS, "via_drill", FIELD_DRILL},
-    {PLACE_PATTERN, "pattern", FIELD_PATTERN},
-    {PLACE_PATTERN, "netclass", FIELD_CLASS_NAME}
+    {"version", PLACE_META, FIELD_VERSION},
+    {"name", PLACE_CLASS, FIELD_NAME},
+    {"priority", PLACE_CLASS, FIELD_PRIORITY},
+    {"clearance", PLACE_CLASS, FIELD_CLEARANCE},
+    {"track_width", PLACE_CLASS, FIELD_TRACK},
+    {"via_diameter", PLACE_CLASS, FIELD_VIA},
+    {"via_drill", PLACE_CLASS, FIELD_DRILL},
+    {"pattern", PLACE_PATTERN, FIELD_PATTERN},
+    {"netclass", PLACE_PATTERN, FIELD_CLASS_NAME}
 };
 
 static const MinimumRow MINIMUMS[] = {
-    {"min_clearance", offsetof(CpDsnMinimums, clearance), 0, 0, 0, 25000000},
-    {"min_track_width", offsetof(CpDsnMinimums, track_width), 200000, 200000, 0, 25000000},
-    {"min_via_annular_width", offsetof(CpDsnMinimums, via_ring), 100000, 500000, 0,
+    {"min_clearance", 0, 0, 0, 25000000},
+    {"min_track_width", 200000, 200000, 0, 25000000},
+    {"min_via_annular_width", 100000, 500000, 0,
      25000000},
-    {"min_via_diameter", offsetof(CpDsnMinimums, via_size), 500000, 500000, 0, 25000000},
-    {"min_through_hole_diameter", offsetof(CpDsnMinimums, hole_size), 300000, 300000, 0,
+    {"min_via_diameter", 500000, 500000, 0, 25000000},
+    {"min_through_hole_diameter", 300000, 300000, 0,
      25000000},
-    {"min_hole_to_hole", offsetof(CpDsnMinimums, hole_to_hole), 250000, 250000, 0,
+    {"min_hole_to_hole", 250000, 250000, 0,
      10000000},
-    {"min_hole_clearance", offsetof(CpDsnMinimums, hole_clearance), 250000, 250000, 0,
+    {"min_hole_clearance", 250000, 250000, 0,
      100000000},
-    {"min_copper_edge_clearance", offsetof(CpDsnMinimums, edge_clearance), 500000, 500000,
+    {"min_copper_edge_clearance", 500000, 500000,
      -10000, 25000000}
 };
 
@@ -159,10 +158,15 @@ static bool bad_file(const Reader *reader)
                   "Open the project in KiCad and save it.");
 }
 
+/* The order is that of MINIMUMS. */
 static void set_minimum(CpDsnMinimums *minimums, const MinimumRow *row, int32_t value)
 {
-    unsigned char *base = (unsigned char *)minimums;
-    memcpy(&base[row->offset], &value, sizeof value);
+    int32_t *const values[] = {
+        &minimums->clearance, &minimums->track_width, &minimums->via_ring,
+        &minimums->via_size, &minimums->hole_size, &minimums->hole_to_hole,
+        &minimums->hole_clearance, &minimums->edge_clearance
+    };
+    *values[row - MINIMUMS] = value;
 }
 
 static void standard_minimums(CpDsnMinimums *minimums)

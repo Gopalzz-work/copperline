@@ -87,7 +87,7 @@ static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
 }
 
 /* The number of letters in the longest line, and the number of lines. */
-static void measure_text(const char *text, uint32_t *letters, uint32_t *lines)
+static void measure_text(const char *text, uint32_t *letters, uint32_t *lines) // NOLINT(bugprone-easily-swappable-parameters)
 {
     uint32_t count = 0U;
     *letters = 0U;

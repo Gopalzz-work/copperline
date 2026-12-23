@@ -431,8 +431,8 @@ static bool route_job(const Route *route)
     if (!request_ok(route) || !route_in_stage(route)) {
         return false;
     }
-    report->outcome = report->copper.unrouted == 0U ? CP_ROUTER_COMPLETE
-                                                    : CP_ROUTER_PARTIAL;
+    report->outcome = report->copper.unrouted == 0U && report->copper.outside == 0U
+        ? CP_ROUTER_COMPLETE : CP_ROUTER_PARTIAL;
     return true;
 }
 

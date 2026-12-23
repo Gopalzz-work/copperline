@@ -23,7 +23,8 @@ typedef enum {
      * connections. copper.by_zones of them are true only if the zones
      * connect. */
     CP_ROUTER_COMPLETE = 2,
-    /* Copperline accepted the session. Some connections are still missing. */
+    /* Copperline accepted the session. Some connections are still missing, or
+     * some copper of the session was not used (copper.outside). */
     CP_ROUTER_PARTIAL = 3
 } CpRouterOutcome;
 

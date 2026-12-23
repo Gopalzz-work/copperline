@@ -54,7 +54,7 @@ static uint32_t corner_parts(int32_t radius)
 /* Add a round corner. quarter 0 is at the right and down, and then clockwise on
  * the screen. */
 static void add_round(CpDsnBuild *build, const Place *place, CpBoardPoint inner,
-                      int32_t radius, uint32_t quarter)
+                      int32_t radius, uint32_t quarter) // NOLINT(bugprone-easily-swappable-parameters)
 {
     uint32_t parts = corner_parts(radius);
     double step = HALF_PI / (double)parts;
