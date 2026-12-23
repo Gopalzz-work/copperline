@@ -211,9 +211,10 @@ bool cp_sim_stage_publish(CpSimStage *stage, CpError *error)
         return io_error(error, "publish_failed",
                         "The output directory cannot get its final name.");
     }
-    return (bool)(close_refs(stage)
-                  || io_error(error, "write_failed",
-                      "A directory cannot be closed after publication."));
+    /* The evidence is complete and has its name. An error here would tell the
+     * caller that it does not exist. */
+    (void)close_refs(stage);
+    return true;
 }
 
 bool cp_sim_stage_close(CpSimStage *stage, CpError *error)
@@ -387,18 +388,26 @@ bool cp_sim_tool_find(CpSimTool *tool, const char *variable, // NOLINT(bugprone-
                                 "The simulator is not installed."));
 }
 
-/* A clock that fails must not remove the limit. */
-static bool time_left(CpSimTool *tool)
+/* The time limit of the next run in milliseconds, or 0 if the time of all runs
+ * is used. A clock that fails must not remove the limit. */
+static unsigned next_timeout(CpSimTool *tool)
 {
+    const uint64_t total = (uint64_t)CP_SIM_TOTAL_MS;
     uint64_t now = 0U;
     if (!cp_platform_clock_ms(&now)) {
-        return false;
+        return 0U;
     }
     if (tool->started == 0U) {
         tool->started = now;
     }
-    return (bool)(now >= tool->started
-                  && now - tool->started < (uint64_t)CP_SIM_TOTAL_MS);
+    if (now < tool->started || now - tool->started >= total) {
+        return 0U;
+    }
+    const unsigned left = (unsigned)(total - (now - tool->started));
+    if (left < (unsigned)CP_MIN_TIMEOUT_MS) {
+        return 0U;
+    }
+    return left < tool->timeout_ms ? left : tool->timeout_ms;
 }
 
 CpSpawnResult cp_sim_tool_run(CpSimTool *tool, const char *const *argv,
@@ -407,10 +416,11 @@ CpSpawnResult cp_sim_tool_run(CpSimTool *tool, const char *const *argv,
     tool->print[0] = '\0';
     tool->print_length = 0U;
     tool->exit_code = 0;
-    if (!time_left(tool)) {
+    const unsigned timeout_ms = next_timeout(tool);
+    if (timeout_ms == 0U) {
         return CP_SPAWN_TIMEOUT;
     }
-    return cp_platform_spawn_capture(argv, tool->timeout_ms, protected_root,
+    return cp_platform_spawn_capture(argv, timeout_ms, protected_root,
         NULL, tool->print, sizeof tool->print, &tool->print_length,
         &tool->exit_code);
 }
