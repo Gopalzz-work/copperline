@@ -266,7 +266,7 @@ static void read_back_drill(CpBoardBuilder *builder, BackDrill *drill)
 }
 
 /* The drill goes through each layer between its two ends. */
-static void add_drill(const CpBoardIndex *index, const BackDrill *drill,
+static void add_drill(const CpBoardIndex *index, const BackDrill *drill, bool tertiary,
                       CpBoardDrills *drills)
 {
     Pair pair = copper_pair(index, drill->ends);
@@ -274,15 +274,18 @@ static void add_drill(const CpBoardIndex *index, const BackDrill *drill,
         CpBoardLayerSet removed = cp_board_layer_range(pair.top, pair.bottom + 1U);
         drills->layers.bits[0] |= removed.bits[0];
         drills->layers.bits[1] |= removed.bits[1];
-        drills->size = drill->size > drills->size ? drill->size : drills->size;
+        if (drill->size > drills->size) {
+            drills->size = drill->size;
+            drills->tertiary = tertiary;
+        }
     }
 }
 
 static CpBoardDrills all_drills(const CpBoardIndex *index, const Stack *stack)
 {
-    CpBoardDrills drills = {{{0U, 0U}}, 0, stack->machined};
-    add_drill(index, &stack->second, &drills);
-    add_drill(index, &stack->third, &drills);
+    CpBoardDrills drills = {{{0U, 0U}}, 0, stack->machined, false};
+    add_drill(index, &stack->second, false, &drills);
+    add_drill(index, &stack->third, true, &drills);
     return drills;
 }
 
@@ -595,6 +598,17 @@ static void correct_pad(CpBoardPad *pad, Stack *stack)
     }
 }
 
+/* KiCad gives a plated hole copper on each copper layer, also when the file has
+ * only some of them. */
+static void add_plated_layers(const CpBoardIndex *index, CpBoardPad *pad)
+{
+    if (pad->type == CP_BOARD_PAD_THRU_HOLE) {
+        CpBoardLayerSet copper = cp_board_layer_range(0U, index->copper_count);
+        pad->layers.bits[0] |= copper.bits[0];
+        pad->layers.bits[1] |= copper.bits[1];
+    }
+}
+
 void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
                        const CpBoardFootprint *parent)
 {
@@ -620,6 +634,7 @@ void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
     pad.source.end = (uint32_t)builder->lexer.pos;
     pad.position = cp_board_place(parent, pad.position);
     correct_pad(&pad, &stack);
+    add_plated_layers(builder->index, &pad);
     Place place = {pad.position, pad.angle, pad.layers};
     pad.unused = stack.unused;
     pad.drills = all_drills(builder->index, &stack);
