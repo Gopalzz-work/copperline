@@ -201,6 +201,26 @@ sources=(
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/sim_result.c
+  engine/src/sim_report.c
+  engine/src/sim_tool.c
+  engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_notes.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_run.c
+  engine/src/simulate_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

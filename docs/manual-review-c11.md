@@ -330,6 +330,25 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #20 inventory and evidence
+
+This section records the additions of ticket #20. It does not claim approval. The table has the numbers of the ticket alone. After the merge with tickets #13, #14, #16 and #18 there are 170 owned production C sources, 112 headers, 169 static and coverage sources, and 34 modes of `fuzz_replay`. The program then has about 1,062 MB of zero storage.
+
+| Item | Inventory after ticket #20 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 109 | 89 before ticket #20 plus 20: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_syntax.c`, `spice_expression.c`, `spice_element.c`, `spice_source.c`, `spice_names.c`, `spice_scope.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
+| Headers | 80 | 68 before ticket #20 plus 12: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_syntax.h`, `spice_expression.h`, `spice_element.h`, `spice_names.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
+| Owned static and coverage sources | 107 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy and the netlist are those of the schematic check (`cp_check_netlist`). The requirements loader, the JSON tree, the spawn adapter and the publication of a directory are the existing ones. `platform/` is not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static, and the command uses the storage of the schematic check. The program has about 820 MB of zero storage. The system gives memory only for the pages that a run uses.
+- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate circuit` has 23624 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). No frame is above 16384 bytes. MSVC was not measured.
+- **Floating point:** a measured value is a `double` until its comparison. It is then rounded to a millionth of the unit of the limit. A value that is not finite never has a result (CERT FLP03-C and FLP04-C). The numbers in the input of ngspice are integers with an exponent.
+- **Child process:** ngspice gets four environment variables, which are restored later. It gets no start file of the user, and no text of a model or a bench without a filter (CERT STR02-C and ENV03-C).
+- **Accepted risk:** ngspice is not isolated by the system. The time, the memory and the size of its files are limited as for `kicad-cli`. The hashes find accidental changes only.
+- Local evidence includes a build with GCC and with Clang, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, all tests with KiCad 10.0.9 and ngspice 42, the `fuzz_replay`, libFuzzer runs with more than 24 million inputs for the model reader, comparisons of the model reader with ngspice 42, and deliberate errors in the guards.
+- The complete case with recorded answers also ran with a Windows build of MinGW in Wine. The Windows program `ngspice_con` was not tested. AFL++ did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

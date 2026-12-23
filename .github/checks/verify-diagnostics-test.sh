@@ -112,7 +112,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
   unit_relayout installed_relayout installed_relayout_real_kicad \
   installed_schematic_real_check \
-  installed_constraints_real_kicad)
+  installed_constraints_real_kicad \
+  unit_sim_result unit_spice_data unit_spice_bench \
+  installed_simulate_circuit \
+  installed_simulate_real)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -162,6 +165,9 @@ write_pass_logs() {
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
     pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
     pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+    sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+    spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+    spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

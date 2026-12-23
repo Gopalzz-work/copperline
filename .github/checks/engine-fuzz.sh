@@ -123,6 +123,9 @@ modes=(
   expectation
   sheet-marks
   constraint-model
+  circuit-bench
+  spice-model
+  spice-raw
 )
 : > "$out/replay.log"
 mode_json=""

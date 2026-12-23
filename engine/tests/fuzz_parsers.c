@@ -8,6 +8,7 @@
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
  *   netlist-xml rules-json expectation sheet-marks constraint-model
+ *   circuit-bench spice-model spice-raw
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -31,6 +32,7 @@
  * constraint-model loads the input as a constraint model or as a process
  * profile, with fixed files for the rest. It accepts each review, evaluates all
  * rules, and writes the report and both KiCad files.
+ * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -71,6 +73,7 @@
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
 #include "../src/text.h"
+#include "fuzz_simulate.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -908,7 +911,8 @@ int main(int argc, char **argv)
         fuzz_reference_design(fuzz_input, len, &sink);
     } else if (mode_is(mode, "reference-binding")) {
         fuzz_reference_binding(fuzz_input, len, &sink);
-    } else if (!fuzz_part_mode(mode, len, &sink)) {
+    } else if (!fuzz_part_mode(mode, len, &sink)
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {
