@@ -89,6 +89,7 @@ A check that measures an obligation gets its objects by role:
 - **Relays:** if no diode or transistor shows the coil, the match is only possible.
 - **Memory lanes:** at most 64 lanes of one IC. If two nets have the name of the same line, the lane is only possible.
 - **Transistors back to back** between two supplies are a switch, so they get no gate loop.
+- **Test points on a sense line** are not named, because nothing shows if a test point is on the sense line or on the power path. An engineer adds them to the obligation if a check counts their copper.
 - **Shunts in parallel:** each one has the obligations of the sense lines. The loop of the converter goes through the first by reference.
 - **Capacitors of a floating supply**, such as that of a high-side gate driver, get no obligation for decoupling, because their other end is a switch net and not ground.
 - **Limits of one circuit:** 32 transistors and diodes at one switch net, two supplies that its diodes go to, four ICs that measure at one resistor, four load capacitors on one net of a crystal, 48 connector pins on one protected net, and 12 sentences of evidence. A circuit with more has a sentence in `missing`.
