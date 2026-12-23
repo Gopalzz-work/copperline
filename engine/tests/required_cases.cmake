@@ -72,6 +72,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_tx_faults
   installed_tx
   unit_kicad_readers
+  unit_sheet_merge
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

@@ -136,6 +136,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/tx_run.c
   engine/src/project_tx.c
   engine/src/tx_cli.c
+  engine/src/sheet_merge.c
+  engine/src/sheet_merge_class.c
+  engine/src/sheet_merge_hash.c
+  engine/src/sheet_merge_item.c
+  engine/src/sheet_merge_read.c
+  engine/src/sheet_merge_write.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -437,7 +443,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation preview project_tx)
+      snapshot_compare expectation preview project_tx sheet_merge)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)

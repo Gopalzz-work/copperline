@@ -137,6 +137,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
@@ -257,6 +258,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
@@ -297,7 +299,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_snapshot_compare \
   unit_expectation \
   unit_project_tx unit_tx_faults installed_tx \
-  unit_kicad_readers \
+  unit_kicad_readers unit_sheet_merge \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_check)
 case "$(uname -s)" in
@@ -336,6 +338,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done

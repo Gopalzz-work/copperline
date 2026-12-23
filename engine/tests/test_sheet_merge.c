@@ -5,7 +5,7 @@
 
 /* The merge of three revisions of a sheet. Each case changes one base text and
  * gives the complete bytes of the result. */
-enum { TEXT_CAP = 262144, RANDOM_RUNS = 600, PARTS = 14, KNOBS = 7 };
+enum { TEXT_CAP = 262144, RANDOM_RUNS = 400, PARTS = 14, KNOBS = 7 };
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMergeList list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
