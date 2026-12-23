@@ -54,6 +54,7 @@ See [the example](../reference-circuits/adjustable-linear-regulator/README.md): 
 - All entries share one set of identifiers. An entry can use only the entries before it. Thus a calculation cannot depend on itself.
 - `a`, `b` and `value` can name a mandatory part with a value, a parameter, a constant or an earlier calculation.
 - A port needs a pin of a mandatory part. An internal net needs two pins, one of them on a mandatory part.
+- `covers` of a test names each part, operating condition and result that its text uses. The review list depends on these names. The check cannot compare them with the text.
 - An unknown member is always an error.
 
 ### Review of a circuit
@@ -190,7 +191,7 @@ A check without blockers has a `binding` with the schema `copperline.reference-b
 
 For example, another value of `R2` in one instance affects the calculated output voltage, its limits, its requirement and its bench test. It does not affect the output current, the input capacitor or the other instance.
 
-`connections:pins` is the set of all pins with their nets, the fitted parts and the local edits. A change of this set can change each result. Thus it opens all parameters, calculations and tests of the instance, and the limits and requirements that depend on them. `circuit` is the text at the head of the circuit file, for example its revision. A change of this text alone opens no other item.
+`connections:pins` is the set of all pins with their nets, the fitted parts and the local edits. The order of the parts in the circuit file is also in it. A change of this set can change each result. Thus it opens all parameters, calculations and tests of the instance, and the limits and requirements that depend on them. `circuit` is the text at the head of the circuit file, for example its revision. A change of this text alone opens no other item.
 
 Another net of a port can bring another supply or load. Thus it opens all parameters of the instance and the items that depend on them. A requirement also depends on its tests: a changed test, or a changed item that the test covers, opens it.
 

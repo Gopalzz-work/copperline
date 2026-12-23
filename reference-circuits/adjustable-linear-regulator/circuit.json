@@ -497,7 +497,8 @@
       "required_at": "schematic",
       "covers": [
         "C2",
-        "D1"
+        "D1",
+        "vout"
       ]
     },
     {
@@ -508,6 +509,7 @@
       "covers": [
         "R1",
         "R2",
+        "ambient",
         "p_r1",
         "p_r2"
       ]
@@ -520,6 +522,8 @@
       "covers": [
         "C1",
         "C2",
+        "vin",
+        "iload",
         "vout",
         "headroom_range"
       ]
@@ -530,6 +534,8 @@
       "method": "bench",
       "required_at": "production",
       "covers": [
+        "vin",
+        "iload",
         "vout",
         "vout_range"
       ]
@@ -540,6 +546,9 @@
       "method": "bench",
       "required_at": "production",
       "covers": [
+        "vin",
+        "iload",
+        "ambient",
         "t_junction",
         "tj_range",
         "place_tab"

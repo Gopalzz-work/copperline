@@ -125,7 +125,7 @@ static void add_needs(const CpRefSubject *s, size_t element, CpRefItem *item)
 {
     const CpRefPattern *p = s->pattern;
     if (needs_connections(p->elements[element].kind)) {
-        cp_ref_set_add(&item->needs, 1U);
+        cp_ref_set_add(&item->needs, (size_t)CP_REF_CONNECTIONS);
     }
     for (size_t i = 0U; i < element; ++i) {
         if (cp_ref_set_has(&p->elements[element].needs, i)) {
@@ -201,7 +201,7 @@ static void add_proof(const CpRefSubject *s, const CpRefLink *link,
     for (size_t i = p->element_count; i > first_check(p); --i) {
         if (cp_ref_set_has(&proof, i - 1U)) {
             cp_ref_digest_add(&item->reference, p->elements[i - 1U].digest);
-            cp_ref_set_add(&item->needs, 1U);
+            cp_ref_set_add(&item->needs, (size_t)CP_REF_CONNECTIONS);
             add_test(s, i - 1U, &proof, item);
         }
     }

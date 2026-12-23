@@ -12,10 +12,13 @@
 
 enum {
     CP_REF_ITEM_CAP = 64,
+    CP_REF_CONNECTIONS = 1,
     CP_REF_FIXED_ITEMS = 2,
     CP_REF_MAX_ITEMS = CP_REF_MAX_ELEMENTS + CP_REF_MAX_LINKS
                        + CP_REF_FIXED_ITEMS
 };
+
+/* The item with the index CP_REF_CONNECTIONS is the connection set. */
 
 /* name is a kind and an identifier, for example calculation:vout. reference is
  * the digest of the circuit file for the item, and instance the digest of the

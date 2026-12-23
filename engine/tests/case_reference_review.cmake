@@ -49,7 +49,7 @@ cp_ref_affected(expected REG2 calculation ratio v_set v_adj v_r2 vout headroom
   p_pass p_total t_rise t_junction i_r2 p_r2)
 cp_ref_affected(expected REG2 limit vout_range headroom_range tj_range)
 cp_ref_affected(expected REG2 requirement RAIL-3V3)
-cp_ref_affected(expected REG2 verification insp_power sim_load_step bench_vout
+cp_ref_affected(expected REG2 verification insp_diode insp_power sim_load_step bench_vout
   bench_heat)
 cp_ref_copy()
 cp_ref_edit("${base}/case/example.json" "\"id\": \"REG2\"" "\"value\": 390"
@@ -70,6 +70,33 @@ cp_ref_edit("${base}/case/example.json" "\"part\": \"C2\"" "\"value\": 1"
   "\"value\": 1000")
 cp_ref_changed("changed output capacitor" ${expected})
 
+# One other operating condition: PARAMETER, FROM, TO and the calculations,
+# limits and tests that must open. All of them belong to REG2.
+function(cp_ref_condition name from to calculations limits tests)
+  set(expected "REG2|parameter:${name}|changed")
+  cp_ref_affected(expected REG2 calculation ${calculations})
+  cp_ref_affected(expected REG2 limit ${limits})
+  cp_ref_affected(expected REG2 requirement RAIL-3V3)
+  cp_ref_affected(expected REG2 verification ${tests})
+  cp_ref_copy()
+  file(READ "${base}/case/example.json" text)
+  string(FIND "${text}" "\"id\": \"REG2\"" at)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  file(WRITE "${base}/case/example.json" "${tail}")
+  cp_ref_edit("${base}/case/example.json" "\"name\": \"${name}\""
+    "\"max\": ${from}" "\"max\": ${to}")
+  file(READ "${base}/case/example.json" tail)
+  file(WRITE "${base}/case/example.json" "${head}${tail}")
+  cp_ref_changed("changed ${name}" ${expected})
+endfunction()
+cp_ref_condition(iload 50 100 "iout;p_pass;p_total;t_rise;t_junction"
+  "iout_range;tj_range" "sim_load_step;bench_vout;bench_heat")
+cp_ref_condition(ambient 50 60 "t_junction" "tj_range"
+  "insp_power;bench_vout;bench_heat")
+cp_ref_condition(vin 12.6 13 "headroom;p_pass;p_adj;p_total;t_rise;t_junction"
+  "headroom_range;tj_range" "sim_load_step;bench_vout;bench_heat")
+
 # Another revision of the reference with a higher reference voltage: the same
 # items of both instances. A review of the new revision does not close them.
 set(expected "")
@@ -84,7 +111,7 @@ foreach(_name IN ITEMS "REG1;RAIL-5V" "REG2;RAIL-3V3")
   cp_ref_affected(expected ${instance} limit vout_range headroom_range
     iout_range tj_range)
   cp_ref_affected(expected ${instance} requirement ${requirement})
-  cp_ref_affected(expected ${instance} verification insp_power sim_load_step
+  cp_ref_affected(expected ${instance} verification insp_diode insp_power sim_load_step
     bench_vout bench_heat)
 endforeach()
 cp_ref_copy()
@@ -187,7 +214,7 @@ cp_ref_affected(expected REG2 calculation headroom iout p_pass p_adj p_total
   t_rise t_junction)
 cp_ref_affected(expected REG2 limit headroom_range iout_range tj_range)
 list(APPEND expected "REG2|requirement:RAIL-3V3|changed")
-cp_ref_affected(expected REG2 verification sim_load_step bench_vout
+cp_ref_affected(expected REG2 verification insp_power sim_load_step bench_vout
   bench_heat)
 cp_ref_copy()
 cp_ref_edit("${base}/case/requirements.json" "RAIL-3V3" "\"value\": 3.6"
@@ -202,7 +229,7 @@ cp_ref_affected(expected REG1 calculation headroom iout p_pass p_adj p_total
   t_rise t_junction)
 cp_ref_affected(expected REG1 limit headroom_range iout_range tj_range)
 cp_ref_affected(expected REG1 requirement RAIL-5V)
-cp_ref_affected(expected REG1 verification sim_load_step bench_vout
+cp_ref_affected(expected REG1 verification insp_power sim_load_step bench_vout
   bench_heat)
 cp_ref_copy()
 cp_ref_edit("${base}/case/example.json" "\"connections\"" "\"+5V\""
