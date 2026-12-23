@@ -499,6 +499,155 @@ static void test_holes_in_pads(void)
     expect("Via A at (19, 9.2) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
 }
 
+/* A connection to a zone keeps the copper on its layer, but that copper does not
+ * connect another pad or via there: only the hole counts. KiCad 10.0.9 gives the
+ * same rings. */
+static void test_zone_layer_rings(void)
+{
+#define HAS_ZONE " (remove_unused_layers yes) (keep_end_layers no) (zone_layer_connections \"In1.Cu\")"
+#define ZONE_VIA(place, id) \
+    "\t(via buried (at " place ") (size 1.2) (drill 0.4) (layers \"In1.Cu\" \"In2.Cu\")" \
+    HAS_ZONE " (net \"A\") (uuid \"" id "\"))\n"
+#define BLIND_VIA(place, layers, id) \
+    "\t(via blind (at " place ") (size 1) (drill 0.4) (layers " layers ")" \
+    " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\") (uuid \"" id "\"))\n"
+#define LOSES_ALL(place, layers, id) \
+    "\t(via blind (at " place ") (size 1) (drill 0.4) (layers " layers ")" \
+    " (remove_unused_layers yes) (keep_end_layers no) (net \"A\") (uuid \"" id "\"))\n"
+#define ZONE_PAD(id) \
+    PAD("1", "thru_hole", "rect", "(at 0 0) (size 1 1) (drill oval 0.9 0.4) (layers \"*.Cu\")" \
+        HAS_ZONE " (net \"A\")", id)
+    static const char body[] =
+        /* The ring of the via meets the hole of the pad only where it is kept. */
+        PART("U6", "F.Cu", "5 5", "29000000-0000-4000-8000-000000000001",
+             ZONE_PAD("29000000-0000-4000-8000-000000000002"))
+        ZONE_VIA("4.6 5.75", "29000000-0000-4000-8000-000000000003")
+        /* The holes overlap. */
+        PART("U7", "F.Cu", "12 5", "29000000-0000-4000-8000-000000000004",
+             ZONE_PAD("29000000-0000-4000-8000-000000000005"))
+        ZONE_VIA("11.6 5.3", "29000000-0000-4000-8000-000000000006")
+        /* A pad without a plated hole always has its copper. */
+        PART("U8", "F.Cu", "5 12", "29000000-0000-4000-8000-000000000007",
+             PAD("1", "smd", "rect", "(at 0 0) (size 2 2) (layers \"In2.Cu\")"
+                 " (remove_unused_layers yes) (keep_end_layers no) (net \"A\")",
+                 "29000000-0000-4000-8000-000000000008"))
+        ZONE_VIA("5.9 12", "29000000-0000-4000-8000-000000000009")
+        /* The rings of a via meet the ring of a blind via on one outer layer. */
+        VIA("12", "12", "29000000-0000-4000-8000-000000000010")
+        BLIND_VIA("12.9 12", "\"F.Cu\" \"In1.Cu\"", "29000000-0000-4000-8000-000000000011")
+        VIA("12", "16", "29000000-0000-4000-8000-000000000012")
+        BLIND_VIA("12.9 16", "\"In2.Cu\" \"B.Cu\"", "29000000-0000-4000-8000-000000000013")
+        /* The two vias have only one layer in common, an inner end of the second. */
+        LOSES_ALL("17.6 12", "\"F.Cu\" \"In1.Cu\"", "29000000-0000-4000-8000-000000000014")
+        BLIND_VIA("17 12", "\"In1.Cu\" \"B.Cu\"", "29000000-0000-4000-8000-000000000015")
+        LOSES_ALL("17.6 16", "\"In2.Cu\" \"B.Cu\"", "29000000-0000-4000-8000-000000000016")
+        BLIND_VIA("17 16", "\"F.Cu\" \"In2.Cu\"", "29000000-0000-4000-8000-000000000017");
+#undef LOSES_ALL
+#undef BLIND_VIA
+#undef ZONE_PAD
+#undef ZONE_VIA
+#undef HAS_ZONE
+    if (!board("zone-layer-rings", body)) {
+        return;
+    }
+    CpViewRequest all = area_request(0, 0, 20000, 20000);
+    check(draw(&all), "rings on a layer with a zone");
+    expect("Via A at (4.6, 5.75) size 1.2 hole 0.4 In1.Cu to In2.Cu, no ring on In2.Cu\n");
+    expect("Via A at (11.6, 5.3) size 1.2 hole 0.4 In1.Cu to In2.Cu\n");
+    expect("Via A at (5.9, 12) size 1.2 hole 0.4 In1.Cu to In2.Cu\n");
+    expect("Via A at (12, 12) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
+    expect("Via A at (12, 16) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu\n");
+    expect("Via A at (17.6, 12) size 1 hole 0.4 F.Cu to In1.Cu, no ring on F.Cu\n");
+    expect("Via A at (17.6, 16) size 1 hole 0.4 In2.Cu to B.Cu, no ring on B.Cu\n");
+}
+
+/* On a layer with a back drill the hole is larger, but a via is compared only with
+ * objects in the box of its copper. KiCad 10.0.9 gives the same rings. */
+static void test_back_drill_rings(void)
+{
+#define LOSES_ALL(place, size, extra, id) \
+    "\t(via (at " place ") (size " size ") (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" \
+    " (remove_unused_layers yes) (keep_end_layers no)" extra " (net \"A\") (uuid \"" id "\"))\n"
+#define KEEPS_ALL(place, size, extra, id) \
+    "\t(via (at " place ") (size " size ") (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" extra \
+    " (net \"A\") (uuid \"" id "\"))\n"
+#define TERTIARY(size) " (tertiary_drill (size " size ") (layers \"F.Cu\" \"F.Cu\"))"
+#define DRILL(size) " (backdrill (size " size ") (layers \"B.Cu\" \"In2.Cu\"))"
+    static const char body[] =
+        /* Only the larger hole reaches the other hole. */
+        LOSES_ALL("3 3", "1.2", "", "2a000000-0000-4000-8000-000000000001")
+        LOSES_ALL("3.45 3", "1.2", DRILL("0.6"), "2a000000-0000-4000-8000-000000000002")
+        LOSES_ALL("8 3", "1.2", "", "2a000000-0000-4000-8000-000000000003")
+        LOSES_ALL("8.55 3", "1.2", DRILL("0.6"), "2a000000-0000-4000-8000-000000000004")
+        /* On the drilled layers the via has no ring, only its hole. */
+        LOSES_ALL("3 8", "1.2", DRILL("1"), "2a000000-0000-4000-8000-000000000005")
+        KEEPS_ALL("4.05 8", "1.2", DRILL("1"), "2a000000-0000-4000-8000-000000000006")
+        /* The larger hole is outside the box of the copper. */
+        LOSES_ALL("3 13", "0.6", DRILL("1.2"), "2a000000-0000-4000-8000-000000000007")
+        KEEPS_ALL("3.8 13", "0.8", "", "2a000000-0000-4000-8000-000000000008")
+        /* KiCad does not use the size of a tertiary drill. */
+        LOSES_ALL("8 13", "1.2", "", "2a000000-0000-4000-8000-000000000009")
+        LOSES_ALL("8.6 13", "1.2", TERTIARY("1"), "2a000000-0000-4000-8000-000000000010")
+        LOSES_ALL("13 13", "1.2", "", "2a000000-0000-4000-8000-000000000011")
+        LOSES_ALL("13.6 13", "1.2", DRILL("1") TERTIARY("0.6"),
+                  "2a000000-0000-4000-8000-000000000012");
+#undef TERTIARY
+#undef DRILL
+#undef KEEPS_ALL
+#undef LOSES_ALL
+    if (!board("back-drill-rings", body)) {
+        return;
+    }
+    CpViewRequest all = area_request(0, 0, 20000, 20000);
+    check(draw(&all), "rings near back drills");
+    expect("Via A at (8, 13) size 1.2 hole 0.4 F.Cu to B.Cu,"
+           " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    expect("Via A at (13, 13) size 1.2 hole 0.4 F.Cu to B.Cu\n");
+    expect("Via A at (3, 3) size 1.2 hole 0.4 F.Cu to B.Cu\n");
+    expect("Via A at (8, 3) size 1.2 hole 0.4 F.Cu to B.Cu,"
+           " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    expect("Via A at (3, 8) size 1.2 hole 0.4 F.Cu to B.Cu, back drill 1 on In2.Cu, B.Cu,"
+           " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    expect("Via A at (3, 13) size 0.6 hole 0.4 F.Cu to B.Cu, back drill 1.2 on In2.Cu, B.Cu,"
+           " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+}
+
+/* A pad without a plated hole connects a via only on its first copper layer, and
+ * not at all if the hole removes its copper. KiCad 10.0.9 gives the same rings. */
+static void test_unplated_rings(void)
+{
+#define LOSES_ALL(place, net, id) \
+    "\t(via (at " place ") (size 0.9) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" \
+    " (remove_unused_layers yes) (keep_end_layers no)" net " (uuid \"" id "\"))\n"
+#define UNPLATED(type, place, rest, id) \
+    PAD("", type, "circle", "(at " place ") (size 1.4 1.4) " rest, id)
+    static const char body[] =
+        PART("U6", "F.Cu", "0 0", "2b000000-0000-4000-8000-000000000001",
+             UNPLATED("np_thru_hole", "3.5 3", "(drill 0.5) (layers \"*.Cu\")",
+                      "2b000000-0000-4000-8000-000000000002")
+             UNPLATED("np_thru_hole", "8.5 3", "(drill 1.4) (layers \"*.Cu\")",
+                      "2b000000-0000-4000-8000-000000000003")
+             UNPLATED("smd", "3.5 8", "(layers \"In2.Cu\" \"In1.Cu\") (net \"A\")",
+                      "2b000000-0000-4000-8000-000000000004")
+             UNPLATED("np_thru_hole", "8.5 8", "(drill 0.5) (layers \"In2.Cu\" \"B.Cu\") (net \"A\")",
+                      "2b000000-0000-4000-8000-000000000005"))
+        LOSES_ALL("3 3", "", "2b000000-0000-4000-8000-000000000006")
+        LOSES_ALL("8 3", "", "2b000000-0000-4000-8000-000000000007")
+        LOSES_ALL("3 8", " (net \"A\")", "2b000000-0000-4000-8000-000000000008")
+        LOSES_ALL("8 8", " (net \"A\")", "2b000000-0000-4000-8000-000000000009");
+#undef UNPLATED
+#undef LOSES_ALL
+    if (!board("unplated-rings", body)) {
+        return;
+    }
+    CpViewRequest all = area_request(0, 0, 20000, 20000);
+    check(draw(&all), "rings near pads without a plated hole");
+    expect(" at (3, 3) size 0.9 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu, B.Cu\n");
+    expect(" at (8, 3) size 0.9 hole 0.4 F.Cu to B.Cu, no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    expect(" at (3, 8) size 0.9 hole 0.4 F.Cu to B.Cu, no ring on F.Cu, In2.Cu, B.Cu\n");
+    expect(" at (8, 8) size 0.9 hole 0.4 F.Cu to B.Cu, no ring on F.Cu, In1.Cu, B.Cu\n");
+}
+
 /* Outlines with cut and round corners, objects without a net, and pads of two
  * parts that can both lose copper. KiCad 10.0.9 gives the same rings. */
 static void test_corner_rings(void)
@@ -1328,6 +1477,9 @@ int main(int argc, char **argv)
     test_pad_forms();
     test_pad_rings();
     test_holes_in_pads();
+    test_zone_layer_rings();
+    test_back_drill_rings();
+    test_unplated_rings();
     test_corner_rings();
     test_arc_rings();
     test_back_drills();
