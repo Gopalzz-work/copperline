@@ -104,6 +104,61 @@ cp_json_assert_off("${out_n}" "newer version not supported"
 cp_json_assert_type("${out_n}" "NULL" "newer version selected null"
   "toolchain" "selected")
 
+# The package builds of two releases have the same commit text. Only the version
+# and the commit together identify a build.
+foreach(pair "crossed-new=10.0.9=${earlier}" "crossed-old=10.0.8=${official}")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 pair_version)
+  list(GET pair 2 pair_commit)
+  cp_install_stub("${base}/${name}" "${pair_version}" "${pair_commit}")
+  cp_run_stub("${base}/${name}" "${base}/empty" "${base}/cwd" out_x err_x res_x
+    inspect "${base}/project" --part R1)
+  cp_expect_error("${res_x}" "${out_x}" "7" "environment" "unsupported_version"
+    "${name}")
+  cp_json_find_cli(pair_idx "${out_x}" "/${name}/bin/kicad-cli")
+  if(pair_idx LESS 0)
+    message(FATAL_ERROR "Expected ${name} in available list")
+  endif()
+  cp_json_assert_eq("${out_x}" "unverified_build" "${name} compatibility"
+    "toolchain" "available" ${pair_idx} "compatibility")
+endforeach()
+
+# Run without KICAD_CLI, with only these installations on PATH.
+function(cp_run_found project)
+  set(path_value "")
+  foreach(name IN LISTS ARGN)
+    list(APPEND path_value "${base}/${name}/bin")
+  endforeach()
+  list(JOIN path_value "${CP_PATH_SEP}" path_value)
+  string(REPLACE ";" "\\;" path_env "PATH=${path_value}")
+  cp_run("${base}/cwd" out err res
+    "${CMAKE_COMMAND}" -E env
+    "${path_env}" "ProgramFiles=${base}/empty" "KICAD_CLI=" "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${project}" --part R1)
+  set(out "${out}" PARENT_SCOPE)
+  set(res "${res}" PARENT_SCOPE)
+endfunction()
+
+# Two supported releases and no record: Copperline does not take the newest one.
+cp_run_found("${base}/project" ubuntu earlier-ubuntu)
+cp_expect_error("${res}" "${out}" "7" "environment" "ambiguous_toolchain"
+  "two releases without a record")
+
+# A record of the older release selects it, although the commit text is equal.
+cp_prepare_project("${base}/recorded")
+file(READ "${FIXTURES}/toolchain-recorded.json" record)
+string(REPLACE "${earlier}" "${ubuntu}" record "${record}")
+file(WRITE "${base}/recorded/copperline-toolchain.json" "${record}")
+cp_run_found("${base}/recorded" ubuntu earlier-ubuntu)
+cp_assert_eq("${res}" "0" "recorded older release exit (${out})")
+cp_json_assert_eq("${out}" "10.0.8+${ubuntu}" "recorded older release"
+  "toolchain" "selected" "exact_build")
+cp_run_found("${base}/recorded" ubuntu)
+cp_expect_error("${res}" "${out}" "7" "environment" "recorded_missing"
+  "only the newer release for a record of the older one")
+
 cp_snapshot("${base}/project" project_after)
 cp_assert_unchanged("${project_before}" "${project_after}"
   "tested builds project preservation")

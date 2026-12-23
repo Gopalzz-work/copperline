@@ -74,6 +74,15 @@ cat > "$candidate_profile" <<EOF
     "${official}",
     "${ubuntu}",
     "${candidate}"
+  ],
+  "earlier": [
+    {
+      "version": "10.0.8",
+      "builds": [
+        "e432beac2668303194ba2040274f9e5efe773fc0",
+        "${ubuntu}"
+      ]
+    }
   ]
 }
 EOF
