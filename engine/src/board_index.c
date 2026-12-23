@@ -126,10 +126,11 @@ static const CpBoardFormat *unknown_positions(CpBoardIndex *index)
     start_board(&builder, index, true);
     for (int i = 0; i < (int)CP_BOARD_HEADER_LISTS && cp_board_next_list(&builder); ++i) {
         if (cp_board_token_is(&builder, "version")) {
+            /* The reader of the board also uses the last number. */
             cp_board_field_count(&builder, &number);
-            break;
+        } else {
+            cp_board_field_skip(&builder);
         }
-        cp_board_field_skip(&builder);
     }
     const CpBoardFormat *format = cp_board_format_find(number);
     return format != NULL && !format->indexed ? format : NULL;

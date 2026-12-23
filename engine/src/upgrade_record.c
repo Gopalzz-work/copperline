@@ -341,6 +341,17 @@ bool cp_upgrade_open_kept(CpUpgrade *u)
                   && cp_copy(u->state, sizeof u->state, "original_ready"));
 }
 
+bool cp_upgrade_original_ready(CpUpgrade *u)
+{
+    const bool good = (bool)(cp_upgrade_record_read(u, u->directory)
+        && find_directory(u)
+        && cp_project_files_read(u->output, &u->staged, &u->error)
+        && cp_text_is(u->staged.digest, u->record.source_digest));
+    u->output[0] = '\0';
+    cp_error_clear(&u->error);
+    return good;
+}
+
 bool cp_upgrade_back(CpUpgrade *u)
 {
     char digest[CP_SHA256_CAP];

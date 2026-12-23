@@ -50,6 +50,13 @@ foreach(profile IN LISTS profiles)
   cp_json_assert_eq("${out}" "board_format_not_indexed" "${name}: view" error reason)
   cp_assert_absent("${base}/${name}-view" "${name}: view")
 endforeach()
+
+# The last format number of a board counts for the reader and for the index.
+file(WRITE "${base}/two.kicad_pcb"
+  "(kicad_pcb (version 20260206) (version ${format}) (generator \"pcbnew\") (generator_version \"0.0\"))\n")
+cp_run("${base}/cwd" out err result "${CLI}" inspect "${base}/two.kicad_pcb" --list parts)
+cp_assert_eq("${result}" "4" "two format numbers (${out})")
+cp_json_assert_eq("${out}" "board_format_not_indexed" "two format numbers" error reason)
 if(checked EQUAL 0)
   message(FATAL_ERROR "No board format without an index was found. Remove this case when each format has one.")
 endif()

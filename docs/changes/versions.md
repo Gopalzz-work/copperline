@@ -22,18 +22,18 @@ Reviewed files: `upgrade_newer.c`, and the changes in `upgrade.c`, `upgrade.h`, 
 
 | Subject | Review result |
 | --- | --- |
-| Memory | No allocation. The first 1,024 bytes of a file go to the stack. The copy of the list of newer files is static, because it has more than 8 KiB. The engine has one thread. |
+| Memory | No allocation. The first 1,024 bytes of a file go to the stack. Four objects are static, because they have more than 4 KiB: a copy of the list of newer files, two errors, and the error of `make_preview`. The arguments of the command are static too, because they are at the start of the longest call paths. The engine has one thread. |
 | Loops and recursion | No recursion. A header has at most five lists, and the search for `.git` visits at most 64 directories. Each other loop ends with its text or its list of files. |
 | Integer safety | A format number has exactly eight digits, so it fits in `unsigned`. Other text gives 0, which is never newer. |
 | Input from files | The reader compares names and copies values with their size. A longer value is cut, and a cut value is equal to no name or UUID. The version text goes to the report only if it is printable. File names go through the JSON writer. |
 | No write | The new steps only read. The way back uses the private copy of the earlier way back. The test compares the bytes of both directories after each command. |
 | Failure | A file that cannot be read has no header, and the later steps refuse it. The project directory is back in the report after each result of the way back. |
-| Order of the checks | The list of files is now read before the search for KiCad, because the installer of a newer KiCad can remove the supported one. An open editor or an open transaction is thus reported before a missing KiCad. |
-| Board index | The index reads the format number from the same first lists as the reader of the board. A format without `"index": false` has the same result as before. |
+| Old behaviour | The steps of a preview have the same order as before. Only a preview that stopped because of a file format or a missing KiCad looks for newer files, and the board of the project is examined before the answer `up_to_date`. Each other result and its report stay. |
+| Board index | The index reads the format number from the same first lists as the reader of the board. Both use the last `version`. A format without `"index": false` has the same result as before. |
 | Assertions | The files have no `assert`. The desktop exception for rule 5 applies. |
 
 ### Exceptions
 
-`bugprone-easily-swappable-parameters` has a `NOLINT` comment at eight functions of `upgrade_newer.c` with two or more texts, for example a directory and a file name. `cppcoreguidelines-avoid-non-const-global-variables` has one at the static copy.
+`bugprone-easily-swappable-parameters` has a `NOLINT` comment at functions of `upgrade_newer.c` with two or more texts, for example a directory and a file name. `cppcoreguidelines-avoid-non-const-global-variables` has one at each static object.
 
 **Status:** pending human review.

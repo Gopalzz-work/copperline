@@ -113,14 +113,15 @@ Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `<pr
 
 KiCad converts a project when it saves it, and an older KiCad cannot read the result. If somebody did this before an upgrade in Copperline, `copperline upgrade <project>` says so, also when no supported KiCad is installed. It changes nothing.
 
-`saved_by_newer_kicad` has the newer version, each newer file with its format and the supported format (the first 16, and `total`), and two `choices`:
+`saved_by_newer_kicad` has the newer version, each newer file with its format and the supported format (the first 16, and `total`), and the `choices`:
 
 | `choice` | What happens |
 | --- | --- |
 | `keep_new_files` | Keep the project as it is, and use it with the newer KiCad. `available` is `false`, because this Copperline release cannot check the files. After a release supports that KiCad, the same command makes the checks. |
 | `last_good_revision` | Go back. The new files stay, so no work is lost. Work that was done in the newer KiCad is not in the old revision. |
+| `upgrade_original` | Only for a copy that `--adopt` made: open its original. It has **none of the work since the upgrade**, so use it only if there is no later revision. `available` is `false` if the original moved or changed. |
 
-To go back from a copy that `--adopt` made, run the command in `back`. It opens the original. For another project, first get the last good revision in its own directory. `earlier_revisions` names the places that can have one:
+To go back, first get the last good revision in its own directory. `earlier_revisions` names the places that can have one:
 
 | `kind` | How to get it |
 | --- | --- |
@@ -138,14 +139,14 @@ Copperline checks that the directory is an earlier revision of the same project,
 
 | `error.reason` | Cause |
 | --- | --- |
-| `saved_by_newer_kicad` | A schematic or a board has a newer format than this release supports. |
+| `saved_by_newer_kicad` | A sheet of the design or the board of the project has a newer format than this release supports. Another newer board also gives this reason when it stops an upgrade. |
 | `newer_revision` | The directory of `--from` also has newer files. |
 | `other_project`, `same_directory` | The directory has another project name or another root sheet, or it is the project itself. |
 | `not_newer` | No newer KiCad saved the project, so `--from` has no use. |
 
 **What still works with the new files:** `copperline inspect <board.kicad_pcb>` and `copperline roundtrip` can read and copy a board if its format is in [the board format data](kicad-board-format.md). No command can read a newer schematic, or edit, check or calculate the newer files.
 
-A newer symbol library or footprint does not stop an upgrade when it is the only newer file, because the project can have a library that it does not use. A patch such as 10.0.8 to 10.0.9 keeps the file formats, so it has no effect here: the normal upgrade compares the files.
+A newer library, or a newer sheet that the design does not use, has no effect. The report names such a file only if the design is newer too. A patch such as 10.0.8 to 10.0.9 keeps the file formats, so it has no effect here: the normal upgrade compares the files.
 
 ## Limits
 
@@ -165,11 +166,11 @@ A newer symbol library or footprint does not stop an upgrade when it is the only
 
 1. Add its [board format](kicad-board-format.md#add-a-kicad-version). This is possible with a release candidate. The board is read-only.
 2. After the stable release, add the schematic, symbol and footprint formats to the KiCad adapter, qualify the build, and add the writer of the board format.
-3. Look at each name in the list of `engine/tests/case_versions_names.cmake`. `kicad_run.c`, `schem_write.c` and `schem_generate.c` use the version in their behaviour. The other names are texts.
+3. Look at each name in the list of `engine/tests/case_versions_names.cmake`. `kicad_library.c`, `kicad_run.c`, `schem_write.c` and `schem_generate.c` use the version in their behaviour. The other names are texts.
 
-Only `kicad_adapter.c`, `kicad_adapter.h` and the data in `profiles/` can name a KiCad version or format. `unit_versions_names` fails if other code in `engine/src` names one. It does not count comments. The names from before this rule are in a list in the test, with the largest number for each file.
+Only `kicad_adapter.c`, `kicad_adapter.h` and the data in `profiles/` can name a KiCad version or format. `unit_versions_names` fails if other code in `engine/src` names one. It does not count comments. The names from before this rule are in a list in the test. The list is exact: a new name fails, and a removed name needs a shorter list.
 
-**Release candidates.** `.github/workflows/kicad-candidate.yml` runs each week from `main`. The newest release candidate saves all board fixtures, and Copperline reads the results. The check fails for a new item, a new format number, or when the major version is stable. It only reports: it changes no file, issue or branch. To run it with an installed release candidate:
+**Release candidates.** `.github/workflows/kicad-candidate.yml` runs each week from `main`. The newest release candidate saves all board fixtures, and Copperline reads the results. The check fails for a new item, a new format number, or when the major version is stable. If there are no packages for the next major version, the run passes with the warning "Not checked". It only reports: it changes no file, issue or branch. To run it with an installed release candidate:
 
 ```sh
 COPPERLINE_CANDIDATE_CLI=<kicad-cli> .github/checks/kicad-candidate.sh build/engine/copperline
@@ -193,6 +194,8 @@ When you qualify a new release, move the old version there. If you delete it, pr
 | `installed_upgrade` | The affected decisions of two reviews, and the refusal after each change of a review. Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command. A project that a newer KiCad saved: the explanation, both choices, and the way back to a given revision |
 | `installed_versions_board` | Each KiCad 11 board is read and copied, and each question about it is refused |
 | `unit_versions_names` | Only the KiCad adapter names a KiCad version |
+| `unit_versions_workflow` | The weekly check has no right to write, no secret and no other trigger |
+| `kicad-candidate-test.sh` | The weekly check fails for each wrong result of a stub. It runs before each weekly check, not in CTest |
 | `installed_upgrade_real_kicad` | The pinned KiCad: preview, adoption, and way back. With `COPPERLINE_KICAD_EARLIER_CLI`, also a real upgrade from an older build |
 
 The profile data must list both releases. The data of the product has KiCad 10.0.9 and 10.0.8. For another pair, give a test build its own data with `-DCOPPERLINE_KICAD_BUILDS_FILE=<two-releases.json>`:

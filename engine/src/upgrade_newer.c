@@ -21,17 +21,14 @@ typedef struct {
     const char *kind;
     /* Copperline works with this format and refuses each newer one. */
     unsigned (*supported)(void);
-    /* The other files can be a part that nobody uses. */
-    bool design;
 } FileKind;
 
 static const FileKind kinds[] = {
-    {".kicad_sch", "kicad_sch", "schematic", cp_adapter_schematic_format, true},
+    {".kicad_sch", "kicad_sch", "schematic", cp_adapter_schematic_format},
     /* KiCad gives one format to boards and footprints. */
-    {".kicad_pcb", "kicad_pcb", "board", cp_adapter_footprint_format, true},
-    {".kicad_sym", "kicad_symbol_lib", "symbol_library", cp_adapter_symbol_format,
-     false},
-    {".kicad_mod", "footprint", "footprint", cp_adapter_footprint_format, false}};
+    {".kicad_pcb", "kicad_pcb", "board", cp_adapter_footprint_format},
+    {".kicad_sym", "kicad_symbol_lib", "symbol_library", cp_adapter_symbol_format},
+    {".kicad_mod", "footprint", "footprint", cp_adapter_footprint_format}};
 
 typedef struct {
     unsigned format;
@@ -185,41 +182,67 @@ unsigned cp_upgrade_format(const char *directory, const char *name) // NOLINT(bu
     return header.format;
 }
 
-/* True when a schematic or a board has a newer format. A library file alone
- * can be one that the project does not use. */
-static bool scan(const char *directory, const CpProjectFiles *files,
-                 CpUpgradeNewer *newer)
+static void add_file(CpUpgradeNewer *newer, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                     const FileKind *kind, const Header *header)
 {
-    bool design = false;
+    if (newer->total < (size_t)CP_UPGRADE_NEWER_SHOWN) {
+        CpUpgradeNewerFile *file = &newer->files[newer->total];
+        (void)cp_copy(file->name, sizeof file->name, name);
+        (void)cp_copy(file->version, sizeof file->version, header->version);
+        file->kind = kind->kind;
+        file->format = header->format;
+        file->supported = kind->supported();
+    }
+    /* The text names the newest KiCad and one file that it saved. */
+    if (newer->total == 0U
+        || cp_adapter_version_compare(header->version, newer->version) > 0) {
+        (void)cp_copy(newer->version, sizeof newer->version, header->version);
+        (void)cp_copy(newer->example, sizeof newer->example, name);
+    }
+    newer->sheets += cp_text_is(kind->kind, "schematic") ? 1U : 0U;
+    newer->boards += cp_text_is(kind->kind, "board") ? 1U : 0U;
+    newer->total++;
+}
+
+/* List each file of the project in u->directory with a newer format. */
+static void scan(CpUpgrade *u, const CpProjectFiles *files)
+{
+    char board[CP_NAME_CAP + 16];
+    CpUpgradeNewer *newer = &u->newer;
     Header header;
     cp_zero_bytes(newer, sizeof *newer);
+    const bool named = (bool)(cp_copy(board, sizeof board, u->project)
+                              && cp_append(board, sizeof board, ".kicad_pcb"));
     for (size_t i = 0U; i < files->count; ++i) {
         const FileKind *kind = find_kind(files->names[i]);
         if (kind == NULL) {
             continue;
         }
-        read_header(directory, files->names[i], kind, &header);
-        const unsigned supported = kind->supported();
-        if (header.format <= supported) {
-            continue;
-        }
-        design = (bool)(design || kind->design);
-        newer->board = (bool)(newer->board || cp_text_is(kind->kind, "board"));
-        if (newer->total < (size_t)CP_UPGRADE_NEWER_SHOWN) {
-            CpUpgradeNewerFile *file = &newer->files[newer->total];
-            (void)cp_copy(file->name, sizeof file->name, files->names[i]);
-            (void)cp_copy(file->version, sizeof file->version, header.version);
-            file->kind = kind->kind;
-            file->format = header.format;
-            file->supported = supported;
-        }
-        newer->total++;
-        if (cp_adapter_version_compare(header.version, newer->version) > 0) {
-            (void)cp_copy(newer->version, sizeof newer->version,
-                          header.version);
+        read_header(u->directory, files->names[i], kind, &header);
+        if (header.format > kind->supported()) {
+            add_file(newer, files->names[i], kind, &header);
+            newer->own_board = (bool)(newer->own_board
+                || (named && cp_text_is(files->names[i], board)));
         }
     }
-    return design;
+}
+
+/* True when a sheet of the design or the board of the project is newer. Each
+ * other newer file can be one that the project does not use, so it does not
+ * stop a command here. path is the project in u->directory. */
+static bool is_newer(CpUpgrade *u, const char *path, const CpProjectFiles *files)
+{
+    /* Too large for the stack. The engine has one thread. */
+    static CpError error; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    scan(u, files);
+    if (u->newer.own_board || u->newer.sheets == 0U) {
+        return u->newer.own_board;
+    }
+    cp_error_clear(&error);
+    cp_context_init(u->context);
+    return (bool)(!cp_project_open_files(u->context, path,
+                                         CP_SHEET_FORMATS_UPGRADE, &error)
+                  && cp_text_is(error.reason, "unsupported_format"));
 }
 
 static void add_newer_name(const CpUpgradeNewer *newer, CpText *out)
@@ -236,11 +259,12 @@ static void add_files(const CpUpgradeNewer *newer, CpText *out)
 {
     add_newer_name(newer, out);
     cp_text_add(out, " saved ");
-    if (newer->total != 1U) {
+    cp_text_add(out, newer->example);
+    if (newer->total > 1U) {
+        cp_text_add(out, ", and ");
         cp_text_uint(out, (unsigned long long)newer->total);
-        cp_text_add(out, " files of this project, for example ");
+        cp_text_add(out, " files of this project have a newer format");
     }
-    cp_text_add(out, newer->files[0].name);
     cp_text_add(out, ". This Copperline release supports files up to KiCad ");
     cp_text_add(out, cp_adapter_tested_version());
     cp_text_char(out, '.');
@@ -257,14 +281,45 @@ static bool refuse_newer(CpUpgrade *u, const char *reason, const char *recovery)
         recovery);
 }
 
-bool cp_upgrade_check_newer(CpUpgrade *u)
+/* A copy of an upgrade knows its original. */
+static bool has_record(const CpUpgrade *u)
 {
-    if (!scan(u->directory, &u->files, &u->newer)) {
-        return true;
+    char path[CP_PATH_CAP];
+    return (bool)(cp_path_join(path, u->directory, CP_UPGRADE_RECORD)
+                  && cp_platform_entry_kind(path) == CP_ENTRY_FILE);
+}
+
+bool cp_upgrade_check_board(CpUpgrade *u)
+{
+    scan(u, &u->files);
+    if (u->newer.own_board) {
+        return refuse_newer(u, "saved_by_newer_kicad", "Run the command again.");
     }
+    /* The report does not name a file that the project does not use. */
+    cp_zero_bytes(&u->newer, sizeof u->newer);
+    return true;
+}
+
+bool cp_upgrade_explain_newer(CpUpgrade *u)
+{
+    static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const bool board = cp_text_is(u->error.reason, "board_incompatible");
+    cp_error_clear(&ignored);
+    if ((u->error.status != CP_STATUS_SCOPE && u->error.status != CP_STATUS_ENV)
+        || !cp_project_files_read(u->directory, &u->files, &ignored)
+        || !(is_newer(u, u->request->project, &u->files)
+             || (board && u->newer.boards > 0U))) {
+        cp_zero_bytes(&u->newer, sizeof u->newer);
+        return false;
+    }
+    cp_error_clear(&u->error);
+    u->source_index = u->recorded.present
+        ? cp_upgrade_find_tool(u, &u->source_tool) : u->tools.candidate_count;
+    u->newer.copy = has_record(u);
+    u->newer.original = (bool)(u->newer.copy && cp_upgrade_original_ready(u));
     (void)cp_copy(u->state, sizeof u->state, "newer_project");
     return refuse_newer(u, "saved_by_newer_kicad",
-        "Nothing was changed. Keep the new files and wait for a Copperline release that supports this KiCad, or go back to the last good revision with --back. 'choices' in the report has both.");
+        "Nothing was changed. Keep the new files and wait for a Copperline release that supports this KiCad, or go back to the last good revision with --back --from. 'choices' in the report has both.");
 }
 
 /* The way back to a revision that the person gives */
@@ -298,7 +353,7 @@ static bool open_revision(CpUpgrade *u, const char *project, const char *name) /
         || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
         return false;
     }
-    if (scan(u->directory, &u->files, &u->newer)) {
+    if (is_newer(u, u->request->from, &u->files)) {
         return refuse_newer(u, "newer_revision",
             "The directory of --from also has files of the newer KiCad. Give an earlier revision.");
     }
@@ -315,7 +370,7 @@ bool cp_upgrade_return(CpUpgrade *u)
     if (!cp_project_files_read(u->directory, &u->staged, &u->error)) {
         return false;
     }
-    if (!scan(u->directory, &u->staged, &u->newer)) {
+    if (!is_newer(u, u->request->project, &u->staged)) {
         return cp_upgrade_refuse(u, CP_STATUS_INPUT, "not_newer",
             "No newer KiCad saved this project, so --from has no use here.",
             "Use --back without --from for a copy of 'copperline upgrade --adopt', and 'copperline tx' to undo a change of Copperline.");
@@ -336,14 +391,6 @@ bool cp_upgrade_return(CpUpgrade *u)
 
 /* Report */
 
-/* A copy of an upgrade knows its original. */
-static bool has_original(const CpUpgrade *u)
-{
-    char path[CP_PATH_CAP];
-    return (bool)(cp_path_join(path, u->directory, CP_UPGRADE_RECORD)
-                  && cp_platform_entry_kind(path) == CP_ENTRY_FILE);
-}
-
 void cp_upgrade_newer_summary(const CpUpgrade *u, CpText *out)
 {
     add_files(&u->newer, out);
@@ -354,14 +401,16 @@ void cp_upgrade_newer_summary(const CpUpgrade *u, CpText *out)
         add_newer_name(&u->newer, out);
     }
     cp_text_add(out, " until a Copperline release supports it, and then run this command again for the checks. Or go back to the last good revision with the command in 'back'. The new files stay in both cases.");
+    if (u->newer.original) {
+        cp_text_add(out, " This project is a copy of an upgrade. Its original has none of the work since that upgrade, so use it only if there is no later revision.");
+    }
 }
 
 void cp_upgrade_newer_command(const CpUpgrade *u, CpText *out)
 {
     cp_text_add(out, "copperline upgrade");
     cp_command_argument(out, u->request->project);
-    cp_text_add(out, has_original(u)
-        ? " --back" : " --back --from <directory of the last good revision>");
+    cp_text_add(out, " --back --from <directory of the last good revision>");
 }
 
 static void write_file(CpJsonWriter *w, const CpUpgradeNewerFile *file)
@@ -409,10 +458,6 @@ static void write_sources(CpJsonWriter *w, const CpUpgrade *u)
     char path[CP_PATH_CAP];
     char name[CP_NAME_CAP + 16];
     cp_json_write_array(w, "earlier_revisions");
-    if (has_original(u)) {
-        write_source(w, "upgrade_original", CP_UPGRADE_RECORD,
-            "This project is a copy of an upgrade. --back opens its original.");
-    }
     if (find_git(u, path)) {
         write_source(w, "git", path,
             "Get the last good commit in a new directory, for example with 'git worktree add'.");
@@ -443,6 +488,24 @@ static void write_choice(CpJsonWriter *w, const char *name, bool available,
     cp_json_write_end(w);
 }
 
+/* The third choice of a copy that --adopt made. */
+static void write_original(CpJsonWriter *w, const CpUpgrade *u)
+{
+    char command[CP_UPGRADE_COMMAND_CAP];
+    CpText text;
+    if (!u->newer.copy) {
+        return;
+    }
+    cp_text_init(&text, command, sizeof command);
+    cp_text_add(&text, "copperline upgrade");
+    cp_command_argument(&text, u->request->project);
+    cp_text_add(&text, " --back");
+    write_choice(w, "upgrade_original", u->newer.original, u->newer.original
+        ? "Open the project from before the upgrade. It has none of the work since that upgrade, also not the work from before the newer KiCad. Use a later revision if there is one."
+        : "The original of the upgrade is not at its place, or it changed after the upgrade.",
+        u->newer.original && !text.failed ? command : "");
+}
+
 void cp_upgrade_newer_write(const CpUpgrade *u, CpJsonWriter *w)
 {
     const CpUpgradeNewer *newer = &u->newer;
@@ -460,7 +523,7 @@ void cp_upgrade_newer_write(const CpUpgrade *u, CpJsonWriter *w)
     }
     cp_json_write_end(w);
     if (cp_text_is(u->state, "newer_project")) {
-        cp_json_write_text(w, "still_works", newer->board
+        cp_json_write_text(w, "still_works", newer->boards > 0U
             ? "'copperline inspect <board.kicad_pcb>' tells if this release can read and copy the board. No command can edit, check or calculate the newer files."
             : "No command can read, edit or check the newer files.");
         cp_json_write_array(w, "choices");
@@ -470,6 +533,7 @@ void cp_upgrade_newer_write(const CpUpgrade *u, CpJsonWriter *w)
         write_choice(w, "last_good_revision", true,
             "Copperline examines the last good revision and opens it with its own KiCad. It changes neither directory. Work that was done in the newer KiCad is only in the new files.",
             u->back);
+        write_original(w, u);
         cp_json_write_end(w);
         write_sources(w, u);
     }

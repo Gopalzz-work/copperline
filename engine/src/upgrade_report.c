@@ -480,8 +480,7 @@ static void write_body(CpJsonWriter *w, const CpUpgrade *u, bool stored)
     write_tool(w, "target_toolchain", &u->target_tool, mode == CP_UPGRADE_BACK
         ? (bool)(cp_upgrade_find_tool(u, &u->target_tool) < count)
         : (bool)(u->target_index < count));
-    /* The search for KiCad is after the check for newer files. */
-    if (!stored && !cp_text_is(u->state, "newer_project")) {
+    if (!stored) {
         write_installed(w, u);
     }
     if (u->checked) {

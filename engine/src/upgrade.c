@@ -441,23 +441,19 @@ static bool store_binding(CpUpgrade *u)
     return cp_preview_store(u->preview, b, &u->error);
 }
 
-/* This is before the search for KiCad, because the installer of a newer KiCad
- * can have removed each supported one. */
-static bool list_source(CpUpgrade *u)
-{
-    return (bool)(cp_project_files_read(u->directory, &u->files, &u->error)
-                  && cp_upgrade_check_lock(u, &u->files)
-                  && cp_upgrade_is_settled(u) && cp_upgrade_check_newer(u));
-}
-
-/* Read the sheets of the source, and note an older format. */
+/* Read the files of the source, and note an older format. */
 static bool read_source(CpUpgrade *u)
 {
     CpContext *context = u->context;
     cp_context_init(context);
+    if (!cp_project_files_read(u->directory, &u->files, &u->error)
+        || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
+        return false;
+    }
     if (!cp_project_open_files(context, u->request->project,
                                CP_SHEET_FORMATS_UPGRADE, &u->error)
-        || !cp_project_files_have_sheets(&u->files, context, &u->error)) {
+        || !cp_project_files_have_sheets(&u->files, context, &u->error)
+        || !cp_upgrade_check_board(u)) {
         return false;
     }
     u->conversion = false;
@@ -531,10 +527,11 @@ static void set_status(CpUpgrade *u)
     }
 }
 
-bool cp_upgrade_preview(CpUpgrade *u)
+static bool make_preview(CpUpgrade *u)
 {
-    CpError ignored;
-    if (!list_source(u) || !cp_upgrade_find_tools(u, u->directory)
+    /* This is in the longest call paths. The engine has one thread. */
+    static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    if (!cp_upgrade_find_tools(u, u->directory)
         || !cp_upgrade_choose_target(u) || !read_source(u)) {
         return false;
     }
@@ -557,6 +554,13 @@ bool cp_upgrade_preview(CpUpgrade *u)
     }
     set_status(u);
     return true;
+}
+
+/* The installer of a newer KiCad can have removed each supported one, so the
+ * explanation is also for a preview that found no KiCad. */
+bool cp_upgrade_preview(CpUpgrade *u)
+{
+    return (bool)(make_preview(u) || cp_upgrade_explain_newer(u));
 }
 
 static void start(CpUpgrade *u, const CpUpgradeRequest *request,

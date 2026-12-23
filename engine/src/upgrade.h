@@ -86,8 +86,16 @@ typedef struct {
 typedef struct {
     CpUpgradeNewerFile files[CP_UPGRADE_NEWER_SHOWN];
     size_t total;
-    bool board;
+    size_t sheets;
+    size_t boards;
+    /* The board with the name of the project is newer. */
+    bool own_board;
+    /* The project is a copy of --adopt, and its original can be opened. */
+    bool copy;
+    bool original;
+    /* The newest KiCad, and one file that it saved. */
     char version[CP_VERSION_CAP];
+    char example[CP_SHEET_FILE_CAP];
 } CpUpgradeNewer;
 
 /* State and result of one command. It is too large for the stack. */
@@ -181,10 +189,16 @@ void cp_upgrade_request_digest(const CpPreviewTool *target,
 /* Open the revision in output with the KiCad of source_tool, and prove that its
  * files still have the digest of the record. */
 bool cp_upgrade_open_kept(CpUpgrade *upgrade);
+/* True when the original of an upgraded copy is at its place without a change.
+ * The error must be clear, and it stays clear. */
+bool cp_upgrade_original_ready(CpUpgrade *upgrade);
 
-/* A project that a newer KiCad saved. The check refuses it with the state
- * "newer_project" and both choices. It needs the list of the files. */
-bool cp_upgrade_check_newer(CpUpgrade *upgrade);
+/* A project that a newer KiCad saved. The first function refuses a newer board
+ * of the project. The second one is for a preview that stopped with an error: if
+ * newer files are the reason, or no supported KiCad is installed for them, it
+ * sets the state "newer_project" and both choices. It always returns false. */
+bool cp_upgrade_check_board(CpUpgrade *upgrade);
+bool cp_upgrade_explain_newer(CpUpgrade *upgrade);
 /* The format of a schematic, board, symbol library or footprint, or 0. */
 unsigned cp_upgrade_format(const char *directory, const char *name);
 void cp_upgrade_newer_summary(const CpUpgrade *upgrade, CpText *out);

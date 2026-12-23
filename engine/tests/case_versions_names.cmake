@@ -1,7 +1,8 @@
 # U6 of #76: only the KiCad adapter and its profile data name a KiCad version or
 # file format. Comments do not count. The list has the names that were there
-# before this check. A count can only become smaller. Do not add a line for new
-# code: read the version from kicad_adapter.h or from the board format data.
+# before this check, and it must be exact, so a removed name cannot come back.
+# Do not add a name for new code: read the version from kicad_adapter.h or from
+# the board format data.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 foreach(required SOURCE_DIR WORK)
@@ -10,44 +11,72 @@ foreach(required SOURCE_DIR WORK)
   endif()
 endforeach()
 
-# <file>|<largest number of names>|<reason>
+# <file>|<each name>*<number>,...|<reason>
 set(known
-  "check_cli.c|1|help text"
-  "erc_report.c|1|error text"
-  "inspect.c|1|error text"
-  "kicad_run.c|3|an error text, and the settings directory 10.0 of the private KiCad home"
-  "main.c|2|help text"
-  "mcp_result.c|1|text for the client"
-  "mcp_tools.c|6|texts for the client"
-  "native_cli.c|1|help text"
-  "part_cli.c|1|help text"
-  "part_resolve.c|1|error text"
-  "part_search.c|1|error text"
-  "relayout_cli.c|1|help text"
-  "relayout_run.c|1|error text"
-  "roundtrip.c|9|error texts"
-  "schem_cli.c|1|help text"
-  "schem_generate.c|1|the generator version in a new symbol library"
-  "schem_write.c|1|the generator version in a new sheet"
-  "session.c|1|error text"
-  "sheet_read.c|1|error text"
-  "toolchain.c|1|error text"
-  "upgrade_report.c|2|summary of an older project")
+  "check_cli.c|KiCad 10*1|help text"
+  "erc_report.c|KiCad 10*1|error text"
+  "freerouting_run.c|127.0.0*1|a network address"
+  "freerouting_run.h|2.6.0*1|the version of another program"
+  "inspect.c|kicad-10*1|error text"
+  "kicad_library.c|KICAD10*2|the variables of the libraries in a library table"
+  "kicad_run.c|10.0*2,KICAD10*5,KiCad 10*1|the environment and the settings directory of the private KiCad, and an error text"
+  "main.c|KiCad 10*2|help text"
+  "mcp_result.c|KiCad 10*1|text for the client"
+  "mcp_tools.c|KiCad 10*6|texts for the client"
+  "native_cli.c|KiCad 10*1|help text"
+  "part_cli.c|KiCad 10*1|help text"
+  "part_resolve.c|KiCad 10*1|error text"
+  "part_search.c|KiCad 10*1|error text"
+  "relayout_blocks.h|20320000*1|a length in nanometres"
+  "relayout_cli.c|KiCad 10*1|help text"
+  "relayout_run.c|KiCad 10*1|error text"
+  "roundtrip.c|KiCad 10*5,kicad-10*4|error texts"
+  "schem_cli.c|KiCad 10*1|help text"
+  "schem_generate.c|10.0*1|the generator version in a new symbol library"
+  "schem_write.c|10.0*1|the generator version in a new sheet"
+  "session.c|KiCad 10*1|error text"
+  "sheet_read.c|KiCad 10*1|error text"
+  "toolchain.c|kicad-10*1|error text"
+  "upgrade_report.c|KiCad 10*2|summary of an older project"
+  "upgrade_tools.c|10.0.9*2|an example in an error text")
 
-set(name_pattern "(^|[^0-9A-Fa-f])20[0-9][0-9][01][0-9][0-3][0-9]([^0-9]|$)|[Kk]i[Cc]ad[ _-]?[0-9]|\"[0-9]+[.][0-9]+([.][0-9]+)?\"")
+# A KiCad version with its name, and a file format, anywhere in the code.
+set(name_pattern "[Kk][Ii][Cc][Aa][Dd]([ _-]?[Vv]ersion)?[ _-]*[Vv]?[0-9]+([.][0-9]+)*|(^|[^0-9A-Za-z.])20[0-9][0-9][01][0-9][0-3][0-9]")
+# A version alone, only in a text. In C, 10.0 is also a normal number.
+set(version_pattern "[0-9]+[.][0-9]+[.][0-9]+|(^|[^0-9.])([89]|[1-9][0-9])[.]0([.][0-9]+)?")
 
-# Count the names in C text without its comments.
-function(count_names text out)
-  # A list cannot have these characters.
+# List the names in C text without its comments, as "<name>*<number>,...".
+function(list_names text out)
+  # A CMake list cannot have these characters. A number with more digits is not a
+  # format.
   string(REGEX REPLACE "[][;]" " " text "${text}")
-  string(REPLACE "\\\"" "\"" text "${text}")
-  string(REGEX REPLACE "/[*]([^*]|[*]+[^*/])*[*]+/" " " text "${text}")
-  string(REGEX REPLACE "//[^\n]*" "" text "${text}")
+  string(REGEX REPLACE "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]+" "0" text "${text}")
+  # Divide the code, so that a text with the start of a comment stays.
+  string(REGEX MATCHALL "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)+'|/[*]([^*]|[*]+[^*/])*[*]+/|//[^\n]*|[^\"'/]+|[\"'/]"
+    tokens "${text}")
+  list(FILTER tokens EXCLUDE REGEX "^/[*/]")
+  list(JOIN tokens "" text)
   string(REGEX MATCHALL "${name_pattern}" names "${text}")
-  list(LENGTH names count)
-  set(${out} "${count}" PARENT_SCOPE)
-  list(JOIN names ", " names)
-  set(${out}_text "${names}" PARENT_SCOPE)
+  string(REGEX MATCHALL "\"([^\"\\\\]|\\\\.)*\"" texts "${text}")
+  string(REGEX REPLACE "${name_pattern}" " " texts "${texts}")
+  string(REGEX MATCHALL "${version_pattern}" versions "${texts}")
+  list(APPEND names ${versions})
+  # A pattern can start with the character before the number.
+  list(TRANSFORM names REPLACE "^[^0-9Kk]+" "")
+  list(SORT names)
+  set(unique "${names}")
+  list(REMOVE_DUPLICATES unique)
+  set(result "")
+  foreach(name IN LISTS unique)
+    set(others "${names}")
+    list(LENGTH others all)
+    list(REMOVE_ITEM others "${name}")
+    list(LENGTH others left)
+    math(EXPR number "${all}-${left}")
+    list(APPEND result "${name}*${number}")
+  endforeach()
+  list(JOIN result "," result)
+  set(${out} "${result}" PARENT_SCOPE)
 endfunction()
 
 # Check one directory of sources against a list. Return the first problem.
@@ -56,63 +85,52 @@ function(check_directory directory known out)
   file(GLOB_RECURSE sources RELATIVE "${directory}" "${directory}/*.c" "${directory}/*.h")
   list(LENGTH sources source_count)
   set(${out}_count "${source_count}" PARENT_SCOPE)
-  # The adapter, and versions of other programs and protocols.
-  list(REMOVE_ITEM sources kicad_adapter.c kicad_adapter.h freerouting_run.h
-    mcp_message.c)
-  set(used "")
+  set(rows "")
+  foreach(row IN LISTS known)
+    if(NOT row MATCHES "^([^|]+)[|]([^|]+)[|]." OR CMAKE_MATCH_1 IN_LIST rows
+        OR NOT CMAKE_MATCH_1 IN_LIST sources)
+      set(${out} "invalid row, or a row without a source file: ${row}" PARENT_SCOPE)
+      return()
+    endif()
+    list(APPEND rows "${CMAKE_MATCH_1}")
+    set("limit_${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+  endforeach()
+  list(REMOVE_ITEM sources kicad_adapter.c kicad_adapter.h)
   foreach(source IN LISTS sources)
     file(READ "${directory}/${source}" text)
-    # The protocol of the MCP server.
-    if(source STREQUAL "mcp_result.c")
-      string(REPLACE "\"jsonrpc\", \"2.0\"" "" text "${text}")
-    elseif(source STREQUAL "relayout_blocks.h")
-      # A length in nanometres.
-      string(REPLACE "20320000" "" text "${text}")
-    endif()
-    count_names("${text}" count)
-    set(limit 0)
-    foreach(row IN LISTS known)
-      string(REGEX MATCH "^([^|]+)[|]([0-9]+)[|]." matched "${row}")
-      if(matched STREQUAL "")
-        set(${out} "invalid row: ${row}" PARENT_SCOPE)
-        return()
-      endif()
-      if(CMAKE_MATCH_1 STREQUAL source)
-        set(limit "${CMAKE_MATCH_2}")
-        list(APPEND used "${row}")
-      endif()
-    endforeach()
-    if(count GREATER limit)
-      set(${out} "${source} names a KiCad version or format ${count} times and not ${limit} times: ${count_text}" PARENT_SCOPE)
-      return()
-    endif()
-    if(count EQUAL 0 AND limit GREATER 0)
-      set(${out} "${source} names no KiCad version now. Remove its row." PARENT_SCOPE)
-      return()
-    endif()
-  endforeach()
-  foreach(row IN LISTS known)
-    if(NOT row IN_LIST used)
-      set(${out} "a row has no source file: ${row}" PARENT_SCOPE)
+    list_names("${text}" names)
+    if(NOT "${names}" STREQUAL "${limit_${source}}")
+      set(${out} "${source} has the version names '${names}', and the list has '${limit_${source}}'. Remove a new name. If you removed an old one, correct the row." PARENT_SCOPE)
       return()
     endif()
   endforeach()
 endfunction()
 
 # The check finds each form of a name, and nothing in a comment.
-foreach(sample "x = 20260206;" "\"KiCad 10 \"" "\"kicad-11\"" "\"10.0\"" "\"10.0.8\""
-    "(version 20261031)" "\"a \\\"10.0\\\" b\"" "// a\n\"KiCad 12\"" "/* a **/ \"KiCad_12\"")
-  count_names("${sample}" count)
-  if(NOT count EQUAL 1)
-    message(FATAL_ERROR "The pattern finds ${count} names in: ${sample}")
+function(expect_names sample expected)
+  list_names("${sample}" names)
+  if(NOT "${names}" STREQUAL "${expected}")
+    message(FATAL_ERROR "Expected '${expected}' and found '${names}' in: ${sample}")
   endif()
-endforeach()
-foreach(sample "/* KiCad 10 */ x" "// KiCad 10\nx" "/* \"10.0\" *\n * 20260206 **/" "0xA20260206"
-    "120260206" "\"KiCad\" 10" "10.0" "\"SHA-256\"")
-  count_names("${sample}" count)
-  if(NOT count EQUAL 0)
-    message(FATAL_ERROR "The pattern finds a name in: ${sample}: ${count_text}")
-  endif()
+endfunction()
+expect_names("x = 20260206;" "20260206*1")
+expect_names("\"(version 20261031)\"" "20261031*1")
+expect_names("\"KiCad 10 or KiCad 10\"" "KiCad 10*2")
+expect_names("\"kicad-11\"" "kicad-11*1")
+expect_names("\"\${KICAD11_SYMBOL_DIR}/\"" "KICAD11*1")
+expect_names("enum { CP_KICAD_11 = 1 };" "KICAD_11*1")
+expect_names("\"KiCad version 11, KiCad v12\"" "KiCad v12*1,KiCad version 11*1")
+expect_names("\"KiCad 10.0.9\"" "KiCad 10.0.9*1")
+expect_names("\"10.0\" \"10.0.8\"" "10.0*1,10.0.8*1")
+expect_names("\"11.0.0-rc1\" \"kicad/10.0\"" "10.0*1,11.0.0*1")
+expect_names("\"a \\\"10.0\\\" b\"" "10.0*1")
+expect_names("\"https://a.b\", \"KiCad 12\"" "KiCad 12*1")
+expect_names("'\"' /* \" */ + \"KiCad 12\"" "KiCad 12*1")
+expect_names("// a\n\"KiCad 12\"" "KiCad 12*1")
+expect_names("/* a **/ \"KiCad_12\"" "KiCad_12*1")
+foreach(sample "/* KiCad 10 */ x" "// KiCad 10\nx" "/* \"10.0\" *\n * 20260206 **/"
+    "x * 10.0 + 8.0" "120260206" "\"KiCad\" 10" "\"SHA-256\"" "\"0.10 and 5.0\"")
+  expect_names("${sample}" "")
 endforeach()
 
 set(base "${WORK}/versions-names")
@@ -121,17 +139,19 @@ file(WRITE "${base}/good.c" "/* KiCad 10 */ int a;\n")
 file(WRITE "${base}/platform/old.c" "const char *a = \"KiCad 10\";\n")
 function(expect label known pattern)
   check_directory("${base}" "${known}" problem)
-  if(NOT "${problem}" MATCHES "${pattern}" OR ("${pattern}" STREQUAL "^$" AND NOT "${problem}" STREQUAL ""))
+  if(NOT "${problem}" MATCHES "${pattern}" OR ("${pattern}" STREQUAL "" AND NOT "${problem}" STREQUAL ""))
     message(FATAL_ERROR "${label}: '${problem}'")
   endif()
 endfunction()
-expect("a known name" "platform/old.c|1|text" "^$")
-expect("a new name" "" "platform/old.c names a KiCad version or format 1 times and not 0")
-expect("a file without a name" "platform/old.c|1|text;good.c|1|text" "good.c names no KiCad version")
-expect("a missing file" "platform/old.c|1|text;gone.c|1|text" "no source file: gone.c")
-expect("a row without a reason" "platform/old.c|1|" "invalid row")
-file(APPEND "${base}/platform/old.c" "const int b = 20261031;\n")
-expect("one more name" "platform/old.c|1|text" "2 times and not 1")
+expect("a known name" "platform/old.c|KiCad 10*1|text" "")
+expect("a new name" "" "platform/old.c has the version names")
+expect("a removed name" "platform/old.c|KiCad 10*2|text" "platform/old.c has the version names")
+expect("another name" "platform/old.c|KiCad 11*1|text" "platform/old.c has the version names")
+expect("a file without a name" "platform/old.c|KiCad 10*1|text;good.c|KiCad 10*1|text"
+  "good.c has the version names ''")
+expect("a missing file" "platform/old.c|KiCad 10*1|text;gone.c|x*1|text" "invalid row.*gone.c")
+expect("a row without a reason" "platform/old.c|KiCad 10*1|" "invalid row")
+expect("two rows" "platform/old.c|KiCad 10*1|text;platform/old.c|KiCad 10*1|text" "invalid row")
 
 check_directory("${SOURCE_DIR}/engine/src" "${known}" problem)
 if(NOT "${problem}" STREQUAL "")

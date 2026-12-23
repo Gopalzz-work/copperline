@@ -29,6 +29,8 @@ jobs:
           cmake -S . -B build/candidate -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCOPPERLINE_REAL_KICAD_TESTS=OFF
           cmake --build build/candidate --target copperline
+      - name: Prove that the check fails when it must
+        run: bash .github/checks/kicad-candidate-test.sh build/candidate/copperline
       - name: Save the board fixtures with the release candidate and read them
         run: bash .github/checks/kicad-candidate.sh build/candidate/copperline
       - if: always()

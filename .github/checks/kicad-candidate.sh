@@ -24,7 +24,6 @@ mkdir -p "$out"
 log="$out/kicad-candidate.log"
 : > "$log"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
 version=''
 boards=0
 
@@ -33,6 +32,18 @@ finish() {
     '{schema: "copperline.kicad-candidate.v1", result: $result, kicad: $kicad,
       boards: $boards}' > "$out/result.json"
 }
+# A command that stops the script also gets a result.
+leave() {
+  local status=$?
+  rm -rf -- "$work"
+  if [[ ! -s "$out/result.json" ]]; then
+    printf '{"schema": "copperline.kicad-candidate.v1", "result": "failed"}\n' > "$out/result.json"
+    echo "KiCad candidate failure: a command stopped the script" | tee -a "$log" >&2
+    [[ "$status" -ne 0 ]] || status=1
+  fi
+  exit "$status"
+}
+trap leave EXIT
 fail() {
   finish failed
   echo "KiCad candidate failure: $*" | tee -a "$log" >&2
@@ -49,14 +60,18 @@ next="$(( ${tested%%.*} + 1 ))"
 
 if [[ -n "${COPPERLINE_CANDIDATE_CLI:-}" ]]; then
   cli="$(realpath -- "$COPPERLINE_CANDIDATE_CLI")"
-  version="$("$cli" version --format about | sed -n 's/^Version: \([^ ,]*\).*/\1/p' | head -n 1)"
+  about="$("$cli" version --format about 2>> "$log")" || fail "the version of ${cli} is not known"
+  version="$(sed -n '/^Version: /{s/^Version: \([^ ,]*\).*/\1/p;q;}' <<< "$about")"
 else
   ppa="kicad-${next}.0-releases"
   code="$(curl -sS --retry 3 --retry-delay 5 -o "$work/archive" -w '%{http_code}' \
-    "https://api.launchpad.net/1.0/~kicad/+archive/ubuntu/${ppa}")"
+    "https://api.launchpad.net/1.0/~kicad/+archive/ubuntu/${ppa}" 2>> "$log")" \
+    || fail "the server of the KiCad packages does not answer"
   if [[ "$code" = 404 ]]; then
     finish no_candidate
     echo "NOT CHECKED: there are no packages for KiCad ${next}" | tee -a "$log"
+    [[ -z "${GITHUB_ACTIONS:-}" ]] \
+      || echo "::warning title=KiCad candidate::Not checked: there are no packages for KiCad ${next}."
     exit 0
   fi
   [[ "$code" = 200 ]] || fail "the package server answers ${code} for ${ppa}"
@@ -94,9 +109,10 @@ for board in "${fixtures[@]}"; do
   saved="$work/board.kicad_pcb"
   report="$out/${name//\//-}.json"
   rm -f -- "$work"/board*.kicad_pcb
-  cp -- "$board" "$saved"
-  if ! save "$saved"; then
-    echo "KiCad cannot save ${name}" | tee -a "$log" >&2
+  # The version of the candidate in the saved file proves that it wrote the file.
+  sed 's/(generator_version "[^"]*")/(generator_version "0.0")/' "$board" > "$saved"
+  if ! save "$saved" || ! grep -Fq "(generator_version \"${next}." "$saved"; then
+    echo "KiCad did not save ${name}" | tee -a "$log" >&2
     problems=$((problems + 1))
     continue
   fi
