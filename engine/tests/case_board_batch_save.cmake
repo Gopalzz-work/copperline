@@ -31,7 +31,8 @@ endfunction()
 
 start()
 cp_snapshot("${project}" old)
-file(WRITE "${base}/edits.txt" "move c0b0a1d0-0000-4000-8000-00000000007a 1 0\nlimit min_clearance 0.15\n")
+# The edits can have the line endings of Windows.
+file(WRITE "${base}/edits.txt" "move c0b0a1d0-0000-4000-8000-00000000007a 1 0\r\n\r\nlimit min_clearance 0.15\r\n")
 run(out result 0 "${BATCH_EXE}" save amp amp edits.txt stub)
 cp_assert_eq("${result}" "0" "preview: ${out}")
 cp_snapshot("${project}" same)

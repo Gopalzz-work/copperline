@@ -2200,6 +2200,7 @@ static void test_wrong_new(void)
         {2U, "layer_not_copper", 1U, "F.Cu", "In7.Cu", 0, 600000, 300000},
         {2U, "invalid_via", 1U, "In1.Cu", NULL, 0, 600000, 300000},
         {2U, "invalid_via", 1U, "F.Cu,B.Cu", NULL, 0, 600000, 300000},
+        {2U, "invalid_via", 1U, "\"F.Cu\"", NULL, 0, 600000, 300000},
         {3U, "invalid_points", 2U, "F.Cu", NULL, 0, 0, 0},
         {5U, "layer_not_found", 2U, "User.9", NULL, MM, 0, 0},
         {5U, "invalid_width", 2U, "F.SilkS", NULL, 0, 0, 0},

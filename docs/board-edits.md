@@ -186,7 +186,7 @@ The automatic test uses `kicad-cli`. This test uses the window of the board edit
 
 **Windows and macOS:** not tested. Do these steps:
 
-1. Build Copperline with its tests. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad.
+1. Build Copperline with its tests. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad. This save also removes the text variable `PROJECT_TEXT` of the board, because the project does not have it.
 2. Write these lines in `edits.txt`:
 
    ```text
@@ -197,10 +197,10 @@ The automatic test uses `kicad-cli`. This test uses the window of the board edit
 
 3. Run `copperline-board-batch save amp amp edits.txt kicad`. It prints the digest. Run `copperline eval amp --apply <digest>`.
 4. Open the board in KiCad. Make sure that the note and the two tracks are there. Move the note, lock the track at y = 160 mm, and save. Do not close KiCad.
-5. Run `copperline-board-batch difference amp`. It must name the note and the track, and no object that you did not change. KiCad can also remove a text variable of the board that the project does not have. The difference then has `deleted property`.
+5. Run `copperline-board-batch difference amp`. It must name the note and the track, and no object that you did not change.
 6. Write `move dddddddd-0000-4000-8000-000000000003 0 1` in `edits.txt` and do step 3 again. The apply must be refused, because KiCad has the board open.
 7. Close KiCad and do step 3 again. The apply must succeed. The same line with the UUID of the locked track must be refused with `object_locked`.
-8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new one, save and close. Do step 5 again. It must name only these two tracks.
+8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new horizontal track without a bend, save and close. Do step 5 again. It must name only these two tracks. A track with a bend has two or more segments.
 
 Report the system, the KiCad version and the output of each step in [issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
 
