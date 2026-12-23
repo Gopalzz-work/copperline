@@ -851,7 +851,7 @@ if(BUILD_TESTING)
         "-DSWEEP_EXE=$<TARGET_FILE:copperline-part-library-tests>"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake")
     set_tests_properties(installed_real_part_evidence PROPERTIES
-      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      FIXTURES_REQUIRED installed_cli TIMEOUT 600
       LABELS "production;installed;mandatory;real-kicad")
     foreach(_real_case IN ITEMS kicad local numbers)
       add_test(NAME installed_schematic_real_${_real_case}

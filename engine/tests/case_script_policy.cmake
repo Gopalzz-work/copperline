@@ -136,6 +136,30 @@ file(WRITE \"${base}/${name}.txt\" \"\${CMAKE_MATCH_2}\")
   endif()
 endif()
 
+# Regression property for a command that needs more time than the others. The
+# limit that a case sets applies to its next command and to no command after it.
+file(WRITE "${base}/case_limit.cmake" "cmake_policy(SET CMP0054 NEW)
+include(\"${SOURCE_DIR}/engine/tests/test_helpers.cmake\")
+foreach(limit IN ITEMS 1 20)
+  set(CP_RUN_TIMEOUT \"\${limit}\")
+  cp_run(\"${base}\" out err short_\${limit} \"\${CMAKE_COMMAND}\" -E sleep 3)
+  unset(CP_RUN_TIMEOUT)
+endforeach()
+cp_run(\"${base}\" out err usual \"\${CMAKE_COMMAND}\" -E sleep 3)
+if(short_1 EQUAL 0 OR NOT short_20 EQUAL 0 OR NOT usual EQUAL 0)
+  message(FATAL_ERROR \"limit 1: \${short_1}, limit 20: \${short_20}, usual: \${usual}\")
+endif()
+")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" "-DWORK=${base}/limit-work"
+    -P "${base}/case_limit.cmake"
+  RESULT_VARIABLE limit_res
+  ERROR_VARIABLE limit_err
+  TIMEOUT 60)
+if(NOT limit_res EQUAL 0)
+  message(FATAL_ERROR "time limit of one command: ${limit_err}")
+endif()
+
 file(WRITE "${base}/proofs.json"
   "{\"ok\":true,\"files\":${checked},\"missing_policy\":0,\"late_policy\":0}\n")
 message(STATUS "PASS unit_script_policy (${checked} script-mode CMake files): ${base}/proofs.json")
