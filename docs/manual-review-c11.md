@@ -186,12 +186,12 @@ This section records the additions of ticket #17. It does not claim approval.
 
 | Item | Inventory after ticket #17 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 124 | 89 before ticket #17 plus 35: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 13 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
+| Owned production C sources | 126 | 89 before ticket #17 plus 37: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 15 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
 | Headers | 84 | 68 before ticket #17 plus 16. |
-| Owned static and coverage sources | 123 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned static and coverage sources | 125 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** a preview copies the project with `roundtrip` and compares it with the readers of `check`. `eval` and `upgrade` use one preview directory (`preview_files.c`), one binding (`preview_binding.c`) and one quoting of a command (`command_text.c`). Only `project_tx.c` writes to a project.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,030 MiB of zero storage. The system gives memory only for the pages that a run uses. The three commands use the one work storage of `check`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,040 MiB of zero storage. The system gives memory only for the pages that a run uses. The three commands use the one work storage of `check`.
 - **Stack:** the largest frame of the new sources has 12288 bytes, in `preview_binding.c` (GCC 13.3.0, `-O3 -fstack-usage`). No frame of the engine is above 16384 bytes. MSVC was not measured.
 - **OS calls:** they are only in `platform/`. `project_tx.c` moves files through pinned directory handles, and no move replaces a file. It has the lock of the transaction directory of the project (`fcntl` on POSIX, a file without sharing on Windows), so one process at a time changes a project. The system frees the lock when the process ends.
 - **SHA-256:** `sha256.c` is tested with published values, also with one million bytes in parts. It finds changes. It does not show who confirmed a preview.

@@ -19,10 +19,36 @@ static CpCheckSide *side_of(CpEval *e, CpEvalRevisionId id)
     }
 }
 
-static bool take_error(CpEval *e)
+static const char *const side_names[CP_REV_COUNT] = {"baseline", "current",
+                                                     "proposed", "merged"};
+
+/* A check does not know the revision. The merged project can have a reference
+ * two times although the other three projects are correct. */
+static void name_side(CpEval *e, CpEvalRevisionId id)
+{
+    CpText text;
+    cp_text_init(&text, e->error.message, sizeof e->error.message);
+    if (id == CP_REV_MERGED
+        && cp_text_is(e->error.reason, "duplicate_reference")) {
+        cp_text_add(&text, "The person and the proposal gave the same reference to different parts. ");
+        (void)cp_copy(e->error.recovery, sizeof e->error.recovery,
+            "Change the reference of this part in the current project in KiCad, or use another one in the plan. Then make a new preview.");
+    } else {
+        cp_text_add(&text, "In the ");
+        cp_text_add(&text, side_names[id]);
+        cp_text_add(&text, " project: ");
+    }
+    cp_text_add(&text, e->check->error.message);
+}
+
+/* Without a revision, use CP_REV_COUNT. */
+static bool take_error(CpEval *e, CpEvalRevisionId id)
 {
     if (e->error.status == CP_STATUS_OK) {
         e->error = e->check->error;
+        if (id != CP_REV_COUNT && e->error.status != CP_STATUS_OK) {
+            name_side(e, id);
+        }
     }
     return cp_eval_refuse(e, CP_STATUS_INTERNAL, "comparison_failed",
         "The comparison of the revisions stopped.",
@@ -31,31 +57,27 @@ static bool take_error(CpEval *e)
 
 static bool open_side(CpEval *e, CpEvalRevisionId id)
 {
-    static const char *const names[CP_REV_COUNT] = {"baseline", "current",
-                                                    "proposed", "merged"};
     CpCheckSide *side = side_of(e, id);
     cp_snap_reset(&side->snapshot);
     side->files.count = 0U;
-    return (bool)((cp_copy(side->name, sizeof side->name, names[id])
+    return (bool)((cp_copy(side->name, sizeof side->name, side_names[id])
                    && cp_side_copy(e->check, side,
                                    e->revisions[id].directory,
                                    CP_RT_MODE_ROUND_TRIP, false)
                    && cp_side_open(e->check, side))
-                  || take_error(e));
+                  || take_error(e, id));
 }
 
 static bool read_side(CpEval *e, CpEvalRevisionId id)
 {
     CpCheckSide *side = side_of(e, id);
     if (!cp_side_netlist(e->check, side, "netlist")) {
-        return take_error(e);
+        return take_error(e, id);
     }
-    cp_eval_pick(e, &side->snapshot, e->pin_work.picks);
-    cp_eval_pins(&side->snapshot, &e->pin_work, &e->pins[id]);
     /* The findings of the two revisions that the person will compare. */
     if ((id == CP_REV_CURRENT || id == CP_REV_MERGED)
         && !cp_side_rules(e->check, side, "rules")) {
-        return take_error(e);
+        return take_error(e, id);
     }
     return true;
 }
@@ -68,7 +90,7 @@ static bool read_sides(CpEval *e, const CpEvalRevisionId *ids, size_t count)
         }
     }
     if (!cp_kicad_configure(&e->check->kicad, &e->check->error)) {
-        return take_error(e);
+        return take_error(e, CP_REV_COUNT);
     }
     for (size_t i = 0U; i < count; ++i) {
         if (!read_side(e, ids[i])) {
@@ -78,12 +100,34 @@ static bool read_sides(CpEval *e, const CpEvalRevisionId *ids, size_t count)
     return true;
 }
 
-/* Connections of the person */
-
-static bool is_connection(const CpDifference *item)
+/* A direct edit has only two revisions, so the current one is also the
+ * baseline and the proposal. */
+static bool read_pins(CpEval *e)
 {
-    return (bool)(cp_diff_part(item->kind) == CP_PART_CONNECTIVITY);
+    const CpSnapshot *sides[CP_REV_COUNT];
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        sides[i] = &side_of(e, e->mode == CP_EVAL_EDIT
+            && i != (size_t)CP_REV_MERGED ? CP_REV_CURRENT
+                                          : (CpEvalRevisionId)i)->snapshot;
+    }
+    if (!cp_eval_identify(sides, &e->pin_work, &e->parts)) {
+        CpText text;
+        cp_text_init(&text, e->problem_part, sizeof e->problem_part);
+        cp_text_add(&text, "The revisions have the units of this part in different parts, so the connections cannot be compared: ");
+        cp_text_add(&text, cp_eval_unclear(sides, &e->parts));
+        return cp_eval_refuse(e, CP_STATUS_INPUT, "units_exchanged",
+            e->problem_part,
+            "Give each unit the reference that it has in the baseline. To keep the change, accept the current project as the baseline first.");
+    }
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        cp_eval_pick(e, sides[i], e->pin_work.picks);
+        cp_eval_pins(sides[i], cp_eval_keys(&e->parts, (CpEvalRevisionId)i),
+                     &e->pin_work, &e->pins[i]);
+    }
+    return true;
 }
+
+/* Changes of the person that no item shows */
 
 static void link_id(const CpDifference *item, char out[CP_MERGE_ID_CAP])
 {
@@ -114,15 +158,16 @@ static bool decide_link(CpEval *e, CpEvalLink *link)
         link->kept = (bool)(choice->decision == CP_MERGE_KEEP);
         if (!link->kept) {
             return cp_eval_refuse(e, CP_STATUS_INPUT, "invalid_decision",
-                "A changed connection has only the decision --keep.",
-                "To use the connections of the proposal, restore them in KiCad and make a new preview.");
+                "A change that no single statement shows has only the decision --keep.",
+                "To use the state of the proposal, restore it in KiCad and make a new preview.");
         }
     }
     return true;
 }
 
 /* A person must see each change that needs a decision. A note, for example
- * about another reference, needs none. */
+ * about another reference, needs none. A connection is never in one statement,
+ * and a setting of the project can change a value in each sheet. */
 static bool list_links(CpEval *e)
 {
     if (cp_eval_omitted(&e->human) > 0U) {
@@ -132,7 +177,8 @@ static bool list_links(CpEval *e)
     }
     for (size_t i = 0U; i < e->human.stored; ++i) {
         const CpDifference *item = &e->human.items[i];
-        if (!is_connection(item) || item->level != CP_LEVEL_BLOCKING) {
+        if (item->level != CP_LEVEL_BLOCKING || (!cp_eval_is_link(item->kind)
+                && cp_eval_is_shown(e, item))) {
             continue;
         }
         CpEvalLink *link = &e->links[e->link_count];
@@ -159,12 +205,12 @@ static bool is_one_of(uint64_t id, const uint64_t *ids, size_t count)
     return false;
 }
 
-static void name_pins(const CpSnapshot *s, const uint64_t *ids, size_t count,
-                      CpText *out)
+static void name_pins(const CpSnapshot *s, const CpEvalPins *pins,
+                      const uint64_t *ids, size_t count, CpText *out)
 {
     for (size_t i = 0U; i < s->pin_count && out->len + 64U < out->cap; ++i) {
         const CpSnapPin *pin = &s->pins[i];
-        if (is_one_of(cp_eval_pin_id(s, i), ids, count)) {
+        if (is_one_of(pins->ids[i], ids, count)) {
             cp_text_add(out, out->len == 0U ? "" : ", ");
             cp_text_add(out, cp_snap_text(s,
                 s->components[pin->component].reference));
@@ -187,7 +233,8 @@ static void list_pins(CpEval *e, const uint64_t *ids, size_t count,
     cp_text_init(&text, out, (size_t)CP_COMPARE_TEXT_CAP);
     for (size_t i = 0U; i < sizeof from / sizeof from[0] && listed > 0U
          && text.len == 0U; ++i) {
-        name_pins(&side_of(e, from[i])->snapshot, ids, listed, &text);
+        name_pins(&side_of(e, from[i])->snapshot, &e->pins[from[i]], ids,
+                  listed, &text);
     }
     if (text.failed) {
         out[0] = '\0';
@@ -236,6 +283,9 @@ static bool compare_regeneration(CpEval *e)
     if (!read_sides(e, ids, sizeof ids / sizeof ids[0])) {
         return false;
     }
+    if (!read_pins(e)) {
+        return false;
+    }
     compare_design(e, CP_REV_BASELINE, CP_REV_CURRENT, &e->human);
     compare_design(e, CP_REV_BASELINE, CP_REV_PROPOSED, &e->requested);
     compare_design(e, CP_REV_CURRENT, CP_REV_MERGED, &e->effect);
@@ -249,10 +299,11 @@ static bool compare_edit(CpEval *e)
     if (!read_sides(e, ids, sizeof ids / sizeof ids[0])) {
         return false;
     }
+    if (!read_pins(e)) {
+        return false;
+    }
     compare_design(e, CP_REV_CURRENT, CP_REV_MERGED, &e->requested);
     compare_design(e, CP_REV_CURRENT, CP_REV_MERGED, &e->effect);
-    e->pins[CP_REV_BASELINE] = e->pins[CP_REV_CURRENT];
-    e->pins[CP_REV_PROPOSED] = e->pins[CP_REV_CURRENT];
     return true;
 }
 
