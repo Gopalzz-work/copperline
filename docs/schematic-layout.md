@@ -81,7 +81,7 @@ A sheet file with several instances has one drawing for all of them:
 
 A long cell continues on the next line. A long table continues in the next strip with the heading `Pins of U1, continued`. A strip that is wide, or more than one strip, makes the region for the circuit smaller.
 
-Copperline uses the smallest permitted paper with space for the circuit and the index. If no permitted paper has the space for both, or if a table is larger than its limits, the sheet has the text `Pin index: not on this sheet. See the review drawings.` on two lines, and the paper is the smallest one for the circuit. The limits are 511 bytes for a heading and for one line of a cell, and a fixed space for the names and the tables of one sheet. A file with very many instances can have a longer heading. The index is never a reason for a refusal. `sheets` in the report and in the manifest gives `pin_index` for each instance:
+Copperline uses the smallest permitted paper with space for the circuit and the index. If no permitted paper has the space for both, or if a table is larger than its limits, the sheet has the text `Pin index: not on this sheet. See the review drawings.` on two lines, and the paper is the smallest one for the circuit. The limits are 511 bytes for a heading, 510 bytes for one line of a cell, and a fixed space for the names and the tables of one sheet. A file with very many instances can have a longer heading. The index is never a reason for a refusal. `sheets` in the report and in the manifest gives `pin_index` for each instance:
 
 | `pin_index` | Meaning |
 | --- | --- |

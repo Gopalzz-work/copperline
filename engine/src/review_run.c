@@ -1,4 +1,5 @@
 #include "review.h"
+#include "schem_expect.h"
 #include "text.h"
 
 /* The steps of a review. Each step that KiCad or a damaged project stops makes
@@ -53,6 +54,8 @@ static const CpRvRuleText rules[CP_RULE_COUNT] = {
         "This object has its own colour. A print in black and white does not show it."},
     [CP_RULE_IMAGE] = {"picture", false,
         "Copperline does not check the content of a picture."},
+    [CP_RULE_HIDDEN_JOIN] = {"looks_separate", true,
+        "Two wires cross here without a dot, but KiCad connects them, because a label is at the crossing."},
     [CP_RULE_PAPER] = {"unknown_paper", false,
         "The size of this paper is not known. The frame, the title block and the print size of this sheet are not checked, and its drawing has no marks."},
     [CP_RULE_FACT_CONFLICT] = {"fact_conflict", true,
@@ -280,6 +283,16 @@ static void count_rules(CpReview *r)
             r->rule_warnings++;
         }
     }
+    for (size_t i = 0U; i < s->ignored_count; ++i) {
+        r->rules_off += cp_schem_default_ignored(
+            cp_snap_text(s, s->ignored[i])) ? 0U : 1U;
+    }
+    if (r->rules_off > 0U && r->electrical.status == CP_STATUS_OK) {
+        cp_error_set(&r->electrical, CP_STATUS_INPUT, "invalid_input",
+            "rules_turned_off",
+            "The project turns off rules of the KiCad rules check, so an electrical error can be hidden.",
+            "Turn on the rules in the schematic setup of KiCad. The review has the list of the ignored rules.");
+    }
 }
 
 static bool open_copy(CpReview *r)
@@ -393,8 +406,8 @@ static void check_files(CpReview *r)
         if (r->has_rules) {
             cp_review_place_rules(r, i);
         }
-        if (r->has_netlist) {
-            cp_review_spots(r, i);
+        if (r->has_netlist && !cp_review_spots(r, i)) {
+            return;
         }
     }
     if (r->has_netlist) {
@@ -520,7 +533,7 @@ static bool make_review(CpReview *r)
     }
     cp_index_order(r->finding_order, r->finding_count, order_findings, r);
     (void)note(r, &r->drawing, cp_review_draw(r));
-    r->complete = (bool)(r->has_netlist && r->has_rules
+    r->complete = (bool)(r->has_netlist && r->has_rules && r->rules_off == 0U
                          && r->drawing.status == CP_STATUS_OK);
     return (bool)(make_digest(r) && r->error.status == CP_STATUS_OK
                   && cp_review_publish(r));
@@ -540,6 +553,7 @@ static void start(CpReview *r, const CpReviewRequest *request,
     r->warning_total = 0U;
     r->listed_warnings = 0U;
     r->rule_errors = 0U;
+    r->rules_off = 0U;
     r->rule_warnings = 0U;
     r->rule_excluded = 0U;
     r->open_pins = 0U;

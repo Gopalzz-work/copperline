@@ -95,6 +95,40 @@ cp_assert_eq("${rules}" "looks_connected;near_miss;near_miss;off_grid"
 kicad_nets("${base}/open" ${name} nets components)
 cp_assert_eq("${nets}" "${plain_nets}" "open: KiCad connects nothing")
 
+# A label joins wires that cross without a dot. A sheet pin connects to the
+# middle of a wire, and a pin beside a label does not.
+wire(one 152.4 50.8 177.8 50.8)
+label(one_name OUT_A 154.94 50.8)
+wire(two 165.1 38.1 165.1 63.5)
+label(two_name OUT_B 165.1 63.5)
+label(cross_name OUT_A 165.1 50.8)
+variant(crossing ${one} ${one_name} ${two} ${two_name})
+review(crossing 3)
+cp_assert_eq("${rules}" "" "crossing: drawing findings")
+kicad_nets("${base}/crossing" ${name} nets components)
+cp_assert_eq("${nets}" "${plain_nets}" "crossing: KiCad connects nothing")
+variant(crossed ${one} ${one_name} ${two} ${two_name} ${cross_name})
+review(crossed 3)
+cp_assert_eq("${rules}" "looks_separate" "crossed: drawing findings")
+kicad_nets("${base}/crossed" ${name} nets components)
+if(nets STREQUAL plain_nets)
+  cp_fail("crossed: KiCad does not connect the wires at the label")
+endif()
+
+# A wire goes past the supply pin of a child sheet and does not end there. Its
+# end is a near miss, and the pin has no finding, because KiCad connects it.
+file(COPY "${base}/plain/" DESTINATION "${base}/passing")
+cp_schem_edit("${base}/passing/${name}.kicad_sch" "(xy 25.4 25.4)"
+  "(xy 25.4 24.765)")
+cp_schem_edit("${base}/passing/${name}.kicad_sch" "(xy 22.86 25.4)"
+  "(xy 25.4 33.02)")
+cp_schem_edit("${base}/passing/${name}.kicad_sch" "(at 22.86 25.4 180)"
+  "(at 25.4 33.02 180)")
+review(passing 3)
+cp_assert_eq("${rules}" "near_miss;off_grid" "passing: drawing findings")
+kicad_nets("${base}/passing" ${name} nets components)
+cp_assert_eq("${nets}" "${plain_nets}" "passing: KiCad connects the pin")
+
 # Three ends without a dot. KiCad connects them.
 wire(two 165.1 50.8 177.8 50.8)
 wire(one 152.4 50.8 165.1 50.8)
@@ -171,7 +205,7 @@ math(EXPR last "${count} - 1")
 set(child 0)
 foreach(index RANGE ${last})
   string(JSON rule GET "${out}" electrical findings ${index} rule)
-  string(JSON page GET "${out}" electrical findings ${index} page)
+  string(JSON page GET "${out}" electrical findings ${index} pages 0)
   string(JSON text GET "${out}" electrical findings ${index} items 0 text)
   if(rule STREQUAL "isolated_pin_label")
     message(STATUS "lonely: ${text} on page ${page}")

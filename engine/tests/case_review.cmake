@@ -127,14 +127,40 @@ foreach(marker IN ITEMS none netlist-fail)
   file(TOUCH "${base}/stub/bin/stub-${marker}")
   review("rules with ${marker}" 3)
   cp_json_assert_eq("${out}" "1" "rules with ${marker}" electrical findings 0
-    page)
+    pages 0)
   cp_json_assert_eq("${out}" "2" "rules with ${marker}" electrical findings 1
-    page)
+    pages 0)
   cp_json_assert_eq("${out}" "146ceacb-d5ee-57d6-9415-a2b9233083d8"
     "rules with ${marker}: item" electrical findings 1 items 0 uuid)
 endforeach()
 cp_json_assert_type("${out}" "NULL" "no netlist: unknown facts" service unknown)
 page_has("no netlist" index.html "cannot count the unknown facts")
+
+# A rule that the project ignores can hide an error, so the review is not
+# complete. The rules that KiCad ignores in each project do not count.
+foreach(file IN ITEMS rules none)
+  fresh()
+  if(file STREQUAL "none")
+    string(REPLACE "\"footprint_filter\"" "\"pin_to_pin\"" off "${clean}")
+    file(WRITE "${base}/stub/bin/answers/rules.json" "${off}")
+  else()
+    edit_answer(rules.json "\"footprint_filter\"" "\"pin_to_pin\"")
+  endif()
+  review("rule off, ${file}" 3)
+  cp_json_assert_off("${out}" "rule off: complete" complete)
+  cp_json_assert_eq("${out}" "rules_turned_off" "rule off" electrical problem
+    reason)
+  page_has("rule off" index.html "TURNED OFF BY THE PROJECT: pin_to_pin")
+  string(JSON ignored GET "${out}" electrical ignored_rules)
+  if(NOT ignored MATCHES "\"project\",[^}]*\"pin_to_pin\"")
+    cp_fail("rule off: ${ignored}")
+  endif()
+  if(file STREQUAL "none")
+    results("rule off" incomplete incomplete no_findings FALSE)
+  else()
+    results("rule off" errors errors no_findings FALSE)
+  endif()
+endforeach()
 
 # KiCad writes one drawing for two sheets with names that differ in the case of
 # a letter, or in a hyphen and a slash. Copperline shows none of the two.
@@ -150,6 +176,22 @@ foreach(number IN ITEMS 02 03)
   cp_assert_absent("${base}/out/drawings/sheet-${number}.svg" "one drawing")
 endforeach()
 page_has("one drawing" index.html "NO DRAWING")
+
+# KiCad changes a backslash in the name of the file.
+fresh()
+cp_schem_edit("${root_sheet}" "\"Sheetname\" \"RIGHT\""
+  "\"Sheetname\" \"A\\\\B\"")
+file(WRITE "${base}/stub/bin/answers/drawings.txt"
+  "dual-follower.svg\ndual-follower-LEFT.svg\ndual-follower-A_B.svg\n")
+review("backslash" 3)
+cp_json_assert_eq("${out}" "no_findings" "backslash" drawing result)
+cp_schem_edit("${root_sheet}" "\"Sheetname\" \"LEFT\""
+  "\"Sheetname\" \"a_b\"")
+file(WRITE "${base}/stub/bin/answers/drawings.txt"
+  "dual-follower.svg\ndual-follower-A_B.svg\n")
+review("backslash and another name" 3)
+cp_json_assert_eq("${out}" "drawing_name_shared" "backslash" drawing problem
+  reason)
 
 # A stale report of another project is not a result.
 fresh()

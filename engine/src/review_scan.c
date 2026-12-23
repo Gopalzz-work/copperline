@@ -66,7 +66,7 @@ static bool child_name(const char *parent, const char *raw, // NOLINT(bugprone-e
     }
     CpText text;
     cp_text_init(&text, out, CP_SHEET_FILE_CAP);
-    for (size_t i = 0U; i < folder && cp_is_relative_name(raw); ++i) {
+    for (size_t i = 0U; i < folder; ++i) {
         cp_text_char(&text, parent[i]);
     }
     cp_text_add(&text, raw[0] == '\0' ? "(no file)" : raw);
@@ -151,8 +151,12 @@ static bool take_links(CpReview *r, size_t file)
         if (link->kind != CP_LINK_CHILD) {
             continue;
         }
-        if (!child_name(r->files[file].name, cp_rv_word(map, item->file), name)
-            || !add_file(r, name, &link->target)) {
+        const char *raw = cp_rv_word(map, item->file);
+        if (raw[0] != '\0' && !cp_is_relative_name(raw)) {
+            return cp_review_refuse(r, "path_escape", raw,
+                "The file name of a child sheet is absolute, or it has the part . or .. in it. Copperline does not follow such a name, so it cannot review the project.");
+        }
+        if (!child_name(r->files[file].name, raw, name) || !add_file(r, name, &link->target)) {
             return cp_review_limit(r, "sheet file");
         }
         report_file(r, link);

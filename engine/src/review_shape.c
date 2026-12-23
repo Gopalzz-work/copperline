@@ -41,6 +41,17 @@ static bool markup(const char *text)
                   && text[1] == '{');
 }
 
+/* KiCad draws {slash} as one character. */
+static bool is_slash(const char *text)
+{
+    static const char token[] = "{slash}";
+    size_t i = 0U;
+    while (token[i] != '\0' && text[i] == token[i]) {
+        i++;
+    }
+    return (bool)(token[i] == '\0');
+}
+
 /* The characters ~{ } _{ } and ^{ } are markup and have no width. */
 int64_t cp_rv_line_width(const char *text, int64_t size)
 {
@@ -49,7 +60,10 @@ int64_t cp_rv_line_width(const char *text, int64_t size)
     for (size_t i = 0U; text != NULL && text[i] != '\0' && text[i] != '\n';
          ++i) {
         const unsigned char byte = (unsigned char)text[i];
-        if (markup(&text[i])) {
+        if (is_slash(&text[i])) {
+            units += advances['/' - FIRST_CHARACTER];
+            i += 6U;
+        } else if (markup(&text[i])) {
             open++;
             i++;
         } else if (byte == (unsigned char)'}' && open > 0U) {

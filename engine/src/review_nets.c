@@ -83,6 +83,23 @@ bool cp_review_pin_open(const CpReview *review, size_t pin)
     return true;
 }
 
+const char *cp_review_net_label(const CpReview *review, size_t net)
+{
+    static const char *const made[] = {"unconnected-(", "Net-("};
+    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const char *name = cp_snap_text(s, s->nets[net].name);
+    for (size_t i = 0U; i < sizeof made / sizeof made[0]; ++i) {
+        size_t k = 0U;
+        while (made[i][k] != '\0' && name[k] == made[i][k]) {
+            k++;
+        }
+        if (made[i][k] == '\0') {
+            return "";
+        }
+    }
+    return name;
+}
+
 void cp_review_function(const CpReview *review, size_t pin,
                         char out[CP_NAME_CAP])
 {
@@ -197,9 +214,11 @@ void cp_review_nets(CpReview *review)
     cp_index_order(review->net_pins, s->pin_count, order_net_pins, s);
     find_starts(review);
     review->unfitted = 0U;
+    review->net_name_count = 0U;
     for (size_t i = 0U; i < s->pin_count; ++i) {
         review->spots[i].instance = CP_RV_NONE;
         review->spots[i].placed = false;
+        review->spots[i].net = 0U;
     }
     for (size_t i = 0U; i < s->component_count; ++i) {
         review->unfitted += s->components[i].fitted ? 0U : 1U;
@@ -251,7 +270,9 @@ static void place_pins(CpReview *r, size_t component, size_t item, // NOLINT(bug
         const CpRvPin *pin = find_place(&r->map, item,
                                         cp_snap_text(s, s->pins[at].number));
         if (pin != NULL && !r->spots[at].placed) {
-            const CpRvSpot spot = {instance, pin->x, pin->y, true};
+            const CpRvSpot spot = {instance, pin->x, pin->y, true,
+                cp_review_joined(r->instances[instance].file,
+                                 (size_t)(pin - r->map.pins))};
             r->spots[at] = spot;
         }
     }
@@ -282,14 +303,50 @@ static void place_unit(CpReview *r, size_t component, const char *path,
     }
 }
 
-static bool has_object(const CpRvMap *map, const char *uuid)
+static size_t find_object(const CpRvMap *map, const char *uuid)
 {
-    for (size_t i = 0U; i < map->item_count; ++i) {
-        if (cp_text_is(cp_rv_word(map, map->items[i].uuid), uuid)) {
-            return true;
+    size_t i = 0U;
+    while (i < map->item_count
+           && !cp_text_is(cp_rv_word(map, map->items[i].uuid), uuid)) {
+        i++;
+    }
+    return i;
+}
+
+/* True when the text has this word between spaces. */
+static bool has_word(const char *text, const char *word) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    bool found = false;
+    for (size_t i = 0U; text[i] != '\0' && !found; ++i) {
+        size_t k = 0U;
+        while (word[k] != '\0' && text[i + k] == word[k]) {
+            k++;
+        }
+        found = (bool)(k > 0U && word[k] == '\0'
+                       && (i == 0U || text[i - 1U] == ' ')
+                       && (text[i + k] == ' ' || text[i + k] == '\0'));
+    }
+    return found;
+}
+
+/* The only use of the sheet in which the object has the reference that KiCad
+ * writes in the text, or CP_RV_NONE. */
+static int use_of(const CpReview *r, size_t item, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRvMap *map = &r->map;
+    int found = CP_RV_NONE;
+    size_t count = 0U;
+    for (size_t i = 0U; i < map->use_count; ++i) {
+        const CpRvUse *use = &map->uses[i];
+        const int instance = use->item != item ? CP_RV_NONE
+            : cp_review_instance(r, cp_rv_word(map, use->path));
+        if (instance >= 0 && map->items[item].kind == CP_RV_SYMBOL
+            && has_word(text, cp_rv_word(map, use->text))) {
+            found = instance;
+            count++;
         }
     }
-    return false;
+    return count == 1U ? found : CP_RV_NONE;
 }
 
 void cp_review_rules_start(CpReview *review)
@@ -299,6 +356,7 @@ void cp_review_rules_start(CpReview *review)
         review->rule_instance[i] = cp_review_instance(review,
             cp_snap_text(s, s->findings[i].sheet));
         review->rule_settled[i] = false;
+        review->rule_shared[i] = false;
     }
 }
 
@@ -309,28 +367,51 @@ void cp_review_place_rules(CpReview *review, size_t file)
 {
     CpReview *r = review;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
-    size_t use = 0U;
-    while (use < r->instance_count && r->instances[use].file != file) {
-        use++;
+    size_t first = r->instance_count;
+    size_t uses = 0U;
+    for (size_t i = r->instance_count; i > 0U; --i) {
+        if (r->instances[i - 1U].file == file) {
+            first = i - 1U;
+            uses++;
+        }
     }
-    for (size_t i = 0U; i < s->finding_count && use < r->instance_count;
-         ++i) {
+    for (size_t i = 0U; i < s->finding_count && uses > 0U; ++i) {
         const CpSnapRange items = s->findings[i].items;
         const int told = cp_review_instance(r,
             cp_snap_text(s, s->findings[i].sheet));
-        if (items.count == 0U || r->rule_settled[i]
-            || !has_object(&r->map,
-                           cp_snap_text(s, s->items[items.start].uuid))) {
+        const size_t object = items.count == 0U || r->rule_settled[i]
+            ? r->map.item_count
+            : find_object(&r->map,
+                          cp_snap_text(s, s->items[items.start].uuid));
+        if (object >= r->map.item_count) {
             continue;
         }
         const bool own = (bool)(told >= 0 && r->instances[told].file == file);
-        r->rule_instance[i] = own ? told : (int)use;
-        r->rule_settled[i] = own;
+        const int named = use_of(r, object,
+                                 cp_snap_text(s, s->items[items.start].text));
+        const bool sure = (bool)(own || named >= 0);
+        const int known = named >= 0 ? named : told;
+        r->rule_instance[i] = sure ? known : (int)first;
+        r->rule_shared[i] = (bool)(!sure && uses > 1U);
+        r->rule_settled[i] = sure;
     }
 }
 
-void cp_review_spots(CpReview *review, size_t file)
+bool cp_review_rule_here(const CpReview *review, size_t finding, // NOLINT(bugprone-easily-swappable-parameters)
+                         size_t instance)
 {
+    const int first = review->rule_instance[finding];
+    return (bool)(first == (int)instance
+        || (first >= 0 && review->rule_shared[finding]
+            && review->instances[first].file
+                == review->instances[instance].file));
+}
+
+bool cp_review_spots(CpReview *review, size_t file)
+{
+    if (!cp_review_joins(review, file)) {
+        return false;
+    }
     const CpSnapshot *s = &review->check.sides[0].snapshot;
     for (size_t i = 0U; i < s->component_count; ++i) {
         const CpSnapRange units = s->components[i].units;
@@ -339,4 +420,5 @@ void cp_review_spots(CpReview *review, size_t file)
                        cp_snap_text(s, s->units[units.start + k].path), file);
         }
     }
+    return true;
 }

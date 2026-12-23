@@ -69,7 +69,9 @@ static bool check(void)
         if (!cp_review_load(&review, i)) {
             return false;
         }
-        cp_review_spots(&review, i);
+        if (!cp_review_spots(&review, i)) {
+            return false;
+        }
     }
     cp_review_open_pins(&review);
     for (size_t i = 0U; i < review.file_count; ++i) {

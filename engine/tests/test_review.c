@@ -216,6 +216,10 @@ static const char library[] =
     " (pin passive line (at 5.08 0 180) (length 1.27)"
     " (name \"\" (effects (font (size 1.27 1.27))))"
     " (number \"2\" (effects (font (size 1.27 1.27)))))))"
+    " (symbol \"T:P\" (power) (symbol \"P_1_1\""
+    " (pin power_in line (at 0 0 90) (length 0) (hide yes)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"1\" (effects (font (size 1.27 1.27)))))))"
     /* Two pins at one place, and a hidden pin. */
     " (symbol \"T:H\" (symbol \"H_1_1\""
     " (pin passive line (at 0 3.81 270) (length 1.27)"
@@ -385,6 +389,14 @@ static const Case contacts[] = {
     {"changed copy of a symbol", "X" SYMBOL("T:R\") (lib_name \"R_1", "38.1 31.75 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
     {"name of the copy before its library", "X(symbol (lib_name \"R_1\") " SYMBOL_REST("T:R", "38.1 31.75 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
     {"library symbol beside its copy", "R R1 38.1 31.75 /root 45\nW 25.4 25.4 50.8 25.4", ""},
+    /* KiCad connects these. The netlists are in the case with KiCad. */
+    {"sheet pin on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72", ""},
+    {"label on a crossing", "W 25.4 25.4 50.8 25.4\nW 38.1 12.7 38.1 38.1\nL X 38.1 25.4", "looks_separate 1"},
+    {"label and dot on a crossing", "W 25.4 25.4 50.8 25.4\nW 38.1 12.7 38.1 38.1\nL X 38.1 25.4\nJ 38.1 25.4", "four_way_junction 1"},
+    {"label and wire end on a wire", "W 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1\nL X 38.1 25.4", "missing_dot 1"},
+    {"label and pin on a wire", "R R1 38.1 29.21 /root 45\nW 25.4 25.4 50.8 25.4\nL X 38.1 25.4", "looks_connected 1"},
+    {"label and bus entry on a wire", "B 25.4 25.4 50.8 25.4\nY 38.1 25.4 2.54 2.54\nW 40.64 12.7 40.64 38.1\nL D0 40.64 27.94", "missing_dot 1"},
+    {"power symbol with a hidden pin on a wire", "X" SYMBOL("T:P", "38.1 25.4 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
     {"wire end on a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1",
      "looks_connected 1"},
     {"wire end at the end of a bus", "B 25.4 25.4 38.1 25.4\nW 38.1 25.4 50.8 25.4",
@@ -410,6 +422,9 @@ static const Case areas[] = {
     {"two notes", "T 25.4 25.4 1.27 Alpha\nT 25.4 30.48 1.27 Beta", ""},
     {"notes at one place", "T 25.4 25.4 1.27 Alpha\nT 26.67 25.4 1.27 Beta",
      "text_overlap 1"},
+    /* KiCad draws {slash} as one character. */
+    {"slash in a note",
+     "T 25.4 25.4 1.27 A{slash}B\nT 30.48 25.4 1.27 Beta", ""},
     {"three notes at one place",
      "T 25.4 25.4 1.27 Alpha\nT 26.67 25.4 1.27 Beta\nT 27.94 25.4 1.27 Gamma",
      "text_overlap 3"},
@@ -446,7 +461,9 @@ static const Case links[] = {
     {"missing file", "S A none.kicad_sch 50.8 50.8\nE /root 2",
      "broken_sheet_link 1"},
     {"file outside", "S A ../t.kicad_sch 50.8 50.8\nE /root 2",
-     "broken_sheet_link 1"},
+     "path_escape"},
+    {"other name of a file", "S A ./c.kicad_sch 50.8 50.8\nE /root 2",
+     "path_escape"},
     {"sheet below itself", "S A t.kicad_sch 50.8 50.8\nE /root 2",
      "recursive_sheet"},
     {"two parts", "R R1 38.1 29.21 /root 45\nR R2 63.5 29.21 /root 70", ""},
@@ -663,7 +680,7 @@ static void add_netlist(void)
     for (size_t i = 0U; i < snapshot()->pin_count; ++i) {
         const bool last = snapshot()->pins[i].net == 5U;
         const CpRvSpot spot = {0, last ? 0 : 2540000 * (int64_t)i, 25400000,
-                               true};
+                               true, 0U};
         review.spots[i] = spot;
     }
     review.has_netlist = true;
@@ -774,6 +791,9 @@ static void test_index(void)
     /* A sentence is not a heading. */
     check_text(index_found("T 25.4 25.4 1.27 Pins of U1 are 5 V tolerant"), "",
                "note about pins");
+    check_text(index_found("T 25.4 25.4 1.27 Pins of U1, U2 and U3 carry 5 V.\n"
+                           "T 25.4 30.48 1.27 Pins of U1, page 2 has them"),
+               "", "note with a comma");
 }
 
 /* Pins at one place are open together, or one mark is for all of them. */
@@ -788,6 +808,58 @@ static void test_stack(void)
     check_text(index_found(body), "", "open pins at one place");
     check_count(review.open_pins, 3U, "open pins at one place");
     stacked = false;
+}
+
+/* The page of a finding of KiCad in a file with two uses. */
+static void test_rule_places(void)
+{
+    static const struct {
+        const char *uuid;
+        const char *text;
+        bool here[3];
+    } items[] = {
+        {"x", "Symbol U7 Pin 1 [Passive, Line]", {false, true, false}},
+        {"x", "Symbol U8 [U]", {false, false, true}},
+        /* U80 is not U8, so the use is not known. */
+        {"x", "Symbol U80 [U]", {false, true, true}},
+        {"y", "Label 'U7'", {false, true, true}},
+        {"z", "Symbol U7", {true, false, false}},
+    };
+    write_sheet("c.kicad_sch", "c",
+        "X(symbol (lib_id \"T:U\") (at 38.1 25.4 0) (unit 1) (uuid \"x\")"
+        " (instances (project \"t\" (path \"/root/A\" (reference \"U7\") (unit 1))"
+        " (path \"/root/B\" (reference \"U8\") (unit 1)))))\n"
+        "X(label \"U7\" (at 50.8 50.8 0) (uuid \"y\"))");
+    (void)scan_body("S A c.kicad_sch 50.8 50.8\nE /root 2\n"
+                    "S B c.kicad_sch 101.6 50.8\nE /root 3");
+    CpSnapshot *s = snapshot();
+    cp_snap_reset(s);
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        CpSnapFinding *finding = cp_snap_add_finding(s);
+        CpSnapItem *item = cp_snap_add_item(s);
+        if (finding == NULL || item == NULL) {
+            failures++;
+            return;
+        }
+        finding->sheet = cp_snap_store(s, "/root");
+        finding->items.start = i;
+        finding->items.count = 1U;
+        item->uuid = cp_snap_store(s, items[i].uuid);
+        item->text = cp_snap_store(s, items[i].text);
+    }
+    cp_review_rules_start(&review);
+    for (size_t i = 0U; i < review.file_count; ++i) {
+        if (!cp_review_load(&review, i)) {
+            failures++;
+        }
+        cp_review_place_rules(&review, i);
+    }
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        for (size_t k = 0U; k < 3U; ++k) {
+            check_count(cp_review_rule_here(&review, i, k) ? 1U : 0U,
+                        items[i].here[k] ? 1U : 0U, items[i].text);
+        }
+    }
 }
 
 static void test_names(void)
@@ -843,6 +915,9 @@ static void test_counts(void)
     check_text(cp_snap_text(snapshot(),
                             snapshot()->pins[review.open_list[0]].number), "4",
                "open pin");
+    check_text(cp_review_net_label(&review, 0U), "/VCC", "name of a net");
+    check_text(cp_review_net_label(&review, 2U), "", "name for a marked pin");
+    check_text(cp_review_net_label(&review, 3U), "", "name for an open pin");
 }
 
 /* Facts of a person */
@@ -968,6 +1043,7 @@ int main(int argc, char **argv)
         return 2;
     }
     folder = argv[1];
+    write_sheet("c.kicad_sch", "c", "P IN 38.1 38.1");
     run_cases(contacts, sizeof contacts / sizeof contacts[0]);
     run_cases(areas, sizeof areas / sizeof areas[0]);
     run_cases(links, sizeof links / sizeof links[0]);
@@ -981,6 +1057,7 @@ int main(int argc, char **argv)
     test_counts();
     test_stack();
     test_names();
+    test_rule_places();
     test_facts();
     test_colours();
     if (failures == 0) {

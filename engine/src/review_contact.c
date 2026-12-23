@@ -272,9 +272,12 @@ static bool is_repeated_pin(size_t index)
     return found;
 }
 
+/* A power symbol has its drawing at the pin, so a person sees that place. */
 static bool is_hidden(const Contacts *c, const Point *p)
 {
-    return (bool)(p->kind == POINT_PIN && c->review->map.pins[p->pin].hidden);
+    const CpRvMap *map = &c->review->map;
+    return (bool)(p->kind == POINT_PIN && map->pins[p->pin].hidden
+                  && !map->items[p->item].power);
 }
 
 /* The number of points at one place, from the sorted list. */
@@ -393,19 +396,53 @@ static bool report_open(const Group *g, const bool kinds[POINT_BUS_END + 1],
     return false;
 }
 
-/* A label connects to the middle of a wire. The other points need a dot. */
-static bool check_middle(const Group *g)
+/* True when a horizontal and a vertical wire go through this place. */
+static bool is_crossing(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    bool across = false;
+    bool down = false;
+    for (size_t i = 0U; i < c->wire_count; ++i) {
+        const CpRvItem *w = &c->review->map.items[work.wires[i]];
+        const bool here = in_middle(w, x, y);
+        across = (bool)(across || (here && w->y == w->y2));
+        down = (bool)(down || (here && w->x == w->x2));
+    }
+    return (bool)(across && down);
+}
+
+/* KiCad connects a label and a sheet pin to the middle of a wire. The other
+ * points need a dot. A label also joins all wires and wire ends at its place,
+ * but a pin alone goes to the label and not to the wire. */
+static void check_open_middle(const Group *g, const CpRvItem *wire)
 {
     static const bool kinds[POINT_BUS_END + 1] = {
-        [POINT_WIRE_END] = true, [POINT_PIN] = true, [POINT_SHEET_PIN] = true,
+        [POINT_WIRE_END] = true, [POINT_PIN] = true,
         [POINT_ENTRY] = true, [POINT_BUS_END] = true};
+    static const bool pins[POINT_BUS_END + 1] = {[POINT_PIN] = true};
+    const Point *first = group_point(g, 0U);
+    if (!group_has(g, POINT_LABEL)) {
+        (void)report_open(g, kinds, wire);
+        return;
+    }
+    if (is_crossing(g->c, first->x, first->y)) {
+        report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
+                     cp_review_object(g->c->review, wire));
+    } else if (group_has(g, POINT_WIRE_END) || group_has(g, POINT_ENTRY)) {
+        report_point(g->c, CP_RULE_NO_DOT, first, 0U);
+    } else {
+        (void)report_open(g, pins, wire);
+    }
+}
+
+static bool check_middle(const Group *g)
+{
     const Point *first = group_point(g, 0U);
     const CpRvItem *w = wire_through(g->c, first->x, first->y);
     if (w == NULL) {
         return false;
     }
     if (!has_dot(g->c, first->x, first->y)) {
-        (void)report_open(g, kinds, w);
+        check_open_middle(g, w);
     }
     return true;
 }
@@ -428,7 +465,7 @@ static bool check_bus(const Group *g)
     if (!in_middle(bus, first->x, first->y)) {
         return false;
     }
-    if (!has_dot(g->c, first->x, first->y)) {
+    if (!has_dot(g->c, first->x, first->y) && !group_has(g, POINT_LABEL)) {
         (void)report_open(g, ends, bus);
     }
     return true;

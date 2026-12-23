@@ -21,6 +21,7 @@ enum {
     CP_RV_MAX_LINKS = 32768,
     CP_RV_MAX_REFERENCES = 16384,
     CP_RV_WORD_BYTES = 8388608,
+    CP_RV_MAX_NET_NAMES = 65536,
     CP_RV_MAX_CONNECTORS = 128,
     CP_RV_MAX_CONTACTS = 1024,
     CP_RV_MAX_NET_FACTS = 512,
@@ -56,7 +57,8 @@ typedef enum {
     CP_RULE_FACT_CONFLICT = 23,
     CP_RULE_FACT_WITHOUT_OBJECT = 24,
     CP_RULE_PAPER = 25,
-    CP_RULE_COUNT = 26
+    CP_RULE_HIDDEN_JOIN = 26,
+    CP_RULE_COUNT = 27
 } CpRvRule;
 
 /* An error can make a person read another circuit. A warning makes the drawing
@@ -201,13 +203,21 @@ typedef struct {
     size_t net_count;
 } CpRvFacts;
 
-/* The place of a pin that KiCad put in the netlist. */
+/* The place of a pin that KiCad put in the netlist. net is the net on the
+ * drawing of its sheet, for the names in net_names, and 0 is unknown. */
 typedef struct {
     int instance;
     int64_t x;
     int64_t y;
     bool placed;
+    size_t net;
 } CpRvSpot;
+
+/* A name of a net on the drawing of one sheet file. */
+typedef struct {
+    size_t net;
+    CpRvName name;
+} CpRvNetName;
 
 typedef struct {
     const char *project;
@@ -243,9 +253,16 @@ typedef struct {
     CpRvFacts facts;
     CpJsonTree tree;
     CpRvSpot spots[CP_SNAP_MAX_PINS];
+    CpRvNetName net_names[CP_RV_MAX_NET_NAMES];
+    size_t net_name_count;
     /* The sheet of the first object of each finding of KiCad. */
     int rule_instance[CP_SNAP_MAX_FINDINGS];
     bool rule_settled[CP_SNAP_MAX_FINDINGS];
+    /* The object is in a file with more than one use, and KiCad does not say in
+     * which use. */
+    bool rule_shared[CP_SNAP_MAX_FINDINGS];
+    /* The rules that the project turns off and KiCad does not. */
+    size_t rules_off;
     /* The pins of the snapshot by net, and the start of each net. */
     size_t net_pins[CP_SNAP_MAX_PINS];
     size_t net_start[CP_SNAP_MAX_NETS + 1];
@@ -327,13 +344,21 @@ CpRvName cp_review_object(CpReview *review, const CpRvItem *item);
 /* What KiCad reads, in review_nets.c: the order of the pins by net, the places
  * of the pins, and the counts. */
 void cp_review_nets(CpReview *review);
-void cp_review_spots(CpReview *review, size_t file);
+bool cp_review_spots(CpReview *review, size_t file);
+/* Follow the wires of the loaded file and keep the names of its nets, in
+ * review_join.c. After that, the net of a pin of the loaded map. */
+bool cp_review_joins(CpReview *review, size_t file);
+size_t cp_review_joined(size_t file, size_t pin);
+/* True when the net of a drawing has this name. NULL is any name. */
+bool cp_review_net_named(const CpReview *review, size_t net, const char *name);
 /* List the open pins. All files need their spots first. */
 void cp_review_open_pins(CpReview *review);
 /* The sheets of the findings of KiCad: first as KiCad lists them, and then from
  * the objects of the loaded file. */
 void cp_review_rules_start(CpReview *review);
 void cp_review_place_rules(CpReview *review, size_t file);
+bool cp_review_rule_here(const CpReview *review, size_t finding,
+                         size_t instance);
 /* True when the net has the pins of one point of one symbol only. */
 bool cp_review_net_alone(const CpReview *review, size_t net);
 /* True when no other object is on the net of the pin and it has no mark. */
@@ -341,6 +366,9 @@ bool cp_review_pin_open(const CpReview *review, size_t pin);
 /* The function of a pin. KiCad adds "_" and the number to it. */
 void cp_review_function(const CpReview *review, size_t pin,
                         char out[CP_NAME_CAP]);
+/* The name of the net, or an empty text for a name that KiCad made from a pin
+ * because the drawing has none. */
+const char *cp_review_net_label(const CpReview *review, size_t net);
 /* True for the same name. {slash} and / are equal. */
 bool cp_review_same_name(const char *left, const char *right);
 /* True when the name of the net is the stated one or ends with it after a

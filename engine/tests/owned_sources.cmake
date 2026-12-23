@@ -114,6 +114,7 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/review_map.c
   engine/src/review_scan.c
   engine/src/review_contact.c
+  engine/src/review_join.c
   engine/src/review_overlap.c
   engine/src/review_nets.c
   engine/src/review_index.c

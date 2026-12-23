@@ -144,7 +144,7 @@ static void write_marks(const CpHtml *page, size_t instance)
     tags.omitted = 0U;
     for (size_t i = 0U; i < s->finding_count && r->has_rules; ++i) {
         const CpSnapRange items = s->findings[i].items;
-        if (cp_html_rule_here(r, i, instance) && items.count > 0U) {
+        if (cp_review_rule_here(r, i, instance) && items.count > 0U) {
             write_mark(page, MARK_RULE, i + 1U, s->items[items.start].x,
                        s->items[items.start].y);
         }

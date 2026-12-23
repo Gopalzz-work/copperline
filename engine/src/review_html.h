@@ -44,7 +44,5 @@ void cp_html_rules(const CpHtml *page, int instance);
 void cp_html_open_pins(const CpHtml *page, int instance);
 void cp_html_unfitted(const CpHtml *page);
 /* True when the finding of KiCad is on this sheet. */
-bool cp_html_rule_here(const CpReview *review, size_t finding,
-                       size_t instance);
 
 #endif

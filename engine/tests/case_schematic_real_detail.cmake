@@ -187,6 +187,27 @@ cp_json_assert_eq("${out}" "no_errors" "review: result" result)
 cp_json_assert_eq("${out}" "no_findings" "review: ${out}" drawing result)
 cp_json_assert_eq("${out}" "B2" "review: revision" sheets 1 revision)
 
+# An edit of the circuit makes a line for a supply wrong. The supply comes from
+# the root sheet, so KiCad has another name for it than the sheet. In the first
+# project the pin gets the other supply, and in the second one it is open.
+cp_schem_read("${base}/texts/inputs.kicad_sch" text style)
+set(place "\\(at [0-9.]+ [0-9.]+ 90\\)")
+foreach(variant IN ITEMS moved open)
+  file(COPY "${base}/texts/" DESTINATION "${base}/${variant}")
+  if(variant STREQUAL "moved")
+    string(REGEX REPLACE "(\\(label )\"V5\"(\n\t\t${place})" "\\1\"GND\"\\2"
+      edited "${text}")
+  else()
+    string(REGEX REPLACE "(\\(label \"V5\"\n\t\t)${place}"
+      "\\1(at 12.7 12.7 90)" edited "${text}")
+  endif()
+  cp_schem_write("${base}/${variant}/inputs.kicad_sch" "${edited}" "${style}")
+  copperline("${variant}" 3 generate review "${base}/${variant}" --output
+    "${base}/${variant}-review")
+  cp_assert_match("${out}" "\"other\":[ ]*\"U1.8 is on the net "
+    "${variant}: index")
+endforeach()
+
 # A slash in the name of a net. The sheet has {slash} in the label and a slash in
 # the index, and KiCad has a slash in the netlist.
 file(COPY "${base}/stage/" DESTINATION "${base}/slash")

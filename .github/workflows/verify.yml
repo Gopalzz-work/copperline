@@ -135,7 +135,7 @@ jobs:
             mcp_cli.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
             expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
-            review_shape.c review_map.c review_scan.c review_contact.c review_overlap.c review_nets.c review_index.c review_facts.c \
+            review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
             review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \

@@ -1,5 +1,6 @@
 #include "json_write.h"
 #include "review.h"
+#include "schem_expect.h"
 #include "text.h"
 
 /* The report has no score. The electrical result and the findings about the
@@ -16,6 +17,7 @@ static const Limit limits[] = {
     {"stated_facts", "The facts file has statements of a person. Copperline compares only the pins, the nets and the test points."},
     {"text_areas", "The areas of texts are estimates of the KiCad font. The content of text boxes, tables, rule areas and pictures is not measured."},
     {"index_functions", "The column Function of a pin index on a sheet is not compared, because a part record can have another name than the symbol."},
+    {"project_rules", "The rules check of KiCad uses the severities, the exclusions and the pin conflict map of the project."},
     {"circuit_function", "A clean rules check and a clear drawing do not prove that the circuit works."}};
 
 size_t cp_review_limit_count(void)
@@ -33,7 +35,11 @@ const char *cp_review_electrical_result(const CpReview *review)
     if (!review->has_netlist || !review->has_rules) {
         return "incomplete";
     }
-    return review->rule_errors > 0U ? "errors" : "no_errors";
+    if (review->rule_errors > 0U) {
+        return "errors";
+    }
+    /* A rule that is off can hide an error. */
+    return review->rules_off > 0U ? "incomplete" : "no_errors";
 }
 
 const char *cp_review_drawing_result(const CpReview *review)
@@ -161,13 +167,18 @@ static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const CpSnapFinding *f = &s->findings[index];
-    const int instance = r->rule_instance[index];
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "rule", cp_snap_text(s, f->rule));
     cp_json_write_text(w, "severity", cp_snap_text(s, f->severity));
     cp_json_write_bool(w, "excluded", f->excluded);
-    cp_json_write_optional(w, "page",
-        instance < 0 ? "" : cp_review_page(r, (size_t)instance));
+    /* More than one page: KiCad does not say which use of the sheet it is. */
+    cp_json_write_array(w, "pages");
+    for (size_t i = 0U; i < r->instance_count; ++i) {
+        if (cp_review_rule_here(r, index, i)) {
+            cp_json_write_text(w, NULL, cp_review_page(r, i));
+        }
+    }
+    cp_json_write_end(w);
     cp_json_write_text(w, "text", cp_snap_text(s, f->text));
     cp_json_write_array(w, "items");
     for (size_t i = 0U; i < f->items.count; ++i) {
@@ -180,6 +191,25 @@ static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+static void write_ignored(CpJsonWriter *w, const CpReview *r)
+{
+    const CpSnapshot *s = &r->check.sides[0].snapshot;
+    if (!r->has_rules) {
+        cp_json_write_null(w, "ignored_rules");
+        return;
+    }
+    cp_json_write_array(w, "ignored_rules");
+    for (size_t i = 0U; i < s->ignored_count; ++i) {
+        const char *rule = cp_snap_text(s, s->ignored[i]);
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "rule", rule);
+        cp_json_write_text(w, "ignored_by",
+            cp_schem_default_ignored(rule) ? "kicad_default" : "project");
+        cp_json_write_end(w);
+    }
     cp_json_write_end(w);
 }
 
@@ -225,6 +255,8 @@ static void write_open_pins(CpJsonWriter *w, const CpReview *r)
                            component_name(s, s->pins[pin].component));
         cp_json_write_text(w, "pin", cp_snap_text(s, s->pins[pin].number));
         write_function(w, r, pin);
+        cp_json_write_optional(w, "net",
+                               cp_review_net_label(r, s->pins[pin].net));
         write_place(w, r, pin);
         cp_json_write_end(w);
     }
@@ -254,6 +286,7 @@ static void write_electrical(CpJsonWriter *w, const CpReview *r)
     cp_json_write_uint(w, "errors", r->rule_errors);
     cp_json_write_uint(w, "warnings", r->rule_warnings);
     cp_json_write_uint(w, "excluded", r->rule_excluded);
+    write_ignored(w, r);
     cp_json_write_array(w, "findings");
     for (size_t i = 0U; i < s->finding_count && r->has_rules; ++i) {
         write_rule(w, r, i);
@@ -315,7 +348,8 @@ static void write_pin(CpJsonWriter *w, const CpReview *r, size_t pin,
     cp_json_write_text(w, "state",
                        used ? "connected" : (open ? "open" : "not_used"));
     cp_json_write_optional(w, "net",
-                           used ? cp_snap_text(s, s->nets[net].name) : "");
+                           used ? cp_snap_text(s, s->nets[net].name)
+                                : cp_review_net_label(r, net));
     write_place(w, r, pin);
     if (service) {
         write_contact(w, r, pin);

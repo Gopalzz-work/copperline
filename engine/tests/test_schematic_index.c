@@ -300,12 +300,44 @@ static void test_long_index(TestState *state)
     check_row(state, "J201/J301/J401", "1", "LOCAL", "J202/J302/J402.1");
     check_row(state, "J201/J301/J401", "2", "SHARED",
               "J202/J302/J402.2, other sheets");
+    /* No instance has a pin on another sheet for this line. */
+    check_cond(state, harness_change("connectors.kicad_sch",
+        "J202/J302/J402.1", "J202/J302/J402.1, other sheets"), "other sheets");
+    check_text(state, index_review(),
+               "stale_index: text Pins of J201/J301/J401, J201.1 goes to no other sheet in connectors.kicad_sch",
+               "no other sheet");
     /* A row with one other target of each kind. */
     make_headers(1U, 1U, "");
     check_text(state, harness_run(), "", "one connector");
     check_index(state, "connectors.kicad_sch", CP_INDEX_ON_SHEET,
                 "one connector");
     check_row(state, "J1", "1", "LOCAL", "no other pin");
+}
+
+/* The name of a net can be a word that the table uses. */
+static void test_words(TestState *state)
+{
+    static const char *const words[] = {"open", "Pin", "Net", "power", "A/B",
+                                        "other"};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        char member[64];
+        (void)snprintf(member, sizeof member, "\"name\":\"%s\"", words[i]);
+        for (unsigned count = 1U; count < 3U; ++count) {
+            make_headers(1U, count, "");
+            check_cond(state, harness_edit(harness.circuit_text,
+                sizeof harness.circuit_text, "\"name\":\"LOCAL0\"", member),
+                words[i]);
+            check_cond(state, harness_edit(harness.plan_text,
+                sizeof harness.plan_text,
+                ",\"labels\":[{\"name\":\"LOCAL\",\"component\":\"J1\",\"pin\":1}]",
+                ""), words[i]);
+            check_text(state, harness_run(), "", words[i]);
+            check_index(state, "connectors.kicad_sch", CP_INDEX_ON_SHEET,
+                        words[i]);
+            check_row(state, "J1", "1", words[i],
+                      count == 1U ? "no other pin" : "J2.1 p2");
+        }
+    }
 }
 
 /* The circuit fits, and the index does not. The design is not refused. */
@@ -696,6 +728,7 @@ int main(int argc, char **argv)
     test_reused(&state);
     test_not_applicable(&state);
     test_long_index(&state);
+    test_words(&state);
     test_omitted(&state);
     test_identifiers(&state);
     test_notes(&state);

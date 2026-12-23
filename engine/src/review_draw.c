@@ -20,6 +20,15 @@ static bool refuse(CpReview *r, const char *reason, const char *message) // NOLI
     return false;
 }
 
+/* KiCad divides the names with a hyphen, and it changes a backslash. */
+static char file_letter(char c)
+{
+    if (c == '\\') {
+        return '_';
+    }
+    return (char)(c == '/' ? '-' : c);
+}
+
 /* KiCad names a drawing after the project and the names of the sheets above. */
 static bool drawing_name(const CpReview *r, size_t instance,
                          char out[CP_PATH_CAP])
@@ -32,8 +41,7 @@ static bool drawing_name(const CpReview *r, size_t instance,
         if (place[i] == '/' && place[i + 1U] == '\0') {
             break;
         }
-        const char *next = place[i] == '/' ? "-" : &place[i];
-        cp_text_char(&text, next[0]);
+        cp_text_char(&text, file_letter(place[i]));
     }
     cp_text_add(&text, ".svg");
     return (bool)!text.failed;
@@ -111,21 +119,20 @@ bool cp_review_is_monochrome(const char *text, size_t length)
     return good;
 }
 
-/* The names of two sheets give one file when only a slash and a hyphen, or the
- * case of a letter on some systems, are different. KiCad writes the drawing of
+/* The names of two sheets can give one file, also when only the case of a
+ * letter is different, because some systems do not see the case. KiCad writes the drawing of
  * the second sheet over the first one then. */
-static char file_letter(char c)
+static char lower_letter(char c)
 {
-    if (c >= 'A' && c <= 'Z') {
-        return (char)(c - 'A' + 'a');
-    }
-    return (char)(c == '/' ? '-' : c);
+    const char letter = file_letter(c);
+    return (char)(letter >= 'A' && letter <= 'Z' ? letter - 'A' + 'a'
+                                                 : letter);
 }
 
 static bool same_drawing(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     size_t i = 0U;
-    while (left[i] != '\0' && file_letter(left[i]) == file_letter(right[i])) {
+    while (left[i] != '\0' && lower_letter(left[i]) == lower_letter(right[i])) {
         i++;
     }
     return (bool)(left[i] == '\0' && right[i] == '\0');

@@ -38,6 +38,9 @@ typedef struct {
     CpText cells[COLUMNS];
     bool row;
     bool good;
+    /* One of the pins of the row goes to a pin on another sheet, or the row has
+     * a finding. */
+    bool outside;
 } Index;
 
 /* The heads of each part in reading order, with the heading that each one
@@ -100,8 +103,25 @@ static const CpRvItem *find_below(const CpRvMap *map, const char *word,
     return best;
 }
 
-/* A heading has only references after its first words. "Pins of J1 are strong"
- * is a note. */
+/* The texts that Copperline adds to the references of a heading. */
+static bool is_ending(const char *text)
+{
+    static const char page[] = ", page ";
+    if (text[0] == '\0' || text[0] == '\n'
+        || cp_text_is(text, ", continued")) {
+        return true;
+    }
+    size_t end = sizeof page - 1U;
+    if (!starts(text, page) || text[end] < '0' || text[end] > '9') {
+        return false;
+    }
+    while (text[end] >= '0' && text[end] <= '9') {
+        end++;
+    }
+    return (bool)(text[end] == '\0' || text[end] == ':');
+}
+
+/* "Pins of J1 are strong" and "Pins of J1, J2 and J3 carry 5 V" are notes. */
 static bool is_heading(const CpRvMap *map, const CpRvItem *item)
 {
     const char *text = cp_rv_word(map, item->name);
@@ -113,7 +133,7 @@ static bool is_heading(const CpRvMap *map, const CpRvItem *item)
            && text[end] != '\n') {
         end++;
     }
-    return (bool)(end >= sizeof title && text[end] != ' ');
+    return (bool)(end >= sizeof title && is_ending(&text[end]));
 }
 
 /* The heads of one part of a table are on one line. */
@@ -240,10 +260,11 @@ static bool find_columns(const CpRvMap *map, const int64_t places[COLUMNS],
     for (size_t i = 0U; i < map->item_count; ++i) {
         const CpRvItem *item = &map->items[i];
         const char *text = cp_rv_word(map, item->name);
+        int64_t heads[COLUMNS] = {0};
         if (item->y != y || !in_column(item, places)) {
             continue;
         }
-        if (is_heading(map, item) || cp_text_is(text, "Pin")) {
+        if (is_heading(map, item) || find_heads(map, item, heads)) {
             return false;
         }
         for (size_t k = 0U; k < (size_t)COLUMNS; ++k) {
@@ -320,6 +341,33 @@ static int index_instance(const Index *x, size_t pin)
     return CP_RV_NONE;
 }
 
+/* The name of the net of a pin that has a line on this sheet. The drawing says
+ * it, because KiCad can use the name of a higher sheet. */
+static bool own_name_agrees(const CpReview *r, size_t pin, const char *stated)
+{
+    const CpSnapshot *s = &r->check.sides[0].snapshot;
+    const size_t net = r->spots[pin].net;
+    return cp_review_net_named(r, net, NULL)
+        ? cp_review_net_named(r, net, stated)
+        : cp_review_net_is(cp_snap_text(s, s->nets[s->pins[pin].net].name),
+                           stated);
+}
+
+/* True when KiCad has the name of the net from a label on the sheet of the
+ * index. */
+static bool is_named_here(const Index *x, size_t pin)
+{
+    const CpReview *r = x->review;
+    const CpSnapshot *s = &r->check.sides[0].snapshot;
+    const char *name = cp_snap_text(s, s->nets[s->pins[pin].net].name);
+    const int instance = index_instance(x, pin);
+    const char *place = instance < 0 ? ""
+        : cp_review_word(r, r->instances[instance].place);
+    return (bool)(place[0] != '\0' && starts(name, place)
+                  && cp_review_names_net(r, x->file,
+                                         &name[text_length(place)]));
+}
+
 /* True when another net has this name on the sheet of the index, or in the full
  * project. */
 static bool is_other_net(const Index *x, size_t pin, const char *stated)
@@ -345,26 +393,42 @@ static bool is_other_net(const Index *x, size_t pin, const char *stated)
 /* KiCad names a net after its highest sheet. The index can have the name of
  * another sheet. Such a name is right if its sheet or the sheet of the pin has
  * it, and no other net has it there. The ends of the net decide the rest. */
-static bool net_agrees(const Index *x, size_t pin, const char *stated)
+static bool name_agrees(const Index *x, size_t pin, const char *stated)
 {
     const CpReview *r = x->review;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
     const CpRvSpot *spot = &r->spots[pin];
-    if (cp_text_is(stated, "not used")) {
+    if (spot->net != 0U && r->instances[spot->instance].file == x->file) {
+        return own_name_agrees(r, pin, stated);
+    }
+    if (cp_review_net_is(cp_snap_text(s, s->nets[net].name), stated)
+        || (spot->net != 0U && !is_named_here(x, pin)
+            && cp_review_net_named(r, spot->net, stated))) {
+        return true;
+    }
+    return (bool)(cp_review_net_label(r, net)[0] != '\0'
+                  && cp_review_names_net(r, x->file, stated)
+                  && !is_other_net(x, pin, stated));
+}
+
+/* A pin without a net has no ends. A net can have the name "open". */
+static bool net_agrees(const Index *x, size_t pin)
+{
+    const CpReview *r = x->review;
+    const size_t net = r->check.sides[0].snapshot.pins[pin].net;
+    const char *stated = parts.cells[COLUMN_NET];
+    const char *ends = parts.cells[COLUMN_ENDS];
+    const bool alone = (bool)(ends[0] == '\0'
+                              || cp_text_is(ends, "no other pin"));
+    if (alone && cp_text_is(stated, "not used")) {
         return (bool)(cp_review_net_alone(r, net)
                       && !cp_review_pin_open(r, pin));
     }
-    if (cp_text_is(stated, "open")) {
+    if (alone && cp_text_is(stated, "open")) {
         return cp_review_pin_open(r, pin);
     }
-    if (cp_review_net_is(cp_snap_text(s, s->nets[net].name), stated)) {
-        return true;
-    }
-    const bool named = (bool)(cp_review_names_net(r, x->file, stated)
-        || (spot->placed && cp_review_names_net(r,
-                r->instances[spot->instance].file, stated)));
-    return (bool)(named && !is_other_net(x, pin, stated));
+    return name_agrees(x, pin, stated);
 }
 
 /* One place in the list of ends of a cell. The search for the next end starts
@@ -484,7 +548,7 @@ static bool on_other_sheet(const CpReview *r, size_t pin, size_t other) // NOLIN
 
 /* "power" is a short text for a net with many ends. The name of the net has the
  * check then. */
-static bool ends_agree(const Index *x, size_t pin, const char *stated,
+static bool ends_agree(Index *x, size_t pin, const char *stated,
                        size_t position)
 {
     const CpReview *r = x->review;
@@ -508,6 +572,7 @@ static bool ends_agree(const Index *x, size_t pin, const char *stated,
         if (other == pin) {
             continue;
         }
+        x->outside = (bool)(x->outside || on_other_sheet(r, pin, other));
         if (find_end(r, &ends, other)) {
             count++;
         } else if (!others || !on_other_sheet(r, pin, other)) {
@@ -540,14 +605,17 @@ static void check_row(Index *x, const char *reference, size_t component, // NOLI
         return;
     }
     r->pin_listed[pin] = true;
-    if (!net_agrees(x, pin, parts.cells[COLUMN_NET])) {
+    x->outside = (bool)(x->outside || !r->spots[pin].placed);
+    if (!net_agrees(x, pin)) {
         const CpRvName note = cp_review_keep_two(r, " is on the net ",
             cp_snap_text(s, s->nets[s->pins[pin].net].name));
         report(x, CP_RULE_STALE_INDEX, row_name(r, reference, number,
             cp_review_word(r, note)));
+        x->outside = true;
     } else if (!ends_agree(x, pin, parts.cells[COLUMN_ENDS], position)) {
         report(x, CP_RULE_STALE_INDEX, row_name(r, reference, number,
             " goes to other pins"));
+        x->outside = true;
     }
 }
 
@@ -615,6 +683,20 @@ static void each_reference(Index *x, UseComponent use)
     x->references = position;
 }
 
+/* "other sheets" is right if at least one instance has a pin there. */
+static void check_outside(Index *x)
+{
+    size_t at = sizeof title - 1U;
+    char reference[CP_NAME_CAP];
+    if (x->outside || x->references < 2U
+        || !ends_with_others(parts.cells[COLUMN_ENDS])) {
+        return;
+    }
+    take_reference(cp_rv_word(x->map, x->heading->name), &at, reference);
+    report(x, CP_RULE_STALE_INDEX, row_name(x->review, reference,
+        parts.cells[COLUMN_PIN], " goes to no other sheet"));
+}
+
 static void end_row(Index *x)
 {
     bool failed = false;
@@ -623,7 +705,9 @@ static void end_row(Index *x)
     }
     x->good = (bool)(x->good && !failed);
     if (x->row && x->good) {
+        x->outside = false;
         each_reference(x, check_row);
+        check_outside(x);
     }
     x->row = false;
 }

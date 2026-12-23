@@ -225,9 +225,9 @@ This section records the additions of ticket #15. It does not claim approval.
 
 | Item | Inventory after ticket #15 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 129 | 110 before ticket #15 plus 19: `engine/src/review_cli.c`, `review_contact.c`, `review_draw.c`, `review_facts.c`, `review_files.c`, `review_html.c`, `review_index.c`, `review_map.c`, `review_nets.c`, `review_overlap.c`, `review_page.c`, `review_report.c`, `review_run.c`, `review_scan.c`, `review_shape.c`, `review_tables.c`, `schem_layout_index.c`, `schem_layout_notes.c` and `schem_layout_sides.c`. |
+| Owned production C sources | 130 | 110 before ticket #15 plus 20: `engine/src/review_cli.c`, `review_contact.c`, `review_draw.c`, `review_facts.c`, `review_files.c`, `review_html.c`, `review_index.c`, `review_join.c`, `review_map.c`, `review_nets.c`, `review_overlap.c`, `review_page.c`, `review_report.c`, `review_run.c`, `review_scan.c`, `review_shape.c`, `review_tables.c`, `schem_layout_index.c`, `schem_layout_notes.c` and `schem_layout_sides.c`. |
 | New headers of ticket #15 | 7 | `review.h`, `review_cli.h`, `review_html.h`, `review_map.h`, `schem_layout_index.h`, `schem_layout_notes.h` and `schem_layout_sides.h`. |
-| Owned static and coverage sources | 128 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned static and coverage sources | 129 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the private copy, the netlist, the rules check and the open pins are those of ticket #16. The drawings come from `kicad-cli sch export svg`. The review changes no byte of the project and does not make a drawing itself.
 - **Separate proof:** the review finds the contacts from the bytes of the sheets and has no code of the layout. The real KiCad case compares the contacts with the netlist of KiCad. The overview and detail cases find no fault in a generated drawing, before and after a save by KiCad.
@@ -241,7 +241,7 @@ This section records the additions of ticket #15. It does not claim approval.
 - **OS calls:** the new sources contain no OS call. The package uses the functions of `platform/` for the staged publication.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects.
 - **Accepted risks:** the areas of texts are estimates of the KiCad font. The text of a table cell that a person changes to another valid pin is compared with the netlist, but the path table and the notes of an overview are not. The column `Function` is not compared. Tables and rule areas are not read. `not_checked` in the report says so.
-- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck with zero findings in the new sources, the 28-mode `fuzz_replay`, a mutation run of 425,052 sheets and 13,660 facts files with the sanitizers, 3,000 random designs that the review reads without an error, and the cases with KiCad 10. AFL++, MSVC and the hosted jobs did not run locally. The first tracing exercise of a person found the detail pages hard to read. A second exercise and the human review are pending.
+- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck with zero findings in the new sources, the 28-mode `fuzz_replay`, a mutation run of 426,117 sheets and 13,660 facts files with the sanitizers, 3,600 random designs that the review reads without an error, and the cases with KiCad 10. AFL++, MSVC and the hosted jobs did not run locally. The first tracing exercise of a person found the detail pages hard to read. A second exercise and the human review are pending.
 
 ## Human review record
 

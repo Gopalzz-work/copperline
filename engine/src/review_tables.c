@@ -1,4 +1,5 @@
 #include "review_html.h"
+#include "schem_expect.h"
 #include "text.h"
 
 /* The tables of the review pages. All pins and nets come from the netlist of
@@ -93,12 +94,6 @@ void cp_html_findings(const CpHtml *page, int instance)
 
 /* Findings of KiCad */
 
-bool cp_html_rule_here(const CpReview *review, size_t finding, // NOLINT(bugprone-easily-swappable-parameters)
-                       size_t instance)
-{
-    return review->rule_instance[finding] == (int)instance;
-}
-
 static void write_rule(const CpHtml *page, size_t index)
 {
     const CpReview *r = page->review;
@@ -122,7 +117,8 @@ static void write_rule(const CpHtml *page, size_t index)
     } else if (instance >= 0) {
         cp_html_sheet_link(page, (size_t)instance);
     }
-    cp_sink_text(page->sink, "</td>");
+    cp_sink_text(page->sink, r->rule_shared[index]
+        ? "<br>or another page with this file</td>" : "</td>");
     cp_html_cell(page, cp_snap_text(s, f->rule));
     cp_sink_text(page->sink, "<td>");
     cp_html_text(page->sink, cp_snap_text(s, f->text));
@@ -132,6 +128,25 @@ static void write_rule(const CpHtml *page, size_t index)
                      cp_snap_text(s, s->items[f->items.start + i].text));
     }
     cp_sink_text(page->sink, "</td></tr>\n");
+}
+
+/* An ignored rule hides its findings, so a person must see its name. */
+static void write_ignored(const CpHtml *page)
+{
+    const CpSnapshot *s = snapshot_of(page);
+    CpSink *sink = page->sink;
+    if (page->review->rules_off > 0U) {
+        cp_sink_text(sink, "<p class=\"bad\">The project turns off rules of this check, so an electrical error can be hidden. See the list below.</p>\n");
+    }
+    cp_sink_text(sink, "<p>Rules without a check:");
+    for (size_t i = 0U; i < s->ignored_count; ++i) {
+        const char *rule = cp_snap_text(s, s->ignored[i]);
+        const bool usual = cp_schem_default_ignored(rule);
+        cp_sink_text(sink, i == 0U ? " " : ", ");
+        cp_sink_text(sink, usual ? "" : "TURNED OFF BY THE PROJECT: ");
+        cp_html_text(sink, rule);
+    }
+    cp_sink_text(sink, s->ignored_count == 0U ? " none.</p>\n" : ".</p>\n");
 }
 
 void cp_html_rules(const CpHtml *page, int instance)
@@ -147,8 +162,9 @@ void cp_html_rules(const CpHtml *page, int instance)
         cp_sink_text(sink, "</p>\n");
         return;
     }
+    write_ignored(page);
     for (size_t i = 0U; i < s->finding_count; ++i) {
-        if (instance >= 0 && !cp_html_rule_here(r, i, (size_t)instance)) {
+        if (instance >= 0 && !cp_review_rule_here(r, i, (size_t)instance)) {
             continue;
         }
         if (shown == 0U) {
@@ -190,6 +206,7 @@ static void write_open_pin(const CpHtml *page, size_t pin, size_t number) // NOL
     cp_html_cell(page, reference_of(page, s->pins[pin].component));
     cp_html_cell(page, cp_snap_text(s, s->pins[pin].number));
     write_function(page, pin);
+    cp_html_cell(page, cp_review_net_label(page->review, s->pins[pin].net));
     write_pin_place(page, pin);
     cp_sink_text(page->sink, "</tr>\n");
 }
@@ -213,13 +230,13 @@ void cp_html_open_pins(const CpHtml *page, int instance)
     if (not_possible(page)) {
         return;
     }
-    cp_sink_text(page->sink, "<p>A pin that nothing connects and that has no no-connect mark.</p>\n");
+    cp_sink_text(page->sink, "<p>A pin that no other pin connects and that has no no-connect mark. A label can give a name to such a net.</p>\n");
     for (size_t i = 0U; i < r->open_pins; ++i) {
         const size_t pin = r->open_list[i];
         if (instance >= 0 && r->spots[pin].instance != instance) {
             continue;
         }
-        cp_sink_text(page->sink, shown == 0U ? "<table>\n<tr><th>Mark</th><th>Part</th><th>Pin</th><th>Function</th><th>Place</th></tr>\n" : "");
+        cp_sink_text(page->sink, shown == 0U ? "<table>\n<tr><th>Mark</th><th>Part</th><th>Pin</th><th>Function</th><th>Net name</th><th>Place</th></tr>\n" : "");
         write_open_pin(page, pin, i + 1U);
         shown++;
     }
@@ -272,7 +289,10 @@ static void write_net_cells(const CpHtml *page, size_t pin)
     const CpSnapshot *s = snapshot_of(page);
     const size_t net = s->pins[pin].net;
     if (cp_review_net_alone(r, net)) {
-        cp_html_cell(page, cp_review_pin_open(r, pin) ? "OPEN" : "not used");
+        cp_sink_text(page->sink, cp_review_pin_open(r, pin)
+            ? "<td>OPEN " : "<td>not used ");
+        cp_html_text(page->sink, cp_review_net_label(r, net));
+        cp_sink_text(page->sink, "</td>");
         cp_html_cell(page, "");
         return;
     }

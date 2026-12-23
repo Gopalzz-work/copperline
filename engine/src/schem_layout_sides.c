@@ -33,15 +33,27 @@ static void find_rails_of(Sides *s, const CpSchematic *d, size_t component)
     }
 }
 
+/* The flag of a reused sheet is a flag in each of its instances. */
+static void find_flags(Sides *s, const CpSchematic *d,
+                       const CpSchemInstance *instance)
+{
+    const CpSchemSheet *sheet = &d->sheets[instance->sheet];
+    for (size_t i = 0U; i < sheet->net_count; ++i) {
+        const CpSchemLocalNet *net = &d->nets[sheet->net_start + i];
+        const int own = instance->net_of[net->net];
+        if (net->power_flag && own >= 0) {
+            s->rails[own] = true;
+        }
+    }
+}
+
 static void find_rails(Sides *s, const CpSchematic *d)
 {
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
         find_rails_of(s, d, i);
     }
-    for (size_t i = 0U; i < d->net_count; ++i) {
-        if (d->nets[i].power_flag) {
-            s->rails[d->nets[i].net] = true;
-        }
+    for (size_t i = 0U; i < d->instance_count; ++i) {
+        find_flags(s, d, &d->instances[i]);
     }
 }
 
