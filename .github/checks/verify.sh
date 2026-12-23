@@ -491,8 +491,9 @@ jq -e '.schema == "copperline.circuit-json.v1" and .ok and
 ) > "$work/circuit.sha256.after"
 cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 
-# The local verifier leaves out the tests of engine/parts. Run them alone, in
-# parallel. The complete run below then runs them again for the evidence.
+# The local verifier does not build or test engine/parts. The build above has all
+# parts. Run their tests alone, in parallel. The complete run below then runs them
+# again for the evidence.
 bash .github/checks/parts.sh run build/verify
 
 # 3. Run the named production CTest cases and require the exact mandatory set.

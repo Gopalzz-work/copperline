@@ -133,7 +133,7 @@ cp_check_policy("job_permissions" "${mutated}" FALSE "forbidden_pattern")
 # The hosted lists must name each portable engine source and each mandatory
 # case, and the test command must not run the cases one after the other. The
 # files and cases of engine/parts are not in these lists: parts.sh reads their
-# names, and the local verifier leaves out their tests.
+# names, and the local verifier does not build or test them.
 include("${SOURCE_DIR}/engine/tests/required_cases.cmake")
 function(cp_hosted_list_gaps text list_count case_list out_var)
   set(gaps "")
