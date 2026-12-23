@@ -2,7 +2,14 @@
 
 enum {
     /* One outline for each copper layer. */
-    STACK_CAP = 33
+    STACK_CAP = 33,
+    /* KiCad gives an object without the field these sizes. */
+    DEFAULT_TRACK = 200000,
+    DEFAULT_PAD = 1524000,
+    DEFAULT_PAD_DRILL = 762000,
+    DEFAULT_VIA_DRILL = 300000,
+    DEFAULT_MICRO_DRILL = 100000,
+    SMALLEST_PAD = 1000
 };
 
 /* A back drill as it is in the file: its first and last layer, in any order. */
@@ -21,6 +28,8 @@ typedef struct {
     BackDrill second;
     BackDrill third;
     bool machined;
+    /* The file has a size for the hole of the pad. */
+    bool drilled;
 } Stack;
 
 static CpBoardOutline read_outline(const CpBoardBuilder *builder, CpBoardOutline current)
@@ -185,6 +194,7 @@ static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
 {
     CpBoardCopper copper;
     init_copper(&copper);
+    copper.size.x = via ? INT32_MIN : copper.size.x;
     CpBoardField field = cp_board_field_next(builder);
     while (field != CP_BOARD_FIELD_END) {
         if (field == CP_BOARD_FIELD_VALUE) {
@@ -447,16 +457,17 @@ static void init_stack(Stack *stack)
     stack->second = no_drill;
     stack->third = no_drill;
     stack->machined = false;
+    stack->drilled = false;
 }
 
 /* Read (drill oval 1 2 (offset 0.5 0)). One value is a round hole. */
-static void read_drill(CpBoardBuilder *builder, CpBoardPad *pad, CpBoardCopper *copper)
+static void read_drill(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stack)
 {
     size_t values = 0U;
     CpBoardField field = cp_board_field_next(builder);
     while (field != CP_BOARD_FIELD_END) {
         if (field == CP_BOARD_FIELD_LIST) {
-            read_copper_field(builder, copper);
+            read_copper_field(builder, &stack->parts[0]);
         } else if (cp_board_token_is(builder, "oval")) {
             pad->drill_oval = true;
         } else {
@@ -464,6 +475,7 @@ static void read_drill(CpBoardBuilder *builder, CpBoardPad *pad, CpBoardCopper *
             cp_board_token_length(builder, &length);
             pad->drill.y = length;
             pad->drill.x = values == 0U ? length : pad->drill.x;
+            stack->drilled = true;
             values++;
         }
         field = cp_board_field_next(builder);
@@ -481,7 +493,7 @@ static void read_pad_field(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stac
         cp_board_field_position(builder, &pad->position, &pad->angle);
         break;
     case 1U:
-        read_drill(builder, pad, &stack->parts[0]);
+        read_drill(builder, pad, stack);
         break;
     case 2U:
         cp_board_field_layers(builder, &pad->layers);
@@ -554,20 +566,43 @@ static void add_back_drill(CpBoardBox *box, CpBoardPoint position, int32_t size)
     }
 }
 
+/* KiCad has these values for a pad without the fields. */
+static void init_pad_stack(Stack *stack)
+{
+    init_stack(stack);
+    stack->parts[0].anchor = CP_BOARD_OUTLINE_CIRCLE;
+    stack->parts[0].round_ratio = 0.25;
+    stack->parts[0].chamfer_ratio = 0.2;
+    stack->parts[0].size.x = DEFAULT_PAD;
+    stack->parts[0].size.y = DEFAULT_PAD;
+}
+
+/* KiCad corrects a size that is not positive, and it gives a hole a size if the
+ * file has none: 1 nm for a plated hole. A pad on one side has no hole. */
+static void correct_pad(CpBoardPad *pad, Stack *stack)
+{
+    static const CpBoardPoint smallest = {SMALLEST_PAD, SMALLEST_PAD};
+    static const CpBoardPoint no_drill = {0, 0};
+    static const CpBoardPoint drill = {DEFAULT_PAD_DRILL, DEFAULT_PAD_DRILL};
+    static const CpBoardPoint plated = {1, 1};
+    if (pad->type == CP_BOARD_PAD_SMD || pad->type == CP_BOARD_PAD_CONNECT) {
+        pad->drill = no_drill;
+    } else if (!stack->drilled) {
+        pad->drill = pad->type == CP_BOARD_PAD_NP_THRU_HOLE ? drill : plated;
+    }
+    if (stack->parts[0].size.x <= 0 || stack->parts[0].size.y <= 0) {
+        stack->parts[0].size = smallest;
+    }
+}
+
 void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
                        const CpBoardFootprint *parent)
 {
     static const CpBoardPad empty = {0};
-    /* KiCad gives a pad without a size this size. */
-    static const CpBoardPoint smallest = {1000, 1000};
     CpBoardPad pad = empty;
     Stack stack;
     size_t values = 0U;
-    init_stack(&stack);
-    /* KiCad has these values for a pad without the fields. */
-    stack.parts[0].anchor = CP_BOARD_OUTLINE_CIRCLE;
-    stack.parts[0].round_ratio = 0.25;
-    stack.parts[0].chamfer_ratio = 0.2;
+    init_pad_stack(&stack);
     pad.source.start = builder->open;
     pad.footprint = footprint;
     pad.net = CP_BOARD_NONE;
@@ -584,13 +619,7 @@ void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
     }
     pad.source.end = (uint32_t)builder->lexer.pos;
     pad.position = cp_board_place(parent, pad.position);
-    if (pad.type == CP_BOARD_PAD_SMD || pad.type == CP_BOARD_PAD_CONNECT) {
-        pad.drill.x = 0;
-        pad.drill.y = 0;
-    }
-    if (stack.parts[0].size.x <= 0 || stack.parts[0].size.y <= 0) {
-        stack.parts[0].size = smallest;
-    }
+    correct_pad(&pad, &stack);
     Place place = {pad.position, pad.angle, pad.layers};
     pad.unused = stack.unused;
     pad.drills = all_drills(builder->index, &stack);
@@ -666,6 +695,24 @@ static void read_via_word(const CpBoardBuilder *builder, CpBoardVia *via)
     }
 }
 
+/* KiCad corrects a size or drill that is not positive. An outline without a size
+ * has INT32_MIN here, and it gets the size of the via. */
+static void correct_via(CpBoardVia *via, Stack *stack)
+{
+    via->size = via->size > 0 ? via->size : 0;
+    if (via->drill <= 0) {
+        via->drill = via->type == CP_BOARD_VIA_MICRO ? DEFAULT_MICRO_DRILL
+                                                     : DEFAULT_VIA_DRILL;
+    }
+    stack->parts[0].size.x = via->size;
+    for (size_t i = 0U; i < stack->count; ++i) {
+        CpBoardPoint *size = &stack->parts[i].size;
+        size->x = size->x == INT32_MIN ? via->size : size->x;
+        size->x = size->x > 0 ? size->x : 0;
+        size->y = size->x;
+    }
+}
+
 void cp_board_read_via(CpBoardBuilder *builder)
 {
     static const CpBoardVia empty = {0};
@@ -693,8 +740,7 @@ void cp_board_read_via(CpBoardBuilder *builder)
         via.bottom = (CpBoardLayer)(copper - 1U);
     }
     via.layers = cp_board_layer_range(via.top, copper > 0U ? via.bottom + 1U : 0U);
-    stack.parts[0].size.x = via.size;
-    stack.parts[0].size.y = via.size;
+    correct_via(&via, &stack);
     Place place = {via.position, 0.0, via.layers};
     via.unused = stack.unused;
     via.drills = all_drills(builder->index, &stack);
@@ -753,6 +799,7 @@ void cp_board_read_track(CpBoardBuilder *builder, bool arc)
     track.net = CP_BOARD_NONE;
     track.layer = (CpBoardLayer)CP_BOARD_NO_LAYER;
     track.arc = arc;
+    track.width = DEFAULT_TRACK;
     track.box = cp_board_box_empty();
     CpBoardField field = cp_board_field_next(builder);
     while (field != CP_BOARD_FIELD_END) {

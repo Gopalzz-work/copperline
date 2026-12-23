@@ -1,8 +1,8 @@
 #include "board_index_build.h"
 
 enum {
-    /* KiCad gives a line without a width this width. */
-    DEFAULT_WIDTH = 200000,
+    /* KiCad gives a line without a width this width: 0.1 mm. */
+    DEFAULT_WIDTH = 100000,
     /* The letter size of a text without a size: 60 mil. */
     DEFAULT_LETTER = 1524000,
     CURVE_POINTS = 4
