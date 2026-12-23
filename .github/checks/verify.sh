@@ -219,8 +219,9 @@ cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log
 # One after the other, the tests need more than the 300 second limit of the
-# checker when KiCad is installed. Each test has its own work directory.
-parallel_level="${CTEST_PARALLEL_LEVEL:-3}"
+# checker when KiCad is installed. Each test has its own work directory,
+# and a hosted Linux runner has four processors.
+parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
 local_start=$SECONDS
 set +e
 CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err

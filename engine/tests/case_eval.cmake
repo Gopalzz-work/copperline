@@ -194,8 +194,11 @@ cp_return_file("${library}")
 copperline("apply" 0 eval "${project}" --apply "${second}")
 cp_json_assert_eq("${out}" "applied" "apply" state)
 cp_json_assert_eq("${out}" "0001" "apply" checkpoint)
-cp_json_assert_eq("${out}" "copperline tx ${project} --checkpoint 0001"
-  "apply: undo" undo)
+# A short Windows path has "~", and the command then has the path in quotes.
+string(JSON undo GET "${out}" undo)
+string(REPLACE "\"${project}\"" "${project}" undo "${undo}")
+cp_assert_eq("${undo}" "copperline tx ${project} --checkpoint 0001"
+  "apply: undo")
 cp_schem_same_files("${project}" "${preview}/project" "apply")
 no_apply("apply again" 4 already_applied "${second}")
 
