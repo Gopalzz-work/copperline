@@ -1991,9 +1991,16 @@ static void guard_stop(const EndGuard *guard)
 #endif
 
 #ifdef COPPERLINE_PLATFORM_LINUX
+/* The C library of GNU has its own type for the name of a limit. */
+#ifdef __GLIBC__
+typedef __rlimit_resource_t LimitName;
+#else
+typedef int LimitName;
+#endif
+
 /* A limit that is lower already stays, because only root can raise it. A child
  * that ended already has no limits to set. */
-static bool lower_limit(pid_t pid, int resource, rlim_t bytes) // NOLINT(bugprone-easily-swappable-parameters)
+static bool lower_limit(pid_t pid, LimitName resource, rlim_t bytes) // NOLINT(bugprone-easily-swappable-parameters)
 {
     struct rlimit limit = {0, 0};
 #ifdef COPPERLINE_TEST_FAULTS
