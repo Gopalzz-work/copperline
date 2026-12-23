@@ -69,33 +69,53 @@ static void take_line(const char *text, size_t length, size_t at, // NOLINT(bugp
     out[used] = '\0';
 }
 
+/* final is true if the text always means that the analysis has no result.
+ * Without it, a later method of ngspice can still find the result. */
 typedef struct {
     const char *text;
     CpSimReason reason;
+    bool final;
 } Marker;
 
-/* The first text that the log has gives the cause. */
+static const Marker markers[] = {
+    {"unknown subckt", CP_SIM_REASON_MISSING_MODEL, true},
+    {"can't find model", CP_SIM_REASON_MISSING_MODEL, true},
+    {"unable to find definition of model", CP_SIM_REASON_MISSING_MODEL, true},
+    {"could not find a valid modelname", CP_SIM_REASON_MISSING_MODEL, true},
+    {"timestep too small", CP_SIM_REASON_NOT_CONVERGED, true},
+    /* After this, ngspice can give the state of a short transient analysis
+     * as the operating point, and it ends with 0. */
+    {"source stepping failed", CP_SIM_REASON_NOT_CONVERGED, true},
+    {"could not be simulated successfully", CP_SIM_REASON_NOT_CONVERGED, true},
+    {"no convergence", CP_SIM_REASON_NOT_CONVERGED, true},
+    {"iteration limit", CP_SIM_REASON_NOT_CONVERGED, true},
+    {"singular matrix", CP_SIM_REASON_NOT_CONVERGED, false},
+    {"gmin stepping failed", CP_SIM_REASON_NOT_CONVERGED, false}};
+
+/* Find the first text of the table that the log has. */
+static const Marker *find_marker(const char *log, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
+                                 bool final_only,
+                                 char detail[CP_SIM_DETAIL_CAP])
+{
+    detail[0] = '\0';
+    for (size_t i = 0U; i < sizeof markers / sizeof markers[0]; ++i) {
+        const size_t at = find_text(log, length, markers[i].text);
+        if (at < length && (markers[i].final || !final_only)) {
+            take_line(log, length, at, detail);
+            return &markers[i];
+        }
+    }
+    return NULL;
+}
+
+/* The cause of a run without a result. */
 static CpSimReason find_cause(const char *log, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
                               CpSimReason otherwise,
                               char detail[CP_SIM_DETAIL_CAP])
 {
-    static const Marker markers[] = {
-        {"unknown subckt", CP_SIM_REASON_MISSING_MODEL},
-        {"can't find model", CP_SIM_REASON_MISSING_MODEL},
-        {"unable to find definition of model", CP_SIM_REASON_MISSING_MODEL},
-        {"could not find a valid modelname", CP_SIM_REASON_MISSING_MODEL},
-        {"timestep too small", CP_SIM_REASON_NOT_CONVERGED},
-        {"singular matrix", CP_SIM_REASON_NOT_CONVERGED},
-        {"stepping failed", CP_SIM_REASON_NOT_CONVERGED},
-        {"no convergence", CP_SIM_REASON_NOT_CONVERGED},
-        {"iteration limit", CP_SIM_REASON_NOT_CONVERGED}};
-    detail[0] = '\0';
-    for (size_t i = 0U; i < sizeof markers / sizeof markers[0]; ++i) {
-        const size_t at = find_text(log, length, markers[i].text);
-        if (at < length) {
-            take_line(log, length, at, detail);
-            return markers[i].reason;
-        }
+    const Marker *marker = find_marker(log, length, false, detail);
+    if (marker != NULL) {
+        return marker->reason;
     }
     const size_t at = find_text(log, length, "error");
     if (at < length) {
@@ -190,7 +210,9 @@ static bool make_name(char out[CP_NAME_CAP], size_t run, const char *end)
 {
     CpText text;
     cp_text_init(&text, out, CP_NAME_CAP);
-    cp_text_add(&text, "run-");
+    /* Three digits, so that the names are in the order of the runs. */
+    cp_text_add(&text, run + 1U < 10U ? "run-00"
+                                      : (run + 1U < 100U ? "run-0" : "run-"));
     cp_text_uint(&text, (unsigned long long)run + 1ULL);
     cp_text_add(&text, end);
     return (bool)!text.failed;
@@ -307,7 +329,33 @@ static bool wave_ok(CpSimulation *s, size_t run, CpRawStatus status, // NOLINT(b
     return false;
 }
 
-/* The time that a measurement covers if the bench does not state it. */
+/* ngspice can end with 0 and write a plausible value after its solver failed.
+ * So the log can refuse a complete result, and never accept one. */
+static bool log_ok(CpSimulation *s, size_t run, size_t log_length) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char detail[CP_SIM_DETAIL_CAP];
+    const Marker *marker = find_marker(s->log, log_length, true, detail);
+    if (marker != NULL) {
+        stop(s, run, marker->reason, detail);
+    }
+    return (bool)(marker == NULL);
+}
+
+/* The result reaches the end of the analysis, also if the measurement needs
+ * only its start. The last time is not exact. */
+static bool wave_complete(CpSimulation *s, size_t run, // NOLINT(bugprone-easily-swappable-parameters)
+                          double end)
+{
+    const CpSpiceWave *w = &s->wave;
+    if (w->count > 0U && w->x[w->count - 1U] >= end * (1.0 - 1e-6)) {
+        return true;
+    }
+    stop(s, run, CP_SIM_REASON_NOT_CONVERGED,
+         "The result ends before the end of the analysis.");
+    return false;
+}
+
+/* The end of the analysis: a time, a frequency, or 0. */
 static double last_x(const CpBenchTest *test, const CpSimRun *run)
 {
     double value = 0.0;
@@ -381,7 +429,9 @@ static bool examine(CpSimulation *s, size_t run, const Names *names,
     const CpRawRequest request = {test->analysis, variables.plus,
         variables.has_minus ? variables.minus : NULL};
     if (wave_ok(s, run, cp_spice_raw_read(s->check.text, raw_length, &request,
-                                          &s->wave), log_length)) {
+                                          &s->wave), log_length)
+        && log_ok(s, run, log_length)
+        && wave_complete(s, run, last_x(test, &s->report.runs[run]))) {
         judge(s, run, test);
     }
     return true;

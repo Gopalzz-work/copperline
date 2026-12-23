@@ -1,0 +1,278 @@
+# Ticket #20 without KiCad and without ngspice: the stubs give recorded answers
+# of KiCad 10.0.8 and of ngspice 42. The case changes one answer or one input at
+# a time.
+cmake_policy(SET CMP0007 NEW)
+cmake_policy(SET CMP0054 NEW)
+set(base "${WORK}/simulate-circuit")
+include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/simulate_helpers.cmake" NO_POLICY_SCOPE)
+set(stub "${base}/ngspice")
+set(program "${stub}/ngspice${EXE_SUFFIX}")
+file(MAKE_DIRECTORY "${stub}" "${base}/spice")
+file(COPY_FILE "${NGSPICE_STUB_EXE}" "${program}")
+if(UNIX)
+  file(CHMOD "${program}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+endif()
+set(program_env "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE=${base}/stub/share/kicad" "COPPERLINE_KICAD_TIMEOUT_MS="
+  "LANG=de_DE.UTF-8" "COPPERLINE_NGSPICE=${program}"
+  "COPPERLINE_SIM_TIMEOUT_MS=20000")
+fresh()
+
+# The recorded results. FILE FROM TO triples edit them, and other arguments
+# with the form stub-MODE select an end of the program.
+function(solver)
+  file(GLOB markers "${stub}/stub-*")
+  file(REMOVE_RECURSE "${stub}/answers" ${markers})
+  file(COPY "${simulation}/answers" DESTINATION "${stub}")
+  set(edits ${ARGN})
+  while(edits)
+    list(POP_FRONT edits name)
+    if(name MATCHES "^stub-")
+      file(TOUCH "${stub}/${name}")
+    else()
+      list(POP_FRONT edits from to)
+      cp_schem_edit("${stub}/answers/${name}" "${from}" "${to}")
+    endif()
+  endwhile()
+endfunction()
+
+# Accepted, with each value and each file.
+solver()
+fresh_bench()
+simulate("pass" 0 pass)
+cp_json_assert_on("${out}" "pass: complete" complete)
+values_are_right("pass")
+cp_json_assert_eq("${out}" "42" "pass: version" solver version)
+cp_json_length("${out}" tests tests)
+cp_assert_eq("${tests}" "3" "pass: tests")
+cp_json_length("${out}" runs tests 0 runs)
+cp_assert_eq("${runs}" "17" "pass: runs")
+foreach(item IN ITEMS "0=bench=A" "1=requirements=" "2=model=1" "3=design="
+    "4=netlist=KiCad 10.0.8")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 index)
+  list(GET item 1 role)
+  list(GET item 2 revision)
+  cp_json_assert_eq("${out}" "${role}" "pass: input" inputs ${index} role)
+  cp_json_assert_eq("${out}" "${revision}" "pass: input" inputs ${index} revision)
+  cp_json_assert_match("${out}" "^fnv1a64:[0-9a-f]+$" "pass: input" inputs
+    ${index} hash)
+endforeach()
+file(GLOB files RELATIVE "${base}/output/new" "${base}/output/new/*")
+list(LENGTH files count)
+# 19 inputs and 19 results, the netlist and the report. The stub has no log.
+cp_assert_eq("${count}" "40" "pass: files ${files}")
+cp_assert_file_equal("${base}/output/new/run-018.raw"
+  "${simulation}/answers/run-018.raw" "pass: raw result")
+# The nets of the amplifier are in the order of the model, not of the pins.
+file(READ "${base}/output/new/run-018.cir" deck)
+cp_assert_match("${deck}" "\nx_p4 (n[0-9]+) (n[0-9]+) (n[0-9]+) 0 (n[0-9]+) (n[0-9]+) (n[0-9]+) (n[0-9]+) dual_amplifier\n"
+  "pass: order of the terminals")
+cp_assert_eq("${CMAKE_MATCH_2}" "${CMAKE_MATCH_4}" "pass: follower A")
+cp_assert_eq("${CMAKE_MATCH_6}" "${CMAKE_MATCH_7}" "pass: follower B")
+
+# The order of the pins in the bench has no effect on the circuit.
+fresh_bench(bench.json "\"pin\": \"1\"" "\"pin\": \"@\""
+  bench.json "\"pin\": \"7\"" "\"pin\": \"1\""
+  bench.json "\"pin\": \"@\"" "\"pin\": \"7\""
+  bench.json "\"terminal\": \"out_a\"" "\"terminal\": \"@\""
+  bench.json "\"terminal\": \"out_b\"" "\"terminal\": \"out_a\""
+  bench.json "\"terminal\": \"@\"" "\"terminal\": \"out_b\"")
+simulate("other order" 0 pass)
+file(READ "${base}/output/new/run-018.cir" other)
+cp_assert_eq("${other}" "${deck}" "other order")
+
+# A limit that two corners violate.
+fresh_bench()
+simulate("violation" 3 fail requirements-violation.json)
+cp_json_assert_on("${out}" "violation: complete" complete)
+foreach(number RANGE 1 17)
+  if(number EQUAL 11 OR number EQUAL 13)
+    run_is("violation" ${number} fail above_max)
+  else()
+    run_is("violation" ${number} pass "")
+  endif()
+endforeach()
+cp_json_assert_eq("${out}" "-0.025474" "violation: margin" tests 0 runs 10
+  margin value)
+
+# A method without a test never passes.
+fresh_bench(requirements.json "\"name\": \"ngspice:dc\"," "\"name\": \"ngspice:other\", \"kind\": \"simulation\", \"required_at\": [\"schematic\"]}, {\"name\": \"ngspice:dc\",")
+simulate("coverage" 3 incomplete)
+cp_json_assert_eq("${out}" "missing_coverage" "coverage" tests 3 runs 0 reason)
+
+# Ends of the simulator. The first run or run 18 has the changed result.
+fresh_bench()
+file(READ "${simulation}/answers/run-018.raw" transient)
+string(FIND "${transient}" "\n200\t" cut)
+string(SUBSTRING "${transient}" 0 ${cut} transient)
+string(REGEX REPLACE "No. Points: [0-9]+" "No. Points: 200" transient
+  "${transient}")
+
+function(one_end label run status reason)
+  simulate("${label}" ${status} incomplete)
+  run_is("${label}" ${run} not_checked ${reason})
+  cp_json_assert_off("${out}" "${label}: complete" complete)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+solver(run-001.raw "2.499974987750248e+00" "nan")
+one_end("not a number" 1 3 invalid_value)
+run_is("not a number" 2 pass "")
+solver(run-001.raw "v(n" "v(m")
+one_end("missing variable" 1 5 tool_failure)
+solver(run-001.raw "No. Points: 1 " "No. Points: 0 "
+  run-001.raw "0\t\t2.499974987750248e+00\n" "\n")
+one_end("empty result" 1 3 not_converged)
+solver(run-001.raw "Values:" "Value")
+one_end("damaged result" 1 5 tool_failure)
+solver()
+file(REMOVE "${stub}/answers/run-001.raw")
+one_end("no result" 1 5 tool_failure)
+solver()
+file(WRITE "${stub}/answers/run-018.raw" "${transient}\n")
+one_end("truncated transient" 18 3 not_converged)
+run_is("truncated transient" 19 pass "")
+
+# The measurement ends before the point at which the solver stopped. The
+# analysis is still not complete.
+fresh_bench(bench.json "\"function\": \"time_to\"," "\"function\": \"max\", \"stop\": {\"value\": 1, \"unit\": \"ms\"},"
+  bench.json "\"level\": {
+          \"value\": 2.25,
+          \"unit\": \"V\"
+        },
+        \"edge\": \"rising\"," " "
+  requirements.json "\"measurement\": \"time\"" "\"measurement\": \"voltage\""
+  requirements.json "\"value\": 1.2," "\"value\": 3,"
+  requirements.json "\"unit\": \"ms\"" "\"unit\": \"V\"")
+one_end("short analysis" 18 3 not_converged)
+solver()
+simulate("short window" 0 pass)
+
+# Regression: ngspice ended with 0 and a plausible value after each method of
+# its solver failed. The log refuses the result. One failed method is only a
+# warning.
+fresh_bench()
+solver()
+file(WRITE "${stub}/answers/log.txt"
+  "Warning: singular matrix:  check node n1\nWarning: Dynamic gmin stepping failed\nWarning: True gmin stepping failed\nNote: Source stepping completed\n")
+simulate("later method" 0 pass)
+file(APPEND "${stub}/answers/log.txt"
+  "Warning: source stepping failed\nNote: Transient op finished successfully\n")
+one_end("failed solver" 1 3 not_converged)
+cp_json_assert_eq("${out}" "Warning: source stepping failed" "failed solver"
+  tests 0 runs 0 detail)
+
+# Exits that are not 0 never pass, also with a complete result.
+foreach(item IN ITEMS "Warning: singular matrix=3=not_converged"
+    "Error: unknown subckt: x_p4=3=missing_model" "Error: other=5=tool_failure"
+    "=5=tool_failure")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 text)
+  list(GET item 1 status)
+  list(GET item 2 reason)
+  solver(stub-fail)
+  file(WRITE "${stub}/answers/log.txt" "${text}\n")
+  one_end("exit 1 '${text}'" 1 ${status} ${reason})
+endforeach()
+# A line with a path is not in the report.
+solver(stub-fail)
+file(WRITE "${stub}/answers/log.txt" "Error: singular matrix in /private/name\n")
+one_end("private path" 1 3 not_converged)
+string(FIND "${out}" "/private/name" at)
+cp_assert_eq("${at}" "-1" "private path")
+
+solver(stub-flood)
+one_end("flood" 1 5 output_limit)
+solver(stub-sleep)
+list(APPEND program_env "COPPERLINE_SIM_TIMEOUT_MS=2000")
+one_end("timeout" 1 6 timeout)
+run_is("timeout" 2 pass "")
+list(POP_BACK program_env)
+
+# Another version is a note.
+solver()
+file(WRITE "${stub}/stub-version" "ngspice-46+")
+fresh_bench()
+simulate("version" 0 pass)
+cp_json_assert_eq("${out}" "46+" "version" solver version)
+cp_assert_match("${out}" "solver_version_not_tested" "version")
+file(WRITE "${stub}/stub-version" "another program")
+refuse("not ngspice" 7 invalid_simulator)
+solver()
+set(saved ${program_env})
+list(APPEND program_env "COPPERLINE_NGSPICE=${base}/none")
+refuse("missing program" 7 invalid_simulator)
+set(program_env ${saved})
+
+# Inputs that are refused before a run.
+fresh_bench(follower.lib "10meg" "11meg")
+refuse("changed model" 2 model_changed)
+foreach(item IN ITEMS "unapproved_command|*#shell echo done"
+    "external_include|.include other.lib" "unapproved_command|.control")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 reason)
+  list(GET item 1 text)
+  fresh_bench(follower.lib ".subckt" "${text}\n.subckt")
+  accept_model("${text}")
+  refuse("${text}" 2 ${reason})
+endforeach()
+fresh_bench(bench.json "\"file\": \"follower.lib\"" "\"file\": \"../follower.lib\"")
+simulate("model outside" 2 incomplete)
+fresh_bench()
+file(REMOVE "${base}/bench/follower.lib")
+refuse("no model file" 2 unreadable_model)
+fresh_bench(bench.json "ca63dc78-2599-52f5-92ba-17804ace6eb3" "ca63dc78-2599-52f5-92ba-17804ace6eb4")
+refuse("other symbol" 2 other_part)
+fresh_bench(bench.json "\"function\": \"-\"" "\"function\": \"+\"")
+refuse("other pin function" 2 other_function)
+fresh_bench(requirements.json "\"id\": \"SIM-02\"" "\"id\": \"SIM-04\"")
+refuse("unknown requirement" 2 unknown_requirement)
+fresh_bench(requirements.json "\"mandatory\": true" "\"mandatory\": 1")
+simulate("damaged requirements" 2 incomplete)
+fresh_bench(bench.json "\"tests\"" "\"test\"")
+simulate("damaged bench" 2 incomplete)
+
+# A part without a model gives an incomplete report, not an error.
+file(READ "${simulation}/bench.json" text)
+string(REGEX REPLACE "{[ \r\n]*\"reference\": \"R301\"[^}]*}," "" text "${text}")
+fresh_bench()
+file(WRITE "${base}/bench/bench.json" "${text}")
+simulate("no model" 3 incomplete)
+run_is("no model" 1 not_checked missing_model)
+cp_json_assert_eq("${out}" "missing_model" "no model" tests 2 runs 0 reason)
+
+# KiCad fails, or the netlist is of another project.
+fresh_bench()
+file(TOUCH "${base}/stub/bin/stub-netlist-fail")
+refuse("no netlist" 5 kicad_exit)
+fresh()
+
+# The output directory is new, and it is not in the project.
+function(output label path reason)
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${program_env}
+    "${CLI}" simulate circuit "${base}/project" --bench
+    "${base}/bench/bench.json" --requirements "${base}/bench/requirements.json"
+    --output "${path}")
+  cp_assert_eq("${result}" "2" "${label}: exit ${out}")
+  cp_json_assert_eq("${out}" "${reason}" "${label}" error reason)
+endfunction()
+cp_snapshot("${base}/project" before)
+output("in the project" "${base}/project/new" invalid_destination)
+output("existing" "${base}/bench" destination_exists)
+output("no parent" "${base}/none/new" invalid_destination)
+cp_snapshot("${base}/project" after)
+cp_assert_unchanged("${before}" "${after}" "output")
+
+# Arguments.
+foreach(arguments IN ITEMS "simulate" "simulate;system" "simulate;circuit"
+    "simulate;circuit;${base}/project" "simulate;circuit;a;b"
+    "simulate;circuit;a;--bench" "simulate;circuit;a;--other;b"
+    "simulate;circuit;a;--bench;b;--bench;c")
+  copperline("usage ${arguments}" 2 ${arguments})
+  cp_json_assert_eq("${out}" "usage" "${arguments}" error reason)
+endforeach()
+copperline("help" 0 simulate circuit --help)
+cp_assert_match("${out}" "COPPERLINE_NGSPICE" "help")

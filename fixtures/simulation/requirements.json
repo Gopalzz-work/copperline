@@ -1,0 +1,169 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/simulation/README.md",
+  "requirements": [
+    {
+      "id": "SIM-01",
+      "sources": [
+        {
+          "reference": "brief#dc",
+          "excerpt": "The output A shall be half of the supply."
+        }
+      ],
+      "subject": "OUT_A",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {
+          "value": 2.4,
+          "unit": "V"
+        },
+        "max": {
+          "value": 2.6,
+          "unit": "V"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 5,
+              "max": 5,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 4.9,
+              "max": 5.1,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": -10,
+              "max": 70,
+              "unit": "degC"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:dc",
+          "kind": "simulation",
+          "required_at": [
+            "schematic"
+          ]
+        }
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "SIM-02",
+      "sources": [
+        {
+          "reference": "brief#start",
+          "excerpt": "The output A shall be at 90 percent not later than 1.2 ms after the supply starts."
+        }
+      ],
+      "subject": "OUT_A",
+      "measurement": "time",
+      "limits": {
+        "max": {
+          "value": 1.2,
+          "unit": "ms"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "transient",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 5,
+              "max": 5,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:start",
+          "kind": "simulation",
+          "required_at": [
+            "schematic"
+          ]
+        }
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "SIM-03",
+      "sources": [
+        {
+          "reference": "brief#corner",
+          "excerpt": "The bias filter shall have its corner between 300 Hz and 340 Hz."
+        }
+      ],
+      "subject": "OUT_A",
+      "measurement": "frequency",
+      "limits": {
+        "min": {
+          "value": 300,
+          "unit": "Hz"
+        },
+        "max": {
+          "value": 340,
+          "unit": "Hz"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "supply",
+              "min": 5,
+              "max": 5,
+              "unit": "V"
+            },
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:corner",
+          "kind": "simulation",
+          "required_at": [
+            "schematic"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

@@ -288,6 +288,42 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
   endif()
 endif()
 
+# The real simulator test needs the tested KiCad and ngspice.
+set(COPPERLINE_REAL_NGSPICE_TESTS "AUTO" CACHE STRING
+  "Run real ngspice tests: AUTO, ON or OFF")
+set_property(CACHE COPPERLINE_REAL_NGSPICE_TESTS PROPERTY STRINGS AUTO ON OFF)
+set(COPPERLINE_NGSPICE_PROGRAM "" CACHE FILEPATH
+  "Trusted ngspice executable for real tests")
+if(NOT COPPERLINE_REAL_NGSPICE_TESTS MATCHES "^(AUTO|ON|OFF)$")
+  message(FATAL_ERROR "COPPERLINE_REAL_NGSPICE_TESTS must be AUTO, ON or OFF.")
+endif()
+set(_cp_real_ngspice OFF)
+if(NOT COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "OFF")
+  set(_cp_ngspice "${COPPERLINE_NGSPICE_PROGRAM}")
+  if(NOT _cp_ngspice)
+    find_program(_ngspice_program NAMES ngspice_con ngspice
+      PATHS /usr/bin /usr/local/bin /opt/homebrew/bin NO_DEFAULT_PATH)
+    if(_ngspice_program)
+      set(_cp_ngspice "${_ngspice_program}")
+    endif()
+  endif()
+  set(_cp_ngspice_text "")
+  if(_cp_ngspice)
+    execute_process(COMMAND "${_cp_ngspice}" --version
+      RESULT_VARIABLE _ngspice_probe
+      OUTPUT_VARIABLE _cp_ngspice_text ERROR_QUIET TIMEOUT 10)
+  endif()
+  if("${_cp_ngspice_text}" MATCHES "ngspice-([0-9]+)"
+     AND "${_ngspice_probe}" STREQUAL "0" AND _cp_real_kicad)
+    set(_cp_real_ngspice ON)
+    message(STATUS "Using ngspice ${CMAKE_MATCH_1} for real tests: ${_cp_ngspice}")
+  elseif(COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "ON")
+    message(FATAL_ERROR "The real ngspice tests need ngspice and the tested KiCad. Install both, or set -DCOPPERLINE_NGSPICE_PROGRAM=... (or -DCOPPERLINE_REAL_NGSPICE_TESTS=OFF).")
+  else()
+    message(STATUS "The real ngspice tests are disabled: they need ngspice and the tested KiCad.")
+  endif()
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
   add_executable(copperline-fault-cli
@@ -302,6 +338,8 @@ if(BUILD_TESTING)
     if(MSVC)
       target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
     endif()
+  else()
+    target_link_libraries(copperline-fault-cli PRIVATE m)
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -316,6 +354,11 @@ if(BUILD_TESTING)
     target_compile_definitions(copperline-kicad-stub PRIVATE _XOPEN_SOURCE=700)
   endif()
   set_target_properties(copperline-kicad-stub PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-ngspice-stub engine/tests/stub_ngspice.c)
+  target_link_libraries(copperline-ngspice-stub PRIVATE copperline_core)
+  set_target_properties(copperline-ngspice-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-unit-tests engine/tests/test_text.c)
@@ -630,6 +673,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
+        "-DNGSPICE_STUB_EXE=$<TARGET_FILE:copperline-ngspice-stub>"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
         "-DWORK=${COPPERLINE_TEST_WORK}"
@@ -744,6 +788,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
+  copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -836,6 +881,23 @@ if(BUILD_TESTING)
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
+  endif()
+
+  if(_cp_real_ngspice)
+    add_test(NAME installed_simulate_real
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_NGSPICE=${_cp_ngspice}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_simulate_real.cmake")
+    set_tests_properties(installed_simulate_real PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      LABELS "production;installed;mandatory;real-kicad;real-ngspice")
   endif()
 
   # The long cases start first, so that no processor waits for one of them at

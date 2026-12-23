@@ -291,16 +291,15 @@ static bool write_failed(CpSimulation *s)
 static bool publish(CpSimulation *s, const char *output)
 {
     CpSink sink;
-    size_t length = 0U;
     (void)cp_copy(s->report.output, sizeof s->report.output, output);
     s->status = cp_sim_conclude(&s->report);
     cp_sink_buffer(&sink, s->check.text, sizeof s->check.text);
-    if (!cp_sim_report_write(&s->report, &sink) || !cp_sink_flush(&sink)) {
+    if (!cp_sim_report_write(&s->report, &sink) || !cp_sink_flush(&sink)
+        || cp_sink_overflowed(&sink)) {
         return write_failed(s);
     }
-    length = text_length(s->check.text, sizeof s->check.text);
     return (bool)((cp_sim_stage_store(&s->stage, "report.json", s->check.text,
-                                      length, &s->report.error)
+                                      sink.len, &s->report.error)
                    && cp_sim_stage_publish(&s->stage, &s->report.error))
                   || write_failed(s));
 }
