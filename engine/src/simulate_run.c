@@ -414,8 +414,8 @@ static bool examine(CpSimulation *s, size_t run, const Names *names,
     CpDeckNames variables;
     if (!keep_file(s, run, "log", names->log, s->log, sizeof s->log,
                    &log_length, &status)
-        || !keep_file(s, run, "raw", names->raw, s->check.text,
-                      sizeof s->check.text, &raw_length, &status)) {
+        || !keep_file(s, run, "raw", names->raw, s->check->text,
+                      sizeof s->check->text, &raw_length, &status)) {
         return false;
     }
     if (!ended(s, run, result, log_length)
@@ -428,7 +428,7 @@ static bool examine(CpSimulation *s, size_t run, const Names *names,
     }
     const CpRawRequest request = {test->analysis, variables.plus,
         variables.has_minus ? variables.minus : NULL};
-    if (wave_ok(s, run, cp_spice_raw_read(s->check.text, raw_length, &request,
+    if (wave_ok(s, run, cp_spice_raw_read(s->check->text, raw_length, &request,
                                           &s->wave), log_length)
         && log_ok(s, run, log_length)
         && wave_complete(s, run, last_x(test, &s->report.runs[run]))) {

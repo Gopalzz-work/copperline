@@ -1,4 +1,5 @@
 #include "simulate_cli.h"
+#include "check_cli.h"
 #include "simulate.h"
 #include "text.h"
 
@@ -104,6 +105,7 @@ static int run_circuit(int argc, char **argv, CpContext *context, FILE *out)
             || a.request.requirements == NULL || a.request.output == NULL)) {
         a.problem = "A project path, --bench, --requirements and --output are required.";
     }
+    cli_simulation.check = cp_check_cli_storage();
     return a.problem != NULL ? usage_error(a.problem, out)
         : write_report(out, cp_simulate_circuit(&a.request, context,
                                                 &cli_simulation));

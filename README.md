@@ -27,6 +27,8 @@ The `generate schematic` command writes a draft KiCad 10 project from a Circuit 
 
 The `check schematic` and `check upgrade` commands run KiCad on private copies: `copperline check schematic <project> --expect <expectation.json>` compares the parts, the connected pins and the findings of KiCad with a reviewed file from `copperline generate expectation`, and `copperline check upgrade <project>` compares a project with its upgrade and gives one verdict. They do not change the project. See [schematic check](docs/schematic-check.md).
 
+The `simulate circuit` command runs a reviewed test bench with ngspice: `copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>`. It uses the netlist of KiCad, compares each measured value with a requirement, and keeps the input and the result of each run. A pass is evidence for the models and not an approval. See [circuit simulation](docs/circuit-simulation.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.

@@ -39,8 +39,9 @@ typedef struct {
     CpSimStage stage;
     CpSimEnv environment;
     CpSimTool tool;
-    CpCheck check;
     CpStatus status;
+    /* Work storage of the caller. Its text also holds a result file. */
+    CpCheck *check;
     char bench_root[CP_PATH_CAP];
     char project_root[CP_PATH_CAP];
     char text[CP_JSON_TREE_MAX_BYTES + 1];
@@ -48,7 +49,7 @@ typedef struct {
     char log[CP_SIMULATE_LOG_CAP];
 } CpSimulation;
 
-/* Run each test. context is work storage. The status is OK only if each run
+/* Run each test. context and simulation->check are work storage. The status is OK only if each run
  * passes and no operating point of an ngspice method is without a test. The
  * output directory gets the evidence, also if a run fails. After an error, it
  * does not exist. */

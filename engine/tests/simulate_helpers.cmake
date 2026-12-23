@@ -1,5 +1,6 @@
 # Shared steps of the two cases of ticket #20. The case sets base, program_env
 # with the settings of the programs, and a copy of the project in base/project.
+cmake_policy(SET CMP0054 NEW)
 set(simulation "${FIXTURES}/simulation")
 
 # The bench of the fixture. FILE FROM TO triples edit its files.

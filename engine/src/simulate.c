@@ -179,8 +179,8 @@ static size_t text_length(const char *text, size_t cap)
 static bool add_design(CpSimulation *s)
 {
     static const char name[] = "netlist.xml";
-    const CpCheckSide *side = &s->check.sides[0];
-    const size_t length = text_length(s->check.text, sizeof s->check.text);
+    const CpCheckSide *side = &s->check->sides[0];
+    const size_t length = text_length(s->check->text, sizeof s->check->text);
     CpSimInput design;
     CpSimInput netlist;
     CpText text;
@@ -188,15 +188,15 @@ static bool add_design(CpSimulation *s)
     cp_zero_bytes(&netlist, sizeof netlist);
     cp_text_init(&text, netlist.revision, sizeof netlist.revision);
     cp_text_add(&text, "KiCad ");
-    cp_text_add(&text, s->check.kicad.tool.version);
+    cp_text_add(&text, s->check->kicad.tool.version);
     return (bool)((cp_copy(design.role, sizeof design.role, "design")
                    && cp_copy(design.name, sizeof design.name, side->project)
                    && cp_copy(design.hash, sizeof design.hash, side->digest)
                    && cp_sim_add_input(&s->report, &design)
                    && cp_copy(netlist.role, sizeof netlist.role, "netlist")
                    && cp_copy(netlist.name, sizeof netlist.name, name)
-                   && add_input(s, &netlist, s->check.text, length)
-                   && cp_sim_stage_store(&s->stage, name, s->check.text,
+                   && add_input(s, &netlist, s->check->text, length)
+                   && cp_sim_stage_store(&s->stage, name, s->check->text,
                                          length, &s->report.error))
                   || refuse(s, "limit_exceeded",
                             "The design cannot be recorded."));
@@ -207,8 +207,8 @@ static bool read_design(CpSimulation *s, const CpSimulateRequest *request,
 {
     const CpCheckRequest check = {CP_CHECK_BASELINE, request->project, NULL,
                                   NULL, NULL};
-    if (cp_check_netlist(&check, context, &s->check) != CP_STATUS_OK) {
-        s->report.error = s->check.error;
+    if (cp_check_netlist(&check, context, s->check) != CP_STATUS_OK) {
+        s->report.error = s->check->error;
         if (s->report.error.status == CP_STATUS_OK) {
             cp_error_set(&s->report.error, CP_STATUS_INTERNAL, "internal",
                 "netlist_failed", "The netlist cannot be read.",
@@ -217,7 +217,7 @@ static bool read_design(CpSimulation *s, const CpSimulateRequest *request,
         return false;
     }
     return (bool)(add_design(s)
-        && (cp_deck_bind(&s->bench, &s->check.sides[0].snapshot, &s->library,
+        && (cp_deck_bind(&s->bench, &s->check->sides[0].snapshot, &s->library,
                          &s->circuit, &s->report, &s->report.error)
             || refuse(s, "invalid_binding",
                       "The test bench does not agree with the design.")));
@@ -293,12 +293,12 @@ static bool publish(CpSimulation *s, const char *output)
     CpSink sink;
     (void)cp_copy(s->report.output, sizeof s->report.output, output);
     s->status = cp_sim_conclude(&s->report);
-    cp_sink_buffer(&sink, s->check.text, sizeof s->check.text);
+    cp_sink_buffer(&sink, s->check->text, sizeof s->check->text);
     if (!cp_sim_report_write(&s->report, &sink) || !cp_sink_flush(&sink)
         || cp_sink_overflowed(&sink)) {
         return write_failed(s);
     }
-    return (bool)((cp_sim_stage_store(&s->stage, "report.json", s->check.text,
+    return (bool)((cp_sim_stage_store(&s->stage, "report.json", s->check->text,
                                       sink.len, &s->report.error)
                    && cp_sim_stage_publish(&s->stage, &s->report.error))
                   || write_failed(s));
@@ -320,7 +320,7 @@ static bool simulate(CpSimulation *s, const CpSimulateRequest *request,
 CpStatus cp_simulate_circuit(const CpSimulateRequest *request,
                              CpContext *context, CpSimulation *s)
 {
-    if (request == NULL || context == NULL || s == NULL
+    if (request == NULL || context == NULL || s == NULL || s->check == NULL
         || request->project == NULL || request->bench == NULL
         || request->requirements == NULL || request->output == NULL) {
         return CP_STATUS_INTERNAL;

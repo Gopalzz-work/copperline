@@ -40,6 +40,7 @@
 - `check part` needs about half of the time.
 - Added `copperline generate expectation`, `copperline check schematic` and `copperline check upgrade`, and the MCP tool `check_schematic`. They run the verified KiCad on private copies and compare sheets, parts, fields, fitted states, sets of connected pins, findings, drawings and the result of a re-save with a reviewed file, or a project with its upgrade. An incomplete result never passes. [Issue #16](https://github.com/Gopalzz-work/copperline/issues/16).
 - The round trip and the start of KiCad use less stack. The deepest path has less than 32,768 bytes.
+- Added `copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>`. It runs a reviewed test bench with ngspice on the netlist of KiCad, binds each physical pin to a terminal of a model, tests each corner of the conditions and the tolerances, and compares each measured value with a requirement. A missing model, a solver without convergence, a timeout and an exit of 0 without a result never pass. Model files with commands or includes are refused. [Issue #20](https://github.com/Gopalzz-work/copperline/issues/20).
 
 ### Changed
 
