@@ -13,6 +13,7 @@ The batch works on a board in memory. [Save to the project](#save-to-the-project
 | How are locked objects protected? | [Locks and groups](#locks-and-groups) |
 | What happens to nets and fields when a footprint is replaced? | [Replace a footprint](#replace-a-footprint) |
 | Where do the results differ from KiCad? | [Differences from KiCad](#differences-from-kicad) |
+| How do I test it with the window of KiCad? | [Test with the window of KiCad](#test-with-the-window-of-kicad) |
 | What is not possible yet? | [Open points](#open-points) |
 
 ## Steps
@@ -23,7 +24,7 @@ The batch works on a board in memory. [Save to the project](#save-to-the-project
 
 Later edits of a batch see the results of earlier edits. All bytes outside the listed objects stay the same, with their line endings. New text uses the line endings of the file.
 
-If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes.
+If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes. Other line endings are not a change of an object, because KiCad can save a board with other line endings than those that it opened.
 
 The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
 
@@ -177,13 +178,39 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.
 - **First corner.** A flipped rectangle or polygon can start at another corner. KiCad also exchanges the corners of a rectangle that is wider or higher than 2147 mm when it saves. The shape is the same.
 
+## Test with the window of KiCad
+
+The automatic test uses `kicad-cli`. This test uses the window of the board editor, as a person does. It is not part of the automatic tests.
+
+**Result on Linux:** passed on 2026-12-23 with KiCad 10.0.9 and the board `all-objects.kicad_pcb`, in three turns with a virtual screen. No edit of Copperline or KiCad was lost. Before each correct edit KiCad was closed. The test found one defect: after a save with other line endings, the difference named all objects. It is corrected.
+
+**Windows and macOS:** not tested. Do these steps:
+
+1. Build Copperline with its tests. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad. This save also removes the text variable `PROJECT_TEXT` of the board, because the project does not have it.
+2. Write these lines in `edits.txt`:
+
+   ```text
+   label dddddddd-0000-4000-8000-000000000001 F.SilkS - 0.15 1 0 150 150 first note
+   segment dddddddd-0000-4000-8000-000000000002 F.Cu GND 0.25 150 160 155 160
+   segment dddddddd-0000-4000-8000-000000000003 F.Cu GND 0.25 150 170 155 170
+   ```
+
+3. Run `copperline-board-batch save amp amp edits.txt kicad`. It prints the digest. Run `copperline eval amp --apply <digest>`.
+4. Open the board in KiCad. Make sure that the note and the two tracks are there. Move the note, lock the track at y = 160 mm, and save. Do not close KiCad.
+5. Run `copperline-board-batch difference amp`. It must name the note and the track, and no object that you did not change.
+6. Write `move dddddddd-0000-4000-8000-000000000003 0 1` in `edits.txt` and do step 3 again. The apply must be refused, because KiCad has the board open.
+7. Close KiCad and do step 3 again. The apply must succeed. The same line with the UUID of the locked track must be refused with `object_locked`.
+8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new horizontal track without a bend, save and close. Do step 5 again. It must name only these two tracks. A track with a bend has two or more segments.
+
+Report the system, the KiCad version and the output of each step in [issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
+
 ## Open points
 
 These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62) wait for other tickets:
 
 | Part | Waits for |
 | --- | --- |
-| Alternating saves with the window of the KiCad board editor on Windows, macOS and Linux (criteria C8 and L9). The test uses `kicad-cli` and changes of the text. | Possibly a person |
+| Saves in turns with the window of the KiCad board editor on Windows and macOS (criteria C8 and L9). Linux is [tested](#test-with-the-window-of-kicad). | A person with these systems |
 | Boards of more than 16 MiB | A higher limit in the project files |
 | Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the command ticket (#60) |
 | Measurements in each reply | Copper geometry (#58) |
