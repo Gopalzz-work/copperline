@@ -13,6 +13,10 @@ enum {
     TOUCH = 2500,
     /* The gap of a thermal relief is not larger than this. The gap is not in the index. */
     RELIEF_MAX = 1500000,
+    /* A larger opening around one via or pin is not from its clearance, but for example from a
+     * rule area without copper. The index has only the clearance of the zones. The clearance of
+     * a pad or a net class can be larger, so this is its largest value. */
+    CLEARANCE_MAX = 2000000,
     EVEN = 50000,
     LOOK_MORE = 500000,
     /* More objects than this are never one via or one pair. */
@@ -21,6 +25,13 @@ enum {
 
 /* The edge has at least this part of its largest distance everywhere. */
 static const double even_part = 0.6;
+
+/* The values of CpMeasureHoles.known. */
+enum {
+    NOT_KNOWN = 0,
+    KNOWN = 1,
+    HATCHED = 2 /* An object at the hole has a hatched shape, so its copper is not known. */
+};
 
 static const CpGeomGap no_gap = {0, {0, 0}, {0, 0}};
 
@@ -61,7 +72,7 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
     for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
         holes->boxes[i] = empty;
         holes->first[i] = -1;
-        holes->known[i] = 0U;
+        holes->known[i] = (uint8_t)NOT_KNOWN;
         holes->closed[i] = 0U;
     }
     for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
@@ -70,11 +81,14 @@ static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
     return true;
 }
 
-bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpMeasureCover *cover)
+bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
+                      CpMeasureCover *cover)
 {
     CpMeasureHoles *holes = &m->holes;
     cover->net = net;
     cover->layer = layer;
+    cover->pair[0] = pair != NULL ? pair[0] : CP_BOARD_NONE;
+    cover->pair[1] = pair != NULL ? pair[1] : CP_BOARD_NONE;
     cover->mesh = cp_measure_mesh(m, net, layer);
     if (cover->mesh == NULL) {
         return false;
@@ -107,6 +121,7 @@ typedef struct {
     uint32_t objects;
     uint32_t nets[OBJECTS_MAX];
     bool strange; /* Copper that is not a pad or a via. */
+    bool hatched;
     bool own;     /* An object of the net of the plane. */
 } Look;
 
@@ -183,12 +198,17 @@ static Rim rim_of(const CpMeasure *m, const Look *look, uint32_t first)
 }
 
 /* The copper of a pad or via on the layer, or else its drilled hole. */
-static bool add_shapes(CpMeasure *m, const Look *look, CpBoardRef ref, CpMeasureHole *hole)
+static bool add_shapes(CpMeasure *m, Look *look, CpBoardRef ref, CpMeasureHole *hole)
 {
     const uint32_t first = m->others.shape_count;
-    if (!cp_measure_shapes(m, ref, look->cover->layer, &m->others)) {
+    const uint32_t hatched = m->others.hatched;
+    const CpGeomStatus status = cp_geom_board_shapes(m->index, ref, look->cover->layer,
+                                                     &m->others);
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
         return false;
     }
+    look->hatched = (bool)(look->hatched || m->others.hatched > hatched);
     if (m->others.shape_count > first) {
         return true;
     }
@@ -285,10 +305,46 @@ static bool is_single(const Look *look)
                           || (look->nets[0] == pair[1] && look->nets[1] == pair[0]))));
 }
 
-static bool is_even(const Look *look, Rim rim)
+/* The largest clearance that the plane can have at this hole. */
+static double largest_clearance(const CpMeasure *m, const CpMeasureCover *cover)
 {
+    const CpBoardNet *net = &m->index->nets[cover->net];
+    const uint32_t first = net->first_item + net->pad_count + net->track_count + net->via_count;
+    int32_t largest = (int32_t)CLEARANCE_MAX;
+    for (uint32_t i = 0U; i < net->zone_count; ++i) {
+        const CpBoardZone *zone = &m->index->zones[m->index->net_items[first + i].index];
+        if (cp_board_layer_has(zone->layers, cover->layer) && zone->clearance > largest) {
+            largest = zone->clearance;
+        }
+    }
+    return (double)largest + (double)EVEN;
+}
+
+static bool is_even(const CpMeasure *m, const Look *look, Rim rim)
+{
+    const double most = look->own ? (double)RELIEF_MAX : largest_clearance(m, look->cover);
     return (bool)(rim.low >= 0.0 && rim.low + (double)EVEN >= even_part * rim.high
-                  && (!look->own || rim.high <= (double)RELIEF_MAX));
+                  && rim.high <= most);
+}
+
+bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole)
+{
+    return (bool)(m->holes.known[hole] == (uint8_t)HATCHED);
+}
+
+/* Each answer that uses the hole says this, not only the first one. */
+void cp_measure_say_hatched(CpMeasure *m)
+{
+    if (!m->answer->value.incomplete) {
+        cp_measure_incomplete(m, "A pad in a clearance hole has a hatched shape.");
+    }
+}
+
+static void say_unknown(CpMeasure *m, int32_t hole)
+{
+    if (cp_measure_hole_hatched(m, (uint32_t)hole)) {
+        cp_measure_say_hatched(m);
+    }
 }
 
 static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
@@ -303,8 +359,8 @@ static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
            && cp_board_search_next(m->index, &search, &ref)) {
         look_at(m, &look, ref);
     }
-    m->holes.known[hole] = 1U;
-    m->holes.closed[hole] = is_single(&look) && is_even(&look, rim_of(m, &look, 0U)) ? 1U : 0U;
+    m->holes.known[hole] = look.hatched ? (uint8_t)HATCHED : (uint8_t)KNOWN;
+    m->holes.closed[hole] = is_single(&look) && is_even(m, &look, rim_of(m, &look, 0U)) ? 1U : 0U;
 }
 
 /* ---- Questions ------------------------------------------------------------------------- */
@@ -315,12 +371,13 @@ bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t par
     if (part >= 0 || hole >= (int32_t)cover->mesh->hole_count) {
         return false;
     }
-    if (m->holes.known[hole] == 0U) {
+    if (m->holes.known[hole] == (uint8_t)NOT_KNOWN) {
         look_into(m, cover, hole);
     } else {
         const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
         cp_measure_reads_area(m, all, m->holes.boxes[hole]);
     }
+    say_unknown(m, hole);
     return (bool)(m->holes.closed[hole] != 0U);
 }
 
@@ -395,7 +452,7 @@ bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeom
 static void look_near(CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box, int64_t distance)
 {
     for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
-        if (m->holes.known[i] == 0U
+        if (m->holes.known[i] == (uint8_t)NOT_KNOWN
             && cp_measure_boxes_near(box, m->holes.boxes[i], distance + (int64_t)LOOK_MORE)) {
             look_into(m, cover, (int32_t)i);
         }
@@ -404,14 +461,18 @@ static void look_near(CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box,
 
 /* The place that has an effect on the distance. An object that comes into one of the closed
  * holes can open it. */
-static CpBoardBox near_box(const CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box,
+static CpBoardBox near_box(CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box,
                            int64_t distance)
 {
     CpBoardBox result = cp_measure_larger_box(box, distance);
     for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
-        if (m->holes.closed[i] != 0U && cp_measure_boxes_near(box, m->holes.boxes[i], distance)) {
+        const bool near = cp_measure_boxes_near(box, m->holes.boxes[i], distance);
+        if (near && m->holes.closed[i] != 0U) {
             add_corner(&result, m->holes.boxes[i].min);
             add_corner(&result, m->holes.boxes[i].max);
+        }
+        if (near) {
+            say_unknown(m, (int32_t)i);
         }
     }
     return result;
@@ -428,7 +489,8 @@ bool cp_measure_plane_edge(CpMeasure *m, const CpMeasureCover *cover, const CpGe
     for (uint32_t i = 0U; status == CP_GEOM_OK && i <= cover->mesh->hole_count; ++i) {
         int32_t beside = 0;
         status = cp_geom_plane_edge(cover->mesh, shape, m->holes.closed, gap, &beside);
-        if (status != CP_GEOM_OK || beside == 0 || m->holes.known[-(beside + 1)] != 0U) {
+        if (status != CP_GEOM_OK || beside == 0
+            || m->holes.known[-(beside + 1)] != (uint8_t)NOT_KNOWN) {
             break;
         }
         look_near(m, cover, box, gap->distance);

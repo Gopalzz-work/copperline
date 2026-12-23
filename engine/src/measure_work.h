@@ -68,6 +68,7 @@ void cp_measure_say_mm(CpMeasure *m, int64_t nm);
 /* A value in millionths of its unit, such as 1500000 and " nH" for "1.5 nH". */
 void cp_measure_say_value(CpMeasure *m, int64_t value, const char *unit);
 /* A text of the board, such as the value of a part. */
+void cp_measure_say_name(CpMeasure *m, const char *name); /* A text of the obligation. */
 void cp_measure_say_text(CpMeasure *m, CpBoardText text);
 void cp_measure_say_net(CpMeasure *m, uint32_t net);
 /* "C12", "C12.1", "a track of GND" or "a via of GND". */
@@ -102,11 +103,25 @@ bool cp_measure_hole(const CpMeasure *m, uint32_t pad, CpMeasureHole *hole);
 
 /* ---- Free places (measure_room.c) ------------------------------------------------ */
 
-/* Read all copper, holes and parts in this box, for the functions below. skip is a part
- * that does not count, or CP_BOARD_NONE. Filled copper does not count, because KiCad
- * fills the zones again around new copper. It uses CpMeasure.others until the last
- * call. Return false if not everything fits. */
+/* Read all copper, holes and parts in this box, for the functions below. The room has the board
+ * after the edits that CpMeasure.fix has now. skip is a part that does not count, or
+ * CP_BOARD_NONE. Filled copper does not count, because KiCad fills the zones again around new
+ * copper. It uses CpMeasure.others until the last call. Return false if not everything fits, or
+ * if an edit is not possible. */
 bool cp_measure_room_read(CpMeasure *m, CpBoardBox box, uint32_t skip);
+/* The same with the new copper of only some edits, with one bit for each. The objects that an edit
+ * changes are never in the room. */
+typedef struct {
+    CpBoardBox box;
+    uint32_t skip;
+    uint32_t edits;
+} CpMeasureRoom;
+bool cp_measure_room_edits(CpMeasure *m, const CpMeasureRoom *room);
+/* Add the new copper of one edit to the room. */
+bool cp_measure_room_edit(CpMeasure *m, uint32_t edit);
+/* The object of an edit: the part, track or via with its UUID. New copper has none, but the board
+ * must have its net and its layer. Return false if there is not exactly one object. */
+bool cp_measure_edit_object(const CpMeasure *m, const CpMeasureEdit *edit, CpBoardRef *ref);
 /* New copper of a net on these layers. */
 typedef struct {
     const CpGeomShape *shape;
@@ -117,23 +132,21 @@ typedef struct {
 /* The copper has a clearance of at least 0.2 mm to other nets and to each hole and via,
  * and 0.5 mm to the edge. A track can touch the holes and vias of its net. */
 bool cp_measure_room_copper(const CpMeasure *m, const CpMeasureNew *copper);
-/* The area is on the board and touches no other part on its side. */
+/* The area is on the board and touches no other part on its side, and no hole of a part. */
 bool cp_measure_room_part(const CpMeasure *m, const CpMeasureArea *area);
+/* The hole of a part goes through no other part, on both sides. */
+bool cp_measure_room_hole(const CpMeasure *m, const CpGeomShape *shape);
 
 /* ---- Fixes (measure_fix.c and measure_move.c) ----------------------------------- */
 
 /* A fix is only searched for a value outside its limit. The search uses the same
  * functions as a measurement, but it does not change the answer. It writes m->fix. */
 
-/* Move the part of the pad mover so that the copper of this pad comes near the copper of
- * the pad or via target. The new place is free, and has the smallest distance of a grid.
- * The angle stays. most is the largest distance that helps. Return false without a
- * place, or if the part is locked. moved is the new distance. */
-bool cp_measure_fix_move(CpMeasure *m, uint32_t mover, CpBoardRef target, int64_t most,
-                         int64_t *moved);
-/* The same for more pads of one part at the same time: the largest distance of a pad to its
- * nearest target becomes small. The targets of pads[i] are the shapes from first[i] to
- * first[i + 1] - 1 in CpMeasure.shapes. */
+/* Move the part of the pads so that each pad comes near its targets: the largest distance of a pad
+ * to its nearest target becomes small. The targets of pads[i] are the shapes from first[i] to
+ * first[i + 1] - 1 in CpMeasure.shapes, and a pad can be there more than one time. The new place
+ * is free, and is the best one of a grid. The angle stays. most is the largest distance that
+ * helps. Return false without a place, or if the part is locked. moved is the new distance. */
 enum {
     CP_MEASURE_PULLS = 8
 };
@@ -176,8 +189,16 @@ typedef struct {
     int32_t width;
 } CpMeasureVia;
 bool cp_measure_fix_via(CpMeasure *m, const CpMeasureVia *want, int64_t *space);
+/* The measured way from the pad to its new via, with its error, is not longer than space and this
+ * length together. So a rule with a limit for this way makes most smaller by this length. */
+int64_t cp_measure_fix_way(CpMeasure *m, uint32_t pad);
 /* Give the track this width. Return false if there is no space for it, or if it is locked. */
 bool cp_measure_fix_width(CpMeasure *m, CpBoardRef track, int32_t width);
+
+/* The check of a complete fix, for all rules (measure_fits.c). Return false if new copper of an
+ * edit is too near to the copper of another edit, or to the board after the edits, or if an edit
+ * changes an object that a person locked. */
+bool cp_measure_fix_fits(CpMeasure *m);
 
 /* ---- Copper after the edits of a fix (measure_trial.c) ----------------------------- */
 
@@ -189,6 +210,13 @@ CpGeomNet *cp_measure_trial(CpMeasure *m, uint32_t net);
 /* A second net after cp_measure_trial, with the same edits. A measurement must have read its
  * copper before. Without a result, both nets are gone. */
 CpGeomNet *cp_measure_trial_more(CpMeasure *m, uint32_t net);
+/* Only the copper of two nets in an area, also with the edits, as CpMeasure.trial_geom and
+ * trial_more: see measure_area.c. This does not read the complete nets, so tell the needs of the
+ * answer with cp_measure_reads_copper. First call cp_measure_trial_start: it does not read copper,
+ * and the functions below then give the objects with their edits. Return false without a result.
+ * CpMeasure.full is then true if the memory was too small. */
+bool cp_measure_trial_start(CpMeasure *m);
+bool cp_measure_trial_area(CpMeasure *m, const uint32_t nets[2], const CpBoardBox *area);
 void cp_measure_trial_end(CpMeasure *m);
 /* Something that stays starts now. It goes after the arrays of the trial, and the trial then does
  * not give its memory back. */
@@ -197,6 +225,32 @@ void cp_measure_trial_keep(CpMeasure *m);
 bool cp_measure_trial_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomShapes *list);
 bool cp_measure_trial_box(const CpMeasure *m, CpBoardRef ref, CpBoardBox *box);
 int32_t cp_measure_trial_width(const CpMeasure *m, uint32_t track);
+/* The vias of a net: first those of the board, then the edits. Return false for a place without
+ * a via. */
+bool cp_measure_trial_via(const CpMeasure *m, uint32_t net, CpBoardPoint *at, uint32_t place);
+/* The copper that an edit adds to a net on a layer: a track, or the round pad of a via. */
+typedef struct {
+    uint32_t net;
+    CpBoardLayer layer;
+} CpMeasureLayerOf;
+typedef struct {
+    bool track;
+    CpBoardPoint points[2];
+    CpGeomShape shape; /* Its points are the ones above. */
+} CpMeasureAdded;
+bool cp_measure_trial_added(const CpMeasure *m, uint32_t edit, CpMeasureLayerOf on,
+                            CpMeasureAdded *added);
+/* A new via has no object on the board: its kind is CP_BOARD_KIND_NONE, and index is its edit.
+ * This finds the first one of a net from via->index. */
+bool cp_measure_trial_new_via(const CpMeasure *m, uint32_t net, CpBoardRef *via);
+
+/* ---- The copper in an area (measure_area.c) ------------------------------------------ */
+
+/* Add the shapes, or only their part in the area if it is not NULL. New points go to the end of the
+ * list. Lines and circles stay complete. */
+CpGeomStatus cp_measure_add_in_area(CpGeomMesh *mesh, const CpBoardBox *area, CpGeomShapes *list);
+/* A piece of copper goes to the edge of the area or over it, so it can go on there. */
+bool cp_measure_leaves_area(const CpGeomMesh *mesh, int32_t part, const CpBoardBox *area);
 
 /* ---- Objects of the obligation (measure_object.c) ---------------------------- */
 
@@ -249,6 +303,11 @@ void cp_measure_reads_layer(CpMeasure *m, uint32_t net, CpBoardLayer layer);
 void cp_measure_reads_pins(CpMeasure *m, uint32_t net);
 void cp_measure_reads_part(CpMeasure *m, uint32_t part);
 void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box);
+/* The answer needs the copper of the net on these layers as far as this box, or all of it if box
+ * is NULL. It is incomplete with a zone without a fill, a hatched shape or a counterbore there. It
+ * uses CpMeasure.others. With CpMeasure.unchecked, it adds only the need. */
+void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
+                             const CpBoardBox *box);
 
 /* All copper of a net on one layer, or NULL. A layer with copper that cannot be
  * measured, such as a zone without a fill, makes the answer incomplete. */
@@ -287,7 +346,8 @@ typedef struct {
 /* A number for the piece of an object of the net, or 0. Two objects with different numbers are not
  * connected on this layer. Two with the same number can be connected. */
 int32_t cp_measure_item_piece(CpMeasure *m, uint32_t net, const CpMeasureItem *item);
-/* The piece of copper of the net at the point. */
+/* The answer needs the piece of copper of the net at the point. It is incomplete with copper there
+ * that is not known: see cp_measure_reads_copper. */
 void cp_measure_reads_piece(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpBoardPoint at);
 void cp_measure_pieces_reset(CpMeasure *m);
 
@@ -297,7 +357,12 @@ bool cp_measure_add_shape(CpGeomShapes *list, const CpGeomShape *shape);
 bool cp_measure_list_box(const CpGeomShape *shapes, uint32_t count, CpBoardBox *box);
 
 /* Add the shapes of an object on one copper layer, or on all layers together. An
- * outline that is the same on more layers is added one time. */
+ * outline that is the same on more layers is added one time. A plated hole has copper at its wall
+ * on each layer from end to end, also without a ring: cp_measure_add_wall adds the shape of the
+ * hole, and it returns false if the list is full. cp_measure_shapes does not add it, so for a
+ * distance use cp_piece_shapes. */
+bool cp_measure_add_wall(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer,
+                         CpGeomShapes *list);
 bool cp_measure_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomShapes *list);
 bool cp_measure_all_shapes(CpMeasure *m, CpBoardRef ref, CpGeomShapes *list);
 /* A text, a table, an image or a similar object on copper is possibly in this box. The index does
@@ -327,7 +392,9 @@ void cp_measure_gap_place(CpMeasure *m, const CpMeasureGap *gap);
 /* The smallest distance of two lists of shapes. */
 bool cp_measure_list_gap(CpMeasure *m, const CpGeomShapes *one, const CpGeomShapes *two,
                          CpGeomGap *gap, bool *found);
-/* The straight distance of two objects in the plane of the board, on all layers. */
+/* The straight distance of two objects in the plane of the board, on all layers. While
+ * CpMeasure.parts_moved is true, the pads of a part that CpMeasure.fix moves are at their new
+ * place, so a rule can measure again with its edits. */
 bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *gap);
 
 /* How deep a point is in the copper of an object on one layer: see cp_geom_depth. Without copper
@@ -340,8 +407,9 @@ uint32_t cp_measure_all_layers(const CpMeasure *m);
 /* The nearest object of other nets. subject is on the layers on. The others are the
  * objects of nets with a kind in kinds (1 << CpMeasureNetKind) on the layers near.
  * same_layer compares only copper on the same layer. The result goes into gap if it
- * is nearer than the one there, so call it for each object of the obligation. It
- * returns the number of objects that it compared. */
+ * is nearer than the one there, so call it for each object of the obligation. Return
+ * true if there was an object to compare with. How many there are depends on the order
+ * of the objects in the file. */
 typedef struct {
     CpBoardRef subject;
     CpBoardLayerSet on;
@@ -350,7 +418,7 @@ typedef struct {
     bool skip_marked; /* Not the nets that have the mark CpMeasure.last_mark. */
     unsigned kinds;
 } CpMeasureSearch;
-size_t cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap);
+bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap);
 /* The nearest place of the board edge. two is the shape of the edge. The distance is 0 for
  * copper outside the board. */
 bool cp_measure_edge_gap(CpMeasure *m, CpBoardRef subject, CpMeasureGap *gap);
@@ -398,8 +466,11 @@ bool cp_measure_middle_way(CpMeasure *m, CpBoardRef from, CpBoardRef to, CpMeasu
 /* The same as the first one on one layer and never through a via. */
 bool cp_measure_layer_way(CpMeasure *m, CpBoardRef from, CpBoardRef to, CpBoardLayer layer,
                           CpMeasureWay *way);
-/* The same from the nearest one of count positions in CpMeasure.ports[0]. They are in the
- * copper of the net of to, and the first stop of the way is this position. */
+/* The same after cp_measure_trial for the net of the two objects. to can be a new via. */
+bool cp_measure_trial_way(CpMeasure *m, CpBoardRef from, CpBoardRef to, CpBoardLayer layer,
+                          CpMeasureWay *way);
+/* The same as the first one from the nearest one of count positions in CpMeasure.ports[0]. They
+ * are in the copper of the net of to, and the first stop of the way is this position. */
 bool cp_measure_port_way(CpMeasure *m, uint32_t count, CpBoardRef to, CpMeasureWay *way);
 
 /* ---- The narrowest copper (measure_narrow.c) -------------------------------------- */
@@ -486,6 +557,9 @@ bool cp_measure_own_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *own);
 /* The nearest via or plated hole of the net of a pad along the copper of its layer. Other
  * pads can also use it. */
 bool cp_measure_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near);
+/* The same after cp_measure_trial for the net of the pad, if the edits only add copper. The via can
+ * be a new one: see cp_measure_trial_new_via. (measure_trial_near.c) */
+bool cp_measure_trial_near_via(CpMeasure *m, uint32_t pad, CpMeasureOwnVia *near);
 
 /* The vias and plated holes on the copper of a pad on one layer, in the order of their straight
  * distance: it is never more than the way along the copper. from is the box of the pad, and
@@ -504,9 +578,6 @@ typedef struct {
 bool cp_measure_near_start(CpMeasure *m, uint32_t pad, CpMeasureNear *near);
 /* Return false after the last one. geom has the links of the net. */
 bool cp_measure_near_next(CpMeasure *m, const CpGeomNet *geom, CpMeasureNear *near);
-/* Say that the answer needs the copper around the pad up to the via that was found, or all of
- * the layer. */
-void cp_measure_near_reads(CpMeasure *m, const CpMeasureNear *near, const CpMeasureOwnVia *found);
 
 /* ---- Triangles of a mesh (measure_triangle.c) ------------------------------------ */
 
@@ -532,18 +603,23 @@ bool cp_measure_triangle(const CpGeomMesh *mesh, uint32_t index, CpMeasureWindow
 
 /* The plane of one net on one layer, for "the edge of a plane" in layout_obligation.h: the
  * clearance hole and the thermal relief of one via or pin are closed. Those that overlap stay
- * open, and also each other opening. pair has the nets of a pair, or two times CP_BOARD_NONE:
- * the overlapping holes of two vias or pins of this pair are closed too. Use a cover until
- * the next call of cp_measure_cover. */
+ * open, and also each other opening. pair has the two nets of a pair, or it is NULL: the
+ * overlapping holes of two vias or pins of this pair are closed too. Use a cover until the next
+ * call of cp_measure_cover. */
 typedef struct {
     const CpGeomMesh *mesh;
     uint32_t net;
     CpBoardLayer layer;
     uint32_t pair[2];
 } CpMeasureCover;
-bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpMeasureCover *cover);
+bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, const uint32_t *pair,
+                      CpMeasureCover *cover);
 /* The part is a closed hole. part is that of cp_geom_part_at or of an opening. */
 bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part);
+/* After cp_measure_is_closed: the hole has a pad with a hatched shape, so the look at it is not
+ * certain. Each answer that uses the hole says so. cp_measure_is_closed does this. */
+bool cp_measure_hole_hatched(const CpMeasure *m, uint32_t hole);
+void cp_measure_say_hatched(CpMeasure *m);
 /* The point is on copper or in a closed hole. */
 bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at);
 /* The piece of the mesh at this point, from 1. In a closed hole it is the piece around the
@@ -593,7 +669,8 @@ bool cp_measure_loop_cut(CpMeasure *m, const CpGeomMesh *mesh, const CpLoopPlace
 CpBoardPoint cp_measure_loop_point(const CpMeasureLoop *loop, double x, double y);
 double cp_measure_loop_radius(const CpGeomLink *link);
 /* The piece of copper at this stop has not more than one via or plated hole. */
-bool cp_measure_loop_one_link(const CpGeomNet *net, const CpGeomStop *stop);
+bool cp_measure_loop_one_link(const CpMeasureLoop *loop, const CpGeomNet *net,
+                              const CpGeomStop *stop);
 /* Add a via. Return false if the way has too many pieces. */
 bool cp_measure_loop_via(const CpMeasureLoop *loop, CpLoopWay *way, const CpGeomStop *from,
                          uint32_t to, double radius);
@@ -608,6 +685,20 @@ bool cp_measure_loop_add(CpMeasure *m, CpLoopWay *way, const CpMeasureLoopEnds *
 /* Add a straight line through a part, from one place to another one. */
 bool cp_measure_loop_part(const CpMeasureLoop *loop, CpLoopWay *way, const CpGeomStop ends[2],
                           double width);
+
+/* What the openings of a mirror add to the upper bound (measure_loop_slot.c). height is from the
+ * mirror to the piece. Start a way with half = -1 and copper = 0. turn and half are those of
+ * the opening at the last place, and copper is the piece of the mirror below the way. Return
+ * false if the current cannot go below the piece. */
+typedef struct {
+    const CpGeomMesh *mesh;
+    double height;
+    double turn;
+    double half;
+    int32_t copper;
+} CpMeasureLoopMirror;
+bool cp_measure_loop_more(CpMeasure *m, CpMeasureLoopMirror *mirror, const CpLoopPiece *piece,
+                          double *more);
 
 /* The bounds of a loop (measure_loop_most.c and measure_loop_least.c). A loop has a way for the
  * supply, one for the ground, and the parts. shares has the part of each in the upper bound. */
@@ -626,6 +717,11 @@ typedef struct {
 } CpMeasureLoopPads;
 /* The layer on the side of the part of a pad. */
 uint32_t cp_measure_loop_layer(const CpMeasure *m, uint32_t pad);
+/* Read the copper of the two nets of a loop, with the edits of a fix: only that near the pads,
+ * and more of it after each try. The last try has all copper. Return false if this is not
+ * possible, or if no try is left. Give the memory back with cp_measure_trial_end. */
+enum { CP_LOOP_TRIES = 3 };
+bool cp_measure_loop_read(CpMeasure *m, const CpMeasureLoopPads *pads, uint32_t attempt);
 /* Both bounds for the best ways between these pads. Return false without a complete loop. */
 bool cp_measure_loop_bounds(CpMeasure *m, const CpMeasureLoopPads *pads, CpMeasureLoopSum *best);
 /* The loop with the largest upper bound, and the shares of its two nets and of the parts. The

@@ -1,3 +1,4 @@
+#include "measure_return.h"
 #include "measure_work.h"
 
 /* The copper of the nets: meshes that stay until their net changes. */
@@ -50,13 +51,16 @@ void cp_measure_reads_area(CpMeasure *m, CpBoardLayerSet layers, CpBoardBox box)
 
 void cp_measure_copper_reset(CpMeasure *m)
 {
-    cp_measure_zero(m->copper_of, sizeof m->copper_of);
+    cp_measure_clear(m->copper_of, sizeof m->copper_of / sizeof m->copper_of[0]);
     m->copper_count = 0U;
     m->mesh_count = 0U;
     m->link_count = 0U;
     m->state_count = 0U;
     m->solid_count = 0U;
     m->solid_hole_count = 0U;
+    m->planes.text = 0U;
+    m->own.text = 0U;
+    m->trial_on = false;
     cp_measure_pieces_reset(m);
     cp_geom_memory_reset(&m->memory);
 }
@@ -83,9 +87,11 @@ static void check_layers(CpMeasure *m, CpMeasureCopper *copper)
 /* The memory of a layer that changed is free only after a reset. */
 void cp_measure_copper_round(CpMeasure *m)
 {
-    cp_measure_zero(m->copper_of, sizeof m->copper_of);
+    cp_measure_clear(m->copper_of, sizeof m->copper_of / sizeof m->copper_of[0]);
     cp_measure_pieces_reset(m); /* An object can have another place in the list of its net. */
     if (m->history.reads[0] == m->history.round) {
+        /* The same text can be on other layers of the board now. */
+        cp_measure_join_forget(&m->join);
         cp_measure_copper_reset(m);
         return;
     }
@@ -147,14 +153,14 @@ static bool has_zone(const CpMeasure *m, const CpBoardNet *record, CpBoardLayer 
     return false;
 }
 
-/* A counterbore removes copper, and its size is not in the index. */
-static bool has_machined(const CpMeasure *m, uint32_t net)
+static bool has_machined(const CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer)
 {
-    const CpBoardNet *record = &m->index->nets[net];
+    const CpBoardNet *record = &m->index->nets[copper->net];
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
-        if ((ref.kind == CP_BOARD_KIND_PAD && m->index->pads[ref.index].drills.machined)
-            || (ref.kind == CP_BOARD_KIND_VIA && m->index->vias[ref.index].drills.machined)) {
+        CpBoardFacts facts;
+        if (cp_measure_is_machined(m->index, ref) && cp_board_facts(m->index, ref, &facts)
+            && cp_board_layer_has(facts.layers, layer)) {
             return true;
         }
     }
@@ -175,21 +181,29 @@ static bool build_mesh(CpMeasure *m, CpMeasureCopper *copper, CpBoardLayer layer
     copper->built |= bit;
     copper->linked = false;
     copper->broken |= mesh->hatched > 0U || mesh->unfilled > 0U
-        || has_machined(m, copper->net) ? bit : 0U;
+        || has_machined(m, copper, layer) ? bit : 0U;
     return true;
+}
+
+static void say_unknown(CpMeasure *m, uint32_t net)
+{
+    if (!m->answer->value.incomplete) {
+        cp_measure_incomplete(m, "The copper of ");
+        cp_measure_say_net(m, net);
+        cp_measure_say(m, " has a zone without a fill, a hatched shape or a counterbore.");
+    }
 }
 
 static void check_mesh(CpMeasure *m, const CpMeasureCopper *copper, CpBoardLayer layer)
 {
+    if (m->unchecked) {
+        return;
+    }
     m->answer->fills = (bool)(m->answer->fills || has_zone(m, &m->index->nets[copper->net], layer));
     if ((copper->broken & (1U << layer)) != 0U) {
         /* The place of the other copper is not known. */
         cp_measure_need_net(&m->answer->needs, cp_measure_layer_name(m->index, copper->net, layer));
-    }
-    if ((copper->broken & (1U << layer)) != 0U && !m->answer->value.incomplete) {
-        cp_measure_incomplete(m, "The copper of ");
-        cp_measure_say_net(m, copper->net);
-        cp_measure_say(m, " has a zone without a fill, a hatched shape or a counterbore.");
+        say_unknown(m, copper->net);
     }
 }
 
@@ -340,20 +354,23 @@ const CpGeomNet *cp_measure_plane_net(CpMeasure *m, uint32_t net, CpBoardLayerSe
     return &copper->planes;
 }
 
+/* Do not build the other layers: an outline there that KiCad cannot fill has no effect. */
 CpGeomNet *cp_measure_layer_net(CpMeasure *m, uint32_t net, CpBoardLayer layer)
 {
-    const bool alone = m->alone;
-    if (net < m->index->net_count && layer < (CpBoardLayer)m->index->copper_count) {
-        cp_measure_reads_layer(m, net, layer);
-    }
-    m->alone = true;
-    const CpGeomNet *geom = cp_measure_net(m, net);
-    m->alone = alone;
-    if (geom == NULL) {
+    if (cp_measure_mesh(m, net, layer) == NULL) {
         return NULL;
     }
     CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
-    const CpGeomStatus status = cp_geom_net_layer(geom, layer, &copper->single);
+    CpGeomStatus status = CP_GEOM_OK;
+    if (copper->linked) {
+        status = cp_geom_net_layer(&copper->geom, layer, &copper->single);
+    } else {
+        m->depth[layer] = cp_measure_stack_middle(&m->stack, layer);
+        const CpGeomNet single = {.layers = &m->meshes[copper->first_mesh + layer],
+                                  .depth = &m->depth[layer], .layer_count = 1U};
+        copper->single = single;
+        status = cp_geom_net_init(&copper->single);
+    }
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);
         return NULL;
@@ -385,13 +402,105 @@ bool cp_measure_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomS
         cp_measure_geom_failed(m, status);
         return false;
     }
-    if (ref.kind == CP_BOARD_KIND_ZONE) {
+    if (ref.kind == CP_BOARD_KIND_ZONE
+        && cp_board_layer_has(m->index->zones[ref.index].layers, layer)) {
         m->answer->fills = true;
     }
     if ((list->hatched > hatched || list->unfilled > unfilled) && !m->answer->value.incomplete) {
         cp_measure_incomplete(m, "A zone has no fill, or a shape on copper is hatched.");
     }
     return true;
+}
+
+/* ---- Copper that is not known --------------------------------------------------- */
+
+/* Only a drawing and a pad with its own drawing can have such a shape. */
+static bool can_be_unknown(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer)
+{
+    const CpBoardCopper *copper = ref.kind == CP_BOARD_KIND_PAD
+        ? cp_board_copper_at(m->index, ref, layer) : NULL;
+    return (bool)(ref.kind == CP_BOARD_KIND_SHAPE
+                  || (copper != NULL && copper->primitive_count > 0U));
+}
+
+/* A zone without a fill, or a hatched shape. */
+static bool is_unknown(CpMeasure *m, CpBoardRef ref, CpBoardLayerSet layers)
+{
+    bool unknown = false;
+    if (ref.kind == CP_BOARD_KIND_ZONE) {
+        const CpBoardZone *zone = &m->index->zones[ref.index];
+        return (bool)(!zone->rule_area && zone->fill_count == 0U);
+    }
+    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+        const CpBoardLayer layer = (CpBoardLayer)i;
+        if (!cp_board_layer_has(layers, layer) || !can_be_unknown(m, ref, layer)) {
+            continue;
+        }
+        cp_geom_shapes_clear(&m->others);
+        const CpGeomStatus status = cp_geom_board_shapes(m->index, ref, layer, &m->others);
+        if (status != CP_GEOM_OK) {
+            cp_measure_geom_failed(m, status);
+            return true;
+        }
+        unknown = (bool)(unknown || m->others.hatched > 0U || m->others.unfilled > 0U);
+    }
+    return unknown;
+}
+
+/* Also look for a counterbore at some distance from the box, because its size is not known. */
+void cp_measure_reads_copper(CpMeasure *m, uint32_t net, CpBoardLayerSet layers,
+                             const CpBoardBox *box)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    const CpBoardBox none = {{0, 0}, {0, 0}};
+    const CpBoardBox wide = box == NULL ? none
+        : cp_measure_larger_box(*box, (int64_t)CP_MEASURE_MACHINED_MORE);
+    bool unknown = false;
+    for (uint32_t i = 0U; box == NULL && i < m->index->copper_count; ++i) {
+        if (cp_board_layer_has(layers, (CpBoardLayer)i)) {
+            cp_measure_reads_layer(m, net, (CpBoardLayer)i);
+        }
+    }
+    if (box != NULL) {
+        cp_measure_reads_area(m, layers, *box);
+    }
+    for (uint32_t i = 0U; !m->unchecked && i < record->item_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
+        CpBoardFacts facts;
+        if (!cp_board_facts(m->index, ref, &facts) || !cp_board_layer_overlap(facts.layers, layers)
+            || (box != NULL && !cp_measure_boxes_touch(facts.box, wide))) {
+            continue;
+        }
+        const bool inside = (bool)(box == NULL || cp_measure_boxes_touch(facts.box, *box));
+        m->answer->fills = (bool)(m->answer->fills || (inside && ref.kind == CP_BOARD_KIND_ZONE));
+        unknown = (bool)(unknown || cp_measure_is_machined(m->index, ref)
+                         || (inside && is_unknown(m, ref, layers)));
+    }
+    if (unknown) {
+        say_unknown(m, net);
+    }
+}
+
+/* The hole of a via or a pad, if it has a plating on this layer. */
+static bool wall_of(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpMeasureHole *hole)
+{
+    CpGeomLink link;
+    if (!cp_geom_board_link(m->index, ref, &link) || (link.layers & (1U << layer)) == 0U) {
+        return false;
+    }
+    if (ref.kind == CP_BOARD_KIND_PAD) {
+        return cp_measure_hole(m, ref.index, hole);
+    }
+    const CpGeomShape round = {hole->points, 1U, m->index->vias[ref.index].drill / 2, false};
+    hole->points[0] = link.at;
+    hole->shape = round;
+    return true;
+}
+
+bool cp_measure_add_wall(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomShapes *list)
+{
+    CpMeasureHole hole;
+    return (bool)(!wall_of(m, ref, layer, &hole) || cp_measure_add_shape(list, &hole.shape));
 }
 
 /* The outline of a pad or via that a lower layer has too. */
@@ -404,7 +513,8 @@ static bool same_as_above(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer
 
 bool cp_measure_all_shapes(CpMeasure *m, CpBoardRef ref, CpGeomShapes *list)
 {
-    uint32_t last = list->shape_count;
+    const uint32_t first = list->shape_count;
+    uint32_t last = first;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const CpBoardLayer layer = (CpBoardLayer)i;
         /* A ring that is not there on one layer can be there on the next one. */
@@ -413,6 +523,13 @@ bool cp_measure_all_shapes(CpMeasure *m, CpBoardRef ref, CpGeomShapes *list)
         }
         last = list->shape_count;
         if (!cp_measure_shapes(m, ref, layer, list)) {
+            return false;
+        }
+    }
+    /* A via can be without a ring on all layers. */
+    for (uint32_t i = 0U; list->shape_count == first && i < m->index->copper_count; ++i) {
+        if (!cp_measure_add_wall(m, ref, (CpBoardLayer)i, list)) {
+            cp_measure_geom_failed(m, CP_GEOM_FULL);
             return false;
         }
     }

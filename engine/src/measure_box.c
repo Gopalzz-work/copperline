@@ -44,6 +44,15 @@ CpBoardBox cp_measure_larger_box(CpBoardBox box, int64_t more)
     return result;
 }
 
+CpBoardBox cp_measure_both_boxes(CpBoardBox one, CpBoardBox two)
+{
+    const CpBoardBox result = {{one.min.x < two.min.x ? one.min.x : two.min.x,
+                                one.min.y < two.min.y ? one.min.y : two.min.y},
+                               {one.max.x > two.max.x ? one.max.x : two.max.x,
+                                one.max.y > two.max.y ? one.max.y : two.max.y}};
+    return result;
+}
+
 CpBoardBox cp_measure_line_box(CpGeomSide line)
 {
     const CpBoardBox box = {

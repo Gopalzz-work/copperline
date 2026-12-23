@@ -337,6 +337,14 @@ bool cp_measure_join_net(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
     return true;
 }
 
+/* A result with the text 0 is never used. */
+void cp_measure_join_forget(CpMeasureJoin *join)
+{
+    for (size_t i = 0U; i < (size_t)CP_MEASURE_JOIN_SLOTS; ++i) {
+        join->slots[i].text = 0U;
+    }
+}
+
 bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
 {
     const uint64_t name = cp_measure_net_name(m->index, net);

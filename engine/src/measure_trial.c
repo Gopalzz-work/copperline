@@ -9,8 +9,6 @@
  * cp_measure_trial_end gives the space back. Filled copper does not change here: KiCad fills
  * the zones again later. */
 
-static const CpBoardRef no_object = {CP_BOARD_KIND_NONE, 0U};
-
 /* The edit of this object, or NULL. */
 static const CpMeasureEdit *edit_of(const CpMeasure *m, CpBoardRef ref)
 {
@@ -74,17 +72,53 @@ bool cp_measure_trial_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, C
 
 /* ---- Meshes -------------------------------------------------------------------------- */
 
-/* The copper of one net on one layer. */
+/* The copper of one net on one layer. area is NULL for all of it. */
 typedef struct {
     uint32_t net;
     CpBoardLayer layer;
+    const CpBoardBox *area;
 } Copper;
+
+/* This object has no copper in the area. */
+static bool is_away(const CpMeasure *m, const CpBoardBox *area, CpBoardRef ref)
+{
+    CpBoardBox box;
+    return (bool)(area != NULL && (!cp_measure_trial_box(m, ref, &box)
+                                   || !cp_measure_boxes_touch(box, *area)));
+}
 
 /* The edit adds a via to this net. */
 static bool is_new_via(const CpMeasure *m, uint32_t edit, uint32_t net)
 {
     return (bool)(m->fix.edits[edit].kind == CP_MEASURE_EDIT_VIA
                   && cp_board_net_find(m->index, m->fix.edits[edit].net) == net);
+}
+
+bool cp_measure_trial_via(const CpMeasure *m, uint32_t net, CpBoardPoint *at, uint32_t place)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    if (place >= record->via_count) {
+        const uint32_t edit = place - record->via_count;
+        const bool found = (bool)(edit < m->fix.count && is_new_via(m, edit, net));
+        *at = found ? m->fix.edits[edit].at : *at;
+        return found;
+    }
+    const CpBoardRef ref = m->index->net_items[record->first_item + record->pad_count
+                                               + record->track_count + place];
+    const CpMeasureEdit *edit = edit_of(m, ref);
+    *at = edit != NULL ? edit->at : m->index->vias[ref.index].position;
+    return (bool)(edit == NULL || edit->kind != CP_MEASURE_EDIT_DELETE);
+}
+
+bool cp_measure_trial_new_via(const CpMeasure *m, uint32_t net, CpBoardRef *via)
+{
+    for (uint32_t i = via->index; i < m->fix.count; ++i) {
+        if (is_new_via(m, i, net)) {
+            via->index = i;
+            return true;
+        }
+    }
+    return false;
 }
 
 /* The edit adds a track to this copper. */
@@ -146,26 +180,39 @@ static bool is_changed(const CpMeasure *m, Copper copper, const CpGeomMesh *mesh
     return changed;
 }
 
+bool cp_measure_trial_added(const CpMeasure *m, uint32_t edit, CpMeasureLayerOf on,
+                            CpMeasureAdded *added)
+{
+    const CpMeasureEdit *record = &m->fix.edits[edit];
+    const Copper copper = {on.net, on.layer, NULL};
+    added->track = is_new_track(m, edit, copper);
+    added->points[0] = record->at;
+    added->points[1] = record->end;
+    const CpGeomShape shape = {added->points, added->track ? 2U : 1U, record->width / 2, false};
+    added->shape = shape;
+    return (bool)(added->track || is_new_via(m, edit, on.net));
+}
+
 static CpGeomStatus add_all(CpMeasure *m, Copper copper, CpGeomMesh *mesh)
 {
     const CpBoardNet *record = &m->index->nets[copper.net];
     CpGeomStatus status = CP_GEOM_OK;
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < record->item_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
         cp_geom_shapes_clear(&m->others);
-        if (!cp_measure_trial_shapes(m, m->index->net_items[record->first_item + i], copper.layer,
-                                     &m->others)) {
+        if (is_away(m, copper.area, ref)) {
+            continue;
+        }
+        if (!cp_measure_trial_shapes(m, ref, copper.layer, &m->others)) {
             return CP_GEOM_FULL;
         }
-        for (uint32_t k = 0U; status == CP_GEOM_OK && k < m->others.shape_count; ++k) {
-            status = cp_geom_mesh_add(mesh, &m->others.shapes[k]);
-        }
+        status = cp_measure_add_in_area(mesh, copper.area, &m->others);
     }
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < m->fix.count; ++i) {
-        const CpMeasureEdit *edit = &m->fix.edits[i];
-        const CpBoardPoint points[2] = {edit->at, edit->end};
-        const bool track = is_new_track(m, i, copper);
-        const CpGeomShape shape = {points, track ? 2U : 1U, edit->width / 2, false};
-        status = track || is_new_via(m, i, copper.net) ? cp_geom_mesh_add(mesh, &shape) : status;
+        const CpMeasureLayerOf on = {copper.net, copper.layer};
+        CpMeasureAdded added;
+        status = cp_measure_trial_added(m, i, on, &added) ? cp_geom_mesh_add(mesh, &added.shape)
+                                                          : status;
     }
     return status;
 }
@@ -178,6 +225,7 @@ static bool build_layer(CpMeasure *m, Copper copper, CpGeomMesh *mesh)
         const CpGeomStatus last = cp_geom_mesh_finish(mesh);
         status = status == CP_GEOM_OK ? last : status;
     }
+    m->full = (bool)(m->full || status == CP_GEOM_FULL);
     return (bool)(status == CP_GEOM_OK);
 }
 
@@ -195,14 +243,14 @@ static bool add_link(CpMeasure *m, const CpGeomLink *link, uint32_t *count)
 }
 
 /* The links keep the order of the items of the net, and the new vias come last. */
-static bool add_links(CpMeasure *m, uint32_t net, uint32_t *count)
+static bool add_links(CpMeasure *m, uint32_t net, const CpBoardBox *area, uint32_t *count)
 {
     const CpBoardNet *record = &m->index->nets[net];
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
         const CpMeasureEdit *edit = edit_of(m, ref);
         CpGeomLink link;
-        if (!cp_geom_board_link(m->index, ref, &link)
+        if (is_away(m, area, ref) || !cp_geom_board_link(m->index, ref, &link)
             || (edit != NULL && edit->kind == CP_MEASURE_EDIT_DELETE)) {
             continue;
         }
@@ -236,48 +284,45 @@ static bool is_possible(const CpMeasureEdit *edit, CpBoardRef ref)
         : edit->kind == CP_MEASURE_EDIT_WIDTH ? track : via;
 }
 
-/* Find the objects of the edits. New copper has none, but the board has its net. */
+/* Find the objects of the edits. */
 static bool find_objects(CpMeasure *m)
 {
-    for (uint32_t i = 0U; i < m->fix.count; ++i) {
+    bool good = true;
+    for (uint32_t i = 0U; good && i < m->fix.count; ++i) {
         const CpMeasureEdit *edit = &m->fix.edits[i];
-        const bool track = (bool)(edit->kind == CP_MEASURE_EDIT_TRACK);
-        m->edited[i] = no_object;
-        if ((track && cp_board_layer_find(m->index, edit->layer)
-                 >= (CpBoardLayer)m->index->copper_count)
-            || ((track || edit->kind == CP_MEASURE_EDIT_VIA)
-                && cp_board_net_find(m->index, edit->net) == CP_BOARD_NONE)) {
-            return false;
-        }
-        if (!track && edit->kind != CP_MEASURE_EDIT_VIA
-            && (cp_board_uuid_find(m->index, edit->uuid, &m->edited[i]) != 1U
-                || !is_possible(edit, m->edited[i]))) {
-            return false;
-        }
+        good = (bool)(cp_measure_edit_object(m, edit, &m->edited[i])
+                      && (m->edited[i].kind == CP_BOARD_KIND_NONE
+                          || is_possible(edit, m->edited[i])));
     }
-    return true;
+    return good;
 }
 
-static bool build_net(CpMeasure *m, uint32_t net, CpGeomNet *result)
+/* Without an area, cp_measure_net must have read the net before. */
+static bool build_net(CpMeasure *m, uint32_t net, const CpBoardBox *area, CpGeomNet *result)
 {
     const uint32_t layers = m->index->copper_count;
-    const CpGeomMesh *old = &m->meshes[m->coppers[m->copper_of[net] - 1U].first_mesh];
+    CpMeasureCopper *own = area == NULL ? &m->coppers[m->copper_of[net] - 1U] : NULL;
+    const CpGeomMesh *old = own != NULL ? &m->meshes[own->first_mesh] : NULL;
     const uint32_t first = m->mesh_count + m->trial_meshes;
     const uint32_t state = m->state_count + m->trial_links * layers;
     CpGeomMesh *meshes = &m->meshes[first];
     uint32_t count = 0U;
     /* The second net comes after the first one. */
     m->trial_meshes += layers;
-    if (first + layers > (uint32_t)CP_MEASURE_MESHES || !add_links(m, net, &count)
+    if (first + layers > (uint32_t)CP_MEASURE_MESHES || !add_links(m, net, area, &count)
         || (uint64_t)count * layers + state > (uint64_t)CP_MEASURE_STATES) {
+        m->full = true;
         return false;
     }
     for (uint32_t i = 0U; i < layers; ++i) {
         /* A copy of a mesh has the same triangles. So the net of the board is not ready until
          * cp_measure_net connects its vias again. */
-        const Copper copper = {net, (CpBoardLayer)i};
-        meshes[i] = old[i];
-        if (is_changed(m, copper, &old[i]) && !build_layer(m, copper, &meshes[i])) {
+        const Copper copper = {net, (CpBoardLayer)i, area};
+        if (old != NULL) {
+            meshes[i] = old[i];
+        }
+        if ((old == NULL || is_changed(m, copper, &old[i]))
+            && !build_layer(m, copper, &meshes[i])) {
             return false;
         }
     }
@@ -287,23 +332,35 @@ static bool build_net(CpMeasure *m, uint32_t net, CpGeomNet *result)
         .state = &m->states[state], .state_capacity = count * layers};
     *result = geom;
     m->trial_links += count;
-    m->coppers[m->copper_of[net] - 1U].linked = false;
+    if (own != NULL) {
+        own->linked = false;
+    }
     return (bool)(cp_geom_net_init(result) == CP_GEOM_OK);
 }
 
-CpGeomNet *cp_measure_trial(CpMeasure *m, uint32_t net)
+bool cp_measure_trial_start(CpMeasure *m)
 {
     cp_measure_trial_end(m);
-    if (cp_measure_net(m, net) == NULL || !find_objects(m)) {
-        return NULL;
+    if (!find_objects(m)) {
+        return false;
     }
+    /* The free end of the arrays starts here. */
     m->trial_vertices = m->memory.vertices_used;
     m->trial_triangles = m->memory.triangles_used;
     m->trial_on = true;
     m->trial_kept = false;
     m->trial_links = 0U;
     m->trial_meshes = 0U;
-    if (!build_net(m, net, &m->trial_geom)) {
+    return true;
+}
+
+CpGeomNet *cp_measure_trial(CpMeasure *m, uint32_t net)
+{
+    cp_measure_trial_end(m);
+    if (cp_measure_net(m, net) == NULL || !cp_measure_trial_start(m)) {
+        return NULL;
+    }
+    if (!build_net(m, net, NULL, &m->trial_geom)) {
         cp_measure_trial_end(m);
         return NULL;
     }
@@ -314,11 +371,24 @@ CpGeomNet *cp_measure_trial_more(CpMeasure *m, uint32_t net)
 {
     /* The copper of a net that is new in the store would take the place of the first trial. */
     if (!m->trial_on || m->copper_of[net] == 0U || cp_measure_net(m, net) == NULL
-        || !build_net(m, net, &m->trial_more)) {
+        || !build_net(m, net, NULL, &m->trial_more)) {
         cp_measure_trial_end(m);
         return NULL;
     }
     return &m->trial_more;
+}
+
+bool cp_measure_trial_area(CpMeasure *m, const uint32_t nets[2], const CpBoardBox *area)
+{
+    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+        m->depth[i] = cp_measure_stack_middle(&m->stack, i);
+    }
+    if (!build_net(m, nets[0], area, &m->trial_geom)
+        || !build_net(m, nets[1], area, &m->trial_more)) {
+        cp_measure_trial_end(m);
+        return false;
+    }
+    return true;
 }
 
 void cp_measure_trial_end(CpMeasure *m)

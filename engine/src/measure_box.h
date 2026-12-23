@@ -18,6 +18,8 @@ bool cp_measure_boxes_near(CpBoardBox one, CpBoardBox two, int64_t distance);
 bool cp_measure_box_has(CpBoardBox box, CpBoardPoint at);
 /* A box with more space on each side. */
 CpBoardBox cp_measure_larger_box(CpBoardBox box, int64_t more);
+/* The smallest box with both boxes in it. */
+CpBoardBox cp_measure_both_boxes(CpBoardBox one, CpBoardBox two);
 CpBoardBox cp_measure_line_box(CpGeomSide line);
 bool cp_measure_same_point(CpBoardPoint one, CpBoardPoint two);
 

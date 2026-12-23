@@ -117,19 +117,19 @@ static uint32_t common_pads(const CpMeasure *m, const CpBoardNet *record,
     return count;
 }
 
-/* One name has a "+" or "P" where the other has a "-" or "N", and only digits follow. This is
- * the rule of KiCad for the names of a pair. */
+/* One name has a "+" or "P" where the other has a "-" or "N", and only digits and "_" follow.
+ * This is the rule of KiCad 10.0.9 for the names of a pair. */
 static bool has_pair_name(const CpMeasure *m, uint32_t net, const CpMeasureTrace *trace)
 {
     const CpBoardText one = m->index->nets[net].name;
     const CpBoardText two = m->index->nets[trace->net].name;
     const char *first = m->index->text + one.start;
     const char *second = m->index->text + two.start;
-    bool digits = true;
+    bool number = true;
     if (one.len != two.len) {
         return false;
     }
-    for (uint32_t i = one.len; i > 0U && digits; --i) {
+    for (uint32_t i = one.len; i > 0U && number; --i) {
         const char a = first[i - 1U];
         const char b = second[i - 1U];
         if (a != b) {
@@ -137,7 +137,7 @@ static bool has_pair_name(const CpMeasure *m, uint32_t net, const CpMeasureTrace
                            || (a == 'P' && b == 'N') || (a == 'N' && b == 'P'))
                           && memcmp(first, second, i - 1U) == 0);
         }
-        digits = (bool)(a >= '0' && a <= '9');
+        number = (bool)((a >= '0' && a <= '9') || a == '_');
     }
     return false;
 }
@@ -176,16 +176,60 @@ static uint32_t partner_of(const CpMeasure *m, const CpMeasureTraces *traces, ui
     return best;
 }
 
+static void set_pair(CpMeasureTrace *trace, uint32_t partner)
+{
+    if (partner != CP_BOARD_NONE) {
+        trace->pair[0] = partner < trace->net ? partner : trace->net;
+        trace->pair[1] = partner < trace->net ? trace->net : partner;
+    }
+}
+
+/* A net of the other line that has no partner yet and is on a part with this net. */
+static CpMeasureTrace *free_behind(const CpMeasure *m, CpMeasureTraces *traces, uint32_t across)
+{
+    for (uint32_t i = 0U; i < traces->count; ++i) {
+        CpMeasureTrace *trace = &traces->list[i];
+        if (trace->pair[0] == CP_BOARD_NONE && rank_of(m, trace->net) == rank_of(m, across)
+            && common_pads(m, &m->index->nets[across], trace) > 0U) {
+            return trace;
+        }
+    }
+    return NULL;
+}
+
+/* With two parts in series on each line, the two nets between them have no part together. But
+ * the net before the first part has a partner, and the other line goes on from there. */
+static bool pair_by_way(const CpMeasure *m, CpMeasureTraces *traces, CpMeasureTrace *trace)
+{
+    CpMeasureTrace *other = NULL;
+    for (uint32_t i = 0U; other == NULL && i < traces->count; ++i) {
+        const CpMeasureTrace *near = &traces->list[i];
+        if (near->pair[0] != CP_BOARD_NONE && rank_of(m, near->net) == rank_of(m, trace->net)
+            && common_pads(m, &m->index->nets[trace->net], near) > 0U) {
+            other = free_behind(m, traces, near->pair[near->pair[0] == near->net ? 1 : 0]);
+        }
+    }
+    if (other != NULL) {
+        set_pair(trace, other->net);
+        set_pair(other, trace->net);
+    }
+    return (bool)(other != NULL);
+}
+
 bool cp_measure_traces(CpMeasure *m, CpMeasureTraces *traces)
 {
     traces->count = 0U;
     read_traces(m, traces);
     for (uint32_t i = 0U; i < traces->count; ++i) {
-        CpMeasureTrace *trace = &traces->list[i];
-        const uint32_t partner = partner_of(m, traces, trace->net);
-        if (partner != CP_BOARD_NONE) {
-            trace->pair[0] = partner < trace->net ? partner : trace->net;
-            trace->pair[1] = partner < trace->net ? trace->net : partner;
+        set_pair(&traces->list[i], partner_of(m, traces, traces->list[i].net));
+    }
+    /* Each step along the lines can be the start of the next one. */
+    bool changed = (bool)(traces->count > 2U && has_two_lines(m, traces));
+    for (uint32_t i = 0U; changed && i < traces->count; ++i) {
+        changed = false;
+        for (uint32_t k = 0U; k < traces->count; ++k) {
+            changed = (bool)((traces->list[k].pair[0] == CP_BOARD_NONE
+                              && pair_by_way(m, traces, &traces->list[k])) || changed);
         }
     }
     return (bool)(traces->count > 0U);

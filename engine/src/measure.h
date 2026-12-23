@@ -53,6 +53,7 @@ enum {
     CP_MEASURE_LINKS = 262144,
     CP_MEASURE_STATES = 524288,
     CP_MEASURE_AREAS = 65536,
+    CP_MEASURE_HEAT_VIAS = 256, /* In one thermal pad. */
     CP_MEASURE_SHAPES = 65536,
     CP_MEASURE_POINTS = 1048576,
     CP_MEASURE_STOPS = 65536,
@@ -65,7 +66,10 @@ enum {
     CP_MEASURE_OWN_PADS = 65536,
     CP_MEASURE_OWN_STARTS = 131072,
     CP_MEASURE_OWN_TURNS = 262144,
+    CP_MEASURE_OWN_CELLS = 16384, /* A square number. */
     CP_MEASURE_COUNTED_POINTS = 131072,
+    CP_MEASURE_BLOCK = 64, /* Lines, or boxes, that have one box together. */
+    CP_MEASURE_BLOCK_BOXES = 65536,
     CP_MEASURE_YARDS = 2 * CP_MEASURE_PARTS, /* The two sides of each part. */
     CP_MEASURE_FAN_PARTS = 64,
     CP_MEASURE_RING_TRIANGLES = 262144,
@@ -259,6 +263,18 @@ typedef struct {
     bool known;
 } CpMeasureOwnTurn;
 
+/* The vias in square cells, for the search of the next one near a pad. The middle of each box is in
+ * its cell, and half is the largest half of a side of a box. */
+typedef struct {
+    CpBoardBox box; /* Of all these middles. */
+    int64_t size;   /* Of one cell. */
+    int64_t half;
+    int32_t across;
+    int32_t down;
+    uint32_t first[CP_MEASURE_OWN_CELLS + 1];
+    uint32_t links[CP_MEASURE_LINKS]; /* From first[i] to first[i + 1] - 1 those of cell i. */
+} CpMeasureOwnGrid;
+
 typedef struct {
     uint64_t name;
     uint64_t text; /* Of the net, or 0. */
@@ -270,13 +286,14 @@ typedef struct {
     uint32_t waiting[CP_MEASURE_OWN_PADS]; /* The number of its turns. */
     CpBoardBox areas[CP_MEASURE_OWN_PADS]; /* The answer for the pad depends on this area. */
     uint32_t links[CP_MEASURE_OWN_PADS]; /* The via + 1, or 0 for none yet. */
-    int64_t distance[CP_MEASURE_OWN_PADS];
+    int64_t distance[CP_MEASURE_OWN_PADS]; /* Below 0 for a via in the pad. */
     int64_t error[CP_MEASURE_OWN_PADS];
     CpBoardLayer layer[CP_MEASURE_OWN_PADS];
     CpMeasureOwnStart starts[CP_MEASURE_OWN_STARTS];
     uint32_t owners[CP_MEASURE_LINKS]; /* The pad that has the via in it: see owner_of. */
     uint32_t takers[CP_MEASURE_LINKS]; /* The pad + 1 that has this own via, or 0. */
     CpMeasureOwnTurn turns[CP_MEASURE_OWN_TURNS]; /* A heap: the smallest one is first. */
+    CpMeasureOwnGrid grid;
 } CpMeasureOwn;
 
 /* What a net is for the current obligation. */
@@ -288,9 +305,9 @@ typedef enum {
 } CpMeasureNetKind;
 
 /* The holes in the plane of one net on one layer. first and next give the triangles of
- * each hole. known is not 0 after a look at what is in the hole, and closed is not 0 for the
- * clearance hole or the thermal relief of one via or pin. The look is valid for one round of the
- * history and for one pair of nets. */
+ * each hole. known is not 0 after a look at what is in the hole: see measure_cover.c. closed is
+ * not 0 for the clearance hole or the thermal relief of one via or pin. The look is valid for one
+ * round of the history and for one pair of nets. */
 typedef struct {
     uint64_t name;
     uint64_t text;
@@ -316,6 +333,7 @@ typedef struct {
     uint32_t pin;
     uint32_t first_hole;
     uint32_t hole_count;
+    bool hatched; /* The shape of a pad in one of the holes is not known. */
     CpGeomMesh mesh;
 } CpMeasureSolid;
 
@@ -343,6 +361,16 @@ typedef struct {
     double to[CP_MEASURE_COUNTED];
 } CpMeasureCounted;
 
+/* Boxes for the search of the nearest copper in CpMeasure.counted: see measure_isolation_near.c.
+ * boxes has those of the parts of the large outlines, and first the place of the first one for each
+ * shape, or CP_BOARD_NONE. lists has the boxes of the shapes that follow each other in a list. */
+typedef struct {
+    uint32_t count;
+    CpBoardBox boxes[CP_MEASURE_BLOCK_BOXES];
+    uint32_t first[2][CP_MEASURE_COUNTED];
+    CpBoardBox lists[2][CP_MEASURE_COUNTED / CP_MEASURE_BLOCK + 1];
+} CpMeasureBlocks;
+
 /* The parts whose fan-out does not count in cp_measure_subject_gap. */
 typedef struct {
     bool limited; /* That function runs. */
@@ -359,8 +387,9 @@ typedef struct {
     uint8_t state[CP_MEASURE_RING_TRIANGLES];
 } CpMeasureRing;
 
-/* An object that new copper must stay away from. part is true for the area of a part, and
- * keepout has the bits of a rule area. The layers of an area of a part are those of its side.
+/* An object that new copper must stay away from. part is true for the area of a part, and for the
+ * hole of a pad, which is there two times: only other parts must stay away from these. keepout has
+ * the bits of a rule area. The layers of an area of a part are those of its side.
  * net is CP_BOARD_NONE if no copper can touch the object. */
 typedef struct {
     CpBoardBox box;
@@ -415,12 +444,16 @@ typedef struct {
     bool done[CP_MEASURE_WALL_CORNERS];
 } CpMeasureWalls;
 
-/* A part at a new place. */
+/* A part at a new place. list has the copper of its pads. After it come its holes, up to hole_end,
+ * and its other copper, up to all_count: they only need free space. */
 typedef struct {
     CpGeomShapes list;
+    uint32_t hole_end;
+    uint32_t all_count;
     CpGeomShape shapes[CP_MEASURE_MOVED];
     CpBoardPoint points[CP_MEASURE_MOVED_POINTS];
-    uint32_t pads[CP_MEASURE_MOVED]; /* The pad of each shape. */
+    uint32_t pads[CP_MEASURE_MOVED]; /* The pad of each shape in list. */
+    uint32_t nets[CP_MEASURE_MOVED];
     CpBoardLayerSet layers[CP_MEASURE_MOVED];
 } CpMeasureMoved;
 
@@ -433,13 +466,30 @@ typedef struct {
     uint32_t planes[2]; /* The plane layers of each net, with one bit for each layer. */
     CpLoopWire wires[CP_LOOP_WIRES];
     double rows[CP_LOOP_WIRES];
+    CpLoopFlood flood;
     bool full; /* A way has too many corners or vias. */
     uint32_t trials[2]; /* The nets of trial_geom and trial_more, while trial_on is true. */
+    bool cut; /* Both nets have only their copper in area. */
+    CpBoardBox area;
+    bool outside; /* A way is too near to the edge of area. */
 } CpMeasureLoop;
+
+/* The vias and plated holes with their center in a thermal pad. A new via of a fix has no
+ * object. */
+typedef struct {
+    CpBoardRef ref;
+    CpBoardPoint at;
+    uint32_t layers;
+} CpMeasureHeatVia;
+typedef struct {
+    CpMeasureHeatVia list[CP_MEASURE_HEAT_VIAS];
+    uint32_t count;
+} CpMeasureHeatVias;
+
 /* The memory for the calculation of a current: see measure_flow.h. */
 struct CpMeasureFlow;
 
-/* Everything that the measurements share: about 550 MiB, so keep it in the static
+/* Everything that the measurements share: about 580 MiB, so keep it in the static
  * storage that the commands share. All fields belong to the measurements. */
 typedef struct {
     const CpBoardIndex *index;
@@ -466,6 +516,8 @@ typedef struct {
     CpText note;
     bool full; /* An array was too small. */
     bool alone; /* The functions for copper add nothing to the needs of the answer. */
+    bool unchecked; /* They also do not look for copper that is not known. The caller does this
+                     * with cp_measure_reads_copper. */
 
     /* The copper that was read before, for as long as there is memory. */
     CpGeomMemory memory;
@@ -516,6 +568,7 @@ typedef struct {
     CpGeomShape other_store[CP_MEASURE_SHAPES];
     CpBoardPoint other_points[CP_MEASURE_POINTS];
     CpMeasureCounted counted[2];
+    CpMeasureBlocks blocks;
     CpMeasureYard yards[CP_MEASURE_YARDS];
     uint32_t yard_count;
     CpMeasureWalls walls;
@@ -527,6 +580,7 @@ typedef struct {
     uint32_t net_marks[CP_MEASURE_NETS]; /* The nets with the number last_mark have a mark. */
     uint32_t last_mark;
     CpGeomPort ports[2][CP_GEOM_MAX_PORTS];
+    CpMeasureHeatVias heat_vias[2]; /* Of a pad of the measurement, and of the search of a fix. */
     CpGeomStop stops[CP_MEASURE_STOPS];
     CpGeomStop kept[CP_MEASURE_STOPS]; /* A copy of stops, for the search of a second way. */
     CpMeasurePassages passages; /* The ways of a current. */
@@ -539,6 +593,7 @@ typedef struct {
     /* The search of a fix. */
     CpMeasureAnswer trial;
     CpMeasureFix fix;
+    bool parts_moved; /* The straight distances use the new places of the parts. */
     bool trial_on; /* trial_geom has the copper of a net after the edits of fix. */
     bool trial_kept; /* Copper that stays uses the memory after that of the trial. */
     uint32_t trial_meshes; /* The meshes of the trial, after mesh_count. */

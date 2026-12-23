@@ -163,18 +163,29 @@ static void fix_family(CpMeasure *measure, const CpOblRule *rule, const CpOblLim
     }
 }
 
-/* The measurement goes into the trial, so the answer does not change. */
+/* Return false if the memory was too small. */
+static bool search_once(CpMeasure *m, const CpOblRule *rule, const CpOblLimit *limit)
+{
+    cp_measure_answer_start(m);
+    cp_measure_load_objects(m);
+    fix_family(m, rule, limit);
+    if (m->fix.count > 0U && !cp_measure_fix_fits(m)) {
+        m->fix.count = 0U;
+    }
+    return !m->full;
+}
+
+/* The measurement goes into the trial, so the answer does not change. As for the answer, the
+ * memory can be full of the copper of other nets, so try a second time with all of it. */
 static void search(CpMeasure *m, const CpObligation *item, CpMeasureAnswer *answer,
                    const CpOblLimit *limit)
 {
     const CpOblRule *rule = cp_obl_rule(item->rule);
     m->item = item;
     m->answer = &m->trial;
-    cp_measure_answer_start(m);
-    cp_measure_load_objects(m);
     m->fix.count = 0U;
-    if (rule != NULL) {
-        fix_family(m, rule, limit);
+    for (int attempt = 0; rule != NULL && attempt < 2 && !search_once(m, rule, limit); ++attempt) {
+        cp_measure_copper_reset(m);
     }
     answer->fix_searched = true;
     answer->fix_limit = *limit;

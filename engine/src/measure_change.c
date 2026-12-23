@@ -22,6 +22,13 @@ void cp_measure_zero(void *data, size_t size)
     }
 }
 
+void cp_measure_clear(uint32_t *list, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        list[i] = 0U;
+    }
+}
+
 uint64_t cp_measure_mixed(uint64_t hash, uint64_t value)
 {
     uint64_t next = (hash ^ value) * hash_step;
@@ -39,7 +46,7 @@ static uint64_t word_at(const char *text, size_t len)
     return word;
 }
 
-static uint64_t bytes_hash(const char *text, size_t len)
+uint64_t cp_measure_bytes_hash(const char *text, size_t len)
 {
     uint64_t hash = cp_measure_mixed(hash_start, len);
     size_t at = 0U;
@@ -54,14 +61,27 @@ static uint64_t bytes_hash(const char *text, size_t len)
 uint64_t cp_measure_net_name(const CpBoardIndex *index, uint32_t net)
 {
     const CpBoardText name = index->nets[net].name;
-    return bytes_hash(index->text + name.start, name.len);
+    return cp_measure_bytes_hash(index->text + name.start, name.len);
+}
+
+/* The bit of a small letter also stays in the digits and in the line between them. */
+static uint64_t uuid_hash(const CpBoardIndex *index, CpBoardText uuid)
+{
+    static const uint64_t small = 0x2020202020202020ULL;
+    uint64_t hash = hash_start;
+    for (size_t at = 0U; at < uuid.len; at += sizeof small) {
+        const size_t len = uuid.len - at < sizeof small ? uuid.len - at : sizeof small;
+        hash = cp_measure_mixed(hash, word_at(index->text + uuid.start + at, len) | small);
+    }
+    return uuid.len == 0U ? 0U : hash;
 }
 
 /* A part without a UUID has the place in the file. */
 uint64_t cp_measure_part_name(const CpBoardIndex *index, uint32_t part)
 {
     const CpBoardText uuid = index->footprints[part].source.uuid;
-    const uint64_t name = uuid.len > 0U ? bytes_hash(index->text + uuid.start, uuid.len) : part;
+    const uint64_t name = uuid.len > 0U
+        ? cp_measure_bytes_hash(index->text + uuid.start, uuid.len) : part;
     const uint64_t key = cp_measure_mixed(hash_step, name);
     return key == 0U ? 1U : key;
 }
@@ -85,7 +105,7 @@ uint64_t cp_measure_pins_name(const CpBoardIndex *index, uint32_t net)
 
 static uint64_t source_hash(const CpBoardIndex *index, const CpBoardSource *source)
 {
-    return bytes_hash(index->text + source->start, (size_t)source->end - source->start);
+    return cp_measure_bytes_hash(index->text + source->start, (size_t)source->end - source->start);
 }
 
 /* ---- Tables ---------------------------------------------------------------- */
@@ -93,8 +113,9 @@ static uint64_t source_hash(const CpBoardIndex *index, const CpBoardSource *sour
 /* The slot of a key, or a free one. The table is never full. */
 static uint32_t net_slot(const CpMeasureHistory *history, uint64_t name)
 {
+    const uint32_t *slots = history->net_slots;
     uint32_t slot = (uint32_t)(name % (uint64_t)CP_MEASURE_NET_SLOTS);
-    while (history->nets[slot].name != 0U && history->nets[slot].name != name) {
+    while (slots[slot] != 0U && history->nets[slots[slot] - 1U].name != name) {
         slot = (slot + 1U) % (uint32_t)CP_MEASURE_NET_SLOTS;
     }
     return slot;
@@ -102,16 +123,19 @@ static uint32_t net_slot(const CpMeasureHistory *history, uint64_t name)
 
 static uint32_t item_slot(const CpMeasureHistory *history, uint64_t text)
 {
+    const uint32_t *slots = history->item_slots;
     uint32_t slot = (uint32_t)(text % (uint64_t)CP_MEASURE_ITEM_SLOTS);
-    while (history->items[slot].text != 0U && history->items[slot].text != text) {
+    while (slots[slot] != 0U && history->items[slots[slot] - 1U].text != text) {
         slot = (slot + 1U) % (uint32_t)CP_MEASURE_ITEM_SLOTS;
     }
     return slot;
 }
 
-static void add_log(CpMeasureHistory *history, CpBoardLayerSet layers, CpBoardBox box)
+static void add_log(CpMeasureHistory *history, uint64_t uuid, CpBoardLayerSet layers,
+                    CpBoardBox box)
 {
     CpMeasureLogRow *row = &history->log[history->logged % (uint32_t)CP_MEASURE_LOG];
+    row->uuid = uuid;
     row->round = history->round;
     row->layers = layers;
     row->box = box;
@@ -121,34 +145,131 @@ static void add_log(CpMeasureHistory *history, CpBoardLayerSet layers, CpBoardBo
 /* Forget all rounds. The tables then have only the current board. */
 static void forget(CpMeasureHistory *history)
 {
-    cp_measure_zero(history->nets, sizeof history->nets);
-    cp_measure_zero(history->items, sizeof history->items);
+    cp_measure_clear(history->net_slots, (size_t)CP_MEASURE_NET_SLOTS);
+    cp_measure_clear(history->item_slots, (size_t)CP_MEASURE_ITEM_SLOTS);
     history->net_used = 0U;
     history->item_used = 0U;
     history->logged = 0U;
     history->start = history->round;
+    history->fills[0].complete = false;
+    history->fills[1].complete = false;
+    history->fills[0].zone_count = 0U;
+    history->fills[1].zone_count = 0U;
 }
 
 void cp_measure_history_start(CpMeasureHistory *history)
 {
     history->round = 0U;
-    cp_measure_zero(history->reads, sizeof history->reads);
+    history->layers = 0U;
+    history->fill = 0U;
+    history->fills_compared = false;
+    cp_measure_clear(history->reads, sizeof history->reads / sizeof history->reads[0]);
     cp_measure_zero(history->hashes, sizeof history->hashes);
     forget(history);
 }
 
+/* ---- Filled copper --------------------------------------------------------- */
+
+/* Read the zones of the board. Return true if one of them is new, not there now, or at another
+ * place in the file. */
+static bool read_zones(CpMeasureHistory *history, const CpBoardIndex *index, CpMeasureFills *now)
+{
+    const uint32_t most = (uint32_t)CP_MEASURE_FILL_ZONES;
+    const CpMeasureFills *last = &history->fills[history->fill];
+    bool changed = (bool)(last->zone_count != index->counts.zones);
+    now->zone_count = index->counts.zones < most ? index->counts.zones : most;
+    for (uint32_t i = 0U; i < now->zone_count; ++i) {
+        const CpBoardZone *zone = &index->zones[i];
+        const uint64_t text = source_hash(index, &zone->source);
+        const uint32_t place = history->item_slots[item_slot(history, text)];
+        const bool known = (bool)(place > 0U && history->items[place - 1U].round != 0U);
+        now->zones[i] = zone->footprint != CP_BOARD_NONE ? 0U
+            : known ? history->items[place - 1U].head : cp_measure_fill_head(index, zone);
+        changed = (bool)(changed || last->zones[i] != now->zones[i]
+                         || (now->zones[i] != 0U && !known));
+    }
+    return changed;
+}
+
+/* Keep the sides from before if all zones are the same. A side has the number of its zone. */
+static void read_fills(CpMeasureHistory *history, const CpBoardIndex *index)
+{
+    CpMeasureFills *now = &history->fills[1U - history->fill];
+    const bool before = history->fills[history->fill].complete;
+    history->fills_compared = false;
+    if (!read_zones(history, index, now)) {
+        return;
+    }
+    cp_measure_fill_sides(now, index);
+    history->fill = 1U - history->fill;
+    history->fills_compared = (bool)(before && now->complete
+        && cp_measure_fill_changes(history->fills, history->fill, &history->changes));
+}
+
+/* The zone is also in the other round, and only its filled copper can be another one. */
+static bool is_refilled(const CpMeasureHistory *history, uint64_t head, uint32_t other)
+{
+    return (bool)(history->fills_compared && cp_measure_fill_has(&history->fills[other], head));
+}
+
+/* Log the places where the copper of a zone changed. */
+static void log_fills(CpMeasureHistory *history, const CpBoardIndex *index)
+{
+    CpMeasureFillBoxes list = {.next = 0U};
+    while (history->fills_compared
+           && cp_measure_fill_next(history->fills, &history->changes, &list)) {
+        const uint64_t uuid = list.now
+            ? uuid_hash(index, index->zones[list.zone].source.uuid) : 0U;
+        CpBoardLayerSet layers = {{0U, 0U}};
+        if (list.layer < (CpBoardLayer)CP_BOARD_MAX_LAYERS) {
+            layers.bits[list.layer / 64U] = (uint64_t)1U << (list.layer % 64U);
+        }
+        for (uint32_t i = 0U; i < list.count; ++i) {
+            add_log(history, uuid, layers, list.boxes[i]);
+        }
+    }
+}
+
 /* ---- Objects --------------------------------------------------------------- */
+
+bool cp_measure_is_machined(const CpBoardIndex *index, CpBoardRef ref)
+{
+    return (bool)((ref.kind == CP_BOARD_KIND_PAD && index->pads[ref.index].drills.machined)
+                  || (ref.kind == CP_BOARD_KIND_VIA && index->vias[ref.index].drills.machined));
+}
+
+/* The object is a counterbore, or a part with one. */
+static bool has_machined(const CpBoardIndex *index, CpBoardRef ref)
+{
+    bool found = cp_measure_is_machined(index, ref);
+    if (ref.kind == CP_BOARD_KIND_FOOTPRINT) {
+        const CpBoardFootprint *part = &index->footprints[ref.index];
+        for (uint32_t i = 0U; !found && i < part->pad_count; ++i) {
+            const CpBoardRef pad = {CP_BOARD_KIND_PAD, part->first_pad + i};
+            found = cp_measure_is_machined(index, pad);
+        }
+    }
+    return found;
+}
 
 static void read_item(CpMeasureHistory *history, const CpBoardIndex *index,
                       const CpBoardItem *item, uint64_t text)
 {
     CpBoardFacts facts;
-    CpMeasureItemSlot *slot = &history->items[item_slot(history, text)];
-    if (slot->text == 0U) {
-        history->item_list[history->item_used] = (uint32_t)(slot - history->items);
+    uint32_t *place = &history->item_slots[item_slot(history, text)];
+    const bool is_new = (bool)(*place == 0U);
+    if (is_new) {
         history->item_used++;
+        *place = history->item_used;
+    }
+    CpMeasureItemSlot *slot = &history->items[*place - 1U];
+    if (is_new) {
+        static const CpMeasureItemSlot none = {.round = 0U};
+        *slot = none;
         slot->text = text;
-        slot->round = 0U;
+        slot->head = item->ref.kind == CP_BOARD_KIND_ZONE
+                && item->ref.index < (uint32_t)CP_MEASURE_FILL_ZONES
+            ? history->fills[history->fill].zones[item->ref.index] : 0U;
     }
     if (slot->round == 0U && cp_board_facts(index, item->ref, &facts)) {
         slot->layers = facts.layers;
@@ -159,7 +280,12 @@ static void read_item(CpMeasureHistory *history, const CpBoardIndex *index,
         }
         slot->box = facts.box;
         cp_measure_text_area(index, item->ref, &slot->box);
-        add_log(history, slot->layers, slot->box);
+        if (has_machined(index, item->ref)) {
+            slot->box = cp_measure_larger_box(slot->box, (int64_t)CP_MEASURE_MACHINED_MORE);
+        }
+        if (!is_refilled(history, slot->head, 1U - history->fill)) {
+            add_log(history, uuid_hash(index, facts.source->uuid), slot->layers, slot->box);
+        }
     }
     slot->round = history->round;
 }
@@ -169,11 +295,12 @@ static void read_item(CpMeasureHistory *history, const CpBoardIndex *index,
 static void drop_items(CpMeasureHistory *history)
 {
     for (uint32_t i = 0U; i < history->item_used; ++i) {
-        CpMeasureItemSlot *slot = &history->items[history->item_list[i]];
-        if (slot->round != 0U && slot->round != history->round) {
-            slot->round = 0U;
-            add_log(history, slot->layers, slot->box);
+        CpMeasureItemSlot *slot = &history->items[i];
+        const bool dropped = (bool)(slot->round != 0U && slot->round != history->round);
+        if (dropped && !is_refilled(history, slot->head, history->fill)) {
+            add_log(history, 0U, slot->layers, slot->box);
         }
+        slot->round = dropped ? 0U : slot->round;
     }
 }
 
@@ -202,12 +329,15 @@ typedef struct {
 
 static void read_key(CpMeasureHistory *history, Key key)
 {
-    CpMeasureNetSlot *slot = &history->nets[net_slot(history, key.name)];
-    if (slot->name == 0U) {
-        slot->name = key.name;
-        history->net_list[history->net_used] = (uint32_t)(slot - history->nets);
+    static const CpMeasureNetSlot none = {0U, 0U, 0U, 0U, 0U};
+    uint32_t *place = &history->net_slots[net_slot(history, key.name)];
+    if (*place == 0U) {
+        history->nets[history->net_used] = none;
         history->net_used++;
+        *place = history->net_used;
     }
+    CpMeasureNetSlot *slot = &history->nets[*place - 1U];
+    slot->name = key.name;
     slot->changed = slot->text == key.text && slot->round != 0U ? slot->changed : history->round;
     slot->text = key.text;
     slot->net = key.record;
@@ -216,7 +346,7 @@ static void read_key(CpMeasureHistory *history, Key key)
 
 static uint64_t text_hash(const CpBoardIndex *index, CpBoardText text)
 {
-    return bytes_hash(index->text + text.start, text.len);
+    return cp_measure_bytes_hash(index->text + text.start, text.len);
 }
 
 /* A pin without its position. */
@@ -286,7 +416,7 @@ static void read_nets(CpMeasureHistory *history, const CpBoardIndex *index)
         read_key(history, key);
     }
     for (uint32_t i = 0U; i < history->net_used; ++i) {
-        CpMeasureNetSlot *slot = &history->nets[history->net_list[i]];
+        CpMeasureNetSlot *slot = &history->nets[i];
         if (slot->round != 0U && slot->round != history->round) {
             slot->round = 0U;
             slot->text = 0U;
@@ -336,7 +466,7 @@ static void read_items(CpMeasureHistory *history, const CpBoardIndex *index)
     uint64_t hashes[READS] = {hash_start, hash_start, hash_start, hash_start, hash_start};
     for (uint32_t i = 0U; i < index->counts.items; ++i) {
         const CpBoardItem *item = &index->items[i];
-        const uint64_t text = bytes_hash(index->text + item->start,
+        const uint64_t text = cp_measure_bytes_hash(index->text + item->start,
                                          (size_t)item->end - item->start);
         const unsigned reads = reads_of(index, item->ref, edge) | (unsigned)CP_MEASURE_READ_ALL;
         for (unsigned bit = 0U; bit < (unsigned)READS; ++bit) {
@@ -355,16 +485,30 @@ static void read_items(CpMeasureHistory *history, const CpBoardIndex *index)
     }
 }
 
+/* The number of a layer is its place in the layer table, so the sets of layers in the tables are
+ * only correct for one layer table. */
+static uint64_t layers_hash(const CpBoardIndex *index)
+{
+    uint64_t hash = cp_measure_mixed(hash_start, index->copper_count);
+    for (uint32_t i = 0U; i < index->layer_count; ++i) {
+        hash = cp_measure_mixed(hash, text_hash(index, index->layers[i].name));
+    }
+    return hash;
+}
+
 void cp_measure_history_read(CpMeasureHistory *history, const CpBoardIndex *index)
 {
+    const uint64_t layers = layers_hash(index);
     const uint64_t names = (uint64_t)index->net_count * (index->copper_count + 2ULL)
         + index->counts.footprints;
     history->round++;
     /* A round can only add its own objects and nets. */
-    if (history->item_used + (uint64_t)index->counts.items > (uint64_t)CP_MEASURE_ITEM_USED
+    if (history->layers != layers
+        || history->item_used + (uint64_t)index->counts.items > (uint64_t)CP_MEASURE_ITEM_USED
         || history->net_used + names > (uint64_t)CP_MEASURE_NET_USED) {
         forget(history);
     }
+    history->layers = layers;
     if (index->counts.items > (uint32_t)CP_MEASURE_ITEM_USED
         || names > (uint64_t)CP_MEASURE_NET_USED
         || index->net_count > (uint32_t)CP_MEASURE_NETS
@@ -376,15 +520,17 @@ void cp_measure_history_read(CpMeasureHistory *history, const CpBoardIndex *inde
         }
         return;
     }
+    read_fills(history, index);
     read_items(history, index);
     drop_items(history);
+    log_fills(history, index);
     read_nets(history, index);
 }
 
 const CpMeasureNetSlot *cp_measure_net_slot(const CpMeasureHistory *history, uint64_t name)
 {
-    const CpMeasureNetSlot *slot = &history->nets[net_slot(history, name)];
-    return slot->round != 0U ? slot : NULL;
+    const uint32_t place = history->net_slots[net_slot(history, name)];
+    return place > 0U && history->nets[place - 1U].round != 0U ? &history->nets[place - 1U] : NULL;
 }
 
 /* ---- Needs ----------------------------------------------------------------- */
@@ -395,6 +541,7 @@ void cp_measure_needs_start(CpMeasureNeeds *needs, const CpMeasureHistory *histo
     needs->reads = 0U;
     needs->net_count = 0U;
     needs->area_count = 0U;
+    needs->uuid_count = 0U;
 }
 
 void cp_measure_need_net(CpMeasureNeeds *needs, uint64_t name)
@@ -459,8 +606,29 @@ void cp_measure_need_area(CpMeasureNeeds *needs, CpBoardLayerSet layers, CpBoard
     needs->area_count++;
 }
 
+void cp_measure_need_uuid(CpMeasureNeeds *needs, const CpBoardIndex *index, CpBoardText uuid)
+{
+    const uint64_t name = uuid_hash(index, uuid);
+    for (uint32_t i = 0U; i < needs->uuid_count; ++i) {
+        if (needs->uuids[i] == name) {
+            return;
+        }
+    }
+    if (needs->uuid_count >= (uint32_t)CP_MEASURE_NEED_UUIDS) {
+        needs->reads |= (unsigned)CP_MEASURE_READ_ALL;
+        return;
+    }
+    needs->uuids[needs->uuid_count] = name;
+    needs->uuid_count++;
+}
+
 static bool row_touches(const CpMeasureNeeds *needs, const CpMeasureLogRow *row)
 {
+    for (uint32_t i = 0U; i < needs->uuid_count; ++i) {
+        if (needs->uuids[i] == row->uuid) {
+            return true;
+        }
+    }
     for (uint32_t i = 0U; i < needs->area_count; ++i) {
         if (cp_board_layer_overlap(needs->layers[i], row->layers)
             && cp_measure_boxes_touch(needs->boxes[i], row->box)) {
@@ -470,11 +638,12 @@ static bool row_touches(const CpMeasureNeeds *needs, const CpMeasureLogRow *row)
     return false;
 }
 
+/* No object of the log is in an area or has a UUID of the list. */
 static bool areas_same(const CpMeasureNeeds *needs, const CpMeasureHistory *history)
 {
     const uint32_t rows = history->logged < (uint32_t)CP_MEASURE_LOG
         ? history->logged : (uint32_t)CP_MEASURE_LOG;
-    if (needs->area_count == 0U) {
+    if (needs->area_count == 0U && needs->uuid_count == 0U) {
         return true;
     }
     for (uint32_t i = 0U; i < rows; ++i) {
@@ -502,9 +671,9 @@ bool cp_measure_needs_same(const CpMeasureNeeds *needs, const CpMeasureHistory *
         }
     }
     for (uint32_t i = 0U; i < needs->net_count; ++i) {
-        const CpMeasureNetSlot *slot = &history->nets[net_slot(history, needs->nets[i])];
-        /* A net that no round had stays without a slot. */
-        if (slot->name != 0U && slot->changed > needs->round) {
+        const uint32_t place = history->net_slots[net_slot(history, needs->nets[i])];
+        /* A net that no round had stays without a place. */
+        if (place > 0U && history->nets[place - 1U].changed > needs->round) {
             return false;
         }
     }

@@ -166,20 +166,23 @@ static bool middle_ends(CpMeasure *m, CpBoardRef from, CpBoardRef to, End ends[2
 }
 
 /* No part of the shortest way is farther from its start than its length, so the answer needs only
- * the copper there. Without a way it needs all copper. */
+ * the copper there. Without a way it needs all copper. Two objects that touch need no other
+ * copper. */
 static void read_around(CpMeasure *m, CpBoardRef from, const CpMeasureWay *way, uint32_t layers)
 {
     CpBoardFacts facts;
-    if (way->found && cp_board_facts(m->index, from, &facts)) {
-        cp_measure_reads_area(m, cp_measure_layer_set(layers),
-                              cp_measure_larger_box(facts.box, way->length + way->vertical
-                                                               + (int64_t)AREA_MORE));
+    const CpBoardLayerSet set = cp_measure_layer_set(layers);
+    const bool known = cp_board_facts(m->index, from, &facts);
+    if (!known || !way->found) {
+        cp_measure_reads_copper(m, net_of(m, from), set, NULL);
         return;
     }
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        if ((layers & (1U << i)) != 0U) {
-            cp_measure_reads_layer(m, net_of(m, from), (CpBoardLayer)i);
-        }
+    const CpBoardBox box = cp_measure_larger_box(facts.box, way->length + way->vertical
+                                                                + (int64_t)AREA_MORE);
+    if (way->stop_count > 1U) {
+        cp_measure_reads_copper(m, facts.net, set, &box);
+    } else {
+        cp_measure_reads_area(m, set, box);
     }
 }
 
@@ -215,14 +218,19 @@ static bool find_ends(CpMeasure *m, CpBoardRef from, CpBoardRef to, uint32_t lay
     const CpMeasureWay none = {false, 0, 0, 0, 0U, 0U, 0U};
     const uint32_t net = net_of(m, from);
     const bool alone = m->alone;
+    const bool unchecked = m->unchecked;
     *way = none;
     if (net == CP_BOARD_NONE || net != net_of(m, to)) {
         return true;
     }
     m->alone = true;
+    m->unchecked = (bool)(unchecked || !alone);
     const bool good = make_way(m, from, to, layers, single, offset, way);
     m->alone = alone;
-    read_around(m, from, way, layers);
+    m->unchecked = unchecked;
+    if (!alone) {
+        read_around(m, from, way, layers);
+    }
     return good;
 }
 
@@ -235,6 +243,47 @@ bool cp_measure_layer_way(CpMeasure *m, CpBoardRef from, CpBoardRef to, CpBoardL
                           CpMeasureWay *way)
 {
     return find_ends(m, from, to, 1U << layer, true, layer, way);
+}
+
+/* The middle of a new via: see cp_measure_trial_new_via. */
+static void new_via_end(const CpMeasure *m, uint32_t edit, End *end)
+{
+    const CpGeomPort port = {m->fix.edits[edit].at, 0U, 0};
+    end->ports[0] = port;
+    end->count = 1U;
+    end->round = m->fix.edits[edit].width / 2;
+    end->error = (int64_t)CP_GEOM_ROUND_ERROR_NM;
+}
+
+bool cp_measure_trial_way(CpMeasure *m, CpBoardRef from, CpBoardRef to, CpBoardLayer layer,
+                          CpMeasureWay *way)
+{
+    const CpMeasureWay none = {false, 0, 0, 0, 0U, 0U, 0U};
+    const uint32_t layers = 1U << layer;
+    End ends[2] = {{m->ports[0], 0U, 0, 0}, {m->ports[1], 0U, 0, 0}};
+    *way = none;
+    if (to.kind == CP_BOARD_KIND_NONE) {
+        new_via_end(m, to.index, &ends[1]);
+    } else if (touching(m, from, to, layers, way)) {
+        return true;
+    } else if (!make_end(m, to, layers, &ends[1])) {
+        return false;
+    } else {
+        /* It is a via or a pad of the board. */
+    }
+    if (!make_end(m, from, layers, &ends[0])) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        for (uint32_t k = 0U; k < ends[i].count; ++k) {
+            ends[i].ports[k].layer = 0U;
+        }
+    }
+    if (ends[0].count == 0U || ends[1].count == 0U) {
+        return true;
+    }
+    return (bool)(cp_geom_net_layer(&m->trial_geom, layer, &m->trial_layer) == CP_GEOM_OK
+                  && find_way(m, &m->trial_layer, ends, layer, way));
 }
 
 bool cp_measure_port_way(CpMeasure *m, uint32_t count, CpBoardRef to, CpMeasureWay *way)

@@ -14,9 +14,8 @@ enum {
  * CpMeasure.moved and the area have now. */
 typedef struct {
     uint32_t part;
-    uint32_t own; /* The first shapes are those of the pad that must come near. */
     CpBoardPoint at;
-    CpBoardBox box; /* Of these shapes. */
+    CpBoardBox box; /* Of the pads. */
     CpBoardBox target;
     bool has_area;
     CpMeasureArea area;
@@ -34,9 +33,47 @@ static bool read_pad(CpMeasure *m, uint32_t pad)
     }
     for (uint32_t i = first; i < moved->list.shape_count; ++i) {
         moved->pads[i] = pad;
+        moved->nets[i] = m->index->pads[pad].net;
         moved->layers[i] = m->index->pads[pad].layers;
     }
     return true;
+}
+
+/* Add the hole of each pad, for all layers, and the copper of the part that is no pad. */
+static bool read_others(CpMeasure *m, const CpBoardFootprint *part)
+{
+    CpMeasureMoved *moved = &m->moved;
+    CpGeomShapes list = moved->list;
+    bool good = true;
+    for (uint32_t i = 0U; good && i < part->pad_count; ++i) {
+        const uint32_t place = list.shape_count;
+        CpMeasureHole hole;
+        if (cp_measure_hole(m, part->first_pad + i, &hole)) {
+            good = cp_measure_add_shape(&list, &hole.shape);
+        }
+        if (list.shape_count > place) {
+            moved->nets[place] = m->index->pads[part->first_pad + i].net;
+            moved->layers[place] = cp_measure_layer_set(cp_measure_all_layers(m));
+        }
+    }
+    moved->hole_end = list.shape_count;
+    for (uint32_t i = 0U; good && i < part->shape_count; ++i) {
+        const CpBoardRef ref = {CP_BOARD_KIND_SHAPE, part->first_shape + i};
+        const CpBoardShape *shape = &m->index->shapes[ref.index];
+        const uint32_t first = list.shape_count;
+        if (shape->parent.kind != CP_BOARD_KIND_FOOTPRINT
+            || shape->layer >= (CpBoardLayer)m->index->copper_count) {
+            continue;
+        }
+        good = cp_measure_shapes(m, ref, shape->layer, &list);
+        for (uint32_t k = first; good && k < list.shape_count; ++k) {
+            moved->nets[k] = shape->net;
+            moved->layers[k] = cp_measure_layer_set(1U << shape->layer);
+        }
+    }
+    moved->all_count = list.shape_count;
+    moved->list.point_count = list.point_count; /* All of them move. */
+    return good;
 }
 
 bool cp_measure_list_box(const CpGeomShape *shapes, uint32_t count, CpBoardBox *box)
@@ -54,27 +91,24 @@ bool cp_measure_list_box(const CpGeomShape *shapes, uint32_t count, CpBoardBox *
     return (bool)(count > 0U);
 }
 
-/* Read the pads of the part, with the pad that must come near first. */
-static bool read_part(CpMeasure *m, uint32_t mover, Move *move)
+/* Read the part at its place on the board. */
+static bool read_part(CpMeasure *m, Move *move)
 {
     const CpBoardFootprint *part = &m->index->footprints[move->part];
     const CpGeomShapes list = {
         .shapes = m->moved.shapes, .shape_capacity = (uint32_t)CP_MEASURE_MOVED,
         .points = m->moved.points, .point_capacity = (uint32_t)CP_MEASURE_MOVED_POINTS};
     m->moved.list = list;
-    if (!read_pad(m, mover)) {
-        return false;
-    }
-    move->own = m->moved.list.shape_count;
     for (uint32_t i = 0U; i < part->pad_count; ++i) {
-        if (part->first_pad + i != mover && !read_pad(m, part->first_pad + i)) {
+        if (!read_pad(m, part->first_pad + i)) {
             return false;
         }
     }
     cp_geom_shapes_clear(&m->others);
     move->has_area = cp_measure_body(m, move->part, &move->area);
     move->at = part->position;
-    return cp_measure_list_box(m->moved.shapes, move->own, &move->box);
+    return (bool)(read_others(m, part)
+                  && cp_measure_list_box(m->moved.shapes, m->moved.list.shape_count, &move->box));
 }
 
 static CpBoardBox moved_box(CpBoardBox box, CpBoardPoint by)
@@ -98,11 +132,12 @@ static void move_to(CpMeasure *m, Move *move, CpBoardPoint at)
 
 static bool is_free(const CpMeasure *m, const Move *move)
 {
-    for (uint32_t i = 0U; i < m->moved.list.shape_count; ++i) {
-        const CpMeasureNew copper = {
-            &m->moved.shapes[i], m->moved.layers[i], m->index->pads[m->moved.pads[i]].net,
-            (unsigned)CP_BOARD_KEEPOUT_PADS};
-        if (!cp_measure_room_copper(m, &copper)) {
+    for (uint32_t i = 0U; i < m->moved.all_count; ++i) {
+        const CpMeasureNew copper = {&m->moved.shapes[i], m->moved.layers[i], m->moved.nets[i],
+                                     (unsigned)CP_BOARD_KEEPOUT_PADS};
+        const bool hole = (bool)(i >= m->moved.list.shape_count && i < m->moved.hole_end);
+        if (!cp_measure_room_copper(m, &copper)
+            || (hole && !cp_measure_room_hole(m, copper.shape))) {
             return false;
         }
     }
@@ -204,56 +239,7 @@ static bool can_move(const CpMeasure *m, uint32_t part)
                   && m->index->footprints[part].pad_count > 0U);
 }
 
-/* ---- Near one pad --------------------------------------------------------------- */
-
-/* Compare one place with the best one. */
-static void try_place(CpMeasure *m, Move *move, CpBoardPoint at)
-{
-    CpGeomGap gap = {0, {0, 0}, {0, 0}};
-    CpGeomShapes own = m->moved.list;
-    bool found = false;
-    const CpBoardBox box = moved_box(move->box, cp_measure_apart(move->at, at));
-    if (cp_measure_box_gap(box, move->target) >= (double)move->best) {
-        return;
-    }
-    move_to(m, move, at);
-    own.shape_count = move->own;
-    if (cp_measure_list_gap(m, &own, &m->shapes, &gap, &found) && found
-        && gap.distance < move->best && is_free(m, move)) {
-        move->best = gap.distance;
-        move->found = at;
-    }
-}
-
-bool cp_measure_fix_move(CpMeasure *m, uint32_t mover, CpBoardRef target, int64_t most,
-                         int64_t *moved)
-{
-    CpBoardFacts facts;
-    Move move = {.part = m->index->pads[mover].footprint, .best = most + 1};
-    if (!can_move(m, move.part) || !cp_board_facts(m->index, target, &facts)
-        || !read_part(m, mover, &move)) {
-        return false;
-    }
-    move.target = facts.box;
-    cp_geom_shapes_clear(&m->shapes);
-    const Grid grid = make_grid(&move, most);
-    if (!cp_measure_all_shapes(m, target, &m->shapes) || !read_room(m, &move, grid)) {
-        return false;
-    }
-    for (int32_t y = -grid.count; y <= grid.count; ++y) {
-        for (int32_t x = -grid.count; x <= grid.count; ++x) {
-            const CpBoardPoint by = {x * grid.step, y * grid.step};
-            try_place(m, &move, cp_measure_moved(grid.start, by));
-        }
-    }
-    if (move.best > most || !add_edit(m, &move)) {
-        return false;
-    }
-    *moved = move.best;
-    return true;
-}
-
-/* ---- Near the targets of all pads ----------------------------------------------- */
+/* ---- Near the targets of the pads ------------------------------------------------ */
 
 /* The distance from one pad to its nearest target. */
 static bool target_gap(CpMeasure *m, const CpMeasurePull *pull, uint32_t i, int64_t *distance)
@@ -310,8 +296,7 @@ bool cp_measure_fix_pull(CpMeasure *m, const CpMeasurePull *pull, int64_t *moved
         return false;
     }
     Move move = {.part = m->index->pads[pull->pads[0]].footprint, .best = pull->most + 1};
-    if (!read_part(m, pull->pads[0], &move)
-        || !cp_measure_list_box(m->moved.shapes, m->moved.list.shape_count, &move.box)
+    if (!read_part(m, &move)
         || !cp_measure_list_box(m->shapes.shapes, pull->first[pull->count], &move.target)) {
         return false;
     }
@@ -391,8 +376,7 @@ bool cp_measure_fix_push(CpMeasure *m, const CpMeasurePush *push, int64_t *moved
         return false;
     }
     Move move = {.part = push->part, .best = INT64_MAX};
-    if (!read_part(m, m->index->footprints[push->part].first_pad, &move)
-        || !cp_measure_list_box(m->moved.shapes, m->moved.list.shape_count, &move.box)) {
+    if (!read_part(m, &move)) {
         return false;
     }
     move.target = move.box;
@@ -417,8 +401,7 @@ bool cp_measure_fix_put(CpMeasure *m, const CpMeasurePut *put, uint32_t *used)
         return false;
     }
     Move move = {.part = put->part, .best = INT64_MAX};
-    if (!read_part(m, m->index->footprints[put->part].first_pad, &move)
-        || !cp_measure_list_box(m->moved.shapes, m->moved.list.shape_count, &move.box)) {
+    if (!read_part(m, &move)) {
         return false;
     }
     const CpBoardPoint own = move.at;

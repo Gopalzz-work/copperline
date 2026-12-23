@@ -7,6 +7,7 @@
 enum {
     NM_PER_MM = 1000000,
     DECIMALS = 6,
+    NAME_LETTERS = 64,
     MAX_COUNT = 1000000000
 };
 
@@ -140,17 +141,31 @@ void cp_measure_say_value(CpMeasure *m, int64_t value, const char *unit)
     cp_text_add(&m->note, unit);
 }
 
-/* A text of the board: at most 64 letters. */
+/* At most 64 letters that each terminal can show. */
+static void say_letters(CpMeasure *m, const char *text)
+{
+    for (size_t i = 0U; i < (size_t)NAME_LETTERS && text[i] != '\0'; ++i) {
+        const bool shown = (bool)(text[i] >= ' ' && text[i] <= '~');
+        if (shown) {
+            cp_text_char(&m->note, text[i]);
+        } else {
+            cp_text_char(&m->note, '?');
+        }
+    }
+}
+
+/* A text of the board. */
 static void say_data(CpMeasure *m, CpBoardText text)
 {
-    char buffer[65];
+    char buffer[NAME_LETTERS + 1];
     (void)cp_board_text_copy(m->index, text, buffer, sizeof buffer);
-    for (size_t i = 0U; buffer[i] != '\0'; ++i) {
-        if (buffer[i] < ' ' || buffer[i] > '~') {
-            buffer[i] = '?';
-        }
-        cp_text_char(&m->note, buffer[i]);
-    }
+    say_letters(m, buffer);
+}
+
+void cp_measure_say_name(CpMeasure *m, const char *name)
+{
+    say_start(m);
+    say_letters(m, name);
 }
 
 void cp_measure_say_text(CpMeasure *m, CpBoardText text)

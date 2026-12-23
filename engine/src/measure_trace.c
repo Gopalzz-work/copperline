@@ -9,9 +9,10 @@
  * replaced by a straight line from the middle to the edge. */
 
 enum {
-    /* KiCad has points for the round edges of a pad, inside of the edge by up to 5000 nm and the
-     * rounding of the points. */
-    PAD_CURVE = 5200,
+    /* KiCad has lines for the round edges of a pad. They are inside of the edge by up to
+     * 5000 nm, and by up to 5624 nm where it rounds the number of the lines down to 8. The rest
+     * is for the rounding of their points. */
+    PAD_CURVE = 5700,
     /* It rounds the corners of a turned pad, so a point on the edge can be in the pad or not. */
     PAD_TURNED = 2,
     /* The rounding of the point where a trace crosses the edge of a pad: 1 nm for the point,
@@ -21,11 +22,18 @@ enum {
      * The length changes much less: the tests with KiCad found at most 2 nm. */
     ARC_ERROR = 4,
     HALVINGS = 48,
+    BACK_STEPS = 8,
     /* KiCad takes a chord that is almost a tangent as one point, and accepts a point that is
      * this square of a distance from a line. */
     TANGENT = 4,
-    NEAR = 3
+    NEAR = 3,
+    MOST_VIAS = 3
 };
+
+/* The points of an arc are this far beside it. */
+static const double POINT_BESIDE = (double)CP_MEASURE_ROUTE_ERROR / 2.0;
+/* KiCad has at least eight sides for a circle: each one is turned by up to 22.5 degrees. */
+static const double ROUND_TURN = 0.39269908169872415;
 
 /* KiCad goes through the objects in the order of their addresses in its memory. This is almost
  * always the order in the file. So calculate the other order also where it has an effect. Each
@@ -46,9 +54,15 @@ typedef struct {
     unsigned way;
     unsigned unsure; /* The ways that can have another result. */
     uint32_t cuts;
+    int64_t back; /* The sum of back_error for all cuts. */
     uint32_t first_round; /* The number of the first line of this chain. */
     uint32_t round;
     CpBoardRef last[2]; /* What cut the end and the start of the chain. */
+    /* The vias that can cut the chain, by their numbers in the net, and the one that KiCad takes
+     * first. */
+    uint32_t vias[MOST_VIAS];
+    uint32_t via_count;
+    uint32_t first_via;
 } Chain;
 
 static bool same(CpBoardPoint one, CpBoardPoint two)
@@ -322,39 +336,52 @@ static bool is_other(const CpMeasure *m, const Chain *chain, CpBoardRef via, boo
                   && chain->last[at_start ? 1 : 0].index != via.index);
 }
 
+/* Keep a via that can cut the chain. */
+static void keep_via(Chain *chain, uint32_t via)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < chain->via_count; ++i) {
+        found = (bool)(found || chain->vias[i] == via);
+    }
+    if (!found && chain->via_count < (uint32_t)MOST_VIAS) {
+        chain->vias[chain->via_count] = via;
+        chain->via_count++;
+    }
+}
+
 static void cut_vias(CpMeasure *m, Chain *chain)
 {
     const uint32_t count = chain->record->via_count;
     const bool reverse = (bool)((chain->way & (unsigned)WAY_REVERSE) != 0U);
     const CpBoardPoint first = cp_measure_route_end(&m->route, true);
     const CpBoardPoint last = cp_measure_route_end(&m->route, false);
-    uint32_t cuts = 0U;
     for (uint32_t i = 0U; i < count; ++i) {
-        const CpBoardRef ref = cp_measure_trace_via(m, chain->record, reverse ? count - 1U - i : i);
+        const uint32_t via = (chain->first_via + (reverse ? count - 1U - i : i)) % count;
+        const CpBoardRef ref = cp_measure_trace_via(m, chain->record, via);
         const CpMeasureDisc disc = cp_measure_trace_disc(m, ref, chain->layer);
         const bool start = cp_measure_trace_in(&disc, cp_measure_route_end(&m->route, true));
         const bool end = cp_measure_trace_in(&disc, cp_measure_route_end(&m->route, false));
         if (start || end) {
             cut_in_via(m, chain, &disc, start);
             chain->last[start ? 1 : 0] = ref;
-            cuts++;
+            keep_via(chain, via);
+        }
+    }
+    for (uint32_t i = 0U; i < count; ++i) {
+        const CpBoardRef ref = cp_measure_trace_via(m, chain->record, i);
+        if (is_other(m, chain, ref, true, first) || is_other(m, chain, ref, false, last)) {
+            keep_via(chain, i);
         }
     }
     /* Each cut calculates the arcs again, so the order of two cuts always has an effect. */
-    bool other = (bool)(cuts > 1U);
-    for (uint32_t i = 0U; i < count && !other; ++i) {
-        const CpBoardRef ref = cp_measure_trace_via(m, chain->record, i);
-        other = (bool)(is_other(m, chain, ref, true, first)
-                       || is_other(m, chain, ref, false, last));
-    }
-    chain->unsure |= other ? (unsigned)WAY_REVERSE : 0U;
+    chain->unsure |= chain->via_count > 1U ? (unsigned)WAY_REVERSE : 0U;
 }
 
 /* ---- Cut the chain in a pad -------------------------------------------------------------- */
 
 typedef struct {
     const CpGeomShapes *list;
-    bool custom;
+    bool rough;    /* Each edge can be round: its shape does not tell where. */
     bool turned;   /* Its sides are not level. */
     bool early;    /* See WAY_EARLY. */
     int64_t curve; /* The round edges are this far inside: see WAY_CURVES and WAY_CORNER. */
@@ -385,7 +412,7 @@ static bool is_deep(const PadCopper *pad, CpBoardPoint point, int64_t least)
         int64_t depth = 0;
         if (cp_geom_depth(shape, point, &depth) == CP_GEOM_OK && depth >= least
             && (depth >= pad->curve
-                || (!pad->custom && !is_round(shape, point)
+                || (!pad->rough && !is_round(shape, point)
                     && (!pad->turned || depth >= (int64_t)PAD_TURNED)))) {
             return true;
         }
@@ -407,17 +434,16 @@ static bool in_pad(const PadCopper *pad, CpBoardPoint point)
                        : (bool)(on_pad(pad, point) && on_pad(pad, beside));
 }
 
-/* KiCad can have another edge at this point. */
-static bool at_rough_edge(const PadCopper *pad, CpBoardPoint point)
+/* The edge at this point is round, or can be: KiCad has a line inside of it. */
+static bool at_round_edge(const PadCopper *pad, CpBoardPoint point)
 {
-    bool found = pad->custom;
+    bool found = pad->rough;
     for (uint32_t i = 0U; !found && i < pad->list->shape_count; ++i) {
         const CpGeomShape *shape = &pad->list->shapes[i];
         int64_t depth = 0;
         found = (bool)(cp_geom_depth(shape, point, &depth) == CP_GEOM_OK
-                       && depth >= -(int64_t)PAD_TURNED
-                       && ((pad->turned && depth <= (int64_t)PAD_TURNED)
-                           || (depth <= (int64_t)PAD_CURVE && is_round(shape, point))));
+                       && depth >= -(int64_t)PAD_TURNED && depth <= (int64_t)PAD_CURVE
+                       && is_round(shape, point));
     }
     return found;
 }
@@ -432,6 +458,12 @@ static bool at_edge(const PadCopper *pad, CpBoardPoint point)
         }
     }
     return false;
+}
+
+/* KiCad can have another edge at this point. */
+static bool at_rough_edge(const PadCopper *pad, CpBoardPoint point)
+{
+    return (bool)((pad->turned && at_edge(pad, point)) || at_round_edge(pad, point));
 }
 
 /* A piece of the chain: a line or a part of an arc. */
@@ -455,6 +487,21 @@ static CpBoardPoint piece_at(const Piece *piece, double part)
     return point;
 }
 
+/* The points of the line are up to POINT_BESIDE beside the arc. So the arc can cross the edge a
+ * little before the inner point or behind the outer one, and KiCad then takes this place. Make the
+ * piece longer by one step at such an end. */
+static bool reach_edge(const PadCopper *pad, Piece *piece)
+{
+    const double step = piece->to - piece->from;
+    if (!on_pad(pad, piece_at(piece, 0.0))) {
+        piece->from = fmax(0.0, fmin(1.0, piece->from - step));
+    }
+    if (on_pad(pad, piece_at(piece, 1.0))) {
+        piece->to = fmax(0.0, fmin(1.0, piece->to + step));
+    }
+    return (bool)(on_pad(pad, piece_at(piece, 0.0)) && !on_pad(pad, piece_at(piece, 1.0)));
+}
+
 /* The arc itself crosses the edge at another point than the line between its points. */
 static Piece piece_of(const CpMeasure *m, const PadCopper *pad, uint32_t inner, uint32_t outer)
 {
@@ -471,7 +518,7 @@ static Piece piece_of(const CpMeasure *m, const PadCopper *pad, uint32_t inner, 
         piece.to = same(out, arc->end) ? 1.0 : cp_measure_route_arc_part(arc, out);
         piece.to = same(out, arc->start) ? 0.0 : piece.to;
         piece.arc = arc;
-        if (!on_pad(pad, piece_at(&piece, 0.0)) || on_pad(pad, piece_at(&piece, 1.0))) {
+        if (!reach_edge(pad, &piece)) {
             piece.arc = NULL;
         }
     }
@@ -493,6 +540,31 @@ static CpBoardPoint cross_pad(const PadCopper *pad, const Piece *piece)
     return piece_at(piece, low);
 }
 
+/* KiCad goes from the place where the arc crosses the edge to its next point outside of the pad.
+ * This point is up to POINT_BESIDE beside the arc, so it can be before this place, and the way then
+ * goes back. This is longer by up to POINT_BESIDE / tan(angle / 2), with the angle between the arc
+ * and the edge. At a round edge the place in KiCad is not exact, so this can occur or not, for the
+ * length and for the difference of the ways: twice. The sides of the edge in KiCad are turned by up
+ * to ROUND_TURN. For a smaller angle, the limit is the part of the arc where the edge can be. */
+static int64_t back_error(const PadCopper *pad, const Piece *piece, CpBoardPoint crossing)
+{
+    PadCopper inner = *pad;
+    Piece longer = *piece;
+    inner.curve = (int64_t)PAD_CURVE;
+    if (piece->arc == NULL) {
+        return 0;
+    }
+    for (int i = 0; i < (int)BACK_STEPS && !on_pad(&inner, piece_at(&longer, 0.0)); ++i) {
+        longer.from = fmax(0.0, fmin(1.0, longer.from - (piece->to - piece->from)));
+    }
+    const CpGeomSide way = {cross_pad(&inner, &longer), crossing};
+    const double part = cp_geom_span(way);
+    const double angle = asin(fmin(1.0, (double)PAD_CURVE / fmax(1.0, part))) - ROUND_TURN;
+    const double most = 2.0 * part + 2.0 * POINT_BESIDE;
+    const double back = angle > 0.0 ? fmin(most, POINT_BESIDE / tan(angle / 2.0)) : most;
+    return (int64_t)ceil(2.0 * back);
+}
+
 static void cut_in_pad(CpMeasure *m, Chain *chain, const PadCopper *pad, CpMeasureRouteCut *cut)
 {
     const CpMeasureRouteLine *line = cp_measure_route_line(&m->route);
@@ -510,6 +582,7 @@ static void cut_in_pad(CpMeasure *m, Chain *chain, const PadCopper *pad, CpMeasu
     chain->unsure |= edge ? (unsigned)WAY_EARLY : 0U;
     cut->crossing = edge && pad->early ? point_of(line, inner) : cross_pad(pad, &piece);
     chain->unsure |= at_rough_edge(pad, cut->crossing) ? (unsigned)WAY_CURVES : 0U;
+    chain->back += at_round_edge(pad, cut->crossing) ? back_error(pad, &piece, cut->crossing) : 0;
     cp_measure_route_cut(&m->route, cut);
     chain->cuts++;
 }
@@ -520,6 +593,13 @@ static int64_t curve_of(unsigned way)
         return (int64_t)PAD_CURVE;
     }
     return (way & (unsigned)WAY_CORNER) != 0U ? (int64_t)PAD_TURNED : -(int64_t)PAD_TURNED;
+}
+
+/* The shape of a pad with round and cut corners has points for its arcs. */
+static bool has_rough_edge(const CpBoardCopper *copper)
+{
+    return (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM
+                  || (copper->chamfer != 0U && copper->round_ratio > 0.0));
 }
 
 /* Only a pad with its middle exactly at an end of the chain cuts it. */
@@ -538,7 +618,7 @@ static bool cut_pad(CpMeasure *m, Chain *chain, CpBoardRef ref)
         cp_measure_geom_failed(m, status);
         return false;
     }
-    const PadCopper shape = {&m->shapes, (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM),
+    const PadCopper shape = {&m->shapes, has_rough_edge(copper),
                              (bool)(fmod(pad->angle, 90.0) != 0.0),
                              (bool)((chain->way & (unsigned)WAY_EARLY) != 0U),
                              curve_of(chain->way)};
@@ -576,6 +656,7 @@ static bool chain_length(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureSu
     uint32_t arcs = 0U;
     chain->round++;
     chain->cuts = 0U;
+    chain->back = 0;
     chain->last[0] = none;
     chain->last[1] = none;
     build_chain(m, chain, first);
@@ -583,7 +664,8 @@ static bool chain_length(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureSu
     cut_vias(m, chain);
     const bool good = cut_pads(m, chain);
     length->total = cp_measure_route_length(&m->route, &arcs);
-    length->error = (int64_t)chain->cuts * (int64_t)CUT_ERROR + (int64_t)arcs * (int64_t)ARC_ERROR;
+    length->error = (int64_t)chain->cuts * (int64_t)CUT_ERROR + (int64_t)arcs * (int64_t)ARC_ERROR
+        + chain->back;
     if (m->route.full) {
         cp_measure_geom_failed(m, CP_GEOM_FULL);
     }
@@ -600,6 +682,22 @@ static int64_t distance(int64_t one, int64_t two)
     return one > two ? one - two : two - one;
 }
 
+/* Three vias have six orders. Start with each of them, in both directions. */
+static bool measure_orders(CpMeasure *m, Chain *chain, uint32_t first, const CpMeasureSum *sum,
+                           int64_t *order)
+{
+    bool good = true;
+    for (uint32_t i = 2U; good && chain->via_count > 2U && i < 2U * chain->via_count; ++i) {
+        CpMeasureSum other = {0, 0};
+        chain->way = i % 2U == 0U ? (unsigned)WAY_KICAD : (unsigned)WAY_REVERSE;
+        chain->first_via = chain->vias[i / 2U];
+        good = chain_length(m, chain, first, &other);
+        *order = larger(*order, distance(other.total, sum->total));
+    }
+    chain->first_via = 0U;
+    return good;
+}
+
 /* The length of a chain, with the differences of the ways that are possible in KiCad. */
 static bool measure_chain(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureSum *sum)
 {
@@ -614,6 +712,7 @@ static bool measure_chain(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureS
     chain->first_round = chain->round + 1U;
     chain->way = (unsigned)WAY_KICAD;
     chain->unsure = 0U;
+    chain->via_count = 0U;
     bool good = chain_length(m, chain, first, sum);
     const unsigned unsure = chain->unsure;
     const bool wrong = m->route.wrong;
@@ -627,6 +726,7 @@ static bool measure_chain(CpMeasure *m, Chain *chain, uint32_t first, CpMeasureS
             order = k < 2U ? order : larger(order, more);
         }
     }
+    good = (bool)(good && measure_orders(m, chain, first, sum, &order));
     sum->error += curves + order;
     m->route.wrong = wrong;
     return good;

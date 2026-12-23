@@ -8,6 +8,7 @@
 enum {
     REFERENCE_CAP = 32,
     LETTERS_CAP = 16,
+    MISSING_NAMES = 4,
     CASE_BIT = 32
 };
 
@@ -35,7 +36,7 @@ static bool part_has_uuid(const CpBoardIndex *index, uint32_t part, const char *
 
 void cp_measure_read_parts(CpMeasure *m)
 {
-    cp_measure_zero(m->part_table, sizeof m->part_table);
+    cp_measure_clear(m->part_table, sizeof m->part_table / sizeof m->part_table[0]);
     for (uint32_t i = 0U; i < m->index->counts.footprints; ++i) {
         char uuid[CP_OBL_UUID_CAP];
         if (!cp_board_text_copy(m->index, m->index->footprints[i].source.uuid, uuid, sizeof uuid)
@@ -90,6 +91,7 @@ static bool load_copper(const CpMeasure *m, CpMeasureObject *out, CpBoardKind ki
     }
     out->net = facts.net;
     out->part = facts.footprint;
+    cp_measure_need_uuid(&m->answer->needs, m->index, facts.source->uuid);
     return true;
 }
 
@@ -173,6 +175,7 @@ static bool reads_reference(CpOblRuleId rule)
     bool reads = false;
     switch (rule) {
     case CP_OBL_DECOUPLING_PIN_DISTANCE:
+    case CP_OBL_DECOUPLING_LOOP_INDUCTANCE:
     case CP_OBL_DECOUPLING_OWN_GROUND_VIA:
     case CP_OBL_DECOUPLING_THIN_CONNECTION:
     case CP_OBL_CRITICAL_SPACING:
@@ -184,6 +187,18 @@ static bool reads_reference(CpOblRuleId rule)
         break;
     }
     return reads;
+}
+
+/* A track or via without a net is not in the text of a net, so the answer needs its place. */
+static void read_free_object(CpMeasure *m, CpBoardRef ref)
+{
+    const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    CpBoardFacts facts;
+    if (ref.kind == CP_BOARD_KIND_ZONE) {
+        cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES);
+    } else if (cp_board_facts(m->index, ref, &facts)) {
+        cp_measure_reads_area(m, all, facts.box);
+    }
 }
 
 /* The answer ends if one of the objects changes. A part that is not there can come
@@ -199,8 +214,34 @@ static void read_object(CpMeasure *m, const CpMeasureObject *object)
                && object->object->role == CP_OBL_ROLE_REFERENCE
                && reads_reference(m->item->rule)) {
         cp_measure_reads_pins(m, object->net);
+    } else if (object->net == CP_BOARD_NONE) {
+        read_free_object(m, object->ref);
     } else {
         cp_measure_reads_net(m, object->net);
+    }
+}
+
+/* Name the first objects that are not on the board. The label of an object can be empty. */
+static void say_missing(CpMeasure *m)
+{
+    uint32_t missing = 0U;
+    for (uint32_t i = 0U; i < m->object_count; ++i) {
+        const CpOblObject *object = m->objects[i].object;
+        if (m->objects[i].found) {
+            continue;
+        }
+        missing++;
+        if (missing <= (uint32_t)MISSING_NAMES && object != NULL) {
+            const bool named = (bool)(object->name != NULL && object->name[0] != '\0');
+            cp_measure_say(m, object->kind == CP_OBL_OBJECT_NET ? "The net " : "The object ");
+            cp_measure_say_name(m, named ? object->name : object->uuid);
+            cp_measure_say(m, " is not on the board.");
+        }
+    }
+    if (missing > (uint32_t)MISSING_NAMES) {
+        cp_measure_say_count(m, missing - (uint32_t)MISSING_NAMES, "other object");
+        cp_measure_say(m, missing == (uint32_t)MISSING_NAMES + 1U ? " is not there."
+                                                                  : " are not there.");
     }
 }
 
@@ -218,6 +259,7 @@ void cp_measure_load_objects(CpMeasure *m)
         m->object_count++;
         read_object(m, out);
     }
+    say_missing(m);
     set_kinds(m);
 }
 

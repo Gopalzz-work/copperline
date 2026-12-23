@@ -1,4 +1,4 @@
-#include "measure_work.h"
+#include "measure_piece.h"
 #include <math.h>
 
 /* Straight distances between copper. */
@@ -65,13 +65,44 @@ static CpBoardLayer common_layer(const CpMeasure *m, CpBoardRef one, CpBoardRef 
     return (CpBoardLayer)CP_BOARD_NO_LAYER;
 }
 
+/* The way of the part of a pad by the edits of the fix. */
+static CpBoardPoint way_of_part(const CpMeasure *m, CpBoardRef ref)
+{
+    const uint32_t part = ref.kind == CP_BOARD_KIND_PAD ? m->index->pads[ref.index].footprint
+                                                        : CP_BOARD_NONE;
+    CpBoardPoint way = {0, 0};
+    for (uint32_t i = 0U; part != CP_BOARD_NONE && i < m->fix.count; ++i) {
+        CpBoardRef object;
+        if (m->fix.edits[i].kind == CP_MEASURE_EDIT_MOVE
+            && cp_measure_edit_object(m, &m->fix.edits[i], &object)
+            && object.kind == CP_BOARD_KIND_FOOTPRINT && object.index == part) {
+            way = cp_measure_apart(m->index->footprints[part].position, m->fix.edits[i].at);
+        }
+    }
+    return way;
+}
+
+/* The shapes of an object, at its new place if the edits count. */
+static bool read_shapes(CpMeasure *m, CpBoardRef ref, CpGeomShapes *list)
+{
+    cp_geom_shapes_clear(list);
+    if (!cp_measure_all_shapes(m, ref, list)) {
+        return false;
+    }
+    if (m->parts_moved) {
+        const CpBoardPoint way = way_of_part(m, ref);
+        for (uint32_t i = 0U; i < list->point_count; ++i) {
+            list->points[i] = cp_measure_moved(list->points[i], way);
+        }
+    }
+    return true;
+}
+
 bool cp_measure_gap(CpMeasure *m, CpBoardRef one, CpBoardRef two, CpMeasureGap *gap)
 {
     CpGeomGap next = no_gap;
     bool found = false;
-    cp_geom_shapes_clear(&m->shapes);
-    cp_geom_shapes_clear(&m->others);
-    if (!cp_measure_all_shapes(m, one, &m->shapes) || !cp_measure_all_shapes(m, two, &m->others)
+    if (!read_shapes(m, one, &m->shapes) || !read_shapes(m, two, &m->others)
         || !cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found)) {
         return false;
     }
@@ -134,33 +165,43 @@ typedef struct {
     CpBoardLayerSet near;
     CpBoardBox box; /* Of the subject. */
     CpMeasureGap *gap;
-    size_t compared;
+    bool compared; /* The subject has another object near. */
+    bool again;    /* A zone, or copper that is not known: see say_unknown. */
 } Look;
 
-/* The copper of the other object on the layers of the search. A zone can have a different
- * fill on each layer. */
-static bool read_near(CpMeasure *m, const Look *look, CpBoardRef other)
+/* The distance to the copper of the other object on the layers of the search. A zone can have a
+ * different fill on each layer. */
+static CpGeomStatus near_gap(CpMeasure *m, const Look *look, CpBoardRef other, CpGeomGap *gap,
+                             bool *found)
 {
+    CpGeomStatus status = CP_GEOM_OK;
     cp_geom_shapes_clear(&m->others);
-    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        if (cp_board_layer_has(look->near, (CpBoardLayer)i)
-            && !cp_measure_shapes(m, other, (CpBoardLayer)i, &m->others)) {
-            return false;
+    for (uint32_t i = 0U; status == CP_GEOM_OK && i < m->index->copper_count; ++i) {
+        const uint32_t first = m->others.shape_count;
+        if (cp_board_layer_has(look->near, (CpBoardLayer)i)) {
+            status = cp_geom_board_shapes(m->index, other, (CpBoardLayer)i, &m->others);
+            status = status == CP_GEOM_OK && m->others.shape_count == first
+                    && !cp_measure_add_wall(m, other, (CpBoardLayer)i, &m->others)
+                ? CP_GEOM_FULL : status;
         }
     }
-    return true;
+    for (uint32_t i = 0U; status == CP_GEOM_OK && i < m->shapes.shape_count; ++i) {
+        status = shape_gap(&m->shapes.shapes[i], &m->others, gap, found);
+    }
+    return status;
 }
 
 static void compare(CpMeasure *m, Look *look, CpBoardRef other)
 {
     CpGeomGap next = no_gap;
     bool found = false;
-    if (!read_near(m, look, other)
-        || !cp_measure_list_gap(m, &m->shapes, &m->others, &next, &found)) {
-        cp_measure_skipped(m, 1U);
+    const CpGeomStatus status = near_gap(m, look, other, &next, &found);
+    look->again = (bool)(look->again || status != CP_GEOM_OK || m->others.hatched > 0U
+                         || m->others.unfilled > 0U || other.kind == CP_BOARD_KIND_ZONE);
+    if (status != CP_GEOM_OK) {
         return;
     }
-    look->compared += found ? 1U : 0U;
+    look->compared = (bool)(look->compared || found);
     if (found && (!look->gap->found || next.distance < look->gap->distance)) {
         const CpMeasureGap better = {
             true, next.distance, next.from, next.to, look->layer, look->search->subject, other};
@@ -168,20 +209,51 @@ static void compare(CpMeasure *m, Look *look, CpBoardRef other)
     }
 }
 
+/* The object is on a net that counts. */
+static bool is_right(CpMeasure *m, const Look *look, uint32_t net)
+{
+    return (bool)(net != CP_BOARD_NONE
+                  && !(look->search->skip_marked && m->net_marks[net] == m->last_mark)
+                  && (look->search->kinds & (1U << (unsigned)cp_measure_net_kind(m, net))) != 0U);
+}
+
 /* Compare all objects of the right nets with a box in this distance. */
 static void compare_near(CpMeasure *m, Look *look, int64_t radius)
 {
     const CpBoardSearch search = {look->near, cp_measure_larger_box(look->box, radius)};
     CpBoardRef other = {CP_BOARD_KIND_NONE, 0U};
-    look->compared = 0U;
     while (cp_board_search_next(m->index, &search, &other)) {
         CpBoardFacts facts;
-        if (cp_board_facts(m->index, other, &facts) && facts.net != CP_BOARD_NONE
-            && !(look->search->skip_marked && m->net_marks[facts.net] == m->last_mark)
-            && (look->search->kinds & (1U << (unsigned)cp_measure_net_kind(m, facts.net))) != 0U
+        if (cp_board_facts(m->index, other, &facts) && is_right(m, look, facts.net)
             && !(look->gap->found
                  && cp_measure_box_gap(look->box, facts.box) >= (double)look->gap->distance)) {
             compare(m, look, other);
+        }
+    }
+}
+
+/* Say which copper is not known, now that the distance is there. Which farther objects the
+ * search compared depends on the order of the objects in the file, so they have no effect. */
+static void say_unknown(CpMeasure *m, const Look *look, int64_t distance)
+{
+    const CpBoardSearch search = {look->near, cp_measure_larger_box(look->box, distance)};
+    CpBoardRef other = {CP_BOARD_KIND_NONE, 0U};
+    while (cp_board_search_next(m->index, &search, &other)) {
+        CpBoardFacts facts;
+        CpGeomGap gap = no_gap;
+        bool found = false;
+        if (!cp_board_facts(m->index, other, &facts) || !is_right(m, look, facts.net)
+            || cp_measure_box_gap(look->box, facts.box) > (double)distance) {
+            continue;
+        }
+        bool known = true;
+        cp_geom_shapes_clear(&m->others);
+        for (uint32_t i = 0U; known && i < m->index->copper_count; ++i) {
+            known = (bool)(!cp_board_layer_has(look->near, (CpBoardLayer)i)
+                           || cp_piece_shapes(m, other, (CpBoardLayer)i, &m->others));
+        }
+        if (!known || !cp_measure_list_gap(m, &m->shapes, &m->others, &gap, &found)) {
+            cp_measure_skipped(m, 1U);
         }
     }
 }
@@ -199,19 +271,22 @@ static void look_around(CpMeasure *m, Look *look)
         radius *= RADIUS_STEP;
     }
     /* An object that is farther away cannot change the result. */
-    cp_measure_reads_area(m, look->near, cp_measure_larger_box(
-        look->box, look->gap->found ? look->gap->distance : INT32_MAX));
+    const int64_t distance = look->gap->found ? look->gap->distance : INT32_MAX;
+    cp_measure_reads_area(m, look->near, cp_measure_larger_box(look->box, distance));
+    if (look->again) {
+        say_unknown(m, look, distance);
+    }
 }
 
-size_t cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap)
+bool cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasureGap *gap)
 {
     CpBoardFacts facts;
-    size_t compared = 0U;
+    bool compared = false;
     if (!cp_board_facts(m->index, search->subject, &facts)) {
-        return 0U;
+        return false;
     }
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
-        Look look = {search, (CpBoardLayer)i, search->near, facts.box, gap, 0U};
+        Look look = {search, (CpBoardLayer)i, search->near, facts.box, gap, false, false};
         if (!cp_board_layer_has(search->on, look.layer)
             || !cp_board_layer_has(facts.layers, look.layer)) {
             continue;
@@ -222,10 +297,10 @@ size_t cp_measure_nearest(CpMeasure *m, const CpMeasureSearch *search, CpMeasure
             look.near.bits[look.layer / 64U] = 1ULL << (look.layer % 64U);
         }
         cp_geom_shapes_clear(&m->shapes);
-        if (cp_measure_shapes(m, search->subject, look.layer, &m->shapes)
+        if (cp_piece_shapes(m, search->subject, look.layer, &m->shapes)
             && m->shapes.shape_count > 0U) {
             look_around(m, &look);
-            compared += look.compared;
+            compared = (bool)(compared || look.compared);
         }
     }
     return compared;

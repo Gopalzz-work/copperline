@@ -7,6 +7,19 @@ enum {
     SHAPES_MAX = 512 /* More shapes are not compared with each other. */
 };
 
+bool cp_piece_shapes(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, CpGeomShapes *list)
+{
+    const uint32_t first = list->shape_count;
+    if (!cp_measure_shapes(m, ref, layer, list)) {
+        return false;
+    }
+    if (list->shape_count == first && !cp_measure_add_wall(m, ref, layer, list)) {
+        cp_measure_geom_failed(m, CP_GEOM_FULL);
+        return false;
+    }
+    return true;
+}
+
 void cp_piece_clear(CpMeasure *m)
 {
     CpMeasureCounted *kept = &m->counted[0];
@@ -21,7 +34,7 @@ bool cp_piece_add(CpMeasure *m, CpBoardRef ref, CpBoardLayer layer, const CpGeom
     CpMeasureCounted *kept = &m->counted[0];
     uint32_t count = kept->list.shape_count;
     const uint32_t first = count;
-    if (!cp_measure_shapes(m, ref, layer, &kept->list)) {
+    if (!cp_piece_shapes(m, ref, layer, &kept->list)) {
         kept->list.shape_count = first;
         return false;
     }
@@ -54,11 +67,6 @@ static uint32_t root_of(const CpMeasure *m, uint32_t shape)
     return root;
 }
 
-static bool is_via(const CpMeasure *m, uint32_t shape)
-{
-    return (bool)(m->counted[0].refs[shape].kind == CP_BOARD_KIND_VIA);
-}
-
 static uint32_t net_of(const CpMeasure *m, uint32_t shape)
 {
     CpBoardFacts facts;
@@ -83,10 +91,14 @@ static bool is_touching(const CpMeasure *m, Pair pair)
                   && gap.distance == 0);
 }
 
-static bool same_via(const CpMeasure *m, Pair pair)
+/* Two layers of one via, or of one pad with a plated hole. */
+static bool is_through(const CpMeasure *m, Pair pair)
 {
-    return (bool)(is_via(m, pair.one) && is_via(m, pair.two)
-                  && m->counted[0].refs[pair.one].index == m->counted[0].refs[pair.two].index);
+    const CpBoardRef one = m->counted[0].refs[pair.one];
+    const CpBoardRef two = m->counted[0].refs[pair.two];
+    CpGeomLink link;
+    return (bool)(one.kind == two.kind && one.index == two.index
+                  && cp_geom_board_link(m->index, one, &link));
 }
 
 /* The smallest number stays. */
@@ -102,8 +114,7 @@ static void join_before(CpMeasure *m, uint32_t shape)
 {
     for (uint32_t i = 0U; i < shape; ++i) {
         const Pair pair = {shape, i};
-        if (same_via(m, pair)
-            || (!is_via(m, shape) && !is_via(m, i) && is_touching(m, pair))) {
+        if (is_through(m, pair) || is_touching(m, pair)) {
             join(m, pair);
         }
     }
@@ -124,46 +135,15 @@ bool cp_piece_join(CpMeasure *m)
     return true;
 }
 
-/* A shape of a via touches other copper of its net. */
-static bool touches_piece(const CpMeasure *m, uint32_t shape)
-{
-    bool touches = false;
-    for (uint32_t i = 0U; !touches && i < m->counted[0].list.shape_count; ++i) {
-        const Pair pair = {shape, i};
-        touches = (bool)(!is_via(m, i) && is_touching(m, pair));
-    }
-    return touches;
-}
-
-/* One of the shapes of the via belongs to a piece. */
-static bool has_piece(const CpMeasure *m, uint32_t via)
-{
-    bool found = false;
-    for (uint32_t i = 0U; !found && i < m->counted[0].list.shape_count; ++i) {
-        const Pair pair = {via, i};
-        found = (bool)(same_via(m, pair) && touches_piece(m, i));
-    }
-    return found;
-}
-
 bool cp_piece_next(const CpMeasure *m, uint32_t *shape)
 {
-    while (*shape < m->counted[0].list.shape_count) {
-        if (root_of(m, *shape) == *shape && (!is_via(m, *shape) || !has_piece(m, *shape))) {
-            return true;
-        }
+    while (*shape < m->counted[0].list.shape_count && root_of(m, *shape) != *shape) {
         *shape += 1U;
     }
-    return false;
+    return (bool)(*shape < m->counted[0].list.shape_count);
 }
 
 bool cp_piece_has(const CpMeasure *m, uint32_t piece, uint32_t shape)
 {
-    const uint32_t root = root_of(m, piece);
-    bool has = (bool)(root_of(m, shape) == root);
-    for (uint32_t i = 0U; !has && is_via(m, shape) && i < m->counted[0].list.shape_count; ++i) {
-        const Pair pair = {shape, i};
-        has = (bool)(root_of(m, i) == root && !is_via(m, i) && is_touching(m, pair));
-    }
-    return has;
+    return (bool)(root_of(m, shape) == root_of(m, piece));
 }

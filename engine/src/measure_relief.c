@@ -54,17 +54,17 @@ static void look_along(CpMeasure *m, Look *look, uint32_t ray)
 
 bool cp_measure_relief(CpMeasure *m, CpBoardRef pad, CpBoardLayer layer, CpMeasureRelief *relief)
 {
-    const CpMeasureRelief none = {.layer = layer};
+    const CpMeasureRelief none = {.layer = layer, .closed = true};
     const CpBoardCopper *copper = cp_board_copper_at(m->index, pad, layer);
     CpBoardFacts facts;
-    Look look = {.pad = m->shapes, .cover = {.pair = {CP_BOARD_NONE, CP_BOARD_NONE}}};
+    Look look = {.pad = m->shapes};
     *relief = none;
     if (copper == NULL || !cp_board_facts(m->index, pad, &facts)) {
         return true;
     }
     cp_geom_shapes_clear(&look.pad);
     if (!cp_measure_shapes(m, pad, layer, &look.pad)
-        || !cp_measure_cover(m, facts.net, layer, &look.cover)) {
+        || !cp_measure_cover(m, facts.net, layer, NULL, &look.cover)) {
         return false;
     }
     look.mesh = look.cover.mesh;
