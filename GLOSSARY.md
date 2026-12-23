@@ -15,6 +15,19 @@ _Avoid_: Design brief
 **Net class**:
 A group of nets that share routing settings, such as track width and clearance.
 
+**Layout obligation**:
+One measurable statement about the finished board, with a limit, the source of that limit and a checker.
+
+**Layout profile**:
+A versioned list of default layout limits with cited sources. An engineer adopts it for a project.
+
+**Canary rule**:
+A custom rule that must report a violation on a test copy. It proves that KiCad loaded the rules file.
+
+**KiCad proof**:
+A result that the selected `kicad-cli` build confirmed on a copy of the exact board revision.
+_Avoid_: Native check
+
 **Schematic approval**:
 A person's acceptance of a specific schematic, its electrical constraints and the evidence from its checks.
 An electrical change invalidates the approval for the affected design.
