@@ -109,6 +109,7 @@ void cp_context_init(CpContext *context)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = NULL;
     cp_error_clear(&context->error);
 }
 
@@ -156,7 +157,9 @@ CpReadStatus cp_project_read_bounded(const char *root, const char *path,
 static bool locate_directory(CpContext *context, const char *canonical,
                              CpError *error)
 {
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread, this function does not
+     * call itself, and it reads only the names that this listing wrote. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names(canonical, names,
                                                CP_MAX_SCAN_ENTRIES, &listed);
@@ -283,9 +286,9 @@ static bool project_file_ready(CpContext *context, CpError *error)
 bool cp_project_locate(CpContext *context, const char *input, CpError *error)
 {
     char canonical[CP_PATH_CAP];
-    if (!cp_printable(input)) {
+    if (!cp_platform_path_ok(input)) {
         set_input_error(error, "invalid_project_path",
-            "Project path contains characters outside the supported printable range.",
+            "The project path is not valid text for this platform.",
             "Pass the path to a local KiCad project directory or .kicad_pro file.");
         return false;
     }
@@ -293,6 +296,13 @@ bool cp_project_locate(CpContext *context, const char *input, CpError *error)
         set_input_error(error, "missing_project",
             "Project path does not exist or cannot be resolved.",
             "Pass the path to a local KiCad project directory or .kicad_pro file.");
+        return false;
+    }
+    if (context->allowed_root != NULL
+        && !cp_platform_is_within(context->allowed_root, canonical)) {
+        set_input_error(error, "path_escape",
+            "The project resolves outside the allowed root directory.",
+            "Keep the project inside the allowed root directory.");
         return false;
     }
     CpFileKind kind = cp_platform_path_kind(canonical);
@@ -489,7 +499,7 @@ static bool read_sheet_relative(CpContext *context, const char *relative, size_t
             set_close_error(&context->error);
         } else if (status == CP_READ_LIMIT) {
             fail_input(context, "limit_exceeded",
-                "A schematic sheet exceeds the documented 128 KiB read budget.");
+                "A schematic sheet exceeds the documented 16 MiB read budget.");
         } else {
             fail_input(context, status == CP_READ_MISSING ? "missing_sheet"
                                                            : "unreadable_sheet",
@@ -509,10 +519,10 @@ static bool add_net_name(CpContext *context, const char *name)
     }
     if (context->net_count >= CP_MAX_NETS) {
         fail_input(context, "limit_exceeded",
-            "The project exceeds the documented 64 unique net budget.");
+            "The project exceeds the documented 1,024 unique net budget.");
         return false;
     }
-    if (!cp_copy(context->net_names[context->net_count], CP_NAME_CAP, name)) {
+    if (!cp_copy(context->net_names[context->net_count], CP_TEXT_CAP, name)) {
         fail_input(context, "limit_exceeded", "A net name exceeds the name budget.");
         return false;
     }
@@ -595,7 +605,7 @@ static bool append_child_sheet(CpContext *context, size_t parent,
         return false;
     }
     CpSheetRecord *record = &context->sheets[context->sheet_count];
-    copy_into(record->name, CP_NAME_CAP, child->name);
+    copy_into(record->name, CP_TEXT_CAP, child->name);
     copy_into(record->file, CP_SHEET_FILE_CAP, resolved);
     copy_into(record->uuid, CP_UUID_CAP, child->uuid);
     record->file_uuid[0] = '\0';
@@ -623,7 +633,7 @@ static bool append_children(CpContext *context, size_t index,
 {
     if (context->sheet_count + parsed->child_count > CP_MAX_SHEETS) {
         fail_input(context, "limit_exceeded",
-            "The project exceeds the documented 32 sheet budget.");
+            "The project exceeds the documented 256 sheet budget.");
         return false;
     }
     for (size_t i = 0U; i < parsed->child_count; ++i) {
@@ -655,7 +665,7 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     if (!read_sheet_relative(context, context->sheets[index].file, &len)) {
         return false;
     }
-    ParsedChildSheet children[CP_MAX_SHEETS];
+    ParsedChildSheet *children = context->children;
     size_t part_start = context->part_count;
     size_t label_start = context->label_count;
     ParsedPart *parts = part_start < CP_MAX_PARTS
@@ -665,7 +675,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     SheetParseResult parsed = {.version = 0U, .uuid = {0}, .children = children,
         .child_count = 0U, .child_cap = CP_MAX_SHEETS,
         .parts = parts, .part_count = 0U, .part_cap = CP_MAX_PARTS - part_start,
-        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start};
+        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start,
+        .connection_hash = 0U, .connection_count = 0U};
     CpSexprStatus status = cp_sheet_parse(context->sheet_buffer, len,
                                           context->sheets[index].path, &parsed);
     if (status != CP_SEXPR_OK) {
@@ -683,6 +694,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     }
     copy_into(context->sheets[index].file_uuid, CP_UUID_CAP, parsed.uuid);
     context->sheets[index].format_version = parsed.version;
+    context->sheets[index].connection_hash = parsed.connection_hash;
+    context->sheets[index].connection_count = parsed.connection_count;
     size_t new_part_count = part_start + parsed.part_count;
     size_t new_label_count = label_start + parsed.label_count;
     for (size_t i = part_start; i < new_part_count && i < CP_MAX_PARTS; ++i) {
@@ -706,7 +719,7 @@ static bool inspect_sheets(CpContext *context, CpSheetFormatMode mode)
     context->label_count = 0U;
     context->net_count = 0U;
     CpSheetRecord *root = &context->sheets[0];
-    copy_into(root->name, CP_NAME_CAP, context->project_name);
+    copy_into(root->name, CP_TEXT_CAP, context->project_name);
     copy_into(root->file, CP_SHEET_FILE_CAP, context->root_file);
     copy_into(root->page, sizeof root->page, "1");
     root->parent_index = -1;
@@ -815,12 +828,13 @@ int cp_inspect_run(CpContext *context, const CpInspectRequest *request)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = request->allowed_root;
     if (request->part_query != NULL) {
         context->selection_kind = CP_SELECT_PART;
-        copy_into(context->selection_query, CP_NAME_CAP, request->part_query);
+        copy_into(context->selection_query, CP_TEXT_CAP, request->part_query);
     } else if (request->net_query != NULL) {
         context->selection_kind = CP_SELECT_NET;
-        copy_into(context->selection_query, CP_NAME_CAP, request->net_query);
+        copy_into(context->selection_query, CP_TEXT_CAP, request->net_query);
     }
     if (!cp_project_open(context, request->project_path,
                          CP_SHEET_FORMATS_EXACT, &context->error)) {

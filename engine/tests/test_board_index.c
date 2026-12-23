@@ -261,11 +261,38 @@ static void test_copper_states(void)
     const CpBoardVia *via = &board_index.vias[object("v7").index];
     check((bool)(via->drills.size == 800000 && box_is(via->box, drilled)),
           "the box contains a back drill that is larger than the via");
+    check((bool)(via->drills.tertiary && !board_index.pads[object("p9").index].drills.tertiary),
+          "the size of a tertiary drill");
     check(state_of("p6", 4U) == CP_BOARD_COPPER_NONE, "a mask layer has no copper");
     check(cp_board_copper_at(&board_index, object("p6"), 4U) != NULL,
           "a mask opening has the outline of the pad");
     check((bool)(cp_board_facts(&board_index, object("p7"), &facts)
                  && cp_board_layer_has(facts.layers, 6U)), "a pad with only paste");
+    cp_board_workspace_release(&board);
+}
+
+/* KiCad 10.0.9 gives each plated hole copper on all copper layers. */
+static void test_plated_layers(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers F.Cu B.Cu F.Mask) (uuid \"a1\"))\n"
+        "(pad 2 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers F.Mask) (uuid \"a2\"))\n"
+        "(pad 3 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers In1.Cu) (remove_unused_layers yes) (keep_end_layers yes) (uuid \"a3\"))\n"
+        "(pad 4 np_thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers F.Cu B.Cu) (uuid \"a4\"))\n"
+        "(pad 5 smd circle (at 0 0) (size 2 2) (layers F.Cu) (uuid \"a5\")))\n";
+    if (!open_body(body)) {
+        check(false, "open the board with plated holes");
+        return;
+    }
+    expect_states("a1", "++++");
+    expect_states("a2", "++++");
+    expect_states("a3", "+??+");
+    expect_states("a4", "+--+");
+    expect_states("a5", "+---");
+    check((bool)(cp_board_layer_has(board_index.pads[0].layers, 4U)
+                 && !cp_board_layer_has(board_index.pads[2].layers, 4U)),
+          "a plated hole keeps its other layers");
     cp_board_workspace_release(&board);
 }
 
@@ -1101,6 +1128,7 @@ int main(int argc, char **argv)
     }
     test_fixture();
     test_copper_states();
+    test_plated_layers();
     test_texts();
     test_names();
     test_nets();

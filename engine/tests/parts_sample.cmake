@@ -1,10 +1,35 @@
 cmake_policy(SET CMP0054 NEW)
 # Copy the files that register and build the engine, and add a synthetic part to
-# the copy. The part needs new files only.
+# the copy. The part needs new files only. The copy has only the parts after the
+# root, so the time of the tests does not grow with the number of parts. The
+# loader names the files of the other parts, which no list has now. They go too.
 function(cp_parts_copy source_dir root)
   file(COPY "${source_dir}/CMakeLists.txt" "${source_dir}/CMakePresets.json"
     "${source_dir}/engine" "${source_dir}/profiles" DESTINATION "${root}")
   file(COPY "${source_dir}/.github/checks" DESTINATION "${root}/.github")
+  file(GLOB others "${root}/engine/parts/*.cmake" "${root}/engine/coverage/*.json")
+  foreach(part IN LISTS ARGN)
+    list(FILTER others EXCLUDE REGEX "/${part}[.](cmake|json)$")
+  endforeach()
+  file(REMOVE ${others})
+  # A script can name a file that is only for this script, so repeat the check.
+  foreach(round RANGE 5)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DLIST=parts
+        -P "${root}/.github/checks/parts.cmake"
+      RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    string(REGEX MATCHALL "[a-z0-9_]+" parts "${out}")
+    if(result EQUAL 0 AND parts STREQUAL "${ARGN}")
+      return()
+    endif()
+    string(REGEX REPLACE "[ \r\n]+" " " err "${err}")
+    if(NOT err MATCHES "\\(unregistered_file\\): [^:]*: (.*)[.] A name after")
+      break()
+    endif()
+    string(REPLACE ", " ";" files "${CMAKE_MATCH_1}")
+    list(TRANSFORM files PREPEND "${root}/")
+    file(REMOVE_RECURSE ${files})
+  endforeach()
+  message(FATAL_ERROR "The copy with only the parts (${ARGN}) is not complete: ${result} ${out} ${err}")
 endfunction()
 
 function(cp_parts_add_sample root)
@@ -21,7 +46,10 @@ copperline_part(zz_sample
     HEADER engine/src/zz_sample.h
     HANDLER cp_zz_inspect_run
     ACCEPTS cp_zz_inspect_accepts
-    USAGE "inspect zz-sample [--one [--two]]"
+    USAGE
+      "inspect zz-sample [--one [--two]]"
+      "inspect zz-more <file> --part REF | --net NAME"
+      "inspect zz-more <file> [--all]"
   FUZZ zz-sample
     FILES engine/tests/fuzz_zz_sample.c
     FUNCTION cp_fuzz_zz_sample

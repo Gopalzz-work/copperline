@@ -1,10 +1,27 @@
 # Add the parts of engine/parts to the targets and tests of CMakeLists.txt.
 include("${CMAKE_CURRENT_LIST_DIR}/CopperlineParts.cmake")
 
-option(COPPERLINE_BOARD_TESTS "Register the tests of engine/parts" ON)
+option(COPPERLINE_BOARD_PARTS "Build and test engine/parts" ON)
 set(_cp_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 list(LENGTH CP_PARTS _cp_part_count)
 message(STATUS "Copperline parts: ${_cp_part_count} (${CP_PARTS})")
+
+# Only the preset of the local verifier uses OFF. The loader above has checked
+# the part files also in that case. parts.sh compares the numbers in this message.
+if(NOT COPPERLINE_BOARD_PARTS)
+  set(_cp_left_out ${CP_PART_CASES_POSIX})
+  if(WIN32)
+    set(_cp_left_out ${CP_PART_CASES_WINDOWS})
+  endif()
+  list(LENGTH CP_PART_SOURCES _cp_source_count)
+  list(LENGTH _cp_left_out _cp_case_count)
+  list(LENGTH CP_PART_FUZZ_MODES _cp_mode_count)
+  list(JOIN _cp_left_out " " _cp_left_out)
+  message(STATUS "Board parts NOT BUILT and NOT TESTED: ${_cp_source_count} sources, ${_cp_case_count} tests, ${_cp_mode_count} fuzz modes (COPPERLINE_BOARD_PARTS=OFF): ${_cp_left_out}")
+  foreach(_cp_list SOURCES CONFIGURES PROGRAMS CASES FUZZ_MODES COMMANDS)
+    set(CP_PART_${_cp_list} "")
+  endforeach()
+endif()
 
 foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
   include("${CMAKE_CURRENT_SOURCE_DIR}/${_cp_file}")
@@ -18,12 +35,24 @@ set(_cp_headers "")
 set(_cp_functions "")
 set(_cp_next cp_parts_run_none)
 set(_cp_usage "")
+set(_cp_recovery "")
+set(_cp_named "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
   list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
   foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
+    # The usage error of main.c names its own commands. It must also name each
+    # new one, one time and without the options. All leading words are the
+    # command, so "inspect view" is new when main.c has only "inspect".
+    string(REGEX MATCH "^[a-z][a-z0-9_-]*( [a-z][a-z0-9_-]*)*" _cp_words "${_cp_line}")
+    if(NOT _cp_words IN_LIST _cp_named
+       AND NOT CP_SHARED_MAIN MATCHES "copperline ${_cp_words}[^a-z0-9_-]")
+      list(APPEND _cp_named "${_cp_words}")
+      string(REGEX REPLACE " [[|-].*" "" _cp_line "${_cp_line}")
+      string(APPEND _cp_recovery " \\\n    \" | copperline ${_cp_line}\"")
+    endif()
   endforeach()
 endforeach()
 # C needs a function before its first call, so the last command comes first.
@@ -69,6 +98,9 @@ static const char *const cp_parts_usage[] = {
 @_cp_usage@    NULL
 };
 
+/* The commands that main.c does not have, for its usage error. */
+#define CP_PARTS_RECOVERY \"\"@_cp_recovery@
+
 /* No part accepts the arguments, so main.c handles them. */
 static bool cp_parts_run_none(int argc, char **argv, FILE *out, int *status)
 {
@@ -93,15 +125,21 @@ static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
 ")
 target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
 
-set(_cp_part_targets copperline_core)
-if(BUILD_TESTING)
-  list(APPEND _cp_part_targets copperline-fault-cli)
-endif()
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
-foreach(_cp_target IN LISTS _cp_part_targets)
-  target_sources(${_cp_target} PRIVATE ${_cp_absolute})
-endforeach()
+target_sources(copperline_core PRIVATE ${_cp_absolute})
+# As in CMakeLists.txt, the fault program compiles only the sources with a fault
+# hook again. The bundled verifier reads at most 256 compile entries.
+if(BUILD_TESTING)
+  foreach(_cp_source IN LISTS _cp_absolute)
+    file(STRINGS "${_cp_source}" _cp_fault_hook
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+    if(_cp_fault_hook)
+      target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
+    endif()
+  endforeach()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cp_absolute})
+endif()
 
 # Engine sources can call functions of the math library. Some test programs
 # compile engine sources and do not use copperline_core.
@@ -121,7 +159,7 @@ if(NOT BUILD_TESTING)
 endif()
 
 # The fuzz program calls the function of a part for the modes that it does not
-# know. A shared test runs all modes, also without the tests of the parts.
+# know. A shared test runs all modes that this build has.
 set(_cp_prototypes "")
 set(_cp_rows "")
 foreach(_cp_name IN LISTS CP_PART_FUZZ_MODES)
@@ -150,16 +188,8 @@ static const CpPartsFuzzMode cp_parts_fuzz_modes[] = {
 target_include_directories(copperline-fuzz-parser PRIVATE
   engine/tests "${_cp_generated}")
 
-if(NOT COPPERLINE_BOARD_TESTS)
-  set(_cp_left_out ${CP_PART_CASES_POSIX})
-  if(WIN32)
-    set(_cp_left_out ${CP_PART_CASES_WINDOWS})
-  endif()
-  list(LENGTH _cp_left_out _cp_count)
-  list(JOIN _cp_left_out " " _cp_left_out)
-  message(STATUS "NOT RUN: ${_cp_count} board tests (COPPERLINE_BOARD_TESTS=OFF): ${_cp_left_out}")
-  return()
-endif()
+set_property(TEST fuzz_replay APPEND PROPERTY ENVIRONMENT
+  "COPPERLINE_BOARD_PARTS=$<BOOL:${COPPERLINE_BOARD_PARTS}>")
 
 # A program can be a stub that the engine starts, so it gets the platform
 # definitions of copperline-kicad-stub.
@@ -250,14 +280,10 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
   set_tests_properties(${_cp_name} PROPERTIES
     FIXTURES_REQUIRED installed_cli
     TIMEOUT ${CP_CASE_${_cp_name}_TIMEOUT} LABELS "${_cp_labels}")
-endforeach()
-
-# KiCad programs share one lock file in the temporary directory. Two at the same
-# time can write a warning that these tests do not accept.
-get_property(_cp_tests DIRECTORY PROPERTY TESTS)
-foreach(_cp_name IN LISTS _cp_tests)
-  get_test_property(${_cp_name} LABELS _cp_labels)
-  if("real-kicad" IN_LIST _cp_labels)
-    set_tests_properties(${_cp_name} PROPERTIES RESOURCE_LOCK kicad_cli)
+  # KiCad programs share one lock file in the temporary directory. Two at the
+  # same time can write a warning that these cases do not accept. No other test
+  # runs at the same time, so the other KiCad tests need no property for this.
+  if(_cp_real)
+    set_tests_properties(${_cp_name} PROPERTIES RUN_SERIAL ON)
   endif()
 endforeach()

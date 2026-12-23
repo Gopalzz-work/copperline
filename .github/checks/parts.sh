@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Check the tests of engine/parts apart from the other tests.
 # Usage:
-#   parts.sh not-run <normal-log> <test-log>
-#     The local verifier leaves these tests out. Confirm that its build has their
-#     sources, that its output says NOT RUN with their number, and that its test
-#     log has none of them.
+#   parts.sh not-run <normal-log> <test-log>...
+#     The local verifier leaves out engine/parts. Confirm that its build log says
+#     NOT BUILT and NOT TESTED with the numbers of sources, tests and fuzz modes,
+#     that it compiled no part source, and that no test log has a part case.
 #   parts.sh run <build-directory>
-#     Run only these tests and require every case.
+#     Require a build with each part source. Run only the tests of the parts and
+#     require every case.
 #   parts.sh hosted <copperline-executable>
 #     Run the hosted scripts, such as board-demos.sh.
 set -euo pipefail
@@ -18,33 +19,46 @@ fail() {
   echo "engine parts failure: $*" >&2
   exit 1
 }
-[[ $# -ge 2 ]] || fail "usage: parts.sh not-run|run|hosted <path> [<path>]"
+[[ $# -ge 2 ]] || fail "usage: parts.sh not-run|run|hosted <path>..."
 list() { cmake "-DLIST=$1" -P "$root/.github/checks/parts.cmake" | tr -d '\r'; }
 
 case "$1" in
   not-run)
     normal_log="$2"
-    test_log="${3:?the test log is required}"
+    test_logs=("${@:3}")
+    [[ ${#test_logs[@]} -gt 0 ]] || fail "the test logs are required"
+    for log in "$normal_log" "${test_logs[@]}"; do
+      [[ -s "$log" ]] || fail "missing or empty log: ${log}"
+    done
     sources="$(list sources)"
     cases="$(list cases)"
     [[ -n "$sources" && -n "$cases" ]] || fail "no part has sources and tests"
-    for source in $sources; do
-      grep -Fq "$source" "$normal_log" \
-        || fail "the build log does not have the source ${source}"
-    done
-    count="$(printf '%s\n' "$cases" | wc -l | tr -d '[:space:]')"
-    notice="NOT RUN: ${count} board tests"
-    grep -Fq -- "$notice" "$normal_log" \
+    count() { grep -c . || true; }
+    notice="Board parts NOT BUILT and NOT TESTED: $(count <<< "$sources") sources"
+    notice="${notice}, $(count <<< "$cases") tests, $(list fuzz-modes | count) fuzz modes"
+    grep -Fq -- "-- ${notice} (" "$normal_log" \
       || fail "the build log does not have '${notice}'"
-    for name in $cases; do
-      if grep -Eq "Test[[:space:]]+#[0-9]+:[[:space:]]+${name}[[:space:]]" "$test_log"; then
-        fail "the test log has the case ${name}, but its tests are left out"
+    for source in $sources; do
+      if grep -Fq "$source" "$normal_log"; then
+        fail "the build log has the source ${source}, but the parts are left out"
       fi
     done
-    echo "c-cpp local: ${notice}. A separate step must run them."
+    for name in $cases; do
+      if grep -Eq "Test[[:space:]]+#[0-9]+:[[:space:]]+${name}[[:space:]]" "${test_logs[@]}"; then
+        fail "a test log has the case ${name}, but the parts are left out"
+      fi
+    done
+    echo "c-cpp local: ${notice}. A separate step must build and test them."
     ;;
   run)
     build="$2"
+    grep -Eq '^COPPERLINE_BOARD_PARTS:BOOL=(ON|1|TRUE)$' "$build/CMakeCache.txt" \
+      || fail "the build ${build} does not have COPPERLINE_BOARD_PARTS=ON"
+    commands="$build/compile_commands.json"
+    [[ -s "$commands" ]] || fail "configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+    for source in $(list sources); do
+      grep -Fq "/${source}\"" "$commands" || fail "the build does not have ${source}"
+    done
     mkdir -p "$out"
     rm -f -- "$out/junit.xml" "$out/junit-check.json"
     level="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"

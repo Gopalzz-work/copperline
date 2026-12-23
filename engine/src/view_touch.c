@@ -272,8 +272,11 @@ static CpViewSolid whole_box(CpBoardBox box)
     return solid;
 }
 
-bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpViewSolid *solid)
+bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer,
+                        CpViewSolid *solid)
 {
+    const CpBoardDrills *drills = ref.kind == CP_BOARD_KIND_VIA
+        ? &index->vias[ref.index].drills : &index->pads[ref.index].drills;
     Placement placement = {{0, 0}, 0.0};
     CpBoardPoint size = {0, 0};
     if (ref.kind == CP_BOARD_KIND_VIA) {
@@ -285,6 +288,10 @@ bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpViewSolid *
         placement.center = pad->position;
         placement.angle = pad->angle;
         size = pad->drill;
+    }
+    if (cp_board_layer_has(drills->layers, layer) && !drills->tertiary) {
+        size.x = drills->size;
+        size.y = drills->size;
     }
     size.y = size.y > 0 ? size.y : size.x;
     *solid = oval(&placement, size);

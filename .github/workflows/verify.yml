@@ -91,7 +91,7 @@ jobs:
             fi
           }
           set +e
-          ./checker/c-cpp local --project . --json \
+          CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
           status=$?
           set -e
@@ -121,7 +121,33 @@ jobs:
             exit 1
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-            json_parse.c report.c text.c; do
+            json_parse.c json_scan.c circuit_json.c circuit_graph.c \
+            circuit_values.c circuit_inspect.c circuit_report.c report.c text.c \
+            roundtrip.c requirements.c requirements_units.c requirements_eval.c \
+            requirements_trace.c requirements_json.c \
+            requirements_operation.c requirements_report.c \
+            requirements_cli.c \
+            json_tree.c json_write.c part_record.c part_check.c \
+            kicad_library.c part_match.c part_binding.c part_search.c \
+            part_resolve.c part_report.c part_cli.c \
+            requirements_input.c sink.c mcp_message.c mcp_path.c \
+            mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
+            mcp_cli.c stock_time.c stock_record.c stock_live.c \
+            stock_check.c stock_report.c stock_cli.c \
+            reference_math.c reference_json.c reference_pattern.c \
+            reference_design.c reference_check.c reference_binding.c \
+            reference_run.c reference_report.c reference_circuit.c \
+            reference_cli.c \
+            part_import_input.c part_import_convert.c \
+            part_import_compare.c part_import.c part_import_report.c \
+            part_import_cli.c \
+            uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
+            schem_model.c symbol_children.c schem_define.c schem_source.c \
+            schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c \
+            sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
+            schem_files.c schem_report.c schem_cli.c sexpr_walk.c \
+            relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c \
+            relayout_report.c relayout_run.c relayout_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -129,10 +155,12 @@ jobs:
             fi
           done
           for case in production_install production_cleanup unit_path_join \
-            installed_inspect_synthetic installed_tested_builds \
             unit_profile_data fuzz_replay unit_coverage_gate \
             unit_junit_check unit_qualification_gate unit_workflow_policy \
-            unit_script_policy installed_qualification \
+            unit_script_policy unit_test_parts json_scan_unit circuit_json_focused \
+            circuit_json_inspect circuit_builder_contract \
+            installed_qualification installed_inspect_synthetic \
+            installed_circuit_json installed_tested_builds \
             installed_input_preservation \
             installed_s6_missing_cli installed_s6_unsupported_version \
             installed_s6_missing_symbols installed_s6_missing_footprints \
@@ -143,8 +171,29 @@ jobs:
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
             installed_settings installed_roundtrip_synthetic \
-            installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults; do
+            installed_roundtrip_upgrade_synthetic \
+            installed_roundtrip_shared_sheets \
+            installed_unicode_texts \
+            installed_roundtrip_line_endings \
+            installed_roundtrip_integrity installed_posix_descriptors \
+            unit_cmake_config unit_posix_faults \
+            installed_requirements_cli unit_json_scan unit_requirements \
+            unit_requirements_json unit_requirements_operation \
+            unit_requirements_cli unit_requirements_fixtures \
+            unit_requirements_operation_fixtures \
+            unit_part_record unit_part_library installed_part_evidence \
+            installed_part_review \
+            unit_mcp unit_mcp_server installed_mcp \
+            installed_mcp_session unit_stock installed_stock \
+            unit_reference installed_reference installed_reference_parts \
+            installed_reference_review \
+            unit_part_import \
+            installed_part_import \
+            unit_schematic unit_schematic_read unit_schematic_random \
+            unit_schematic_layout \
+            unit_schematic_path \
+            installed_schematic installed_schematic_review \
+            unit_relayout installed_relayout; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -314,7 +363,7 @@ jobs:
           sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
-      - name: Install exact KiCad 10.0.8 for production verification
+      - name: Install exact KiCad 10.0.9 for production verification
         if: matrix.check == 'verify'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
@@ -433,7 +482,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install exact KiCad 10.0.8 and official libraries
+      - name: Install exact KiCad 10.0.9 and official libraries
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
         run: |
@@ -458,15 +507,44 @@ jobs:
           name: production-evidence
           path: |
             evidence/local.json
+            evidence/local-other.json
+            evidence/local-real-kicad.json
             evidence/local.err
             evidence/local-diagnostics.log
             evidence/production/
             evidence/parts/
           if-no-files-found: error
 
+  authoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Install the pinned packages without package scripts
+        run: npm ci --ignore-scripts --prefix adapters/tscircuit
+      - name: Test the optional tscircuit adapter in isolation
+        run: bash .github/checks/authoring.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authoring
+          path: evidence/authoring/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -478,9 +556,11 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
+          AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success
+          test "$AUTHORING" = success

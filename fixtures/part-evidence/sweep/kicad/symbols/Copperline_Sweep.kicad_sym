@@ -1,0 +1,126 @@
+(kicad_symbol_lib
+	(version 20251024)
+	(generator "kicad_symbol_editor")
+	(generator_version "10.0")
+	(symbol "CPJ10"
+		(property "Reference" "J" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPJ10" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:RJ_No_Pad_7" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPJ10_1_1"
+			(pin passive line (at 0.0 0.00 0) (length 2.54) (name "TD+" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 2.54 0) (length 2.54) (name "TD-" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 5.08 0) (length 2.54) (name "RD+" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 7.62 0) (length 2.54) (name "TCT" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 10.16 0) (length 2.54) (name "RCT" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 12.70 0) (length 2.54) (name "RD-" (effects (font (size 1.27 1.27)))) (number "6" (effects (font (size 1.27 1.27)))))
+			(pin no_connect line (at 0.0 15.24 0) (length 2.54) (name "NC" (effects (font (size 1.27 1.27)))) (number "7" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 17.78 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "8" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 20.32 0) (length 2.54) (name "" (effects (font (size 1.27 1.27)))) (number "SH" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPJ11"
+		(extends "CPJ10")
+		(property "Value" "CPJ11" (at 0 0 0) (effects (font (size 1.27 1.27))))
+	)
+	(symbol "CPD20"
+		(property "Reference" "D" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPD20" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:TO220_2" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPD20_1_1"
+			(pin passive line (at 0.0 0.00 0) (length 2.54) (name "K" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 2.54 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin no_connect line (at 0.0 5.08 0) (length 2.54) (name "NC" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPQ30"
+		(property "Reference" "Q" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPQ30" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:SOT23" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPQ30_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin open_collector line (at 0.0 2.54 0) (length 2.54) (name "C" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin open_emitter line (at 0.0 5.08 0) (length 2.54) (name "E" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin open_collector line (at 0.0 7.62 0) (length 2.54) (name "C" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPT40"
+		(property "Reference" "T" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPT40" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:SOT23" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPT40_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin output line (at 0.0 2.54 0) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 5.08 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0.0 7.62 0) (length 2.54) (name "Case" (effects (font (size 1.27 1.27)))) (number "MP" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPR50"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPR50" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:DFN4_EP" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPR50_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "EN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 2.54 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin power_out line (at 0.0 5.08 0) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin input line (at 0.0 7.62 0) (length 2.54) (name "FB" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 10.16 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "0" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPR60"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPR60" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:DFN4_EP" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPR60_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "EN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 2.54 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin power_out line (at 0.0 5.08 0) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 7.62 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPS70"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPS70" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:SOT23" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPS70_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin output line (at 0.0 2.54 0) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 5.08 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPW80"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPW80" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:SOT23" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPW80_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+			(pin output line (at 0.0 2.54 0) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+			(pin power_in line (at 0.0 5.08 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
+			(pin input line (at 0.0 7.62 0) (length 2.54) (name "EN" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPN90"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPN90" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPN90_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPN91"
+		(property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPN91" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Copperline_Lands:Absent" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPN91_1_1"
+			(pin input line (at 0.0 0.00 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+		)
+	)
+	(symbol "CPP99"
+		(power global)
+		(property "Reference" "#PWR" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "CPP99" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27))))
+		(symbol "CPP99_1_1"
+			(pin power_in line (at 0.0 0.00 0) (length 2.54) (name "VCC" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+		)
+	)
+)
