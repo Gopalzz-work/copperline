@@ -328,7 +328,10 @@ if(BUILD_TESTING)
   # that the list of the compiled files stays below the limit of the local
   # verifier (256).
   set(COPPERLINE_FAULT_SOURCES
+    engine/src/relayout_files.c
     engine/src/roundtrip.c
+    engine/src/schem_files.c
+    engine/src/schem_previous.c
     engine/src/tx_cli.c
     engine/src/tx_run.c
     engine/src/upgrade.c
