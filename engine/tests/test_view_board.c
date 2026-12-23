@@ -557,6 +557,63 @@ static void test_corner_rings(void)
     check(!is_empty_at(9749, 12000) && is_empty_at(9700, 12000), "outline of the hole of a pad");
 }
 
+/* Arcs near slots and round holes, compared with KiCad 10.0.9. Positions are in
+ * micrometres from the middle of the hole. */
+static void test_arc_rings(void)
+{
+    static const struct {
+        bool slot;
+        bool ring;
+        int32_t arc[6];
+    } cases[15] = {
+        {true, true, {0, -2000, 100, 0, 0, 2000}},           /* Across the slot. */
+        {true, false, {-2000, -2500, 0, -500, 2000, -2500}}, /* Its middle is near. */
+        {true, true, {-2000, -2300, 0, -300, 2000, -2300}},
+        {true, false, {-2000, 0, 0, -2000, 2000, 0}},        /* Around the slot. */
+        {true, false, {-2000, -2300, 0, -4300, 2000, -2300}}, /* The other half of the circle. */
+        {true, true, {3000, -2000, 1000, 0, 3000, 2000}},    /* At the end of the slot. */
+        {true, false, {3200, -2000, 1200, 0, 3200, 2000}},
+        {true, true, {600, 200, 2600, -1800, 4600, 200}},    /* One end of the arc. */
+        {false, true, {-2000, -2250, 0, -250, 2000, -2250}},
+        {false, false, {-2000, -2350, 0, -350, 2000, -2350}},
+        {false, false, {-1000, 0, 0, -1000, 1000, 0}},       /* Its circle has the same middle. */
+        {false, false, {-2000, -2250, 0, -4250, 2000, -2250}},
+        {true, false, {1200, -700, 0, -4300, -1200, -700}},  /* The hole is at the gap of the arc. */
+        {true, true, {0, -300, 828, -2300, -2000, -5128}},   /* Only an end of the arc is near. */
+        {true, true, {-2000, -5128, 828, -2300, 0, -300}}
+    };
+    char path[CP_PATH_CAP];
+    FILE *out = start_board(path, "arc-rings");
+    for (int i = 0; i < 15 && out != NULL; ++i) {
+        const int32_t *arc = cases[i].arc;
+        double x = 5.0 + (9.0 * (i % 4));
+        double y = 6.0 + (9.0 * (double)(i / 4));
+        (void)fprintf(out, "\t(footprint \"T:S\" (layer \"F.Cu\")"
+                           " (uuid \"25000000-0000-4000-8000-0000000001%02d\") (at %.3f %.3f)"
+                           " (pad \"1\" thru_hole oval (at 0 0) (size 3 1.5) (drill %s) (layers \"*.Cu\")"
+                           " (remove_unused_layers yes) (keep_end_layers yes) (net \"N%d\")"
+                           " (uuid \"25000000-0000-4000-8000-0000000002%02d\")))\n",
+                      i, x, y, cases[i].slot ? "oval 2 0.5" : "0.4", i, i);
+        (void)fprintf(out, "\t(arc (start %.3f %.3f) (mid %.3f %.3f) (end %.3f %.3f) (width 0.2)"
+                           " (layer \"In1.Cu\") (net \"N%d\")"
+                           " (uuid \"25000000-0000-4000-8000-0000000003%02d\"))\n",
+                      x + (arc[0] / 1000.0), y + (arc[1] / 1000.0), x + (arc[2] / 1000.0),
+                      y + (arc[3] / 1000.0), x + (arc[4] / 1000.0), y + (arc[5] / 1000.0), i, i);
+    }
+    if (!open_board(out, path)) {
+        return;
+    }
+    CpViewRequest inner = area_request(0, 0, 40000, 38000);
+    inner.layers = "In1.Cu";
+    check(draw(&inner), "arcs near holes");
+    for (int i = 0; i < 15; ++i) {
+        if (is_empty_at(4600 + (9000 * (i % 4)), 6550 + (9000 * (i / 4))) == cases[i].ring) {
+            failures++;
+            printf("FAIL ring near an arc, case %d\n", i);
+        }
+    }
+}
+
 /* ---- Outline, zones and shapes ------------------------------------------- */
 
 static void test_corners(void)
@@ -1017,6 +1074,7 @@ int main(int argc, char **argv)
     test_pad_rings();
     test_holes_in_pads();
     test_corner_rings();
+    test_arc_rings();
     test_corners();
     test_findings();
     test_other_layer();
