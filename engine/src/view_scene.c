@@ -184,7 +184,7 @@ static bool find_subject(CpViewScene *scene, const CpBoardIndex *index,
         *area = board_area(scene, index);
     }
     if (found && is_empty(area)) {
-        return fail(error, "nothing_to_draw", "The subject of the picture has no position on the board.",
+        return fail(error, "nothing_to_draw", "The subject has no copper, line or area that can be drawn.",
                     "Select a part, net or object with a pad, track or shape.");
     }
     if (found) {

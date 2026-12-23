@@ -14,6 +14,23 @@ typedef struct {
     uint32_t arc_count;
 } Corners;
 
+static bool same_number(double left, double right)
+{
+    return (bool)!(left < right || left > right);
+}
+
+/* True when two outlines have the same form. A special shape is always its own
+ * form, because the text gives its box. */
+static bool same_outline(const CpBoardCopper *left, const CpBoardCopper *right)
+{
+    return (bool)(left->outline == right->outline && left->outline != CP_BOARD_OUTLINE_CUSTOM
+                  && left->size.x == right->size.x && left->size.y == right->size.y
+                  && left->delta.x == right->delta.x && left->delta.y == right->delta.y
+                  && left->chamfer == right->chamfer
+                  && same_number(left->round_ratio, right->round_ratio)
+                  && same_number(left->chamfer_ratio, right->chamfer_ratio));
+}
+
 /* True when two pads have the same copper and hole. */
 static bool same_pad(const CpViewWriter *w, const CpBoardPad *left, const CpBoardPad *right)
 {
@@ -22,11 +39,10 @@ static bool same_pad(const CpViewWriter *w, const CpBoardPad *left, const CpBoar
     }
     const CpBoardCopper *a = &w->index->copper[left->first_copper];
     const CpBoardCopper *b = &w->index->copper[right->first_copper];
-    bool copper = (bool)(a->outline == b->outline && a->size.x == b->size.x
-                         && a->size.y == b->size.y);
+    bool copper = same_outline(a, b);
     bool hole = (bool)(left->drill.x == right->drill.x && left->drill.y == right->drill.y);
-    bool turned = (bool)(left->angle < right->angle || left->angle > right->angle);
-    return (bool)(copper && hole && !turned && left->layers.bits[0] == right->layers.bits[0]
+    return (bool)(copper && hole && same_number(left->angle, right->angle)
+                  && left->layers.bits[0] == right->layers.bits[0]
                   && left->layers.bits[1] == right->layers.bits[1]);
 }
 
@@ -54,6 +70,43 @@ static void say_hole(CpViewWriter *w, const CpBoardPad *pad)
     cp_say(w, pad->type == CP_BOARD_PAD_NP_THRU_HOLE ? " not plated" : "");
 }
 
+/* A part of the smaller side, in nanometres. */
+static int64_t part_of_side(const CpBoardCopper *copper, double ratio)
+{
+    int32_t side = copper->size.x < copper->size.y ? copper->size.x : copper->size.y;
+    double part = (double)side * ratio;
+    return (int64_t)part;
+}
+
+/* What makes an outline different from its size, before the rotation. */
+static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
+{
+    static const char *const names[4] = {" top-left", " top-right", " bottom-left",
+                                         " bottom-right"};
+    bool corners = (bool)(copper->outline == CP_BOARD_OUTLINE_RECT
+                          || copper->outline == CP_BOARD_OUTLINE_ROUNDRECT);
+    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
+        cp_say(w, ", delta ");
+        cp_say_point(w, copper->delta);
+    }
+    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
+        cp_say(w, ", box ");
+        cp_say_box(w, copper->box);
+    }
+    if (copper->outline == CP_BOARD_OUTLINE_ROUNDRECT && copper->round_ratio > 0.0) {
+        cp_say(w, ", corner radius ");
+        cp_say_mm(w, part_of_side(copper, copper->round_ratio));
+    }
+    if (corners && copper->chamfer != 0U && copper->chamfer_ratio > 0.0) {
+        cp_say(w, ", corners cut by ");
+        cp_say_mm(w, part_of_side(copper, copper->chamfer_ratio));
+        cp_say(w, ":");
+        for (uint32_t i = 0U; i < 4U; ++i) {
+            cp_say(w, ((copper->chamfer >> i) & 1U) != 0U ? names[i] : "");
+        }
+    }
+}
+
 /* The copper and the hole of a pad. The size is before the rotation. */
 static void say_pad_form(CpViewWriter *w, const CpBoardPad *pad)
 {
@@ -65,6 +118,7 @@ static void say_pad_form(CpViewWriter *w, const CpBoardPad *pad)
         const CpBoardCopper *copper = &w->index->copper[pad->first_copper];
         cp_say(w, (size_t)copper->outline < 6U ? names[(size_t)copper->outline] : "");
         cp_say_size(w, copper->size);
+        say_outline_details(w, copper);
         cp_say_angle(w, pad->angle);
         cp_say(w, pad->copper_count > 1U ? ", other sizes on other layers" : "");
     } else {
@@ -158,7 +212,7 @@ void cp_view_say_part(CpViewWriter *w, uint32_t at, bool pads)
     }
     cp_say(w, "Part ");
     cp_say_text(w, part->reference);
-    cp_say(w, " ");
+    cp_say(w, part->value.len > 0U ? " " : "");
     cp_say_text(w, part->value);
     cp_say(w, part->bottom ? ": bottom, at " : ": top, at ");
     cp_say_point(w, part->position);
@@ -212,7 +266,7 @@ static void say_missing_rings(CpViewWriter *w, uint32_t at)
         uint64_t steps = 0U;
         CpBoardLayer layer = (CpBoardLayer)i;
         if (cp_board_layer_has(via->layers, layer) && cp_board_layer_has(w->scene->copper, layer)
-            && cp_view_ring(w->index, &w->view->marks, ref, layer, &steps) == NULL) {
+            && cp_view_ring(w->index, &w->view->table, ref, layer, &steps) == NULL) {
             missing.bits[i / 64U] |= (uint64_t)1U << (i % 64U);
             any = true;
         }

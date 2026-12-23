@@ -16,12 +16,15 @@ copperline_part(view
     engine/src/view_say.c
     engine/src/view_scene.c
     engine/src/view_text.c
+    engine/src/view_touch.c
 
   COMMAND inspect
     HEADER engine/src/view_cli.h
     HANDLER cp_view_cli_run
     ACCEPTS cp_view_cli_accepts
-    USAGE "inspect view <board.kicad_pcb> [--output <new.png>] [--part REF | --net NAME | --area X,Y,W,H | --object UUID]"
+    USAGE
+      "inspect view <board.kicad_pcb> [--output <new.png>] [--layers LIST] [--side top|bottom] [--size PIXELS] [--line NUMBER]"
+      "inspect view <board.kicad_pcb> --part REF | --net NAME | --area RECTANGLE | --object UUID [--note TEXT]"
 
   FUZZ view
     FILES engine/tests/fuzz_view.c

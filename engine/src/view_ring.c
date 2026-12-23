@@ -1,17 +1,23 @@
 #include "view_ring.h"
+#include "view_touch.h"
 
-/* A square is 0.5 mm wide. An object on more squares than the limit gets one
- * mark that is valid for its net on the complete layer. One object that is
- * compared costs about as much time as 8 pixels. */
-#define SQUARE_NM 500000
+/* Marks have squares of 0.5 mm. A track on more squares than the limit gets one
+ * mark that is valid for its net on the complete layer. The lists have squares
+ * of 2 mm, and an object that reaches farther than 1 mm from its middle is in
+ * a separate list of its net. One object that is compared costs about as much
+ * time as 8 pixels. */
+#define MARK_NM 500000
+#define LIST_NM 2000000
+#define REACH_NM 1000000
 #define EVERYWHERE UINT32_MAX
+#define NO_ITEM UINT32_MAX
 enum {
     MAX_SQUARES = 1024,
     COMPARE_WORK = 8,
     WORD_BITS = 64
 };
 
-/* The squares of a box, from the first to the last one in each direction. */
+/* Squares from the first to the last one in each direction. */
 typedef struct {
     uint32_t left;
     uint32_t top;
@@ -19,50 +25,45 @@ typedef struct {
     uint32_t bottom;
 } Squares;
 
-/* The net and the layer of a mark. */
+/* One square of a net. */
 typedef struct {
     uint32_t net;
+    uint32_t layer;
+    uint32_t column;
+    uint32_t row;
+} Square;
+
+/* The question that cp_view_ring answers. */
+typedef struct {
+    const CpBoardIndex *index;
+    const CpViewNear *table;
+    CpBoardRef ref;
     CpBoardLayer layer;
-} Place;
-
-/* A copper outline, as a rectangle around the origin that is turned by an
- * angle, or as a circle. */
-typedef struct {
+    uint32_t net;
     CpBoardBox box;
-    CpBoardPoint center;
-    double half_width;
-    double half_height;
-    double angle;
-    bool round;
-} Outline;
+    uint64_t *steps;
+} Search;
 
-typedef struct {
-    double x;
-    double y;
-} Vector;
-
-/* A straight track in the coordinates of an outline. radius is half of its
- * width. */
-typedef struct {
-    Vector from;
-    Vector to;
-    double radius;
-} Track;
-
-/* A part of a line, from 0 at its start to 1 at its end. */
-typedef struct {
-    double low;
-    double high;
-} Part;
-
-static double larger(double a, double b)
+static int32_t limited(int64_t value)
 {
-    return a > b ? a : b;
+    int64_t low = value < -INT32_MAX ? -INT32_MAX : value;
+    return (int32_t)(low > INT32_MAX ? INT32_MAX : low);
 }
 
-static double smaller(double a, double b)
+static CpBoardBox larger_box(CpBoardBox box, int64_t margin)
 {
-    return a < b ? a : b;
+    const CpBoardBox result = {{limited(box.min.x - margin), limited(box.min.y - margin)},
+                               {limited(box.max.x + margin), limited(box.max.y + margin)}};
+    return result;
+}
+
+static CpBoardBox both(CpBoardBox a, CpBoardBox b)
+{
+    const CpBoardBox result = {
+        {a.min.x < b.min.x ? a.min.x : b.min.x, a.min.y < b.min.y ? a.min.y : b.min.y},
+        {a.max.x > b.max.x ? a.max.x : b.max.x, a.max.y > b.max.y ? a.max.y : b.max.y}
+    };
+    return result;
 }
 
 static bool boxes_touch(CpBoardBox a, CpBoardBox b)
@@ -71,163 +72,47 @@ static bool boxes_touch(CpBoardBox a, CpBoardBox b)
                   && a.min.y <= b.max.y && b.min.y <= a.max.y);
 }
 
-static double squared(Vector v)
+static CpBoardBox around(CpBoardPoint point, int64_t reach)
 {
-    double xx = v.x * v.x;
-    double yy = v.y * v.y;
-    return xx + yy;
+    const CpBoardBox place = {point, point};
+    return larger_box(place, reach);
 }
 
-/* The vector from a place on the track to the origin. */
-static Vector to_origin(const Track *track, double part)
+/* The space for the hole of a pad or via, for each angle. */
+static CpBoardBox hole_box(const CpBoardIndex *index, CpBoardRef ref)
 {
-    double dx = (track->to.x - track->from.x) * part;
-    double dy = (track->to.y - track->from.y) * part;
-    const Vector result = {track->from.x + dx, track->from.y + dy};
-    return result;
-}
-
-/* Compare the distance between the track and the centre of a circle. */
-static bool meets_circle(const Track *track, double radius)
-{
-    const Vector line = {track->to.x - track->from.x, track->to.y - track->from.y};
-    double length = squared(line);
-    double part = 0.0;
-    if (length > 0.0) {
-        double xx = track->from.x * line.x;
-        double yy = track->from.y * line.y;
-        part = smaller(larger(-(xx + yy) / length, 0.0), 1.0);
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardVia *via = &index->vias[ref.index];
+        return around(via->position, ((int64_t)via->drill / 2) + 1);
     }
-    double reach = radius + track->radius;
-    return (bool)(squared(to_origin(track, part)) <= reach * reach);
+    const CpBoardPad *pad = &index->pads[ref.index];
+    int32_t size = pad->drill.x > pad->drill.y ? pad->drill.x : pad->drill.y;
+    return around(pad->position, ((int64_t)size / 2) + 1);
 }
 
-/* Keep the part of a line whose position is between -limit and limit. */
-static void clip(Part *part, double from, double change, double limit)
+/* The space for the copper and the hole. */
+static CpBoardBox space_of(const CpBoardIndex *index, CpBoardRef ref)
 {
-    if (change > 0.0 || change < 0.0) {
-        double first = (-limit - from) / change;
-        double second = (limit - from) / change;
-        part->low = larger(part->low, smaller(first, second));
-        part->high = smaller(part->high, larger(first, second));
-    } else if (from < -limit || from > limit) {
-        part->high = -1.0;
-    }
+    CpBoardBox box = ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].box
+        : index->pads[ref.index].box;
+    return both(box, hole_box(index, ref));
 }
 
-/* The corners of the larger rectangle are square and not round. The
- * difference is less than half the width of the track. */
-static bool meets_rectangle(const Track *track, const Outline *outline)
+static uint32_t net_of(const CpBoardIndex *index, CpBoardRef ref)
 {
-    Part part = {0.0, 1.0};
-    clip(&part, track->from.x, track->to.x - track->from.x,
-         outline->half_width + track->radius);
-    clip(&part, track->from.y, track->to.y - track->from.y,
-         outline->half_height + track->radius);
-    return (bool)(part.low <= part.high);
+    return ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].net
+        : index->pads[ref.index].net;
 }
 
-static Outline outline_of(const CpBoardIndex *index, CpBoardRef ref,
-                          const CpBoardCopper *copper)
+static uint32_t square_of(int32_t nm, int64_t size)
 {
-    Outline outline = {copper->box, copper->center, (double)copper->size.x / 2.0,
-                       (double)copper->size.y / 2.0, 0.0,
-                       (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE)};
-    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
-        /* Use the box around the anchor and the primitives. */
-        outline.half_width = ((double)copper->box.max.x - (double)copper->box.min.x) / 2.0;
-        outline.half_height = ((double)copper->box.max.y - (double)copper->box.min.y) / 2.0;
-        outline.center.x = (int32_t)(((int64_t)copper->box.min.x + copper->box.max.x) / 2);
-        outline.center.y = (int32_t)(((int64_t)copper->box.min.y + copper->box.max.y) / 2);
-    } else if (ref.kind == CP_BOARD_KIND_PAD) {
-        outline.angle = index->pads[ref.index].angle;
-    }
-    return outline;
+    return (uint32_t)(((int64_t)nm - INT32_MIN) / size);
 }
 
-/* A board point relative to an outline and turned back by its angle. */
-static Vector relative(const Outline *outline, CpBoardPoint point)
+static Squares squares_of(CpBoardBox box, int64_t size)
 {
-    int64_t x = (int64_t)point.x - outline->center.x;
-    int64_t y = (int64_t)point.y - outline->center.y;
-    Vector result = {(double)x, (double)y};
-    if (!outline->round && x >= INT32_MIN && x <= INT32_MAX && y >= INT32_MIN
-        && y <= INT32_MAX) {
-        const CpBoardPoint local = {(int32_t)x, (int32_t)y};
-        double back = outline->angle > 0.0 ? 360.0 - outline->angle : 0.0;
-        CpBoardPoint turned = cp_board_rotate(local, back);
-        result.x = (double)turned.x;
-        result.y = (double)turned.y;
-    }
-    return result;
-}
-
-/* An arc counts when its box touches, which can be too often. */
-static bool track_meets(const Outline *outline, const CpBoardSegment *track)
-{
-    if (!boxes_touch(outline->box, track->box)) {
-        return false;
-    }
-    if (track->arc) {
-        return true;
-    }
-    const Track line = {relative(outline, track->start), relative(outline, track->end),
-                        (double)track->width / 2.0};
-    return outline->round ? meets_circle(&line, outline->half_width)
-        : meets_rectangle(&line, outline);
-}
-
-/* Another pad or via counts when it has copper of its own on this layer. */
-static bool pad_meets(const CpBoardIndex *index, const Outline *outline, CpBoardRef other,
-                      CpBoardLayer layer)
-{
-    const CpBoardCopper *copper = cp_board_copper_at(index, other, layer);
-    if (copper == NULL || !boxes_touch(outline->box, copper->box)
-        || cp_board_copper_state(index, other, layer) != CP_BOARD_COPPER_PRESENT) {
-        return false;
-    }
-    if (!outline->round || copper->outline != CP_BOARD_OUTLINE_CIRCLE) {
-        return true;
-    }
-    const Track place = {relative(outline, copper->center), relative(outline, copper->center),
-                         (double)copper->size.x / 2.0};
-    return meets_circle(&place, outline->half_width);
-}
-
-static bool is_connected(const CpBoardIndex *index, CpBoardRef ref, const Outline *outline,
-                         CpBoardLayer layer)
-{
-    CpBoardFacts facts;
-    if (!cp_board_facts(index, ref, &facts) || facts.net == CP_BOARD_NONE) {
-        return false;
-    }
-    const CpBoardNet *net = &index->nets[facts.net];
-    for (uint32_t i = 0U; i < net->item_count; ++i) {
-        CpBoardRef other = index->net_items[net->first_item + i];
-        bool meets = false;
-        if (other.kind == CP_BOARD_KIND_TRACK) {
-            const CpBoardSegment *track = &index->tracks[other.index];
-            meets = (bool)(track->layer == layer && track_meets(outline, track));
-        } else if (other.kind == CP_BOARD_KIND_PAD || other.kind == CP_BOARD_KIND_VIA) {
-            meets = (bool)((other.kind != ref.kind || other.index != ref.index)
-                           && pad_meets(index, outline, other, layer));
-        }
-        if (meets) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static uint32_t square_of(int32_t nm)
-{
-    return (uint32_t)(((int64_t)nm - INT32_MIN) / SQUARE_NM);
-}
-
-static Squares squares_of(CpBoardBox box)
-{
-    const Squares result = {square_of(box.min.x), square_of(box.min.y),
-                            square_of(box.max.x), square_of(box.max.y)};
+    const Squares result = {square_of(box.min.x, size), square_of(box.min.y, size),
+                            square_of(box.max.x, size), square_of(box.max.y, size)};
     return result;
 }
 
@@ -238,114 +123,272 @@ static bool is_wide(Squares squares)
     return (bool)(columns * rows > (uint64_t)MAX_SQUARES);
 }
 
-static uint32_t mark_number(Place place, uint32_t column, uint32_t row)
+static uint64_t hash_of(Square square)
 {
-    uint64_t hash = ((uint64_t)place.net << 32U) ^ (uint64_t)(uint32_t)place.layer;
+    uint64_t hash = ((uint64_t)square.net << 32U) ^ square.layer;
     hash = (hash ^ (hash >> 29U)) * 0xBF58476D1CE4E5B9ULL;
-    hash ^= ((uint64_t)column << 32U) | row;
+    hash ^= ((uint64_t)square.column << 32U) | square.row;
     hash = (hash ^ (hash >> 30U)) * 0x94D049BB133111EBULL;
-    hash ^= hash >> 31U;
-    return (uint32_t)(hash % ((uint64_t)CP_VIEW_MARK_WORDS * (uint64_t)WORD_BITS));
+    return hash ^ (hash >> 31U);
 }
 
-static void set_mark(CpViewMarks *marks, uint32_t number)
+/* ---- Marks for tracks ----------------------------------------------------- */
+
+static uint32_t mark_number(Square square)
 {
-    marks->bits[number / (uint32_t)WORD_BITS] |= (uint64_t)1U << (number % (uint32_t)WORD_BITS);
+    return (uint32_t)(hash_of(square) % ((uint64_t)CP_VIEW_MARK_WORDS * (uint64_t)WORD_BITS));
 }
 
-static bool has_mark(const CpViewMarks *marks, uint32_t number)
+static void set_mark(CpViewNear *table, Square square)
 {
-    uint64_t word = marks->bits[number / (uint32_t)WORD_BITS];
+    uint32_t number = mark_number(square);
+    table->bits[number / (uint32_t)WORD_BITS] |= (uint64_t)1U << (number % (uint32_t)WORD_BITS);
+}
+
+static bool has_mark(const CpViewNear *table, Square square)
+{
+    uint32_t number = mark_number(square);
+    uint64_t word = table->bits[number / (uint32_t)WORD_BITS];
     return (bool)(((word >> (number % (uint32_t)WORD_BITS)) & 1U) != 0U);
 }
 
-static void mark_box(CpViewMarks *marks, Place place, CpBoardBox box, uint64_t *steps)
+static void mark_track(CpViewNear *table, const CpBoardSegment *track, uint64_t *steps)
 {
-    Squares squares = squares_of(box);
+    Squares squares = squares_of(track->box, MARK_NM);
+    Square square = {track->net, (uint32_t)track->layer, EVERYWHERE, EVERYWHERE};
     *steps += 1U;
     if (is_wide(squares)) {
-        set_mark(marks, mark_number(place, EVERYWHERE, EVERYWHERE));
+        set_mark(table, square);
         return;
     }
-    for (uint32_t row = squares.top; row <= squares.bottom; ++row) {
-        for (uint32_t column = squares.left; column <= squares.right; ++column) {
-            set_mark(marks, mark_number(place, column, row));
+    for (square.row = squares.top; square.row <= squares.bottom; ++square.row) {
+        for (square.column = squares.left; square.column <= squares.right; ++square.column) {
+            set_mark(table, square);
             *steps += 1U;
         }
     }
 }
 
-static bool row_has_mark(const CpViewMarks *marks, Place place, Squares squares, uint32_t row)
+static bool row_has_mark(const CpViewNear *table, Square square, Squares squares)
 {
-    for (uint32_t column = squares.left; column <= squares.right; ++column) {
-        if (has_mark(marks, mark_number(place, column, row))) {
+    for (square.column = squares.left; square.column <= squares.right; ++square.column) {
+        if (has_mark(table, square)) {
             return true;
         }
     }
     return false;
 }
 
-/* True when an object of the net can touch the box. */
-static bool is_near(const CpViewMarks *marks, Place place, CpBoardBox box)
+/* True when a track of the net can touch a box on the layer. */
+static bool track_is_near(const Search *search, CpBoardBox box)
 {
-    Squares squares = squares_of(box);
-    if (is_wide(squares) || has_mark(marks, mark_number(place, EVERYWHERE, EVERYWHERE))) {
+    Squares squares = squares_of(box, MARK_NM);
+    Square square = {search->net, (uint32_t)search->layer, EVERYWHERE, EVERYWHERE};
+    if (is_wide(squares) || has_mark(search->table, square)) {
+        return true;
+    }
+    for (square.row = squares.top; square.row <= squares.bottom; ++square.row) {
+        if (row_has_mark(search->table, square, squares)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_track(const Search *search, const CpViewSolid *hole)
+{
+    const CpBoardIndex *index = search->index;
+    const CpBoardNet *net = &index->nets[search->net];
+    CpBoardBox box = hole_box(index, search->ref);
+    if (!track_is_near(search, box)) {
+        return false;
+    }
+    /* The items of a net are its pads, its tracks and then the other kinds. */
+    uint32_t first = net->first_item + net->pad_count;
+    *search->steps += (uint64_t)net->track_count * (uint64_t)COMPARE_WORK;
+    for (uint32_t i = 0U; i < net->track_count; ++i) {
+        const CpBoardSegment *track = &index->tracks[index->net_items[first + i].index];
+        if (track->layer == search->layer && boxes_touch(box, track->box)
+            && cp_view_track_touches(track, hole)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ---- Lists of pads and vias ------------------------------------------------ */
+
+static uint32_t list_number(uint32_t net, uint32_t column, uint32_t row)
+{
+    const Square square = {net, 0U, column, row};
+    return (uint32_t)(hash_of(square) % (uint64_t)CP_VIEW_NEAR_HEADS);
+}
+
+static CpBoardRef ref_of(const CpBoardIndex *index, uint32_t item)
+{
+    const CpBoardRef pad = {CP_BOARD_KIND_PAD, item};
+    const CpBoardRef via = {CP_BOARD_KIND_VIA, item - index->counts.pads};
+    return item < index->counts.pads ? pad : via;
+}
+
+static void add_item(CpViewNear *table, const CpBoardIndex *index, uint32_t item)
+{
+    CpBoardRef ref = ref_of(index, item);
+    uint32_t net = net_of(index, ref);
+    if (net == CP_BOARD_NONE) {
+        return;
+    }
+    CpBoardBox box = space_of(index, ref);
+    const CpBoardPoint middle = {
+        (int32_t)(((int64_t)box.min.x + box.max.x) / 2),
+        (int32_t)(((int64_t)box.min.y + box.max.y) / 2)
+    };
+    CpBoardBox reach = around(middle, REACH_NM);
+    bool small = (bool)(box.min.x >= reach.min.x && box.min.y >= reach.min.y
+                        && box.max.x <= reach.max.x && box.max.y <= reach.max.y);
+    uint32_t list = small
+        ? list_number(net, square_of(middle.x, LIST_NM), square_of(middle.y, LIST_NM))
+        : list_number(net, EVERYWHERE, EVERYWHERE);
+    table->next[item] = table->heads[list];
+    table->heads[list] = item;
+}
+
+static bool can_lose_copper(const CpBoardIndex *index, CpBoardRef pad)
+{
+    return (bool)(index->pads[pad.index].unused != CP_BOARD_UNUSED_ALWAYS);
+}
+
+/* True for two pads that KiCad does not connect, also not when they are in the
+ * same place: pads of one part, and pads that can both lose copper. */
+static bool stay_apart(const CpBoardIndex *index, CpBoardRef first, CpBoardRef second)
+{
+    if (first.kind != CP_BOARD_KIND_PAD || second.kind != CP_BOARD_KIND_PAD) {
+        return false;
+    }
+    return (bool)(index->pads[first.index].footprint == index->pads[second.index].footprint
+                  || (can_lose_copper(index, first) && can_lose_copper(index, second)));
+}
+
+/* The form of a pad or via on a layer for the connection: its copper if it is
+ * always there, otherwise its hole. */
+static bool form_on(const Search *search, CpBoardRef ref, CpBoardLayer layer,
+                    CpViewSolid *solid)
+{
+    const CpBoardCopper *copper = cp_board_copper_at(search->index, ref, layer);
+    if (copper == NULL) {
+        return false;
+    }
+    if (cp_board_copper_state(search->index, ref, layer) == CP_BOARD_COPPER_PRESENT) {
+        *solid = cp_view_solid_copper(search->index, ref, copper);
+        return true;
+    }
+    return cp_view_solid_hole(search->index, ref, solid);
+}
+
+/* Compare the object with another pad or via on each copper layer. */
+static bool item_connects(const Search *search, CpBoardRef other)
+{
+    const CpBoardIndex *index = search->index;
+    *search->steps += (uint64_t)COMPARE_WORK;
+    if ((other.kind == search->ref.kind && other.index == search->ref.index)
+        || net_of(index, other) != search->net
+        || stay_apart(index, search->ref, other)
+        || !boxes_touch(search->box, space_of(index, other))
+        || cp_board_copper_at(index, other, search->layer) == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < index->copper_count; ++i) {
+        CpViewSolid mine;
+        CpViewSolid theirs;
+        *search->steps += (uint64_t)COMPARE_WORK;
+        if (form_on(search, search->ref, (CpBoardLayer)i, &mine)
+            && form_on(search, other, (CpBoardLayer)i, &theirs)
+            && cp_view_solids_touch(&mine, &theirs)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool list_connects(const Search *search, uint32_t list)
+{
+    uint32_t item = search->table->heads[list];
+    for (uint32_t i = 0U; i < (uint32_t)CP_VIEW_NEAR_ITEMS && item != NO_ITEM; ++i) {
+        if (item_connects(search, ref_of(search->index, item))) {
+            return true;
+        }
+        item = search->table->next[item];
+    }
+    return false;
+}
+
+static bool any_item_connects(const Search *search)
+{
+    uint32_t count = search->index->counts.pads + search->index->counts.vias;
+    for (uint32_t item = 0U; item < count; ++item) {
+        if (item_connects(search, ref_of(search->index, item))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool row_connects(const Search *search, Squares squares, uint32_t row)
+{
+    for (uint32_t column = squares.left; column <= squares.right; ++column) {
+        if (list_connects(search, list_number(search->net, column, row))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_item(const Search *search)
+{
+    Squares squares = squares_of(larger_box(search->box, REACH_NM), LIST_NM);
+    if (!search->table->complete || is_wide(squares)) {
+        return any_item_connects(search);
+    }
+    if (list_connects(search, list_number(search->net, EVERYWHERE, EVERYWHERE))) {
         return true;
     }
     for (uint32_t row = squares.top; row <= squares.bottom; ++row) {
-        if (row_has_mark(marks, place, squares, row)) {
+        if (row_connects(search, squares, row)) {
             return true;
         }
     }
     return false;
 }
 
-/* Mark the layers where a pad or via always has its copper. */
-static void mark_kept(CpViewMarks *marks, const CpBoardIndex *index, CpBoardRef ref,
-                      uint64_t *steps)
-{
-    CpBoardFacts facts;
-    if (!cp_board_facts(index, ref, &facts) || facts.net == CP_BOARD_NONE) {
-        return;
-    }
-    for (uint32_t i = 0U; i < index->copper_count; ++i) {
-        const Place place = {facts.net, (CpBoardLayer)i};
-        const CpBoardCopper *copper = cp_board_copper_at(index, ref, place.layer);
-        if (copper != NULL
-            && cp_board_copper_state(index, ref, place.layer) == CP_BOARD_COPPER_PRESENT) {
-            mark_box(marks, place, copper->box, steps);
-        }
-    }
-}
+/* ---- Interface -------------------------------------------------------------- */
 
-void cp_view_marks_make(CpViewMarks *marks, const CpBoardIndex *index, uint64_t *steps)
+void cp_view_near_make(CpViewNear *table, const CpBoardIndex *index, uint64_t *steps)
 {
+    uint64_t count = (uint64_t)index->counts.pads + index->counts.vias;
     for (size_t i = 0U; i < (size_t)CP_VIEW_MARK_WORDS; ++i) {
-        marks->bits[i] = 0U;
+        table->bits[i] = 0U;
+    }
+    for (size_t i = 0U; i < (size_t)CP_VIEW_NEAR_HEADS; ++i) {
+        table->heads[i] = NO_ITEM;
     }
     for (uint32_t i = 0U; i < index->counts.tracks; ++i) {
-        const CpBoardSegment *track = &index->tracks[i];
-        const Place place = {track->net, track->layer};
-        if (track->net != CP_BOARD_NONE) {
-            mark_box(marks, place, track->box, steps);
+        if (index->tracks[i].net != CP_BOARD_NONE) {
+            mark_track(table, &index->tracks[i], steps);
         }
     }
-    for (uint32_t i = 0U; i < index->counts.pads; ++i) {
-        const CpBoardRef ref = {CP_BOARD_KIND_PAD, i};
-        mark_kept(marks, index, ref, steps);
+    table->complete = (bool)(count <= (uint64_t)CP_VIEW_NEAR_ITEMS);
+    for (uint32_t i = 0U; table->complete && i < (uint32_t)count; ++i) {
+        add_item(table, index, i);
     }
-    for (uint32_t i = 0U; i < index->counts.vias; ++i) {
-        const CpBoardRef ref = {CP_BOARD_KIND_VIA, i};
-        mark_kept(marks, index, ref, steps);
-    }
+    *steps += count;
 }
 
-const CpBoardCopper *cp_view_ring(const CpBoardIndex *index, const CpViewMarks *marks,
+const CpBoardCopper *cp_view_ring(const CpBoardIndex *index, const CpViewNear *table,
                                   CpBoardRef ref, CpBoardLayer layer, uint64_t *steps)
 {
     CpBoardCopperState state = cp_board_copper_state(index, ref, layer);
     const CpBoardCopper *copper = cp_board_copper_at(index, ref, layer);
-    CpBoardFacts facts;
+    CpViewSolid hole;
     *steps += 1U;
     if (state == CP_BOARD_COPPER_NONE || copper == NULL) {
         return NULL;
@@ -353,14 +396,10 @@ const CpBoardCopper *cp_view_ring(const CpBoardIndex *index, const CpViewMarks *
     if (state == CP_BOARD_COPPER_PRESENT) {
         return copper;
     }
-    if (!cp_board_facts(index, ref, &facts) || facts.net == CP_BOARD_NONE) {
+    const Search search = {index, table, ref, layer, net_of(index, ref), space_of(index, ref),
+                           steps};
+    if (search.net == CP_BOARD_NONE || !cp_view_solid_hole(index, ref, &hole)) {
         return NULL;
     }
-    const Place place = {facts.net, layer};
-    Outline outline = outline_of(index, ref, copper);
-    if (!is_near(marks, place, outline.box)) {
-        return NULL;
-    }
-    *steps += (uint64_t)index->nets[facts.net].item_count * (uint64_t)COMPARE_WORK;
-    return is_connected(index, ref, &outline, layer) ? copper : NULL;
+    return has_track(&search, &hole) || has_item(&search) ? copper : NULL;
 }

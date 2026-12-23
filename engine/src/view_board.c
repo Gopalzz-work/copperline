@@ -18,7 +18,7 @@ typedef struct {
     CpCanvas *canvas;
     const CpViewScene *scene;
     const CpBoardIndex *index;
-    const CpViewMarks *marks;
+    const CpViewNear *table;
     CpViewSource source;
     bool subject;
     bool dim;
@@ -167,7 +167,7 @@ static const CpBoardCopper *real_copper(const Painter *painter, CpBoardRef ref,
 {
     uint64_t steps = 0U;
     const CpBoardCopper *copper = cp_canvas_too_much_work(painter->canvas) ? NULL
-        : cp_view_ring(painter->index, painter->marks, ref, layer, &steps);
+        : cp_view_ring(painter->index, painter->table, ref, layer, &steps);
     cp_canvas_add_work(painter->canvas, steps);
     return copper;
 }
@@ -364,9 +364,9 @@ bool cp_view_render(CpView *view, const CpBoardIndex *index,
         return false;
     }
     uint64_t steps = 0U;
-    cp_view_marks_make(&view->marks, index, &steps);
+    cp_view_near_make(&view->table, index, &steps);
     cp_canvas_add_work(&view->canvas, steps);
-    Painter painter = {&view->canvas, scene, index, &view->marks, {index, frame}, false,
+    Painter painter = {&view->canvas, scene, index, &view->table, {index, frame}, false,
                        (bool)(scene->crop == CP_VIEW_NET || scene->crop == CP_VIEW_OBJECTS)};
     draw_copper(&painter);
     painter.subject = true;

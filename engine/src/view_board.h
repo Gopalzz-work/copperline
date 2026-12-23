@@ -77,7 +77,7 @@ typedef struct {
 typedef struct {
     CpViewScene scene;
     CpViewLabels labels;
-    CpViewMarks marks;
+    CpViewNear table;
     CpCanvas canvas;
     CpPngWork compressor;
     size_t file_size;

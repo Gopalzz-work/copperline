@@ -62,9 +62,21 @@ The text describes the area of the picture. All positions and sizes are exact an
 - The position of a pixel, the side, the copper layers and the subject.
 - The numbers of objects, and the numbers of names that have no space on the picture.
 - The corners of the board outline.
-- Each part with its box, its pins and their nets. For the subject, also the form and size of each pad.
+- Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. A via names the layers where KiCad removed its ring.
+- Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper.
+
+### Removed copper
+
+KiCad can remove the unused copper of a pad or via from inner layers. Copperline uses the same rule as KiCad 10.0.9. The copper stays on a layer only if one of these conditions is true:
+
+- A filled zone is connected to the pad or via on this layer.
+- A track or arc of the same net on this layer overlaps the hole. An overlap with the removed ring is not sufficient.
+- Another pad or via of the same net that is also on this layer overlaps it on any copper layer. Where one of them can lose its copper, only its hole counts.
+
+Two pads of one part never connect, and two pads that can both lose copper never connect. Graphic shapes do not count. Round edges that meet at one point do not overlap.
+
+The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 3,000 differs. In the examined cases, KiCad's result changed with unrelated nets on the board, or the end of an arc touched a hole at its edge. A layer without copper shows the hole as a thin outline.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 

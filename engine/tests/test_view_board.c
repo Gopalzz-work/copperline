@@ -14,7 +14,7 @@
 enum {
     TEXT_CAP = 400000,
     ALL_TEXT = 1000000,
-    MANY = 100000
+    MANY = 40000
 };
 
 static int failures = 0;
@@ -210,8 +210,8 @@ static bool has_label(const char *name)
 #define TRACK(points, layer, net, id) \
     "\t(segment " points " (width 0.2) (layer \"" layer "\") (net \"" net "\") (uuid \"" id "\"))\n"
 
-/* The box of a diagonal track contains the second via, but the track does not
- * touch it. A graphic shape does not count as a connection. */
+/* KiCad 10.0.9 gives the same rings for each of these connections. A track must
+ * touch the hole. A graphic shape does not count as a connection. */
 static void test_removed_rings(void)
 {
     static const char body[] =
@@ -219,7 +219,23 @@ static void test_removed_rings(void)
         VIA("13", "7", "10000000-0000-4000-8000-000000000002")
         TRACK("(start 5 5) (end 15 15)", "In1.Cu", "A", "10000000-0000-4000-8000-000000000003")
         "\t(gr_line (start 13 7) (end 13 9) (stroke (width 0.2) (type default)) (layer \"In2.Cu\")"
-        " (net \"A\") (uuid \"10000000-0000-4000-8000-000000000004\"))\n";
+        " (net \"A\") (uuid \"10000000-0000-4000-8000-000000000004\"))\n"
+        VIA("3", "17", "10000000-0000-4000-8000-000000000005")
+        TRACK("(start 1 16.69) (end 6 16.69)", "In1.Cu", "A", "10000000-0000-4000-8000-000000000006")
+        TRACK("(start 1 17.31) (end 6 17.31)", "In2.Cu", "A", "10000000-0000-4000-8000-000000000007")
+        VIA("9", "17", "10000000-0000-4000-8000-000000000008")
+        TRACK("(start 7 16.71) (end 11 16.71)", "In1.Cu", "A", "10000000-0000-4000-8000-000000000009")
+        "\t(arc (start 8.71 17) (mid 8.21 17.5) (end 7.71 17) (width 0.2) (layer \"In2.Cu\") (net \"A\")"
+        " (uuid \"10000000-0000-4000-8000-000000000010\"))\n"
+        VIA("17", "3", "10000000-0000-4000-8000-000000000011")
+        VIA("17.9", "3", "10000000-0000-4000-8000-000000000012")
+        VIA("17", "10", "10000000-0000-4000-8000-000000000013")
+        VIA("18", "10", "10000000-0000-4000-8000-000000000014")
+        VIA("17", "13", "10000000-0000-4000-8000-000000000015")
+        VIA("17.999999", "13", "10000000-0000-4000-8000-000000000016")
+        VIA("4", "11", "10000000-0000-4000-8000-000000000017")
+        TRACK("(start 2 11.3) (end 6 11.3)", "In1.Cu", "A", "10000000-0000-4000-8000-000000000018")
+        TRACK("(start 2 11.299999) (end 6 11.299999)", "In2.Cu", "A", "10000000-0000-4000-8000-000000000019");
     CpViewRequest inner = area_request(0, 0, 20000, 20000);
     inner.layers = "In1.Cu";
     if (!board("removed-rings", body)) {
@@ -234,6 +250,18 @@ static void test_removed_rings(void)
     check(draw(&all) && !is_empty_at(13350, 7000), "the ends of a via keep their rings");
     expect("Via A at (13, 7) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
     expect("Via A at (5, 5) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
+    /* Tracks 0.01 mm beside the hole do not touch it. */
+    expect("Via A at (3, 17) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
+    /* A track and an arc that touch the hole by 0.01 mm. */
+    expect("Via A at (9, 17) size 1 hole 0.4 F.Cu to B.Cu\n");
+    /* Two vias whose rings touch on the outer layers. */
+    expect("Via A at (17, 3) size 1 hole 0.4 F.Cu to B.Cu\n");
+    expect("Via A at (17.9, 3) size 1 hole 0.4 F.Cu to B.Cu\n");
+    /* Round edges that meet at one point do not connect, but 1 nm more does. */
+    expect("Via A at (17, 10) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
+    expect("Via A at (18, 10) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
+    expect("Via A at (17, 13) size 1 hole 0.4 F.Cu to B.Cu\n");
+    expect("Via A at (4, 11) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu\n");
 }
 
 /* ---- Pads ---------------------------------------------------------------- */
@@ -268,7 +296,7 @@ static void test_pads(void)
     /* Pin 2 is not on the shown layer. The paste opening is not a pin. */
     expect(", 3 pins. Pins: 1 A (7, 10); 3 A (10, 10)\n");
     expect_not("; 2 B");
-    expect("Pads of U1, 1: round rectangle 2 x 1, angle 30, on F.Cu\n");
+    expect("Pads of U1, 1: round rectangle 2 x 1, corner radius 0.25, angle 30, on F.Cu\n");
     CpViewRequest pin = request(CP_VIEW_OBJECTS, "20000000-0000-4000-8000-000000000003");
     check(draw(&pin) && view.scene.bottom_first, "a finding with one pin");
     expect("Subject: selected objects. Other objects are dim.\n");
@@ -278,6 +306,98 @@ static void test_pads(void)
     check(draw(&net), "a net without copper on the shown layer");
     expect("Net B: 0 pins, 0 tracks, 0 vias, 0 zones on the picture; 1 other pin.\n"
            "All pins of this net: U1.2\n");
+}
+
+/* Each form of a pad: a place that has copper and a place beside it. */
+static void test_pad_forms(void)
+{
+    static const char body[] =
+        PART("U2", "F.Cu", "10 10", "21000000-0000-4000-8000-000000000001",
+             PAD("1", "smd", "trapezoid", "(at -6 0) (size 2 2) (rect_delta 1 0) (layers \"F.Cu\") (net \"A\")",
+                 "21000000-0000-4000-8000-000000000002")
+             PAD("2", "smd", "roundrect", "(at -2 0) (size 2 2) (layers \"F.Cu\") (roundrect_rratio 0)"
+                 " (chamfer_ratio 0.4) (chamfer top_left) (net \"A\")", "21000000-0000-4000-8000-000000000003")
+             PAD("3", "smd", "custom", "(at 2 0) (size 1 1) (layers \"F.Cu\") (net \"A\")"
+                 " (options (clearance outline) (anchor circle)) (primitives"
+                 " (gr_poly (pts (xy 0 0) (xy 1.5 0) (xy 1.5 3)) (width 0) (fill yes))"
+                 " (gr_circle (center -1.5 0) (end -1 0) (width 0) (fill yes)))",
+                 "21000000-0000-4000-8000-000000000004")
+             PAD("", "thru_hole", "oval", "(at 7 0) (size 2 3) (drill oval 1 2) (layers \"*.Cu\")",
+                 "21000000-0000-4000-8000-000000000005"));
+    /* x and y in micrometres, and 1 for copper. */
+    static const int32_t places[13][3] = {
+        {3300, 8900, 1}, {3300, 10000, 1}, {4700, 10000, 1}, {4700, 8800, 0}, {7200, 9200, 0},
+        {8800, 9200, 1}, {7200, 10800, 1}, {12000, 9700, 1}, {10500, 10000, 1}, {13300, 12000, 1},
+        {12300, 12000, 0}, {17800, 10000, 1}, {18300, 10000, 0}
+    };
+    if (!board("pad-forms", body)) {
+        return;
+    }
+    CpViewRequest part = request(CP_VIEW_PART, "U2");
+    check(draw(&part), "forms of pads");
+    for (size_t i = 0U; i < 13U; ++i) {
+        if (is_empty_at(places[i][0], places[i][1]) == (places[i][2] == 1)) {
+            failures++;
+            printf("FAIL pad form at place %d\n", (int)i);
+        }
+    }
+    expect("Pads of U2, 1: trapezoid 2 x 2, delta (1, 0), angle 0, on F.Cu\n");
+    expect("Pads of U2, 2: round rectangle 2 x 2, corners cut by 0.8: top-left, angle 0, on F.Cu\n");
+    expect("Pads of U2, 3: special shape around 1 x 1, box (10, 9.5) to (13.5, 13), angle 0, on F.Cu\n");
+    expect("oval 2 x 3, angle 0, hole 1 x 2, on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+}
+
+/* Pads that lose their copper on an inner layer, compared with KiCad 10.0.9. */
+static void test_pad_rings(void)
+{
+#define HOLE(number, form, place, net, id) \
+    PAD(number, "thru_hole", form, place " (layers \"*.Cu\") (remove_unused_layers yes)" \
+        " (keep_end_layers yes)" net, "22000000-0000-4000-8000-0000000000" id)
+    static const char body[] =
+        PART("U3", "F.Cu", "10 10", "22000000-0000-4000-8000-000000000001",
+             HOLE("1", "rect", "(at -6 0 45) (size 4 1) (drill oval 2 0.5)", " (net \"A\")", "02")
+             HOLE("2", "rect", "(at 0 0 45) (size 4 1) (drill oval 2 0.5)", " (net \"A\")", "03")
+             HOLE("3", "circle", "(at 6 0) (size 2 2) (drill 0.5)", " (net \"B\")", "04")
+             HOLE("4", "circle", "(at 6 6) (size 2 2) (drill 0.5)", "", "05")
+             PAD("5", "smd", "roundrect", "(at 6 0.7) (size 1 1) (layers \"In1.Cu\") (roundrect_rratio 0.25)"
+                 " (net \"B\")", "22000000-0000-4000-8000-000000000006")
+             HOLE("6", "circle", "(at -6 6) (size 2 2) (drill 0.5)", " (net \"C\")", "07")
+             HOLE("7", "circle", "(at -5.8 6) (size 2 2) (drill 0.5)", " (net \"C\")", "08")
+             HOLE("8", "circle", "(at 0 6) (size 2 2) (drill 0.5)", " (net \"D\")", "09")
+             HOLE("9", "circle", "(at 6 -6) (size 2 2) (drill 0.5)", " (net \"E\")", "10")
+             PAD("10", "smd", "rect", "(at 6.7 -5.3) (size 1 1) (layers \"In1.Cu\") (net \"E\")",
+                 "22000000-0000-4000-8000-000000000020"))
+        PART("U4", "F.Cu", "3 3", "22000000-0000-4000-8000-000000000030",
+             HOLE("1", "circle", "(at 0 0) (size 2 2) (drill 0.5)", " (net \"F\")", "31")
+             HOLE("2", "circle", "(at 5 0) (size 2 2) (drill 0.5)", " (net \"G\")", "32"))
+        PART("U5", "F.Cu", "3 3", "22000000-0000-4000-8000-000000000040",
+             PAD("1", "smd", "roundrect", "(at 0 0.7) (size 1 1) (layers \"In1.Cu\") (roundrect_rratio 0.25)"
+                 " (net \"F\")", "22000000-0000-4000-8000-000000000041")
+             PAD("2", "smd", "rect", "(at 5.7 0.7) (size 1 1) (layers \"In1.Cu\") (net \"G\")",
+                 "22000000-0000-4000-8000-000000000042"))
+        TRACK("(start 4.67 10.67) (end 5.5 11.5)", "In1.Cu", "A", "22000000-0000-4000-8000-000000000011")
+        TRACK("(start 10.67 9.33) (end 13 7)", "In1.Cu", "A", "22000000-0000-4000-8000-000000000012")
+        "\t(arc (start 10 16.3) (mid 12 18) (end 14 16) (width 0.2) (layer \"In1.Cu\") (net \"D\")"
+        " (uuid \"22000000-0000-4000-8000-000000000014\"))\n";
+#undef HOLE
+    /* A place on each pad that has no other copper, and 1 for a ring. */
+    static const int32_t places[10][3] = {
+        {5250, 8750, 0}, {8750, 11250, 1}, {15200, 10000, 0}, {15200, 16000, 0},
+        {3150, 16000, 0}, {5050, 16000, 0}, {9200, 16000, 1}, {15200, 4000, 0},
+        {2200, 3000, 1}, {7200, 3000, 0}
+    };
+    if (!board("pad-rings", body)) {
+        return;
+    }
+    CpViewRequest inner = area_request(0, 0, 20000, 20000);
+    inner.layers = "In1.Cu";
+    check(draw(&inner), "pads on an inner layer");
+    for (size_t i = 0U; i < 10U; ++i) {
+        if (is_empty_at(places[i][0], places[i][1]) == (places[i][2] == 1)) {
+            failures++;
+            printf("FAIL ring of a pad at place %d\n", (int)i);
+        }
+    }
 }
 
 /* ---- Outline, zones and shapes ------------------------------------------- */
@@ -357,6 +477,77 @@ static void test_findings(void)
     check(draw(&one), "a group and a rule area");
     expect("Object of the type group. Copperline does not know its position,"
            " so it is not on the picture\nRule area keep on F.Cu, B.Cu;");
+}
+
+/* Curves, circles, round corners and outlines with arcs. */
+static void test_round_forms(void)
+{
+#define STROKE " (stroke (width 0.2) (type default))"
+    static const char body[] =
+        "\t(gr_curve (pts (xy 1 1) (xy 1 5) (xy 9 1) (xy 9 5))" STROKE " (layer \"F.Cu\") (net \"A\")"
+        " (uuid \"31000000-0000-4000-8000-000000000001\"))\n"
+        "\t(gr_circle (center 14 4) (end 16 4)" STROKE " (fill yes) (layer \"F.Cu\") (net \"A\")"
+        " (uuid \"31000000-0000-4000-8000-000000000002\"))\n"
+        "\t(gr_rect (start 1 8) (end 9 14)" STROKE " (fill no) (radius 2) (layer \"F.Cu\") (net \"A\")"
+        " (uuid \"31000000-0000-4000-8000-000000000003\"))\n"
+        "\t(gr_arc (start 12 14) (mid 14 12) (end 16 14)" STROKE " (layer \"F.Cu\") (net \"A\")"
+        " (uuid \"31000000-0000-4000-8000-000000000004\"))\n"
+        "\t(arc (start 12 9) (mid 14 7) (end 16 9) (width 0.2) (layer \"F.Cu\") (net \"A\")"
+        " (uuid \"31000000-0000-4000-8000-000000000005\"))\n"
+        "\t(zone (net \"\") (layer \"F.Cu\") (uuid \"31000000-0000-4000-8000-000000000006\")"
+        " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
+        " (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed)"
+        " (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+        " (polygon (pts (xy 2 17) (arc (start 4 17) (mid 6 19) (end 4 21)) (xy 2 21))))\n"
+        "\t(gr_poly (pts (xy 12 17) (arc (start 14 17) (mid 16 19) (end 14 21)) (xy 12 21))" STROKE
+        " (fill yes) (layer \"F.Cu\") (net \"A\") (uuid \"31000000-0000-4000-8000-000000000007\"))\n";
+#undef STROKE
+    static const int32_t places[14][3] = {
+        {5000, 3000, 1}, {5000, 4000, 0}, {14000, 5500, 1}, {14000, 6300, 0}, {5000, 8000, 1},
+        {1586, 8586, 1}, {1100, 8100, 0}, {5000, 11000, 0}, {14000, 12000, 1}, {14000, 14000, 0},
+        {14000, 7000, 1}, {14000, 9000, 0}, {15700, 19000, 1}, {16300, 19000, 0}
+    };
+    if (!board("round-forms", body)) {
+        return;
+    }
+    CpViewRequest area = area_request(0, 0, 20000, 22000);
+    check(draw(&area), "round forms");
+    for (size_t i = 0U; i < 14U; ++i) {
+        if (is_empty_at(places[i][0], places[i][1]) == (places[i][2] == 1)) {
+            failures++;
+            printf("FAIL round form at place %d\n", (int)i);
+        }
+    }
+    check(!is_empty_at(5414, 17586), "outline of an area with an arc");
+    expect("Track A F.Cu width 0.2: (12, 9) arc by (14, 7) to (16, 9)\n");
+    expect("curve with control points (1, 1)");
+    expect(" corner radius 2");
+    expect("circle around (14, 4) through (16, 4)");
+    expect("(12, 14) by (14, 12) to (16, 14)");
+    expect("(2, 17) (4, 17) arc by (6, 19) to (4, 21) (2, 21)");
+}
+
+/* A name or UUID that is not unique has no picture. */
+static void test_ambiguous(void)
+{
+    static const char body[] =
+        PART("R1", "F.Cu", "5 5", "51000000-0000-4000-8000-000000000001", "")
+        PART("R1", "F.Cu", "9 9", "51000000-0000-4000-8000-000000000002",
+             PAD("1", "smd", "rect", "(at 0 0) (size 1 1) (layers \"F.Cu\")", "51000000-0000-4000-8000-000000000004"))
+        TRACK("(start 1 5) (end 9 5)", "F.Cu", "A", "51000000-0000-4000-8000-000000000003")
+        TRACK("(start 1 6) (end 9 6)", "F.Cu", "A", "51000000-0000-4000-8000-000000000003");
+    if (!board("ambiguous", body)) {
+        return;
+    }
+    CpViewRequest part = request(CP_VIEW_PART, "R1");
+    check(!draw(&part) && cp_text_is(error.reason, "object_ambiguous"), "two parts with one name");
+    CpViewRequest one = request(CP_VIEW_OBJECTS, "51000000-0000-4000-8000-000000000003");
+    check(!draw(&one) && cp_text_is(error.reason, "object_ambiguous"), "two objects with one UUID");
+    one.objects[0] = "51000000-0000-4000-8000-000000000002";
+    check(draw(&one), "one of two parts by its UUID");
+    expect("Part R1: top, at (9, 9)");
+    one.objects[0] = "51000000-0000-4000-8000-000000000001";
+    check(!draw(&one) && cp_text_is(error.reason, "nothing_to_draw"), "a part without geometry");
 }
 
 /* ---- Names --------------------------------------------------------------- */
@@ -450,13 +641,13 @@ static void test_many_vias(void)
     CpViewRequest inner = request(CP_VIEW_BOARD, NULL);
     inner.layers = "In1.Cu";
     clock_t start = clock();
-    check(cp_view_render(&view, &index_storage, &inner, &error) && seconds(start) < 20.0,
+    check(cp_view_render(&view, &index_storage, &inner, &error) && seconds(start) < 5.0,
           "many vias on an inner layer");
     CpViewRequest all = request(CP_VIEW_BOARD, NULL);
     start = clock();
     check(cp_view_render(&view, &index_storage, &all, &error), "many vias on all layers");
     cp_view_facts_write(&facts, &view, &index_storage, 1U);
-    check(facts.total > (size_t)MANY && facts.next > 0U && seconds(start) < 20.0,
+    check(facts.total > (size_t)MANY && facts.next > 0U && seconds(start) < 10.0,
           "text for many vias");
 }
 
@@ -488,8 +679,12 @@ int main(int argc, char **argv)
     directory = argv[1];
     test_removed_rings();
     test_pads();
+    test_pad_forms();
+    test_pad_rings();
     test_corners();
     test_findings();
+    test_round_forms();
+    test_ambiguous();
     test_names();
     test_omitted();
     test_many_vias();

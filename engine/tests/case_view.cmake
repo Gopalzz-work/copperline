@@ -115,7 +115,7 @@ cp_view_has_not("Part R1" "part")
 
 # A part with an angle. Each platform must make the same picture.
 cp_picture(turned 1024 849 "fnv1a64:6b4d1aca758aa69b" --part R2)
-cp_view_has("Pads of R2, 1: round rectangle 1.4 x 1.8, angle 52.5, on F.Cu\n" "turned")
+cp_view_has("Pads of R2, 1: round rectangle 1.4 x 1.8, corner radius 0.35, angle 52.5, on F.Cu\n" "turned")
 
 # A net shows all its objects. The subject is before the other objects.
 cp_picture(net 1024 561 "fnv1a64:32d5f06fd6e3577d" --net "~{OUT}")
