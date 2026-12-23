@@ -19,7 +19,12 @@
  * workspace, so they need no release. Read the arrays directly, but never
  * change them.
  *
- * A coordinate or box outside the range of int32_t stops at its limit. */
+ * A coordinate or box outside the range of int32_t stops at its limit.
+ *
+ * If the file has no width, size, drill, clearance or thickness, the record of a
+ * track, via, pad, zone or shape has the value that KiCad uses then. For the drill
+ * of a via, this is the value of a board without a project. KiCad always writes
+ * the layer of copper. An object without a layer has no layer here. */
 
 /* The type of a layer. The first four are copper layers. */
 typedef enum {
