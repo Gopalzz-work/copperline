@@ -19,6 +19,7 @@ static char other_buffer[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-
 
 #define HASH "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define CHECK_REPORT(operation, ok, complete) "{\"schema\":\"copperline.schematic-check.v1\",\"operation\":\"" operation "\",\"ok\":" ok ",\"complete\":" complete ",\"verdict\":\"x\"}"
+#define DRAWINGS_REPORT(result, complete) "{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"" result "\",\"complete\":" complete "}"
 static const char good_check[] = CHECK_REPORT("check_schematic", "true", "true");
 
 /* What the review file states. */
@@ -199,7 +200,7 @@ static void write_review(const Model *m)
     cp_text_add(&out, m->value);
     cp_text_add(&out, "\",\"unit\":\"V\"},\"requirement_sha256\":\"");
     cp_text_add(&out, conditions);
-    cp_text_add(&out, "\",\"evidence\":{\"path\":\"sim/report.json\",\"sha256\":\"");
+    cp_text_add(&out, "\",\"evidence\":{\"path\":\"sim/result.txt\",\"sha256\":\"");
     {
         static CpSha256 state;
         char hash[CP_SHA256_CAP];
@@ -260,9 +261,13 @@ static void write_design(void)
     static const char *const files[][2] = {
         {"source/part.json", "part"}, {"source/bom/bom.csv", "bom"},
         {"source/bom/tp.csv", "points"}, {"source/assume.md", "assume"},
-        {"source/bench.md", "bench"}, {"source/sim/report.json", "report"},
+        {"source/bench.md", "bench"}, {"source/sim/result.txt", "report"},
+        {"source/sim/report.json",
+         CHECK_REPORT("simulate_circuit", "true", "true")},
         {"source/check.json", good_check},
         {"source/drawings/index.html", "index"},
+        {"source/drawings/drawings.json",
+         DRAWINGS_REPORT("no_errors", "true")},
         {"source/drawings/sheets/1.svg", "sheet"},
         {"source/amp/amp.kicad_pro", "{\"meta\":{\"version\":3}}"},
         {"source/amp/amp.kicad_dru", "(version 1)"},
@@ -733,6 +738,63 @@ static void test_failed_check(void)
     }
 }
 
+/* A directory with a report that has an error, or no result, blocks. NULL is no
+ * report. */
+static void test_failed_directories(void)
+{
+    static const struct {
+        const char *path;
+        const char *text;
+        const char *problem;
+    } cases[] = {
+        {"source/drawings/drawings.json", DRAWINGS_REPORT("errors", "true"),
+         "drawings: this check did not pass"},
+        {"source/drawings/drawings.json",
+         DRAWINGS_REPORT("incomplete", "false"),
+         "drawings: this check did not pass"},
+        {"source/drawings/drawings.json", DRAWINGS_REPORT("no_errors", "false"),
+         "drawings: this check did not pass"},
+        {"source/drawings/drawings.json", "index",
+         "drawings: this check did not pass"},
+        {"source/drawings/drawings.json", NULL,
+         "drawings: this check did not pass"},
+        {"source/sim/report.json",
+         CHECK_REPORT("simulate_circuit", "true", "false"),
+         "sim: this check did not pass"},
+        {"source/sim/report.json",
+         CHECK_REPORT("simulate_circuit", "false", "true"),
+         "sim: this check did not pass"},
+        {"source/sim/report.json", "report", "sim: this check did not pass"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *text = cases[i].text == NULL ? "none" : cases[i].text;
+        write_design();
+        if (cases[i].text == NULL) {
+            remove_file(cases[i].path);
+        } else {
+            write_file(cases[i].path, cases[i].text);
+        }
+        record(&good_model);
+        refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", text);
+        check((bool)(handoff.review.blocking_inputs == 1U
+                     && handoff.review.blocking == 0U
+                     && handoff.missing_count == 0U && !handoff.complete
+                     && strstr(read_file("out/" CP_HANDOFF_PAGE),
+                               cases[i].problem) != NULL),
+              "failed directory", text);
+        approve("out/amp.review.json");
+        refused(examine("out", false, true), CP_STATUS_GATE,
+                "incomplete_handoff", "approved directory");
+        remove_tree("out");
+    }
+    /* The simulation of another program. */
+    write_design();
+    remove_file("source/sim/report.json");
+    record(&good_model);
+    check((bool)(make("out") == CP_STATUS_OK && handoff.complete),
+          "failed directory", "other program");
+    remove_tree("out");
+}
+
 /* A failed or an old result never gives a complete package, and an approval of
  * a person does not change that. */
 static void test_blocked(void)
@@ -769,10 +831,10 @@ static void test_blocked(void)
           "blocked", "only old inputs");
     remove_tree("out");
     test_failed_check();
+    test_failed_directories();
     /* No file with the evidence. */
     write_design();
-    remove_file("source/sim/report.json");
-    write_file("source/sim/other.json", "x");
+    remove_file("source/sim/result.txt");
     refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "evidence");
     remove_tree("out");
 }

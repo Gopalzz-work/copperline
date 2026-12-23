@@ -1262,12 +1262,14 @@ static void test_check_reports(void)
         bool good;
     } cases[] = {{"check", "check_rails", true},
         {"check", "check_schematic", true},
-        {"check", "simulate_circuit", true},
+        {"check", "simulate_circuit", false},
         {"check", "generate_constraints", false},
         {"schematic_check", "check_schematic", true},
         {"schematic_check", "check_rails", false},
         {"constraints", "generate_constraints", true},
-        {"constraints", "check_rails", false}};
+        {"constraints", "check_rails", false},
+        {"simulation", "simulate_circuit", true},
+        {"simulation", "check_rails", false}};
     static const char *const bad[] = {
         "{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true}",
         "{\"schema\":\"other.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}",
@@ -1281,6 +1283,7 @@ static void test_check_reports(void)
         cp_text_add(&out, cases[i].operation);
         cp_text_add(&out, "\"}");
         check((bool)(cp_review_is_check_kind(cases[i].kind)
+                         != (strcmp(cases[i].kind, "simulation") == 0)
                      && cp_review_check_passed(cases[i].kind, text,
                                                strlen(text)) == cases[i].good),
               "check report", cases[i].kind);
@@ -1289,6 +1292,25 @@ static void test_check_reports(void)
         check((bool)!cp_review_check_passed("check", bad[i], strlen(bad[i])),
               "check report", bad[i]);
     }
+    static const struct {
+        const char *text;
+        bool good;
+    } drawings[] = {
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"no_errors\",\"complete\":true,\"drawing\":{\"result\":\"errors\"}}", true},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"errors\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"incomplete\",\"complete\":false}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"no_errors\",\"complete\":false}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"errors\",\"result\":\"no_errors\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.x\",\"result\":\"no_errors\",\"complete\":true}", false},
+        {"", false}};
+    for (size_t i = 0U; i < sizeof drawings / sizeof drawings[0]; ++i) {
+        check((bool)(cp_review_drawings_passed(drawings[i].text,
+                                               strlen(drawings[i].text))
+                     == drawings[i].good), "drawings report", drawings[i].text);
+    }
+    check((bool)!cp_review_drawings_passed(NULL, 0U), "drawings report",
+          "nothing");
     check((bool)(!cp_review_is_check_kind("evidence")
                  && !cp_review_check_passed(NULL, "{}", 2U)
                  && !cp_review_check_passed("check", NULL, 0U)),

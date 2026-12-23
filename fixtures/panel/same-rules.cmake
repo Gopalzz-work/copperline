@@ -1,6 +1,14 @@
 # Compare the rules of a KiCad project with the calculated ones. KiCad can add members
 # to the project file and change its format, so each calculated value is compared.
 
+# Copy a project without the files that KiCad keeps for one computer.
+function(copy_project from to)
+  file(COPY "${from}/" DESTINATION "${to}"
+    PATTERN ".history" EXCLUDE PATTERN "*-backups" EXCLUDE
+    PATTERN "*.lck" EXCLUDE PATTERN "*.kicad_prl" EXCLUDE
+    PATTERN "fp-info-cache" EXCLUDE)
+endfunction()
+
 # Set out to an empty text if the object right has each member of the object left,
 # or to the name of a member that differs. Both are JSON texts.
 function(same_members out left right)
@@ -86,4 +94,29 @@ function(same_rules wanted found)
     endif()
   endforeach()
   set(rules_differ "" PARENT_SCOPE)
+endfunction()
+
+# Calculate the rules again for the sheets of a person, because the class of a net
+# depends on its name and on the fields in the sheets. generated is the project as
+# Copperline made it. output is a new directory. Set rules_differ as same_rules
+# does, and rules_report to the report. The report of a refused project is not ok.
+function(rules_of_sheets cli model generated project output)
+  copy_project("${project}" "${output}-project")
+  file(REMOVE "${output}-project/panel.kicad_dru")
+  file(COPY_FILE "${generated}/panel.kicad_pro" "${output}-project/panel.kicad_pro")
+  execute_process(COMMAND "${cli}" generate constraints "${model}"
+    --project "${output}-project" --output "${output}"
+    OUTPUT_VARIABLE report ERROR_VARIABLE err RESULT_VARIABLE code TIMEOUT 300)
+  file(REMOVE_RECURSE "${output}-project")
+  if(code EQUAL 0)
+    file(READ "${output}/copperline-constraints.json" report)
+    same_rules("${output}" "${project}")
+  else()
+    string(JSON rules_differ ERROR_VARIABLE error GET "${report}" error reason)
+    if(NOT error STREQUAL "NOTFOUND")
+      message(FATAL_ERROR "generate constraints: ${code}\n${report}\n${err}")
+    endif()
+  endif()
+  set(rules_differ "${rules_differ}" PARENT_SCOPE)
+  set(rules_report "${report}" PARENT_SCOPE)
 endfunction()

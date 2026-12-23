@@ -154,7 +154,10 @@ if(PART STREQUAL "complete")
       "panel.stress.json|stress-check" "panel.circuit.json|expectation"
       "evidence/expectation.json|schematic-check"
       "panel.review-facts.json|drawings" "requirements.json|rail-check"
-      "panel.scenario.json|system-result" "panel.bench.json|circuit-result")
+      "panel.scenario.json|system-simulation" "panel.bench.json|circuit-simulation"
+      "panel.plan.json|expectation" "parts/lamp.json|expectation"
+      "models/amplifier.lib|circuit-simulation"
+      "models/PanelRails.mo|system-simulation")
     string(REPLACE "|" ";" change "${change}")
     list(GET change 0 name)
     list(GET change 1 id)
@@ -269,8 +272,15 @@ if(PART STREQUAL "complete")
     cp_json_assert_eq("${out}" "pending" "after the undo" items ${i} state)
   endforeach()
 elseif(PART STREQUAL "blocked")
-  # Three days after the stock response, and with a slow regulator.
+  # Three days after the stock response, with a slow regulator, and with a wrong
+  # fact about a connector.
   file(COPY "${panel}/" DESTINATION "${base}/panel")
+  file(READ "${base}/panel/panel.review-facts.json" text)
+  string(REPLACE "\"net\": \"HOST_TX\"" "\"net\": \"VIN\"" changed "${text}")
+  if(changed STREQUAL text)
+    cp_fail("the facts have no HOST_TX to change")
+  endif()
+  file(WRITE "${base}/panel/panel.review-facts.json" "${changed}")
   set_soft_start(9)
   make_package("blocked" OFF "${base}/panel" -DAS_OF=2026-12-26T12:00:00Z)
   cp_json_assert_off("${out}" "blocked" ok)
@@ -278,9 +288,13 @@ elseif(PART STREQUAL "blocked")
   cp_json_assert_eq("${out}" "incomplete_handoff" "blocked" error reason)
   string(JSON count LENGTH "${out}" blocking rows)
   cp_assert_eq("${count}" "2" "blocked: rows ${out}")
-  # The simulation gave a result, so its row blocks and not its report.
+  # The simulation gave a result, so its row blocks and not its report. The
+  # drawings are there, and they have an error.
+  expect_list("blocked" "blocking;inputs" drawings)
   string(JSON count LENGTH "${out}" blocking inputs)
-  cp_assert_eq("${count}" "0" "blocked: inputs ${out}")
+  cp_assert_eq("${count}" "1" "blocked: inputs ${out}")
+  file(READ "${source}/drawings/drawings.json" text)
+  cp_json_assert_eq("${text}" "errors" "blocked: drawings" result)
   expect_list("blocked" "blocking;rows" "SUP-01/nominal/copperline:check-stock")
   expect_list("blocked" "blocking;rows" "SEQ-01/nominal/openmodelica:start")
   file(READ "${source}/evidence/stock.json" text)
@@ -319,6 +333,7 @@ elseif(PART STREQUAL "edited")
     "${base}/person")
   run(real "rules" 0 generate constraints "${panel}/panel.constraints.json"
     --project "${base}/person" --output "${base}/rules")
+  file(COPY "${base}/person/" DESTINATION "${base}/first")
   file(COPY "${base}/rules/panel.kicad_pro" "${base}/rules/panel.kicad_dru"
     DESTINATION "${base}/person")
   file(READ "${base}/person/control.kicad_sch" text)
@@ -363,6 +378,49 @@ elseif(PART STREQUAL "edited")
   same_rules("${base}/rules" "${base}/other")
   cp_assert_eq("${rules_differ}" "panel.kicad_dru" "no custom rules")
 
+  # The class of a net also depends on the sheets. Each case changes one text.
+  function(sheets_are label expected file old new)
+    file(REMOVE_RECURSE "${base}/sheets" "${base}/calculated")
+    file(COPY "${base}/first/" DESTINATION "${base}/sheets")
+    file(COPY "${base}/rules/panel.kicad_pro" "${base}/rules/panel.kicad_dru"
+      DESTINATION "${base}/sheets")
+    file(READ "${base}/sheets/${file}" text)
+    string(REPLACE "${old}" "${new}" changed "${text}")
+    if(changed STREQUAL text AND NOT old STREQUAL new)
+      cp_fail("sheets: ${label}: no change")
+    endif()
+    file(WRITE "${base}/sheets/${file}" "${changed}")
+    cp_snapshot("${base}/sheets" before)
+    rules_of_sheets("${CLI}" "${panel}/panel.constraints.json" "${base}/first"
+      "${base}/sheets" "${base}/calculated")
+    cp_snapshot("${base}/sheets" after)
+    cp_assert_unchanged("${before}" "${after}" "sheets: ${label}")
+    cp_assert_eq("${rules_differ}" "${expected}" "sheets: ${label}")
+    cp_json_assert_eq("${rules_report}" "generate_constraints"
+      "sheets: ${label}" operation)
+    set(rules_report "${rules_report}" PARENT_SCOPE)
+  endfunction()
+  set(effects "(effects (font (size 1.27 1.27)))")
+  set(id "11111111-2222-4333-8444-55555555555")
+  set(class "(property \"Netclass\" \"POWER\" (at 42 55 0) ${effects})")
+  set(knob "(label \"KNOB_A\"")
+  sheets_are("same" "" control.kicad_sch "" "")
+  cp_json_assert_on("${rules_report}" "sheets: same" ok)
+  sheets_are("text" "" control.kicad_sch "\t(hierarchical_label \"LEVEL_A\""
+    "\t(text \"Seen\" (at 20 20 0) ${effects} (uuid \"${id}1\"))\n\t(hierarchical_label \"LEVEL_A\"")
+  cp_json_assert_on("${rules_report}" "sheets: text" ok)
+  sheets_are("name of a sheet" netclass_patterns panel.kicad_sch
+    "\"CONTROL\"" "\"UI\"")
+  sheets_are("name of a net" netclass_patterns control.kicad_sch "${knob}"
+    "(label \"KNOB_X\"")
+  sheets_are("directive" net_class_in_sheet control.kicad_sch
+    "\t(hierarchical_label \"LEVEL_A\""
+    "\t(netclass_flag \"\" (length 2.54) (shape round) (at 40.64 55.88 0) ${effects} (uuid \"${id}2\") ${class})\n\t(hierarchical_label \"LEVEL_A\"")
+  cp_json_assert_off("${rules_report}" "sheets: directive" ok)
+  sheets_are("field of a label" net_class_in_sheet control.kicad_sch "${knob}"
+    "${knob} ${class}")
+  cp_json_assert_off("${rules_report}" "sheets: field of a label" ok)
+
   file(COPY "${panel}/" DESTINATION "${base}/panel")
   set_soft_start(5.70)
   make_package("edited" OFF "${base}/panel" "-DPROJECT=${base}/person")
@@ -370,7 +428,7 @@ elseif(PART STREQUAL "edited")
   cp_json_assert_off("${out}" "edited" complete)
   expect_list("edited" "blocking;inputs" schematic-check)
   expect_list("edited" "blocking;inputs" constraints)
-  expect_list("edited" "blocking;inputs" system-result)
+  expect_list("edited" "blocking;inputs" system-simulation)
   string(JSON count LENGTH "${out}" blocking inputs)
   cp_assert_eq("${count}" "3" "edited: inputs ${out}")
   expect_list("edited" "blocking;rows" "SEQ-01/nominal/openmodelica:start")

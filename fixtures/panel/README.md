@@ -22,7 +22,7 @@ This takes approximately one minute. The package is in `<new-directory>/handoff`
 | `-DSTOCK=<file>` | Use another stock response |
 | `-DAS_OF=<time>` | Examine the age of the stock response at another time. The default is one hour after the synthetic response. |
 
-The script ends with an error if the package is not complete. With `-DPROJECT`, the schematic must agree with the circuit in this directory, and its net classes, their nets, its board limits and its custom rules must be the calculated ones ([`same-rules.cmake`](same-rules.cmake)). So a person can add a text or move a part, and a changed value or connection makes the package incomplete. It never approves a package. A person does that: see [the review of a package](../../docs/package.md#review-a-package).
+The script ends with an error if the package is not complete. With `-DPROJECT`, the schematic must agree with the circuit in this directory, and its net classes, their nets, its board limits and its custom rules must be the calculated ones ([`same-rules.cmake`](same-rules.cmake)). The rules are calculated again for the changed sheets. So a person can add a text or move a part. A changed value, connection, or name of a sheet or a net makes the package incomplete. It never approves a package. A person does that: see [the review of a package](../../docs/package.md#review-a-package).
 
 ## Files
 

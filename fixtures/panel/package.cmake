@@ -68,20 +68,18 @@ if(DEFINED PROJECT)
   if(NOT EXISTS "${PROJECT}/panel.kicad_pro")
     message(FATAL_ERROR "${PROJECT} has no panel.kicad_pro.")
   endif()
-  file(COPY "${PROJECT}/" DESTINATION "${root}/panel"
-    PATTERN ".history" EXCLUDE PATTERN "*-backups" EXCLUDE
-    PATTERN "*.lck" EXCLUDE PATTERN "*.kicad_prl" EXCLUDE
-    PATTERN "fp-info-cache" EXCLUDE)
-  # The rules are calculated for the new project. The project of a person must
-  # have the same ones, or the report is not for this design.
-  same_rules("${root}/new-rules" "${root}/panel")
+  copy_project("${PROJECT}" "${root}/panel")
+  file(REMOVE_RECURSE "${root}/new-rules")
+  rules_of_sheets("${CLI}" "${root}/panel.constraints.json"
+    "${root}/new-project" "${root}/panel" "${root}/new-rules")
+  file(WRITE "${root}/evidence/constraints.json" "${rules_report}")
 else()
   file(COPY "${root}/new-project/" DESTINATION "${root}/panel")
   file(COPY "${root}/new-rules/panel.kicad_pro"
     "${root}/new-rules/panel.kicad_dru" DESTINATION "${root}/panel")
+  file(RENAME "${root}/new-rules/copperline-constraints.json"
+    "${root}/evidence/constraints.json")
 endif()
-file(RENAME "${root}/new-rules/copperline-constraints.json"
-  "${root}/evidence/constraints.json")
 file(REMOVE_RECURSE "${root}/new-project" "${root}/new-rules")
 
 # 2. The checks and the simulations.
@@ -144,7 +142,7 @@ input(stock-request file stock-request.json)
 input(stock-response evidence stock-response.json)
 input(assumptions assumptions assumptions.md)
 input(bench-procedure bench_procedure bench-procedure.md)
-input(expectation file evidence/expectation.json circuit plan)
+input(expectation file evidence/expectation.json circuit plan parts)
 input(schematic-check schematic_check evidence/schematic-check.json ${design}
   expectation)
 input(rail-check check evidence/rails.json ${rails})
@@ -160,11 +158,9 @@ if(NOT rules_differ STREQUAL "")
   string(REPLACE "@design@" "${blank}" inputs "${inputs}")
   set(inputs "${before}${inputs}")
 endif()
-input(circuit-simulation simulation evidence/circuit ${design})
-input(system-simulation simulation evidence/system)
-input(circuit-result check evidence/circuit/report.json ${design} requirements
+input(circuit-simulation simulation evidence/circuit ${design} requirements
   bench amplifier-model)
-input(system-result check evidence/system/report.json requirements circuit
+input(system-simulation simulation evidence/system requirements circuit
   scenario rail-start-model)
 input(bom bom bom/bom.csv ${design})
 input(drawings drawings drawings ${design} drawing-facts)

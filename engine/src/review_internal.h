@@ -15,8 +15,7 @@
 #define CP_REVIEW_KIND_CONSTRAINTS "constraints"
 #define CP_REVIEW_KIND_TEST_POINTS "test_points"
 #define CP_REVIEW_KIND_BENCH "bench_procedure"
-/* The report of 'copperline check schematic', and of each other check or
- * simulation. */
+/* The report of 'copperline check schematic', and of each other check. */
 #define CP_REVIEW_KIND_SCHEMATIC "schematic_check"
 #define CP_REVIEW_KIND_CHECK "check"
 
@@ -57,6 +56,8 @@ bool cp_review_parse_project(const char *text, size_t length,
 bool cp_review_is_check_kind(const char *kind);
 /* True for the report of a complete check that passed. */
 bool cp_review_check_passed(const char *kind, const char *text, size_t length);
+/* True for the 'drawings.json' of complete review drawings without an error. */
+bool cp_review_drawings_passed(const char *text, size_t length);
 
 /* The canonical path of a file of the review. missing is set, and there is no
  * error, when nothing has this name. */

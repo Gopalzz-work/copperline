@@ -3,7 +3,8 @@
 #include "text.h"
 
 /* The result in the report of a check. A person can give each file as an input,
- * so a text that is not such a report did not pass. */
+ * so a text that is not such a report did not pass. The review drawings have a
+ * result too. */
 
 /* Too large for the stack. The engine has one thread. */
 static CpJsonPull pull; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -13,9 +14,11 @@ typedef struct {
     bool complete;
     char schema[CP_NAME_CAP];
     char operation[CP_NAME_CAP];
+    char result[CP_NAME_CAP];
 } CheckResult;
 
-enum { SEEN_OK = 1, SEEN_COMPLETE = 2, SEEN_SCHEMA = 4, SEEN_OPERATION = 8 };
+enum { SEEN_OK = 1, SEEN_COMPLETE = 2, SEEN_SCHEMA = 4, SEEN_OPERATION = 8,
+       SEEN_RESULT = 16 };
 
 bool cp_review_is_check_kind(const char *kind)
 {
@@ -38,8 +41,11 @@ static bool take_text(unsigned *seen, unsigned bit, char out[CP_NAME_CAP])
                   && cp_copy(out, (size_t)CP_NAME_CAP, pull.text));
 }
 
-static bool take_member(unsigned *seen, CheckResult *result)
+static bool take_member(bool drawings, unsigned *seen, CheckResult *result)
 {
+    if (drawings && cp_text_is(pull.text, "result")) {
+        return take_text(seen, (unsigned)SEEN_RESULT, result->result);
+    }
     if (cp_text_is(pull.text, "ok")) {
         return take_flag(seen, (unsigned)SEEN_OK, &result->ok);
     }
@@ -71,29 +77,48 @@ static bool operation_fits(const char *kind, const char *operation) // NOLINT(bu
     if (cp_text_is(kind, CP_REVIEW_KIND_SCHEMATIC)) {
         return cp_text_is(operation, "check_schematic");
     }
+    if (cp_text_is(kind, CP_REVIEW_KIND_SIMULATION)) {
+        return starts_with(operation, "simulate_");
+    }
     return cp_text_is(kind, CP_REVIEW_KIND_CONSTRAINTS)
         ? cp_text_is(operation, "generate_constraints")
-        : (bool)(starts_with(operation, "check_")
-                 || starts_with(operation, "simulate_"));
+        : starts_with(operation, "check_");
 }
 
-bool cp_review_check_passed(const char *kind, const char *text, size_t length)
+/* Read the members of the report. Each necessary member is there one time. */
+static bool read_result(const char *text, size_t length, bool drawings,
+                        CheckResult *result)
 {
-    const unsigned all = (unsigned)SEEN_OK | (unsigned)SEEN_COMPLETE
-        | (unsigned)SEEN_SCHEMA | (unsigned)SEEN_OPERATION;
-    CheckResult result = {false, false, {0}, {0}};
+    const unsigned all = (unsigned)SEEN_COMPLETE | (unsigned)SEEN_SCHEMA
+        | (drawings ? (unsigned)SEEN_RESULT
+                    : (unsigned)SEEN_OK | (unsigned)SEEN_OPERATION);
     unsigned seen = 0U;
-    if (kind == NULL || text == NULL || !cp_json_pull_init(&pull, text, length)
+    cp_zero_bytes(result, sizeof *result);
+    if (text == NULL || !cp_json_pull_init(&pull, text, length)
         || !cp_json_pull_object(&pull)) {
         return false;
     }
     while (cp_json_pull_member(&pull)) {
-        if (!take_member(&seen, &result)) {
+        if (!take_member(drawings, &seen, result)) {
             return false;
         }
     }
-    return (bool)(cp_json_pull_finish(&pull) && seen == all && result.ok
-                  && result.complete
+    return (bool)(cp_json_pull_finish(&pull) && (seen & all) == all);
+}
+
+bool cp_review_drawings_passed(const char *text, size_t length)
+{
+    CheckResult result;
+    return (bool)(read_result(text, length, true, &result) && result.complete
+                  && cp_text_is(result.schema, "copperline.review-drawings.v1")
+                  && cp_text_is(result.result, "no_errors"));
+}
+
+bool cp_review_check_passed(const char *kind, const char *text, size_t length)
+{
+    CheckResult result;
+    return (bool)(kind != NULL && read_result(text, length, false, &result)
+                  && result.ok && result.complete
                   && starts_with(result.schema, "copperline.")
                   && operation_fits(kind, result.operation));
 }

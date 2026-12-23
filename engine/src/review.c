@@ -348,6 +348,54 @@ static bool read_check(CpReview *review, const char *path, CpReviewInput *input)
     return true;
 }
 
+/* The place of a file at the top of the directory that was read, or the count. */
+static size_t find_member(const char *name)
+{
+    size_t i = 0U;
+    while (i < project_files.count
+           && !cp_text_is(project_files.names[i], name)) {
+        i++;
+    }
+    return i;
+}
+
+/* Read this file again. False if it is too large or changed after the first
+ * time. */
+static bool read_member(const CpReview *review, const char *directory,
+                        size_t at, size_t *length)
+{
+    char path[CP_PATH_CAP];
+    char hash[CP_SHA256_CAP];
+    if (!cp_path_join(path, directory, project_files.names[at])
+        || cp_project_read_bounded(review->root, path, check_text,
+                                   (size_t)CP_REVIEW_MAX_CHECK_BYTES, length)
+            != CP_READ_OK) {
+        return false;
+    }
+    hash_text(check_text, *length, hash);
+    return cp_text_is(hash, project_files.hashes[at]);
+}
+
+/* The drawings need their report. A simulation of another program can have no
+ * report of Copperline, but a report that is there must have a result. */
+static bool directory_passed(const CpReview *review, const char *directory,
+                             const char *kind)
+{
+    const bool drawings = cp_text_is(kind, CP_REVIEW_KIND_DRAWINGS);
+    size_t length = 0U;
+    if (!drawings && !cp_text_is(kind, CP_REVIEW_KIND_SIMULATION)) {
+        return true;
+    }
+    const size_t at = find_member(drawings ? "drawings.json" : "report.json");
+    if (at == project_files.count) {
+        return (bool)!drawings;
+    }
+    return (bool)(read_member(review, directory, at, &length)
+                  && (drawings
+                          ? cp_review_drawings_passed(check_text, length)
+                          : cp_review_check_passed(kind, check_text, length)));
+}
+
 /* An input can be a directory, for example the drawings. Its digest has the hash
  * and the name of each file. */
 static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
@@ -363,8 +411,11 @@ static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
             return refuse(review, "unreadable_input",
                 "The directory of an input has no files.", input->path);
         }
+        input->failed = (bool)!directory_passed(review, path, input->kind);
         return cp_copy(input->hash, sizeof input->hash, project_files.digest);
     }
+    /* The drawings are the directory of 'copperline generate review'. */
+    input->failed = cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS);
     return (bool)(cp_project_file_hash(review->root, path, input->hash)
         || refuse(review, "unreadable_input",
             "An input is not a file that can be read, or it is larger than 16 MiB.",

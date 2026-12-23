@@ -103,6 +103,9 @@ function(new_design)
   file(COPY "${base}/list" DESTINATION "${work}")
   file(WRITE "${work}/drawings/index.html" "<p>Invented drawing</p>\n")
   file(WRITE "${work}/drawings/sheets/1.svg" "<svg/>\n")
+  file(WRITE "${work}/drawings/drawings.json"
+    "{\"schema\": \"copperline.review-drawings.v1\",
+    \"result\": \"no_errors\", \"complete\": true}\n")
   file(WRITE "${work}/amp/amp.kicad_dru" "(version 1)\n")
   file(WRITE "${work}/assumptions.md" "The input has a fuse.\n")
   file(WRITE "${work}/bench.md" "Measure +5V.\n")

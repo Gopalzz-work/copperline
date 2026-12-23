@@ -19,7 +19,7 @@ The example is synthetic. Your signature says that you examined this schematic p
 
 1. Copy the directory `handoff\panel` to your desktop. Do not work in the package.
 2. Open `panel.kicad_pro` in the copy, and open the schematic.
-3. On the sheet `POWER`, add a text, for example "Reviewed in KiCad". Do not move a part, because a wire can stay behind. Do not change a value or a connection: the check of the schematic finds that, and then the package is not complete.
+3. On the sheet `POWER`, add a text, for example "Reviewed in KiCad". Do not move a part, because a wire can stay behind. Do not change a value, a connection, or the name of a sheet or a net: the checks find that, and then the package is not complete.
 4. Save, close KiCad, and give the directory back.
 
 A new package is then made from your files:
@@ -61,9 +61,9 @@ Then write the approved package:
 | --- | --- |
 | Brief, native schematic, scoped edit, part evidence, calculations, KiCad checks, ngspice and OpenModelica through the installed command line and MCP | `real_handoff_complete` |
 | Replay of the calculations from the package only, without KiCad, a simulator, a provider or a network | `real_handoff_complete` |
-| Old stock response and failed measurement. The package says incomplete. | `real_handoff_blocked` |
+| Old stock response, failed measurement and wrong fact in the drawings. The package says incomplete. | `real_handoff_blocked` |
 | Missing model. There is no package. | `real_handoff_blocked` |
-| A person changed a value or a rule that no requirement names. The package says incomplete. | `real_handoff_edited` |
+| A person changed a value, a rule or the class of a net, and no requirement names it. The package says incomplete. | `real_handoff_edited` |
 | Forged page, list or mark | `unit_handoff`, `installed_handoff` |
 | Changed approved file, and an approval of an earlier revision | `unit_handoff` with an invented approver (`superseded`) |
 | Interrupted copy | `real_handoff_complete`, `installed_handoff` |
