@@ -7,6 +7,7 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet
  *   netlist-xml rules-json expectation sheet-marks sheet-merge review-json
+ *   decision-json
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -24,6 +25,8 @@
  * missing one is equal to the one before it.
  * review-json calls the reader of a review file. An accepted file must have only
  * inputs and earlier items that exist.
+ * decision-json calls the reader of one record of the decisions. An accepted
+ * record is written again, and the reader and the writer must agree about it.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -33,6 +36,7 @@
 #include <string.h>
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
+#include "../src/decision.h"
 #include "../src/erc_report.h"
 #include "../src/expectation.h"
 #include "../src/json_parse.h"
@@ -96,6 +100,8 @@ static CpMarks fuzz_marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-va
 static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReviewFile fuzz_review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpDecision fuzz_decision; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_again[CP_DECISION_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
@@ -654,6 +660,57 @@ static void fuzz_review_json(size_t len, unsigned *sink)
     *sink ^= (unsigned)good;
 }
 
+/* True for a text that has an end and is not empty. */
+static bool decision_text_ok(const char *text, size_t cap)
+{
+    return (bool)(text[0] != '\0' && memchr(text, '\0', cap) != NULL);
+}
+
+/* True when the accepted record follows the rules of docs/review.md. */
+static bool decision_is_complete(const CpDecision *d)
+{
+    const bool waiver = (bool)(d->action == CP_DECISION_WAIVE);
+    bool good = (bool)(d->sequence >= 1U && d->target_count >= 1U
+        && d->target_count <= (size_t)CP_DECISION_TARGETS
+        && (!waiver || d->target_count == 1U)
+        && cp_sha256_text_ok(d->manifest) && cp_decision_date_ok(d->date)
+        && decision_text_ok(d->reviewer, sizeof d->reviewer)
+        && (d->action == CP_DECISION_APPROVE
+            || decision_text_ok(d->reason, sizeof d->reason))
+        && (!waiver || decision_text_ok(d->risk, sizeof d->risk))
+        && waiver == (d->expires[0] != '\0'));
+    for (size_t i = 0U; good && i < d->target_count; ++i) {
+        good = (bool)(cp_sha256_text_ok(d->targets[i].digest)
+            && decision_text_ok(d->targets[i].id, sizeof d->targets[i].id));
+    }
+    return good;
+}
+
+static void fuzz_decision_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    size_t first = 0U;
+    size_t second = 0U;
+    cp_error_clear(&error);
+    if (!cp_decision_parse(fuzz_input, len, &fuzz_decision, &error)) {
+        /* A refused record has a reason, and nothing of it stays. */
+        *sink = error.reason[0] == '\0' || fuzz_decision.target_count != 0U
+            ? 0xFFFFFFFFU : 0U;
+        return;
+    }
+    bool good = decision_is_complete(&fuzz_decision);
+    /* A file with other escapes can be shorter than the bytes of the writer. */
+    if (good && cp_decision_write(&fuzz_decision, fuzz_merged,
+                    (size_t)CP_DECISION_BYTES + 1U, &first, &error)) {
+        good = (bool)(cp_decision_parse(fuzz_merged, first, &fuzz_decision,
+                                        &error)
+            && cp_decision_write(&fuzz_decision, fuzz_again, sizeof fuzz_again,
+                                 &second, &error)
+            && first == second && memcmp(fuzz_merged, fuzz_again, first) == 0);
+    }
+    *sink = good ? 1U : 0xFFFFFFFFU;
+}
+
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -671,7 +728,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
         {"sheet-merge", fuzz_sheet_merge},
-        {"review-json", fuzz_review_json}};
+        {"review-json", fuzz_review_json},
+        {"decision-json", fuzz_decision_json}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

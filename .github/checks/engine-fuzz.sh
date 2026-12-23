@@ -118,6 +118,7 @@ modes=(
   sheet-marks
   sheet-merge
   review-json
+  decision-json
 )
 : > "$out/replay.log"
 mode_json=""
