@@ -3,6 +3,46 @@
 #include <string.h>
 #include "../src/sim_result.h"
 #include "../src/sim_tool.h"
+
+/* sim_tool.c is a part of this program, with a clock, a start of a program and
+ * a close that the test controls. */
+static uint64_t clock_now; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool clock_works = true; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned spawn_count; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned spawn_timeout; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool close_fails; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool test_clock(uint64_t *now)
+{
+    *now = clock_now;
+    return clock_works;
+}
+
+static CpSpawnResult test_spawn(const char *const *argv, unsigned timeout_ms, // NOLINT(bugprone-easily-swappable-parameters)
+                                const char *protected_root,
+                                const char *directory, char *out, size_t cap,
+                                size_t *length, int *exit_code)
+{
+    spawn_count++;
+    spawn_timeout = timeout_ms;
+    *length = 0U;
+    *exit_code = 0;
+    return argv != NULL && protected_root == NULL && directory == NULL
+        && out != NULL && cap > 0U ? CP_SPAWN_OK : CP_SPAWN_FAILED;
+}
+
+static bool test_close(CpDirRef *directory)
+{
+    return (bool)(cp_platform_dir_close(directory) && !close_fails);
+}
+
+#define cp_platform_clock_ms test_clock
+#define cp_platform_spawn_capture test_spawn
+#define cp_platform_dir_close test_close
+#include "../src/sim_tool.c" // NOLINT(bugprone-suspicious-include)
+#undef cp_platform_clock_ms
+#undef cp_platform_spawn_capture
+#undef cp_platform_dir_close
 #include "../src/text.h"
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -173,10 +213,14 @@ static void test_judge(void)
               "just above");
     check((bool)(report.runs[0].measured.value_micro == INT64_C(3600001)),
           "just above", "visible");
+    check((bool)(report.runs[0].margin.value_micro == INT64_C(-1)),
+          "just above", "margin");
     judge_one(2.9999999999, CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN,
               "just below");
     check((bool)(report.runs[0].measured.value_micro == INT64_C(2999999)),
           "just below", "visible");
+    check((bool)(report.runs[0].margin.value_micro == INT64_C(-1)),
+          "just below", "margin");
     judge_one((double)NAN, CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE,
               "not a number");
     judge_one(-HUGE_VAL, CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE,
@@ -202,6 +246,8 @@ static void test_range(void)
          CP_SIM_REASON_INSUFFICIENT_RESOLUTION},
         {3.7, 3.8, CP_EVIDENCE_FAIL, CP_SIM_REASON_ABOVE_MAX},
         {1.0, 2.0, CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN},
+        {3.60000000005, 3.6000000001, CP_EVIDENCE_FAIL, CP_SIM_REASON_ABOVE_MAX},
+        {2.9999999999, 2.99999999995, CP_EVIDENCE_FAIL, CP_SIM_REASON_BELOW_MIN},
         {3.3, 3.2, CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         check(add_test(start(), "ngspice:dc", 1U), "range", "add");
@@ -209,6 +255,10 @@ static void test_range(void)
         check((bool)(report.runs[0].state == cases[i].state
                      && report.runs[0].reason == cases[i].reason), "range",
               cp_sim_reason_name(report.runs[0].reason));
+        check((bool)(cases[i].state != CP_EVIDENCE_FAIL
+                     || (report.runs[0].has_margin
+                         && report.runs[0].margin.value_micro < 0)), "range",
+              "a violation has a negative margin");
     }
 }
 
@@ -448,6 +498,88 @@ static void test_tool(void)
                      == CP_ENV_ABSENT), "tool", "restore");
 }
 
+/* Each change of the environment has a place, and one more is refused. */
+static void test_environment_limit(void)
+{
+    char name[CP_SIM_ID_CAP];
+    CpText text;
+    bool good = true;
+    cp_error_clear(&error);
+    cp_sim_env_init(&environment);
+    for (unsigned i = 0U; i < 17U; ++i) {
+        cp_text_init(&text, name, sizeof name);
+        cp_text_add(&text, "COPPERLINE_TEST_VARIABLE_");
+        cp_text_uint(&text, i);
+        good = cp_sim_env_set(&environment, name, "1", &error);
+        check((bool)(good == (i < 16U)), "environment limit", name);
+    }
+    check(cp_text_is(error.reason, "environment_failed"), "environment limit",
+          error.reason);
+    cp_error_clear(&error);
+    check(cp_sim_env_restore(&environment, &error), "environment limit",
+          "restore");
+}
+
+/* Run a program after a part of the total time. */
+static CpSpawnResult run_after(uint64_t used)
+{
+    static const char *const argv[] = {"program", NULL};
+    cp_zero_bytes(&tool, sizeof tool);
+    tool.timeout_ms = 10000U;
+    tool.started = 5U;
+    clock_now = 5U + used;
+    spawn_count = 0U;
+    spawn_timeout = 0U;
+    return cp_sim_tool_run(&tool, argv, NULL);
+}
+
+/* One run never gets more time than the rest of the total time. */
+static void test_time_left(void)
+{
+    static const struct {
+        uint64_t used;
+        unsigned timeout;
+    } cases[] = {{0U, 10000U}, {590000U, 10000U}, {590001U, 9999U},
+                 {599000U, 1000U}, {599900U, 100U}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check((bool)(run_after(cases[i].used) == CP_SPAWN_OK
+                     && spawn_count == 1U
+                     && spawn_timeout == cases[i].timeout), "time left",
+              "the smaller limit");
+    }
+    check((bool)(run_after(599901U) == CP_SPAWN_TIMEOUT && spawn_count == 0U
+                 && run_after(700000U) == CP_SPAWN_TIMEOUT
+                 && spawn_count == 0U), "time left", "no start");
+    clock_works = false;
+    check((bool)(run_after(0U) == CP_SPAWN_TIMEOUT && spawn_count == 0U),
+          "time left", "no clock");
+    clock_works = true;
+}
+
+/* The evidence has its final name, so a failed close is not a failure. */
+static void test_publish_close(void)
+{
+    CpSimStage outer;
+    CpSimStage stage;
+    char path[CP_PATH_CAP];
+    cp_error_clear(&error);
+    if (!cp_sim_stage_private(&outer, &error)
+        || !cp_sim_stage_path(&outer, "result", path, &error)
+        || !cp_sim_stage_output(&stage, path, NULL, &error)) {
+        check(false, "publish close", error.message);
+        return;
+    }
+    close_fails = true;
+    check((bool)(cp_sim_stage_publish(&stage, &error)
+                 && error.status == CP_STATUS_OK), "publish close",
+          error.reason);
+    close_fails = false;
+    check((bool)(!stage.open && cp_sim_stage_close(&stage, &error)
+                 && cp_platform_entry_kind(path) == CP_ENTRY_DIR),
+          "publish close", "the directory stays");
+    check(cp_sim_stage_close(&outer, &error), "publish close", "removed");
+}
+
 int main(void)
 {
     test_corners();
@@ -464,6 +596,9 @@ int main(void)
     test_stage();
     test_output();
     test_tool();
+    test_environment_limit();
+    test_time_left();
+    test_publish_close();
     if (failures > 0) {
         return 1;
     }

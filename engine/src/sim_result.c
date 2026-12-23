@@ -503,6 +503,14 @@ static void show_violation(CpQuantity *value, const CpLimit *limits,
     }
 }
 
+/* The margin of a violation is never rounded to 0. */
+static void show_margin(CpQuantity *margin, CpSimReason reason)
+{
+    if (reason != CP_SIM_REASON_NONE && margin->value_micro > -1) {
+        margin->value_micro = -1;
+    }
+}
+
 static CpUnit report_unit(const CpLimit *limits, CpSimReason reason)
 {
     return limits->has_max && reason != CP_SIM_REASON_BELOW_MIN
@@ -563,6 +571,8 @@ void cp_sim_judge_range(CpSimReport *report, size_t run, double low, // NOLINT(b
     }
     show_violation(&item->measured, limits, first.reason);
     show_violation(&item->measured_high, limits, last.reason);
+    show_margin(&item->margin, first.room < last.room ? first.reason
+                                                      : last.reason);
     decide(item, &first, &last);
 }
 
