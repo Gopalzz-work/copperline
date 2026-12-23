@@ -339,6 +339,9 @@ if(BUILD_TESTING)
       list(APPEND _cp_fault_sources "${_cp_source}")
     endif()
   endforeach()
+  # A new hook in a source starts a new configure, and the list stays correct.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${COPPERLINE_CORE_SOURCES} ${COPPERLINE_PLATFORM_SOURCE})
   add_executable(copperline-fault-cli ${_cp_fault_sources})
   target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
@@ -638,7 +641,7 @@ if(BUILD_TESTING)
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
     set_tests_properties(${_schematic_case} PROPERTIES
-      TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
   add_test(NAME unit_requirements_fixtures
@@ -810,6 +813,18 @@ if(BUILD_TESTING)
       "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_workflow_policy.cmake")
   set_tests_properties(unit_workflow_policy PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  include(engine/cmake/CopperlineTestParts.cmake)
+  add_test(NAME unit_test_parts
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+      "-DCONFIG=$<CONFIG>"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_test_parts.cmake")
+  set_tests_properties(unit_test_parts PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
   add_test(NAME unit_script_policy

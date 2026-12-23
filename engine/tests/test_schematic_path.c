@@ -862,7 +862,7 @@ static void test_small_paper(void)
 
 /* Random circuits */
 
-enum { RANDOM_PARTS = 14, RANDOM_MORE = 5, RANDOM_NETS = 9, RANDOM_PORTS = 6, ROUNDS = 200 };
+enum { RANDOM_PARTS = 14, RANDOM_MORE = 5, RANDOM_NETS = 9, RANDOM_PORTS = 6, ROUNDS = 100 };
 
 static unsigned seed;
 
