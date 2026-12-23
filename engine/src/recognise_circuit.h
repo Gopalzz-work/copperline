@@ -9,6 +9,10 @@
 /* The parts and nets of one board, and the tools that the finders of
  * recognise_power.c, recognise_signal.c and recognise_guard.c share. */
 
+enum {
+    CP_RC_NAMED = 32
+};
+
 typedef struct {
     CpRecognition *r;
     const CpBoardIndex *board;
@@ -16,6 +20,11 @@ typedef struct {
     CpError *error;
     CpRecogMatch *match; /* The match that is being written. */
     bool failed;
+    uint32_t named[CP_RC_NAMED]; /* The parts that the match names. */
+    size_t named_count;
+    uint32_t drawn[CP_RC_NAMED]; /* The parts of the objects of the draft. */
+    size_t drawn_count;
+    char last_fact[CP_RECOG_FACT_CAP];
 } CpRcCircuit;
 
 /* A thing that a text or an obligation names. */
@@ -98,21 +107,25 @@ void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a);
 /* Mark the match as possible: it then adds no obligations. */
 void cp_rc_match_possible(CpRcCircuit *c);
 
+/* Add a number or a text of the board to a hash. */
+void cp_rc_hash_word(uint64_t *hash, uint32_t value);
+void cp_rc_hash_text(const CpRcCircuit *c, uint64_t *hash, CpBoardText text);
+
 /* ---- Obligations ------------------------------------------------------- */
 
 void cp_rc_draft_begin(CpRcCircuit *c);
 void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item);
 /* Add the obligation of the draft with this rule. The text is a sentence
- * after the name of the match. */
+ * after the name of the match. If two circuits need the same obligation, the
+ * first one gives its texts, thus each run gives the same texts. */
 void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text);
-/* An obligation of an earlier run with this rule and the item as the only
- * object with the role SERVES, if its parts are still on the board. Then the
- * layout of today does not select another part. Return NULL if there is none. */
-const CpObligation *cp_rc_known(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves);
-/* Use the obligation of an earlier run for this match. */
-void cp_rc_draft_reuse(CpRcCircuit *c, const CpObligation *item);
-/* The part of the first object with the role SUBJECT, or CP_BOARD_NONE. */
-uint32_t cp_rc_known_part(const CpRcCircuit *c, const CpObligation *item);
+/* The capacitor from the net to ground for an obligation with this rule. serves
+ * is its only object with the role SERVES, and the capacitor is its first
+ * subject. If an earlier run selected a capacitor that still fits, it stays:
+ * a move of parts then does not change the obligation. Otherwise it is the
+ * capacitor that is nearest to the pad. */
+uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
+                                uint32_t net, uint32_t pad);
 
 /* ---- Finders ----------------------------------------------------------- */
 

@@ -251,19 +251,12 @@ static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
     static const char length_text[] = "The loop with the switched current is short.";
     static const char layer_text[] = "The loop with the switched current uses few layers.";
     CpRcItem sw = cp_rc_item_net(node->sw);
-    const CpObligation *length = cp_rc_known(c, CP_OBL_SWITCHING_LOOP_LENGTH, sw);
-    const CpObligation *layers = cp_rc_known(c, CP_OBL_SWITCHING_LOOP_LAYERS, sw);
-    if (length != NULL && layers != NULL) {
-        cp_rc_draft_reuse(c, length);
-        cp_rc_draft_reuse(c, layers);
-        return;
-    }
     uint32_t high = node->hot == CP_BOARD_NONE ? CP_BOARD_NONE : element_pad(c, node, node->hot);
     uint32_t low = element_pad(c, node, CP_BOARD_NONE);
     bool shunt = (bool)(low == CP_BOARD_NONE && node->shunt != CP_BOARD_NONE);
     low = shunt ? element_pad(c, node, node->foot) : low;
     uint32_t cap = high == CP_BOARD_NONE ? CP_BOARD_NONE
-        : cp_rc_nearest_capacitor(c, node->hot, high);
+        : cp_rc_select_capacitor(c, CP_OBL_SWITCHING_LOOP_LENGTH, sw, node->hot, high);
     if (cap == CP_BOARD_NONE || low == CP_BOARD_NONE) {
         cp_rc_match_missing(c, "The capacitor of the switched loop was not found, so $1 has no obligation for this loop.",
                             sw);
@@ -728,12 +721,7 @@ static void propose_decoupling(CpRcCircuit *c, uint32_t pin)
 {
     uint32_t net = cp_rc_pad_of(c, pin)->net;
     CpRcItem serves = cp_rc_item_pad(pin);
-    const CpObligation *known = cp_rc_known(c, CP_OBL_DECOUPLING_PIN_DISTANCE, serves);
-    uint32_t cap = known == NULL ? CP_BOARD_NONE : cp_rc_known_part(c, known);
-    if (cap == CP_BOARD_NONE || cp_rc_part_pad_on(c, cap, net) == CP_BOARD_NONE
-        || cp_rc_ground_pad(c, cap) == CP_BOARD_NONE) {
-        cap = cp_rc_nearest_capacitor(c, net, pin);
-    }
+    uint32_t cap = cp_rc_select_capacitor(c, CP_OBL_DECOUPLING_PIN_DISTANCE, serves, net, pin);
     if (cap == CP_BOARD_NONE) {
         return;
     }

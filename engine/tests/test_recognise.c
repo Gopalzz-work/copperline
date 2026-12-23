@@ -164,6 +164,25 @@ static void check_removed(const RecogniseCase *item, const char *part, const cha
     check(false, item->name, "the part to remove is not there");
 }
 
+/* A changed text ends the decisions of an engineer about an obligation. */
+static char texts[1024][CP_OBL_TEXT_CAP];
+
+static void keep_texts(void)
+{
+    for (size_t i = 0U; i < set.count && i < sizeof texts / sizeof texts[0]; ++i) {
+        memcpy(texts[i], set.items[i].match, sizeof texts[i]);
+    }
+}
+
+static size_t changed_texts(void)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < set.count && i < sizeof texts / sizeof texts[0]; ++i) {
+        count += strcmp(texts[i], set.items[i].match) != 0 ? 1U : 0U;
+    }
+    return count;
+}
+
 static const RecogniseCase *find_case(const char *name)
 {
     for (unsigned i = 0U; i < recognise_circuit_count; ++i) {
@@ -251,16 +270,56 @@ static void test_moved(void)
     cp_obl_init(&set);
     check(run(source, &set), "moved", error.message);
     size_t count = set.count;
+    uint64_t design = result.design_hash;
+    keep_texts();
     check(strstr(result.matches[0].facts[1], "C1") != NULL, "moved", result.matches[0].facts[1]);
     test_board_move(&board, "C1", 40000L, 0L);
     test_board_move(&board, "C2", 1000L, 1000L);
     check(cp_recognise(&result, &board.index, &set, &error) && set.count == count
               && result.added == 0U, "moved", "a moved part gave new obligations");
+    check(changed_texts() == 0U, "moved", "a moved part changed the text of an obligation");
+    check(design != 0U && result.design_hash == design, "moved", "a moved part changed the design");
     check(strstr(result.matches[0].facts[1], "C1") != NULL, "moved", result.matches[0].facts[1]);
     cp_obl_init(&set);
     check(cp_recognise(&result, &board.index, &set, &error)
               && strstr(result.matches[0].facts[1], "C2") != NULL, "moved",
           "a new set does not use the nearest capacitor");
+}
+
+/* Obligations that two circuits share have one text, and it stays. */
+static void test_shared(void)
+{
+    static const char source[] =
+        "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n.1|VDD|power_in|+3V3|0|0\n.2|VSS|power_in|GND|1000|0\n"
+        ".3|VDD|power_in|+3V3|2000|0\n"
+        "U2|Package_SO:SOIC-8|FLASH|s1|9000|0|0\n.8|VCC|power_in|+3V3|0|0\n.4|GND|power_in|GND|1000|0\n"
+        "C1|Capacitor_SMD:C_0402|100n|s1|1000|1000|0\n.1||passive|+3V3\n.2||passive|GND\n";
+    cp_obl_init(&set);
+    check(run(source, &set) && set.count == 8U && result.number_count == 10U, "shared", "count");
+    keep_texts();
+    check(cp_recognise(&result, &board.index, &set, &error) && changed_texts() == 0U, "shared",
+          "a second run changed a text");
+}
+
+/* Another part in the same place must not keep the decisions about the first. */
+static void test_other_value(void)
+{
+    static const char *const values[] = {"100n", "10u",
+        "a value with more than forty-seven characters, ending in 1",
+        "a value with more than forty-seven characters, ending in 2"};
+    char source[LIST_CAP];
+    uint64_t design = 0U;
+    for (size_t i = 0U; i < sizeof values / sizeof values[0]; ++i) {
+        (void)snprintf(source, sizeof source,
+            "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n.1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n"
+            "C1|Capacitor_SMD:C_0402|%s|s1|1000|1000|0\n.1||passive|+3V3\n.2||passive|GND\n", values[i]);
+        cp_obl_init(&set);
+        check(run(source, &set) && set.count == 4U, "other value", values[i]);
+        check(i == 0U || changed_texts() == set.count, "other value", "a text is the same");
+        check(result.design_hash != design, "other value", "the design is the same");
+        design = result.design_hash;
+        keep_texts();
+    }
 }
 
 static void test_empty(void)
@@ -437,6 +496,8 @@ int main(void)
     test_removed();
     test_memory();
     test_moved();
+    test_shared();
+    test_other_value();
     test_empty();
     test_report();
     test_long_names();

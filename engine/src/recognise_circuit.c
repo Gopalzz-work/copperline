@@ -1,12 +1,14 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
+#include "board_workspace.h"
 #include "text.h"
 
 /* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
 #define SERIES_MAX_MICRO UINT64_C(1000000000)
 
 enum {
-    LABEL_CAP = 48
+    LABEL_CAP = 48,
+    VALUES_LEN = 110 /* The space for part values in the text of a match. */
 };
 
 CpRcItem cp_rc_item_none(void)
@@ -401,6 +403,29 @@ static void limit_error(CpRcCircuit *c, const char *message)
     c->failed = true;
 }
 
+/* The part of an item, or CP_BOARD_NONE for a net. */
+static uint32_t part_of_item(const CpRcCircuit *c, CpRcItem item)
+{
+    if (item.index == CP_BOARD_NONE || item.kind == CP_BOARD_KIND_NONE) {
+        return CP_BOARD_NONE;
+    }
+    return item.kind == CP_BOARD_KIND_PAD ? cp_rc_pad_of(c, item.index)->footprint : item.index;
+}
+
+/* Add a part to a list if it is not there. */
+static void note_part(uint32_t list[CP_RC_NAMED], size_t *count, uint32_t part)
+{
+    for (size_t i = 0U; i < *count; ++i) {
+        if (list[i] == part) {
+            return;
+        }
+    }
+    if (part != CP_BOARD_NONE && *count < (size_t)CP_RC_NAMED) {
+        list[*count] = part;
+        (*count)++;
+    }
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t net)
 {
@@ -422,6 +447,9 @@ bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t
     match->fact_count = 0U;
     match->missing[0] = '\0';
     c->match = match;
+    c->named_count = 0U;
+    c->last_fact[0] = '\0';
+    note_part(c->named, &c->named_count, part);
     item_label(c, part != CP_BOARD_NONE ? cp_rc_item_part(part) : cp_rc_item_net(net),
                match->name);
     return true;
@@ -448,9 +476,13 @@ static void write_text(const CpRcCircuit *c, const char *text, const CpRcItem it
 void cp_rc_match_fact(CpRcCircuit *c, const char *text, CpRcItem a, CpRcItem b, CpRcItem d)
 {
     CpRecogMatch *match = c->match;
+    const CpRcItem items[3] = {a, b, d};
+    write_text(c, text, items, c->last_fact, sizeof c->last_fact);
+    for (size_t i = 0U; i < 3U; ++i) {
+        note_part(c->named, &c->named_count, part_of_item(c, items[i]));
+    }
     if (match->fact_count < (size_t)CP_RECOG_FACTS) {
-        const CpRcItem items[3] = {a, b, d};
-        write_text(c, text, items, match->facts[match->fact_count], (size_t)CP_RECOG_FACT_CAP);
+        (void)cp_copy(match->facts[match->fact_count], (size_t)CP_RECOG_FACT_CAP, c->last_fact);
         match->fact_count++;
     }
 }
@@ -472,6 +504,7 @@ void cp_rc_draft_begin(CpRcCircuit *c)
 {
     c->r->draft.count = 0U;
     c->r->draft.unusable = false;
+    c->drawn_count = 0U;
 }
 
 static bool copy_whole(const CpRcCircuit *c, CpBoardText text, char *out, size_t cap)
@@ -504,7 +537,8 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
         return;
     }
     bool pin = (bool)(item.kind == CP_BOARD_KIND_PAD);
-    uint32_t part = pin ? cp_rc_pad_of(c, item.index)->footprint : item.index;
+    uint32_t part = part_of_item(c, item);
+    note_part(c->drawn, &c->drawn_count, part);
     object->kind = pin ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_PART;
     item_label(c, item, name);
     if (!copy_whole(c, cp_rc_part_of(c, part)->source.uuid, object->uuid, sizeof object->uuid)
@@ -531,24 +565,118 @@ static void record_number(CpRcCircuit *c, uint32_t number)
     c->match->number_count++;
 }
 
-/* Join the facts of the match, as many as fit completely. */
-static void join_facts(const CpRecogMatch *match, char *out, size_t cap)
+void cp_rc_hash_text(const CpRcCircuit *c, uint64_t *hash, CpBoardText text)
 {
+    for (uint32_t i = 0U; i < text.len; ++i) {
+        const unsigned char byte = (unsigned char)c->board->text[text.start + i];
+        cp_hash_fnv1a_update(hash, &byte, 1U);
+    }
+    cp_hash_fnv1a_text(hash, "\n"); /* It is not in a text of a board file. */
+}
+
+/* Add a sentence if it fits completely. */
+static bool add_sentence(CpText *text, const char *sentence)
+{
+    size_t len = 0U;
+    while (sentence[len] != '\0') {
+        len++;
+    }
+    if (text->len + len + 2U > text->cap) {
+        return false;
+    }
+    if (text->len > 0U && len > 0U) {
+        cp_text_char(text, ' ');
+    }
+    cp_text_add(text, sentence);
+    return true;
+}
+
+/* Name the value of each part that the obligation depends on: the parts of its
+ * objects, or else the parts of the match. If they do not all fit, the code of
+ * all values follows. Thus another value gives another text. */
+static void add_values(const CpRcCircuit *c, CpText *text)
+{
+    const uint32_t *parts = c->drawn_count > 0U ? c->drawn : c->named;
+    size_t count = c->drawn_count > 0U ? c->drawn_count : c->named_count;
+    uint64_t hash = cp_board_hash_start();
+    bool complete = true;
+    for (size_t i = 0U; i < count; ++i) {
+        char value[LABEL_CAP];
+        char line[2U * (size_t)LABEL_CAP + 8U];
+        char full[CP_NAME_CAP];
+        CpText sentence;
+        CpBoardText raw = cp_rc_part_of(c, parts[i])->value;
+        cp_rc_hash_text(c, &hash, raw);
+        clean_label(c, raw, value, sizeof value);
+        cp_text_init(&sentence, line, sizeof line);
+        item_label(c, cp_rc_item_part(parts[i]), full);
+        cp_text_add(&sentence, full);
+        cp_text_add(&sentence, " is ");
+        cp_text_add(&sentence, value[0] == '\0' ? "without a value" : value);
+        cp_text_char(&sentence, '.');
+        complete = (bool)(complete && raw.len < (uint32_t)LABEL_CAP
+                          && text->len < (size_t)VALUES_LEN && add_sentence(text, line));
+    }
+    char code[32];
+    if (!complete && cp_hash_format(code, hash)) {
+        (void)add_sentence(text, "Code of all values:");
+        (void)add_sentence(text, code);
+    }
+}
+
+/* Say why the circuit needs the obligation. */
+static void write_reason(const CpRcCircuit *c, char *out, size_t cap)
+{
+    const CpRecogMatch *match = c->match;
     CpText text;
     cp_text_init(&text, out, cap);
-    for (size_t i = 0U; i < match->fact_count; ++i) {
-        size_t len = 0U;
-        while (match->facts[i][len] != '\0') {
-            len++;
-        }
-        if (text.len + len + 2U > cap) {
-            return;
-        }
-        if (text.len > 0U) {
-            cp_text_char(&text, ' ');
-        }
-        cp_text_add(&text, match->facts[i]);
+    add_values(c, &text);
+    /* The other capacitors of an IC do not matter for this one. */
+    bool one = (bool)(match->kind == CP_RECOG_DECOUPLING);
+    if (one) {
+        (void)add_sentence(&text, c->last_fact);
     }
+    bool fits = !one;
+    for (size_t i = 0U; i < match->fact_count && fits; ++i) {
+        fits = add_sentence(&text, match->facts[i]);
+    }
+}
+
+void cp_rc_hash_word(uint64_t *hash, uint32_t value)
+{
+    const unsigned char bytes[4] = {
+        (unsigned char)(value & 255U), (unsigned char)((value >> 8U) & 255U),
+        (unsigned char)((value >> 16U) & 255U), (unsigned char)((value >> 24U) & 255U)
+    };
+    cp_hash_fnv1a_update(hash, bytes, sizeof bytes);
+}
+
+/* The place of the obligation in the table of this run: its own place, or a
+ * free one. NULL if the table is full. */
+static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
+{
+    const CpRecogDraft *draft = &c->r->draft;
+    uint64_t key = cp_board_hash_start();
+    cp_rc_hash_word(&key, (uint32_t)rule);
+    for (size_t i = 0U; i < draft->count; ++i) {
+        const CpOblObject *object = &draft->objects[i];
+        cp_rc_hash_word(&key, (uint32_t)object->kind);
+        cp_rc_hash_word(&key, (uint32_t)object->role);
+        cp_hash_fnv1a_text(&key, object->uuid);
+        cp_hash_fnv1a_text(&key, "\n");
+        cp_hash_fnv1a_text(&key, object->pin);
+        cp_hash_fnv1a_text(&key, "\n");
+        cp_hash_fnv1a_text(&key, object->name);
+        cp_hash_fnv1a_text(&key, "\n");
+    }
+    for (size_t step = 0U; step < (size_t)CP_RECOG_SEEN; ++step) {
+        CpRecogSeen *place = &c->r->seen[(size_t)((key + step) % (uint64_t)CP_RECOG_SEEN)];
+        if (place->number == 0U || place->key == key) {
+            place->key = key;
+            return place;
+        }
+    }
+    return NULL;
 }
 
 void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
@@ -565,11 +693,16 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
         c->r->examined.unnamed++;
         return;
     }
+    CpRecogSeen *place = seen_place(c, rule);
+    if (place != NULL && place->number != 0U) {
+        record_number(c, place->number);
+        return;
+    }
     cp_text_init(&line, statement, sizeof statement);
     cp_text_add(&line, c->match->name);
     cp_text_add(&line, ": ");
     cp_text_add(&line, text);
-    join_facts(c->match, match, sizeof match);
+    write_reason(c, match, sizeof match);
     CpOblDraft item = {0};
     item.rule = rule;
     item.origin = CP_OBL_ORIGIN_ENGINE;
@@ -582,6 +715,9 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
     if (!cp_obl_add(c->set, &item, &number, c->error)) {
         c->failed = true;
         return;
+    }
+    if (place != NULL) {
+        place->number = number;
     }
     c->r->added += c->set->count - before;
     record_number(c, number);
@@ -627,38 +763,8 @@ static bool serves_only(const CpRcCircuit *c, const CpObligation *item, CpRcItem
     return (bool)(served == 1U);
 }
 
-static bool parts_exist(const CpRcCircuit *c, const CpObligation *item)
-{
-    for (size_t i = 0U; i < item->object_count; ++i) {
-        const CpOblObject *object = cp_obl_object(c->set, item, i);
-        if (object->kind != CP_OBL_OBJECT_NET && part_by_uuid(c, object->uuid) == CP_BOARD_NONE) {
-            return false;
-        }
-    }
-    return true;
-}
-
-const CpObligation *cp_rc_known(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves)
-{
-    size_t count = c->set == NULL ? 0U : c->set->count;
-    for (size_t i = 0U; i < count; ++i) {
-        const CpObligation *item = &c->set->items[i];
-        if (item->rule == rule && item->origin == CP_OBL_ORIGIN_ENGINE
-            && serves_only(c, item, serves) && parts_exist(c, item)) {
-            return item;
-        }
-    }
-    return NULL;
-}
-
-void cp_rc_draft_reuse(CpRcCircuit *c, const CpObligation *item)
-{
-    if (!c->failed && !c->match->possible) {
-        record_number(c, item->number);
-    }
-}
-
-uint32_t cp_rc_known_part(const CpRcCircuit *c, const CpObligation *item)
+/* The part of the first object with the role SUBJECT, or CP_BOARD_NONE. */
+static uint32_t first_subject(const CpRcCircuit *c, const CpObligation *item)
 {
     for (size_t i = 0U; i < item->object_count; ++i) {
         const CpOblObject *object = cp_obl_object(c->set, item, i);
@@ -667,4 +773,22 @@ uint32_t cp_rc_known_part(const CpRcCircuit *c, const CpObligation *item)
         }
     }
     return CP_BOARD_NONE;
+}
+
+uint32_t cp_rc_select_capacitor(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves,
+                                uint32_t net, uint32_t pad)
+{
+    size_t count = c->set == NULL ? 0U : c->set->count;
+    for (size_t i = 0U; i < count; ++i) {
+        const CpObligation *item = &c->set->items[i];
+        if (item->rule != rule || !item->matched || !serves_only(c, item, serves)) {
+            continue;
+        }
+        uint32_t part = first_subject(c, item);
+        if (part != CP_BOARD_NONE && cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR
+            && capacitor_ground(c, part, net) != CP_BOARD_NONE) {
+            return part;
+        }
+    }
+    return cp_rc_nearest_capacitor(c, net, pad);
 }
