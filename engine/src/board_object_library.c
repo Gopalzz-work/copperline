@@ -189,7 +189,7 @@ static void write_ending(Reader *reader)
     reader->ending = NULL;
 }
 
-/* KiCad fills a polygon and a shape without a line. */
+/* KiCad fills a polygon, a number box and a shape without a line. */
 static bool add_fill(Reader *reader, CpObjectName type)
 {
     CpObjectSpan span;
@@ -511,7 +511,8 @@ static bool read_list(Reader *reader)
     CpObjectName name = reader->walk.names[depth];
     CpObjectName parent = reader->walk.names[depth - 1U];
     if (parent == CP_NAME_PRIMITIVES
-        && (name == CP_NAME_GR_CIRCLE || name == CP_NAME_GR_RECT || name == CP_NAME_GR_POLY)) {
+        && (name == CP_NAME_GR_CIRCLE || name == CP_NAME_GR_RECT || name == CP_NAME_GR_POLY
+            || name == CP_NAME_GR_BBOX)) {
         return add_fill(reader, name);
     }
     if (parent == CP_NAME_PADSTACK || (parent == CP_NAME_ZONE && (name == CP_NAME_PROPERTY

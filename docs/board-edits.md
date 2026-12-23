@@ -78,7 +78,7 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 
 A zone with a new layer, net or outline loses its copper, because the old copper is wrong. A moved or flipped zone keeps its copper with the zone.
 
-A rectangle or text box that turns by an angle between two axes gets corner points, as in KiCad. A rectangle becomes a polygon, or a line if it has no width or no height. If the line width was 0 or less, it is then 0.1 mm, because KiCad gives each such line this width when it saves.
+A rectangle or text box that turns by an angle between two axes gets corner points, as in KiCad. A rectangle becomes a polygon, or a line if it has no width or no height. The line is 0.1 mm wide if the width was 0 or less, because KiCad gives each such line this width when it saves.
 
 The time of a batch grows with the size of the board and the number of edits. An edit of a part of a footprint also reads the complete footprint, so many such edits of one very large footprint take more time.
 
