@@ -20,8 +20,8 @@
     "evidence": "Page 5, Pin Functions, and package outline DCY0004A. Terminal 2 and the tab are one pin."
   },
   "libraries": {
-    "symbols": "10.0.8",
-    "footprints": "10.0.8"
+    "symbols": "10.0.9",
+    "footprints": "10.0.9"
   },
   "symbols": {
     "names": [

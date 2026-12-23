@@ -194,7 +194,7 @@ static void test_missing_information(TestState *state)
          "missing_information", "model.reason", ""},
         {"\"conditions\": \"25 degC ambient\",", "", "missing_information",
          "ratings.recommended[0].conditions", ""},
-        {"\"symbols\": \"10.0.8\",", "", "missing_information",
+        {"\"symbols\": \"10.0.9\",", "", "missing_information",
          "libraries.symbols", ""}};
     for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
         const Edit *e = &edits[i];

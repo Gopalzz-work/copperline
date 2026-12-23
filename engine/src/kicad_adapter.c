@@ -126,6 +126,16 @@ bool cp_adapter_is_tested_build(const char *version, const char *commit)
     return false;
 }
 
+static bool is_tested_version(const char *version)
+{
+    for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
+        if (cp_text_is(version, cp_profile_builds[i].version)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void trim_bounds(const Span *span, Range *range)
 {
     size_t first = 0U;
@@ -221,7 +231,7 @@ void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported)
         copy_status(out, "unsupported");
         return;
     }
-    if (!cp_text_is(build->version, cp_adapter_tested_version())) {
+    if (!is_tested_version(build->version)) {
         copy_status(out, "unsupported");
         return;
     }

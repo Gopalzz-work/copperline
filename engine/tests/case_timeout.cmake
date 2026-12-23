@@ -124,7 +124,7 @@ cp_prepare_project("${base}/recorded")
 file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
   "${base}/recorded/copperline-toolchain.json" ONLY_IF_DIFFERENT)
 file(READ "${base}/recorded/copperline-toolchain.json" prof)
-string(REPLACE "\"10.0.8\"" "\"10.0.9\"" prof "${prof}")
+string(REPLACE "\"10.0.8\"" "\"10.0.10\"" prof "${prof}")
 string(REPLACE "\"e432beac2668303194ba2040274f9e5efe773fc0\""
   "\"2222222222222222222222222222222222222222\"" prof "${prof}")
 file(WRITE "${base}/recorded/copperline-toolchain.json" "${prof}")
