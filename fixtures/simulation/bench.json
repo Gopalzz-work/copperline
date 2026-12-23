@@ -1,0 +1,251 @@
+{
+  "schema": "copperline.circuit-bench.v1",
+  "revision": "A",
+  "ground": "U1.4",
+  "assumptions": [
+    "The supply has no resistance."
+  ],
+  "models": [
+    {
+      "id": "follower",
+      "file": "follower.lib",
+      "hash": "fnv1a64:d473bf214ad3a85c",
+      "revision": "1"
+    }
+  ],
+  "parts": [
+    {
+      "reference": "R201",
+      "path": "/9d9cc497-5188-5798-98a3-64cb51260943/5e8d86dc-8e0d-511a-a522-2d98dc4be421/ca63dc78-2599-52f5-92ba-17804ace6eb3",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "R202",
+      "path": "/9d9cc497-5188-5798-98a3-64cb51260943/5e8d86dc-8e0d-511a-a522-2d98dc4be421/11ed9435-c314-53e3-9062-cbaafb5f92e9",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "R301",
+      "path": "/9d9cc497-5188-5798-98a3-64cb51260943/50f72d94-0d86-5b6a-b4f1-2e8265bc0383/ca63dc78-2599-52f5-92ba-17804ace6eb3",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "R302",
+      "path": "/9d9cc497-5188-5798-98a3-64cb51260943/50f72d94-0d86-5b6a-b4f1-2e8265bc0383/11ed9435-c314-53e3-9062-cbaafb5f92e9",
+      "kind": "resistor",
+      "tolerance_percent": 1
+    },
+    {
+      "reference": "U1",
+      "path": "/9d9cc497-5188-5798-98a3-64cb51260943/e4868537-8458-5142-a714-0002ca709abf",
+      "kind": "subcircuit",
+      "model": "follower",
+      "name": "dual_amplifier",
+      "terminals": [
+        {
+          "pin": "1",
+          "terminal": "out_a"
+        },
+        {
+          "pin": "2",
+          "function": "-",
+          "terminal": "inn_a"
+        },
+        {
+          "pin": "3",
+          "function": "+",
+          "terminal": "inp_a"
+        },
+        {
+          "pin": "4",
+          "function": "V-",
+          "terminal": "vss"
+        },
+        {
+          "pin": "5",
+          "function": "+",
+          "terminal": "inp_b"
+        },
+        {
+          "pin": "6",
+          "function": "-",
+          "terminal": "inn_b"
+        },
+        {
+          "pin": "7",
+          "terminal": "out_b"
+        },
+        {
+          "pin": "8",
+          "function": "V+",
+          "terminal": "vdd"
+        }
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "dc",
+      "requirement": "SIM-01",
+      "method": "ngspice:dc",
+      "analysis": {
+        "type": "operating_point"
+      },
+      "temperature": {
+        "condition": "ambient"
+      },
+      "stimuli": [
+        {
+          "name": "supply",
+          "kind": "voltage_source",
+          "plus": "U1.8",
+          "minus": "ground",
+          "value": {
+            "condition": "supply"
+          }
+        }
+      ],
+      "vary": [
+        "R201",
+        "R202"
+      ],
+      "measure": {
+        "function": "value",
+        "voltage": {
+          "plus": "U1.1",
+          "minus": "ground"
+        }
+      }
+    },
+    {
+      "id": "start",
+      "requirement": "SIM-02",
+      "method": "ngspice:start",
+      "analysis": {
+        "type": "transient",
+        "stop": {
+          "value": 5,
+          "unit": "ms"
+        },
+        "step": {
+          "value": 20,
+          "unit": "us"
+        }
+      },
+      "temperature": {
+        "condition": "ambient"
+      },
+      "stimuli": [
+        {
+          "name": "supply",
+          "kind": "voltage_source",
+          "plus": "U1.8",
+          "minus": "ground",
+          "value": {
+            "condition": "supply"
+          },
+          "step": {
+            "from": {
+              "value": 0,
+              "unit": "V"
+            },
+            "delay": {
+              "value": 100,
+              "unit": "us"
+            },
+            "rise": {
+              "value": 1,
+              "unit": "us"
+            }
+          }
+        },
+        {
+          "name": "bias_load",
+          "kind": "capacitor",
+          "plus": "U1.3",
+          "minus": "ground",
+          "value": {
+            "value": 100,
+            "unit": "nF"
+          }
+        }
+      ],
+      "measure": {
+        "function": "time_to",
+        "voltage": {
+          "plus": "U1.1",
+          "minus": "ground"
+        },
+        "level": {
+          "value": 2.25,
+          "unit": "V"
+        },
+        "edge": "rising",
+        "start": {
+          "value": 100,
+          "unit": "us"
+        }
+      }
+    },
+    {
+      "id": "corner",
+      "requirement": "SIM-03",
+      "method": "ngspice:corner",
+      "analysis": {
+        "type": "ac",
+        "start": {
+          "value": 10,
+          "unit": "Hz"
+        },
+        "stop": {
+          "value": 10,
+          "unit": "kHz"
+        },
+        "points_per_decade": 100
+      },
+      "temperature": {
+        "condition": "ambient"
+      },
+      "stimuli": [
+        {
+          "name": "supply",
+          "kind": "voltage_source",
+          "plus": "U1.8",
+          "minus": "ground",
+          "value": {
+            "condition": "supply"
+          },
+          "ac": {
+            "value": 1,
+            "unit": "V"
+          }
+        },
+        {
+          "name": "bias_load",
+          "kind": "capacitor",
+          "plus": "U1.3",
+          "minus": "ground",
+          "value": {
+            "value": 100,
+            "unit": "nF"
+          }
+        }
+      ],
+      "measure": {
+        "function": "crossing_frequency",
+        "voltage": {
+          "plus": "U1.1",
+          "minus": "ground"
+        },
+        "level": {
+          "value": 353.553391,
+          "unit": "mV"
+        },
+        "edge": "falling"
+      }
+    }
+  ]
+}

@@ -36,7 +36,7 @@ The other sheets of a plan with an overview have the style `detail`, if `layouts
 - **Lanes.** Each other path has its own lane: power above the blocks, signals that pass a block below them, and feedback below those. A wire of one net can cross a wire of another net, but they never touch.
 - **Jumps.** A path that cannot be one wire has a label at each end. The note at a block names the other ends with the zone of the paper, for example `to CONTROL (A2)`. A part or a power flag of the overview has a list below it, with one line for each net. If there are too many ends for a note, it refers to the index of the paths.
 - **Index of the paths.** It lists each net with two or more ends on the sheet that is not one straight wire, with its kind, its sources and its destinations.
-- **Pin index of the controller.** Only the overview of the root sheet has it. It lists each pin of the part record with its function, its net and the pins at the other end with their pages. A supply net has `power` in place of the pins. It marks open pins and parts that are not fitted. If the plan does not state the controller, Copperline uses the part with the most connected pins, and the title says so.
+- **Pin index of the controller.** Only the overview of the root sheet has it. It lists each pin of the part record with its function, its net and the pins at the other end with their pages. The name of the net is the one on the overview, or else the one on the sheet of the part. If the overview has another net with that name, the path of the sheet comes first, for example `/CONTROL/OUT`. A supply net has `power` in place of the pins. It marks open pins and parts that are not fitted. If the plan does not state the controller, Copperline uses the part with the most connected pins, and the title says so.
 
 The parts of the overview sheet itself and the power flags are below the blocks.
 
@@ -61,7 +61,7 @@ Copperline first tries one row of blocks on each permitted paper, from A4 to A0.
 | Lanes of one kind in one row. More nets get labels. | 64 |
 | Child sheets | 128 |
 | Pins of all blocks on one sheet | 4,096 |
-| Texts on one sheet | 1,024 |
+| Texts on one sheet | 8,192 |
 | Length of the text of one index cell | 64 KiB |
 | Work of the search for an order | 40,000,000 compared connections |
 

@@ -43,6 +43,7 @@ rm -rf -- "$build"
 run_logged cmake -S . -B "$build" -G Ninja \
   "-DCMAKE_BUILD_TYPE=${mode}" \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 run_logged cmake --build "$build"
 

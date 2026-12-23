@@ -1,11 +1,10 @@
 # Board edits
 
-Copperline changes a KiCad 10 board with a batch of edits. A batch changes all its objects or none. This page is for people who write tools on the engine and for reviewers. The interface is in [`board_batch.h`](../engine/src/board_batch.h).
-
-The batch works on a board in memory. [Save to the project](#save-to-the-project) writes the result to the files, after a confirmation and with an undo. The edits have no command yet.
+Copperline changes a KiCad 10 board with a batch of edits. A batch changes all its objects or none. [The command](#the-command) makes a preview, a person applies it, and `copperline tx` can undo it. The other sections are for people who write tools on the engine and for reviewers. The interface is in [`board_batch.h`](../engine/src/board_batch.h).
 
 | Question | Section |
 | --- | --- |
+| How do I change a board from the command line or with an agent? | [The command](#the-command) |
 | What happens between a request and the changed board? | [Steps](#steps) |
 | How does the result get into the board file? | [Save to the project](#save-to-the-project) |
 | Which objects can I change, and how? | [Edits](#edits) |
@@ -16,6 +15,71 @@ The batch works on a board in memory. [Save to the project](#save-to-the-project
 | How do I test it with the window of KiCad? | [Test with the window of KiCad](#test-with-the-window-of-kicad) |
 | What is not possible yet? | [Open points](#open-points) |
 
+## The command
+
+```sh
+copperline inspect amp/amp.kicad_pcb
+copperline eval amp/amp.kicad_pcb --base fnv1a64:0123456789abcdef --edits edits.json
+copperline eval amp --apply <digest>
+copperline eval amp/amp.kicad_pcb --compare amp.copperline-preview
+```
+
+1. `inspect` gives the `hash` of the board and the UUIDs of its objects.
+2. `eval` with the board, its hash and the edits makes a [preview](#save-to-the-project). The project does not change. For a small batch, use `--edit '<one edit>'` up to 16 times instead of `--edits`. One `--edit` has at most 65,536 bytes, and Windows permits less for a command line. `--preview <new-directory>` selects another place for the preview. Do not use the directory of another project, because the preview would then be one of its files.
+3. `eval` with the project and the `digest` applies the preview. If you used `--preview`, give it here too.
+4. `--compare` names the objects that somebody else changed since the preview.
+
+The board must have the name of its project. The preview needs a supported KiCad installation, because the record of the preview has its version. If the project has a `copperline-toolchain.json`, it must be the KiCad of that file, unless `KICAD_CLI` selects another one. KiCad does not run on the board.
+
+The MCP server has the tools `edit_board` and `compare_board`. They give the same reports, but `edit_board` always needs a `preview` directory. The root of the server must contain the directory of the project and a place next to it, because a preview cannot be in the project. No tool applies a preview.
+
+### The file with the edits
+
+The file has a list of JSON objects. An object can also be alone:
+
+```json
+[
+  {"edit": "move", "uuid": "c0b0a1d0-0000-4000-8000-00000000007a", "by_nm": [1000000, 0]},
+  {"edit": "create", "type": "via", "points_nm": [[150000000, 100000000]], "size_nm": 600000, "drill_nm": 300000, "net": "GND"},
+  {"edit": "set_limit", "limit": "min_clearance", "value_nm": 150000}
+]
+```
+
+Lengths are whole nanometres, and y goes down. Angles are degrees with at most 10 decimals, counterclockwise. A point is `[x, y]`. A member that the edit does not have is an error, so no part of a request is ignored.
+
+| `edit` | Members |
+| --- | --- |
+| `move` | `uuid`, and `by_nm` or `to_nm` |
+| `rotate` | `uuid`, and `by_deg` or `to_deg`. Optional: `center_nm` |
+| `flip` | `uuid`. Optional: `center_nm` |
+| `lock`, `unlock`, `delete`, `hide`, `show` | `uuid` |
+| `set_text` | `uuid`, `text` |
+| `set_layer` | `uuid`, `layer` |
+| `set_net` | `uuid`, `net` |
+| `set_width` | `uuid`, `width_nm` |
+| `set_via` | `uuid`, `size_nm`, `drill_nm` |
+| `set_points` | `uuid`, `points_nm` |
+| `replace_footprint` | `uuid`, `library` as `Library:Name` |
+| `set_limit` | `limit` with the name that KiCad writes, `value_nm` |
+| `create` | `type` and the members of the next table. Optional: `uuid` |
+
+| `type` | Members | Optional |
+| --- | --- | --- |
+| `segment`, `arc`, `gr_line`, `gr_arc` | `points_nm`, `layer`, `width_nm` | `net` |
+| `gr_rect`, `gr_circle`, `gr_poly` | `points_nm`, `layer`, `width_nm` | `net`, `filled` |
+| `gr_text` | `points_nm` with one point, `layer`, `width_nm` of the lines, `size_nm`, `text` | `angle_deg` |
+| `via` | `points_nm` with one point, `size_nm`, `drill_nm` | `net`, `layer` and `last_layer`, `micro` |
+| `zone` | `points_nm`, `layer`, `net` | `last_layer`, `name`, `clearance_nm` (500000), `min_thickness_nm` (250000), `thermal_gap_nm` (500000), `thermal_bridge_nm` (500000), `priority` (0) |
+| `rule_area` | `points_nm`, `layer`, `forbid` with `tracks`, `vias`, `pads`, `copper` or `footprints` | `last_layer`, `name` |
+
+An arc has three points: start, a point on the arc, and end. A circle has its center and a point on it. A rectangle has two opposite corners. The numbers in parentheses are used if the member is absent.
+
+`replace_footprint` looks for the library in the `fp-lib-table` of the project first, and then in the KiCad installation. A library of the project must be in the directory of the project, with `${KIPRJMOD}/` in the table. It must have the type `KiCad` and be enabled. Copperline does not read the library table of the user, because its paths are outside the project.
+
+### The report
+
+`counts` has the numbers of created, changed and deleted objects. `changes` has the first of them, and `report.json` in the preview has all. After an error, `failed_edit` is the number of the edit from 0. It is absent if the list itself is wrong. The error of an unknown edit or a missing member names the possible ones.
+
 ## Steps
 
 1. **Preview.** `cp_board_batch_plan` gets the edits and the revision of the board that the caller has seen. It calculates the new text of each object. The board does not change. The result lists each created, changed and deleted object with its UUID and its bytes before and after. It also has the revision of the board after the batch.
@@ -24,7 +88,7 @@ The batch works on a board in memory. [Save to the project](#save-to-the-project
 
 Later edits of a batch see the results of earlier edits. All bytes outside the listed objects stay the same, with their line endings. New text uses the line endings of the file.
 
-If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes. Other line endings are not a change of an object, because KiCad can save a board with other line endings than those that it opened.
+If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes. Other line endings, another space between two tokens and comments are not a change of an object, because KiCad can write them in another way when it saves. For the same reason, another order of the pads, graphics, zones, points, groups and fields of a footprint is not a change. The order counts for fields with one name and for groups with one object, because KiCad then uses the last one. It also counts for the groups and fields after the first 512 names of fields and members of groups. On the board itself, the order is never a change. So the difference does not name an exchange of two groups of the board with one object, or of two properties of the board with one name. KiCad does not write such a board, but another program can. The difference also does not name an exchange of two objects, or of two parts of a footprint, with one UUID. KiCad keeps such a repeated UUID when it saves.
 
 The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
 
@@ -51,7 +115,7 @@ The preview is refused if a file on the disk is not the file that the batch was 
 | `limit_exceeded` | The project has more than 64 MiB, or another limit of the project files. |
 | `batch_not_applied`, `no_change` | The board in memory is not the result of the batch, or the batch changes nothing. |
 | `transaction_pending` | An earlier change of the project was interrupted. |
-| `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project or in the KiCad libraries. |
+| `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project, in the KiCad libraries or in another preview. |
 | `preview_in_use`, `preview_exists` | The earlier preview was changed or is open in KiCad, or the named directory exists. |
 
 Copperline writes the new preview only after the checks of the files. A refusal before that keeps the earlier preview. A failure after it (`source_changed`, `limit_exceeded` or `write_failed`) leaves no preview.
@@ -96,6 +160,9 @@ The error names the reason, and `failed_edit` the number of the edit.
 
 | Reason | Meaning |
 | --- | --- |
+| `edits_file`, `edits_json` | The file with the edits cannot be read, or its text is not a list of JSON objects. |
+| `edit_member`, `edit_value` | The edit has a member too many or too few, or a member with a wrong value. |
+| `library_not_found`, `footprint_not_found`, `library_unsupported`, `library_table` | There is no such library or footprint, the library is disabled, has another type or is at a place that Copperline does not read, or a library table is damaged. |
 | `board_changed` | The board is not the board of the preview. |
 | `board_read_only` | Copperline can only read this board format or generator version. |
 | `object_not_found`, `object_ambiguous` | No object, or more than one object, has the UUID. This is also for the UUID of a group that names the object, and for a footprint that has a part with its own UUID. |
@@ -186,21 +253,23 @@ The automatic test uses `kicad-cli`. This test uses the window of the board edit
 
 **Windows and macOS:** not tested. Do these steps:
 
-1. Build Copperline with its tests. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad. This save also removes the text variable `PROJECT_TEXT` of the board, because the project does not have it.
-2. Write these lines in `edits.txt`:
+1. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad. This save also removes the text variable `PROJECT_TEXT` of the board, because the project does not have it.
+2. Write this text in `edits.json`:
 
-   ```text
-   label dddddddd-0000-4000-8000-000000000001 F.SilkS - 0.15 1 0 150 150 first note
-   segment dddddddd-0000-4000-8000-000000000002 F.Cu GND 0.25 150 160 155 160
-   segment dddddddd-0000-4000-8000-000000000003 F.Cu GND 0.25 150 170 155 170
+   ```json
+   [
+     {"edit": "create", "type": "gr_text", "uuid": "dddddddd-0000-4000-8000-000000000001", "points_nm": [[150000000, 150000000]], "layer": "F.SilkS", "width_nm": 150000, "size_nm": 1000000, "text": "first note"},
+     {"edit": "create", "type": "segment", "uuid": "dddddddd-0000-4000-8000-000000000002", "points_nm": [[150000000, 160000000], [155000000, 160000000]], "layer": "F.Cu", "width_nm": 250000, "net": "GND"},
+     {"edit": "create", "type": "segment", "uuid": "dddddddd-0000-4000-8000-000000000003", "points_nm": [[150000000, 170000000], [155000000, 170000000]], "layer": "F.Cu", "width_nm": 250000, "net": "GND"}
+   ]
    ```
 
-3. Run `copperline-board-batch save amp amp edits.txt kicad`. It prints the digest. Run `copperline eval amp --apply <digest>`.
+3. Run `copperline inspect amp/amp.kicad_pcb` for the `hash` of the board, and `copperline eval amp/amp.kicad_pcb --base <hash> --edits edits.json` for the `digest`. Then run `copperline eval amp --apply <digest>`.
 4. Open the board in KiCad. Make sure that the note and the two tracks are there. Move the note, lock the track at y = 160 mm, and save. Do not close KiCad.
-5. Run `copperline-board-batch difference amp`. It must name the note and the track, and no object that you did not change.
-6. Write `move dddddddd-0000-4000-8000-000000000003 0 1` in `edits.txt` and do step 3 again. The apply must be refused, because KiCad has the board open.
-7. Close KiCad and do step 3 again. The apply must succeed. The same line with the UUID of the locked track must be refused with `object_locked`.
-8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new horizontal track without a bend, save and close. Do step 5 again. It must name only these two tracks. A track with a bend has two or more segments.
+5. Run `copperline eval amp/amp.kicad_pcb --compare amp.copperline-preview`. `changes` must have the note and the track, and no object that you did not change.
+6. Write `[{"edit": "move", "uuid": "dddddddd-0000-4000-8000-000000000003", "by_nm": [0, 1000000]}]` in `edits.json` and do step 3 again. The apply must be refused, because KiCad has the board open.
+7. Close KiCad and do step 3 again. The apply must succeed. The same edit with the UUID of the locked track must be refused with `object_locked`.
+8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new horizontal track without a bend, save and close. Do step 5 again. It must have only these two tracks. A track with a bend has two or more segments.
 
 Report the system, the KiCad version and the output of each step in [issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
 
@@ -215,4 +284,3 @@ These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62)
 | Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the command ticket (#60) |
 | Measurements in each reply | Copper geometry (#58) |
 | A conflict of space, for example a part that would overlap a locked part | Placement (#65) |
-| Commands and MCP tools | Command ticket (#60) |

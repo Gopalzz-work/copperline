@@ -3,7 +3,7 @@
 # Usage:
 #   cmake -DLIST=<list> [-DROOT=<repository>] -P .github/checks/parts.cmake
 # Lists: parts, sources, programs, cases, synthetic-cases, fuzz-modes, commands
-# (as <part>/<command>) and hosted. The case lists are for the platform of this host.
+# (as <part>/<command>), tools and hosted. The case lists are for the platform of this host.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 if(DEFINED ROOT)
@@ -24,9 +24,10 @@ set(list_cases CP_PART_CASES_${platform})
 set(list_synthetic-cases CP_PART_CASES_${synthetic})
 set(list_fuzz-modes CP_PART_FUZZ_MODES)
 set(list_commands CP_PART_COMMANDS)
+set(list_tools CP_PART_TOOLS)
 set(list_hosted CP_PART_HOSTED)
 if(NOT DEFINED LIST OR NOT DEFINED list_${LIST})
-  message(FATAL_ERROR "LIST must be parts, sources, programs, cases, synthetic-cases, fuzz-modes, commands or hosted.")
+  message(FATAL_ERROR "LIST must be parts, sources, programs, cases, synthetic-cases, fuzz-modes, commands, tools or hosted.")
 endif()
 set(entries "${${list_${LIST}}}")
 if(NOT entries STREQUAL "")

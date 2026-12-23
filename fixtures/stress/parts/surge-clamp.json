@@ -1,0 +1,68 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS-TVS-6",
+  "source": {
+    "title": "Copperline synthetic surge clamp, not a data sheet",
+    "locator": "docs/stress-check.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000005701"
+  },
+  "package": {
+    "name": "TEST-2",
+    "terminal_count": 2,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "two_terminal",
+    "evidence": "Page 9"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:surge-clamp",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 8",
+  "pins": [
+    {
+      "number": "1",
+      "function": "A1",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "A2",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "standoff voltage",
+        "conditions": "any",
+        "min": -6,
+        "max": 6,
+        "unit": "V",
+        "evidence": "Page 1, table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "peak pulse current",
+        "conditions": "SYN-SURGE-1 pulse",
+        "max": 30,
+        "unit": "A",
+        "evidence": "Page 1, table 1"
+      }
+    ]
+  }
+}

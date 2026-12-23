@@ -1,6 +1,6 @@
 # Layout obligations
 
-A layout obligation is one measurable statement about the finished board, for example "the pad of C12 is at most 2 mm from pin 7 of U3". It has a limit, the source of that limit and a checker. This page describes the engine part in `engine/src/layout_obligation*.c` and `layout_profile.c`. No command uses it yet.
+A layout obligation is one measurable statement about the finished board, for example "the pad of C12 is at most 2 mm from pin 7 of U3". It has a limit, the source of that limit and a checker. This page describes the engine part in `engine/src/layout_obligation*.c` and `layout_profile.c`, and the [command](#command) that reports the obligations.
 
 | Question | Section |
 | --- | --- |
@@ -10,6 +10,7 @@ A layout obligation is one measurable statement about the finished board, for ex
 | When does a release pass? | [Release](#release) |
 | Where is the data? | [Project files](#project-files) |
 | How do I confirm the starter limits? | [Layout profile](#layout-profile) |
+| How do I get the results? | [Command](#command) |
 
 ## States
 
@@ -111,7 +112,7 @@ With an unadopted profile the checks still run. Their results are `advisory` and
 
 ## Project files
 
-Both files are beside the board. KiCad does not read them, and the board file gets no Copperline data.
+Both files are beside the board. `<board>` is the name of the board without `.kicad_pcb`, so `demo.kicad_pcb` has `demo.obligations.jsonl`. KiCad does not read them, and the board file gets no Copperline data.
 
 | File | Content | Schema |
 | --- | --- | --- |
@@ -135,3 +136,40 @@ Numbers have at most six decimals in the base unit and are stored exactly. A num
 ```
 
 Some views do not have the exact place in the book, because the specification does not record it. Correct `source` and `locator` at the same time. A chosen limit without a confirmation blocks each approval (`profile_unconfirmed`). A changed profile needs a new `revision` and must be adopted again.
+
+## Command
+
+```text
+copperline check obligations <board.kicad_pcb> [--obligation <ID>] [--from <N>] [--limit <N>]
+```
+
+The command reads the board, its obligations file and, if it exists, its layout profile. It writes one JSON document with the schema `copperline.board-obligations.v1`. It changes no file. An agent uses the tool [`check_obligations`](mcp-server.md#board-tools).
+
+| Member | Content |
+| --- | --- |
+| `ok` | `true` only if at least one obligation passed or is waived, none failed and none is without a result. It is not an approval |
+| `complete` | `false` if an obligation has no result |
+| `counts` | The number of obligations with each state. A pass is only counted |
+| `unmeasured` | The number of obligations without a result for which this version has no checker, and what an agent can do. It is absent if there is none |
+| `findings` | One page: first `failed`, then `not_checked`, `not_applicable` and `waived`. `next` is the number for `--from`, or `null` |
+
+These members of a finding and of `profile` often need an explanation:
+
+| Member | Meaning |
+| --- | --- |
+| `reason`: `no_measurement` | This version has no checker for the rule. No input, limit or profile changes that. The obligation stays open. An obligation with another reason, such as `no_limit`, can get this reason after its limit is known: `unmeasured` counts both |
+| `mandatory` | The board cannot be approved before the obligation passes, is waived or is removed. This is not always sufficient: see [Release](#release) |
+| `advisory` | No engineer approved the limit for this design yet. A limit of the profile needs an adopted profile without unconfirmed limits. Another limit or an input needs an acceptance. A finding can be mandatory and advisory at the same time |
+| `match` | Why the circuit needs the obligation |
+| `object_unknown` | The design does not identify a part, pin or net of the obligation. Nobody can accept it |
+| `unconfirmed_limits` | The number of chosen limits of the profile that nobody compared with their source. Above 0, an adoption is not enough |
+
+`--obligation` gives all facts about one obligation, also if it passed. A finding that does not fit on a page has the member `cut` and only its main facts.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | `ok` is `true` |
+| 2 | Wrong arguments, or a file that has an error |
+| 3 | An obligation failed or has no result |
+
+**No checker measures an obligation in this version**, so each result is `not_checked`, or `not_applicable`. The checkers of copper, current and circuits connect to `CpOblMeasure` in `engine/src/obligation_check.h`.

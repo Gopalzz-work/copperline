@@ -158,3 +158,42 @@ cp_assert_eq("${new}" "${old}" "undo")
 kicad_save()
 copperline_edit("edit after the undo" "move ${note}3 0 2")
 has("(start 150 173)" "the last edit")
+
+# 7. The command of the engine makes the same kind of preview. The footprint comes
+# from the libraries of KiCad, and KiCad keeps each object.
+run("inspect" 0 "${CLI}" inspect "${board}")
+string(JSON hash GET "${out}" board hash)
+cp_write_text("${base}/edits.json" "[
+{\"edit\": \"unlock\", \"uuid\": \"${prefix}47\"},
+{\"edit\": \"replace_footprint\", \"uuid\": \"${prefix}47\", \"library\": \"Resistor_SMD:R_0603_1608Metric\"},
+{\"edit\": \"rotate\", \"uuid\": \"${prefix}47\", \"by_deg\": 90},
+{\"edit\": \"create\", \"type\": \"via\", \"points_nm\": [[150000000, 180000000]], \"size_nm\": 600000, \"drill_nm\": 300000, \"net\": \"GND\"},
+{\"edit\": \"create\", \"type\": \"zone\", \"uuid\": \"${note}4\", \"points_nm\": [[150000000, 180000000], [160000000, 180000000], [160000000, 190000000]], \"layer\": \"F.Cu\", \"last_layer\": \"B.Cu\", \"net\": \"GND\", \"name\": \"new\"}
+]\n")
+run("the preview of the command" 0 "${CLI}" eval "${board}" --base "${hash}" --edits edits.json)
+cp_json_assert_eq("${out}" "2" "a via and a zone" counts created)
+string(JSON digest GET "${out}" digest)
+run("the apply of the command" 0 "${CLI}" eval amp --apply "${digest}")
+file(COPY_FILE "${board}" "${base}/written.kicad_pcb")
+kicad_save()
+run("KiCad keeps the objects of the command" 0 "${BATCH_EXE}" compare written.kicad_pcb "${board}")
+cp_assert_match("${out}" "objects [0-9]+ different 0" "KiCad keeps the objects of the command")
+has("Resistor_SMD:R_0603_1608Metric" "the footprint of the library")
+run("no change since the apply" 0 "${CLI}" eval "${board}" --compare "${project}.copperline-preview")
+cp_json_assert_eq("${out}" "0" "no change since the apply" changes total)
+
+# KiCad writes the points of the first footprint in another order, and the polygons
+# of the second one with fewer lines.
+foreach(library IN ITEMS "LED_THT:LED_D5.0mm_Horizontal_O1.27mm_Z3.0mm_Clear"
+    "Crystal:Crystal_SMD_MicroCrystal_CC1V-T1A-2Pin_8.0x3.7mm_HandSoldering")
+  run("inspect" 0 "${CLI}" inspect "${board}")
+  string(JSON hash GET "${out}" board hash)
+  run("replace with ${library}" 0 "${CLI}" eval "${board}" --base "${hash}"
+    --edit "{\"edit\": \"replace_footprint\", \"uuid\": \"${prefix}47\", \"library\": \"${library}\"}")
+  string(JSON digest GET "${out}" digest)
+  run("the apply of ${library}" 0 "${CLI}" eval amp --apply "${digest}")
+  kicad_save()
+  has("${library}" "the new footprint")
+  run("no change since ${library}" 0 "${CLI}" eval "${board}" --compare "${project}.copperline-preview")
+  cp_json_assert_eq("${out}" "0" "no change since ${library}: ${out}" changes total)
+endforeach()

@@ -111,8 +111,27 @@ static void judge_gaps(const CpProofInput *input, CpProofResult *result)
     }
 }
 
+/* Texts that can have another content or shape for the project itself. */
+static void judge_texts(const CpProofInput *input, CpProofResult *result)
+{
+    const char *name = "";
+    const size_t variables = input->variables == NULL
+        ? 0U : cp_proof_variables_undefined(input->variables, &name);
+    if (input->copy->place_texts > 0U || input->project.place_text) {
+        add_values(result, CP_PROOF_PLACE_TEXT, CP_PROOF_NOT_CHECKED,
+                   input->board_name, input->copy->place_texts, 0U);
+    }
+    add_count(result, CP_PROOF_FONT_TEXT, CP_PROOF_NOT_CHECKED, input->board_name,
+              input->copy->font_texts);
+    add_count(result, CP_PROOF_VARIANT_TEXT, CP_PROOF_NOT_CHECKED, input->board_name,
+              input->copy->variant_texts);
+    add_count(result, CP_PROOF_ENVIRONMENT_VARIABLE, CP_PROOF_NOT_CHECKED, name,
+              variables);
+}
+
 static void judge_board(const CpProofInput *input, CpProofResult *result)
 {
+    judge_texts(input, result);
     if (!has_copper(&input->objects)) {
         add_problem(result, CP_PROOF_NOTHING_TO_CHECK, CP_PROOF_NOT_CHECKED,
                     input->board_name);
@@ -314,6 +333,21 @@ static void judge_check(const CpProofInput *input, size_t check,
     }
 }
 
+/* KiCad compares a footprint with its library only if it finds the library. */
+static void judge_libraries(const CpProofInput *input,
+                            const Counts counts[CP_DRC_MAX_CHECKS],
+                            CpProofResult *result)
+{
+    const size_t check = cp_drc_check_find("lib_footprint_issues");
+    const Counts *found = &counts[check];
+    if (input->project.library_error
+        && (input->reports.saved->ignored[check]
+            || found->warnings + found->blocking + found->excluded > 0U)) {
+        add_problem(result, CP_PROOF_LIBRARY_MISSING, CP_PROOF_NOT_CHECKED,
+                    "lib_footprint_mismatch");
+    }
+}
+
 /* The judge knows which checks a rule can change. It cannot know this for a
  * new check. */
 static void judge_new_checks(const CpDrcReport *report, CpProofResult *result)
@@ -337,6 +371,7 @@ void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
     for (size_t i = 0U; i < result->check_count; ++i) {
         judge_check(input, i, &counts[i], result);
     }
+    judge_libraries(input, counts, result);
     judge_new_checks(input->reports.saved, result);
     judge_new_checks(input->reports.limits, result);
     judge_new_checks(input->reports.strictest, result);
