@@ -1222,7 +1222,13 @@ static void test_problems(void)
 {
     static const char *const bad[] = {"", "DNP", "10kF", "100nF", "10 mystery",
                                       "NTC", "1 000", "1  000", "1, 000",
-                                      "1/4", "1/4 k", "10V", "10 1%", "10uH", "1H", "1F", "10kHz",
+                                      "1/4", "1/4 k", "10V", "10 1%", "10uH",
+                                      "10 \302\261\065% k\316\251", "10\302\261\065%k",
+                                      "10\302\261\061 k", "4.7 +/-5% k", "4.7, kohm",
+                                      "10, M", "100 \302\261\061\060% nF", "0402",
+                                      "0402 / 10k", "0402 /10k", "0603 / 4k7",
+                                      "0805 / 100R", "100 /10k", "1 / 4 W",
+                                      "1 /4 k", "4.7/10k", "10k0402", "10/0402", "1H", "1F", "10kHz",
                                       "100n", "10u", "22p", "0.9m"};
     start();
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
@@ -1378,7 +1384,7 @@ static void test_bare_values(void)
 {
     static const char *const values[] = {"100", "10 /50V", "0.1", "1.5", "1M",
                                          "0.1\302\261\065%", "0.1 +/-5%",
-                                         "0.1, X7R", "0.1/50V"};
+                                         "0.1/50V", "10MF", "10kF"};
     static const char *const others[] = {"C10uH", "C4R7", "C10 ohm", "C1Hz",
                                          "L10uF", "L4R7", "L10 mohm", "L1Hz"};
     start();
@@ -1397,6 +1403,11 @@ static void test_bare_values(void)
     check_quantity("10k\302\261\061%", INT64_C(10000000), CP_UNIT_KOHM);
     check_quantity("10k, 1%", INT64_C(10000000), CP_UNIT_KOHM);
     check_quantity("10/50V", INT64_C(10000000), CP_UNIT_OHM);
+    check_quantity("10 / 50V", INT64_C(10000000), CP_UNIT_OHM);
+    check_quantity("10 \302\261\065%, 1/4W", INT64_C(10000000), CP_UNIT_OHM);
+    check_quantity("10+/-5% / 50V", INT64_C(10000000), CP_UNIT_OHM);
+    check_quantity("4k75", INT64_C(4750000), CP_UNIT_KOHM);
+    check_quantity("0R1 0402", INT64_C(100000000), CP_UNIT_MOHM);
     check_quantity("0.5/50V", INT64_C(500000000), CP_UNIT_MOHM);
 }
 

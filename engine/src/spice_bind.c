@@ -329,41 +329,97 @@ static const char *after_number(const char *text)
     return text;
 }
 
-/* A capacitor of 100 is more probably one of 100 nF than one of 100 F. So the
- * value must have a prefix or a unit, and a value of 1 F or more a unit. The
- * same is true for an inductor. */
-static bool is_certain(const char *text, const CpAmount *a)
+static size_t digit_count(const char *text)
 {
-    const char *next = after_number(text);
-    if (next[0] == ' ') {
-        next++;
+    size_t count = 0U;
+    while (is_digit(text[count])) {
+        count++;
     }
-    /* A prefix is a letter. The micro sign has two forms, and the sign of a
-     * tolerance has the first byte of one of them. */
-    const bool prefix = (bool)((next[0] >= 'a' && next[0] <= 'z')
-        || (next[0] >= 'A' && next[0] <= 'Z')
-        || (next[0] == '\xC2' && next[1] == '\xB5')
-        || (next[0] == '\xCE' && next[1] == '\xBC'));
-    return (bool)(a->unit != CP_AMOUNT_ANY
-                  || (prefix && (int)a->count + a->exponent <= 0));
+    return count;
 }
 
-/* A second number can be a part of the first one: 1 000 is not 1. The same is
- * true for 1/4 k. */
-static bool is_one_number(const char *text, const CpAmount *a)
+/* The bytes of the prefix after a number, or 0. The micro sign has two forms,
+ * and the sign of a tolerance has the first byte of one of them. */
+static size_t prefix_bytes(const char *next)
+{
+    if ((next[0] >= 'a' && next[0] <= 'z')
+        || (next[0] >= 'A' && next[0] <= 'Z')) {
+        return 1U;
+    }
+    return (next[0] == '\xC2' && next[1] == '\xB5')
+        || (next[0] == '\xCE' && next[1] == '\xBC') ? 2U : 0U;
+}
+
+static bool has_prefix(const char *text)
 {
     const char *next = after_number(text);
-    bool whole = true;
-    for (const char *c = text; c != next; ++c) {
-        whole = (bool)(whole && c[0] != '.');
+    return (bool)(prefix_bytes(next[0] == ' ' ? &next[1] : next) > 0U);
+}
+
+/* A capacitor of 100 is more probably one of 100 nF than one of 100 F. So the
+ * value must have a prefix or a unit, and a value of 1 F or more a unit. 10MF
+ * is not ten million farad. The same is true for an inductor. */
+static bool is_certain(const char *text, const CpAmount *a)
+{
+    const int size = (int)a->count + a->exponent;
+    return (bool)(a->unit != CP_AMOUNT_ANY ? size <= 4
+                                           : has_prefix(text) && size <= 0);
+}
+
+/* The second number is a part of the first one, or a size: 1 000 is not 1,
+ * 0402 is not 402, and 10k0402 is not 10.0402k. */
+static bool is_one_number(const char *text)
+{
+    const char *next = after_number(text);
+    const size_t prefix = prefix_bytes(next);
+    if ((text[0] == '0' && is_digit(text[1]))
+        || (prefix > 0U && digit_count(&next[prefix]) > 3U)) {
+        return false;
     }
-    if (next[0] == '/') {
-        return (bool)(!is_digit(next[1]) || !whole || a->exponent >= 0);
+    if (next[0] != ' ' && next[0] != ',') {
+        return true;
     }
     while (next[0] == ' ' || next[0] == ',') {
         next++;
     }
-    return (bool)(next == after_number(text) || !is_digit(next[0]));
+    return (bool)!is_digit(next[0]);
+}
+
+/* The bytes of separators and of the sign of a tolerance. */
+static size_t skip_sign(const char *text)
+{
+    size_t at = 0U;
+    while (text[at] == ' ' || text[at] == '/' || text[at] == ',') {
+        at++;
+    }
+    if (text[at] == '\xC2' && text[at + 1U] == '\xB1') {
+        return at + 2U;
+    }
+    if (text[at] == '+' && text[at + 1U] == '-') {
+        return at + 2U;
+    }
+    return text[at] == '+' && text[at + 1U] == '/' && text[at + 2U] == '-'
+        ? at + 3U : at;
+}
+
+/* A number without a prefix and a unit can have them later in the text, as in
+ * 10 +-5% kohm. So only ratings may follow it. A power is not the first one,
+ * because 1 / 4 W is one number. */
+static bool has_only_ratings(const char *text)
+{
+    for (unsigned i = 0U; i < 4U && text[0] != '\0'; ++i) {
+        CpAmount rating;
+        size_t rest = 0U;
+        text += skip_sign(text);
+        if (!cp_amount_from_text(text, &rating, &rest)
+            || (rating.unit != CP_AMOUNT_VOLT
+                && rating.unit != CP_AMOUNT_PERCENT
+                && (rating.unit != CP_AMOUNT_WATT || i == 0U))) {
+            return false;
+        }
+        text += rest;
+    }
+    return (bool)(text[0] == '\0');
 }
 
 /* A value such as 100n without a unit is probably that of a capacitor. */
@@ -390,15 +446,17 @@ static bool take_amount(const CpBenchPart *p, const CpAmount *a,
                   && amount_quantity(a, inductor_units, 3U, 0, out));
 }
 
-/* Read the value of the symbol. Return NULL, or the problem. The text after the
- * amount is a comment. */
+/* Read the value of the symbol. Return NULL, or the problem. The text after an
+ * amount with a prefix or a unit is a comment. */
 static const char *read_value(const CpBenchPart *p, const char *text,
                               CpQuantity *out)
 {
     CpAmount a;
     size_t rest = 0U;
-    if (!cp_amount_from_text(text, &a, &rest) || !is_one_number(text, &a)
-        || !take_amount(p, &a, out)) {
+    if (!cp_amount_from_text(text, &a, &rest) || !is_one_number(text)
+        || !take_amount(p, &a, out)
+        || (a.unit == CP_AMOUNT_ANY && !has_prefix(text)
+            && !has_only_ratings(after_number(text)))) {
         return " has a value that is not a value of this kind of part: ";
     }
     if (p->kind == CP_BENCH_RESISTOR) {
