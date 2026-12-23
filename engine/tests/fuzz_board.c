@@ -1,5 +1,6 @@
 /* Fuzz mode "board" of copperline-fuzz-parser. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include "../src/board.h"
 #include "../src/board_edit.h"
@@ -22,7 +23,7 @@ int cp_fuzz_board(const CpFuzzInput *input, unsigned *sink)
     if (!ok || !cp_board_track_read(input->data, &info, &track, &error)) {
         return 0;
     }
-    CpBoardWorkspace work = {input->data, input->capacity, input->len, 0U};
+    CpBoardWorkspace work = {input->data, input->capacity, input->len, 0U, NULL, 0U};
     CpBoardEdit edit = {track.width_start, track.width_end, "0.125"};
     if (!cp_board_edit_apply(&work, &edit, &query, &info, &after, &error)) {
         if (work.capacity - input->len >= sizeof "0.125") {

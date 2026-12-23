@@ -516,7 +516,7 @@ static void test_tracks(const CpBoardWorkspace *board)
 
 static bool track_in_body(const char *body, const char *uuid, CpBoardTrack *track)
 {
-    CpBoardWorkspace board = {scratch, sizeof scratch, make_board(body), 0U};
+    CpBoardWorkspace board = {scratch, sizeof scratch, make_board(body), 0U, NULL, 0U};
     return find_track(&board, uuid, track);
 }
 
