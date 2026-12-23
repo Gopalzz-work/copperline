@@ -321,7 +321,7 @@ cpp_log="$out/cppcheck.log"
 set +e
 cppcheck --std=c11 --enable=warning,performance,portability \
   --error-exitcode=1 --inline-suppr \
-  -I engine/include -I engine/src \
+  -I engine/include -I engine/src -I "$build/generated" \
   "${sources[@]}" >> "$cpp_log" 2>&1
 cpp_rc=$?
 set -e
