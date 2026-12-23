@@ -165,7 +165,7 @@ Copperline finds the nets again from the staged files: wires, junctions, labels,
 
 `readback` gives the counts. A difference is `readback_mismatch`. It stops the command and is a defect of Copperline. A library that changed during the run gives `symbol_changed`.
 
-The reader and the writer are separate code, but they share the S-expression tokenizer, the text functions and the library reader. An error in one of these can stay hidden. The tests with KiCad 10.0.8 do not have this limit.
+The reader and the writer are separate code, but they share the S-expression tokenizer, the text functions and the library reader. An error in one of these can stay hidden. The tests with KiCad 10.0.9 do not have this limit.
 
 This reader is not an electrical rules check. It accepts only the elements that Copperline writes. It refuses buses, groups and turned symbols (`sheet_unsupported`), a sheet pin without a label in its sheet (`sheet_pin_without_port`), and three wire ends at one point without a junction (`unclear_contact`).
 
@@ -260,6 +260,7 @@ A hidden power input is refused, because KiCad connects it to a global net that 
 | Statements of part numbers and values in the circuit | 4,096, and 64 for one component |
 | `overrides` of all components | 1,024 |
 | Components, pins and nets of the circuit | 512, 2,048 and 512 |
+| Name of the output directory | 110 bytes, because a name has at most 127 bytes and the suffix `.copperline-stage` has 17. A name of 111 to 127 bytes gives `limit_exceeded` before a file is written. |
 | Manifest | 8 MiB. Copperline refuses a design with a larger one before it writes a file (`limit_exceeded`). |
 
 The limits of the circuit are those of [Circuit JSON](circuit-json.md).
@@ -287,8 +288,8 @@ The report lists these items in `not_checked`:
 | `unit_schematic_random` | Random hierarchies, with stacked connected and open pins, stay equal to the input. The order of the input makes no difference. |
 | `installed_schematic` | The command with the synthetic libraries: output, refusals, failures of each write step, and a design with 512 components in 128 sheet instances |
 | `installed_schematic_review` | Kept, edited, changed, renamed, removed and replaced local symbols (S9), other line ends, and an edit after the preview or during the operation |
-| `installed_schematic_real_kicad` | A stock design with KiCad 10.0.8: netlist, electrical rules, re-save and drawings |
-| `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
-| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.8: netlist, electrical rules and re-save |
+| `installed_schematic_real_kicad` | A stock design with KiCad 10.0.9: netlist, electrical rules, re-save and drawings |
+| `installed_schematic_real_local` | A local symbol with KiCad 10.0.9: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
+| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.9: netlist, electrical rules and re-save |
 | `unit_schematic_overview`, `installed_schematic_real_overview` | See [Schematic overview](schematic-overview.md#tests) |
 | `fuzz_replay` | The plan, manifest and sheet readers |

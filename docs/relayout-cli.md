@@ -93,6 +93,7 @@ Only then does the directory get its final name. The command never replaces an e
 | `unknown_lock`, `repeated_lock` | The identifier is not in the sheet, or it is there or in the request twice |
 | `nothing_to_move` | All blocks are locked, or the sheet has none |
 | `unsupported_object` | An image, a graphic, a table, a text box or another unknown element, or a text angle that is not a multiple of 90 degrees |
+| `generated_overview` | The sheet is a generated overview: it has the note `Signals go from left to right. Power is above the blocks, and feedback is below them.` without a change. Its notes and its index give the zones of the blocks, and they would be false after a move. |
 | `unsupported_paper` | The page is not A4, A3, A2, A1 or A0 in landscape |
 | `sheet_unsupported`, `sheet_malformed`, `unclear_contact`, `hidden_power_pin` | The project is not in the subset of the reader: symbols without rotation or mirror, no buses, no groups, and all sheets in one directory |
 | `layout_overlap` | An element covers another one, and more space in a wire cannot separate them, or the sheet needs more than 8,192 added grid steps. This is also a refusal for two locked blocks or two free texts. |
@@ -127,5 +128,5 @@ The report has the schema `copperline.relayout.v1`. It gives the sheet, its inst
 | --- | --- |
 | `unit_relayout` | Blocks, groups with headings, equal distances, the order of ports, free texts, crossings, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets, random groups with blocks of different heights and generated projects stay equal. Each text stays above its block, and a second change moves nothing. |
 | `installed_relayout` | The command without KiCad: each sheet of a project, other files, locks, refusals and equal output for equal input |
-| `installed_relayout_real_kicad` | KiCad 10.0.8 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
+| `installed_relayout_real_kicad` | KiCad 10.0.9 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
 | `fuzz_replay` | The mode `relayout-sheet` changes damaged sheets and compares the connections |

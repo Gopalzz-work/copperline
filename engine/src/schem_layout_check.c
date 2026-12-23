@@ -12,8 +12,8 @@ enum {
     FIELD_STEP = 1905000,
     PIN_TEXT = 1524000,
     PIN_HALF = 254000,
-    MAX_AREAS = 16384,
-    MAX_CONTACTS = 65536
+    MAX_AREAS = CP_LAYOUT_MAX_AREAS,
+    MAX_CONTACTS = CP_LAYOUT_MAX_PINS
 };
 
 typedef enum { AREA_BODY = 0, AREA_PIN = 1, AREA_TEXT = 2 } AreaKind;
@@ -45,6 +45,9 @@ typedef struct {
     Contact contacts[MAX_CONTACTS];
     size_t contact_count;
     int nets[CP_LAYOUT_MAX_WIRES];
+    /* The wires of one piece have one first wire. named is for that wire. */
+    size_t before[CP_LAYOUT_MAX_WIRES];
+    bool named[CP_LAYOUT_MAX_WIRES];
 } Checker;
 
 /* Too large for the stack. One process runs one command. */
@@ -528,7 +531,28 @@ static bool clear_crossing(const Checker *c, const CpSchemBox *flat, // NOLINT(b
                   && !near_mark(c, steep->left, flat->top));
 }
 
-static bool check_pair(const Checker *c, size_t i, size_t k) // NOLINT(bugprone-easily-swappable-parameters)
+static size_t piece_of(const Checker *c, size_t wire)
+{
+    size_t at = wire;
+    while (c->before[at] != at) {
+        at = c->before[at];
+    }
+    return at;
+}
+
+static void join_pieces(Checker *c, size_t i, size_t k) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const size_t a = piece_of(c, i);
+    const size_t b = piece_of(c, k);
+    const size_t first = a < b ? a : b;
+    c->before[a] = first;
+    c->before[b] = first;
+    /* Short lists keep the search short. */
+    c->before[i] = first;
+    c->before[k] = first;
+}
+
+static bool check_pair(Checker *c, size_t i, size_t k) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSchemBox a = wire_box(&c->layout->wires[i]);
     const CpSchemBox b = wire_box(&c->layout->wires[k]);
@@ -539,6 +563,9 @@ static bool check_pair(const Checker *c, size_t i, size_t k) // NOLINT(bugprone-
     const CpSchemBox *steep = horizontal(&a) ? &b : &a;
     bool same = (bool)(c->nets[i] == c->nets[k]);
     if (horizontal(&a) == horizontal(&b) || !crosses(flat, steep)) {
+        if (same) {
+            join_pieces(c, i, k);
+        }
         return (bool)(same || refuse(c, "layout_contact",
             net_name(c, c->nets[i]), "Wires of two nets touch."));
     }
@@ -551,10 +578,17 @@ static bool check_pair(const Checker *c, size_t i, size_t k) // NOLINT(bugprone-
         "The crossing of two nets is too near to the end of a wire, a pin, a label or a junction."));
 }
 
-static bool check_wires(const Checker *c)
+static bool check_wires(Checker *c)
 {
     bool good = true;
     for (size_t i = 0U; i < c->layout->wire_count && good; ++i) {
+        const CpSchemBox box = wire_box(&c->layout->wires[i]);
+        c->before[i] = i;
+        c->named[i] = false;
+        if ((box.left == box.right) == (box.top == box.bottom)) {
+            return refuse(c, "layout_wire", net_name(c, c->nets[i]),
+                "A wire has no length, or it is not horizontal or vertical.");
+        }
         for (size_t k = 0U; k < i && good; ++k) {
             good = check_pair(c, i, k);
         }
@@ -660,8 +694,48 @@ static bool check_points(const Checker *c)
     return true;
 }
 
-bool cp_layout_check(const CpSchematic *design, size_t sheet,
-                     const CpLayout *layout, CpSchemError *error)
+/* Names */
+
+/* A wire at the point, or the wire count. */
+static size_t wire_at(const Checker *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (i < c->layout->wire_count) {
+        const CpSchemBox box = wire_box(&c->layout->wires[i]);
+        if (inside(&box, x, y)) {
+            return i;
+        }
+        i++;
+    }
+    return i;
+}
+
+/* A label of the sheet gives a wire its net, so each piece at a pin of a
+ * component needs one. */
+static bool check_names(Checker *c)
+{
+    const CpLayout *l = c->layout;
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        const size_t wire = l->labels[i].port ? l->wire_count
+            : wire_at(c, l->labels[i].x, l->labels[i].y);
+        if (wire < l->wire_count) {
+            c->named[piece_of(c, wire)] = true;
+        }
+    }
+    for (size_t i = 0U; i < c->contact_count; ++i) {
+        const Contact *pin = &c->contacts[i];
+        const size_t wire = l->items[pin->item].kind == CP_ITEM_UNIT
+            ? wire_at(c, pin->x, pin->y) : l->wire_count;
+        if (wire < l->wire_count && !c->named[piece_of(c, wire)]) {
+            return refuse(c, "layout_name", net_name(c, pin->net),
+                "A wire at a pin has no label with the name of its net.");
+        }
+    }
+    return true;
+}
+
+bool cp_layout_places(const CpSchematic *design, size_t sheet,
+                      const CpLayout *layout, CpSchemError *error)
 {
     if (design == NULL || layout == NULL || error == NULL
         || sheet >= design->sheet_count) {
@@ -677,4 +751,95 @@ bool cp_layout_check(const CpSchematic *design, size_t sheet,
     return (bool)(collect(c) && collect_contacts(c) && check_page(c)
                   && check_areas(c) && check_wire_areas(c) && check_points(c)
                   && check_wires(c) && check_nodes(c));
+}
+
+bool cp_layout_check(const CpSchematic *design, size_t sheet,
+                     const CpLayout *layout, CpSchemError *error)
+{
+    return (bool)(cp_layout_places(design, sheet, layout, error)
+                  && check_names(&checker_state));
+}
+
+/* Free space */
+
+/* The wire is not on the body or on its edge. The wire of a pin can start at
+ * the edge. */
+static bool wire_clear(const CpLayoutWire *w, size_t item,
+                       const CpSchemBox *body)
+{
+    const CpSchemBox box = wire_box(w);
+    return (bool)((w->owner.item == item && w->owner.part == 0U)
+                  || !wires_meet(&box, body));
+}
+
+/* The space around the body is one grid step or more. */
+static bool body_clear(const CpSchematic *design, const CpLayout *layout,
+                       size_t item)
+{
+    const CpSchemBox body = cp_layout_body_box(design, &layout->items[item]);
+    const CpSchemBox around = {body.left - CP_LAYOUT_GRID,
+        body.top - CP_LAYOUT_GRID, body.right + CP_LAYOUT_GRID,
+        body.bottom + CP_LAYOUT_GRID};
+    if (layout->items[item].kind == CP_ITEM_PORT || body.left > body.right) {
+        return true;
+    }
+    for (size_t i = 0U; i < item; ++i) {
+        const CpSchemBox other = cp_layout_body_box(design, &layout->items[i]);
+        if (layout->items[i].kind != CP_ITEM_PORT && other.left <= other.right
+            && overlap(&around, &other)) {
+            return false;
+        }
+    }
+    size_t i = 0U;
+    while (i < layout->wire_count
+           && wire_clear(&layout->wires[i], item, &body)) {
+        i++;
+    }
+    return (bool)(i == layout->wire_count);
+}
+
+bool cp_layout_clear(const CpSchematic *design, const CpLayout *layout,
+                     size_t from)
+{
+    if (design == NULL || layout == NULL) {
+        return false;
+    }
+    size_t i = from;
+    while (i < layout->item_count && body_clear(design, layout, i)) {
+        i++;
+    }
+    return (bool)(i >= layout->item_count);
+}
+
+bool cp_layout_obstacles(const CpSchematic *design, size_t sheet,
+                         const CpLayout *layout, CpLayoutObstacles *out)
+{
+    CpSchemError error;
+    if (design == NULL || layout == NULL || out == NULL
+        || sheet >= design->sheet_count) {
+        return false;
+    }
+    Checker *c = &checker_state;
+    cp_zero_bytes(&error, sizeof error);
+    c->design = design;
+    c->layout = layout;
+    c->error = &error;
+    c->sheet = sheet;
+    c->area_count = 0U;
+    c->contact_count = 0U;
+    const bool good = (bool)(collect(c) && collect_contacts(c));
+    c->error = NULL;
+    out->area_count = c->area_count;
+    out->labels = c->area_count - layout->text_count - layout->label_count;
+    out->pin_count = c->contact_count;
+    for (size_t i = 0U; i < c->area_count; ++i) {
+        out->areas[i] = c->areas[i].box;
+        out->bodies[i] = (bool)(c->areas[i].kind == AREA_BODY);
+    }
+    for (size_t i = 0U; i < c->contact_count; ++i) {
+        const CpLayoutPoint pin = {{c->contacts[i].item, 0U, 0U},
+            c->contacts[i].x, c->contacts[i].y};
+        out->pins[i] = pin;
+    }
+    return good;
 }

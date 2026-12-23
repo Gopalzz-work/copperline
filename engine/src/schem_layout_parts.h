@@ -12,6 +12,10 @@ enum {
     CP_LAYOUT_TEXT_SIZE = 1270000
 };
 
+/* The text below the title of each overview. A layout change finds an overview
+ * by this text. */
+extern const char cp_layout_overview_legend[];
+
 /* Styles. */
 bool cp_layout_simple(const CpSchematic *design, size_t sheet,
                       CpLayout *layout, CpSchemError *error);
@@ -90,10 +94,38 @@ CpSchemBox cp_layout_text_box(const CpLayoutText *text);
  *   layout_overlap   two bodies or texts overlap, or a wire goes through one
  *   layout_contact   elements of two nets touch, a wire touches an open pin, or
  *                    three wires meet without a junction
+ *   layout_wire      a wire has no length, or it is not flat or upright
+ *   layout_name      a wire at a pin of a component has no name
  *   layout_crossing  a crossing is less than one grid step from the end of a
  *                    wire, a pin, a label or a junction, or four wires of one
  *                    net meet at one point */
 bool cp_layout_check(const CpSchematic *design, size_t sheet,
                      const CpLayout *layout, CpSchemError *error);
+
+/* The same rules for a drawing in work: a wire can be without a name. */
+bool cp_layout_places(const CpSchematic *design, size_t sheet,
+                      const CpLayout *layout, CpSchemError *error);
+/* A stricter rule for a style that searches for its places: the body of each item
+ * from this one has a free space of one grid step to the bodies before it, and
+ * no wire is on the body or on its edge. */
+bool cp_layout_clear(const CpSchematic *design, const CpLayout *layout,
+                     size_t from);
+
+/* The areas and the pins that this check compares with the wires, for a router.
+ * bodies is true for the body of a symbol or a sheet. labels is the index of the
+ * first label: the areas of all labels come one after the other. */
+enum { CP_LAYOUT_MAX_AREAS = 16384, CP_LAYOUT_MAX_PINS = 65536 };
+
+typedef struct {
+    CpSchemBox areas[CP_LAYOUT_MAX_AREAS];
+    bool bodies[CP_LAYOUT_MAX_AREAS];
+    size_t area_count;
+    size_t labels;
+    CpLayoutPoint pins[CP_LAYOUT_MAX_PINS];
+    size_t pin_count;
+} CpLayoutObstacles;
+
+bool cp_layout_obstacles(const CpSchematic *design, size_t sheet,
+                         const CpLayout *layout, CpLayoutObstacles *out);
 
 #endif

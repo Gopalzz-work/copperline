@@ -1,4 +1,5 @@
 #include "relayout_map.h"
+#include "schem_layout_parts.h"
 #include "schem_symbol.h"
 #include "schem_text.h"
 #include "sexpr_walk.h"
@@ -341,6 +342,16 @@ static CpMoveElement *new_element(Mapper *m, CpMoveKind kind)
     return e;
 }
 
+/* The notes of a generated overview give the zones of its blocks. They would be
+ * false after a move. The last text is still in the buffer. */
+static bool movable_text(const Mapper *m, CpMoveKind kind)
+{
+    return (bool)(kind != CP_MOVE_TEXT
+                  || !cp_text_is(m->map->text, cp_layout_overview_legend)
+                  || cp_move_refuse(m->error, "generated_overview", m->file,
+        "The sheet is a generated overview. Its notes give the zones of the blocks, and they would be false after a move. Change the plan and generate the sheet again."));
+}
+
 /* A label, a mark or a free text. words is before its text. */
 static bool take_mark(Mapper *m, CpMoveKind kind, CpMoveTextKind text)
 {
@@ -377,7 +388,8 @@ static bool take_mark(Mapper *m, CpMoveKind kind, CpMoveTextKind text)
     if (kind == CP_MOVE_JUNCTION || kind == CP_MOVE_NO_CONNECT) {
         return true;
     }
-    return good(m, add_text(m, text, &words, &look));
+    return (bool)(good(m, add_text(m, text, &words, &look))
+                  && movable_text(m, kind));
 }
 
 static CpKlibStatus take_ends(Mapper *m)

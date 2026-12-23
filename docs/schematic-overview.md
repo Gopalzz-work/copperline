@@ -50,7 +50,7 @@ A path is feedback if one of its destinations is not to the right of all its sou
 
 ### Evidence for the indexes
 
-Both indexes come from the connectivity graph of the input. Before publication, Copperline reads the finished sheets again and compares each pin and net with that graph. See [the comparison](schematic-generation.md#comparison-before-publication). The test with KiCad 10.0.8 compares the pin index with the netlist of KiCad after a re-save.
+Both indexes come from the connectivity graph of the input. Before publication, Copperline reads the finished sheets again and compares each pin and net with that graph. See [the comparison](schematic-generation.md#comparison-before-publication). The test with KiCad 10.0.9 compares the pin index with the netlist of KiCad after a re-save.
 
 ## Paper and limits
 
@@ -109,4 +109,4 @@ Copperline does not yet read the positions of an earlier revision. If a person m
 | --- | --- |
 | `unit_schematic_overview` | Plan errors, order, lanes, notes and both indexes of the example against values written by hand, parts on the overview, reused overviews, long words, one changed block, limits, and random connections that stay equal after a read of the files |
 | `unit_schematic_random` | Overviews with parts and with reused files in random hierarchies |
-| `installed_schematic_real_overview` | The example with KiCad 10.0.8: netlist, electrical rules, re-save and the pin index against the netlist |
+| `installed_schematic_real_overview` | The example with KiCad 10.0.9: netlist, electrical rules, re-save and the pin index against the netlist |

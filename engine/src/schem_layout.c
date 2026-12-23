@@ -25,6 +25,9 @@ static const Paper papers[CP_LAYOUT_PAPERS] = {{"A4", 297000000, 210000000},
     {"A3", 420000000, 297000000}, {"A2", 594000000, 420000000},
     {"A1", 841000000, 594000000}, {"A0", 1189000000, 841000000}};
 
+const char cp_layout_overview_legend[] =
+    "Signals go from left to right. Power is above the blocks, and feedback is below them.";
+
 int64_t cp_layout_text_width(const char *text)
 {
     return ((int64_t)cp_schem_columns(text) + 1) * CHARACTER;

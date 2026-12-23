@@ -15,6 +15,19 @@ _Avoid_: Design brief
 **Net class**:
 A group of nets that share routing settings, such as track width and clearance.
 
+**Layout obligation**:
+One measurable statement about the finished board, with a limit, the source of that limit and a checker.
+
+**Layout profile**:
+A versioned list of default layout limits with cited sources. An engineer adopts it for a project.
+
+**Canary rule**:
+A custom rule that must report a violation on a test copy. It proves that KiCad loaded the rules file.
+
+**KiCad proof**:
+A result that the selected `kicad-cli` build confirmed on a copy of the exact board revision.
+_Avoid_: Native check
+
 **Schematic approval**:
 A person's acceptance of a specific schematic, its electrical constraints and the evidence from its checks.
 An electrical change invalidates the approval for the affected design.
@@ -85,3 +98,14 @@ _Avoid_: Evidence, approval
 
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
+
+**Circuit review**:
+The recorded statement of an engineer about one exact content of a reference circuit. A changed circuit has no review.
+_Avoid_: Signature
+
+**Local edit**:
+A change of one pin in one instance of a reference circuit. The circuit review does not cover it.
+
+**Reference binding**:
+The digests of one accepted check of a design with reference circuits. A later check uses it to name the items that need a new review.
+_Avoid_: Approval

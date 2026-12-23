@@ -59,11 +59,20 @@ set(CP_MANDATORY_CASES_COMMON
   unit_mcp_server
   installed_mcp
   installed_mcp_session
+  unit_stock
+  installed_stock
+  unit_reference
+  installed_reference
+  installed_reference_parts
+  installed_reference_review
+  unit_part_import
+  installed_part_import
   unit_schematic
   unit_schematic_read
   unit_schematic_random
   unit_schematic_layout
   unit_schematic_overview
+  unit_schematic_path
   installed_schematic
   installed_schematic_review
   unit_relayout

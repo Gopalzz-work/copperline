@@ -103,8 +103,8 @@ static bool load_record(const char *name)
     return false;
 }
 
-/* A part with stacked pins or with vertical pins has a stock symbol, because a
- * generated symbol has no such pins. */
+/* A part with stacked pins, with vertical pins or with a graphic beside its pins
+ * has a stock symbol, because a generated symbol has none of them. */
 static bool take_stock(size_t index, const char *name, const char *path) // NOLINT(bugprone-easily-swappable-parameters)
 {
     Harness *h = &harness;
@@ -144,6 +144,9 @@ static bool take_part(size_t index)
     h->design.part_count = index + 1U;
     if (strcmp(h->plan.parts[index].record, "stack.json") == 0) {
         return take_stock(index, "STACK", "fixtures/schematic/stack.kicad_sym");
+    }
+    if (strcmp(h->plan.parts[index].record, "lamp.json") == 0) {
+        return take_stock(index, "LAMP", "fixtures/schematic/lamp.kicad_sym");
     }
     if (harness_vertical && is_passive(h->plan.parts[index].record)) {
         return take_stock(index, "PASSIVE",

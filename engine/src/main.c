@@ -5,13 +5,16 @@
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
+#include "part_import_cli.h"
 #include "platform/platform.h"
+#include "reference_cli.h"
 #include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
 #include "status.h"
+#include "stock_cli.h"
 #include "text.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
@@ -41,6 +44,9 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "       copperline check stock <request.json> [--response <response.json>] [options]\n"
+        "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
@@ -48,6 +54,9 @@ static bool write_usage(FILE *out)
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
+        "Read-only comparison of build quantities with one saved stock response with check stock.\n"
+        "Read-only check of reference circuits and their instances with check reference.\n"
+        "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
@@ -64,10 +73,15 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
+        "Usage: copperline inspect <project> [--part REF] [--net NAME] | "
         "copperline inspect --circuit-json <file> | "
         "copperline check requirements <file> | "
         "copperline check part <record.json> | "
+        "copperline check stock <request.json> | "
+        "copperline check reference <file.json> | "
+        "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
+        "copperline generate schematic <plan.json> --output <new-directory> | "
+        "copperline relayout <project> --sheet <file> --output <new-directory> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -345,6 +359,21 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* Each check command. The requirements command also reports an unknown name. */
+static int check_cli(int argc, char **argv)
+{
+    if (argc >= 3 && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stock")) {
+        return cp_stock_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "reference")) {
+        return cp_ref_cli_run(argc, argv, stdout);
+    }
+    return cp_requirements_cli_run(argc, argv, stdout);
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -365,12 +394,11 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "part")) {
-        return cp_part_cli_run(argc, argv, stdout);
-    }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
-        return cp_requirements_cli_run(argc, argv, stdout);
+        return check_cli(argc, argv);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "import")) {
+        return cp_part_import_cli_run(argc, argv, stdout);
     }
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
