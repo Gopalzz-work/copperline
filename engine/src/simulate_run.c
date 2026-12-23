@@ -1,4 +1,5 @@
 #include "simulate.h"
+#include "spice_syntax.h"
 #include "text.h"
 
 /* One start of ngspice for one run. The result file decides: ngspice can end
@@ -63,39 +64,163 @@ static size_t line_start(const char *text, size_t at)
     return at;
 }
 
-/* Find a message of ngspice. The line with the path of the result file is not
- * one, because a directory can have each name. */
+static size_t line_end(const char *text, size_t length, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    while (at < length && text[at] != '\n') {
+        at++;
+    }
+    return at;
+}
+
+/* The position after the next line that starts with a text, or length. */
+static size_t after_line(const char *text, size_t length, size_t from, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *start)
+{
+    size_t at = find_from(text, length, from, start);
+    while (at < length && line_start(text, at) != at) {
+        at = find_from(text, length, at + 1U, start);
+    }
+    at = line_end(text, length, at);
+    return at < length ? at + 1U : length;
+}
+
+/* True for a line that has only a name without a space, spaces, and a
+ * number. */
+static bool is_row(const char *text, size_t length, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char digits[] = "0123456789+-.einaf";
+    const size_t end = line_end(text, length, at);
+    const size_t start = at;
+    while (at < end && text[at] != ' ' && text[at] != '\t') {
+        at++;
+    }
+    const size_t name = at;
+    while (at < end && text[at] == ' ') {
+        at++;
+    }
+    const size_t number = at;
+    while (at < end && cp_spice_in_list(digits, text[at])) {
+        at++;
+    }
+    const size_t last = at;
+    while (at < end && text[at] == '\r') {
+        at++;
+    }
+    return (bool)(name > start && number > name && last > number && at == end);
+}
+
+/* The table of the node voltages at the start of a transient analysis. */
+typedef struct {
+    size_t start;
+    size_t end;
+} Table;
+
+/* The table ends with an empty line. */
+static Table find_table(const char *text, size_t length)
+{
+    const size_t title = after_line(text, length, 0U,
+                                    "initial transient solution");
+    Table table = {after_line(text, length, title, "---- "), 0U};
+    table.end = table.start;
+    while (table.end < length && text[table.end] != '\n'
+           && text[table.end] != '\r') {
+        table.end = line_end(text, length, table.end) + 1U;
+    }
+    return table;
+}
+
+/* Find a message of ngspice. A row of the table is not one, because a node can
+ * have each name, for example removed. A message between the rows is not a row.
+ * The line with the path of the result file is not a message, because a
+ * directory can have each name. */
 static size_t find_message(const char *text, size_t length, const char *needle)
 {
     static const char path[] = "ascii raw file \"";
+    const Table table = find_table(text, length);
     size_t at = find_text(text, length, needle);
     while (at < length) {
-        if (!text_at(text, length, line_start(text, at), path)) {
+        const size_t line = line_start(text, at);
+        const bool row = (bool)(line >= table.start && line < table.end
+                                && is_row(text, length, line));
+        if (!row && !text_at(text, length, line, path)) {
             return at;
         }
-        at = find_from(text, length, at + 1U, needle);
+        at = find_from(text, length, line_end(text, length, at), needle);
     }
     return length;
 }
 
-/* The line at a position. A line with a path is not taken, because the report
- * has no private path. */
+/* True for a character that can be directly before a / of a division. */
+static bool ends_operand(char c)
+{
+    const char folded = lower(c);
+    return (bool)((folded >= 'a' && folded <= 'z') || (c >= '0' && c <= '9')
+                  || (c != '\0' && cp_spice_in_list("_)}]", c)));
+}
+
+static bool is_slash(char c)
+{
+    return (bool)(c == '/' || c == '\\');
+}
+
+/* True at the start of an absolute path: /a, \\a or C:\a. before is the
+ * character before the position. */
+static bool starts_path(const char *text, size_t length, size_t at, char before) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (at + 1U >= length || ends_operand(before)) {
+        return false;
+    }
+    if (is_slash(text[at])) {
+        return (bool)(text[at + 1U] > ' ');
+    }
+    return (bool)(at + 2U < length && lower(text[at]) >= 'a'
+                  && lower(text[at]) <= 'z' && text[at + 1U] == ':'
+                  && is_slash(text[at + 2U]));
+}
+
+/* The end of a path. A directory can have a space in its name, so the path goes
+ * on to the last / or \ of the line, and then to the end of that word. */
+static size_t path_end(const char *text, size_t length, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const size_t end = line_end(text, length, at);
+    size_t last = at;
+    for (size_t i = at; i < end; ++i) {
+        last = is_slash(text[i]) ? i : last;
+    }
+    while (last < end && text[last] > ' '
+           && !cp_spice_in_list("\"'),;", text[last])) {
+        last++;
+    }
+    return last;
+}
+
+/* The line at a position, without the paths in it, because the report has no
+ * private path. */
 static void take_line(const char *text, size_t length, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
                       char out[CP_SIM_DETAIL_CAP])
 {
-    size_t used = 0U;
-    for (size_t i = line_start(text, at); i < length && text[i] != '\n'
-                          && used + 1U < (size_t)CP_SIM_DETAIL_CAP; ++i) {
-        if (text[i] == '/' || text[i] == '\\') {
-            used = 0U;
-            break;
+    const size_t end = line_end(text, length, at);
+    size_t i = line_start(text, at);
+    CpText detail;
+    cp_text_init(&detail, out, CP_SIM_DETAIL_CAP);
+    char before = ' ';
+    while (i < end && detail.len + 1U < (size_t)CP_SIM_DETAIL_CAP) {
+        if (starts_path(text, length, i, before)) {
+            cp_text_add(&detail, "(path)");
+            i = path_end(text, length, i);
+            before = '_';
+            continue;
         }
+        before = text[i];
         if (text[i] >= ' ' && text[i] <= '~') {
-            out[used] = text[i];
-            used++;
+            cp_text_char(&detail, text[i]);
         }
+        i++;
     }
-    out[used] = '\0';
+    if (out[0] == '\0') {
+        (void)cp_copy(out, CP_SIM_DETAIL_CAP,
+            "ngspice printed a message that has no readable text. Read its log.");
+    }
 }
 
 /* final is true if the text always means that the analysis has no result.

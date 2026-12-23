@@ -149,6 +149,13 @@ foreach(item IN ITEMS
   cp_assert_match("${detail}" "${text}" "dropped '${text}'")
 endforeach()
 
+# Regression: ngspice prints the name of each node, and the name of this one is
+# also a word of its messages.
+fresh_bench(follower.lib "rsupply vdd vss 10k"
+  "rsupply vdd removed 5k\nrlower removed vss 5k")
+accept_model("node name")
+simulate("node name" 0 pass)
+
 # Forms of the models of manufacturers. ngspice reads all of them.
 set(makers ".MODEL DI_1N4148W D ( IS=5.84n RS=0.0600 BV=75.0 IBV=1.00u
 + CJO=2.00p  M=0.333 N=1.86 TT=5.76n )

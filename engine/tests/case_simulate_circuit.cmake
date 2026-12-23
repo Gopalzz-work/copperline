@@ -327,6 +327,43 @@ foreach(item IN ITEMS
   accept_model("${text}")
   refuse("${text}" 2 ${reason})
 endforeach()
+
+# Regression: a node with the name of a message refused a valid result. ngspice
+# prints each node at the start of a transient analysis.
+fresh_bench()
+solver()
+set(table "Initial Transient Solution\n--------------------------\n\nNode                                   Voltage\n----                                   -------\n")
+file(WRITE "${stub}/answers/log.txt"
+  "${table}n1                                           5\nx_u1.removed                            2.5\nignored                              -1e-05\nx.replaced#branch                       nan\n\nNo. of Data Rows : 59\n")
+simulate("node names" 0 pass)
+file(WRITE "${stub}/answers/log.txt"
+  "${table}ignored                                      5\nWarning: rs ignored\nremoved 5\n\n")
+one_end("message in the table" 1 3 unsupported)
+string(JSON detail GET "${out}" tests 0 runs 0 detail)
+cp_assert_eq("${detail}" "Warning: rs ignored" "message in the table")
+file(WRITE "${stub}/answers/log.txt" "${table}n1    5\n\nignored    5\n")
+one_end("row after the table" 1 3 unsupported)
+file(WRITE "${stub}/answers/log.txt" "ignored    5\n${table}n1    5\n\n")
+one_end("row before the table" 1 3 unsupported)
+
+# Regression: a message with a / had no text in the report.
+foreach(item IN ITEMS
+    "Warning: ratio w/l ignored=Warning: ratio w/l ignored"
+    "Error: v(a)/2 / 3 ignored=Error: v(a)/2 / 3 ignored"
+    "/private/ignored=(path)"
+    "ignored in \"/private/my name/a.cir\", line 5=ignored in \"(path)\", line 5"
+    "ignored: C:\\private\\name\\a.cir=ignored: (path)"
+    "ignored: d:/private/name=ignored: (path)"
+    "ignored: \\\\private\\name x=ignored: (path) x")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 text)
+  list(GET item 1 expected)
+  file(WRITE "${stub}/answers/log.txt" "${text}\n")
+  one_end("'${text}'" 1 3 unsupported)
+  string(JSON detail GET "${out}" tests 0 runs 0 detail)
+  cp_assert_eq("${detail}" "${expected}" "'${text}': detail")
+endforeach()
+solver()
 fresh_bench(bench.json "\"file\": \"follower.lib\"" "\"file\": \"../follower.lib\"")
 simulate("model outside" 2 incomplete)
 fresh_bench()
