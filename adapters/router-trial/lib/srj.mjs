@@ -178,10 +178,19 @@ class Builder {
     return traces;
   }
 
+  // The router ends a track in a pad also where an area without tracks covers the
+  // pad. So it gets only the layers of the pad that are open.
+  covered(pad, layer) {
+    return this.design.areas.some((area) => area.tracks && !area.hole
+      && (area.shape.layer === null || area.shape.layer === layer) && shapeHas(area.shape, pad));
+  }
+
   point(pad) {
-    const layers = pad.shapes.filter((shape) => shapeHas(shape, pad, 1))
-      .map((shape) => this.layers.indexOf(shape.layer)).filter((index) => index >= 0)
-      .map((index) => this.names[index]);
+    const all = pad.shapes.filter((shape) => shapeHas(shape, pad, 1))
+      .map((shape) => shape.layer).filter((layer) => this.layers.includes(layer));
+    const open = all.filter((layer) => !this.covered(pad, layer));
+    const layers = (open.length > 0 ? open : all)
+      .map((layer) => this.names[this.layers.indexOf(layer)]);
     if (layers.length === 0) return null;
     return { x: mm(pad.x), y: mm(pad.y), pointId: pad.id, pcb_port_id: pad.id,
       ...(layers.length === 1 ? { layer: layers[0] } : { layers: [...new Set(layers)] }) };

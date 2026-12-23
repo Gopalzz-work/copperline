@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TrialError, readDesign } from "./lib/dsn.mjs";
 import { toRouteJson } from "./lib/srj.mjs";
+import { ownErrors } from "./lib/own.mjs";
 import { changedLocked, sessionItems, writeSession } from "./lib/ses.mjs";
 
 const [directory, seconds, widths = "normal", effort = "1"] = process.argv.slice(2);
@@ -41,6 +42,7 @@ async function main() {
   const result = solve(AutoroutingPipelineSolver, problem);
   if (result === null) return;
   report.locked_changed = changedLocked(problem, result);
+  report.own_errors = ownErrors(problem, result.traces ?? []);
   const items = sessionItems(design, layers, result.traces ?? []);
   writeFileSync(join(directory, "copperline.ses"), writeSession(design, items));
   report.state = "solved";

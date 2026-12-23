@@ -133,10 +133,13 @@ for (const name of boards) {
     JSON.parse(readFileSync(join(base, "freerouting.json"), "utf8")));
   const nets = routedNets(base, board, design);
   const before = kicadCheck(base, board, design, null);
+  // With one width for all tracks, both runs of the second router are the same.
+  const widths = new Set(design.classes.filter((item) => item.routed
+    && item.nets.some((net) => design.nets.has(net))).map((item) => item.width));
   const runs = [
     runRouter(board, base, "freerouting", freerouting),
-    runRouter(board, base, "tscircuit-normal", (dir) => tscircuit(dir, "normal")),
-    runRouter(board, base, "tscircuit-wide", (dir) => tscircuit(dir, "wide")),
+    ...(widths.size > 1 ? ["normal", "wide"] : ["normal"]).map((kind) =>
+      runRouter(board, base, `tscircuit-${kind}`, (dir) => tscircuit(dir, kind))),
   ].map(({ directory, ...run }) => {
     if (run.check.reason === "router_no_result") return judge(run, null, nets);
     const session = readFileSync(join(directory, "copperline.ses"), "utf8");
