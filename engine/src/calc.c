@@ -149,42 +149,123 @@ void cp_calc_start(CpCalcResult *result, const CpCalcModel *model,
         return;
     }
     *result = empty;
+    if (model == NULL || model->limit_count > (size_t)CP_CALC_LIMIT_CAP
+        || (model->limits == NULL && model->limit_count > 0U)
+        || unit < CP_CALC_RATIO || unit >= CP_CALC_UNIT_COUNT) {
+        return;
+    }
     result->model = model;
     result->unit = unit;
+    result->state = CP_CALC_OPEN;
+}
+
+static void drop_value(CpCalcResult *result)
+{
+    result->has_value = false;
+    result->value = 0.0;
+    result->low = 0.0;
+    result->high = 0.0;
+}
+
+/* Give the result a reason, if the reason that it has is not stronger. */
+static bool set_reason(CpCalcResult *result, CpCalcReason reason,
+                       const char *subject)
+{
+    if (result->state == CP_CALC_NOT_CHECKED
+        && (result->reason != CP_CALC_REASON_MISSING_INPUT
+            || reason == CP_CALC_REASON_MISSING_INPUT)) {
+        return false;
+    }
+    result->state = CP_CALC_NOT_CHECKED;
+    result->reason = reason;
+    result->subject = subject;
+    if (reason != CP_CALC_REASON_MISSING_INPUT) {
+        drop_value(result);
+    }
+    return true;
 }
 
 void cp_calc_refuse(CpCalcResult *result, CpCalcReason reason,
                     const char *subject)
 {
-    if (result == NULL || result->reason != CP_CALC_REASON_UNFINISHED
-        || reason == CP_CALC_REASON_NONE) {
+    if (result == NULL) {
         return;
     }
-    result->reason = reason;
-    result->subject = subject;
+    const bool usable = (bool)(reason > CP_CALC_REASON_NONE
+                               && reason < CP_CALC_REASON_COUNT
+                               && reason != CP_CALC_REASON_OUTSIDE_MODEL_RANGE);
+    (void)set_reason(result, usable ? reason : CP_CALC_REASON_UNFINISHED, subject);
 }
 
-bool cp_calc_require(CpCalcResult *result, const CpCalcLimit *limit,
-                     double given)
+bool cp_calc_require_range(CpCalcResult *result, const CpCalcLimit *range,
+                           double given)
 {
-    if (result == NULL || limit == NULL) {
+    if (result == NULL) {
         return false;
     }
-    if (given >= limit->low && given <= limit->high) {
+    if (range == NULL) {
+        cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
+        return false;
+    }
+    if (given >= range->low && given <= range->high) {
         return true;
     }
-    if (result->reason == CP_CALC_REASON_UNFINISHED) {
-        result->limit = *limit;
+    if (set_reason(result, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, range->input)) {
+        result->limit = *range;
         result->given = given;
     }
-    cp_calc_refuse(result, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, limit->input);
     return false;
+}
+
+bool cp_calc_require(CpCalcResult *result, size_t limit, double given)
+{
+    if (result == NULL) {
+        return false;
+    }
+    if (result->model == NULL || limit >= result->model->limit_count) {
+        cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
+        return false;
+    }
+    result->examined |= UINT32_C(1) << limit;
+    return cp_calc_require_range(result, &result->model->limits[limit], given);
+}
+
+bool cp_calc_use(CpCalcResult *result, const CpCalcResult *part)
+{
+    if (result == NULL || part == NULL) {
+        cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
+        return false;
+    }
+    if (part->state == CP_CALC_CALCULATED) {
+        return true;
+    }
+    if (part->reason == CP_CALC_REASON_OUTSIDE_MODEL_RANGE) {
+        (void)cp_calc_require_range(result, &part->limit, part->given);
+        return false;
+    }
+    cp_calc_refuse(result, part->reason, part->subject);
+    return false;
+}
+
+static bool all_examined(const CpCalcResult *result)
+{
+    for (size_t i = 0U; i < result->model->limit_count; ++i) {
+        if ((result->examined & (UINT32_C(1) << i)) == 0U) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool cp_calc_finish(CpCalcResult *result, double value, double low, // NOLINT(bugprone-easily-swappable-parameters)
                     double high)
 {
-    if (result == NULL || result->state == CP_CALC_CALCULATED) {
+    if (result == NULL) {
+        return false;
+    }
+    const bool guide = (bool)(result->state == CP_CALC_NOT_CHECKED
+                              && result->reason == CP_CALC_REASON_MISSING_INPUT);
+    if (result->state != CP_CALC_OPEN && !guide) {
         return false;
     }
     if (!isfinite(value) || !isfinite(low) || !isfinite(high)
@@ -192,15 +273,15 @@ bool cp_calc_finish(CpCalcResult *result, double value, double low, // NOLINT(bu
         cp_calc_refuse(result, CP_CALC_REASON_NOT_CONVERGED, NULL);
         return false;
     }
-    if (result->reason != CP_CALC_REASON_UNFINISHED
-        && result->reason != CP_CALC_REASON_MISSING_INPUT) {
+    if (!guide && !all_examined(result)) {
+        cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
         return false;
     }
     result->has_value = true;
     result->value = value;
     result->low = low;
     result->high = high;
-    if (result->reason == CP_CALC_REASON_MISSING_INPUT) {
+    if (guide) {
         return false;
     }
     result->state = CP_CALC_CALCULATED;
@@ -216,8 +297,8 @@ CpCalcVerdict cp_calc_judge(const CpCalcResult *result,
         || (!bounds->has_min && !bounds->has_max)) {
         return CP_CALC_VERDICT_NOT_CHECKED;
     }
-    if ((bounds->has_min && isnan(bounds->min))
-        || (bounds->has_max && isnan(bounds->max))
+    if ((bounds->has_min && !isfinite(bounds->min))
+        || (bounds->has_max && !isfinite(bounds->max))
         || (bounds->has_min && bounds->has_max && bounds->min > bounds->max)) {
         return CP_CALC_VERDICT_NOT_CHECKED;
     }

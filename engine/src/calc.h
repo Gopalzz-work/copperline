@@ -39,7 +39,8 @@ typedef enum {
 
 typedef enum {
     CP_CALC_NOT_CHECKED = 0,
-    CP_CALC_CALCULATED = 1
+    CP_CALC_CALCULATED = 1,
+    CP_CALC_OPEN = 2 /* Between start and finish. Report it as NOT CHECKED. */
 } CpCalcState;
 
 /* Why a result is NOT CHECKED. */
@@ -53,6 +54,9 @@ typedef enum {
     CP_CALC_REASON_NOT_CONVERGED = 6, /* The error is above that of the model. */
     CP_CALC_REASON_COUNT = 7
 } CpCalcReason;
+
+/* A model has at most this number of limits. */
+enum { CP_CALC_LIMIT_CAP = 32 };
 
 /* The range of one input in which a model is valid. Both ends are included. */
 typedef struct {
@@ -91,6 +95,7 @@ typedef struct {
     double value;
     double low;  /* The error range. It is not always symmetrical. */
     double high;
+    uint32_t examined;   /* One bit for each limit of the model. */
     const char *subject; /* The input that the reason names, or NULL. */
     CpCalcLimit limit;   /* For OUTSIDE_MODEL_RANGE: the range, */
     double given;        /* and the input that is outside. */
@@ -131,24 +136,34 @@ bool cp_calc_express(double value, CpCalcUnit from, const char *unit,
  * board coordinate. */
 bool cp_calc_length_nm(double number, const char *unit, int32_t *nm);
 
-/* A calculator calls start, then require for each limit, then finish. The first
- * reason stays. */
+/* A calculator calls start, then require for each limit of the model, then
+ * finish. The result is calculated only if all limits were examined and nothing
+ * refused it. The first reason stays, but each other reason replaces
+ * MISSING_INPUT. */
 void cp_calc_start(CpCalcResult *result, const CpCalcModel *model,
                    CpCalcUnit unit);
-/* False if the input is outside the range or not a number. */
-bool cp_calc_require(CpCalcResult *result, const CpCalcLimit *limit,
-                     double given);
+/* Compare an input with a limit of the model. False if it is outside or not a
+ * number. */
+bool cp_calc_require(CpCalcResult *result, size_t limit, double given);
+/* The same for a range that depends on other inputs. */
+bool cp_calc_require_range(CpCalcResult *result, const CpCalcLimit *range,
+                           double given);
+/* Refuse the result, also after finish. For OUTSIDE_MODEL_RANGE use require.
+ * Without a usable reason the result is UNFINISHED. */
 void cp_calc_refuse(CpCalcResult *result, CpCalcReason reason,
                     const char *subject);
-/* Store the value and its error range. The result is calculated only if there is
- * no reason against it. After MISSING_INPUT it keeps the value as a guide. After
- * each other reason it has no value. True if the result is calculated. */
+/* Refuse the result for the same reason as a part of it that is not calculated.
+ * True if the part is calculated. */
+bool cp_calc_use(CpCalcResult *result, const CpCalcResult *part);
+/* Store the value and its error range. After MISSING_INPUT the value stays as a
+ * guide. After each other reason there is no value. True if the result is
+ * calculated. */
 bool cp_calc_finish(CpCalcResult *result, double value, double low,
                     double high);
 
 /* Pass only if the full error range is inside the limits, and fail only if it is
- * fully outside. A result that is NOT CHECKED, another unit or no limit gives
- * NOT CHECKED. */
+ * fully outside. A result that is not calculated, another unit, no limit or a
+ * limit that is not finite gives NOT CHECKED. */
 CpCalcVerdict cp_calc_judge(const CpCalcResult *result,
                             const CpCalcBounds *bounds);
 
