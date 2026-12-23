@@ -13,6 +13,6 @@ bool cp_side_select(const CpPathSet *set, const CpPath *path,
                     const CpPathSide *part, CpPathSide *out);
 /* Draw the part next to the wire and join them. The trial layout has the path. It
  * does not change if there is no place. */
-bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side);
+bool cp_side_put(CpPathSet *set, const CpPath *path, CpPathSide *side);
 
 #endif

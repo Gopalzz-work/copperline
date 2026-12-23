@@ -183,6 +183,71 @@ static void test_rules(TestState *state)
     restore();
 }
 
+/* A wire without a length, a diagonal wire, and a pin without a name. */
+static void test_wire_rules(TestState *state)
+{
+    CpLayout *l = &harness.layout;
+    size_t sheet = sheet_index("channel.kicad_sch");
+    const int64_t x = l->frame.notes.left + 20 * (int64_t)CP_LAYOUT_PITCH;
+    const int64_t y = l->frame.notes.top + 4 * (int64_t)CP_LAYOUT_PITCH;
+    CpLayoutWire wire = {l->wires[0].owner, x, y, x, y};
+    check_cond(state, cp_layout_add_wire(l, &wire), "wire");
+    check_text(state, check_saved(sheet), "layout_wire", "wire without a length");
+    restore();
+    wire.x2 = x + CP_LAYOUT_PITCH;
+    wire.y2 = y + CP_LAYOUT_PITCH;
+    check_cond(state, cp_layout_add_wire(l, &wire), "wire");
+    check_text(state, check_saved(sheet), "layout_wire", "diagonal wire");
+    restore();
+    const size_t names = l->label_count;
+    size_t needed = 0U;
+    for (size_t i = 0U; i < names; ++i) {
+        for (size_t k = i; k + 1U < l->label_count; ++k) {
+            l->labels[k] = l->labels[k + 1U];
+        }
+        l->label_count--;
+        const char *reason = check_saved(sheet);
+        check_cond(state, cp_layout_places(&harness.design, sheet, l,
+                                           &harness.error),
+                   "a drawing in work has no name");
+        needed += strcmp(reason, "layout_name") == 0 ? 1U : 0U;
+        check_cond(state, (bool)(reason[0] == '\0'
+                                 || strcmp(reason, "layout_name") == 0),
+                   reason);
+        restore();
+    }
+    check_cond(state, (bool)(needed > 0U), "each piece at a pin has a name");
+}
+
+/* A wire on the edge of a body, and two bodies with less than one grid step. */
+static void test_clear(TestState *state)
+{
+    CpLayout *l = &harness.layout;
+    size_t unit = 0U;
+    while (unit + 1U < l->item_count && l->items[unit].kind != CP_ITEM_UNIT) {
+        unit++;
+    }
+    check_cond(state, cp_layout_clear(&harness.design, l, 0U), "free bodies");
+    const CpSchemBox body = cp_layout_body_box(&harness.design, &l->items[unit]);
+    const CpLayoutOwner owner = {unit, 0U, 1U};
+    const CpLayoutWire edge = {owner, body.left, body.top, body.right, body.top};
+    check_cond(state, cp_layout_add_wire(l, &edge), "wire");
+    check_cond(state, !cp_layout_clear(&harness.design, l, 0U),
+               "wire on the edge");
+    restore();
+    CpLayoutItem next = l->items[unit];
+    next.x += body.right - body.left + (int64_t)CP_LAYOUT_GRID / 2;
+    l->wire_count = 0U;
+    l->items[0] = l->items[unit];
+    l->items[1] = next;
+    l->item_count = 2U;
+    check_cond(state, !cp_layout_clear(&harness.design, l, 1U), "near bodies");
+    check_cond(state, cp_layout_clear(&harness.design, l, 2U), "bodies before");
+    l->items[1].x += CP_LAYOUT_GRID;
+    check_cond(state, cp_layout_clear(&harness.design, l, 1U), "free space");
+    restore();
+}
+
 static bool plain_cross(CpLayout *l, bool same, int64_t reach)
 {
     const int64_t x = l->frame.notes.left + 20 * (int64_t)CP_LAYOUT_PITCH;
@@ -989,6 +1054,8 @@ int main(void)
     test_plan(&state);
     test_default(&state);
     test_rules(&state);
+    test_wire_rules(&state);
+    test_clear(&state);
     test_crossings(&state);
     test_nodes(&state);
     test_wires(&state);

@@ -42,11 +42,13 @@ typedef struct {
     int link;
 } CpPathStage;
 
-/* A bank or a unit at the side of a path. net is the wire that it hangs on. */
+/* A bank or a unit at the side of a path. net is the wire that it hangs on. step
+ * is the first place to try: the place of the last drawing. */
 typedef struct {
     bool bank;
     size_t at;
     int net;
+    int step;
 } CpPathSide;
 
 /* space is the length of the wire before each stage. lead is the length of the

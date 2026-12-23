@@ -7,8 +7,7 @@
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
 
-/* SEARCHED is the first number of the wires of the wire search. */
-enum { JOINT = 40, LOOP = 41, SEARCHED = 64, LEFT = 180, RIGHT = 0 };
+enum { JOINT = 40, LOOP = 41, LEFT = 180, RIGHT = 0 };
 
 /* nets has one name for each pin, and "-" for an open pin. A name of a part that
  * starts with J is on the root sheet, and its nets are the ports of the sheet
@@ -29,6 +28,8 @@ static const struct {
     {"h", "header.json", NULL},
     {"tp", "test-point.json", NULL},
     {"reg", "mcp1700-sot23.json", NULL},
+    {"adj", "adjustable-regulator.json", NULL},
+    {"gate", "open-drain-gate.json", NULL}, {"h4", "connector-4.json", NULL},
     {"sensor", "no-stock-sensor.json", NULL},
     {"driver", "driver.json",
      "{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}"},
@@ -206,6 +207,142 @@ static bool drawn_once(size_t sheet)
     return good;
 }
 
+/* The drawing rules of a path that cp_layout_check does not have */
+
+static CpSchemBox line_of(const CpLayoutWire *w)
+{
+    const CpSchemBox box = {w->x1 < w->x2 ? w->x1 : w->x2,
+        w->y1 < w->y2 ? w->y1 : w->y2, w->x1 < w->x2 ? w->x2 : w->x1,
+        w->y1 < w->y2 ? w->y2 : w->y1};
+    return box;
+}
+
+static bool touch(const CpSchemBox *a, const CpSchemBox *b)
+{
+    return (bool)(a->left <= b->right && b->left <= a->right
+                  && a->top <= b->bottom && b->top <= a->bottom);
+}
+
+/* No wire and no other body is on the body of a unit or on its edge. */
+static bool bodies_clear(void)
+{
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        const CpSchemBox body = cp_layout_body_box(&harness.design,
+                                                   &l->items[i]);
+        if (l->items[i].kind != CP_ITEM_UNIT) {
+            continue;
+        }
+        for (size_t k = 0U; k < l->wire_count; ++k) {
+            const CpSchemBox line = line_of(&l->wires[k]);
+            if (touch(&line, &body)) {
+                return false;
+            }
+        }
+        for (size_t k = 0U; k < i; ++k) {
+            const CpSchemBox other = cp_layout_body_box(&harness.design,
+                                                        &l->items[k]);
+            if (l->items[k].kind == CP_ITEM_UNIT && touch(&other, &body)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Mark the wires of one piece. */
+static void find_piece(const CpLayoutLabel *from, bool *piece)
+{
+    const CpLayout *l = &harness.layout;
+    const CpSchemBox at = {from->x, from->y, from->x, from->y};
+    bool more = true;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        const CpSchemBox line = line_of(&l->wires[i]);
+        piece[i] = touch(&line, &at);
+    }
+    while (more) {
+        more = false;
+        for (size_t i = 0U; i < l->wire_count * l->wire_count; ++i) {
+            const size_t a = i / l->wire_count;
+            const size_t b = i % l->wire_count;
+            const CpSchemBox lines[2] = {line_of(&l->wires[a]),
+                                         line_of(&l->wires[b])};
+            if (piece[a] && !piece[b] && cp_layout_owner_net(&harness.design,
+                    sheet_index(), l, &l->wires[a].owner)
+                    == cp_layout_owner_net(&harness.design, sheet_index(), l,
+                                           &l->wires[b].owner)
+                && touch(&lines[0], &lines[1])) {
+                piece[b] = true;
+                more = true;
+            }
+        }
+    }
+}
+
+/* A signal has not more than one name on one piece. */
+static bool one_name(void)
+{
+    static bool piece[CP_LAYOUT_MAX_WIRES];
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        const CpLayoutLabel *name = &l->labels[i];
+        if (name->port || harness.design.nets[name->net].power_flag) {
+            continue;
+        }
+        find_piece(name, piece);
+        for (size_t k = 0U; k < l->label_count * l->wire_count; ++k) {
+            const CpLayoutLabel *other = &l->labels[k / l->wire_count];
+            const CpSchemBox at = {other->x, other->y, other->x, other->y};
+            const CpSchemBox line = line_of(&l->wires[k % l->wire_count]);
+            if (other != name && !other->port && other->net == name->net
+                && piece[k % l->wire_count] && touch(&line, &at)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool holds_point(int64_t x, int64_t y, size_t wire) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSchematic *d = &harness.design;
+    const CpLayout *l = &harness.layout;
+    const CpSchemBox at = {x, y, x, y};
+    bool found = false;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        const CpSchemBox line = line_of(&l->wires[i]);
+        found = (bool)(found || (i != wire && touch(&line, &at)));
+    }
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        found = (bool)(found || (l->labels[i].x == x && l->labels[i].y == y));
+    }
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        const CpLayoutItem *item = &l->items[i];
+        const CpSchemPart *part = item->kind == CP_ITEM_UNIT
+            ? &d->parts[d->components[item->index].part] : NULL;
+        for (size_t k = 0U; part != NULL && k < part->symbol_pin_count; ++k) {
+            const CpSchemSymbolPin *pin =
+                &d->symbol_pins[part->symbol_pin_start + k];
+            found = (bool)(found || (item->x + pin->x == x
+                                     && item->y - pin->y == y));
+        }
+    }
+    return found;
+}
+
+/* Each end of a wire holds a pin, a name or another wire. */
+static bool ends_hold(void)
+{
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        const CpLayoutWire *w = &l->wires[i];
+        if (!holds_point(w->x1, w->y1, i) || !holds_point(w->x2, w->y2, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Generate the circuit, read it back, and keep the layout of the sheet. */
 static bool draw(const char *name, const Part *parts, const char *layout) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -218,6 +355,9 @@ static bool draw(const char *name, const Part *parts, const char *layout) // NOL
     check_cond(good, reason[0] == '\0' ? "layout" : reason);
     check_cond((bool)(good && drawn_once(sheet_index())),
                "each unit and each port once");
+    check_cond((bool)(good && bodies_clear()), "free bodies");
+    check_cond((bool)(good && one_name()), "one name on each piece");
+    check_cond((bool)(good && ends_hold()), "no loose wire");
     return good;
 }
 
@@ -672,7 +812,7 @@ static void test_small_paper(void)
 
 /* Random circuits */
 
-enum { RANDOM_PARTS = 14, RANDOM_NETS = 9, RANDOM_PORTS = 6, ROUNDS = 400 };
+enum { RANDOM_PARTS = 14, RANDOM_MORE = 5, RANDOM_NETS = 9, RANDOM_PORTS = 6, ROUNDS = 400 };
 
 static unsigned seed;
 
@@ -753,68 +893,94 @@ static bool outputs_leave(const Part *parts)
     return true;
 }
 
-/* No wire of the search is in the body of a part or on its edge. */
-static bool wires_clear(void)
+/* A connector, a test point or another device. */
+static const char *make_other(char *nets, size_t cap)
 {
-    const CpLayout *l = &harness.layout;
-    for (size_t i = 0U; i < l->wire_count; ++i) {
-        const CpLayoutWire *w = &l->wires[i];
-        for (size_t k = 0U; w->owner.part >= SEARCHED && k < l->item_count; ++k) {
-            if (l->items[k].kind != CP_ITEM_UNIT) {
-                continue;
-            }
-            const CpSchemBox body = cp_layout_body_box(&harness.design,
-                                                       &l->items[k]);
-            const int64_t left = w->x1 < w->x2 ? w->x1 : w->x2;
-            const int64_t right = w->x1 < w->x2 ? w->x2 : w->x1;
-            const int64_t top = w->y1 < w->y2 ? w->y1 : w->y2;
-            const int64_t bottom = w->y1 < w->y2 ? w->y2 : w->y1;
-            if (left < body.right && right > body.left && top <= body.bottom
-                && bottom >= body.top && top == bottom) {
-                return false;
-            }
-            if (top < body.bottom && bottom > body.top && left <= body.right
-                && right >= body.left && left == right) {
-                return false;
-            }
+    static const struct {
+        const char *part;
+        const char *nets;
+    } others[] = {
+        {"tp", "%s"}, {"h", "%s %s %s %s GND V5 - -"},
+        {"sensor", "%s %s %s GND %s - GND V5"},
+        {"driver", "%s %s %s %s V5 - GND"}, {"reg", "GND V5 %s"},
+        {"adj", "%s GND %s V5"}, {"gate", "%s %s GND V5"},
+        {"h4", "%s %s GND %s"}};
+    const size_t kind = pick((unsigned)(sizeof others / sizeof others[0]));
+    const char *at = others[kind].nets;
+    nets[0] = '\0';
+    while (*at != '\0') {
+        const size_t used = strlen(nets);
+        const bool net = (bool)(*at == '%');
+        (void)snprintf(&nets[used], cap - used, "%.*s", net ? 32 : 1,
+                       net ? pick_net() : at);
+        at = net ? &at[2] : &at[1];
+    }
+    return others[kind].part;
+}
+
+/* Half of the circuits have a group with some parts. */
+static void make_group(const Part *parts, size_t count, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (count < 4U || pick(2U) == 0U) {
+        return;
+    }
+    (void)snprintf(out, cap, ",\"groups\":[{\"heading\":\"G\","
+                   "\"components\":[\"%s\"", parts[count - 1U].name);
+    for (size_t i = 1U; i + 1U < count; ++i) {
+        if (pick(3U) == 0U) {
+            (void)snprintf(&out[strlen(out)], cap - strlen(out), ",\"%s\"",
+                           parts[i].name);
         }
     }
-    return true;
+    (void)snprintf(&out[strlen(out)], cap - strlen(out), "]}]");
+}
+
+static void name_part(char *name, size_t cap, const char *kind, size_t number)
+{
+    const char *letters = strcmp(kind, "tp") == 0 ? "TP"
+        : strcmp(kind, "r") == 0 || strcmp(kind, "c") == 0 ? "R"
+        : kind[0] != 'h' ? "U" : number == 1U ? "J" : "CN";
+    (void)snprintf(name, cap, "%s%zu", letters, number);
 }
 
 /* Each circuit gives a drawing that keeps its nets, for each order of the pins
  * and each place of the ports. */
 static void test_random(unsigned first, unsigned rounds) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    static char texts[RANDOM_PARTS][2][160];
+    enum { MOST = RANDOM_PARTS + RANDOM_MORE };
+    static char texts[MOST][2][160];
+    static char layout[512];
     size_t joints = 0U;
     for (unsigned round = first; round - first < rounds; ++round) {
-        Part parts[RANDOM_PARTS + 1];
+        Part parts[MOST + 1];
         (void)memset(parts, 0, sizeof parts);
         seed = round * 7919U + 1U;
         const size_t amplifiers = 1U + pick(3U);
-        const size_t count = 1U + amplifiers + 2U
+        const size_t passives = 1U + amplifiers + 2U
             + pick((unsigned)RANDOM_PARTS - 2U - (unsigned)amplifiers);
+        const size_t count = passives + pick((unsigned)RANDOM_MORE + 1U);
         for (size_t i = 0U; i < count; ++i) {
             const char *kind = i == 0U ? "h" : i <= amplifiers ? "amp"
                 : pick(3U) == 0U ? "c" : "r";
-            (void)snprintf(texts[i][0], sizeof texts[i][0], "%s%zu",
-                i == 0U ? "J" : i <= amplifiers ? "U" : "R", i + 1U);
             if (i == 0U) {
                 make_ports(texts[i][1], sizeof texts[i][1]);
             } else if (i <= amplifiers) {
                 make_amplifier(texts[i][1], sizeof texts[i][1]);
-            } else {
+            } else if (i < passives) {
                 make_passive(texts[i][1], sizeof texts[i][1]);
+            } else {
+                kind = make_other(texts[i][1], sizeof texts[i][1]);
             }
+            name_part(texts[i][0], sizeof texts[i][0], kind, i + 1U);
             const Part part = {texts[i][0], kind, texts[i][1]};
             parts[i] = part;
         }
         char name[32];
         (void)snprintf(name, sizeof name, "random circuit %u", round);
-        (void)draw(name, parts, "");
+        make_group(parts, count, layout, sizeof layout);
+        (void)draw(name, parts, layout);
         check_cond(outputs_leave(parts), "output at the left end");
-        check_cond(wires_clear(), "wire on a body");
         joints += wires_of(JOINT);
     }
     circuit_name = "random circuits";
@@ -935,6 +1101,96 @@ static void test_joined_feedback(void)
         "one name for each net");
 }
 
+/* The regulator with a divider at its output. */
+static void test_adjustable_regulator(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "VIN V5 GND - - - - -"},
+        {"C1", "c", "VIN GND"}, {"C2", "c", "V5 GND"},
+        {"R1", "r", "V5 FB"}, {"R2", "r", "FB GND"},
+        {"R3", "r", "V5 LED"}, {"R4", "r", "LED GND"},
+        {"U1", "adj", "VIN GND FB V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("adjustable regulator", parts, "");
+    const int64_t x = unit_of("U1", 1U)->x;
+    check_cond((bool)(comes_in("VIN") && goes_out("V5")
+        && names_of("V5") == 1U && names_of("FB") == 1U
+        && unit_of("R1", 1U)->x > x && unit_of("R2", 1U)->x > x
+        && !has_text("Supply bypass")), "divider after the regulator");
+}
+
+/* A connector with one net at two pins: each piece keeps its name if a wire
+ * cannot join them. */
+static void test_repeated_net(void)
+{
+    static const char *const pins[] = {"DRV ALARM GND ALARM",
+        "F ALARM V5 ALARM", "GND ALARM GND ALARM", "ALARM GND ALARM GND"};
+    static const char *const filters[][2] = {
+        {"DRV F", "F GND"}, {"F DRV", "F IN"}};
+    for (size_t i = 0U; i < 8U; ++i) {
+        const Part parts[] = {
+            {"J1", "h", "V5 GND EN REF - - - -"},
+            {"U3", "gate", "EN DRV GND V5"},
+            {"R7", "r", filters[i / 4U][0]}, {"C3", "c", filters[i / 4U][1]},
+            {"U2", "amp", "ALARM REF F GND GND X X V5"},
+            {"CN1", "h4", pins[i % 4U]},
+            {NULL, NULL, NULL}};
+        (void)draw("connector with a net at two pins", parts, "");
+    }
+}
+
+/* The input of a unit in another group, and a connector with the same net. The
+ * bank has no input, so its first column gives no distance for the port. */
+static void test_port_of_connector(void)
+{
+    static const char *const turned[] = {"IN F", "F IN"};
+    for (size_t i = 0U; i < 2U; ++i) {
+        const Part parts[] = {
+            {"J1", "h", "IN OUT V5 GND - - - -"},
+            {"CN1", "h", "IN GND - - - - - -"},
+            {"R1", "r", turned[i]}, {"C1", "c", "F GND"},
+            {"U1", "amp", "OUT OUT F GND GND X X V5"},
+            {"U2", "sensor", "IN A - GND V5 V5 GND V5"},
+            {NULL, NULL, NULL}};
+        (void)draw("port of a connector", parts,
+                   ",\"groups\":[{\"heading\":\"Sensor\","
+                   "\"components\":[\"U2\"]}]");
+    }
+}
+
+/* Test points between units with high bodies. */
+static void test_high_bodies(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "A Y V5 GND EN - - -"},
+        {"U1", "sensor", "A N1 - GND EN EN GND V5"},
+        {"U2", "sensor", "N1 N2 - GND EN EN GND V5"},
+        {"U3", "sensor", "N2 Y - GND EN EN GND V5"},
+        {"TP1", "tp", "N1"}, {"TP2", "tp", "N2"}, {"TP3", "tp", "Y"},
+        {NULL, NULL, NULL}};
+    static const Part supply[] = {
+        {"J1", "h", "VIN V5 GND - - - - -"},
+        {"C1", "c", "VIN GND"}, {"C2", "c", "V5 GND"},
+        {"CN1", "h", "V5 - VIN VIN - - - -"},
+        {"TP1", "tp", "GND"}, {"TP2", "tp", "VIN"},
+        {"U1", "reg", "GND V5 VIN"},
+        {NULL, NULL, NULL}};
+    (void)draw("test points between units", parts, "");
+    (void)draw("test points of a regulator", supply, "");
+}
+
+/* Two parts with the same two nets are a ring. */
+static void test_ring(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "V5 GND IN1 - - - - -"},
+        {"R1", "r", "A B"}, {"C1", "c", "B A"},
+        {"R2", "r", "IN1 F"}, {"C2", "c", "F IN1"},
+        {"U1", "amp", "X1 X1 F GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("ring", parts, "");
+}
+
 /* The arguments are the first random circuit and the number of circuits. */
 int main(int argc, char **argv)
 {
@@ -967,6 +1223,11 @@ int main(int argc, char **argv)
     test_connector_ports();
     test_regulator();
     test_joined_feedback();
+    test_adjustable_regulator();
+    test_repeated_net();
+    test_port_of_connector();
+    test_high_bodies();
+    test_ring();
     test_random(first, rounds);
     (void)printf("schematic path: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

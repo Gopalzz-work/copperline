@@ -66,10 +66,12 @@ typedef struct {
     int next[2 * MAX_CELLS];
     int previous[2 * MAX_CELLS];
     int heads[BUCKETS];
-    /* The wires of the net, and true for those of the first piece. */
+    /* The wires of the net, and true for those of the first piece: the piece of
+     * the wire number seed. */
     size_t own[MAX_OWN];
     bool first[MAX_OWN];
     size_t own_count;
+    size_t seed;
     Point points[MAX_POINTS];
     size_t point_count;
 } Router;
@@ -162,7 +164,7 @@ static bool load_wires(Router *r)
             return false;
         }
         r->own[r->own_count] = i;
-        r->first[r->own_count] = (bool)(r->own_count == 0U);
+        r->first[r->own_count] = (bool)(r->own_count == r->seed);
         r->own_count++;
     }
     return (bool)(r->own_count > 0U);
@@ -708,42 +710,59 @@ static bool put_route(Router *r)
 
 /* Names */
 
+/* A wire of the first piece is at the point. */
+static bool on_piece(const Router *r, const Point *p)
+{
+    for (size_t i = 0U; i < r->own_count; ++i) {
+        const CpSchemBox box = box_of(&r->layout->wires[r->own[i]]);
+        if (r->first[i] && holds(&box, p)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A name of the first piece. The other pieces keep their names. */
 static bool is_name(const Router *r, size_t index)
 {
     const CpLayoutLabel *label = &r->layout->labels[index];
-    return (bool)(label->net == r->net && !label->port);
+    const Point p = {label->x, label->y};
+    return (bool)(label->net == r->net && !label->port && on_piece(r, &p));
 }
 
-/* The label is at the end of one wire, so that wire needs it. */
-static bool at_end(const Router *r, size_t index)
+/* The number of the wires that end at the point. */
+static size_t ends_near(const CpLayout *l, const Point *p)
 {
-    const CpLayout *l = r->layout;
-    const Point p = {l->labels[index].x, l->labels[index].y};
     size_t arms = 0U;
     for (size_t i = 0U; i < l->wire_count; ++i) {
-        arms += ends_at(&l->wires[i], &p) ? 1U : 0U;
+        arms += ends_at(&l->wires[i], p) ? 1U : 0U;
     }
-    return (bool)(arms < 2U);
+    return arms;
 }
 
-/* Remove each name after the first ones of this kind. Return their number. */
-static size_t remove_names(Router *r, bool ends, size_t keep) // NOLINT(bugprone-easily-swappable-parameters)
+/* Give the first names of the piece, and keep only one of them, at the index
+ * at. */
+static size_t take_names(Router *r, CpLayoutLabel *names, size_t limit,
+                         size_t *at)
 {
     CpLayout *l = r->layout;
-    size_t names = 0U;
+    size_t found = 0U;
     size_t count = 0U;
     for (size_t i = 0U; i < l->label_count; ++i) {
+        const CpLayoutLabel label = l->labels[i];
         const bool own = is_name(r, i);
-        const bool stays = (bool)(!own || (ends ? at_end(r, i)
-                                               : names == keep));
-        names += own ? 1U : 0U;
-        if (stays) {
-            l->labels[count] = l->labels[i];
+        *at = own && found == 0U ? count : *at;
+        if (own && found < limit) {
+            names[found] = label;
+            found++;
+        }
+        if (!own || *at == count) {
+            l->labels[count] = label;
             count++;
         }
     }
     l->label_count = count;
-    return names;
+    return found;
 }
 
 static bool obeys(const Router *r)
@@ -753,25 +772,18 @@ static bool obeys(const Router *r)
     return cp_layout_check(r->design, r->sheet, r->layout, &error);
 }
 
-/* Put the only name on a flat wire of the net. */
-static bool move_name(Router *r)
+/* Put the name on a flat wire of the piece. */
+static bool move_name(Router *r, CpLayoutLabel *label)
 {
-    CpLayout *l = r->layout;
-    size_t at = 0U;
-    while (at < l->label_count && !is_name(r, at)) {
-        at++;
-    }
-    for (size_t i = 0U; i < 2U * l->wire_count && at < l->label_count; ++i) {
-        const CpLayoutWire *w = &l->wires[i / 2U];
-        const CpSchemBox box = box_of(w);
-        if (box.top != box.bottom
-            || cp_layout_owner_net(r->design, r->sheet, l, &w->owner)
-                != (int)r->net) {
+    const CpLayout *l = r->layout;
+    for (size_t i = 0U; i < 2U * r->own_count; ++i) {
+        const CpSchemBox box = box_of(&l->wires[r->own[i / 2U]]);
+        if (box.top != box.bottom || !r->first[i / 2U]) {
             continue;
         }
-        l->labels[at].x = i % 2U == 0U ? box.left : box.right;
-        l->labels[at].y = box.top;
-        l->labels[at].angle = i % 2U == 0U ? 0U : 180U;
+        label->x = i % 2U == 0U ? box.left : box.right;
+        label->y = box.top;
+        label->angle = i % 2U == 0U ? 0U : 180U;
         if (obeys(r)) {
             return true;
         }
@@ -779,43 +791,175 @@ static bool move_name(Router *r)
     return false;
 }
 
-/* One name is sufficient for a net in one piece. */
-static bool select_name(Router *r)
+/* Loose ends */
+
+static bool has_mark(const Router *r, const Point *p)
 {
-    CpLayout *l = r->layout;
-    size_t names = 0U;
-    size_t ends = 0U;
+    const CpLayout *l = r->layout;
     for (size_t i = 0U; i < l->label_count; ++i) {
-        names += is_name(r, i) ? 1U : 0U;
-        ends += is_name(r, i) && at_end(r, i) ? 1U : 0U;
-    }
-    if (names == 0U || ends > 0U) {
-        (void)remove_names(r, ends > 0U, names);
-        return obeys(r);
-    }
-    /* The search for the best name needs the original labels again. */
-    CpLayoutLabel own[8];
-    size_t count = 0U;
-    size_t at = 0U;
-    for (size_t i = 0U; i < l->label_count; ++i) {
-        if (is_name(r, i) && count < sizeof own / sizeof own[0]) {
-            own[count] = l->labels[i];
-            count++;
-        }
-    }
-    (void)remove_names(r, false, 0U);
-    while (!is_name(r, at)) {
-        at++;
-    }
-    for (size_t i = 0U; i < 2U * count; ++i) {
-        const CpLayoutLabel *label = &own[i % count];
-        const bool flat = (bool)(label->angle == 0U || label->angle == 180U);
-        l->labels[at] = *label;
-        if (flat == (bool)(i < count) && obeys(r)) {
+        if (l->labels[i].x == p->x && l->labels[i].y == p->y) {
             return true;
         }
     }
-    return move_name(r);
+    for (size_t i = 0U; i < r->obstacles.pin_count; ++i) {
+        if (r->obstacles.pins[i].x == p->x && r->obstacles.pins[i].y == p->y) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The end of the wire of the net that holds nothing: 0 or 1, or 2 without a loose
+ * end. */
+static size_t loose_end(const Router *r, size_t wire)
+{
+    const CpLayoutWire *w = &r->layout->wires[wire];
+    const Point ends[2] = {{w->x1, w->y1}, {w->x2, w->y2}};
+    size_t end = 0U;
+    while (end < 2U && (ends_near(r->layout, &ends[end]) > 1U
+                        || has_mark(r, &ends[end]))) {
+        end++;
+    }
+    return end;
+}
+
+static int64_t distance(const Point *a, const Point *b)
+{
+    const int64_t x = a->x > b->x ? a->x - b->x : b->x - a->x;
+    const int64_t y = a->y > b->y ? a->y - b->y : b->y - a->y;
+    return x + y;
+}
+
+/* The place on the wire nearest to the loose end where it holds something: an end
+ * of another wire, a label or the other end. */
+static Point holder_of(const Router *r, size_t wire, size_t end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpLayout *l = r->layout;
+    const CpLayoutWire *w = &l->wires[wire];
+    const CpSchemBox box = box_of(w);
+    const Point ends[2] = {{w->x1, w->y1}, {w->x2, w->y2}};
+    Point best = ends[1U - end];
+    for (size_t i = 0U; i < 2U * l->wire_count; ++i) {
+        const CpLayoutWire *other = &l->wires[i / 2U];
+        const Point p = {i % 2U == 0U ? other->x1 : other->x2,
+                         i % 2U == 0U ? other->y1 : other->y2};
+        if (i / 2U != wire && holds(&box, &p)
+            && distance(&p, &ends[end]) < distance(&best, &ends[end])) {
+            best = p;
+        }
+    }
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        const Point p = {l->labels[i].x, l->labels[i].y};
+        if (holds(&box, &p)
+            && distance(&p, &ends[end]) < distance(&best, &ends[end])) {
+            best = p;
+        }
+    }
+    return best;
+}
+
+static void remove_wire(CpLayout *l, size_t index)
+{
+    for (size_t i = index; i + 1U < l->wire_count; ++i) {
+        l->wires[i] = l->wires[i + 1U];
+    }
+    l->wire_count--;
+}
+
+/* A junction joins three wires. */
+static void remove_dots(CpLayout *l, const Point *p)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < l->junction_count; ++i) {
+        const CpLayoutPoint dot = l->junctions[i];
+        if (dot.x != p->x || dot.y != p->y || ends_near(l, p) > 2U) {
+            l->junctions[count] = dot;
+            count++;
+        }
+    }
+    l->junction_count = count;
+}
+
+/* Make one loose wire shorter, or remove it. */
+static bool trim_once(Router *r)
+{
+    CpLayout *l = r->layout;
+    size_t i = 0U;
+    size_t end = 2U;
+    while (i < r->own_count && end == 2U) {
+        end = r->first[i] ? loose_end(r, r->own[i]) : 2U;
+        i += end == 2U ? 1U : 0U;
+    }
+    if (i == r->own_count) {
+        return false;
+    }
+    const size_t wire = r->own[i];
+    CpLayoutWire *w = &l->wires[wire];
+    const Point to = holder_of(r, wire, end);
+    const bool all = (bool)(end == 0U ? w->x2 == to.x && w->y2 == to.y
+                                      : w->x1 == to.x && w->y1 == to.y);
+    if (all) {
+        remove_wire(l, wire);
+        remove_dots(l, &to);
+        return true;
+    }
+    w->x1 = end == 0U ? to.x : w->x1;
+    w->y1 = end == 0U ? to.y : w->y1;
+    w->x2 = end == 0U ? w->x2 : to.x;
+    w->y2 = end == 0U ? w->y2 : to.y;
+    return true;
+}
+
+/* The end of a short wire that had a name holds nothing after the name goes. */
+static bool trim(Router *r)
+{
+    for (size_t i = 0U; i < (size_t)MAX_OWN && trim_once(r); ++i) {
+        if (!load_wires(r)) {
+            return false;
+        }
+        (void)find_piece(r);
+    }
+    return obeys(r);
+}
+
+/* One name is sufficient for a piece. The best place is at the end of a short
+ * wire, and then on a flat wire. */
+static bool select_name(Router *r)
+{
+    CpLayoutLabel names[8];
+    CpLayout *l = r->layout;
+    if (!load_wires(r)) {
+        return false;
+    }
+    (void)find_piece(r);
+    size_t at = l->label_count;
+    const size_t count = take_names(r, names, sizeof names / sizeof names[0],
+                                    &at);
+    if (count == 0U) {
+        return false;
+    }
+    CpLayoutLabel *label = &l->labels[at];
+    for (size_t i = 0U; i < 3U * count; ++i) {
+        const CpLayoutLabel *name = &names[i % count];
+        const Point p = {name->x, name->y};
+        const bool end = (bool)(ends_near(l, &p) < 2U);
+        const bool flat = (bool)(name->angle == 0U || name->angle == 180U);
+        const size_t kind = end ? 0U : flat ? 1U : 2U;
+        *label = *name;
+        if (kind == i / count && obeys(r)) {
+            return trim(r);
+        }
+    }
+    return (bool)(move_name(r, label) && trim(r));
+}
+
+static size_t count_names(const Router *r)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < r->layout->label_count; ++i) {
+        count += is_name(r, i) ? 1U : 0U;
+    }
+    return count;
 }
 
 /* Draw one wire from the first piece to the nearest other one. */
@@ -845,6 +989,7 @@ bool cp_route_net(const CpSchematic *design, size_t sheet, CpLayout *layout, // 
     r->sheet = sheet;
     r->layout = layout;
     r->net = net;
+    r->seed = 0U;
     for (size_t i = 0U; i < (size_t)MAX_OWN; ++i) {
         if (!load_wires(r)) {
             return false;
@@ -857,4 +1002,56 @@ bool cp_route_net(const CpSchematic *design, size_t sheet, CpLayout *layout, // 
         }
     }
     return false;
+}
+
+/* True if a wire of the piece has a loose end. */
+static bool is_loose(const Router *r)
+{
+    size_t i = 0U;
+    while (i < r->own_count
+           && (!r->first[i] || loose_end(r, r->own[i]) == 2U)) {
+        i++;
+    }
+    return (bool)(i < r->own_count);
+}
+
+/* Keep one name on each piece of the net. */
+static void tidy_net(Router *r)
+{
+    r->seed = 0U;
+    for (size_t i = 0U; i < (size_t)MAX_OWN && load_wires(r)
+         && i < r->own_count; ++i) {
+        r->seed = i;
+        (void)load_wires(r);
+        (void)find_piece(r);
+        if (count_names(r) < 2U && !is_loose(r)) {
+            continue;
+        }
+        cp_layout_copy(&r->saved, r->layout);
+        if (!select_name(r)) {
+            cp_layout_copy(r->layout, &r->saved);
+        }
+    }
+}
+
+void cp_route_tidy(const CpSchematic *design, size_t sheet, CpLayout *layout,
+                   const bool *rails)
+{
+    if (design == NULL || layout == NULL || sheet >= design->sheet_count) {
+        return;
+    }
+    Router *r = &router_state;
+    r->design = design;
+    r->sheet = sheet;
+    r->layout = layout;
+    if (!cp_layout_obstacles(design, sheet, layout, &r->obstacles)) {
+        return;
+    }
+    const CpSchemSheet *own = &design->sheets[sheet];
+    for (size_t i = 0U; i < own->net_count; ++i) {
+        r->net = own->net_start + i;
+        if (rails == NULL || !rails[design->nets[r->net].net]) {
+            tidy_net(r);
+        }
+    }
 }

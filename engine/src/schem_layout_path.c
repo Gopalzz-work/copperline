@@ -689,16 +689,13 @@ static void move_port(Draw *w, size_t item, int64_t x)
     }
 }
 
-/* The ports come to one line at each side, farther out than all other parts of
+/* The ports come to one line at each side, farther out than all other elements of
  * the path. first is the first port that is not far away. */
 static bool put_ports(Draw *w, const Ports *ports, const CpLayoutMark *inner,
                       size_t first)
 {
     const CpLayout *l = w->out;
-    /* A name of the stages can move to a new wire, so all names count. */
-    CpLayoutMark from = *inner;
-    from.label = 0U;
-    const CpSchemBox box = area_of(w, &from, false);
+    const CpSchemBox box = area_of(w, &w->first, false);
     int64_t x[2] = {0, 0};
     for (size_t side = 0U; side < 2U; ++side) {
         const int64_t origin = origin_of(w, side);
@@ -787,7 +784,7 @@ static void join_names(Draw *w)
 static bool put_sides(Draw *w, Ports *ports)
 {
     for (size_t i = 0U; i < w->path->side_count; ++i) {
-        const CpPathSide *side = &w->path->sides[i];
+        CpPathSide *side = &w->path->sides[i];
         const size_t item = w->out->item_count;
         if (!cp_side_put(w->set, w->path, side)) {
             return false;
@@ -829,6 +826,8 @@ static bool put_path(Draw *w)
         remove_second_name(w, w->path->stages[1].link,
                            (unsigned)CP_BANK_LABEL_LEFT);
     }
+    cp_route_tidy(w->set->design, w->set->sheet, w->out,
+                  w->path->source ? NULL : w->set->rails);
     w->box = area_of(w, &w->first, true);
     return true;
 }
@@ -878,7 +877,8 @@ static bool try_path(CpPathSet *s, CpPath *path)
     w.path = path;
     w.out = &s->trial;
     w.error = &error;
-    if (!put_path(&w) || !cp_layout_check(s->design, s->sheet, w.out, &error)) {
+    if (!put_path(&w) || !cp_layout_check(s->design, s->sheet, w.out, &error)
+        || !cp_layout_clear(s->design, w.out, 0U)) {
         return false;
     }
     path->alone = (bool)(w.links == 0U);
@@ -887,23 +887,14 @@ static bool try_path(CpPathSet *s, CpPath *path)
     return true;
 }
 
-/* The only device of a sheet that gives a supply. */
-static bool is_source(const CpPathSet *s, const CpPath *path)
+static bool has_unit(const CpPath *path, int unit)
 {
-    size_t devices = 0U;
-    for (size_t i = 0U; i < s->unit_count; ++i) {
-        devices += s->units[i].side ? 0U : 1U;
-    }
-    if (devices != 1U || path->count != 1U || path->stages[0].bank) {
-        return false;
-    }
-    const CpPathUnit *u = &s->units[path->stages[0].at];
     size_t i = 0U;
-    while (i < u->count
-           && s->pins[u->first + i].pin->type != CP_PIN_POWER_OUT) {
+    while (i < path->count && (path->stages[i].bank
+                               || (int)path->stages[i].at != unit)) {
         i++;
     }
-    return (bool)(!u->side && i < u->count);
+    return (bool)(i < path->count);
 }
 
 /* A path must join something. A unit alone waits for a part at its side. */
@@ -916,7 +907,7 @@ static void start_at(CpPathSet *s, const CpPathStage *stage)
     for (size_t limit = s->max_stages; limit > 0U; limit /= 2U) {
         extend(s, path, stage, limit);
         path->id = s->last_id + 1;
-        path->source = is_source(s, path);
+        path->source = has_unit(path, cp_flow_source(s));
         const bool unit = (bool)(!stage->bank && !s->units[stage->at].side);
         if (try_path(s, path) && (!path->alone || (unit && limit == 1U))) {
             take_ports(s, path);
@@ -967,13 +958,13 @@ static void attach(CpPathSet *s, const CpPathSide *part)
 static void attach_all(CpPathSet *s)
 {
     for (size_t i = 0U; i < s->range_count; ++i) {
-        const CpPathSide part = {true, i, CP_SCHEM_NONE};
+        const CpPathSide part = {true, i, CP_SCHEM_NONE, 0};
         if (!s->range_used[i]) {
             attach(s, &part);
         }
     }
     for (size_t i = 0U; i < s->unit_count; ++i) {
-        const CpPathSide part = {false, i, CP_SCHEM_NONE};
+        const CpPathSide part = {false, i, CP_SCHEM_NONE, 0};
         if (!s->units[i].used && s->units[i].side) {
             attach(s, &part);
         }

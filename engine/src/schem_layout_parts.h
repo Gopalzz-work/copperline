@@ -91,11 +91,22 @@ CpSchemBox cp_layout_text_box(const CpLayoutText *text);
  *   layout_overlap   two bodies or texts overlap, or a wire goes through one
  *   layout_contact   elements of two nets touch, a wire touches an open pin, or
  *                    three wires meet without a junction
+ *   layout_wire      a wire has no length, or it is not flat or upright
+ *   layout_name      a wire at a pin of a component has no name
  *   layout_crossing  a crossing is less than one grid step from the end of a
  *                    wire, a pin, a label or a junction, or four wires of one
  *                    net meet at one point */
 bool cp_layout_check(const CpSchematic *design, size_t sheet,
                      const CpLayout *layout, CpSchemError *error);
+
+/* The same rules for a drawing in work: a wire can be without a name. */
+bool cp_layout_places(const CpSchematic *design, size_t sheet,
+                      const CpLayout *layout, CpSchemError *error);
+/* A stricter rule for a style that searches for its places: the body of each item
+ * from this one has a free space of one grid step to the bodies before it, and
+ * no wire is on the body or on its edge. */
+bool cp_layout_clear(const CpSchematic *design, const CpLayout *layout,
+                     size_t from);
 
 /* The areas and the pins that this check compares with the wires, for a router.
  * bodies is true for the body of a symbol or a sheet. labels is the index of the

@@ -60,14 +60,17 @@ A path has at most eight stages. A stage is a bank, such as a filter, or a unit 
 | Feedback | If the output net of a unit goes back to the lowest or the highest pin at its left side, a wire goes around the body. For another feedback, for example through the resistors of a gain, Copperline searches for a wire. |
 | Side parts | A pull resistor, a filter that is not a stage, a connector or a test point hangs on the wire of the path. All its signals that are in a path must be in this one, so a connector of two channels stays in its section. The ports of a connector are at its pins. |
 | Branch | If more than one stage takes a net, the first one is in the path. The other ones have a label with the same name. |
-| Supplies | A supply has a name at each pin and no wire between the parts. Only on the sheet of a regulator, which has one device with a `power_out` pin, the supplies are signals with wires, capacitors and ports. |
+| Supplies | A supply has a name at each pin and no wire between the parts. Only in the section of one device with a `power_out` pin, which is a regulator, the supplies are signals with wires, capacitors and ports. The section is a group of the plan, or all parts without a group. |
+| Regulator | The regulator is the source of its path. The parts at its output, such as the divider of an adjustable regulator or a lamp, are after it. |
 | Supply pins | If all signal units of a device are in paths, its other units are in the section `Supply pins and bypass`. Without other units, the heading is `Supply bypass`. |
 | Equal paths | Equal paths come one after the other, also if the circuit has another path between them. A column has at most four. |
 | Group of the plan | A path does not go from one group to another. |
 
-A wire has one name, so that a reader finds the net in the netlist. A label takes the place of a wire only if the wire would break a rule, or if the net goes to another path, another group or another sheet.
+Each connected piece of wire has one name, so that a reader finds the net in the netlist. If a wire joins two pieces, the second name goes away. A piece without a wire to the others keeps its own name. A label takes the place of a wire only if the wire would break a rule, or if the net goes to another path, another group or another sheet.
 
-**Wire search.** `schem_layout_route.c` finds the cheapest wire between two pieces of a net on the 1.27 mm grid. A step costs 1, a bend 8 and a crossing 30, so a short wire with few bends and crossings wins. The wire does not touch a body, its edge, a text or a pin of another net. The rules below then check the drawing. If they refuse it, the wire goes away and the labels stay.
+**Wire search.** `schem_layout_route.c` finds the cheapest wire between two pieces of a net on the 1.27 mm grid. A step costs 1, a bend 8 and a crossing 30, so a short wire with few bends and crossings wins. The wire does not touch a body, its edge, a text or a pin of another net. The rules below then check the drawing. If they refuse it, the wire goes away and the labels stay. At the end, no wire has a loose end.
+
+**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body.
 
 Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries smaller paths in this order: at most three stages, eight stages and then three without side parts, one stage with and without side parts, and no paths.
 
@@ -96,6 +99,8 @@ Copperline compares each detail sheet with these rules before it writes a file. 
 | `layout_off_page` | An element is outside the page or in the title block |
 | `layout_overlap` | Two bodies or texts overlap, or a wire goes through one |
 | `layout_contact` | Elements of two nets touch, a wire touches an open pin, or three wires meet without a junction |
+| `layout_wire` | A wire has no length, or it is not horizontal or vertical |
+| `layout_name` | A wire at a pin of a component has no name |
 | `layout_crossing` | A crossing is less than 1.27 mm from the end of a wire, a pin, a label or a junction, or four wires of one net meet at one point |
 | `unknown_sheet`, `unknown_component`, `duplicate_layout`, `duplicate_component` | The plan names a wrong or repeated object |
 | `unsupported_style` | This version does not have the style |
@@ -107,6 +112,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 | Test | Evidence |
 | --- | --- |
 | `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
-| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, a regulator, equal channels, groups, the paper limits, each unit and port drawn once, and no wire on a body. 400 random circuits. |
+| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 400 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.8: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

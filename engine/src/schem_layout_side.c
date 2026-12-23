@@ -163,10 +163,10 @@ bool cp_side_select(const CpPathSet *set, const CpPath *path,
         } else if (others_have(set, path, net)) {
             return false;
         } else {
-            missing++;
+            missing += set->design->nets[net].port ? 1U : 0U;
         }
     }
-    /* A part between two supplies belongs to the path if both are there. */
+    /* A pull resistor of another sheet is not a load of this supply. */
     const bool supply = (bool)(shared > 0U
         && set->rails[set->design->nets[out->net].net]);
     return (bool)(shared > 0U && !(supply && part->bank && missing > 0U));
@@ -387,37 +387,6 @@ static bool join_part(Side *p, const CpPath *path, size_t trial)
     return true;
 }
 
-static bool touches(const CpLayoutWire *w, const CpSchemBox *body)
-{
-    const bool beside = (bool)((w->x1 < body->left && w->x2 < body->left)
-        || (w->x1 > body->right && w->x2 > body->right));
-    const bool over = (bool)((w->y1 < body->top && w->y2 < body->top)
-        || (w->y1 > body->bottom && w->y2 > body->bottom));
-    return (bool)(!beside && !over);
-}
-
-/* The wires of the path are not on the body of the new part or on its edge. */
-static bool item_clear(const Side *p, size_t item)
-{
-    const CpLayout *l = p->layout;
-    const CpSchemBox body = cp_layout_body_box(p->set->design,
-                                               &l->items[item]);
-    size_t i = 0U;
-    while (i < p->from.wire && !touches(&l->wires[i], &body)) {
-        i++;
-    }
-    return (bool)(i == p->from.wire);
-}
-
-static bool is_clear(const Side *p)
-{
-    size_t i = p->from.item;
-    while (i < p->layout->item_count && item_clear(p, i)) {
-        i++;
-    }
-    return (bool)(i == p->layout->item_count);
-}
-
 static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSchemError error;
@@ -427,9 +396,11 @@ static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NO
     const CpLayoutMark end = cp_layout_mark(p->layout);
     cp_layout_shift(p->layout, &p->from, &end, dx, dy);
     cp_zero_bytes(&error, sizeof error);
-    return (bool)(cp_layout_check(p->set->design, p->set->sheet, p->layout,
-                                  &error)
-                  && is_clear(p) && join_part(p, path, trial));
+    return (bool)(cp_layout_clear(p->set->design, p->layout, p->from.item)
+                  && cp_layout_places(p->set->design, p->set->sheet, p->layout,
+                                      &error)
+                  && join_part(p, path, trial)
+                  && cp_layout_clear(p->set->design, p->layout, 0U));
 }
 
 /* The odd rounds are for a part that has no place in the line of the wire. */
@@ -445,7 +416,7 @@ static bool try_step(Side *p, const CpPath *path, int step)
     return try_place(p, path, step % MAX_STEPS, (size_t)(round / 2));
 }
 
-bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
+bool cp_side_put(CpPathSet *set, const CpPath *path, CpPathSide *side)
 {
     Side p;
     cp_zero_bytes(&p, sizeof p);
@@ -457,8 +428,9 @@ bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
     if (!find_lines(&p)) {
         return false;
     }
-    for (int step = 0; step < ROUNDS * MAX_STEPS; ++step) {
+    for (int step = side->step; step < ROUNDS * MAX_STEPS; ++step) {
         if (prepare(&p) && try_step(&p, path, step)) {
+            side->step = step;
             return true;
         }
         cp_layout_copy(p.layout, &saved_layout);

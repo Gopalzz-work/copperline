@@ -342,7 +342,8 @@ static void add_range(Detail *t, size_t column)
     const Role role = role_in_set(t, part);
     if (range.count > 0U && role != ROLE_OTHER) {
         paths->ranges[paths->range_count] = range;
-        paths->range_side[paths->range_count] = (bool)(role != ROLE_CHANNEL);
+        paths->range_side[paths->range_count] = (bool)(role != ROLE_CHANNEL
+            || cp_flow_loads(paths, &range));
         paths->range_used[paths->range_count] = false;
         paths->range_count++;
     }

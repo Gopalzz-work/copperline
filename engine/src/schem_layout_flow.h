@@ -25,5 +25,9 @@ int cp_flow_next(const CpPathSet *set, const CpPathUnit *unit, bool gives,
                  size_t *index);
 /* True if a signal comes out of the bank at this net. */
 bool cp_flow_gives(const CpPathSet *set, const CpBankRange *range, int net);
+/* The only device of the set if it gives a supply, or CP_SCHEM_NONE. */
+int cp_flow_source(const CpPathSet *set);
+/* True if the bank is on the output of this device. */
+bool cp_flow_loads(const CpPathSet *set, const CpBankRange *range);
 
 #endif

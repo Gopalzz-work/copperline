@@ -127,6 +127,44 @@ int cp_flow_next(const CpPathSet *s, const CpPathUnit *u, bool gives,
     return CP_SCHEM_NONE;
 }
 
+static bool gives_supply(const CpPathPin *pin)
+{
+    return (bool)(pin->net >= 0 && pin->pin->type == CP_PIN_POWER_OUT);
+}
+
+/* The only device, if it gives a supply, or CP_SCHEM_NONE. */
+int cp_flow_source(const CpPathSet *set)
+{
+    int found = CP_SCHEM_NONE;
+    for (size_t i = 0U; i < set->unit_count; ++i) {
+        if (!set->units[i].side && found >= 0) {
+            return CP_SCHEM_NONE;
+        }
+        found = set->units[i].side ? found : (int)i;
+    }
+    const CpPathUnit *u = found < 0 ? NULL : &set->units[found];
+    size_t i = 0U;
+    while (u != NULL && i < u->count
+           && !gives_supply(&set->pins[u->first + i])) {
+        i++;
+    }
+    return u != NULL && i < u->count ? found : CP_SCHEM_NONE;
+}
+
+/* True if the bank is on the output of a regulator, for example the divider that
+ * sets its voltage. */
+bool cp_flow_loads(const CpPathSet *set, const CpBankRange *range)
+{
+    const int source = cp_flow_source(set);
+    for (size_t i = 0U; source >= 0 && i < set->units[source].count; ++i) {
+        const CpPathPin *pin = &set->pins[set->units[source].first + i];
+        if (gives_supply(pin) && cp_bank_has(set->bank, range, pin->net)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool takes(const CpPathSet *s, const CpPathUnit *u, int net)
 {
     return (bool)(cp_flow_side(s, u, net, false)
