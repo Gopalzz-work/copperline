@@ -2018,6 +2018,72 @@ decoupling.thin_connection | S:C3.1 S:C3.2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.2 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## supply module of a known series with four pins in one line
+isolation.clearance isolation.creepage isolation.bridges | S:U1 R:GND R:GND_ISO
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.2 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## half bridge of transistors with a source pin for the driver
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.1 S:Q1.2 S:Q2.5 S:Q2.3 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+400V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.4 S:Q1.3 S:U1.5
+current.copper_width current.density | S:HO
+switching.loop_length switching.loop_layers | S:U1.1 S:Q2.1 S:Q2.2 S:U1.2
+current.copper_width current.density | S:LO
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## isolated gate driver and a transistor with a source pin for the driver
+switching.loop_length switching.loop_layers | S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.3 S:U1.8
+current.copper_width current.density | S:G
+switching.loop_length switching.loop_layers | S:U1.7 S:R2.1 S:R2.2 S:Q1.4 S:Q1.3 S:U1.8
+isolation.clearance isolation.creepage isolation.bridges | S:C1 S:U1 R:GND R:HV
+## dual transistor with one pin for an emitter and a collector
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.1 S:Q1.5 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:HVDC
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.2 S:Q1.3 S:U1.5
+current.copper_width current.density | S:G1
+switching.loop_length switching.loop_layers | S:U1.1 S:R2.1 S:R2.2 S:Q1.4 S:Q1.5 S:U1.2
+current.copper_width current.density | S:G2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## dual transistor with one pin for a collector and an emitter
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.1 S:Q1.5 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:HVDC
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.2 S:Q1.3 S:U1.5
+current.copper_width current.density | S:G1
+switching.loop_length switching.loop_layers | S:U1.1 S:R2.1 S:R2.2 S:Q1.4 S:Q1.5 S:U1.2
+current.copper_width current.density | S:G2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## supply module of a known series with a bead at its input
+isolation.clearance isolation.creepage isolation.bridges | S:U1 R:GND R:GND_ISO
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.14 R:GND_ISO
+decoupling.own_ground_via | S:C2.2 R:GND_ISO
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.1 R:GND_ISO
+## supply module with an unknown name and a bead at its input
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.14 R:GND_ISO
+decoupling.own_ground_via | S:C2.2 R:GND_ISO
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.1 R:GND_ISO
+## supply module with an unknown name and no capacitor at its input
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.14 R:GND_ISO
+decoupling.own_ground_via | S:C2.2 R:GND_ISO
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.1 R:GND_ISO
+## supply module with an unknown name and pins without types
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.1 R:GND_ISO
+decoupling.own_ground_via | S:C2.2 R:GND_ISO
+decoupling.thin_connection | S:C2.1 S:C2.2
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter

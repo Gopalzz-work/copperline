@@ -34,18 +34,27 @@ static bool is_power_return(const CpRcCircuit *c, uint32_t pad)
                   && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
 }
 
-/* The emitter of a transistor with the pins "G", "C" and "E" is the return of its
- * gate, as a source. */
-static bool is_emitter(const CpRcCircuit *c, uint32_t pad)
+/* The names of the pins whose function the other pins of the part show. */
+static const char emitters[] = " E# EMITTER# PS# C2E1 D2S1 ";
+static const char driver_sources[] = " DS# KS# SS# SK# KE# EK# ";
+static const char returns[] = " OUT~ BRIDGE~ ";
+
+/* The function of a pin of a transistor with a gate. The emitter is the return of
+ * its gate, as a source. A fast transistor can have a source pin only for its
+ * driver, such as "DS" or "KS". Its power source is "S" or "PS". */
+static uint32_t transistor_bits(const CpRcCircuit *c, uint32_t pad)
 {
     char name[CP_NAME_CAP];
     uint32_t part = cp_rc_pad_of(c, pad)->footprint;
     if (part == CP_BOARD_NONE || cp_rc_part_of(c, part)->pad_count > (uint32_t)TRANSISTOR_PADS
         || cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) == CP_BOARD_NONE) {
-        return false;
+        return 0U;
     }
     cp_rc_pad_function(c, pad, name);
-    return cp_rc_name_has(name, " E# EMITTER# ");
+    if (cp_rc_name_has(name, driver_sources)) {
+        return (uint32_t)CP_RC_PIN_DRIVER_SOURCE;
+    }
+    return cp_rc_name_has(name, emitters) ? (uint32_t)CP_RC_PIN_SOURCE : 0U;
 }
 
 /* True if the part has a pin with a name from each list, on two different nets. */
@@ -96,8 +105,8 @@ static bool has_high_output(const CpRcCircuit *c, uint32_t part)
     bool high = false;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && !high; ++pad) {
         cp_rc_pad_function(c, pad, name);
-        high = cp_rc_name_has(name, " HO# AHO BHO HIDRV# HDRV# TG# UGATE# HG# HVG# GH# GATEH# DRVH# DRVHI"
-                                    " DH# UG# VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# ");
+        high = (bool)(cp_rc_name_has(name, cp_rc_high_outputs)
+                      || cp_rc_name_has(name, " VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# "));
     }
     return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
 }
@@ -113,7 +122,7 @@ static void mark_return(CpRcCircuit *c, uint32_t part)
     }
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         cp_rc_pad_function(c, pad, name);
-        if (cp_rc_name_has(name, " OUT~ BRIDGE~ ")) {
+        if (cp_rc_name_has(name, returns)) {
             c->r->pins[pad] = (uint32_t)CP_RC_PIN_SWITCH;
         }
     }
@@ -128,9 +137,7 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         if (is_power_return(c, pad)) {
             c->r->pins[pad] |= (uint32_t)CP_RC_PIN_GROUND;
         }
-        if (is_emitter(c, pad)) {
-            c->r->pins[pad] |= (uint32_t)CP_RC_PIN_SOURCE;
-        }
+        c->r->pins[pad] |= transistor_bits(c, pad);
     }
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
         mark_mains(c, part);
@@ -184,8 +191,8 @@ static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
 }
 
 /* A pin can have two names, such as "S1/D2". Use the one with the function. If the
- * other pins of the part show the function, as for "E1" or "OUT1", use the first
- * name. */
+ * other pins of the part show the function, as for "E1" in "C2/E1", the name is in
+ * one of the lists above. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits)
 {
@@ -199,10 +206,14 @@ char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits)
         }
     }
     at = 0U;
-    if ((cp_rc_pad_bits(c, pad) & bits) == 0U || !cp_rc_name_function(name, &at, word)) {
-        return '\0';
+    bool marked = (bool)((cp_rc_pad_bits(c, pad) & bits) != 0U);
+    for (size_t step = 0U; marked && step < sizeof name && cp_rc_name_function(name, &at, word); ++step) {
+        if (cp_rc_name_has(word, emitters) || cp_rc_name_has(word, driver_sources)
+            || cp_rc_name_has(word, returns)) {
+            return word_channel(word, UINT32_MAX);
+        }
     }
-    return word_channel(word, UINT32_MAX);
+    return '\0';
 }
 
 bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)

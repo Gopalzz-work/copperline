@@ -1941,14 +1941,14 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|PH\n.2||passive|GND\n",
      "converter PH;gate_driver U1;gate_driver U1;decoupling U1;"},
     {"supply module with an unknown name and four pins in one line",
-     "U1|easyeda2kicad:PWRM-TH_B0505S-1WR3|B0505S-1WR3|s1|50000|50000|90\n"
+     "U1|easyeda2kicad:PWRM-TH_PM0505S|PM0505S|s1|50000|50000|90\n"
      ".1|GND|power_in|GND|-3810|0\n.2|VIN|power_in|+5V|-1270|0\n"
      ".3|0V|power_in|GND_ISO|1270|0\n.4|+VO|power_out|+5V_ISO|3810|0\n"
      "C1|Capacitor_SMD:C_0805|4.7u\n.1||passive|+5V\n.2||passive|GND\n"
      "C2|Capacitor_SMD:C_0805|10u\n.1||passive|+5V_ISO\n.2||passive|GND_ISO\n",
      "?isolation U1;decoupling U1;"},
     {"supply module with an unknown name beside an optocoupler",
-     "U1|easyeda2kicad:PWRM-TH_B0505S-1WR3|B0505S-1WR3|s1|50000|50000|90\n"
+     "U1|easyeda2kicad:PWRM-TH_PM0505S|PM0505S|s1|50000|50000|90\n"
      ".1|GND|power_in|GND|-3810|0\n.2|VIN|power_in|+5V|-1270|0\n"
      ".3|0V|power_in|GND_ISO|1270|0\n.4|+VO|power_out|+5V_ISO|3810|0\n"
      "C1|Capacitor_SMD:C_0805|4.7u\n.1||passive|+5V\n.2||passive|GND\n"
@@ -1962,13 +1962,13 @@ const RecogniseCase recognise_circuits[] = {
      "J2|Conn|Y\n.1||passive|OC\n.2||passive|+5V_ISO\n.3||passive|GND_ISO\n",
      "?isolation U1;?isolation U7;decoupling U1;?decoupling U5;?decoupling U6;"},
     {"supply module with an unknown name and its input at one end of the rows",
-     "U1|SMD_Module|B0505T\n.1|GND|power_in|GND|0|0\n.2|+VO|power_out|+5V_ISO|0|2540\n"
+     "U1|SMD_Module|PM0505T\n.1|GND|power_in|GND|0|0\n.2|+VO|power_out|+5V_ISO|0|2540\n"
      ".3|0V|power_in|GND_ISO|10000|0\n.4|VIN|power_in|+5V|10000|2540\nC1|C_0805|4.7u\n"
      ".1||passive|+5V\n.2||passive|GND\nC2|C_0805|10u\n.1||passive|+5V_ISO\n"
      ".2||passive|GND_ISO\n",
      "?isolation U1;decoupling U1;"},
     {"supply module with an unknown name and a gap between its sides",
-     "U1|easyeda2kicad:PWRM-TH_B0505S-1WR3|B0505S-1WR3|s1|50000|50000|90\n"
+     "U1|easyeda2kicad:PWRM-TH_PM0505S|PM0505S|s1|50000|50000|90\n"
      ".1|GND|power_in|GND|-3810|0\n.2|VIN|power_in|+5V|-1270|0\n"
      ".3|0V|power_in|GND_ISO|3810|0\n.4|+VO|power_out|+5V_ISO|6350|0\n"
      "C1|Capacitor_SMD:C_0805|4.7u\n.1||passive|+5V\n.2||passive|GND\n"
@@ -2030,14 +2030,110 @@ const RecogniseCase recognise_circuits[] = {
      "J1|Conn|M\n.1||passive|PU\n.2||passive|VDC\n.3||passive|GND\n",
      "converter PU;gate_driver U1;gate_driver U1;?sense_resistor R3;decoupling U1;"},
     {"supply module with an unknown name, four pins in one line and no capacitors",
-     "U1|SMD_Module|B0505T\n.1|GND|power_in|GND|0|0\n.2|VIN|power_in|+5V|2540|0\n"
+     "U1|SMD_Module|PM0505T\n.1|GND|power_in|GND|0|0\n.2|VIN|power_in|+5V|2540|0\n"
      ".3|0V|power_in|GND_ISO|5090|0\n.4|+VO|power_out|+5V_ISO|7620|0\n",
      "?isolation U1;?decoupling U1;"},
     {"supply module with an unknown name and the pins -VIN and VOUT-",
      "U1|MODULE_SIP|N0505SC\n.1|-VIN|power_in|GND|0|0\n.2|+VIN|power_in|+5V|2540|0\n"
      ".3|VOUT-|power_in|GND_ISO|5080|0\n.4|VOUT+|power_out|+5V_ISO|7620|0\nC1|C_0805|1u\n"
      ".1||passive|+5V\n.2||passive|GND\n",
-     "?isolation U1;decoupling U1;"}
+     "?isolation U1;decoupling U1;"},
+    {"supply module of a known series with four pins in one line",
+     "U1|MODULE_SIP|B0505S-1WR3|s1|50000|50000|90\n.1|GND|power_in|GND|-3810|0\n"
+     ".2|VIN|power_in|+5V|-1270|0\n.3|0V|power_in|GND_ISO|1270|0\n"
+     ".4|+VO|power_out|+5V_ISO|3810|0\nC1|C_0805|4.7u\n.1||passive|+5V\n.2||passive|GND\n"
+     "C2|C_0805|10u\n.1||passive|+5V_ISO\n.2||passive|GND_ISO\n",
+     "isolation U1;decoupling U1;"},
+    {"half bridge of transistors with a source pin for the driver",
+     "U1|SOIC-16|IR2110\n.1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n"
+     ".5|VS|passive|KH\n.6|VB|passive|VB\n.7|HO|output|HO\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|TO-247-4|C3M0030090K\n.1|D|passive|+400V|0|0\n"
+     ".2|S|passive|SW|2540|0\n.3|DS|passive|KH|5080|0\n.4|G|input|HO|7620|0\n"
+     "Q2|TO-263-7|IMBG65\n.1|G|input|LO|0|0\n.2|KS|passive|GND|1270|0\n"
+     ".3|S|passive|GND|2540|0\n.4|S|passive|GND|3810|0\n.5|D|passive|SW|2540|9000\n"
+     "C1|C|1u\n.1||passive|+400V\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n"
+     ".2||passive|GND\nC4|C|1n\n.1||passive|SW\n.2||passive|GND\nC3|C|1u\n.1||passive|VB\n"
+     ".2||passive|KH\nJ1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"isolated gate driver and a transistor with a source pin for the driver",
+     "U1|SO16|1EDI20I12AF\n.1|VCC1|power_in|+5V|0|0\n.2|IN+|input|P|0|1270\n"
+     ".3|IN-|input|GND|0|2540\n.4|GND1|power_in|GND|0|3810\n"
+     ".5|VCC2|power_in|V2|6000|3810\n.6|OUTH|output|ON|6000|2540\n"
+     ".7|OUTL|output|OF|6000|1270\n.8|GND2|power_in|SWK|6000|0\nQ1|TO-247-4|C3M\n"
+     ".1|D|passive|HV\n.2|S|passive|SW\n.3|DS|passive|SWK\n.4|G|passive|G\nR1|R|5\n"
+     ".1||passive|ON\n.2||passive|G\nR2|R|2\n.1||passive|OF\n.2||passive|G\nC1|C|1u\n"
+     ".1||passive|HV\n.2||passive|GND\n",
+     "gate_driver U1;isolation U1;?decoupling U1;"},
+    {"dual transistor with one pin for an emitter and a collector",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nR1|R|10\n.1||passive|HO\n.2||passive|G1\nR2|R|10\n"
+     ".1||passive|LO\n.2||passive|G2\nQ1|ISOPLUS_i4-PAC|FII30-12E\n"
+     ".1|C1|passive|HVDC|0|0|1500|2000\n.2|G1|passive|G1|3000|0|1500|2000\n"
+     ".3|C2/E1|passive|SW|6000|0|1500|2000\n.4|G2|passive|G2|9000|0|1500|2000\n"
+     ".5|E2|passive|GND|12000|0|1500|2000\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"dual transistor with one pin for a collector and an emitter",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nR1|R|10\n.1||passive|HO\n.2||passive|G1\nR2|R|10\n"
+     ".1||passive|LO\n.2||passive|G2\nQ1|ISOPLUS_i4-PAC|FII30-12E\n"
+     ".1|C1|passive|HVDC|0|0|1500|2000\n.2|G1|passive|G1|3000|0|1500|2000\n"
+     ".3|C2E1|passive|SW|6000|0|1500|2000\n.4|G2|passive|G2|9000|0|1500|2000\n"
+     ".5|E2|passive|GND|12000|0|1500|2000\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"supply module of a known series with a bead at its input",
+     "U1|DIP-24|TEN5-2411\n.2|-VIN|power_in|GND|0|2540|1600|1600\n"
+     ".3|-VIN|power_in|GND|0|5080|1600|1600\n.9|NC|passive||0|20320|1600|1600\n"
+     ".11|NC|passive||0|25400|1600|1600\n"
+     ".14|+VOUT|power_in|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-VOUT|power_in|GND_ISO|15240|20320|1600|1600\n"
+     ".22|+VIN|power_in|Net-(U1-+VIN)|15240|5080|1600|1600\n"
+     ".23|+VIN|power_in|Net-(U1-+VIN)|15240|2540|1600|1600\nFB1|L_0805|600R\n"
+     ".1||passive|Net-(U1-+VIN)\n.2||passive|+24V\nC1|C|10u\n.1||passive|+24V\n"
+     ".2||passive|GND\nC2|C|10u\n.1||passive|+5V_ISO\n.2||passive|GND_ISO\n"
+     "U2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n.2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n"
+     ".1|1|passive|+24V\n.2|2|passive|GND\n",
+     "isolation U1;decoupling U1;decoupling U2;"},
+    {"supply module with an unknown name and a bead at its input",
+     "U1|DIP-24|PWM2411\n.2|-VIN|power_in|GND|0|2540|1600|1600\n"
+     ".3|-VIN|power_in|GND|0|5080|1600|1600\n.9|NC|passive||0|20320|1600|1600\n"
+     ".11|NC|passive||0|25400|1600|1600\n"
+     ".14|+VOUT|power_in|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-VOUT|power_in|GND_ISO|15240|20320|1600|1600\n"
+     ".22|+VIN|power_in|Net-(U1-+VIN)|15240|5080|1600|1600\n"
+     ".23|+VIN|power_in|Net-(U1-+VIN)|15240|2540|1600|1600\nFB1|L_0805|600R\n"
+     ".1||passive|Net-(U1-+VIN)\n.2||passive|+24V\nC1|C|10u\n.1||passive|+24V\n"
+     ".2||passive|GND\nC2|C|10u\n.1||passive|+5V_ISO\n.2||passive|GND_ISO\n"
+     "U2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n.2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n"
+     ".1|1|passive|+24V\n.2|2|passive|GND\n",
+     "?isolation U1;decoupling U1;decoupling U2;"},
+    {"supply module with an unknown name and no capacitor at its input",
+     "U1|DIP-24|PWM2411\n.2|-VIN|power_in|GND|0|2540|1600|1600\n"
+     ".3|-VIN|power_in|GND|0|5080|1600|1600\n.9|NC|passive||0|20320|1600|1600\n"
+     ".11|NC|passive||0|25400|1600|1600\n"
+     ".14|+VOUT|power_in|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-VOUT|power_in|GND_ISO|15240|20320|1600|1600\n"
+     ".22|+VIN|power_in|+24V|15240|5080|1600|1600\n"
+     ".23|+VIN|power_in|+24V|15240|2540|1600|1600\nC2|C|10u\n.1||passive|+5V_ISO\n"
+     ".2||passive|GND_ISO\nU2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n"
+     ".2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n.1|1|passive|+24V\n.2|2|passive|GND\n",
+     "?isolation U1;decoupling U1;?decoupling U1;decoupling U2;"},
+    {"supply module with an unknown name and pins without types",
+     "U1|DIP-24|PWM2411\n.2|-VIN|unspecified|GND|0|2540|1600|1600\n"
+     ".3|-VIN|unspecified|GND|0|5080|1600|1600\n.9|NC|unspecified||0|20320|1600|1600\n"
+     ".11|NC|unspecified||0|25400|1600|1600\n"
+     ".14|+VOUT|unspecified|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-VOUT|unspecified|GND_ISO|15240|20320|1600|1600\n"
+     ".22|+VIN|unspecified|Net-(D1-K)|15240|5080|1600|1600\n"
+     ".23|+VIN|unspecified|Net-(D1-K)|15240|2540|1600|1600\nD1|D_SMA|SS34\n"
+     ".1|K|unspecified|Net-(D1-K)\n.2|A|unspecified|+24V\nC1|C|10u\n"
+     ".1||unspecified|Net-(D1-K)\n.2||unspecified|GND\nC2|C|10u\n.1||unspecified|+5V_ISO\n"
+     ".2||unspecified|GND_ISO\nU2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n"
+     ".2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n.1|1|unspecified|+24V\n.2|2|unspecified|GND\n",
+     "?isolation U1;decoupling U2;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -3007,7 +3103,17 @@ const RecogniseObjects recognise_objects[] = {
     {"isolated gate driver with two isolated grounds", CP_OBL_ISOLATION_BRIDGES,
      "S:U1 R:GND R:GND_B"},
     {"converter with a module name and two grounds", CP_OBL_ISOLATION_CLEARANCE,
-     NULL}
+     NULL},
+    {"half bridge of transistors with a source pin for the driver", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.7 S:Q1.4 S:Q1.3 S:U1.5"},
+    {"half bridge of transistors with a source pin for the driver", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.1 S:Q2.1 S:Q2.2 S:U1.2"},
+    {"half bridge of transistors with a source pin for the driver", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.1 S:Q1.2 S:Q2.5 S:Q2.3 S:C1.2 V:SW"},
+    {"dual transistor with one pin for an emitter and a collector", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.7 S:R1.1 S:R1.2 S:Q1.2 S:Q1.3 S:U1.5"},
+    {"supply module of a known series with a bead at its input", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U1 R:GND R:GND_ISO"}
 };
 
 const unsigned recognise_objects_count =

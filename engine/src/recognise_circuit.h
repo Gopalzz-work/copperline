@@ -105,6 +105,8 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 
 /* The names of the pins where the current of a high-side gate drive returns. */
 extern const char cp_rc_high_returns[];
+/* The names of the outputs for the high transistor of a half bridge. */
+extern const char cp_rc_high_outputs[];
 /* True for a gate driver of a half bridge: it has the output for the high
  * transistor or a pin for the supply of this output. */
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part);

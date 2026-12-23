@@ -675,6 +675,12 @@ static bool many_grounds(const CpRcCircuit *c, uint32_t part)
                   && find_grounds(c, part, grounds) > 1U);
 }
 
+/* Common series of small isolated supplies. */
+static const char supply_series[] =
+    " A0505* A1205* A1212* A2405* B0303* B0305* B0503* B0505* B0509* B0512* B0515* B1205* B1212*"
+    " B2405* E0505* F0505* G0505* IB0505* CRE1* MEE* MEV* MGJ* NMA* NME* NMV* NTE03* NTE05* NTE1205* NTE1212* NXE* NXJ*"
+    " TMA0* TMA1* TMA2* TEN3* TEN5* TEN6* TEN8* R05P* R12P* R24P* R1S* RB05* RO05* ";
+
 /* The part has the name of a supply module. A module has its transistors and its
  * inductor inside, so an IC with a switch pin is another converter. */
 static bool supply_name(const CpRcCircuit *c, uint32_t part)
@@ -685,6 +691,7 @@ static bool supply_name(const CpRcCircuit *c, uint32_t part)
     return (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
                   && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE
                   && (cp_rc_part_has(c, part, " CONVERTER* DCDC* ")
+                      || cp_rc_part_has(c, part, supply_series)
                       || cp_rc_name_contains(value, "DC-DC")
                       || cp_rc_name_contains(value, "DC/DC")));
 }
@@ -745,9 +752,9 @@ static bool has_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t ground)
     return false;
 }
 
-/* True if a capacitor connects a supply of one side to the ground of the other side.
- * It shows that the two rows are not the two sides, because each side has its own
- * capacitors. */
+/* True if a capacitor connects a net of one side to the ground of the other side. It
+ * shows that the two rows are not the two sides, because each side has its own
+ * capacitors. A capacitor between the two grounds shows nothing. */
 static bool feeds_across(const CpRcCircuit *c, const Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
@@ -755,11 +762,30 @@ static bool feeds_across(const CpRcCircuit *c, const Barrier *b)
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         uint32_t ground = b->ground[1U - side_of(c, b, pad)];
         if (has_side(c, b, pad) && ground != CP_BOARD_NONE
-            && cp_rc_net_class(c, net) == CP_RC_NET_SUPPLY && has_capacitor(c, net, ground)) {
+            && cp_rc_net_class(c, net) != CP_RC_NET_GROUND && has_capacitor(c, net, ground)) {
             return true;
         }
     }
     return false;
+}
+
+/* True if the names of the pins show that the two rows are not the two sides: a row has
+ * the input and the output of a supply, or both rows have its input or its output. */
+static bool mixes_names(const CpRcCircuit *c, const Barrier *b)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    char name[CP_NAME_CAP];
+    bool in[2] = {false, false};
+    bool out[2] = {false, false};
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        size_t side = side_of(c, b, pad);
+        cp_rc_pad_function(c, pad, name);
+        if (has_side(c, b, pad)) {
+            in[side] = (bool)(in[side] || cp_rc_name_contains(name, "VIN"));
+            out[side] = (bool)(out[side] || cp_rc_name_contains(name, "VOUT") || cp_rc_name_has(name, " VO "));
+        }
+    }
+    return (bool)((in[0] && in[1]) || (out[0] && out[1]) || (in[0] && out[0]) || (in[1] && out[1]));
 }
 
 /* An IC with two ground nets whose pads do not show its sides, such as a supply
@@ -885,7 +911,7 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
     bool grounds = (bool)(b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE);
     b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part)
                       || (type == CP_RC_PART_IC && has_current_path(c, b)));
-    b->line = (bool)(b->line || (!b->named && feeds_across(c, b)));
+    b->line = (bool)(b->line || (!b->named && (feeds_across(c, b) || mixes_names(c, b))));
     if (!b->named && b->line) {
         return find_line(c, b);
     }
@@ -1238,7 +1264,8 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     bool clear = (bool)(b.rule != SIDES_UNCLEAR && !b.unnamed);
     bool apart = (bool)(clear && separated(c, c->r->more, &b));
     bool unsure = (bool)(!apart && separated(c, c->r->work, &b));
-    if ((!apart && !unsure && !b.named && (!b.unnamed || b.rule == SIDES_GROUNDS)) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
+    bool known = (bool)(b.named || (b.unnamed && b.rule != SIDES_GROUNDS));
+    if ((!apart && !unsure && !known) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
         return;
     }
     if (b.named) {

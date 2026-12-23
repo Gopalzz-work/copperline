@@ -1043,6 +1043,42 @@ static void test_high_names(void)
 }
 
 /* No limit removes an object without a text. */
+/* The gate loop of a transistor with a source pin only for its driver has this pin.
+ * The names of the two source pins and the order of the pads change. */
+static void test_driver_sources(void)
+{
+    static const struct {
+        const char *power;
+        const char *driver;
+    } items[] = {
+        {"S", "DS"}, {"S", "KS"}, {"S", "SS"}, {"S", "SK"}, {"E", "KE"}, {"E", "EK"},
+        {"PS", "DS"}, {"PS", "KS"}, {"S1", "DS1"}, {"SOURCE", "SK"}
+    };
+    /* The driver connects to the driver source, or to the power source. */
+    static const char *const nets[] = {"KS", "", "SENSE"};
+    static const char *const backs[] = {"KS", "SW", "SW"};
+    static char source[LINES_CAP];
+    for (size_t i = 0U; i < 2U * (sizeof items / sizeof items[0]); ++i) {
+        const char *power = items[i / 2U].power;
+        const char *driver = items[i / 2U].driver;
+        bool first = (bool)(i % 2U == 0U);
+        for (unsigned open = 0U; open < 3U; ++open) {
+            (void)snprintf(source, sizeof source,
+                           "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|%s\n.3|VB|passive|B\n"
+                           ".4|GND|power_in|GND\nQ1|TO-247-4|NMOS\n.1|D|passive|+48V\n.2|%s|passive|%s\n"
+                           ".3|%s|passive|%s\n.4|G|input|G\n",
+                           backs[open], first ? power : driver,
+                           first ? "SW" : nets[open], first ? driver : power,
+                           first ? nets[open] : "SW");
+            check(run(source, &set) && has_kind(CP_RECOG_GATE_DRIVER), "source for the driver", driver);
+            /* Without this connection, the power source is the return. */
+            check_objects(driver, CP_OBL_SWITCHING_LOOP_LENGTH,
+                          first == (bool)(open == 0U) ? "S:U1.1 S:Q1.4 S:Q1.3 S:U1.2"
+                                                      : "S:U1.1 S:Q1.4 S:Q1.2 S:U1.2");
+        }
+    }
+}
+
 static void test_crowded(void)
 {
     large_used = 0U;
@@ -1778,6 +1814,7 @@ int main(int argc, char **argv)
     test_sentences();
     test_diode_names();
     test_high_names();
+    test_driver_sources();
     test_voltage_names();
     test_changed_pads();
     test_crowded();

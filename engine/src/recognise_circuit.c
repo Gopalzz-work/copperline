@@ -135,12 +135,17 @@ uint32_t cp_rc_part_pin(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint
 uint32_t cp_rc_part_pad_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    for (uint32_t i = 0U; i < fp->pad_count && net != CP_BOARD_NONE; ++i) {
-        if (cp_rc_pad_of(c, fp->first_pad + i)->net == net) {
-            return fp->first_pad + i;
+    uint32_t found = CP_BOARD_NONE;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && net != CP_BOARD_NONE; ++pad) {
+        if (cp_rc_pad_of(c, pad)->net != net) {
+            continue;
         }
+        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U) {
+            return pad;
+        }
+        found = found == CP_BOARD_NONE ? pad : found;
     }
-    return CP_BOARD_NONE;
+    return found;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -283,8 +288,9 @@ uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        if (cp_rc_net_class(c, cp_rc_pad_of(c, fp->first_pad + i)->net) == CP_RC_NET_GROUND) {
-            return fp->first_pad + i;
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
+            return cp_rc_part_pad_on(c, part, net);
         }
     }
     return CP_BOARD_NONE;
