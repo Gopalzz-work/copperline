@@ -1,5 +1,4 @@
 #include "board_batch_part.h"
-#include "board_number.h"
 #include "text.h"
 
 enum {
@@ -478,11 +477,11 @@ static bool first_point(const Target *target, CpObjectText part, CpBoardPoint *p
         }
         CpObjectName name = event == CP_WALK_VALUE ? walk.names[walk.depth] : CP_NAME_OTHER;
         if (name == CP_NAME_START || name == CP_NAME_CENTER || name == CP_NAME_XY) {
-            size_t x = walk.token.start;
-            size_t x_len = walk.token.len;
-            return (bool)(cp_walk_next(&walk) == CP_WALK_VALUE
-                && cp_board_length_nm(part.data + x, x_len, &point->x)
-                && cp_board_length_nm(part.data + walk.token.start, walk.token.len, &point->y));
+            CpObjectText x = {part.data + walk.token.start, walk.token.len};
+            bool more = (bool)(cp_walk_next(&walk) == CP_WALK_VALUE);
+            CpObjectText y = {part.data + walk.token.start, walk.token.len};
+            return (bool)(more && cp_object_length_parse(x, &point->x)
+                && cp_object_length_parse(y, &point->y));
         }
     }
     return false;
@@ -550,18 +549,15 @@ static bool move_part(CpBatchPlanner *planner, const CpBoardOp *edit, const Targ
 
 static bool set_layer(CpBatchPlanner *planner, const CpBoardOp *edit, CpObjectText part)
 {
-    CpObjectText name = {edit->text, 0U};
     CpObjectName type = cp_object_type(part);
     const CpObjectLayers *layers = &planner->batch->layers;
-    while (edit->text != NULL && edit->text[name.len] != '\0') {
-        name.len++;
-    }
-    if (name.len == 0U || !cp_object_layer_known(layers, name)) {
+    if (edit->text == NULL || !cp_object_layer_named(layers, edit->text)) {
         return refuse(planner, "layer_not_found", "The board does not have this layer.");
     }
-    if ((type == CP_NAME_SEGMENT || type == CP_NAME_ARC)
+    CpObjectText name = {edit->text, text_length(edit->text)};
+    if ((type == CP_NAME_SEGMENT || type == CP_NAME_ARC || type == CP_NAME_ZONE)
         && cp_object_layer_copper(layers, name) >= layers->copper_count) {
-        return refuse(planner, "layer_not_copper", "A track needs a copper layer.");
+        return refuse(planner, "layer_not_copper", "A track or a zone needs a copper layer.");
     }
     return cp_object_set_layer(part, edit->text, &planner->batch->memory, planner->error);
 }

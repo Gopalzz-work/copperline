@@ -23,6 +23,12 @@ static bool refuse(CpError *error, const char *reason, const char *message)
         "Nothing was changed. Use a footprint that KiCad 10 saved and that has a pad for each connected pad number.");
 }
 
+static bool incomplete(const Builder *builder)
+{
+    return refuse(builder->error, "invalid_footprint",
+                  "The library footprint is not a complete KiCad footprint.");
+}
+
 /* Copy a part of the library text. The lines get one more tab, and carriage
  * returns are removed: the batch writes the line ends of the board. */
 static void copy_part(Builder *builder, CpObjectText text, size_t start, size_t end)
@@ -348,6 +354,113 @@ static bool is_empty(const Builder *builder, CpObjectText child)
         && count_layers(builder, cp_object_part(child, span)) == 0U;
 }
 
+/* Lists of the footprint that belong to the board and its schematic. */
+static bool board_owns(CpObjectName name)
+{
+    switch (name) {
+    case CP_NAME_PROPERTY:
+    case CP_NAME_PATH:
+    case CP_NAME_SHEETNAME:
+    case CP_NAME_SHEETFILE:
+    case CP_NAME_COMPONENT_CLASSES:
+    case CP_NAME_VARIANT:
+    case CP_NAME_UNITS:
+    case CP_NAME_CLEARANCE:
+    case CP_NAME_SOLDER_MASK_MARGIN:
+    case CP_NAME_SOLDER_PASTE_MARGIN:
+    case CP_NAME_SOLDER_PASTE_MARGIN_RATIO:
+    case CP_NAME_ZONE_CONNECT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Find the field of the old footprint with the name of a library field. */
+static bool old_property(const Builder *builder, CpObjectText property)
+{
+    CpObjectSpan name;
+    CpObjectSpan span;
+    CpObjectSpan other;
+    if (!cp_object_value(property, 0U, &name)) {
+        return false;
+    }
+    for (size_t i = 0U; i <= builder->old.len
+             && cp_object_child(builder->old, CP_NAME_PROPERTY, i, &span); ++i) {
+        CpObjectText old = cp_object_part(builder->old, span);
+        if (cp_object_value(old, 0U, &other)
+            && cp_object_same(cp_object_part(old, other), cp_object_part(property, name))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The board keeps its own item instead of the item of the library. */
+static bool keeps_old(const Builder *builder, CpObjectText child)
+{
+    CpObjectName name = cp_object_type(child);
+    CpObjectSpan span;
+    if (name == CP_NAME_PROPERTY) {
+        return old_property(builder, child);
+    }
+    return (bool)(board_owns(name) && cp_object_child(builder->old, name, 0U, &span));
+}
+
+/* True for a member of a group that is_empty or a field of the board removes. */
+static bool is_dropped(const Builder *builder, CpObjectText member)
+{
+    CpObjectText library = builder->request->library;
+    CpObjectWalk walk;
+    CpObjectSpan uuid;
+    cp_walk_init(&walk, library);
+    for (size_t step = 0U; step <= library.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        CpObjectSpan span = {walk.token.start, 0U};
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event != CP_WALK_OPEN || walk.depth != 2U || !cp_walk_skip(&walk)) {
+            continue;
+        }
+        span.end = walk.token.start + 1U;
+        CpObjectText child = cp_object_part(library, span);
+        if (cp_object_child_value(child, CP_NAME_UUID, 0U, &uuid)
+            && cp_object_same(cp_object_part(child, uuid), member)) {
+            return is_empty(builder, child) || keeps_old(builder, child);
+        }
+    }
+    return false;
+}
+
+/* Copy the members of a group that the new footprint has. */
+static bool copy_members(Builder *builder, CpObjectText group, CpObjectWalk *walk,
+                         size_t *copied)
+{
+    CpObjectSpan span = {walk->token.start, 0U};
+    CpObjectSpan name;
+    size_t kept = 0U;
+    if (!cp_walk_skip(walk)) {
+        return incomplete(builder);
+    }
+    span.end = walk->token.start + 1U;
+    CpObjectText list = cp_object_part(group, span);
+    copy_part(builder, group, *copied, span.start);
+    cp_text_add(builder->out, "(members");
+    for (size_t i = 0U; i <= list.len && cp_object_value(list, i, &name); ++i) {
+        CpObjectText member = cp_object_part(list, name);
+        if (!is_dropped(builder, member)) {
+            cp_text_char(builder->out, ' ');
+            add_uuid(builder, member, 0U);
+            kept++;
+        }
+    }
+    cp_text_char(builder->out, ')');
+    *copied = span.end;
+    return kept > 0U ? true : refuse(builder->error, "invalid_footprint",
+        "A group of the library footprint has no member that this board can use.");
+}
+
 /* Copy one child of the library footprint and give it new UUIDs. */
 static bool copy_child(Builder *builder, CpObjectText child)
 {
@@ -387,38 +500,19 @@ static bool copy_child(Builder *builder, CpObjectText child)
             && !copy_zone_layers(builder, child, &walk, &copied)) {
             return false;
         }
-        if (event == CP_WALK_VALUE && (walk.names[walk.depth] == CP_NAME_UUID
-                                       || walk.names[walk.depth] == CP_NAME_MEMBERS)) {
+        if (event == CP_WALK_OPEN && walk.depth == 2U && type == CP_NAME_GROUP
+            && walk.names[2] == CP_NAME_MEMBERS
+            && !copy_members(builder, child, &walk, &copied)) {
+            return false;
+        }
+        if (event == CP_WALK_VALUE && walk.names[walk.depth] == CP_NAME_UUID) {
             CpObjectSpan value = {start, start + walk.token.len};
             copy_part(builder, child, copied, start);
             add_uuid(builder, cp_object_part(child, value), 0U);
             copied = value.end;
         }
     }
-    return refuse(builder->error, "invalid_footprint",
-                  "The library footprint is not a complete KiCad footprint.");
-}
-
-/* Lists of the footprint that belong to the board and its schematic. */
-static bool board_owns(CpObjectName name)
-{
-    switch (name) {
-    case CP_NAME_PROPERTY:
-    case CP_NAME_PATH:
-    case CP_NAME_SHEETNAME:
-    case CP_NAME_SHEETFILE:
-    case CP_NAME_COMPONENT_CLASSES:
-    case CP_NAME_VARIANT:
-    case CP_NAME_UNITS:
-    case CP_NAME_CLEARANCE:
-    case CP_NAME_SOLDER_MASK_MARGIN:
-    case CP_NAME_SOLDER_PASTE_MARGIN:
-    case CP_NAME_SOLDER_PASTE_MARGIN_RATIO:
-    case CP_NAME_ZONE_CONNECT:
-        return true;
-    default:
-        return false;
-    }
+    return incomplete(builder);
 }
 
 /* Lists that every footprint gets new from this file. */
@@ -438,37 +532,6 @@ static bool is_header(CpObjectName name)
     default:
         return false;
     }
-}
-
-/* Find the field of the old footprint with the name of a library field. */
-static bool old_property(const Builder *builder, CpObjectText property)
-{
-    CpObjectSpan name;
-    CpObjectSpan span;
-    CpObjectSpan other;
-    if (!cp_object_value(property, 0U, &name)) {
-        return false;
-    }
-    for (size_t i = 0U; i <= builder->old.len
-             && cp_object_child(builder->old, CP_NAME_PROPERTY, i, &span); ++i) {
-        CpObjectText old = cp_object_part(builder->old, span);
-        if (cp_object_value(old, 0U, &other)
-            && cp_object_same(cp_object_part(old, other), cp_object_part(property, name))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The board keeps its own item instead of the item of the library. */
-static bool keeps_old(const Builder *builder, CpObjectText child)
-{
-    CpObjectName name = cp_object_type(child);
-    CpObjectSpan span;
-    if (name == CP_NAME_PROPERTY) {
-        return old_property(builder, child);
-    }
-    return (bool)(board_owns(name) && cp_object_child(builder->old, name, 0U, &span));
 }
 
 static bool has_word(CpObjectText object, const char *word)

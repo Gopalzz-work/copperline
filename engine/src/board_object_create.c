@@ -84,17 +84,6 @@ static bool same_point(CpBoardPoint left, CpBoardPoint right)
     return (bool)(left.x == right.x && left.y == right.y);
 }
 
-/* Twice the area on the right of the way from a to c through b, as a sign. */
-static int direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
-{
-    double left = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
-    double right = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
-    if (left == right) {
-        return 0;
-    }
-    return left > right ? 1 : -1;
-}
-
 /* The number of points of a new object, or 0 for a type that Copperline cannot
  * make. An outline has this number or more. */
 static size_t points_needed(CpObjectName type)
@@ -130,11 +119,20 @@ static bool check_points(const CpObjectSpec *spec, CpError *error)
         return invalid(error, "invalid_points",
             "The number of points is not correct for the type of the new object.");
     }
+    if (!cp_object_points_valid(spec->points, spec->point_count)
+        || !cp_object_length_valid(spec->width) || !cp_object_length_valid(spec->size)
+        || !cp_object_length_valid(spec->drill) || !cp_object_length_valid(spec->clearance)
+        || !cp_object_length_valid(spec->min_thickness)
+        || !cp_object_length_valid(spec->thermal_gap)
+        || !cp_object_length_valid(spec->thermal_bridge)) {
+        return invalid(error, "outside_range",
+            "A point or length is outside the range of KiCad coordinates.");
+    }
     if (needed == 2U && same_point(spec->points[0], spec->points[1])) {
         return invalid(error, "invalid_points", "The two points of the new object are equal.");
     }
     if (needed == 3U && !outline
-        && direction(spec->points[0], spec->points[1], spec->points[2]) == 0) {
+        && cp_object_direction(spec->points[0], spec->points[1], spec->points[2]) == 0) {
         return invalid(error, "invalid_points", "The three points of the arc are on one line.");
     }
     return true;
@@ -144,7 +142,8 @@ static bool check_copper(const CpObjectSpec *spec, const CpObjectLayers *layers,
                          CpError *error)
 {
     bool last = (bool)(spec->last_layer == NULL
-        || cp_object_layer_copper(layers, text_of(spec->last_layer)) < layers->copper_count);
+        || (cp_object_layer_named(layers, spec->last_layer)
+            && cp_object_layer_copper(layers, text_of(spec->last_layer)) < layers->copper_count));
     if (cp_object_layer_copper(layers, text_of(spec->layer)) >= layers->copper_count || !last) {
         return invalid(error, "layer_not_copper",
             "The new object needs a copper layer that the board has, for example F.Cu.");
@@ -259,9 +258,19 @@ static void add_zone_layers(const CpObjectSpec *spec, const CpObjectLayers *laye
     size_t bottom = 0U;
     layer_range(spec, layers, &top, &bottom);
     line(out, 2U, top == bottom ? "(layer" : "(layers");
-    for (size_t i = top; i <= bottom; ++i) {
+    /* KiCad writes the layers of a zone in the order of their numbers. */
+    size_t from = 0U;
+    for (size_t count = top; count <= bottom; ++count) {
+        size_t next = top;
+        size_t least = SIZE_MAX;
+        for (size_t i = top; i <= bottom; ++i) {
+            size_t number = layers->copper_number[i];
+            next = number >= from && number < least ? i : next;
+            least = number >= from && number < least ? number : least;
+        }
         cp_text_char(out, ' ');
-        cp_object_quoted_add(out, layers->copper[i]);
+        cp_object_quoted_add(out, layers->copper[next]);
+        from = layers->copper_number[next] + 1U;
     }
     cp_text_char(out, ')');
 }
@@ -328,7 +337,7 @@ static void add_shape(const CpObjectSpec *spec, CpText *out)
         break;
     case CP_NAME_GR_ARC: {
         /* KiCad writes the points of a graphic arc in one direction. */
-        bool swap = (bool)(direction(first, spec->points[1], last) < 0);
+        bool swap = (bool)(cp_object_direction(first, spec->points[1], last) < 0);
         cp_text_add(out, "(gr_arc");
         add_pair(out, "start", swap ? last : first);
         add_pair(out, "mid", spec->points[1]);
@@ -426,7 +435,7 @@ bool cp_object_create(const CpObjectSpec *spec, const CpObjectLayers *layers,
         return false;
     }
     if (spec->type != CP_NAME_VIA
-        && (spec->layer == NULL || !cp_object_layer_known(layers, text_of(spec->layer)))) {
+        && (spec->layer == NULL || !cp_object_layer_named(layers, spec->layer))) {
         return invalid(error, "layer_not_found", "The board does not have this layer.");
     }
     switch (spec->type) {

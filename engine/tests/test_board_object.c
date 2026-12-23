@@ -1,6 +1,7 @@
 /* The edits of single board objects (#62). Each row has the text of one object,
  * one edit, and the complete expected text or the reason of the refusal. The
  * results were compared with KiCad 10.0.9. */
+#include "board_number.h"
 #include "board_object.h"
 #include "text.h"
 
@@ -40,6 +41,7 @@ typedef struct {
     int32_t width;
     int32_t drill;
     size_t points;
+    size_t first;
 } Row;
 
 #define FLIP .motion = {.mirror = true}
@@ -48,8 +50,10 @@ typedef struct {
 
 static int failures = 0;
 static CpObjectLayers layers;
-static const CpBoardPoint outline[7] = {{0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM},
-    {3 * MM, 4 * MM}, {2 * MM, 5 * MM}, {MM, 4 * MM}, {0, 3 * MM}};
+/* An outline, an arc against its direction, and wrong points. */
+static const CpBoardPoint outline[12] = {{0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM},
+    {3 * MM, 4 * MM}, {2 * MM, 5 * MM}, {MM, 4 * MM}, {0, 3 * MM}, {4 * MM, 3 * MM},
+    {4 * MM, 0}, {0, 0}, {0, 0}, {CP_BOARD_MAX_NM + 1, 0}};
 
 static const char table[] = "(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (2 \"B.Cu\" signal)"
     " (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user \"F.Silkscreen\")"
@@ -99,6 +103,34 @@ static const Row rows[] = {
      " (size 1 1) (layers \"B.Cu\" \"B.Mask\") (roundrect_rratio 0) (chamfer_ratio 0.2)"
      " (chamfer top_right bottom_left) (tenting (front none) (back yes))))",
      NULL, FLIP},
+    /* KiCad sorts the layers and the copper of a zone by layer number. */
+    {"flip a zone on three copper layers", MOVE,
+     "(zone (net \"A\") (layers \"F.Cu\" \"B.Cu\" \"In1.Cu\") " U1 " (polygon (pts (xy 1 0))))",
+     "(zone (net \"A\") (layers \"F.Cu\" \"B.Cu\" \"In1.Cu\") " U1 " (polygon (pts (xy -1 0))))",
+     NULL, FLIP},
+    {"flip a zone on two copper layers", MOVE,
+     "(zone (layers \"F.Cu\" \"In1.Cu\") " U1 " (keepout (tracks not_allowed)) (polygon (pts (xy 1 0))))",
+     "(zone (layers \"B.Cu\" \"In1.Cu\") " U1 " (keepout (tracks not_allowed)) (polygon (pts (xy -1 0))))",
+     NULL, FLIP},
+    {"flip the copper of a zone", MOVE,
+     "(zone (layers \"F.Cu\" \"B.Cu\" \"In1.Cu\")\n\t(property (layer \"F.Cu\") (hatch_position (xy 1 0)))"
+     "\n\t(property (layer \"B.Cu\") (hatch_position (xy 2 0)))\n\t(polygon (pts (xy 1 0)))"
+     "\n\t(filled_polygon (layer \"F.Cu\") (pts (xy 3 0)))\n\t(filled_polygon (layer \"F.Cu\") (pts (xy 4 0)))"
+     "\n\t(filled_polygon (layer \"B.Cu\") (pts (xy 5 0)))\n\t(filled_polygon (layer \"In1.Cu\") (pts (xy 6 0))))",
+     "(zone (layers \"F.Cu\" \"B.Cu\" \"In1.Cu\")\n\t(property (layer \"F.Cu\") (hatch_position (xy 2 0)))"
+     "\n\t(property (layer \"B.Cu\") (hatch_position (xy 1 0)))\n\t(polygon (pts (xy -1 0)))"
+     "\n\t(filled_polygon (layer \"F.Cu\") (pts (xy -5 0)))\n\t(filled_polygon (layer \"B.Cu\") (pts (xy -3 0)))"
+     "\n\t(filled_polygon (layer \"B.Cu\") (pts (xy -4 0)))\n\t(filled_polygon (layer \"In1.Cu\") (pts (xy -6 0))))",
+     NULL, FLIP},
+    {"flip a list with the same layer two times", MOVE,
+     "(zone (layers \"F.Cu\" \"F.Cu\") " U1 " (polygon (pts (xy 1 0))))", NULL,
+     "edit_unsupported", FLIP},
+    {"flip a pad without a cut corner", MOVE,
+     "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (pad \"1\" smd roundrect (at 1 2)"
+     " (size 1 1) (layers \"F.Cu\" \"F.Mask\") (chamfer_ratio 0.2) (chamfer)))",
+     "(footprint \"L:P\" (layer \"B.Cu\") " U1 " (at -10 0 180) (pad \"1\" smd roundrect (at 1 -2 180)"
+     " (size 1 1) (layers \"B.Cu\" \"B.Mask\") (chamfer_ratio 0.2) (chamfer)))",
+     NULL, FLIP},
     {"flip footprint with an image", MOVE,
      "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (image (at 1 1) (layer \"F.SilkS\")))",
      NULL, "edit_unsupported", FLIP},
@@ -130,6 +162,14 @@ static const Row rows[] = {
      "\t(arc \t\t(start 3 0) \t\t(mid 3.707107 0.292893) \t\t(end 4 1) \t) "
      "\t(arc \t\t(start 4 1) \t\t(mid 3.707107 1.707107) \t\t(end 3 2) \t) "
      "\t(arc \t\t(start 1 2) \t\t(mid 0.292893 1.707107) \t\t(end 0 1) \t) ) (layer \"F.SilkS\"))", NULL, STEP(0, 0)},
+    {"radius that is more than half of a side", CORNERS,
+     "(gr_rect (start 0 0) (end 4 2) (radius 9) (layer \"F.SilkS\"))",
+     "(gr_poly (pts \t(arc \t\t(start 0 1) \t\t(mid 0.292893 0.292893) \t\t(end 1 0) \t) "
+     "\t(arc \t\t(start 3 0) \t\t(mid 3.707107 0.292893) \t\t(end 4 1) \t) "
+     "\t(arc \t\t(start 4 1) \t\t(mid 3.707107 1.707107) \t\t(end 3 2) \t) "
+     "\t(arc \t\t(start 1 2) \t\t(mid 0.292893 1.707107) \t\t(end 0 1) \t) ) (layer \"F.SilkS\"))", NULL, STEP(0, 0)},
+    {"radius below zero", CORNERS, "(gr_rect (start 0 0) (end 4 2) (radius -1) (layer \"F.SilkS\"))",
+     "(gr_poly (pts \t(xy 0 0) (xy 4 0) (xy 4 2) (xy 0 2) ) (layer \"F.SilkS\"))", NULL, STEP(0, 0)},
     {"track without corners", CORNERS, "(segment (start 0 0) (end 4 2))",
      "(segment (start 0 0) (end 4 2))", NULL, STEP(0, 0)},
     /* Properties */
@@ -143,6 +183,8 @@ static const Row rows[] = {
      "(segment (start 0 0) (layer \"F.Cu\"))", NULL, STEP(0, 0)},
     {"lock a group after its UUID", LOCK, "(group \"g\" " U1 " (lib_id \"a:b\") (members))",
      "(group \"g\" " U1 " (locked yes) (lib_id \"a:b\") (members))", NULL, STEP(0, 0)},
+    {"lock a text of a footprint", LOCK, "(fp_text user \"A\" (at 0 0) (layer \"F.SilkS\") " U1 ")",
+     "(fp_text user \"A\" (locked yes) (at 0 0) (layer \"F.SilkS\") " U1 ")", NULL, STEP(0, 0)},
     {"lock a pad", LOCK, "(pad \"1\" smd rect (at 0 0))", NULL, "edit_unsupported", STEP(0, 0)},
     {"text loses its cache", TEXT,
      "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\") " U1 " (render_cache \"A\" 0 (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))",
@@ -178,6 +220,35 @@ static const Row rows[] = {
      "(gr_text \"A\" (at 0 0) (layer \"F.CrtYd\" knockout))", NULL, "F.CrtYd", STEP(0, 0)},
     {"text to the other side", LAYER, "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\"))", NULL,
      "edit_unsupported", "B.SilkS", STEP(0, 0)},
+    {"graphic that leaves the copper", LAYER,
+     "(gr_line (start 0 0) (end 1 0) (layers \"F.Cu\" \"F.Mask\") (solder_mask_margin 0.1) (net \"A\") " U1 ")",
+     "(gr_line (start 0 0) (end 1 0) (layer \"F.SilkS\") " U1 ")", NULL, "F.SilkS", STEP(0, 0)},
+    {"graphic that stays on copper", LAYER, "(gr_line (start 0 0) (layer \"F.Cu\") (net \"A\") " U1 ")",
+     "(gr_line (start 0 0) (layer \"B.Cu\") (net \"A\") " U1 ")", NULL, "B.Cu", STEP(0, 0)},
+    {"text from a common layer to its side", LAYER, "(gr_text \"A\" (at 0 0) (layer \"Dwgs.User\"))",
+     "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\"))", NULL, "F.SilkS", STEP(0, 0)},
+    {"text from a common layer to the other side", LAYER,
+     "(gr_text \"A\" (at 0 0) (layer \"Dwgs.User\"))", NULL, "edit_unsupported", "B.SilkS",
+     STEP(0, 0)},
+    {"mirrored text from a common layer to its side", LAYER,
+     "(gr_text \"A\" (at 0 0) (layer \"Dwgs.User\") (effects (font (size 1 1)) (justify left mirror)))",
+     "(gr_text \"A\" (at 0 0) (layer \"B.SilkS\") (effects (font (size 1 1)) (justify left mirror)))",
+     NULL, "B.SilkS", STEP(0, 0)},
+    {"mirrored text from a common layer to the other side", LAYER,
+     "(gr_text \"A\" (at 0 0) (layer \"Dwgs.User\") (effects (font (size 1 1)) (justify mirror)))",
+     NULL, "edit_unsupported", "F.SilkS", STEP(0, 0)},
+    {"net of a rule area", NET, "(zone (layer \"F.Cu\") (keepout (tracks not_allowed)))", NULL,
+     "edit_unsupported", "A", STEP(0, 0)},
+    {"line without a width", WIDTH,
+     "(gr_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"F.SilkS\"))", NULL,
+     "invalid_width", STEP(0, 0), .width = 0},
+    {"open rectangle without a width", WIDTH,
+     "(gr_rect (start 0 0) (end 1 1) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\"))",
+     NULL, "invalid_width", STEP(0, 0), .width = 0},
+    {"filled area without a line", WIDTH,
+     "(gr_rect (start 0 0) (end 1 1) (stroke (width 0.1) (type solid)) (fill yes) (layer \"F.SilkS\"))",
+     "(gr_rect (start 0 0) (end 1 1) (stroke (width 0) (type solid)) (fill yes) (layer \"F.SilkS\"))",
+     NULL, STEP(0, 0), .width = 0},
     {"layer of a footprint", LAYER, "(footprint \"a\" (layer \"F.Cu\") (at 0 0))", NULL,
      "edit_unsupported", "B.Cu", STEP(0, 0)},
     {"net of a zone", NET, "(zone (net \"A\") (layer \"F.Cu\") (fill yes) (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 1 0) (xy 1 1))))",
@@ -228,6 +299,23 @@ static const Row rows[] = {
      NULL, "invalid_points", STEP(0, 0), .points = 3U},
     {"points of a text", POINTS, "(gr_text \"A\" (at 0 0))", NULL, "invalid_points", STEP(0, 0),
      .points = 2U},
+    /* The points of these rows are the outline from another corner. */
+    {"rectangle of the board", POINTS, "(gr_rect (start 9 9) (end 8 8))",
+     "(gr_rect (start 0 3) (end 1 4))", NULL, STEP(0, 0), .points = 2U, .first = 5U},
+    {"rectangle of a footprint", POINTS, "(fp_rect (start 9 9) (end 8 8))",
+     "(fp_rect (start 1 4) (end 0 3))", NULL, STEP(0, 0), .points = 2U, .first = 5U},
+    {"graphic arc", POINTS, "(gr_arc (start 9 9) (mid 8 8) (end 7 7))",
+     "(gr_arc (start 0 0) (mid 4 0) (end 4 3))", NULL, STEP(0, 0), .points = 3U},
+    {"graphic arc in the other direction", POINTS, "(gr_arc (start 9 9) (mid 8 8) (end 7 7))",
+     "(gr_arc (start 0 0) (mid 4 0) (end 4 3))", NULL, STEP(0, 0), .points = 3U, .first = 7U},
+    {"track arc in the other direction", POINTS, "(arc (start 9 9) (mid 8 8) (end 7 7))",
+     "(arc (start 4 3) (mid 4 0) (end 0 0))", NULL, STEP(0, 0), .points = 3U, .first = 7U},
+    {"arc on one line", POINTS, "(arc (start 9 9) (mid 8 8) (end 7 7))", NULL, "invalid_points",
+     STEP(0, 0), .points = 3U, .first = 2U},
+    {"line with two equal points", POINTS, "(gr_line (start 9 9) (end 8 8))", NULL,
+     "invalid_points", STEP(0, 0), .points = 2U, .first = 9U},
+    {"point outside the range", POINTS, "(gr_line (start 9 9) (end 8 8))", NULL,
+     "outside_range", STEP(0, 0), .points = 2U, .first = 10U},
     /* Members of a group */
     {"leave a group", LEAVE, "(group \"\" " U1 " (members \"" "a0000000-0000-4000-8000-000000000001"
      "\" \"" "b0000000-0000-4000-8000-000000000001" "\"))",
@@ -280,7 +368,7 @@ static bool run_row(const Row *row, CpText *out, CpError *error)
     case VIA:
         return cp_object_set_via(in, row->width, row->drill, out, error);
     case POINTS:
-        return cp_object_set_points(in, outline, row->points, out, error);
+        return cp_object_set_points(in, &outline[row->first], row->points, out, error);
     case LEAVE:
         return cp_object_remove_member(in, row->value, &empty, out, error);
     default:
@@ -345,6 +433,25 @@ static void test_angles(void)
     }
 }
 
+/* A library footprint has no checked numbers. */
+static void test_lengths(void)
+{
+    static const char *const good[] = {"1", "-1.0", ".1e1", "1.", "10e-1", "1E+0"};
+    static const char *const wrong[] = {"", "-", ".", "1.2.3", "1e", "1e+", "20_track", "1e((((",
+                                        "+1", "e5", "\"1\""};
+    int32_t nm = 0;
+    for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
+        if (!cp_object_length_parse(text_of(good[i]), &nm) || (nm != MM && nm != -MM)) {
+            fail("length", good[i]);
+        }
+    }
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        if (cp_object_length_parse(text_of(wrong[i]), &nm)) {
+            fail("length", wrong[i]);
+        }
+    }
+}
+
 /* A layer table that is not complete is not used. */
 static void test_layers(void)
 {
@@ -358,6 +465,9 @@ static void test_layers(void)
     }
     if (!cp_object_layer_known(&layers, text_of("User.1"))
         || cp_object_layer_known(&layers, text_of("User.3"))
+        || !cp_object_layer_named(&layers, "User.1")
+        || cp_object_layer_named(&layers, "\"User.1\"")
+        || cp_object_layer_named(&layers, "")
         || cp_object_layer_copper(&layers, text_of("\"B.Cu\"")) != 2U) {
         fail("layer table", "names");
     }
@@ -372,6 +482,7 @@ int main(void)
         check_row(&rows[i]);
     }
     test_angles();
+    test_lengths();
     test_layers();
     printf("%lu rows, %d failures\n", (unsigned long)(sizeof rows / sizeof rows[0]), failures);
     return failures == 0 ? 0 : 1;

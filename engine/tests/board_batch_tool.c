@@ -151,6 +151,12 @@ static bool read_object(size_t line, size_t count)
     } else if (strcmp(word[0], "keepout") == 0) {
         spec->keepout = 3U;
     }
+    /* A zone can have the layers from:to. */
+    char *last = spec->type == CP_NAME_ZONE && spec->layer != NULL ? strchr(word[2], ':') : NULL;
+    if (last != NULL) {
+        *last = '\0';
+        spec->last_layer = last + 1;
+    }
     spec->filled = (bool)(spec->type == CP_NAME_GR_POLY);
     spec->points = points[line];
     spec->point_count = read_points(line, first, count);
@@ -293,17 +299,45 @@ static uint64_t mix(uint64_t value)
     return value ^ (value >> 29U);
 }
 
-/* The hash of one object. The children of a footprint count in any order. */
+/* KiCad sorts these children of a footprint by position and UUID. */
+static bool in_any_order(CpObjectName name)
+{
+    switch (name) {
+    case CP_NAME_FP_ARC:
+    case CP_NAME_FP_CIRCLE:
+    case CP_NAME_FP_CURVE:
+    case CP_NAME_FP_LINE:
+    case CP_NAME_FP_POLY:
+    case CP_NAME_FP_RECT:
+    case CP_NAME_FP_TEXT:
+    case CP_NAME_FP_TEXT_BOX:
+    case CP_NAME_TABLE:
+    case CP_NAME_DIMENSION:
+    case CP_NAME_IMAGE:
+    case CP_NAME_BARCODE:
+    case CP_NAME_POINT:
+    case CP_NAME_PAD:
+    case CP_NAME_ZONE:
+    case CP_NAME_GROUP:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The hash of one object. The graphics, pads, zones and groups of a footprint
+ * count in any order, and all other lists in the order of the file. */
 static uint64_t hash_object(CpObjectText object)
 {
     CpObjectWalk walk;
     uint64_t sum = 0U;
     uint64_t hash = cp_board_hash_start();
+    uint64_t ordered = 0U;
     cp_walk_init(&walk, object);
     for (;;) {
         CpWalkEvent event = cp_walk_next(&walk);
         if (event == CP_WALK_END) {
-            return mix(sum + mix(hash));
+            return mix(sum + mix(hash) + mix(ordered));
         }
         if (event == CP_WALK_BAD) {
             return 0U;
@@ -324,7 +358,11 @@ static uint64_t hash_object(CpObjectText object)
         } else if (event == CP_WALK_CLOSE) {
             cp_hash_fnv1a_update(&hash, (const unsigned char *)")", 1U);
             if (footprint) {
-                sum += mix(hash);
+                if (in_any_order(walk.names[2])) {
+                    sum += mix(hash);
+                } else {
+                    ordered = mix(ordered + hash);
+                }
                 hash = cp_board_hash_start();
             }
         } else {

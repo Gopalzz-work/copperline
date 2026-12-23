@@ -11,7 +11,7 @@ static const char *const names[CP_NAME_COUNT] = {
     "fp_text", "fp_text_box", "front", "front_post_machining", "general", "generated", "generator",
     "generator_version", "gr_arc", "gr_circle", "gr_curve", "gr_line", "gr_poly",
     "gr_rect", "gr_text", "gr_text_box", "group", "hatch", "hide", "image", "justify",
-    "keep_end_layers", "layer", "layers", "locked", "members", "mid", "model", "module",
+    "keep_end_layers", "keepout", "layer", "layers", "locked", "members", "mid", "model", "module",
     "name", "net", "offset", "pad", "pad_to_mask_clearance", "pad_to_paste_clearance",
     "padstack", "paper", "path", "pinfunction", "pintype", "placed", "plugging", "point",
     "polygon", "primitives", "property", "pts", "radius", "rect_delta",

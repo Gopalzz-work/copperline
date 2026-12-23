@@ -125,6 +125,7 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
     switch (type) {
     case CP_NAME_FOOTPRINT:
     case CP_NAME_GR_TEXT:
+    case CP_NAME_FP_TEXT:
     case CP_NAME_GR_TEXT_BOX:
     case CP_NAME_FP_TEXT_BOX:
     case CP_NAME_BARCODE:
@@ -337,16 +338,40 @@ static void drop_copper(CpText *out, size_t start)
     out->data[out->len] = '\0';
 }
 
-/* A text keeps its side of the board: letters on the other side are mirrored. */
+static bool is_mirrored(CpObjectText text)
+{
+    CpObjectSpan effects;
+    CpObjectSpan justify;
+    CpObjectSpan value;
+    bool mirrored = false;
+    if (!cp_object_child(text, CP_NAME_EFFECTS, 0U, &effects)
+        || !cp_object_child(cp_object_part(text, effects), CP_NAME_JUSTIFY, 0U, &justify)) {
+        return false;
+    }
+    justify.start += effects.start;
+    justify.end += effects.start;
+    CpObjectText words = cp_object_part(text, justify);
+    for (size_t i = 0U; i < 3U && cp_object_value(words, i, &value); ++i) {
+        mirrored = (bool)(mirrored || cp_object_is(words, value, "mirror"));
+    }
+    return mirrored;
+}
+
+/* A text keeps its side of the board: letters on the bottom side are mirrored.
+ * A text of a layer without a side can go only to the side of its letters. */
 static bool changes_side(CpObjectText object, CpObjectSpan old, const char *layer)
 {
     size_t quote = object.data[old.start] == '"' ? 1U : 0U;
-    if (old.end - old.start < quote + 2U || object.data[old.start + quote + 1U] != '.'
-        || layer[0] == '\0' || layer[1] != '.') {
+    bool sided = (bool)(old.end - old.start >= quote + 2U
+                        && object.data[old.start + quote + 1U] == '.');
+    char from = object.data[old.start + quote];
+    if ((layer[0] != 'F' && layer[0] != 'B') || layer[1] != '.') {
         return false;
     }
-    char from = object.data[old.start + quote];
-    return (bool)((from == 'F' && layer[0] == 'B') || (from == 'B' && layer[0] == 'F'));
+    if (sided && (from == 'F' || from == 'B')) {
+        return (bool)(from != layer[0]);
+    }
+    return (bool)(is_mirrored(object) != (layer[0] == 'B'));
 }
 
 /* Replace a part of an object. A zone loses its copper. */
@@ -374,12 +399,33 @@ static bool keeps_mask(CpObjectText object, const char *layer)
             || cp_object_is(cp_object_part(object, list), mask, "B.Mask")));
 }
 
-/* Replace the layer list. The margin of a mask opening goes with the opening. */
+static bool is_copper(const char *layer)
+{
+    size_t len = 0U;
+    while (layer[len] != '\0') {
+        len++;
+    }
+    return (bool)(len > 3U && cp_text_is(&layer[len - 3U], ".Cu"));
+}
+
+/* Copy the object from *copied to the end without this child list. */
+static void skip_child(CpObjectText object, CpObjectName name, size_t *copied, CpText *out)
+{
+    CpObjectSpan span;
+    if (cp_object_child(object, name, 0U, &span) && span.start > *copied) {
+        span = cp_object_with_space(object.data, span);
+        cp_object_add(out, object.data, *copied, span.start);
+        *copied = span.end;
+    }
+}
+
+/* Replace the layer list. The margin of a mask opening goes with the opening. A
+ * graphic that leaves the copper has no net. */
 static void set_layer_list(CpObjectText object, CpObjectSpan span, const char *layer,
                            CpText *out)
 {
-    CpObjectSpan margin;
     size_t start = out->len;
+    size_t copied = span.end;
     bool mask = keeps_mask(object, layer);
     cp_object_add(out, object.data, 0U, span.start);
     cp_text_add(out, mask ? "(layers " : "(layer ");
@@ -388,13 +434,13 @@ static void set_layer_list(CpObjectText object, CpObjectSpan span, const char *l
         cp_text_add(out, layer[0] == 'F' ? " \"F.Mask\"" : " \"B.Mask\"");
     }
     cp_text_char(out, ')');
-    if (!mask && cp_object_child(object, CP_NAME_SOLDER_MASK_MARGIN, 0U, &margin)
-        && margin.start > span.end) {
-        margin = cp_object_with_space(object.data, margin);
-        cp_object_add(out, object.data, span.end, margin.start);
-        span.end = margin.end;
+    if (!mask) {
+        skip_child(object, CP_NAME_SOLDER_MASK_MARGIN, &copied, out);
     }
-    cp_object_add(out, object.data, span.end, object.len);
+    if (!is_copper(layer)) {
+        skip_child(object, CP_NAME_NET, &copied, out);
+    }
+    cp_object_add(out, object.data, copied, object.len);
     if (cp_object_type(object) == CP_NAME_ZONE) {
         drop_copper(out, start);
     }
@@ -435,6 +481,9 @@ bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
     if (type != CP_NAME_SEGMENT && type != CP_NAME_ARC && type != CP_NAME_VIA
         && type != CP_NAME_ZONE) {
         return no_property(error, "Only a track, a via or a zone can change its net.");
+    }
+    if (cp_object_child(object, CP_NAME_KEEPOUT, 0U, &span)) {
+        return no_property(error, "A rule area has no net.");
     }
     cp_text_init(&list, text, sizeof text);
     cp_text_add(&list, "(net ");
@@ -477,9 +526,12 @@ bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,
     cp_object_length_add(&number, nm);
     CpObjectName type = cp_object_type(object);
     bool track = (bool)(type == CP_NAME_SEGMENT || type == CP_NAME_ARC);
-    if (nm < 0 || (track && nm == 0)) {
+    bool filled = (bool)(cp_object_child_value(object, CP_NAME_FILL, 0U, &span)
+                         && !cp_object_is(object, span, "no")
+                         && !cp_object_is(object, span, "none"));
+    if (nm < 0 || (nm == 0 && !filled) || !cp_object_length_valid(nm)) {
         return cp_object_refuse(error, "invalid_width",
-            "The width of a track is more than 0, and the width of a line is 0 or more.",
+            "A width is more than 0. Only the line of a filled area can have the width 0.",
             "Nothing was changed. Send the edit with a valid width.");
     }
     if (track) {
@@ -505,7 +557,7 @@ bool cp_object_set_via(CpObjectText object, int32_t size, int32_t drill,
     CpText number;
     CpObjectSpan size_span;
     CpObjectSpan drill_span;
-    if (drill <= 0 || size <= drill) {
+    if (drill <= 0 || size <= drill || !cp_object_length_valid(size)) {
         return cp_object_refuse(error, "invalid_via",
             "The diameter of a via is larger than its hole, and the hole is more than 0.",
             "Nothing was changed. Send the edit with a valid diameter and hole.");
@@ -555,9 +607,35 @@ static bool set_pair(CpObjectText object, CpObjectName name, CpBoardPoint point,
     return true;
 }
 
-static bool set_ends(CpObjectText object, CpObjectName first, const CpBoardPoint *points,
+/* Put the points in the order of KiCad: a rectangle of the board starts at its
+ * top left corner, and a graphic arc has one direction. */
+static bool order_points(CpObjectName type, CpBoardPoint points[3], size_t count)
+{
+    CpBoardPoint first = points[0];
+    CpBoardPoint last = points[count - 1U];
+    if (first.x == last.x && first.y == last.y) {
+        return false;
+    }
+    int direction = count == 3U ? cp_object_direction(first, points[1], last) : 1;
+    if (type == CP_NAME_GR_RECT) {
+        points[0].x = first.x < last.x ? first.x : last.x;
+        points[0].y = first.y < last.y ? first.y : last.y;
+        points[1].x = first.x < last.x ? last.x : first.x;
+        points[1].y = first.y < last.y ? last.y : first.y;
+    } else if (direction < 0 && type != CP_NAME_ARC) {
+        points[0] = last;
+        points[2] = first;
+    }
+    return (bool)(direction != 0);
+}
+
+static bool set_ends(CpObjectText object, CpObjectName first, const CpBoardPoint *given,
                      size_t count, CpText *out)
 {
+    CpBoardPoint points[3] = {given[0], given[1], given[count - 1U]};
+    if (!order_points(cp_object_type(object), points, count)) {
+        return false;
+    }
     size_t copied = 0U;
     size_t start = out->len;
     bool valid = set_pair(object, first, points[0], &copied, out);
@@ -636,6 +714,11 @@ bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
                           size_t count, CpText *out, CpError *error)
 {
     bool valid = false;
+    if (!cp_object_points_valid(points, count)) {
+        return cp_object_refuse(error, "outside_range",
+            "A point is outside the range of KiCad coordinates.",
+            "Use a position within 2147 mm of the origin.");
+    }
     switch (cp_object_type(object)) {
     case CP_NAME_SEGMENT:
     case CP_NAME_GR_LINE:
@@ -663,7 +746,7 @@ bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
     }
     return valid ? true : cp_object_refuse(error, "invalid_points",
         "The object cannot have these points.",
-        "Give 2 points for a line, rectangle or circle, 3 for an arc, and 3 or more for a polygon or a zone with one outline.");
+        "Give 2 different points for a line, rectangle or circle, 3 that are not on one line for an arc, and 3 or more for a polygon or a zone with one outline.");
 }
 
 /* The members are texts in quotes. */

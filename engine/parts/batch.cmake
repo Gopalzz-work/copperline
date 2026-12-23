@@ -13,6 +13,7 @@ copperline_part(batch
     engine/src/board_object_layer.c
     engine/src/board_object_limit.c
     engine/src/board_object_move.c
+    engine/src/board_object_order.c
     engine/src/board_object_set.c
     engine/src/board_object_walk.c
 

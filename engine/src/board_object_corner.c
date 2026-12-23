@@ -1,4 +1,3 @@
-#include "board_number.h"
 #include "board_object.h"
 #include "text.h"
 
@@ -23,8 +22,7 @@ static bool read_number(CpObjectText object, CpObjectName name, size_t index, in
                         CpObjectSpan *span)
 {
     return (bool)(cp_object_child_value(object, name, index, span)
-                  && cp_board_length_nm(object.data + span->start, span->end - span->start,
-                                        nm));
+                  && cp_object_length_parse(cp_object_part(object, *span), nm));
 }
 
 static int32_t smaller(int32_t left, int32_t right)
@@ -63,6 +61,12 @@ static bool read_rectangle(CpObjectText object, Rectangle *rectangle)
         && span.start >= rectangle->span.end) {
         rectangle->span.end = span.end;
     }
+    /* KiCad makes a radius smaller that is more than half of a side. */
+    int64_t width = (int64_t)rectangle->max.x - (int64_t)rectangle->min.x;
+    int64_t height = (int64_t)rectangle->max.y - (int64_t)rectangle->min.y;
+    int64_t most = (width < height ? width : height) / 2;
+    rectangle->radius = (int64_t)rectangle->radius > most ? (int32_t)most : rectangle->radius;
+    rectangle->radius = larger(rectangle->radius, 0);
     return true;
 }
 

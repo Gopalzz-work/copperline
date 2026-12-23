@@ -62,8 +62,17 @@ bool cp_object_set_limit(CpObjectText setup, CpBoardLimit limit, int32_t nm,
     static const CpObjectName lists[] = {CP_NAME_PAD_TO_MASK_CLEARANCE,
         CP_NAME_SOLDER_MASK_MIN_WIDTH, CP_NAME_PAD_TO_PASTE_CLEARANCE};
     CpObjectSpan span;
-    if (limit > CP_LIMIT_PASTE_CLEARANCE || (limit == CP_LIMIT_MASK_MIN_WIDTH && nm < 0)) {
+    /* KiCad writes no list for a value of 0, except for the first one. */
+    bool absent = (bool)(nm == 0 && limit != CP_LIMIT_MASK_CLEARANCE);
+    if (limit > CP_LIMIT_PASTE_CLEARANCE || (limit == CP_LIMIT_MASK_MIN_WIDTH && nm < 0)
+        || !cp_object_length_valid(nm)) {
         return refuse(error, "invalid_limit", "The board file cannot have this limit.");
+    }
+    if (absent) {
+        bool listed = cp_object_child(setup, lists[limit], 0U, &span);
+        span = listed ? cp_object_with_space(setup.data, span) : (CpObjectSpan){0U, 0U};
+        cp_object_splice(setup, span, "", out);
+        return true;
     }
     if (cp_object_child_value(setup, lists[limit], 0U, &span)) {
         cp_object_add(out, setup.data, 0U, span.start);

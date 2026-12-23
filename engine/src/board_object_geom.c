@@ -211,6 +211,67 @@ void cp_object_quoted_add(CpText *out, const char *value)
     cp_text_char(out, '"');
 }
 
+static size_t skip_digits(CpObjectText text, size_t start)
+{
+    size_t i = start;
+    while (i < text.len && text.data[i] >= '0' && text.data[i] <= '9') {
+        i++;
+    }
+    return i;
+}
+
+/* cp_board_length_nm needs a text with the form of a number. */
+static bool is_number(CpObjectText text)
+{
+    size_t start = text.len > 0U && text.data[0] == '-' ? 1U : 0U;
+    size_t end = skip_digits(text, start);
+    size_t digits = end - start;
+    if (end < text.len && text.data[end] == '.') {
+        start = end + 1U;
+        end = skip_digits(text, start);
+        digits += end - start;
+    }
+    if (end < text.len && (text.data[end] == 'e' || text.data[end] == 'E')) {
+        start = end + 1U;
+        start += start < text.len && (text.data[start] == '-' || text.data[start] == '+')
+            ? 1U : 0U;
+        end = skip_digits(text, start);
+        digits = end > start ? digits : 0U;
+    }
+    return (bool)(digits > 0U && end == text.len);
+}
+
+bool cp_object_length_parse(CpObjectText text, int32_t *nm)
+{
+    return (bool)(is_number(text) && cp_board_length_nm(text.data, text.len, nm));
+}
+
+bool cp_object_length_valid(int32_t nm)
+{
+    return (bool)(nm >= -CP_BOARD_MAX_NM && nm <= CP_BOARD_MAX_NM);
+}
+
+bool cp_object_points_valid(const CpBoardPoint *points, size_t count)
+{
+    bool valid = true;
+    for (size_t i = 0U; i < count; ++i) {
+        valid = (bool)(valid && cp_object_length_valid(points[i].x)
+                       && cp_object_length_valid(points[i].y));
+    }
+    return valid;
+}
+
+/* Twice the area on the right of the way from a to c through b, as a sign. */
+int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
+{
+    double left = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
+    double right = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
+    if (left == right) {
+        return 0;
+    }
+    return left > right ? 1 : -1;
+}
+
 bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum)
 {
     const int64_t limit = (int64_t)CP_BOARD_MAX_NM;

@@ -20,7 +20,7 @@ Reviewed files: `board_batch*.c`, `board_object*.c`, `board_copy.c` and their he
 | --- | --- |
 | Memory | The new files allocate no memory. The caller gives the text memory of a batch. `CpBoardBatch`, `CpBoardDigest` and `CpObjectLayers` are large and need static storage. The header says so. |
 | Loops and recursion | No recursion. Each walk through a text has a step limit of its length. The search for locked groups stops after 32 levels with `limit_exceeded`. The heap sort of the changes has the limit of 16,384 edits. |
-| Integer safety | Coordinates are 32-bit nanometres. Sums use 64 bits and `cp_object_add_nm` checks the range of KiCad. Angles are 64-bit units of 10<sup>-10</sup> degrees and stay below one million degrees. |
+| Integer safety | Coordinates are 32-bit nanometres. Sums use 64 bits and `cp_object_add_nm` checks the range of KiCad. Angles are 64-bit units of 10<sup>-10</sup> degrees. An edit has at most one turn, and the board less than one million degrees. |
 | Buffers | All output goes through `CpText`, which sets `failed` when the memory is full. A batch with a failed text is refused. `unit_board_batch` plans one batch with each seventh memory size up to the necessary size, and `unit_board_object` repeats each edit with one byte too few. |
 | Moves in one buffer | `drop_copper`, `add_returns` and `move_bytes` move bytes in the buffer that they read. The first moves only to the front and the second only from the end. `move_bytes` selects the direction. |
 | Floating point | Only a rotation by an angle between two axes, and the test for three points on one line, use `double`. A rotation uses the rounding of KiCad. |

@@ -72,6 +72,7 @@ typedef enum {
     CP_NAME_IMAGE,
     CP_NAME_JUSTIFY,
     CP_NAME_KEEP_END_LAYERS,
+    CP_NAME_KEEPOUT,
     CP_NAME_LAYER,
     CP_NAME_LAYERS,
     CP_NAME_LOCKED,
@@ -218,6 +219,14 @@ int64_t cp_object_angle_turn(int64_t angle);
 void cp_object_length_add(CpText *out, int32_t nm);
 /* Write a text in quotes with the escapes that KiCad writes. */
 void cp_object_quoted_add(CpText *out, const char *value);
+bool cp_object_length_valid(int32_t nm);
+/* Read a length in millimetres. The text can be any value, for example from a
+ * library footprint that no reader has checked. */
+bool cp_object_length_parse(CpObjectText text, int32_t *nm);
+bool cp_object_points_valid(const CpBoardPoint *points, size_t count);
+/* The side of b on the way from a to c: -1, 0 or 1. 0 means one line. KiCad writes
+ * a graphic arc in the direction 1. */
+int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c);
 /* Add with the limits of a board coordinate. False if the result is outside. */
 bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum);
 
@@ -247,8 +256,11 @@ enum {
 
 typedef struct {
     char copper[CP_OBJECT_MAX_COPPER][CP_OBJECT_LAYER_CAP];
+    /* The numbers of the layers. KiCad sorts most layer lists by number. */
+    size_t copper_number[CP_OBJECT_MAX_COPPER];
     size_t copper_count;
     char other[CP_BOARD_MAX_LAYERS][CP_OBJECT_LAYER_CAP];
+    size_t other_number[CP_BOARD_MAX_LAYERS];
     /* A user layer that belongs to one side of the board. */
     bool sided[CP_BOARD_MAX_LAYERS];
     size_t other_count;
@@ -259,6 +271,11 @@ bool cp_object_layers_read(CpObjectText table, CpObjectLayers *layers);
 /* The place of a copper layer from the top, or copper_count. */
 size_t cp_object_layer_copper(const CpObjectLayers *layers, CpObjectText name);
 bool cp_object_layer_known(const CpObjectLayers *layers, CpObjectText name);
+/* The same for a name without quotes that an edit gives. */
+bool cp_object_layer_named(const CpObjectLayers *layers, const char *name);
+/* The number of a layer of the board. False for a name such as "*.Cu". */
+bool cp_object_layer_number(const CpObjectLayers *layers, CpObjectText name,
+                            size_t *number);
 /* The layer on the other side. False when Copperline cannot know it. */
 bool cp_object_layer_mirror(const CpObjectLayers *layers, CpObjectText name,
                             char out[CP_OBJECT_LAYER_CAP]);
@@ -267,6 +284,10 @@ bool cp_object_layer_mirror(const CpObjectLayers *layers, CpObjectText name,
  * KiCad, and a text box then has corners. Copy the object, and write each
  * rectangle and text box in it with its corners. */
 bool cp_object_add_corners(CpObjectText object, CpText *out);
+
+/* KiCad writes the copper of a zone in the order of the layer numbers. Copy the
+ * object, and sort these lists for the layers that they have after a flip. */
+bool cp_object_sort_fills(CpObjectText object, const CpObjectLayers *layers, CpText *out);
 
 /* Move, rotate or mirror a complete object of the board. */
 bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,

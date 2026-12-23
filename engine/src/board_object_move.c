@@ -1,5 +1,4 @@
 #include "board_index.h"
-#include "board_number.h"
 #include "board_object.h"
 #include "text.h"
 
@@ -124,7 +123,7 @@ static int64_t center_angle(int64_t angle, int64_t limit)
 
 static bool read_length(CpObjectText in, CpObjectSpan span, int32_t *nm)
 {
-    return cp_board_length_nm(in.data + span.start, span.end - span.start, nm);
+    return cp_object_length_parse(cp_object_part(in, span), nm);
 }
 
 /* Read the numbers of a point list. The walk is after its opening. */
@@ -285,9 +284,9 @@ static bool move_point(Mover *mover)
     return true;
 }
 
-/* Find the layer name that replaces the value with this number. KiCad writes the
- * copper layers from the top to the bottom, so a run of copper layers at the
- * start changes its order. */
+/* Find the layer name that replaces the value with this number. The copper
+ * layers of a via are from the top to the bottom, so a run of copper layers at
+ * the start changes its order. */
 static bool mirror_name(const Mover *mover, CpObjectText list, size_t index,
                         char out[CP_OBJECT_LAYER_CAP])
 {
@@ -303,9 +302,47 @@ static bool mirror_name(const Mover *mover, CpObjectText list, size_t index,
         && cp_object_layer_mirror(mover->layers, cp_object_part(list, span), out));
 }
 
+static CpObjectText text_of(const char *value)
+{
+    CpObjectText text = {value, 0U};
+    while (value[text.len] != '\0') {
+        text.len++;
+    }
+    return text;
+}
+
+/* All other lists are in the order of the layer numbers. Find the mirrored name
+ * with the smallest number from *from. */
+static bool next_name(const Mover *mover, CpObjectText list, size_t *from,
+                      char out[CP_OBJECT_LAYER_CAP])
+{
+    CpObjectSpan span;
+    size_t least = SIZE_MAX;
+    for (size_t i = 0U; i < (size_t)CP_BOARD_MAX_LAYERS && cp_object_value(list, i, &span);
+         ++i) {
+        char name[CP_OBJECT_LAYER_CAP];
+        size_t number = 0U;
+        if (!cp_object_layer_mirror(mover->layers, cp_object_part(list, span), name)) {
+            return false;
+        }
+        if (cp_object_layer_number(mover->layers, text_of(name), &number)
+            && number >= *from && number < least) {
+            least = number;
+            (void)cp_copy(out, CP_OBJECT_LAYER_CAP, name);
+        }
+    }
+    *from = least == SIZE_MAX ? *from : least + 1U;
+    return (bool)(least != SIZE_MAX);
+}
+
 /* Replace the layer names in a layer or layers list. */
 static bool mirror_layers(Mover *mover)
 {
+    size_t depth = mover->walk.depth;
+    bool stacked = (bool)(mover->walk.names[depth] == CP_NAME_ZONE_LAYER_CONNECTIONS
+                          || (depth > 1U && mover->walk.names[depth - 1U] == CP_NAME_VIA));
+    size_t from = 0U;
+    size_t number = 0U;
     CpObjectSpan range = {mover->walk.token.start, 0U};
     CpObjectWalk ahead = mover->walk;
     if (!cp_walk_skip(&ahead)) {
@@ -327,7 +364,10 @@ static bool mirror_layers(Mover *mover)
         if (token->kind == CP_BOARD_SYMBOL && cp_object_is(mover->in, span, "knockout")) {
             continue;
         }
-        if (!mirror_name(mover, list, mover->walk.index, name)) {
+        bool sorted = (bool)(!stacked && cp_object_layer_number(mover->layers,
+            cp_object_part(mover->in, span), &number));
+        if (sorted ? !next_name(mover, list, &from, name)
+                   : !mirror_name(mover, list, mover->walk.index, name)) {
             return refuse(mover->error,
                 "The object is on a user layer that belongs to one side. Copperline does not know its other side.");
         }
@@ -381,6 +421,10 @@ static bool mirror_chamfer(Mover *mover)
         for (size_t i = 0U; i < 4U; ++i) {
             found[i] = (bool)(found[i] || cp_object_is(mover->in, span, words[i]));
         }
+    }
+    /* KiCad has pads with a chamfer of no corner. */
+    if (range.end == 0U) {
+        return true;
     }
     copy_to(mover, range.start);
     bool first = true;
@@ -1013,6 +1057,19 @@ static bool use_corners(CpObjectText *object, CpText *out, CpError *error)
     return true;
 }
 
+/* The same for a zone or a footprint with copper on more than one layer. */
+static bool use_sorted_fills(CpObjectText *object, const CpObjectLayers *layers,
+                             CpText *out, CpError *error)
+{
+    size_t start = out->len;
+    if (!cp_object_sort_fills(*object, layers, out)) {
+        return damaged(error);
+    }
+    object->data = out->data + start;
+    object->len = out->len - start;
+    return true;
+}
+
 static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion *motion,
                         const CpObjectLayers *layers, CpText *out)
 {
@@ -1058,6 +1115,10 @@ bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,
     int64_t old_angle = motion->mirror ? -place.angle : place.angle;
     if (is_oblique(motion->angle + old_angle) && turned(motion)
         && !use_corners(&source, out, error)) {
+        return false;
+    }
+    if (!out->failed && motion->mirror && (type == CP_NAME_ZONE || type == CP_NAME_FOOTPRINT)
+        && !use_sorted_fills(&source, layers, out, error)) {
         return false;
     }
     size_t moved = out->len;

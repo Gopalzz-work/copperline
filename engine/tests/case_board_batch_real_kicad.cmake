@@ -131,6 +131,69 @@ cp_batch("${source}" set 76 ${unlock}
   "points ${prefix}7e 0 0 10 0 10 11 0 11 -3 5"
   "text ${prefix}5a New" "layer ${prefix}5a F.Cu" "text ${prefix}58 New box")
 
+# Each part of a footprint that KiCad can lock. The group ..46 has some of them.
+set(locks "unlock ${prefix}08" "unlock ${prefix}46")
+set(parts)
+foreach(part 07 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1c 1f 20 29 2b 2d 2e 30
+    3f 40 41 42 43 44 45)
+  list(APPEND parts "unlock ${prefix}${part}")
+endforeach()
+cp_batch("${source}" part-unlock 32 ${locks} ${parts})
+set(part_locks ${parts})
+list(TRANSFORM part_locks REPLACE "^unlock" "lock")
+cp_batch("${source}" part-lock 62 ${locks} ${parts} ${part_locks})
+
+# KiCad writes the layers and the copper of a zone in the order of the layer
+# numbers. That is not the order from the top to the bottom on 4 copper layers.
+set(new "44444444-0000-4000-8000-0000000000")
+set(shape "(polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))")
+set(fill "(fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))")
+set(board "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")
+(general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal)
+(2 \"B.Cu\" signal) (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user) (7 \"B.SilkS\" user)
+(17 \"Dwgs.User\" user)) (setup (pad_to_mask_clearance 0.1) (solder_mask_min_width 0.1) (pad_to_paste_clearance 0.1))
+(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${new}01\") (at 60 60) (attr smd)
+(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"GND\") (uuid \"${new}02\"))
+(zone (layers \"F.Cu\" \"In1.Cu\" \"In2.Cu\") (uuid \"${new}03\") (hatch edge 0.5) (connect_pads (clearance 0))
+(min_thickness 0.25) (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+${fill} ${shape}))\n")
+foreach(zone "10 F.Cu In1.Cu In2.Cu B.Cu" "11 F.Cu In1.Cu" "12 In1.Cu In2.Cu" "13 In2.Cu B.Cu")
+  string(REPLACE " " ";" layers "${zone}")
+  list(POP_FRONT layers number)
+  list(JOIN layers "\" \"" names)
+  string(APPEND board "(zone (net \"GND\") (layers \"${names}\") (uuid \"${new}${number}\") (hatch edge 0.5)\n")
+  foreach(layer IN LISTS layers)
+    string(APPEND board "(property (layer \"${layer}\") (hatch_position (xy 1 ${number})))\n")
+  endforeach()
+  string(APPEND board "(connect_pads (clearance 0.2)) (min_thickness 0.25) ${fill} ${shape}\n")
+  set(at 0)
+  foreach(layer IN LISTS layers)
+    math(EXPR at "${at} + 1")
+    string(APPEND board "(filled_polygon (layer \"${layer}\") (pts (xy ${at} 0) (xy 9 0) (xy 9 9)))\n")
+  endforeach()
+  string(APPEND board ")\n")
+endforeach()
+set(stroke "(stroke (width 0.1) (type solid))")
+string(APPEND board "(gr_line (start 0 50) (end 5 50) ${stroke} (layer \"F.Cu\") (net \"GND\") (uuid \"${new}20\"))
+(gr_rect (start 0 55) (end 9 60) (radius 1) ${stroke} (fill no) (layer \"F.SilkS\") (uuid \"${new}21\"))
+(gr_arc (start 0 70) (mid 5 65) (end 10 70) ${stroke} (layer \"F.SilkS\") (uuid \"${new}22\"))
+(gr_text \"a\" (at 0 80) (layer \"Dwgs.User\") (uuid \"${new}23\") (effects (font (size 1 1) (thickness 0.1))))
+(gr_rect (start 20 55) (end 29 60) ${stroke} (fill yes) (layer \"F.SilkS\") (uuid \"${new}24\"))
+(arc (start 0 90) (mid 5 85) (end 10 90) (width 0.2) (layer \"F.Cu\") (net \"GND\") (uuid \"${new}25\"))
+(embedded_fonts no))\n")
+file(WRITE "${base}/inner-source.kicad_pcb" "${board}")
+cp_kicad_save("${base}/inner-source.kicad_pcb")
+set(zones "zone ${new}30 F.Cu:B.Cu GND 0.25 0 0 30 0 30 20 0 20" "keepout ${new}31 F.Cu:In2.Cu - 0.25 0 0 30 0 30 20")
+cp_batch("${base}/inner-source.kicad_pcb" inner-new 2 ${zones})
+cp_batch("${base}/inner-source.kicad_pcb" inner-flip 8 ${zones} "flip ${new}01" "flip ${new}10 0 0"
+  "flip ${new}11 0 0" "flip ${new}12 0 0" "flip ${new}13 0 0" "flip ${new}31 0 0")
+cp_batch("${base}/inner-source.kicad_pcb" inner-set 13
+  "layer ${new}20 F.SilkS" "points ${new}21 9 9 4 1" "points ${new}22 10 70 5 65 0 70"
+  "layer ${new}23 F.SilkS" "width ${new}24 0" "points ${new}25 10 90 5 85 0 90"
+  "layer ${new}10 In1.Cu" "net ${new}11 -" "limit pad_to_mask_clearance 0"
+  "limit solder_mask_min_width 0" "limit pad_to_paste_clearance 0"
+  "rotate ${new}21 30 0 0" "lock ${new}03")
+
 # Footprints of the KiCad libraries replace small ones at each angle, on both
 # sides of the board.
 set(board "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")
@@ -145,7 +208,7 @@ foreach(name Resistor_SMD:R_0603_1608Metric Resistor_THT:R_Axial_DIN0207_L6.3mm_
     Package_SO:SOIC-8_3.9x4.9mm_P1.27mm LED_SMD:LED_0603_1608Metric
     Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
     Package_DFN_QFN:QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm
-    RF_Module:ESP32-WROOM-32 Fuse:Fuse_1206_3216Metric)
+    Package_SON:Texas_S-PDSO-N12 RF_Module:ESP32-WROOM-32 Fuse:Fuse_1206_3216Metric)
   string(REPLACE ":" ".pretty/" file "${name}")
   if(NOT EXISTS "${library}/${file}.kicad_mod")
     message(FATAL_ERROR "The KiCad library has no ${name}")

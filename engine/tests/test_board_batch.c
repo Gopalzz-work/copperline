@@ -697,6 +697,10 @@ static void test_refusals(void)
         {CP_EDIT_DELETE, NEW "21", NULL, 0, 0, "edit_unsupported", NULL},
         {CP_EDIT_MOVE, NEW "24", NULL, 0, 0, "edit_unsupported", NULL},
         {CP_EDIT_REPLACE_FOOTPRINT, NEW "20", "a:b", 0, 0, "invalid_footprint", NULL},
+        {CP_EDIT_SET_LAYER, NEW "30", "\"B.Cu\"", 0, 0, "layer_not_found", NULL},
+        {CP_EDIT_SET_WIDTH, NEW "30", NULL, INT32_MAX, 0, "invalid_width", NULL},
+        {CP_EDIT_SET_VIA, NEW "31", NULL, INT32_MAX, 300000, "invalid_via", NULL},
+        {CP_EDIT_SET_LIMIT, NULL, NULL, INT32_MAX, 0, "invalid_limit", NULL},
         {CP_EDIT_COUNT, NEW "30", NULL, 0, 0, "invalid_edit", NULL}
     };
     if (!open_body("", small_board)) {
@@ -990,6 +994,61 @@ static void test_replace(void)
 }
 
 /* KiCad turns an upright text of a footprint, and its anchor changes sides. */
+/* A group of the library loses the members that the board does not take. */
+static void test_library_groups(void)
+{
+#define PART "77777777-0000-4000-8000-00000000000"
+    static const char start[] = "(footprint \"R\"\n\t(version 20260206)\n\t(layer \"F.Cu\")\n"
+        "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (uuid \"" PART "1\"))\n"
+        "\t(attr smd)\n\t(fp_line (start 0 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
+        "\t(pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (uuid \"" PART "3\"))\n"
+        "\t(pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (uuid \"" PART "4\"))\n"
+        "\t(zone (layers \"In1.Cu\") (uuid \"" PART "5\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "\t(group \"parts\" (uuid \"" PART "6\") (members ";
+    static char text[4096];
+    if (!open_body("", small_board)) {
+        return;
+    }
+    (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "2\" \"" PART "5\" \"" PART
+                   "3\"))\n)\n", start);
+    CpBoardOp edit = replace_with(text);
+    if (apply(&edit, 1U, "replace with a group")) {
+        const char *group = strstr(board.data, "(members \"");
+        size_t len = group == NULL ? 0U : strcspn(group, ")");
+        check(len == 9U + 2U * 38U + 1U, "the group has two members");
+        for (size_t i = 0U; len > 0U && i < 2U; ++i) {
+            char uuid[64];
+            (void)snprintf(uuid, sizeof uuid, "(uuid %.38s)", group + 9U + 39U * i);
+            check(has(uuid), "each member is in the footprint");
+        }
+        undo();
+    }
+    (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "5\"))\n)\n", start);
+    edit = replace_with(text);
+    (void)refused(&edit, 1U, "invalid_footprint", 0U);
+#undef PART
+}
+
+/* The layers of a new zone are in the order of the layer numbers. */
+static void test_zone_layers(const char *boards)
+{
+    if (!open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    make_specs();
+    specs[3].name = "new zone";
+    if (apply(&creates[3], 1U, "a zone on every copper layer")) {
+        check(has("(layers \"F.Cu\" \"B.Cu\" \"In1.Cu\" \"In2.Cu\")\n\t\t(uuid \"" NEW "04"),
+              "the order of the layers");
+        undo();
+    }
+    CpBoardOp layer[2] = {creates[3], text_edit(CP_EDIT_SET_LAYER, NEW "04", "F.SilkS")};
+    (void)refused(layer, 2U, "layer_not_copper", 1U);
+    layer[0] = creates[4];
+    layer[1] = text_edit(CP_EDIT_SET_NET, NEW "05", "GND");
+    (void)refused(layer, 2U, "edit_unsupported", 1U);
+}
+
 static void test_upright(void)
 {
     if (!open_body("", small_board)) {
@@ -1035,6 +1094,17 @@ static void test_limits(void)
                   "\t\t(pad_to_paste_clearance -0.02)\n\t)"), "the limits are in the setup");
         undo();
     }
+    /* KiCad writes no list for two of the limits at 0. */
+    edits[0].width = 0;
+    edits[1].width = 0;
+    edits[2].width = 0;
+    if (open_body("\n\t\t(pad_to_mask_clearance 0.1)\n\t\t(solder_mask_min_width 0.1)", "")
+        && apply(edits, 3U, "set limits of the board to 0")) {
+        check(has("(setup\n\t\t(pad_to_mask_clearance 0)\n\t)"), "only the first limit stays");
+        undo();
+    }
+    edits[1].width = 100000;
+    edits[2].width = -20000;
     project_text = project;
     edits[0].limit = CP_LIMIT_MIN_CLEARANCE;
     edits[0].width = 150000;
@@ -1367,7 +1437,12 @@ static void test_wrong_new(void)
         {5U, "layer_not_found", 2U, "User.9", NULL, MM, 0, 0},
         {5U, "invalid_width", 2U, "F.SilkS", NULL, 0, 0, 0},
         {10U, "invalid_text", 1U, "F.SilkS", NULL, MM, MM, 0},
-        {10U, "layer_not_found", 1U, "User.9", NULL, MM / 10, MM, 0}
+        {10U, "layer_not_found", 1U, "User.9", NULL, MM / 10, MM, 0},
+        {5U, "layer_not_found", 2U, "\"F.SilkS\"", NULL, MM, 0, 0},
+        {0U, "layer_not_found", 2U, "\"F.Cu\"", NULL, MM, 0, 0},
+        {2U, "layer_not_copper", 1U, "F.Cu", "\"B.Cu\"", 0, 600000, 300000},
+        {0U, "outside_range", 2U, "F.Cu", NULL, INT32_MAX, 0, 0},
+        {2U, "outside_range", 1U, NULL, NULL, 0, INT32_MAX, 300000}
     };
     if (!open_body("", small_board)) {
         return;
@@ -1392,6 +1467,11 @@ static void test_wrong_new(void)
     line[1] = line[0];
     specs[0].points = line;
     (void)refused(&creates[0], 1U, "invalid_points", 0U);
+    line[1].x = -INT32_MAX;
+    (void)refused(&creates[0], 1U, "outside_range", 0U);
+    make_specs();
+    specs[3].clearance = INT32_MAX;
+    (void)refused(&creates[3], 1U, "outside_range", 0U);
     make_specs();
     specs[3].min_thickness = 0;
     (void)refused(&creates[3], 1U, "invalid_zone", 0U);
@@ -1554,6 +1634,8 @@ int main(int argc, char **argv)
     test_no_change();
     test_locks();
     test_replace();
+    test_library_groups();
+    test_zone_layers(boards);
     test_upright();
     test_limits();
     test_crlf(boards);

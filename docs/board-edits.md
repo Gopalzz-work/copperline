@@ -30,7 +30,7 @@ The same edits of the same board give the same bytes. The UUID of a new object c
 
 ## Edits
 
-Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees, counterclockwise.
+Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees, counterclockwise. A rotation is at most one turn.
 
 | Edit | Objects |
 | --- | --- |
@@ -41,11 +41,11 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 | Delete | All objects, except groups and tuning patterns. In a footprint: texts and graphics, but not pads and fields. |
 | Set the text | Texts, text boxes and fields |
 | Hide, show | Fields of a footprint |
-| Set the layer | Tracks, arcs, zones, graphics and texts. A text stays on its side. |
-| Set the net | Tracks, arcs, vias and zones. The net must be on the board already. |
-| Set the width | Tracks, arcs and the lines of graphics |
+| Set the layer | Tracks, arcs, zones, graphics and texts. A track or zone needs a copper layer. A text stays on its side. A graphic that leaves the copper has no net. |
+| Set the net | Tracks, arcs, vias and zones, but not rule areas. The net must be on the board already. |
+| Set the width | Tracks, arcs and the lines of graphics. Only the line of a filled area can have the width 0. |
 | Set diameter and hole | Vias without a pad stack |
-| Set the points | Tracks, arcs, graphics and the outline of a zone with one outline |
+| Set the points | Tracks, arcs, graphics and the outline of a zone with one outline, but not Bezier curves, and not polygons in a footprint |
 | Create | Track, arc, via, zone, rule area, line, rectangle, circle, arc, polygon and text |
 | Replace the library footprint | Footprints |
 | Set a board limit | 3 limits of the board setup and 14 rules of the project file |
@@ -68,11 +68,12 @@ The error names the reason, and `failed_edit` the number of the edit.
 | `object_locked`, `object_in_pattern` | See [Locks and groups](#locks-and-groups). `conflict` names the object that prevents the edit. |
 | `edit_unsupported` | The object does not have this edit. |
 | `object_incomplete` | The object does not have the items that KiCad writes for its type. |
-| `outside_range` | A coordinate would be more than 2147 mm from the origin. |
+| `outside_range` | A coordinate would be more than 2147 mm from the origin, or a length of a new object is too large. |
 | `net_not_found`, `layer_not_found`, `layer_not_copper` | The board does not have the net or layer, or the object needs a copper layer. |
-| `invalid_…` | A value is not possible, for example `invalid_via` for a hole as large as the via. |
+| `invalid_batch` | The batch has no edit or more than 16,384 edits. |
+| `invalid_…` | A value is not possible, for example `invalid_via` for a hole as large as the via, `invalid_angle` for more than one turn, or `invalid_points` for an arc whose points are on one line. |
 | `pad_missing`, `pad_net_unclear` | See [Replace a footprint](#replace-a-footprint). |
-| `limit_exceeded` | The batch needs more memory, or has more than 16,384 edits. Use smaller batches. |
+| `limit_exceeded` | The batch needs more memory, or the board has more names or groups than a limit of Copperline. Use smaller batches. |
 
 These objects have more limits:
 
@@ -92,9 +93,10 @@ A deleted object leaves its group. A group without members is deleted too.
 
 The edit gets the text of a `.kicad_mod` file and its library name.
 
-- These items stay from the board: position, angle, side, UUID, lock, schematic links, fields with their text and place, own clearances, and variants.
+- These items stay from the board: position, angle, side, UUID, lock, schematic links, fields with their text and place, own clearances, variants, and the marks for "do not populate", the parts list, the position files and "not in schematic".
 - These items come from the library: pads, graphics, models, description and keywords.
 - A new pad gets the net of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number.
+- A layer list of a library zone loses the layers that the board does not have. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
 
 ## Differences from KiCad
 
