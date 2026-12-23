@@ -696,6 +696,25 @@ endforeach()
 # The person can decide against it.
 set(flag_start "\t(netclass_flag \"\"\n\t\t(length 2.54)\n\t\t(shape round)\n\t\t(at 50.8 50.8 0)\n\t\t(uuid \"33333333-2222-4333-8444-555555555555\")\n\t\t(property \"Netclass\" \"")
 set(flag_end "\"\n\t\t\t(at 50.8 50.8 0)\n\t\t)\n\t)\n")
+function(class_change class result net out_id)
+  set(found "")
+  cp_json_length("${out}" count net_class_changes)
+  foreach(index RANGE ${count})
+    if(index LESS count)
+      string(JSON item GET "${out}" net_class_changes ${index})
+      string(JSON name GET "${item}" class)
+      string(JSON state GET "${item}" result)
+      string(JSON first GET "${item}" nets 0)
+      if("${name} ${state} ${first}" STREQUAL "${class} ${result} ${net}")
+        string(JSON found GET "${item}" id)
+      endif()
+    endif()
+  endforeach()
+  if(found STREQUAL "")
+    cp_fail("No change: ${class} ${result} ${net}\n${out}")
+  endif()
+  set(${out_id} "${found}" PARENT_SCOPE)
+endfunction()
 foreach(kind IN ITEMS directive field)
   start()
   propose(22k)
@@ -727,8 +746,15 @@ foreach(kind IN ITEMS directive field)
   endforeach()
   file(COPY_FILE "${base}/place.txt"
     "${base}/stub/bin/answers/merged-netlist.xml")
-  evaluate("class with a ${kind}, kept" 0 ready_for_confirmation ${from_plan}
+  # The sheet does not show the net of a directive, so the report names it.
+  evaluate("class with a ${kind}, kept" 3 needs_reconciliation ${from_plan}
     --scope ${bias} ${keep})
+  class_change(HV missing /BIAS_A accept)
+  evaluate("class with a ${kind}, accepted" 0 ready_for_confirmation
+    ${from_plan} --scope ${bias} ${keep} --keep "${accept}")
+  file(REMOVE_RECURSE "${preview}")
+  no_preview("class with a ${kind}, taken" 2 invalid_decision ${from_plan}
+    --scope ${bias} ${keep} --take "${accept}")
   # Without the decision, the same result does not have the request.
   evaluate("class with a ${kind}, lost" 3 blocked ${from_plan} --scope ${bias})
   cp_json_assert_eq("${out}" "requested_change_missing" "${kind}" blocked_by)
@@ -769,14 +795,20 @@ evaluate("two directives lost" 3 blocked ${from_plan} --scope ${bias})
 find_directive(HV high)
 find_directive(LV low)
 foreach(item IN ITEMS ${high} ${low})
-  evaluate("two directives, one decision" 3 blocked ${from_plan}
+  evaluate("two directives, one decision" 3 needs_reconciliation ${from_plan}
     --scope ${bias} --keep "${item}")
-  cp_json_assert_eq("${out}" "requested_change_missing" "directives"
-    blocked_by)
+  cp_json_assert_eq("${out}" "2" "directives" open_decisions)
+  class_change(HV missing /BIAS_A lost_high)
+  class_change(LV missing /BIAS_B lost_low)
 endforeach()
+evaluate("two directives, one class accepted" 3 needs_reconciliation
+  ${from_plan} --scope ${bias} --keep "${high}" --keep "${lost_high}")
+cp_json_assert_eq("${out}" "1" "directives" open_decisions)
+# The result has the class of the other directive.
+answer_of(merged "${other_from}" "${other_to}")
 evaluate("two directives, two decisions" 0 ready_for_confirmation ${from_plan}
-  --scope ${bias} --keep "${high}" --keep "${low}")
-# The directives of the person: no decision permits that a class is lost.
+  --scope ${bias} --keep "${high}" --keep "${lost_high}")
+# The directives of the person.
 start()
 propose(22k)
 merged_value(22k proposed)
@@ -787,9 +819,38 @@ evaluate("two directives of the person" 3 blocked ${from_plan}
 cp_json_assert_eq("${out}" "unexpected_change" "directives" blocked_by)
 find_directive(HV high)
 keep_all(keep)
-evaluate("two directives of the person, one taken" 3 blocked ${from_plan}
-  --scope ${bias} --take "${high}" ${keep})
-cp_json_assert_eq("${out}" "unexpected_change" "directives" blocked_by)
+evaluate("two directives of the person, one taken" 3 needs_reconciliation
+  ${from_plan} --scope ${bias} --take "${high}" ${keep})
+cp_json_assert_eq("${out}" "2" "directives" open_decisions)
+class_change(HV missing /BIAS_A lost_high)
+class_change(LV missing /BIAS_B lost_low)
+
+# A directive is on another net in the result. The decision about the settings
+# says nothing about this.
+start()
+propose(22k)
+merged_value(22k proposed)
+foreach(side IN ITEMS baseline current proposed)
+  answer_of(${side} "${class_from}" "${class_to}")
+endforeach()
+answer_of(merged "name=\"/BIAS_B\" class=\"Default\""
+  "name=\"/BIAS_B\" class=\"HV\"")
+settings_conflict()
+evaluate("directive beside the settings" 3 needs_reconciliation ${from_plan}
+  --scope all)
+cp_json_assert_eq("${out}" "0" "directive beside the settings"
+  design_changes not_requested)
+string(JSON item GET "${out}" items 0 id)
+foreach(option IN ITEMS --keep --take)
+  evaluate("directive beside the settings ${option}" 3 needs_reconciliation
+    ${from_plan} --scope all ${option} "${item}")
+  class_change(HV missing /BIAS_A lost)
+  class_change(HV extra /BIAS_B added)
+endforeach()
+string(FIND "${out}" "\"requested\":false" at)
+if(at EQUAL -1)
+  cp_fail("directive beside the settings: each change is a requested one")
+endif()
 
 # The value of a part is a variable of the project settings, and the person
 # changed the variable. No statement of a sheet shows this change.
@@ -829,6 +890,36 @@ file(COPY_FILE "${base}/before/dual-follower.kicad_pro"
   "${base}/new/dual-follower.kicad_pro")
 evaluate("value of the settings lost" 3 blocked ${from_plan} --scope ${bias})
 cp_json_assert_eq("${out}" "unexpected_change" "settings" blocked_by)
+
+# The person changed the variable, and the proposal replaces the statement. The
+# item of the proposal needs a decision, and the report has the three values. The
+# sheet has two places, so two parts have this one item.
+start()
+propose(22k)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+merged_value(33k current)
+merged_value(22k proposed)
+evaluate("replaced variable" 3 needs_reconciliation ${from_plan}
+  --scope ${bias})
+cp_json_assert_eq("${out}" "1" "replaced variable" open_decisions)
+foreach(pair IN ITEMS "baseline=10k" "current=33k" "proposed=22k" "result=22k")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 value)
+  cp_json_assert_eq("${out}" "${value}" "replaced variable" other_changes 0
+    ${name})
+endforeach()
+string(JSON item GET "${out}" items 0 id)
+cp_json_assert_eq("${out}" "${item}" "replaced variable" other_changes 0 id)
+string(JSON next GET "${out}" next)
+if(NOT next MATCHES " --keep ${item}$")
+  cp_fail("replaced variable: ${next}")
+endif()
+evaluate("replaced variable, taken" 0 ready_for_confirmation ${from_plan}
+  --scope ${bias} --take "${item}")
+merged_value(33k)
+evaluate("replaced variable, kept" 0 no_change ${from_plan}
+  --scope ${bias} --keep "${item}")
 
 # Both sides use the same new variable in a value, but their settings give it
 # different texts. The equal statements do not show this.

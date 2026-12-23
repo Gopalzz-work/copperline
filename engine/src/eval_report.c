@@ -172,8 +172,39 @@ static void write_links(CpJsonWriter *w, const CpEval *e, bool connections)
         cp_json_write_text(w, "baseline", item->expected);
         cp_json_write_text(w, "current", item->actual);
         write_pins(w, item);
+        if (!connections) {
+            const char *result = cp_eval_value_in(&e->effect, item);
+            cp_json_write_optional(w, "proposed",
+                                   cp_eval_value_in(&e->requested, item));
+            cp_json_write_text(w, "result",
+                               result[0] != '\0' ? result : item->actual);
+        }
         cp_json_write_optional(w, "decision", link->kept ? "keep" : "");
         write_member(w, cp_eval_link_member(item->kind));
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
+static void write_classes(CpJsonWriter *w, const CpEval *e)
+{
+    cp_json_write_array(w, "net_class_changes");
+    for (size_t i = 0U; i < e->classes.count; ++i) {
+        const CpEvalClassChange *change = &e->classes.items[i];
+        const CpSnapshot *s = &e->check->sides[1].snapshot;
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "id", change->id);
+        cp_json_write_text(w, "class", change->name);
+        cp_json_write_text(w, "result", change->missing ? "missing" : "extra");
+        cp_json_write_uint(w, "net_count", change->net_count);
+        cp_json_write_array(w, "nets");
+        for (size_t k = 0U; k < change->net_count
+             && k < (size_t)CP_EVAL_CLASS_NETS; ++k) {
+            cp_json_write_text(w, NULL,
+                cp_snap_text(s, s->nets[change->nets[k]].name));
+        }
+        cp_json_write_end(w);
+        cp_json_write_optional(w, "decision", change->kept ? "keep" : "");
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -432,6 +463,7 @@ static void write_body(CpJsonWriter *w, const CpEval *e)
         write_items(w, e);
         write_links(w, e, true);
         write_links(w, e, false);
+        write_classes(w, e);
         write_connections(w, e);
         write_effect(w, e);
     }

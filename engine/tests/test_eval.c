@@ -9,6 +9,8 @@ static CpEvalPick picks[CP_REV_COUNT][64]; // NOLINT(cppcoreguidelines-avoid-non
 static CpEvalParts parts; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEvalPins pins[CP_REV_COUNT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEvalPinWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalClassWork class_work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalClasses classes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEval eval; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void check(bool condition, const char *label, const char *detail)
@@ -59,23 +61,41 @@ static void add_pin(CpSnapshot *s, char number, size_t net) // NOLINT(bugprone-e
     pin->number = cp_snap_store(s, text);
 }
 
+static void add_class(CpSnapshot *s, char mark)
+{
+    CpSnapNet *net = &s->nets[s->net_count - 1U];
+    const bool plain = cp_text_is(cp_snap_text(s, net->net_class), "Default");
+    net->net_class = cp_snap_store(s, !plain ? "HV,LV,Default"
+        : (mark == '+' ? "HV,Default" : "LV,Default"));
+}
+
+static void add_net(CpSnapshot *s)
+{
+    CpSnapNet *net = cp_snap_add_net(s);
+    if (net != NULL) {
+        net->net_class = cp_snap_store(s, "Default");
+    }
+}
+
 /* One small letter is one part with one pin. A space starts the next net. A
  * capital letter is the name of the net. A mark after the letter is a
  * no-connect mark, and < or > is a decision for the part: the current project
- * or the proposal. */
+ * or the proposal. + and * give the net the classes HV and LV. */
 static void read_nets(CpEvalRevisionId id, const char *nets)
 {
     CpSnapshot *s = &snapshots[id];
     cp_snap_reset(s);
     cp_zero_bytes(picks[id], sizeof picks[id]);
-    (void)cp_snap_add_net(s);
+    add_net(s);
     for (size_t i = 0U; nets[i] != '\0'; ++i) {
         const char text[2] = {nets[i], '\0'};
         if (nets[i] == '<' || nets[i] == '>') {
             picks[id][s->component_count - 1U] =
                 nets[i] == '<' ? CP_PICK_CURRENT : CP_PICK_PROPOSED;
+        } else if (nets[i] == '+' || nets[i] == '*') {
+            add_class(s, nets[i]);
         } else if (nets[i] == ' ') {
-            (void)cp_snap_add_net(s);
+            add_net(s);
         } else if (nets[i] == '!') {
             s->pins[s->pin_count - 1U].no_connect = true;
         } else if (nets[i] >= 'A' && nets[i] <= 'Z') {
@@ -114,21 +134,26 @@ typedef struct {
 
 /* The result cannot depend on the order of the UUIDs, so each case also runs
  * with other letters. The number of wrong pins is then not always the same. */
+static void read_turn(const char *const texts[CP_REV_COUNT], size_t turn)
+{
+    for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
+        char nets[32];
+        (void)cp_copy(nets, sizeof nets, texts[k]);
+        for (size_t i = 0U; nets[i] != '\0'; ++i) {
+            if (nets[i] >= 'a' && nets[i] <= 'z') {
+                nets[i] = (char)('a' + (int)(((size_t)(nets[i] - 'a')
+                                              + turn) % 26U));
+            }
+        }
+        read_nets((CpEvalRevisionId)k, nets);
+    }
+}
+
 static void test_case(const Case *item)
 {
     CpEvalPinResult result;
     for (size_t turn = 0U; turn < 26U; ++turn) {
-        for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
-            char nets[32];
-            (void)cp_copy(nets, sizeof nets, item->nets[k]);
-            for (size_t i = 0U; nets[i] != '\0'; ++i) {
-                if (nets[i] >= 'a' && nets[i] <= 'z') {
-                    nets[i] = (char)('a' + (int)(((size_t)(nets[i] - 'a')
-                                                  + turn) % 26U));
-                }
-            }
-            read_nets((CpEvalRevisionId)k, nets);
-        }
+        read_turn(item->nets, turn);
         const bool good = check_pins(&result);
         check((bool)(good && (result.wrong == 0U) == (item->wrong == 0U)
                      && result.decided == item->decided), "order",
@@ -221,6 +246,93 @@ static void test_nets(void)
          3U, 0U, 0U}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         test_case(&cases[i]);
+    }
+}
+
+/* The classes of the nets. missing and extra are the numbers of nets. */
+typedef struct {
+    const char *label;
+    const char *nets[CP_REV_COUNT];
+    size_t missing;
+    size_t extra;
+    /* Only the proposal gave each missing class. */
+    bool requested;
+} ClassCase;
+
+static void test_class(const ClassCase *item, size_t turn)
+{
+    CpEvalPinResult result;
+    size_t missing = 0U;
+    size_t extra = 0U;
+    bool requested = false;
+    read_turn(item->nets, turn);
+    check(check_pins(&result), "class pins", item->label);
+    cp_eval_check_classes(sides, pins, &work, &class_work, &classes);
+    for (size_t i = 0U; i < classes.count; ++i) {
+        const CpEvalClassChange *change = &classes.items[i];
+        missing += change->missing ? change->net_count : 0U;
+        extra += change->missing ? 0U : change->net_count;
+        requested = (bool)(requested || change->requested);
+    }
+    check((bool)(classes.complete && missing == item->missing
+                 && extra == item->extra && requested == item->requested),
+          "classes", item->label);
+}
+
+static void test_classes(void)
+{
+    static const ClassCase cases[] = {
+        {"no change", {"Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd"},
+         0U, 0U, false},
+        {"class of the proposal", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
+                                   "Vab+ Gcd"}, 0U, 0U, false},
+        {"class of the proposal lost", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
+                                        "Vab Gcd"}, 1U, 0U, true},
+        {"class of the person lost", {"Vab Gcd", "Vab+ Gcd", "Vab Gcd",
+                                      "Vab Gcd"}, 1U, 0U, false},
+        {"one class of each side", {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd",
+                                    "Vab+* Gcd"}, 0U, 0U, false},
+        {"one class of each side, one lost",
+         {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd", "Vab+ Gcd"}, 1U, 0U, true},
+        {"two classes, one lost", {"Vab Gcd", "Vab Gcd", "Vab+* Gcd",
+                                   "Vab+ Gcd"}, 1U, 0U, true},
+        {"one of two equal directives", {"Vab Gcd", "Vab+ Gcd", "Vab+ Gcd+",
+                                         "Vab+ Gcd"}, 1U, 0U, true},
+        {"two nets", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd+", "Vab Gcd"},
+         2U, 0U, true},
+        {"class taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd", "Vab Gcd"},
+         0U, 0U, false},
+        {"class not taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd",
+                                  "Vab+ Gcd"}, 0U, 1U, false},
+        {"directive on the wrong net", {"Vabc+ Gdef", "Vabc+ Gdef",
+                                        "Vabd+ Gcef", "Vabd Gcef+"},
+         1U, 1U, false},
+        {"pin moved to another class", {"Vabc+ Gde", "Vab+ Gcde",
+                                        "Vabc+ Gde", "Vab+ Gcde"},
+         0U, 0U, false},
+        {"moved pin and new class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
+                                     "Vab+ Gcde"}, 0U, 0U, false},
+        {"moved pin and lost class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
+                                      "Vab Gcde"}, 1U, 0U, true},
+        {"new net with a class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd+"},
+         0U, 0U, false},
+        {"new net without its class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd"},
+         1U, 0U, true},
+        {"separated net without its class",
+         {"Vabcd", "Vabcd", "Vab Ncd+", "Vab Ncd"}, 1U, 0U, true},
+        {"new pin on a net that lost its class",
+         {"Vab+ Gcd", "Vab Gcd", "Vabx+ Gcd", "Vabx Gcd"}, 0U, 0U, false},
+        {"new pin on a net with a class of the person",
+         {"Vab Gcd", "Vab+ Gcd", "Vabx Gcd", "Vabx+ Gcd"}, 0U, 0U, false},
+        {"decided part", {"Vabc Gde", "Vabc< Gde", "Vab< Gc<de+",
+                          "Vabc< Gde+"}, 0U, 0U, false},
+        {"decided part and lost class", {"Va<b< Gcd", "Va<b< Gcd",
+                                         "Va<b<+ Gcd", "Va<b< Gcd"},
+         1U, 0U, true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t turn = 0U; turn < 26U; ++turn) {
+            test_class(&cases[i], turn);
+        }
     }
 }
 
@@ -435,6 +547,7 @@ static void test_members(void)
 int main(void)
 {
     test_nets();
+    test_classes();
     test_parts();
     test_findings();
     test_next();

@@ -62,6 +62,9 @@ static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
     e->outside_count = 0U;
     e->link_count = 0U;
     cp_zero_bytes(&e->pin_result, sizeof e->pin_result);
+    cp_zero_bytes(&e->classes, sizeof e->classes);
+    e->classes.complete = true;
+    e->wrong_classes = false;
     cp_zero_bytes(e->asked, sizeof e->asked);
     e->person_connections = false;
     e->proposed_connections = false;
