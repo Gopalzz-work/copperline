@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <string.h>
 #include "command_storage.h"
 #include "platform/platform.h"
@@ -14,6 +15,10 @@ void cp_test_session_hook(void (*hook)(void))
     test_hook = hook;
 }
 #endif
+
+/* No operation of the MCP server can write to the kept project. */
+_Static_assert(offsetof(CpMcpServerStorage, native) >= sizeof(CpMcpStorage),
+               "the session shares its storage with an operation");
 
 /* The source of one read. With an edit, the texts of the known model are the
  * source, and with NULL the files on the disk. */
