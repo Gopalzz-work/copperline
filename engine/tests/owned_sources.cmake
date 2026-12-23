@@ -86,6 +86,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/sheet_merge.c
+  engine/src/sheet_merge_class.c
+  engine/src/sheet_merge_hash.c
+  engine/src/sheet_merge_item.c
+  engine/src/sheet_merge_read.c
+  engine/src/sheet_merge_write.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

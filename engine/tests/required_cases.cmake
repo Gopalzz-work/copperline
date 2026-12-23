@@ -69,6 +69,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_snapshot_compare
   unit_expectation
   unit_kicad_readers
+  unit_sheet_merge
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

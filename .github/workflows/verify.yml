@@ -139,6 +139,8 @@ jobs:
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
+            sheet_merge.c sheet_merge_class.c sheet_merge_hash.c \
+            sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
             schem_files.c schem_report.c schem_cli.c sexpr_walk.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
@@ -183,7 +185,7 @@ jobs:
             installed_schematic_check \
             unit_snapshot_compare \
             unit_expectation \
-            unit_kicad_readers; do
+            unit_kicad_readers unit_sheet_merge; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

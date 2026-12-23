@@ -116,6 +116,7 @@ modes=(
   rules-json
   expectation
   sheet-marks
+  sheet-merge
 )
 : > "$out/replay.log"
 mode_json=""
