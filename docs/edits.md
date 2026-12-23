@@ -10,7 +10,7 @@ copperline eval <project> --apply <digest>
 
 Each preview command also accepts `--preview <new-directory>`. `--apply` then needs the same option.
 
-**An applied change is a draft.** It is not an approval, and it carries no earlier approval over.
+**An applied change is a draft.** It is not an approval, and it carries no earlier approval over. The digest does not show who confirmed the preview.
 
 ## Change one part
 

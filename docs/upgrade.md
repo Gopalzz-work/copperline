@@ -22,7 +22,7 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 
 **Install the new KiCad next to the old one if you can.** The old one reads the original for the comparison. If the installer replaces the old KiCad, first run `copperline upgrade my-amp` with the old one. The report gives a command that keeps the evidence next to the project. The upgrade then finds it.
 
-**The upgraded copy has no approval.** Each approval of the original is for the original files and the old KiCad.
+**The upgraded copy has no approval.** Each approval of the original is for the original files and the old KiCad. A digest and `--reviewed` do not show who confirmed the preview.
 
 ## What each answer means
 
