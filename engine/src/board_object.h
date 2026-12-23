@@ -54,6 +54,7 @@ typedef enum {
     CP_NAME_FP_TEXT_BOX,
     CP_NAME_FRONT,
     CP_NAME_FRONT_POST_MACHINING,
+    CP_NAME_GENERAL,
     CP_NAME_GENERATED,
     CP_NAME_GENERATOR,
     CP_NAME_GENERATOR_VERSION,
@@ -85,6 +86,7 @@ typedef enum {
     CP_NAME_PAD_TO_MASK_CLEARANCE,
     CP_NAME_PAD_TO_PASTE_CLEARANCE,
     CP_NAME_PADSTACK,
+    CP_NAME_PAPER,
     CP_NAME_PATH,
     CP_NAME_PINFUNCTION,
     CP_NAME_PINTYPE,
@@ -117,11 +119,13 @@ typedef enum {
     CP_NAME_TARGET,
     CP_NAME_TENTING,
     CP_NAME_TERTIARY_DRILL,
+    CP_NAME_TITLE_BLOCK,
     CP_NAME_TSTAMP,
     CP_NAME_UNITS,
     CP_NAME_UNLOCKED,
     CP_NAME_UUID,
     CP_NAME_VARIANT,
+    CP_NAME_VARIANTS,
     CP_NAME_VERSION,
     CP_NAME_VIA,
     CP_NAME_WIDTH,
@@ -203,6 +207,8 @@ CpObjectSpan cp_object_with_space(const char *data, CpObjectSpan span);
 #define CP_OBJECT_DEGREE INT64_C(10000000000)
 #define CP_OBJECT_TURN (INT64_C(360) * CP_OBJECT_DEGREE)
 
+/* The largest angle of an edit is one turn in each direction. */
+bool cp_object_angle_valid(int64_t angle);
 bool cp_object_angle_parse(const char *text, size_t len, int64_t *angle);
 /* Write an angle in the form that KiCad writes: at most 10 digits. */
 void cp_object_angle_add(CpText *out, int64_t angle);

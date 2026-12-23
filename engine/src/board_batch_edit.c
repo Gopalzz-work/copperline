@@ -345,6 +345,23 @@ static bool next_container(const CpBatchPlanner *planner, const char *uuid, size
     return true;
 }
 
+/* Find the group in the text of a footprint that has the UUID as a member. */
+static bool inner_group(CpObjectText footprint, const char *uuid, CpObjectSpan *group)
+{
+    for (size_t nth = 0U; uuid[0] != '\0' && nth <= footprint.len
+             && cp_object_child(footprint, CP_NAME_GROUP, nth, group); ++nth) {
+        if (cp_object_has_member(cp_object_part(footprint, *group), uuid)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool too_deep(CpBatchPlanner *planner)
+{
+    return refuse(planner, "limit_exceeded", "The groups of the object are nested too deeply.");
+}
+
 /* A part of a footprint can be in a locked group of the footprint. */
 static bool check_part(CpBatchPlanner *planner, const Target *target)
 {
@@ -355,18 +372,17 @@ static bool check_part(CpBatchPlanner *planner, const Target *target)
         return conflict(planner, part, "object_locked",
             "The object is locked. Unlock it first if this change is intended.");
     }
-    if (!copy_uuid(part, uuid)) {
-        return true;
-    }
-    for (size_t nth = 0U; nth <= target->top.len
-             && cp_object_child(target->top, CP_NAME_GROUP, nth, &group); ++nth) {
-        CpObjectText text = cp_object_part(target->top, group);
-        if (cp_object_is_locked(text) && cp_object_has_member(text, uuid)) {
-            return conflict(planner, text, "object_locked",
+    for (size_t level = 0U; level < (size_t)MAX_GROUP_DEPTH; ++level) {
+        if (!copy_uuid(part, uuid) || !inner_group(target->top, uuid, &group)) {
+            return true;
+        }
+        part = cp_object_part(target->top, group);
+        if (cp_object_is_locked(part)) {
+            return conflict(planner, part, "object_locked",
                 "The object is in a locked group. Unlock the group first if this change is intended.");
         }
     }
-    return true;
+    return too_deep(planner);
 }
 
 /* A locked object, or an object in a locked group, does not change. */
@@ -405,7 +421,7 @@ static bool check_free(CpBatchPlanner *planner, const Target *target)
             return true;
         }
     }
-    return refuse(planner, "limit_exceeded", "The groups of the object are nested too deeply.");
+    return too_deep(planner);
 }
 
 static bool child_name(CpObjectText object, CpObjectName name, CpObjectText *value)
@@ -432,13 +448,13 @@ static bool ends_with(CpObjectText value, const char *end, size_t len)
     return true;
 }
 
-/* Copper and the board outline change the fill of the zones. */
+/* Copper, the board outline and its margin change the fill of the zones. */
 static void note_copper(CpBatchPlanner *planner, CpObjectText part)
 {
     CpObjectText layer;
     bool plain = (bool)(child_name(part, CP_NAME_LAYER, &layer)
         && cp_object_type(part) != CP_NAME_FOOTPRINT && !ends_with(layer, ".Cu", 3U)
-        && !ends_with(layer, "Edge.Cuts", 9U));
+        && !ends_with(layer, "Edge.Cuts", 9U) && !ends_with(layer, "Margin", 6U));
     planner->batch->refill_needed = (bool)(planner->batch->refill_needed
                                            || (planner->survey.filled && !plain));
 }
@@ -497,6 +513,9 @@ static bool plan_motion(CpBatchPlanner *planner, const CpBoardOp *edit, const Ta
         return true;
     }
     motion->mirror = (bool)(edit->kind == CP_EDIT_FLIP);
+    if (!motion->mirror && !cp_object_angle_valid(edit->angle)) {
+        return refuse(planner, "invalid_angle", "The angle is more than one turn.");
+    }
     motion->angle = motion->mirror ? 0 : edit->angle;
     if (edit->absolute && !motion->mirror) {
         if (!has_direction(cp_object_type(part)) || !cp_object_place(part, &now)) {
@@ -552,8 +571,12 @@ static bool check_net(CpBatchPlanner *planner, const char *net)
     if (net == NULL || net[0] == '\0') {
         return true;
     }
+    /* Each net of the edits is a key, so only a long name has none. */
     const CpBatchKey *key = cp_batch_find(planner->batch, net, true);
-    return key != NULL && key->matches > 0U ? true : refuse(planner, "net_not_found",
+    if (key == NULL) {
+        return refuse(planner, "limit_exceeded", "The net name is too long.");
+    }
+    return key->matches > 0U ? true : refuse(planner, "net_not_found",
         "No pad, track, via or zone of the board has this net.");
 }
 
@@ -562,6 +585,9 @@ static bool set_points(CpBatchPlanner *planner, const CpBoardOp *edit, const Tar
                        CpObjectText part)
 {
     CpBoardPoint local[3];
+    if (edit->points == NULL) {
+        return refuse(planner, "invalid_points", "The edit has no points.");
+    }
     if (!target->nested || cp_object_type(part) == CP_NAME_ZONE) {
         return cp_object_set_points(part, edit->points, edit->point_count,
                                     &planner->batch->memory, planner->error);
@@ -632,33 +658,43 @@ static bool change_part(CpBatchPlanner *planner, const CpBoardOp *edit, const Ta
     }
 }
 
-/* Remove a UUID from its group in the text of a footprint. */
-static bool drop_member(CpBatchPlanner *planner, const char *uuid, const Target *target)
+/* Remove the UUID of a deleted part from its group in the footprint. A group
+ * without members is deleted too, and leaves its own group. */
+static bool leave_inner_groups(CpBatchPlanner *planner, const char *deleted, size_t footprint)
 {
     CpText *out = &planner->batch->memory;
-    CpObjectText top = target->top;
-    CpObjectSpan group = {0U, 0U};
-    bool empty = false;
-    size_t nth = 0U;
-    while (cp_object_child(top, CP_NAME_GROUP, nth, &group)
-           && !cp_object_has_member(cp_object_part(top, group), uuid)) {
-        nth++;
-        group.end = 0U;
+    char uuid[CP_OBJECT_UUID_CAP];
+    bool valid = cp_copy(uuid, sizeof uuid, deleted);
+    for (size_t level = 0U; valid && level < (size_t)MAX_GROUP_DEPTH; ++level) {
+        Target rest;
+        CpObjectSpan group;
+        bool empty = false;
+        if (!current_object(planner, footprint, &rest)) {
+            return false;
+        }
+        if (!inner_group(rest.top, uuid, &group)) {
+            return true;
+        }
+        size_t start = begin_text(planner->batch);
+        cp_object_add(out, rest.top.data, 0U, group.start);
+        if (!cp_object_remove_member(cp_object_part(rest.top, group), uuid, &empty, out,
+                                     planner->error)) {
+            return false;
+        }
+        if (empty) {
+            valid = copy_uuid(cp_object_part(rest.top, group), uuid);
+            out->len = out->failed ? out->len
+                : start + cp_object_with_space(rest.top.data, group).start;
+        }
+        cp_object_add(out, rest.top.data, group.end, rest.top.len);
+        if (!store(planner, &rest, start)) {
+            return false;
+        }
+        if (!empty) {
+            return true;
+        }
     }
-    if (group.end == 0U) {
-        return true;
-    }
-    size_t start = begin_text(planner->batch);
-    cp_object_add(out, top.data, 0U, group.start);
-    if (!cp_object_remove_member(cp_object_part(top, group), uuid, &empty, out,
-                                 planner->error)) {
-        return false;
-    }
-    if (empty && !out->failed) {
-        out->len = start + cp_object_with_space(top.data, group).start;
-    }
-    cp_object_add(out, top.data, group.end, top.len);
-    return store(planner, target, start);
+    return true;
 }
 
 /* Remove the UUID of a deleted object from its group. A group without members
@@ -718,17 +754,9 @@ static bool delete_part(CpBatchPlanner *planner, const char *uuid, const Target 
         return false;
     }
     if (target->nested) {
-        Target rest;
-        return (bool)(current_object(planner, target->old_start, &rest)
-                      && drop_member(planner, uuid, &rest));
+        return leave_inner_groups(planner, uuid, target->old_start);
     }
     return target->old_len == 0U || leave_groups(planner, uuid);
-}
-
-static bool is_quiet(CpBoardEditKind kind)
-{
-    return (bool)(kind == CP_EDIT_LOCK || kind == CP_EDIT_UNLOCK || kind == CP_EDIT_HIDE
-                  || kind == CP_EDIT_SHOW);
 }
 
 static bool change_object(CpBatchPlanner *planner, const CpBoardOp *edit)
@@ -740,7 +768,7 @@ static bool change_object(CpBatchPlanner *planner, const CpBoardOp *edit)
         || (!lock && !check_free(planner, &target))) {
         return false;
     }
-    if (!is_quiet(edit->kind)) {
+    if (!lock) {
         note_copper(planner, cp_object_part(target.top, target.part));
     }
     if (edit->kind == CP_EDIT_DELETE) {
@@ -752,7 +780,7 @@ static bool change_object(CpBatchPlanner *planner, const CpBoardOp *edit)
     if (!change_part(planner, edit, &target)) {
         return false;
     }
-    if (!is_quiet(edit->kind) && !out->failed) {
+    if (!lock && !out->failed) {
         note_copper(planner, memory_text(planner->batch, part, out->len - part));
     }
     cp_object_add(out, target.top.data, target.part.end, target.top.len);
@@ -825,6 +853,14 @@ static bool create_object(CpBatchPlanner *planner, const CpBoardOp *edit)
     return true;
 }
 
+/* The rules that KiCad uses when it fills a zone. */
+static bool limits_fill(CpBoardLimit limit)
+{
+    return (bool)(limit == CP_LIMIT_MIN_CLEARANCE || limit == CP_LIMIT_MIN_CONNECTION
+                  || limit == CP_LIMIT_MIN_COPPER_EDGE_CLEARANCE
+                  || limit == CP_LIMIT_MIN_HOLE_CLEARANCE);
+}
+
 static bool set_project_limit(CpBatchPlanner *planner, const CpBoardOp *edit)
 {
     CpBoardBatch *batch = planner->batch;
@@ -845,6 +881,8 @@ static bool set_project_limit(CpBatchPlanner *planner, const CpBoardOp *edit)
     }
     batch->project_start = start;
     batch->project_len = batch->memory.len - start;
+    batch->refill_needed = (bool)(batch->refill_needed
+                                  || (planner->survey.filled && limits_fill(edit->limit)));
     return true;
 }
 

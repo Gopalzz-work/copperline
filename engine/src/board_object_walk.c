@@ -8,18 +8,18 @@ static const char *const names[CP_NAME_COUNT] = {
     "component_classes", "covering", "data", "descr", "dimension", "drill", "effects",
     "embedded_files", "embedded_fonts", "end", "fill", "filled_polygon", "font",
     "footprint", "fp_arc", "fp_circle", "fp_curve", "fp_line", "fp_poly", "fp_rect",
-    "fp_text", "fp_text_box", "front", "front_post_machining", "generated", "generator",
+    "fp_text", "fp_text_box", "front", "front_post_machining", "general", "generated", "generator",
     "generator_version", "gr_arc", "gr_circle", "gr_curve", "gr_line", "gr_poly",
     "gr_rect", "gr_text", "gr_text_box", "group", "hatch", "hide", "image", "justify",
     "keep_end_layers", "layer", "layers", "locked", "members", "mid", "model", "module",
     "name", "net", "offset", "pad", "pad_to_mask_clearance", "pad_to_paste_clearance",
-    "padstack", "path", "pinfunction", "pintype", "placed", "plugging", "point",
+    "padstack", "paper", "path", "pinfunction", "pintype", "placed", "plugging", "point",
     "polygon", "primitives", "property", "pts", "radius", "rect_delta",
     "remove_unused_layers", "render_cache", "roundrect_rratio", "segment", "setup",
     "sheetfile", "sheetname", "size", "solder_mask_margin", "solder_mask_min_width",
     "solder_paste_margin", "solder_paste_margin_ratio", "stackup", "start", "stroke",
-    "table", "tags", "target", "tenting", "tertiary_drill", "tstamp", "units",
-    "unlocked", "uuid", "variant", "version", "via", "width", "xy", "zone",
+    "table", "tags", "target", "tenting", "tertiary_drill", "title_block", "tstamp", "units",
+    "unlocked", "uuid", "variant", "variants", "version", "via", "width", "xy", "zone",
     "zone_connect", "zone_layer_connections"
 };
 

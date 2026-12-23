@@ -118,17 +118,32 @@ static bool complete_patch(CpBatchPlanner *planner, CpBatchPatch *patch)
     return true;
 }
 
-/* An object that the batch created and deleted again is no change. */
-static void drop_empty(CpBoardBatch *batch)
+/* An object that the batch created and deleted again, or that has its old text
+ * again, is no change. */
+static bool has_change(const CpBatchPlanner *planner, const CpBatchPatch *patch)
 {
+    CpObjectText old = {planner->board.data + patch->old_start, patch->old_len};
+    CpObjectText new = {planner->batch->memory.data + patch->new_text, patch->new_len};
+    return (bool)!cp_object_same(old, new);
+}
+
+static void drop_unchanged(CpBatchPlanner *planner)
+{
+    CpBoardBatch *batch = planner->batch;
     size_t kept = 0U;
     for (size_t i = 0U; i < batch->count; ++i) {
-        if (batch->patches[i].old_len > 0U || batch->patches[i].new_len > 0U) {
+        if (has_change(planner, &batch->patches[i])) {
             batch->patches[kept] = batch->patches[i];
             kept++;
         }
     }
     batch->count = kept;
+    CpObjectText project = {batch->memory.data + batch->project_start, batch->project_len};
+    if (cp_object_same(project, planner->request->project)) {
+        batch->project_len = 0U;
+    }
+    batch->refill_needed = (bool)(batch->refill_needed
+                                  && (batch->count > 0U || batch->project_len > 0U));
 }
 
 /* Calculate the new positions and the hash of the result. */
@@ -169,7 +184,7 @@ static bool finish(CpBatchPlanner *planner)
 {
     CpBoardBatch *batch = planner->batch;
     planner->edit = SIZE_MAX;
-    drop_empty(batch);
+    drop_unchanged(planner);
     for (size_t i = 0U; i < batch->count; ++i) {
         if (!complete_patch(planner, &batch->patches[i])) {
             return false;

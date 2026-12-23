@@ -24,8 +24,9 @@ typedef enum {
     /* Move by point, or with absolute to point. The position of an object is
      * its "at", or its first point. */
     CP_EDIT_MOVE = 0,
-    /* Turn counterclockwise by angle. With absolute: turn a footprint to this
-     * angle. The center is the position of the object unless has_center. */
+    /* Turn counterclockwise by angle, at most one turn. With absolute: turn a
+     * footprint or text to this angle. The center is the position of the object
+     * unless has_center. */
     CP_EDIT_ROTATE,
     /* Mirror from left to right through the center, to the other side. */
     CP_EDIT_FLIP,
@@ -232,6 +233,8 @@ typedef struct {
     size_t deleted;
     /* False when a board has more objects than the digest can hold. */
     bool complete;
+    /* The boards differ only in the order of objects or the space between them. */
+    bool only_layout;
 } CpBoardDifference;
 
 /* The board must be a text that cp_board_read accepted. */

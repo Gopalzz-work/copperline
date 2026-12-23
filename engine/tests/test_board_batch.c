@@ -602,6 +602,12 @@ static const char small_board[] =
     "\t(group \"inner\"\n\t\t(uuid \"" NEW "40\")\n\t\t(members \"" NEW "30\" \"" NEW "31\")\n\t)\n"
     "\t(group \"outer\"\n\t\t(uuid \"" NEW "41\")\n\t\t(members \"" NEW "40\")\n\t)\n";
 
+static const char project[] =
+    "{\n  \"board\": {\n    \"design_settings\": {\n      \"defaults\": {\n"
+    "        \"rules\": {\"min_clearance\": 9.0}\n      },\n      \"rules\": {\n"
+    "        \"max_error\": 0.005,\n        \"min_clearance\": 0.0,\n"
+    "        \"min_track_width\": 0.2\n      }\n    }\n  },\n  \"rules\": {\"min_clearance\": 8.0}\n}\n";
+
 /* Each edit changes exactly one text of the board. */
 typedef struct {
     CpBoardEditKind kind;
@@ -713,6 +719,13 @@ static void test_refusals(void)
     center.angle = 90 * DEG;
     (void)refused(&center, 1U, "center_missing", 0U);
     (void)refused(&center, 0U, "invalid_batch", SIZE_MAX);
+    center.kind = CP_EDIT_SET_POINTS;
+    center.point_count = 2U;
+    (void)refused(&center, 1U, "invalid_points", 0U);
+    static char name[1024];
+    memset(name, 'n', sizeof name - 1U);
+    CpBoardOp net = text_edit(CP_EDIT_SET_NET, NEW "30", name);
+    (void)refused(&net, 1U, "limit_exceeded", 0U);
     (void)refused(&center, (size_t)CP_BATCH_MAX_EDITS + 1U, "invalid_batch", SIZE_MAX);
     CpBoardOp limit = size_edit(CP_EDIT_SET_LIMIT, NULL, MM, 0);
     limit.limit = CP_LIMIT_MIN_CLEARANCE;
@@ -788,6 +801,72 @@ static void test_changed_board(void)
         undo();
         check(!cp_board_batch_undo(&batch, &board, &error)
                   && cp_text_is(error.reason, "batch_not_applied"), "one undo for one batch");
+    }
+}
+
+typedef struct {
+    const char *before;
+    const char *now;
+    size_t created;
+    size_t changed;
+    size_t deleted;
+    CpObjectName type;
+} Difference;
+
+#define LINE(x, id) "\t(gr_line\n\t\t(start " x " 0)\n\t\t(end 9 9)\n\t\t(layer \"F.SilkS\")\n" \
+    "\t\t(uuid \"" NEW id "\")\n\t)\n"
+
+/* The objects that differ, also without a UUID and with a UUID that is on the
+ * board more than one time. */
+static void test_difference(void)
+{
+    static const Difference rows[] = {
+        {"\t(property \"a\" \"1\")\n\t(variants)\n",
+         "\t(title_block\n\t\t(title \"t\")\n\t)\n\t(property \"a\" \"1\")\n\t(variants)\n",
+         1U, 0U, 0U, CP_NAME_TITLE_BLOCK},
+        {"\t(title_block\n\t\t(title \"t\")\n\t)\n\t(variants)\n",
+         "\t(title_block\n\t\t(title \"u\")\n\t)\n\t(variants)\n", 0U, 1U, 0U,
+         CP_NAME_TITLE_BLOCK},
+        {"\t(property \"a\" \"1\")\n\t(property \"b\" \"1\")\n", "\t(property \"a\" \"1\")\n",
+         0U, 0U, 1U, CP_NAME_PROPERTY},
+        {LINE("1", "01") LINE("2", "01") LINE("3", "01"), LINE("2", "01") LINE("3", "01"),
+         0U, 0U, 1U, CP_NAME_GR_LINE},
+        {LINE("1", "01") LINE("2", "01") LINE("3", "01"), LINE("1", "01") LINE("3", "01"),
+         0U, 0U, 1U, CP_NAME_GR_LINE},
+        {LINE("1", "01") LINE("2", "01"), LINE("1", "01") LINE("2", "01") LINE("3", "01"),
+         1U, 0U, 0U, CP_NAME_GR_LINE},
+        {LINE("1", "01") LINE("2", "01"), LINE("5", "01") LINE("2", "01"),
+         0U, 1U, 0U, CP_NAME_GR_LINE},
+        {LINE("1", "01") LINE("2", "02"), LINE("2", "02") LINE("1", "01"), 0U, 0U, 0U,
+         CP_NAME_OTHER}
+    };
+    static CpBoardDifference difference;
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        if (!open_body("", rows[i].before)) {
+            return;
+        }
+        cp_board_digest(&old_digest, &board);
+        if (!open_body("", rows[i].now)) {
+            return;
+        }
+        cp_board_digest(&new_digest, &board);
+        for (size_t way = 0U; way < 2U; ++way) {
+            const Difference *row = &rows[i];
+            cp_board_digest_compare(way == 0U ? &old_digest : &new_digest,
+                                    way == 0U ? &new_digest : &old_digest, &difference);
+            size_t total = row->created + row->changed + row->deleted;
+            bool right = (bool)(difference.changed == row->changed
+                && difference.created == (way == 0U ? row->created : row->deleted)
+                && difference.deleted == (way == 0U ? row->deleted : row->created)
+                && difference.listed == total && difference.only_layout == (total == 0U)
+                && (total == 0U || difference.items[0].type == row->type));
+            check(right, "the difference has only the changed objects");
+            if (!right) {
+                printf("  row %lu: %lu created, %lu changed, %lu deleted\n", (unsigned long)i,
+                       (unsigned long)difference.created, (unsigned long)difference.changed,
+                       (unsigned long)difference.deleted);
+            }
+        }
     }
 }
 
@@ -934,12 +1013,6 @@ static void test_upright(void)
     }
 }
 
-static const char project[] =
-    "{\n  \"board\": {\n    \"design_settings\": {\n      \"defaults\": {\n"
-    "        \"rules\": {\"min_clearance\": 9.0}\n      },\n      \"rules\": {\n"
-    "        \"max_error\": 0.005,\n        \"min_clearance\": 0.0,\n"
-    "        \"min_track_width\": 0.2\n      }\n    }\n  },\n  \"rules\": {\"min_clearance\": 8.0}\n}\n";
-
 static bool project_is(const char *text)
 {
     return (bool)(batch.project_len == strlen(text)
@@ -990,12 +1063,9 @@ static void test_limits(void)
     project_text = NULL;
 }
 
-/* The line ends of the file stay, also in new text (L9). */
-static void test_crlf(const char *boards)
+/* Give the open board CR LF line ends. */
+static bool use_crlf(void)
 {
-    if (!open_file(boards, "all-objects.kicad_pcb")) {
-        return;
-    }
     size_t len = 0U;
     for (size_t i = 0U; i < board.len; ++i) {
         if (board.data[i] == '\n') {
@@ -1004,7 +1074,24 @@ static void test_crlf(const char *boards)
         expected[len++] = board.data[i];
     }
     memcpy(board_text, expected, len);
-    if (!open_text(len)) {
+    return open_text(len);
+}
+
+static void check_crlf(void)
+{
+    bool same = true;
+    for (size_t i = 0U; i < board.len; ++i) {
+        bool feed = (bool)(board.data[i] == '\n');
+        bool after_return = (bool)(i > 0U && board.data[i - 1U] == '\r');
+        same = (bool)(same && feed == after_return);
+    }
+    check(same, "each line end is CR LF");
+}
+
+/* The line ends of the file stay, also in new text (L9). */
+static void test_crlf(const char *boards)
+{
+    if (!open_file(boards, "all-objects.kicad_pcb") || !use_crlf()) {
         return;
     }
     make_specs();
@@ -1020,17 +1107,27 @@ static void test_crlf(const char *boards)
     edits[count].limit = CP_LIMIT_PASTE_CLEARANCE;
     count++;
     if (apply(edits, count, "edit a board with CR LF")) {
-        bool same = true;
-        for (size_t i = 0U; i < board.len; ++i) {
-            bool feed = (bool)(board.data[i] == '\n');
-            bool after_return = (bool)(i > 0U && board.data[i - 1U] == '\r');
-            same = (bool)(same && feed == after_return);
-        }
-        check(same, "each line end is CR LF");
+        check_crlf();
         undo();
     }
-    if (!open_body("", small_board)) {
+    /* A library file has its own line ends. */
+    static char other[2U * sizeof library];
+    size_t len = 0U;
+    for (size_t i = 0U; library[i] != '\0'; ++i) {
+        if (library[i] == '\n') {
+            other[len++] = '\r';
+        }
+        other[len++] = library[i];
+    }
+    CpBoardOp replace[2] = {replace_with(library), replace_with(other)};
+    if (!open_body("", small_board) || !use_crlf()) {
         return;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (apply(&replace[i], 1U, "replace a footprint on a board with CR LF")) {
+            check_crlf();
+            undo();
+        }
     }
 }
 
@@ -1041,13 +1138,15 @@ static void test_capacity(void)
         return;
     }
     make_specs();
-    CpBoardOp edits[2] = {move_by(NEW "20", MM, 0), creates[3]};
+    specs[0].net = "VCC";
+    CpBoardOp edits[4] = {move_by(NEW "20", MM, 0), creates[3],
+                          text_edit(CP_EDIT_SET_NET, NEW "30", "VCC"), creates[0]};
     size_t needed = 0U;
-    check(plan(edits, 2U), "a plan with enough memory");
+    check(plan(edits, 4U), "a plan with enough memory");
     needed = batch.memory.len;
     for (size_t size = 0U; size <= needed; size += 7U) {
         cp_board_batch_init(&batch, memory, size);
-        bool ok = plan(edits, 2U);
+        bool ok = plan(edits, 4U);
         if (ok || !cp_text_is(error.reason, "limit_exceeded")) {
             check(false, "a small memory is refused");
             break;
@@ -1055,7 +1154,7 @@ static void test_capacity(void)
     }
     cp_board_batch_init(&batch, memory, sizeof memory);
     board.capacity = board.len + 10U;
-    (void)refused(edits, 2U, "limit_exceeded", SIZE_MAX);
+    (void)refused(edits, 4U, "limit_exceeded", SIZE_MAX);
     board.capacity = sizeof board_text - 1U;
 }
 
@@ -1072,6 +1171,10 @@ static const char grouped[] =
     "\t\t(group \"a\"\n\t\t\t(uuid \"" NEW "24\")\n\t\t\t(locked yes)\n"
     "\t\t\t(members \"" NEW "21\")\n\t\t)\n"
     "\t\t(group \"b\"\n\t\t\t(uuid \"" NEW "25\")\n\t\t\t(members \"" NEW "22\")\n\t\t)\n"
+    "\t\t(group \"c\"\n\t\t\t(uuid \"" NEW "26\")\n\t\t\t(members \"" NEW "25\")\n\t\t)\n"
+    "\t\t(group \"d\"\n\t\t\t(uuid \"" NEW "27\")\n\t\t\t(members \"" NEW "26\" \"" NEW "28\")\n\t\t)\n"
+    "\t\t(fp_line\n\t\t\t(start 0 1)\n\t\t\t(end 1 1)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "28\")\n\t\t)\n"
     "\t)\n"
     "\t(gr_line\n\t\t(start 0 0)\n\t\t(end 1 0)\n\t\t(layer \"F.SilkS\")\n\t\t(uuid \"" NEW "30\")\n\t)\n"
     "\t(gr_line\n\t\t(start 0 5)\n\t\t(end 1 5)\n\t\t(layer \"F.SilkS\")\n\t\t(uuid \"" NEW "30\")\n\t)\n";
@@ -1090,13 +1193,29 @@ static void test_inner_groups(void)
     edit.kind = CP_EDIT_DELETE;
     (void)refused(&edit, 1U, "object_locked", 0U);
     edit = move_by(NEW "23", MM, 0);
+    /* The lock of each group in the chain protects the circle. */
+    static const char *const chain[] = {NEW "25", NEW "26", NEW "27"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        CpBoardOp both[2] = {edit_of(CP_EDIT_LOCK, chain[i]), move_by(NEW "22", MM, 0)};
+        check(refused(both, 2U, "object_locked", 1U)
+                  && strstr(batch.conflict, chain[i]) != NULL,
+              "a locked group around other groups");
+        both[1].kind = CP_EDIT_DELETE;
+        (void)refused(both, 2U, "object_locked", 1U);
+    }
     check(refused(&edit, 1U, "object_locked", 0U)
               && strcmp(batch.conflict, "fp_poly " NEW "23") == 0,
           "the locked polygon in the footprint is named");
     edit = edit_of(CP_EDIT_DELETE, NEW "22");
     if (apply(&edit, 1U, "delete the last member of a group in a footprint")) {
-        check(!has(NEW "22") && !has(NEW "25") && has(NEW "24"),
-              "the empty group is gone and the other group stays");
+        check(!has(NEW "22") && !has(NEW "25") && !has(NEW "26") && has(NEW "24")
+                  && has("(members \"" NEW "28\")"),
+              "the empty groups are gone and the other groups stay");
+        undo();
+    }
+    CpBoardOp gone[2] = {edit, edit_of(CP_EDIT_DELETE, NEW "28")};
+    if (apply(gone, 2U, "delete all members of nested groups in a footprint")) {
+        check(!has(NEW "27") && !has(NEW "28") && has(NEW "24"), "the outer group is gone too");
         undo();
     }
     edit = move_by(NEW "30", MM, 0);
@@ -1107,6 +1226,83 @@ static void test_inner_groups(void)
     both[1].points = points;
     both[1].point_count = 3U;
     (void)refused(both, 2U, "edit_unsupported", 1U);
+}
+
+/* A field on copper and one on the silkscreen, and a zone of a footprint or of
+ * the board with copper. */
+static bool open_filled(bool nested)
+{
+    static char body[8192];
+    static const char zone[] = "\t(zone\n\t\t(net \"GND\")\n\t\t(layer \"F.Cu\")\n"
+        "\t\t(uuid \"" NEW "60\")\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n\t\t\t(clearance 0.2)\n\t\t)\n"
+        "\t\t(min_thickness 0.25)\n\t\t(fill yes\n\t\t\t(thermal_gap 0.3)\n"
+        "\t\t\t(thermal_bridge_width 0.3)\n\t\t)\n"
+        "\t\t(polygon\n\t\t\t(pts\n\t\t\t\t(xy 0 0) (xy 9 0) (xy 9 9)\n\t\t\t)\n\t\t)\n"
+        "\t\t(filled_polygon\n\t\t\t(layer \"F.Cu\")\n\t\t\t(pts\n"
+        "\t\t\t\t(xy 0 0) (xy 9 0) (xy 9 9)\n\t\t\t)\n\t\t)\n\t)\n";
+    static const char field[] = "\t\t(property \"Note\" \"x\"\n\t\t\t(at 0 3 90)\n"
+        "\t\t\t(layer \"F.Cu\")\n\t\t\t(uuid \"" NEW "26\")\n\t\t\t(effects\n\t\t\t\t(font\n"
+        "\t\t\t\t\t(size 1 1)\n\t\t\t\t\t(thickness 0.15)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n";
+    const char *path = strstr(small_board, "\t\t(path");
+    const char *end = strstr(small_board, "\t)\n\t(segment");
+    const char *groups = strstr(small_board, "\t(group");
+    (void)snprintf(body, sizeof body, "%.*s%s%.*s%s%.*s%s%s", (int)(path - small_board),
+        small_board, field, (int)(end - path), path, nested ? zone : "", (int)(groups - end),
+        end, nested ? "" : zone, groups);
+    return open_body("", body);
+}
+
+/* refill_needed is true when a change can make the copper of a zone wrong. */
+static void test_refill(void)
+{
+    CpBoardOp edits[] = {move_by(NEW "20", MM, 0), move_by(NEW "30", MM, 0),
+        edit_of(CP_EDIT_DELETE, NEW "31"), text_edit(CP_EDIT_SET_NET, NEW "30", "VCC"),
+        edit_of(CP_EDIT_HIDE, NEW "26"), text_edit(CP_EDIT_SET_LAYER, NEW "23", "F.Cu"),
+        size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
+        size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
+        /* These do not touch copper. */
+        move_by(NEW "21", MM, 0), edit_of(CP_EDIT_HIDE, NEW "21"),
+        edit_of(CP_EDIT_LOCK, NEW "30"), size_edit(CP_EDIT_SET_LIMIT, NULL, 50000, 0),
+        size_edit(CP_EDIT_SET_LIMIT, NULL, MM, 0)};
+    const size_t copper = 8U;
+    edits[6].limit = CP_LIMIT_MIN_CLEARANCE;
+    edits[7].limit = CP_LIMIT_MIN_COPPER_EDGE_CLEARANCE;
+    edits[11].limit = CP_LIMIT_MASK_CLEARANCE;
+    edits[12].limit = CP_LIMIT_MIN_SILK_CLEARANCE;
+    project_text = project;
+    for (size_t round = 0U; round < 3U; ++round) {
+        if (round == 2U ? !open_body("", small_board) : !open_filled(round == 1U)) {
+            break;
+        }
+        for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+            if (round == 2U && i == 4U) {
+                continue;
+            }
+            check(plan(&edits[i], 1U) && batch.refill_needed == (round < 2U && i < copper),
+                  "the zones need a fill only after a change of copper");
+        }
+    }
+    project_text = NULL;
+}
+
+/* Edits that return to the old text are no change. */
+static void test_no_change(void)
+{
+    if (!open_filled(false)) {
+        return;
+    }
+    CpBoardOp edits[4] = {edit_of(CP_EDIT_HIDE, NEW "26"), edit_of(CP_EDIT_SHOW, NEW "26"),
+                          move_by(NEW "30", MM, 0), move_by(NEW "30", -MM, 0)};
+    check(plan(edits, 4U) && batch.count == 0U && batch.result == batch.base
+              && !batch.refill_needed,
+          "reverted edits are not listed");
+    CpBoardOp limit = size_edit(CP_EDIT_SET_LIMIT, NULL, 200000, 0);
+    limit.limit = CP_LIMIT_MIN_TRACK_WIDTH;
+    project_text = project;
+    check(plan(&limit, 1U) && batch.project_len == 0U, "a limit with its value from before");
+    limit.width++;
+    check(plan(&limit, 1U) && batch.project_len > 0U, "a limit with a new value");
+    project_text = NULL;
 }
 
 /* The absolute form: an object goes to a point or gets an angle. */
@@ -1129,6 +1325,14 @@ static void test_absolute(void)
     }
     edit.uuid = NEW "23";
     (void)refused(&edit, 1U, "edit_unsupported", 0U);
+    static const int64_t angles[] = {INT64_MAX, INT64_MIN, 360 * DEG + 1, -360 * DEG - 1};
+    for (size_t i = 0U; i < 8U; ++i) {
+        edit = turn_by(NEW "20", angles[i / 2U]);
+        edit.absolute = (bool)(i % 2U == 0U);
+        (void)refused(&edit, 1U, "invalid_angle", 0U);
+    }
+    edit = turn_by(NEW "20", 360 * DEG);
+    check(plan(&edit, 1U) && batch.count == 0U, "one turn is no change");
     edit = turn_by(NEW "20", 90 * DEG);
     edit.absolute = true;
     check(plan(&edit, 1U) && batch.result == batch.base, "a footprint with the angle already");
@@ -1278,7 +1482,20 @@ static void test_copy(const char *work)
     (void)snprintf(source, sizeof source, "%s/batch-source.kicad_pcb", work);
     (void)snprintf(copy, sizeof copy, "%s/batch-copy.kicad_pcb", work);
     (void)remove(copy);
-    if (!open_body("", small_board)) {
+    /* The copy reads the file in parts. The changes are near the start and the
+     * end of a longer board. */
+    static char body[BOARD_CAP / 2];
+    size_t used = 0U;
+    const char *track = strstr(small_board, "\t(segment");
+    (void)memcpy(body, small_board, (size_t)(track - small_board));
+    used = (size_t)(track - small_board);
+    for (int i = 0; i < 500; ++i) {
+        used += (size_t)snprintf(body + used, sizeof body - used,
+            "\t(segment\n\t\t(start %d 9)\n\t\t(end %d 9)\n\t\t(width 0.2)\n\t\t(layer \"B.Cu\")\n"
+            "\t\t(net \"VCC\")\n\t\t(uuid \"99999999-0000-4000-9000-%012d\")\n\t)\n", i, i + 1, i);
+    }
+    (void)snprintf(body + used, sizeof body - used, "%s", track);
+    if (!open_body("", body)) {
         return;
     }
     FILE *file = fopen(source, "wb");
@@ -1290,6 +1507,9 @@ static void test_copy(const char *work)
                           edit_of(CP_EDIT_DELETE, NEW "31"),
                           size_edit(CP_EDIT_SET_WIDTH, NEW "30", MM, 0)};
     CpBoardCopyRequest request = {source, copy, &board, board.hash, {0U, 0U, 0U}};
+    check(cp_board_copy_write_batch(&request, NULL, 0U, out, &error),
+          "a copy without a change");
+    (void)remove(copy);
     if (!apply(edits, 4U, "edit the board before its copy")) {
         return;
     }
@@ -1329,6 +1549,9 @@ int main(int argc, char **argv)
     test_setters();
     test_refusals();
     test_changed_board();
+    test_difference();
+    test_refill();
+    test_no_change();
     test_locks();
     test_replace();
     test_upright();

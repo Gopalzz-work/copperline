@@ -102,8 +102,8 @@ static void sort_items(CpDigestItem *items, size_t count)
 }
 
 /* An object without a UUID is known by its name and by its number among the
- * objects with this name. */
-static void add_item(CpBoardDigest *digest, CpObjectText object, size_t serial)
+ * objects with this name. Until number_items, place is used as the number. */
+static void add_item(CpBoardDigest *digest, CpObjectText object, size_t place)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
@@ -124,7 +124,21 @@ static void add_item(CpBoardDigest *digest, CpObjectText object, size_t serial)
         item->identity[0] = cp_board_hash_start();
         cp_hash_fnv1a_update(&item->identity[0],
             (const unsigned char *)object.data + walk.name.start, walk.name.len);
-        item->identity[1] = (uint64_t)serial;
+        item->identity[1] = (uint64_t)place;
+    }
+}
+
+/* The items are sorted, so the objects with one name are together and in the
+ * order of the board. */
+static void number_items(CpBoardDigest *digest)
+{
+    uint64_t name = 0U;
+    uint64_t number = 0U;
+    for (size_t i = 0U; i < digest->count && !digest->items[i].has_uuid; ++i) {
+        CpDigestItem *item = &digest->items[i];
+        number = i > 0U && item->identity[0] == name ? number + 1U : 0U;
+        name = item->identity[0];
+        item->identity[1] = number;
     }
 }
 
@@ -133,7 +147,6 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board)
     CpObjectText text = {board->data, board->len};
     CpObjectWalk walk;
     size_t start = 0U;
-    size_t names[CP_NAME_COUNT] = {0U};
     digest->board = cp_batch_hash(board);
     digest->count = 0U;
     digest->total = 0U;
@@ -147,12 +160,11 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board)
             start = walk.token.start;
         } else if (event == CP_WALK_CLOSE && walk.depth == 2U) {
             CpObjectSpan span = {start, walk.token.start + 1U};
-            CpObjectName name = walk.names[2];
-            add_item(digest, cp_object_part(text, span), names[name]);
-            names[name]++;
+            add_item(digest, cp_object_part(text, span), start);
         }
     }
     sort_items(digest->items, digest->count);
+    number_items(digest);
 }
 
 static void list_change(CpBoardDifference *difference, const CpDigestItem *item,
@@ -170,13 +182,61 @@ static void list_change(CpBoardDifference *difference, const CpDigestItem *item,
     }
 }
 
-/* Compare two objects with the same identity. */
-static void compare_content(CpBoardDifference *difference, const CpDigestItem *old,
-                            const CpDigestItem *new)
+/* The objects with one identity. Most are alone. */
+typedef struct {
+    const CpDigestItem *items;
+    size_t count;
+} Run;
+
+static Run next_run(const CpBoardDigest *digest, size_t start)
 {
-    if (old->content != new->content) {
-        list_change(difference, new, CP_BATCH_CHANGED);
+    Run run = {&digest->items[start], 0U};
+    while (start + run.count < digest->count
+           && same_identity(run.items, &run.items[run.count])) {
+        run.count++;
     }
+    return run;
+}
+
+/* Objects of a damaged board can share a UUID. Objects with equal content are
+ * the same. The others changed, and what is left was created or deleted. The
+ * items of a run are in the order of their content. */
+static void compare_runs(CpBoardDifference *difference, Run old, Run new)
+{
+    size_t left = 0U;
+    size_t right = 0U;
+    size_t gone = 0U;
+    size_t added = 0U;
+    while (left < old.count || right < new.count) {
+        bool old_first = (bool)(right >= new.count || (left < old.count
+            && old.items[left].content < new.items[right].content));
+        bool same = (bool)(left < old.count && right < new.count
+            && old.items[left].content == new.items[right].content);
+        gone += old_first ? 1U : 0U;
+        added += !old_first && !same ? 1U : 0U;
+        left += old_first || same ? 1U : 0U;
+        right += old_first ? 0U : 1U;
+    }
+    size_t changed = gone < added ? gone : added;
+    for (size_t i = 0U; i < changed; ++i) {
+        list_change(difference, new.items, CP_BATCH_CHANGED);
+    }
+    for (size_t i = changed; i < gone; ++i) {
+        list_change(difference, old.items, CP_BATCH_DELETED);
+    }
+    for (size_t i = changed; i < added; ++i) {
+        list_change(difference, new.items, CP_BATCH_CREATED);
+    }
+}
+
+/* The order of two runs: less than 0 when only the old board has the first
+ * identity, and more than 0 when only the new board has it. */
+static int compare_identity(Run old, Run new)
+{
+    if (old.count == 0U || new.count == 0U) {
+        return old.count > 0U ? -1 : 1;
+    }
+    return same_identity(old.items, new.items) ? 0 : compare_items(old.items, new.items);
 }
 
 void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *now,
@@ -190,19 +250,15 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
     difference->deleted = 0U;
     difference->complete = (bool)(before->total == before->count && now->total == now->count);
     while (left < before->count || right < now->count) {
-        const CpDigestItem *old = &before->items[left];
-        const CpDigestItem *new = &now->items[right];
-        if (left < before->count && right < now->count && same_identity(old, new)) {
-            compare_content(difference, old, new);
-            left++;
-            right++;
-        } else if (right >= now->count
-                   || (left < before->count && compare_items(old, new) < 0)) {
-            list_change(difference, old, CP_BATCH_DELETED);
-            left++;
-        } else {
-            list_change(difference, new, CP_BATCH_CREATED);
-            right++;
-        }
+        Run old = next_run(before, left);
+        Run new = next_run(now, right);
+        int order = compare_identity(old, new);
+        left += order <= 0 ? old.count : 0U;
+        right += order >= 0 ? new.count : 0U;
+        old.count = order <= 0 ? old.count : 0U;
+        new.count = order >= 0 ? new.count : 0U;
+        compare_runs(difference, old, new);
     }
+    difference->only_layout = (bool)(before->board != now->board && difference->complete
+        && difference->created + difference->changed + difference->deleted == 0U);
 }

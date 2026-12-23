@@ -382,6 +382,9 @@ static bool create_shape(const CpObjectSpec *spec, const CpObjectLayers *layers,
 
 static bool create_text(const CpObjectSpec *spec, CpText *out, CpError *error)
 {
+    if (!cp_object_angle_valid(spec->angle)) {
+        return invalid(error, "invalid_angle", "The angle is more than one turn.");
+    }
     if (spec->text == NULL || spec->text[0] == '\0' || spec->size <= 0 || spec->width <= 0
         || spec->width >= spec->size) {
         return invalid(error, "invalid_text",

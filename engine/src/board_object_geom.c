@@ -112,6 +112,11 @@ bool cp_object_angle_parse(const char *text, size_t len, int64_t *angle)
     return true;
 }
 
+bool cp_object_angle_valid(int64_t angle)
+{
+    return (bool)(angle >= -CP_OBJECT_TURN && angle <= CP_OBJECT_TURN);
+}
+
 int64_t cp_object_angle_turn(int64_t angle)
 {
     int64_t rest = angle % CP_OBJECT_TURN;

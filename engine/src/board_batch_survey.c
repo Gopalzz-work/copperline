@@ -160,18 +160,20 @@ static void add_key(CpBoardBatch *batch, const char *value, bool net)
 }
 
 /* Keep the quoted name in the memory of the batch, with a null byte. */
-static void add_net(CpBoardBatch *batch, const char *net)
+static bool add_net(CpBoardBatch *batch, const char *net)
 {
     CpText *memory = &batch->memory;
     const char *value = memory->data + memory->len;
     if (net == NULL || net[0] == '\0') {
-        return;
+        return true;
     }
     cp_object_quoted_add(memory, net);
-    if (!memory->failed) {
-        memory->len++;
-        add_key(batch, value, true);
+    if (memory->failed) {
+        return false;
     }
+    memory->len++;
+    add_key(batch, value, true);
+    return true;
 }
 
 bool cp_batch_collect(CpBatchPlanner *planner)
@@ -181,15 +183,20 @@ bool cp_batch_collect(CpBatchPlanner *planner)
     for (size_t i = 0U; i < planner->request->edit_count; ++i) {
         const CpBoardOp *edit = &planner->request->edits[i];
         const char *uuid = edit->uuid;
+        bool space = true;
         planner->edit = i;
         if (edit->kind == CP_EDIT_CREATE) {
             uuid = edit->create == NULL ? NULL : edit->create->uuid;
-            add_net(batch, edit->create == NULL ? NULL : edit->create->net);
+            space = add_net(batch, edit->create == NULL ? NULL : edit->create->net);
         } else if (edit->kind == CP_EDIT_SET_NET) {
-            add_net(batch, edit->text);
+            space = add_net(batch, edit->text);
         } else if (uuid == NULL && edit->kind != CP_EDIT_SET_LIMIT) {
             return cp_batch_refuse(planner->error, "object_missing",
                                    "The edit does not name an object.");
+        }
+        if (!space) {
+            return cp_batch_refuse(planner->error, "limit_exceeded",
+                "The edits need more memory than the batch has. Use smaller batches.");
         }
         if (uuid != NULL) {
             add_key(batch, uuid, false);
@@ -265,8 +272,9 @@ bool cp_batch_survey(CpBatchPlanner *planner)
             visit_value(planner->batch, &walk, board, object.start);
         } else if (event == CP_WALK_OPEN) {
             object.start = walk.depth == 2U ? walk.token.start : object.start;
-            survey->filled = (bool)(survey->filled || (walk.depth == 3U
-                && walk.names[2] == CP_NAME_ZONE && walk.names[3] == CP_NAME_FILLED_POLYGON));
+            survey->filled = (bool)(survey->filled || (walk.depth >= 3U
+                && walk.names[walk.depth - 1U] == CP_NAME_ZONE
+                && walk.names[walk.depth] == CP_NAME_FILLED_POLYGON));
         } else if (walk.depth == 2U) {
             object.end = walk.token.start + 1U;
             end_object(survey, walk.names[2], object);
