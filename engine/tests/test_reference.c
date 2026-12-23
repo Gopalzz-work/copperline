@@ -563,6 +563,7 @@ static void test_circuit_forms(TestState *t)
         "\"statement\": \"Synthetic\", \"digest\": \"%s\"},";
     static const char *const cases[][3] = {
         {"2026-13-01", "fnv1a64:0000000000000000", "review.date"},
+        {"2026-02-30", "fnv1a64:0000000000000000", "review.date"},
         {"2026-2-3", "fnv1a64:0000000000000000", "review.date"},
         {"2026-02-28", "fnv1a64:00", "review.digest"}};
     check_cond(t, (bool)(replace_after(g_circuit, "\"id\": \"vref\"",

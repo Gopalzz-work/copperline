@@ -529,9 +529,10 @@ static bool read_sources(const Loader *l)
     return true;
 }
 
-/* YYYY-MM-DD with a month of 1 to 12 and a day of 1 to 31. */
+/* YYYY-MM-DD with a day that the month can have. */
 static bool date_ok(const char *date)
 {
+    static const int days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     const char *form = "0000-00-00";
     for (size_t i = 0U; i < 11U; ++i) {
         bool digit = (bool)(date[i] >= '0' && date[i] <= '9');
@@ -541,7 +542,8 @@ static bool date_ok(const char *date)
     }
     int month = ((date[5] - '0') * 10) + (date[6] - '0');
     int day = ((date[8] - '0') * 10) + (date[9] - '0');
-    return (bool)(month >= 1 && month <= 12 && day >= 1 && day <= 31);
+    return (bool)(month >= 1 && month <= 12 && day >= 1
+                  && day <= days[month - 1]);
 }
 
 static bool read_review(const Loader *l)
