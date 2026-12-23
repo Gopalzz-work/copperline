@@ -827,10 +827,16 @@ static bool select_paper(Detail *t)
         "The detail layout does not fit on the permitted paper at the normal text size. Select a larger paper, or divide the group into smaller groups.");
 }
 
-/* The style with at most this number of stages in one path. */
+/* The size of the paths in one trial: the stages in one path, and the parts at
+ * its side. */
+typedef struct {
+    size_t stages;
+    bool sides;
+} Trial;
+
 static bool put_detail(Detail *t, const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
                        CpLayout *layout, CpSchemError *error,
-                       size_t max_stages)
+                       const Trial *trial)
 {
     static const char *const note[3] = {"flow", "",
         "Signals go from left to right. Wires with the same name are connected."};
@@ -843,7 +849,8 @@ static bool put_detail(Detail *t, const CpSchematic *design, size_t sheet, // NO
     t->paths.sheet = sheet;
     t->paths.rails = t->rails;
     t->paths.bank = &t->bank;
-    t->paths.max_stages = max_stages;
+    t->paths.max_stages = trial->stages;
+    t->paths.with_sides = trial->sides;
     cp_layout_start(layout, 0U);
     find_rails(t);
     cp_flow_start(&t->paths);
@@ -863,14 +870,16 @@ bool cp_layout_detail(const CpSchematic *design, size_t sheet,
         || sheet >= design->sheet_count) {
         return false;
     }
-    /* Long paths need a wide paper, so the next trial has shorter ones, and the
+    /* Long paths need a wide paper, so the next trials have smaller ones, and the
      * last one has no path. */
-    static const size_t stages[] = {CP_PATH_MAX_STAGES, 3U, 1U, 0U};
-    const size_t count = sizeof stages / sizeof stages[0];
+    static const Trial trials[] = {
+        {CP_PATH_MAX_STAGES, true}, {3U, true}, {CP_PATH_MAX_STAGES, false},
+        {3U, false}, {1U, true}, {1U, false}, {0U, false}};
+    const size_t count = sizeof trials / sizeof trials[0];
     for (size_t i = 0U; i < count; ++i) {
         cp_zero_bytes(error, sizeof *error);
         if (put_detail(&detail_state, design, sheet, layout, error,
-                       stages[i])) {
+                       &trials[i])) {
             return true;
         }
     }

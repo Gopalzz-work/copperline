@@ -630,9 +630,8 @@ static void test_paths(TestState *state)
     for (size_t i = 0U; i < 4U; ++i) {
         check_cond(state, (bool)(labels_of(filtered[i], 0U, false) == 1U
             && labels_of(filtered[i], 180U, false) == 0U), "name of a joint");
-        /* The other label is at the test point. */
-        check_cond(state, (bool)(labels_of(outputs[i], 180U, false) == 1U),
-                   "no label at the feedback");
+        check_cond(state, (bool)(labels_of(outputs[i], 180U, false) == 0U),
+                   "no label at the feedback and at the test point");
         check_cond(state, (bool)(labels_of(inputs[i], 180U, true) == 1U
             && port_of(inputs[i])->x == port_of(inputs[0])->x
             && port_of(inputs[i])->x < unit_of("R1")->x), "port of a channel");
@@ -701,7 +700,7 @@ static void test_feedback(TestState *state)
                "feedback to two pins");
     check_text(state, harness_run(), "", "feedback to two pins");
     check_cond(state, (bool)(wires_of(LOOP) == 3U && wires_of(JOINT) == 3U
-        && labels_of("OUT1", 180U, false) == 2U), "label of a feedback");
+        && labels_of("OUT1", 180U, false) == 1U), "label of a feedback");
     check_cond(state, (bool)(start_stage() && move_pin("in_r2_2", "out1")),
                "feedback to the filter");
     check_text(state, harness_run(), "", "feedback to the filter");
@@ -725,7 +724,7 @@ static void test_regions(TestState *state)
 {
     const CpLayout *l = &harness.layout;
     static const char *const headings[] = {"Signal paths", "Reference voltage",
-        "Interface", "Supply pins and bypass", "Bias", "Test points"};
+        "Interface", "Supply pins and bypass"};
     for (size_t i = 0U; i < sizeof headings / sizeof headings[0]; ++i) {
         const CpLayoutText *text = text_of(headings[i]);
         check_cond(state, (bool)(text->role == CP_TEXT_HEADING && text->bold

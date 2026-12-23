@@ -76,6 +76,8 @@ typedef struct {
     size_t sheet;
     const bool *rails;
     size_t max_stages;
+    /* Put parts at the side of the paths. */
+    bool with_sides;
     CpBankSet *bank;
     CpBankRange ranges[CP_CIRCUIT_MAX_COMPONENTS];
     size_t range_count;

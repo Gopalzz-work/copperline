@@ -7,7 +7,8 @@
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
 
-enum { JOINT = 40, LOOP = 41, LEFT = 180, RIGHT = 0 };
+/* SEARCHED is the first number of the wires of the wire search. */
+enum { JOINT = 40, LOOP = 41, SEARCHED = 64, LEFT = 180, RIGHT = 0 };
 
 /* nets has one name for each pin, and "-" for an open pin. A name of a part that
  * starts with J is on the root sheet, and its nets are the ports of the sheet
@@ -26,6 +27,8 @@ static const struct {
     {"r", "resistor.json", NULL},
     {"c", "capacitor.json", NULL},
     {"h", "header.json", NULL},
+    {"tp", "test-point.json", NULL},
+    {"reg", "mcp1700-sot23.json", NULL},
     {"sensor", "no-stock-sensor.json", NULL},
     {"driver", "driver.json",
      "{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}"},
@@ -224,6 +227,18 @@ static size_t wires_of(unsigned part)
     size_t count = 0U;
     for (size_t i = 0U; i < l->wire_count; ++i) {
         count += l->wires[i].owner.part == part ? 1U : 0U;
+    }
+    return count;
+}
+
+/* The pieces of a net: each one has a name. The name of a port is not for a
+ * piece. */
+static size_t names_of(const char *net)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < harness.layout.label_count; ++i) {
+        const CpLayoutLabel *label = &harness.layout.labels[i];
+        count += !label->port && same_net(label->net, net) ? 1U : 0U;
     }
     return count;
 }
@@ -479,11 +494,8 @@ static void test_two_poles(void)
         {"U1", "amp", "OUT1 OUT1 G GND GND X X V5"},
         {NULL, NULL, NULL}};
     (void)draw("filter with two poles", parts, "");
-    size_t names = 0U;
-    for (size_t i = 0U; i < harness.layout.label_count; ++i) {
-        names += same_net(harness.layout.labels[i].net, "F") ? 1U : 0U;
-    }
-    check_cond((bool)(comes_in("IN1") && goes_out("OUT1") && names == 1U
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT1")
+                      && names_of("F") == 1U
                       && wires_of(JOINT) == 1U), "one connected path");
 }
 
@@ -741,6 +753,35 @@ static bool outputs_leave(const Part *parts)
     return true;
 }
 
+/* No wire of the search is in the body of a part or on its edge. */
+static bool wires_clear(void)
+{
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        const CpLayoutWire *w = &l->wires[i];
+        for (size_t k = 0U; w->owner.part >= SEARCHED && k < l->item_count; ++k) {
+            if (l->items[k].kind != CP_ITEM_UNIT) {
+                continue;
+            }
+            const CpSchemBox body = cp_layout_body_box(&harness.design,
+                                                       &l->items[k]);
+            const int64_t left = w->x1 < w->x2 ? w->x1 : w->x2;
+            const int64_t right = w->x1 < w->x2 ? w->x2 : w->x1;
+            const int64_t top = w->y1 < w->y2 ? w->y1 : w->y2;
+            const int64_t bottom = w->y1 < w->y2 ? w->y2 : w->y1;
+            if (left < body.right && right > body.left && top <= body.bottom
+                && bottom >= body.top && top == bottom) {
+                return false;
+            }
+            if (top < body.bottom && bottom > body.top && left <= body.right
+                && right >= body.left && left == right) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* Each circuit gives a drawing that keeps its nets, for each order of the pins
  * and each place of the ports. */
 static void test_random(unsigned first, unsigned rounds) // NOLINT(bugprone-easily-swappable-parameters)
@@ -773,6 +814,7 @@ static void test_random(unsigned first, unsigned rounds) // NOLINT(bugprone-easi
         (void)snprintf(name, sizeof name, "random circuit %u", round);
         (void)draw(name, parts, "");
         check_cond(outputs_leave(parts), "output at the left end");
+        check_cond(wires_clear(), "wire on a body");
         joints += wires_of(JOINT);
     }
     circuit_name = "random circuits";
@@ -798,6 +840,99 @@ static void test_supply_heading(void)
     check_cond((bool)(has_text("Signal paths") && has_text("Supply bypass")
                       && !has_text("Supply pins and bypass")),
                "heading without supply pins");
+}
+
+/* A pull resistor, a test point and a connector hang on the wires of the path,
+ * and each net has its name once. */
+static void test_side_parts(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+        {"R1", "r", "IN1 F1"}, {"C1", "c", "F1 GND"},
+        {"R2", "r", "OUT1 V5"}, {"TP1", "tp", "F1"}, {"TP2", "tp", "OUT1"},
+        {"U1", "amp", "OUT1 OUT1 F1 GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    static const Part terminals[] = {
+        {"J1", "h", "OUT1 V5 GND - - - - -"},
+        {"CN1", "h", "S1 GND - - - - - -"},
+        {"R1", "r", "S1 F1"}, {"C1", "c", "F1 GND"},
+        {"U1", "amp", "OUT1 OUT1 F1 GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("parts at the side", parts, "");
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT1")
+        && names_of("IN1") == 1U && names_of("OUT1") == 1U
+        && names_of("F1") == 1U), "one name for each net");
+    check_cond((bool)(!has_text("Bias") && !has_text("Test points")),
+               "no section without parts");
+    (void)draw("connector at the input", terminals, "");
+    check_cond((bool)(names_of("S1") == 1U && names_of("F1") == 1U
+        && goes_out("OUT1") && !has_text("Connectors")
+        && unit_of("CN1", 1U)->x < unit_of("U1", 1U)->x),
+        "wire from the connector");
+}
+
+/* A connector of two channels stays in its section, and a part that hangs on two
+ * paths too. */
+static void test_shared_parts(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "OUT1 OUT2 V5 GND - - - -"},
+        {"CN1", "h", "S1 S2 GND - - - - -"},
+        {"R1", "r", "S1 F1"}, {"C1", "c", "F1 GND"},
+        {"R2", "r", "S2 F2"}, {"C2", "c", "F2 GND"},
+        {"U1", "amp", "OUT1 OUT1 F1 GND F2 OUT2 OUT2 V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("connector of two channels", parts, "");
+    check_cond((bool)(names_of("S1") == 2U && names_of("S2") == 2U
+        && has_text("Connectors") && unit_of("R1", 1U)->x
+        == unit_of("R2", 1U)->x), "equal channels and a separate connector");
+}
+
+/* The ports of a sheet with a connector only are at its pins. */
+static void test_connector_ports(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "A1 LONG_NAME_B A3 V5 GND - - -"},
+        {"CN1", "h", "A1 LONG_NAME_B A3 V5 GND - - -"},
+        {NULL, NULL, NULL}};
+    (void)draw("connector with ports", parts, "");
+    check_cond((bool)(names_of("A1") == 1U && names_of("LONG_NAME_B") == 1U
+        && names_of("A3") == 1U && comes_in("A1")
+        && comes_in("LONG_NAME_B") && comes_in("A3")),
+        "a wire from each port to its pin");
+}
+
+/* On the sheet of a regulator, its supplies are signals, with their
+ * capacitors. */
+static void test_regulator(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "VIN V5 GND - - - - -"},
+        {"C1", "c", "VIN GND"}, {"C2", "c", "V5 GND"},
+        {"U1", "reg", "GND V5 VIN"},
+        {NULL, NULL, NULL}};
+    (void)draw("regulator", parts, "");
+    check_cond((bool)(names_of("VIN") == 1U && names_of("V5") == 1U
+        && comes_in("VIN") && goes_out("V5")
+        && unit_of("C1", 1U)->x < unit_of("U1", 1U)->x
+        && unit_of("C2", 1U)->x > unit_of("U1", 1U)->x),
+        "input, regulator, output");
+}
+
+/* The resistors of the gain join the feedback, also with an output that goes to
+ * a filter. */
+static void test_joined_feedback(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "IN1 M1 V5 GND - - - -"},
+        {"R1", "r", "OUT1 FB1"}, {"R2", "r", "FB1 GND"},
+        {"R3", "r", "OUT1 M1"}, {"C1", "c", "M1 GND"},
+        {"U1", "amp", "OUT1 FB1 IN1 GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("gain and an output filter", parts, "");
+    check_cond((bool)(names_of("OUT1") == 1U && names_of("FB1") == 1U
+        && comes_in("IN1") && goes_out("M1") && names_of("M1") == 1U),
+        "one name for each net");
 }
 
 /* The arguments are the first random circuit and the number of circuits. */
@@ -827,6 +962,11 @@ int main(int argc, char **argv)
     test_group();
     test_small_paper();
     test_supply_heading();
+    test_side_parts();
+    test_shared_parts();
+    test_connector_ports();
+    test_regulator();
+    test_joined_feedback();
     test_random(first, rounds);
     (void)printf("schematic path: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

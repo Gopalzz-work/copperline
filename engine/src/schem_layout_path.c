@@ -18,7 +18,8 @@ enum {
     SIDE_LEFT = 0,
     SIDE_RIGHT = 1,
     ANGLE_RIGHT = 0,
-    ANGLE_LEFT = 180
+    ANGLE_LEFT = 180,
+    ANGLE_UP = 90
 };
 
 /* One path in work. start and end are the elements of its last stage. links
@@ -541,6 +542,18 @@ static void add_port(Ports *ports, const Port *port)
     ports->count++;
 }
 
+/* A regulator can have its input at the top. One port can be at this height. */
+static bool comes_from_top(const Draw *w, const CpLayoutLabel *label,
+                           const Ports *ports)
+{
+    size_t i = 0U;
+    while (i < ports->count && ports->items[i].y != label->y) {
+        i++;
+    }
+    return (bool)(w->path->source && label->angle == (unsigned)ANGLE_UP
+                  && i == ports->count);
+}
+
 /* The names at one end of the path that get a port. */
 static void find_ports(const Draw *w, size_t side, Ports *ports)
 {
@@ -552,7 +565,8 @@ static void find_ports(const Draw *w, size_t side, Ports *ports)
         const CpLayoutLabel *label = &l->labels[i];
         const Port port = {label->net, side, label->y};
         if (label->angle != (left ? (unsigned)ANGLE_LEFT
-                                  : (unsigned)ANGLE_RIGHT)) {
+                                  : (unsigned)ANGLE_RIGHT)
+            && !(left && comes_from_top(w, label, ports))) {
             continue;
         }
         add_lead(w, side, label->net, label->x);
@@ -1077,7 +1091,9 @@ void cp_path_find(CpPathSet *set)
     set->path_count = 0U;
     set->last_id = 0;
     start_all(set, false);
-    attach_all(set);
+    if (set->with_sides) {
+        attach_all(set);
+    }
     remove_alone(set);
     start_all(set, true);
     match_all(set);

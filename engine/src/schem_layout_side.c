@@ -4,6 +4,7 @@
 
 enum {
     MAX_STEPS = 28,
+    ROUNDS = 4,
     /* The new wires of a part and of a connector, first for a direct
      * connection and then for a longer one. */
     PART_WIRES = 2,
@@ -12,7 +13,13 @@ enum {
     ANGLE_LEFT = 180
 };
 
-typedef enum { PLACE_ABOVE = 0, PLACE_BELOW, PLACE_LEVEL } Place;
+/* A place under the wire has its pin at the end of an upright wire. */
+typedef enum {
+    PLACE_ABOVE = 0,
+    PLACE_BELOW,
+    PLACE_LEVEL,
+    PLACE_UNDER
+} Place;
 
 /* The part in work. from is its first element. x and y are the end of its wire.
  * sign is the direction away from the path. top and bottom are the limits of the
@@ -315,6 +322,11 @@ static void find_shift(const Side *p, int step, int64_t *dx, int64_t *dy)
         *dy = p->line - p->y;
         return;
     }
+    if (p->place == PLACE_UNDER) {
+        *dx = x - p->x;
+        *dy = up(p->bottom + CP_LAYOUT_PITCH - p->box.top);
+        return;
+    }
     if (p->side->bank || p->place == PLACE_ABOVE) {
         *dx = x - p->x;
         *dy = p->place == PLACE_ABOVE ? p->top - CP_LAYOUT_PITCH - p->y
@@ -366,6 +378,27 @@ static bool join_part(Side *p, const CpPath *path, size_t trial)
     return true;
 }
 
+/* A wire of the path is not on the body of the new part or on its edge. */
+static bool is_clear(const Side *p)
+{
+    const CpLayout *l = p->layout;
+    for (size_t i = p->from.item; i < l->item_count; ++i) {
+        const CpSchemBox body = cp_layout_body_box(p->set->design,
+                                                   &l->items[i]);
+        for (size_t k = 0U; k < p->from.wire; ++k) {
+            const CpLayoutWire *w = &l->wires[k];
+            const bool beside = (bool)((w->x1 < body.left && w->x2 < body.left)
+                || (w->x1 > body.right && w->x2 > body.right));
+            const bool over = (bool)((w->y1 < body.top && w->y2 < body.top)
+                || (w->y1 > body.bottom && w->y2 > body.bottom));
+            if (!beside && !over) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSchemError error;
@@ -377,7 +410,7 @@ static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NO
     cp_zero_bytes(&error, sizeof error);
     return (bool)(cp_layout_check(p->set->design, p->set->sheet, p->layout,
                                   &error)
-                  && join_part(p, path, trial));
+                  && is_clear(p) && join_part(p, path, trial));
 }
 
 bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
@@ -392,13 +425,18 @@ bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
     if (!find_lines(&p)) {
         return false;
     }
-    for (int step = 0; step < 2 * MAX_STEPS; ++step) {
+    for (int step = 0; step < ROUNDS * MAX_STEPS; ++step) {
+        const int round = step / MAX_STEPS;
         if (!prepare(&p)) {
             break;
         }
-        if (try_place(&p, path, step % MAX_STEPS,
-                      (size_t)(step / MAX_STEPS))) {
-            return true;
+        /* The odd rounds are for a part that has no place in the line of the
+         * wire. */
+        if (round % 2 == 0 || p.place == PLACE_LEVEL) {
+            p.place = round % 2 == 0 ? p.place : PLACE_UNDER;
+            if (try_place(&p, path, step % MAX_STEPS, (size_t)(round / 2))) {
+                return true;
+            }
         }
         cp_layout_copy(p.layout, &saved_layout);
     }
