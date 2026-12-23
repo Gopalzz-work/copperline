@@ -23,8 +23,8 @@ enum {
     CP_OBL_MAX_DECISIONS = 4096,
     CP_OBL_OBJECTS_EACH = 64,
     CP_OBL_LIMITS_EACH = 8,
-    CP_OBL_MAX_INPUTS = 2048,
-    CP_OBL_INPUTS_EACH = 4,
+    CP_OBL_MAX_INPUTS = 1536,
+    CP_OBL_INPUTS_EACH = 6,
     CP_OBL_TEXT_CAP = 256,
     CP_OBL_UUID_CAP = 40,
     CP_OBL_PIN_CAP = 32,
@@ -377,6 +377,14 @@ typedef struct {
     const char *path;
 } CpOblObject;
 
+/* Who gave an obligation, a limit or an input. */
+typedef enum {
+    CP_OBL_ORIGIN_ENGINE = 0,
+    CP_OBL_ORIGIN_AGENT = 1,
+    CP_OBL_ORIGIN_HANDOFF = 2,
+    CP_OBL_ORIGIN_COUNT = 3
+} CpOblOrigin;
+
 /* In order of precedence. A limit of the profile is never in an obligation. */
 typedef enum {
     CP_OBL_SOURCE_DATASHEET = 0,
@@ -388,33 +396,32 @@ typedef enum {
 
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
- * time. After a change of the stackup, the limit is outdated. It is 0 for all
- * other limits. */
+ * time. After a change of the stackup, or if the stackup is not known, the
+ * limit is outdated. It is 0 for all other limits. The set writes origin, so a
+ * caller leaves it 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
     uint64_t stackup;
+    CpOblOrigin origin;
     char evidence[CP_OBL_TEXT_CAP];
 } CpOblStated;
 
 /* One value that the checker needs. op_case names the operating case of the
- * design. Without a source, the obligation stays NOT CHECKED. */
+ * design. Without a source, the obligation stays NOT CHECKED. The set writes
+ * origin and keeps one value of each kind from each origin. */
 typedef struct {
     CpOblInputKind kind;
     CpOblSourceKind source;
     int64_t value;
+    CpOblOrigin origin;
     char op_case[CP_OBL_ID_CAP];
     char evidence[CP_OBL_TEXT_CAP];
 } CpOblInput;
 
-typedef enum {
-    CP_OBL_ORIGIN_ENGINE = 0,
-    CP_OBL_ORIGIN_AGENT = 1,
-    CP_OBL_ORIGIN_HANDOFF = 2,
-    CP_OBL_ORIGIN_COUNT = 3
-} CpOblOrigin;
-
-/* match says why the circuit needs the obligation. unconfirmed: it comes from
+/* match says why the circuit needs the obligation. It also names the part
+ * numbers and values, so that another part in the same place gives another
+ * match and ends the decisions about the old one. unconfirmed: it comes from
  * a board without an approved schematic, so an engineer must accept it. An
  * obligation is "open" without a limit: the state is then NOT CHECKED and the
  * reply asks for one. */
@@ -440,7 +447,8 @@ typedef struct {
     bool mandatory;
     bool unconfirmed;
     bool withdrawn; /* A limit was taken back. */
-    uint64_t key;   /* The rule and the objects. */
+    bool matched;   /* match is from the engine. */
+    uint64_t key;   /* The rule and the objects. See cp_obl_add. */
     size_t first_object;
     size_t object_count;
     size_t limits[CP_OBL_LIMITS_EACH];
@@ -542,10 +550,22 @@ void cp_obl_init(CpOblSet *set);
 
 /* Add one obligation. If the set has one with the same rule and objects, give
  * its number. The order of the objects and the labels do not count, but the
- * roles do. The second draft can only add to it: it can make the obligation
- * mandatory and add limits. unconfirmed becomes that of a draft of the engine
- * or the handoff. Thus a second recognition changes nothing, and it does not
- * bring back what an engineer removed. */
+ * roles do. For CP_OBL_GENERAL_PERSON_CHECK the statement also counts, because
+ * it is the check. No draft makes an obligation optional.
+ *
+ * A draft of an agent then only adds limits and inputs. A draft of the engine
+ * or the handoff is the current design. It replaces all limits and inputs that
+ * the same origin gave before, also those that it does not have any more. The
+ * result is then advisory, as after cp_obl_withdraw_limit. Thus give all
+ * limits and inputs of one origin in one draft. statement and unconfirmed come
+ * from the handoff, or else from the engine, or else from an agent. match
+ * comes from the engine, or else in the same order.
+ *
+ * An equal draft changes nothing. Each other draft ends the proof of all
+ * decisions about the obligation, also of a removal.
+ *
+ * Use the kinds of a board for a part that is on the board, and the symbol
+ * kinds only before that. The two kinds do not merge. */
 bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
                 uint32_t *number, CpError *error);
 /* Say that the recognition and the import of the handoff added all obligations
@@ -560,8 +580,9 @@ void cp_obl_derived(CpOblSet *set, uint64_t design_hash);
  * advisory until an engineer accepts the obligation with this limit. */
 bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
                         const CpOblStated *stated, CpError *error);
-/* Give a value that the checker needs. It replaces one of the same kind. The
- * result is advisory until an engineer accepts the obligation with it. */
+/* Give a value that the checker needs, as an agent. It replaces an earlier one
+ * of an agent. It does not replace a value of the design: cp_obl_input selects.
+ * The result is advisory until an engineer accepts the obligation with it. */
 bool cp_obl_state_input(CpOblSet *set, uint32_t number,
                         const CpOblInput *input, CpError *error);
 /* Take back a limit with a mistake in it. The result is also advisory until
@@ -586,7 +607,9 @@ bool cp_obl_restore(CpOblSet *set, uint32_t number, CpError *error);
 
 /* Return the position, or the number of obligations if it is not there. */
 size_t cp_obl_find(const CpOblSet *set, uint32_t number);
-/* Return the input, or NULL if no source gave it. */
+/* Return the input, or NULL if no source gave it. The better source wins, as
+ * for a limit. If they are equal, the handoff wins over the engine, and the
+ * engine over an agent. */
 const CpOblInput *cp_obl_input(const CpOblSet *set, const CpObligation *item,
                                CpOblInputKind kind);
 const CpOblObject *cp_obl_object(const CpOblSet *set,
