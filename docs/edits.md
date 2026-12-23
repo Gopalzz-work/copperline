@@ -64,7 +64,7 @@ The default directory is `<project>.copperline-preview`, next to the project.
 
 A new preview replaces an earlier one only at the default place, and only if Copperline made it, nobody changed it, and no KiCad editor has it open. Each other existing directory, file or link gives `preview_exists` or `preview_in_use`, and it stays as it is. The directory cannot be in the project or in the libraries of KiCad (`invalid_preview`).
 
-The digest covers the bytes of all files of the project, of the baseline, of the proposal and of the staged project, the request with its scope and decisions, the report, the state, and the version, the commit and the libraries of KiCad. The files that only the KiCad window uses are not in it: `*.kicad_prl`, `*.lck`, `fp-info-cache` and the backups.
+The digest covers the bytes of all files of the project, of the baseline, of the proposal and of the staged project, the request with its scope and decisions, the report, the state, and the version, the commit and the libraries of KiCad. The files that only the KiCad window uses are not in it: `*.kicad_prl`, `*.lck`, `fp-info-cache` and `<project>-backups/*.zip`. A sheet with such a name is refused (`unsupported_sheet_name`).
 
 ## What can be refused at the apply
 

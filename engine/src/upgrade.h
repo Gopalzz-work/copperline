@@ -129,6 +129,10 @@ bool cp_upgrade_has_build(const CpUpgrade *upgrade, const CpPreviewTool *tool);
 bool cp_upgrade_choose_target(CpUpgrade *upgrade);
 /* Refuse a project with the lock file of an open editor. */
 bool cp_upgrade_check_lock(CpUpgrade *upgrade, const CpProjectFiles *files);
+/* Refuse a project with an interrupted transaction. */
+bool cp_upgrade_is_settled(CpUpgrade *upgrade);
+/* Read a project with the KiCad at source_index. */
+bool cp_upgrade_read_recorded(CpUpgrade *upgrade, const char *directory);
 /* A path next to the project directory: its name and the suffix. */
 bool cp_upgrade_sibling(const CpUpgrade *upgrade, const char *suffix,
                         char out[CP_PATH_CAP]);

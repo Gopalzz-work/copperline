@@ -164,7 +164,7 @@ static void add_success(const CpUpgrade *u, CpText *out)
         if (u->source_tool.version[0] != '\0') {
             cp_text_add(out, ", and its KiCad ");
             cp_text_add(out, u->source_tool.version);
-            cp_text_add(out, " can read it");
+            cp_text_add(out, " read it");
         } else {
             cp_text_add(out, ". It has no recorded KiCad, so use the one that you had before");
         }

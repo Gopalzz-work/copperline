@@ -48,18 +48,29 @@ bool cp_project_file_is_lock(const char *name)
                   && ends_with(name, ".lck"));
 }
 
+/* KiCad keeps its backups as "<project>-backups/<name>.zip". Each other file
+ * there can be a part of the design. */
+static bool is_backup(const char *name)
+{
+    static const char tail[] = "-backups";
+    const size_t length = sizeof tail - 1U;
+    const size_t end = (size_t)(base_of(name) - name);
+    bool good = (bool)(end > length + 1U && ends_with(name, ".zip"));
+    for (size_t i = 0U; i < length && good; ++i) {
+        good = (bool)(name[end - 1U - length + i] == tail[i]);
+    }
+    for (size_t i = 0U; i + 1U < end && good; ++i) {
+        good = (bool)(name[i] != '/');
+    }
+    return good;
+}
+
 bool cp_project_file_is_local(const char *name)
 {
     return (bool)(name != NULL
                   && (cp_project_file_is_lock(name)
-                      || ends_with(name, ".kicad_prl")
+                      || is_backup(name) || ends_with(name, ".kicad_prl")
                       || cp_text_is(base_of(name), "fp-info-cache")));
-}
-
-/* KiCad keeps its backups in "<project>-backups". */
-static bool is_local_directory(const char *name)
-{
-    return ends_with(name, "-backups");
 }
 
 bool cp_project_file_hash(const char *root, const char *path,
@@ -167,8 +178,7 @@ static bool add_entry(Walk *walk, CpProjectFiles *files, const char *root, // NO
                       "An entry of the project is a link or reparse point.");
     }
     if (kind == CP_ENTRY_DIR) {
-        return is_local_directory(name) ? true
-                                        : add_directory(walk, name, error);
+        return add_directory(walk, name, error);
     }
     return kind == CP_ENTRY_FILE
         ? add_file(walk, files, root, name, path, error)
@@ -222,6 +232,38 @@ static void sort_files(CpProjectFiles *files)
                       sizeof files->hashes[0]);
         }
     }
+}
+
+static char lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+
+/* A file system can ignore the case of letters. */
+static bool same_file(const char *left, const char *right)
+{
+    size_t i = 0U;
+    while (left[i] != '\0' && lower(left[i]) == lower(right[i])) {
+        i++;
+    }
+    return (bool)(lower(left[i]) == lower(right[i]));
+}
+
+bool cp_project_files_have_sheets(const CpProjectFiles *files,
+                                  const CpContext *context, CpError *error)
+{
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        size_t k = 0U;
+        while (k < files->count
+               && !same_file(files->names[k], context->sheets[i].file)) {
+            k++;
+        }
+        if (k == files->count) {
+            return refuse(error, "unsupported_sheet_name",
+                "A sheet of the project has the name of a local file of the KiCad window, so its content cannot be checked.");
+        }
+    }
+    return true;
 }
 
 static void make_digest(CpProjectFiles *files)

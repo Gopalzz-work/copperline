@@ -71,7 +71,7 @@ static bool check_confirmation(CpUpgrade *u)
 static bool check_source(CpUpgrade *u)
 {
     if (!cp_project_files_read(u->directory, &u->files, &u->error)
-        || !cp_upgrade_check_lock(u, &u->files)) {
+        || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
         return false;
     }
     return (bool)(cp_text_is(u->files.digest, u->binding.source)
@@ -122,6 +122,11 @@ static bool check_preview(CpUpgrade *u)
         || !cp_text_is(u->staged.digest, b->output)) {
         return stale(u, "preview_changed",
             "A file of the staged project is not that of the preview.");
+    }
+    if (u->staged.lock[0] != '\0') {
+        return cp_upgrade_refuse(u, CP_STATUS_INPUT, "preview_open",
+            "A KiCad editor has the project of the preview open.",
+            "Close it without saving. If KiCad is not open, delete the lock file in the preview. Then run the command again.");
     }
     if (!member_is(u, CP_PREVIEW_REPORT, b->report)) {
         return stale(u, "preview_changed",
@@ -273,7 +278,8 @@ static bool copy_stage(CpUpgrade *u, const char *stage)
     return copied;
 }
 
-/* The copy must be the staged files and the new record, and nothing else. */
+/* The copy must be the staged files and the new record. Local files of the KiCad
+ * window and backups can also be there, because they are no part of a design. */
 static bool complete_stage(CpUpgrade *u, const char *stage)
 {
     char path[CP_PATH_CAP];
