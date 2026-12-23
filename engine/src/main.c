@@ -359,6 +359,21 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* Each check command. The requirements command also reports an unknown name. */
+static int check_cli(int argc, char **argv)
+{
+    if (argc >= 3 && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stock")) {
+        return cp_stock_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "reference")) {
+        return cp_ref_cli_run(argc, argv, stdout);
+    }
+    return cp_requirements_cli_run(argc, argv, stdout);
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -379,20 +394,8 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "part")) {
-        return cp_part_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "stock")) {
-        return cp_stock_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "reference")) {
-        return cp_ref_cli_run(argc, argv, stdout);
-    }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
-        return cp_requirements_cli_run(argc, argv, stdout);
+        return check_cli(argc, argv);
     }
     if (argc >= 2 && cp_text_is(argv[1], "import")) {
         return cp_part_import_cli_run(argc, argv, stdout);
