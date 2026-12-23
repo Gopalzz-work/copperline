@@ -400,6 +400,29 @@ static void test_pad_rings(void)
     }
 }
 
+/* A hole completely in a pad, and a hole in a pad with a special shape. KiCad
+ * 10.0.9 gives the same rings. */
+static void test_holes_in_pads(void)
+{
+    static const char body[] =
+        PART("U6", "F.Cu", "3 3", "23000000-0000-4000-8000-000000000001",
+             PAD("3", "smd", "rect", "(at 9 0) (size 3 3) (layers \"In1.Cu\") (net \"A\")",
+                 "23000000-0000-4000-8000-000000000002")
+             PAD("4", "smd", "custom", "(at 16 5) (size 1 1) (layers \"In1.Cu\") (net \"A\")"
+                 " (options (clearance outline) (anchor circle)) (primitives"
+                 " (gr_circle (center 0 1) (end 0 1.5) (width 0) (fill yes)))",
+                 "23000000-0000-4000-8000-000000000003"))
+        VIA("12", "3", "23000000-0000-4000-8000-000000000004")
+        VIA("19", "9.2", "23000000-0000-4000-8000-000000000005");
+    if (!board("holes-in-pads", body)) {
+        return;
+    }
+    CpViewRequest all = area_request(0, 0, 20000, 20000);
+    check(draw(&all), "holes in pads");
+    expect("Via A at (12, 3) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
+    expect("Via A at (19, 9.2) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
+}
+
 /* ---- Outline, zones and shapes ------------------------------------------- */
 
 static void test_corners(void)
@@ -681,6 +704,7 @@ int main(int argc, char **argv)
     test_pads();
     test_pad_forms();
     test_pad_rings();
+    test_holes_in_pads();
     test_corners();
     test_findings();
     test_round_forms();

@@ -66,7 +66,15 @@ The text describes the area of the picture. All positions and sizes are exact an
 - Each net with its number of objects on the picture, and its pins in other places.
 - Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper.
 
-### Removed copper
+The subject comes before the other objects. For a finding, each selected object has its own line.
+
+One reply contains one page. `next_line` is the number for `--line` to get the next page, or `null` on the last page. `total_lines` is the number of lines on all pages.
+
+The text names what the picture does not show, for example a zone that KiCad has not filled, a part outside the board outline, or a layer that the board does not define.
+
+Names and notes from a board can contain any bytes. Bytes that are not valid text, control characters and marks that change the direction of a text become `?`, so a name cannot look like another line.
+
+## Removed copper
 
 KiCad can remove the unused copper of a pad or via from inner layers. Copperline uses the same rule as KiCad 10.0.9. The copper stays on a layer only if one of these conditions is true:
 
@@ -76,15 +84,7 @@ KiCad can remove the unused copper of a pad or via from inner layers. Copperline
 
 Two pads of one part never connect, and two pads that can both lose copper never connect. Graphic shapes do not count. Round edges that meet at one point do not overlap.
 
-The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 3,000 differs. In the examined cases, KiCad's result changed with unrelated nets on the board, or the end of an arc touched a hole at its edge. A layer without copper shows the hole as a thin outline.
-
-The subject comes before the other objects. For a finding, each selected object has its own line.
-
-One reply contains one page. `next_line` is the number for `--line` to get the next page, or `null` on the last page. `total_lines` is the number of lines on all pages.
-
-The text names what the picture does not show, for example a zone that KiCad has not filled, a part outside the board outline, or a layer that the board does not define.
-
-Names and notes from a board can contain any bytes. Bytes that are not valid text, control characters and marks that change the direction of a text become `?`, so a name cannot look like another line.
+The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 4,000 differs. Almost all of these agree when the other nets are not on the board. In two cases an arc ends at the edge of a hole. A layer without copper shows the hole as a thin outline.
 
 ## The same picture each time
 
