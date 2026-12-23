@@ -1006,6 +1006,23 @@ static bool prepare(const Binder *b)
     return point_net(b, &b->bench->ground, &c->ground);
 }
 
+/* The models of all parts together. The memory of ngspice has no limit. */
+static bool check_elements(const Binder *b)
+{
+    size_t sum = 0U;
+    for (size_t i = 0U; i < b->bench->part_count; ++i) {
+        const CpBenchPart *p = &b->bench->parts[i];
+        const int found = b->circuit->parts[i].used
+            && p->kind == CP_BENCH_SUBCIRCUIT
+            ? cp_spice_library_find(b->library, (size_t)p->model, p->model_name)
+            : CP_SPICE_NONE;
+        sum += found == CP_SPICE_NONE
+            ? 1U : b->library->definitions[found].expanded;
+    }
+    return sum <= (size_t)CP_DECK_MAX_ELEMENTS
+        ? true : limit(b, "The circuit with the elements of its models");
+}
+
 bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
                   const CpSpiceLibrary *library, CpDeckCircuit *circuit,
                   CpSimReport *report, CpError *error)
@@ -1027,7 +1044,7 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
         block(&b, CP_SIM_REASON_MISSING_MODEL, "The circuit",
               &(Words){" has no simulated part.", "", "", ""});
     }
-    if (!check_ground(&b)) {
+    if (!check_elements(&b) || !check_ground(&b)) {
         return false;
     }
     for (size_t i = 0U; i < bench->test_count; ++i) {
@@ -1037,7 +1054,8 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
     }
     find_unlisted(&b);
     return (bool)(state_all(&b)
-                  && (cp_deck_note_pins(bench, snapshot, circuit, report)
+                  && ((cp_deck_note_pins(bench, snapshot, circuit, report)
+                       && cp_deck_note_models(bench, library, report))
                       || limit(&b, "The list of notes")));
 }
 

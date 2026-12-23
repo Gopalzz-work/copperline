@@ -13,8 +13,11 @@ enum {
     CP_SPICE_MAX_KEYS = 256
 };
 
-/* Check an element that is not the call of a subcircuit. */
-bool cp_spice_check_element(CpSpiceCursor *cursor);
+/* Check an element that is not the call of a subcircuit. initial becomes true if
+ * the element has an initial condition of 0. */
+bool cp_spice_check_element(CpSpiceCursor *cursor, bool *initial);
+/* The name of the model of an element r, c or l. False if it has none. */
+bool cp_spice_take_model(const char *text, CpSpiceWord *name);
 /* True if a transistor m has a node for its bulk that is not its source. model is
  * then the name of its model. */
 bool cp_spice_has_bulk(const char *text, CpSpiceWord *model);

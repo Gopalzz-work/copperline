@@ -191,6 +191,112 @@ bool cp_spice_is_number(const CpSpiceWord *word)
     return (bool)(length > 0U && length + sign == word->count);
 }
 
+/* The power of ten of a scale factor. mil is 25.4e-6. */
+static int scale_power(const CpSpiceWord *unit)
+{
+    static const char letters[] = "tgkmunpfa";
+    static const int powers[] = {12, 9, 3, -3, -6, -9, -12, -15, -18};
+    static const char mega[] = "meg";
+    size_t matched = 0U;
+    while (matched < unit->count && mega[matched] != '\0'
+           && unit->text[matched] == mega[matched]) {
+        matched++;
+    }
+    if (mega[matched] == '\0') {
+        return 6;
+    }
+    for (size_t i = 0U; unit->count > 0U && letters[i] != '\0'; ++i) {
+        if (letters[i] == unit->text[0]) {
+            return powers[i];
+        }
+    }
+    return 0;
+}
+
+static double scaled(double value, int power) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    /* A larger power gives 0 or infinity. */
+    enum { MOST = 700 };
+    for (int i = 0; i < power && i < (int)MOST; ++i) {
+        value *= 10.0;
+    }
+    for (int i = 0; i > power && i > -(int)MOST; --i) {
+        value /= 10.0;
+    }
+    return value;
+}
+
+/* The exponent at a position, and the position after it. */
+static int read_exponent(const char *text, size_t count, size_t *at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    enum { MOST = 9999 };
+    const size_t end = skip_exponent(text, count, *at);
+    int power = 0;
+    for (size_t i = *at; i < end; ++i) {
+        if (cp_spice_is_digit(text[i]) && power < (int)MOST) {
+            power = power * 10 + (text[i] - '0');
+        }
+    }
+    const bool negative = (bool)(end > *at && text[*at + 1U] == '-');
+    *at = end;
+    return negative ? -power : power;
+}
+
+/* The value of a number without a sign. */
+static double number_value(const CpSpiceWord *word)
+{
+    double value = 0.0;
+    int power = 0;
+    bool point = false;
+    size_t at = 0U;
+    while (at < word->count && (cp_spice_is_digit(word->text[at])
+                                || word->text[at] == '.')) {
+        if (word->text[at] == '.') {
+            point = true;
+        } else {
+            value = value * 10.0 + (double)(word->text[at] - '0');
+            power -= point ? 1 : 0;
+        }
+        at++;
+    }
+    power += read_exponent(word->text, word->count, &at);
+    const CpSpiceWord unit = {&word->text[at], word->count - at};
+    if (unit.count >= 3U && unit.text[0] == 'm' && unit.text[1] == 'i'
+        && unit.text[2] == 'l') {
+        return scaled(value * 25.4, power - 6);
+    }
+    return scaled(value, power + scale_power(&unit));
+}
+
+/* The text without the spaces, brackets and quotation marks around it. */
+static CpSpiceWord bare(CpSpiceWord text)
+{
+    while (text.count > 0U && cp_spice_in_list(" {('", text.text[0])) {
+        text.text++;
+        text.count--;
+    }
+    while (text.count > 0U
+           && cp_spice_in_list(" })'", text.text[text.count - 1U])) {
+        text.count--;
+    }
+    return text;
+}
+
+bool cp_spice_read_number(const CpSpiceWord *text, double *value)
+{
+    CpSpiceWord word = bare(*text);
+    if (!cp_spice_is_number(&word)) {
+        return false;
+    }
+    const bool negative = (bool)(word.text[0] == '-');
+    if (negative || word.text[0] == '+') {
+        word.text++;
+        word.count--;
+    }
+    *value = negative ? -number_value(&word) : number_value(&word);
+    return true;
+}
+
 /* Statements */
 
 bool cp_spice_is_assignment(const char *text, size_t at)

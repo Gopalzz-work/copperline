@@ -190,9 +190,10 @@ static bool check_argument(CpSpiceNames *n, int target, size_t first, size_t at)
 /* A subcircuit that no file has is a defect that ngspice reports. */
 static bool check_call(CpSpiceNames *n, size_t at)
 {
-    const CpSpiceLibrary *l = n->library;
-    const CpSpiceName *call = &l->names[at];
+    CpSpiceLibrary *l = n->library;
+    CpSpiceName *call = &l->names[at];
     const int target = find_subcircuit(l, call->name);
+    call->target = target;
     if (target == CP_SPICE_NONE) {
         return true;
     }
@@ -235,6 +236,78 @@ static bool check_bulk(CpSpiceNames *n, const CpSpiceName *bulk)
     return true;
 }
 
+/* ngspice uses the value of the parameter, but it also gives a warning that the
+ * model is absent, and that is an error for another name. */
+static bool check_value(CpSpiceNames *n, const CpSpiceName *value)
+{
+    const CpSpiceName *inner = find_parameter(n->library, value->scope,
+                                              value->name);
+    const CpSpiceName *found = inner != NULL ? inner
+        : find_parameter(n->library, CP_SPICE_NONE, value->name);
+    if (found == NULL) {
+        return true;
+    }
+    place(n, found > value ? found : value, NULL);
+    return refuse(n, "malformed_model",
+        "The value of an element is the name of a parameter without braces. Write it as in {rval}.");
+}
+
+/* Add the elements of each call to its subcircuit. True if a sum changed. */
+static bool expand_calls(CpSpiceLibrary *l)
+{
+    bool changed = false;
+    for (size_t i = 0U; i < l->definition_count; ++i) {
+        l->definitions[i].sum = l->definitions[i].elements;
+    }
+    for (size_t i = 0U; i < l->name_count; ++i) {
+        const CpSpiceName *call = &l->names[i];
+        if (call->kind == CP_SPICE_NAME_CALL && call->target != CP_SPICE_NONE
+            && call->scope != CP_SPICE_NONE) {
+            l->definitions[call->scope].sum
+                += l->definitions[call->target].expanded;
+        }
+    }
+    for (size_t i = 0U; i < l->definition_count; ++i) {
+        CpSpiceDefinition *d = &l->definitions[i];
+        changed = (bool)(changed || d->expanded != d->sum);
+        d->expanded = d->sum;
+    }
+    return changed;
+}
+
+static bool sizes_ok(CpSpiceNames *n)
+{
+    for (size_t i = 0U; i < n->library->definition_count; ++i) {
+        const CpSpiceDefinition *d = &n->library->definitions[i];
+        if (d->expanded > (size_t)CP_SPICE_MAX_ELEMENTS) {
+            n->line = d->file == n->file ? d->line : n->line;
+            return refuse(n, "limit_exceeded",
+                "A subcircuit has too many elements with the subcircuits that it calls.");
+        }
+    }
+    return true;
+}
+
+/* The time of ngspice has a limit, but its memory does not. A subcircuit that
+ * calls another one two times, and so on, needs much memory with few lines. Each
+ * round adds one more level of calls. */
+static bool check_size(CpSpiceNames *n)
+{
+    CpSpiceLibrary *l = n->library;
+    for (size_t i = 0U; i < l->definition_count; ++i) {
+        l->definitions[i].expanded = 0U;
+    }
+    for (size_t round = 0U; round <= l->definition_count; ++round) {
+        if (!expand_calls(l)) {
+            return true;
+        }
+        if (!sizes_ok(n)) {
+            return false;
+        }
+    }
+    return refuse(n, "malformed_model", "A subcircuit calls itself.");
+}
+
 static bool check_name(CpSpiceNames *n, size_t at)
 {
     const CpSpiceName *name = &n->library->names[at];
@@ -247,6 +320,9 @@ static bool check_name(CpSpiceNames *n, size_t at)
     if (name->kind == CP_SPICE_NAME_BULK) {
         return check_bulk(n, name);
     }
+    if (name->kind == CP_SPICE_NAME_VALUE) {
+        return check_value(n, name);
+    }
     return name->kind != CP_SPICE_NAME_CALL || check_call(n, at);
 }
 
@@ -257,5 +333,5 @@ bool cp_spice_names_check(CpSpiceNames *names)
             return false;
         }
     }
-    return true;
+    return check_size(names);
 }

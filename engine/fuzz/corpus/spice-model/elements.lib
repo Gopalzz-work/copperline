@@ -5,11 +5,11 @@
 .subckt cell a b params: gain={ratio(2,1)} m=1
 R1 a c 1k tc=0.1 0.01 m=2
 R2 a c r={1k*v(a)+2} tc1=0.1
-C1 a c 10uF ic=1
+C1 a c 10uF ic=0
 L1 a l1 l=1m
 L2 b l1 2m
 K1 L1 L2 k=0.9
-V1 a v1 dc 5 ac 1 90 pulse(0 5 1u 1n 1n 5u 10u)
+V1 a v1 dc 5 ac 0 90 pulse(0 5 1u 1n 1n 5u 10u)
 V2 v2 0 pwl(0,0 1m,{j})
 I1 a 0 sin(0 1m 1k)
 E1 e1 0 (a,b) 2
@@ -17,9 +17,9 @@ E2 e2 0 value={clip(v(a,b)*gain, -10, 10)}
 F1 a 0 v1 2 m=2
 G1 g1 0 a b {k}
 H1 h1 0 v1 1k
-B1 b1 0 v=v(a)>k ? pwl(v(a),0,0,1,2) : -v(b) tc1=0.1
+B1 b1 0 v=v(a)>k ? pwl(v(a),-1,0,0,0,1,2,2,2) : -v(b) tc1=0.1
 D1 a b dd area=2 off
-Q1 a b c 0 qq 2 ic=0.6,5
+Q1 a b c 0 qq 2 ic=0,0
 M1 a b c c mm w=1u l=1u
 M2 a b c pw
 J1 a b c jj 2

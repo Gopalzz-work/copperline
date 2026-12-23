@@ -193,7 +193,7 @@ static bool names_file(const CpSpiceWord *word)
 static bool check_words(Reader *r)
 {
     static const char *const random[] = {"trnoise", "trrandom", "external",
-        "gauss", "agauss", "unif", "aunif", "limit", "sgauss", "sunif",
+        "gauss", "agauss", "unif", "aunif", "sgauss", "sunif",
         "poisson", "exponential"};
     static const char *const functions[] = {"poly", "table", "laplace"};
     size_t position = 0U;
@@ -207,6 +207,10 @@ static bool check_words(Reader *r)
         if (cp_spice_word_in(&word, random, sizeof random / sizeof random[0])) {
             return refuse(r, "unsupported_model",
                           "Random and external values are not supported.");
+        }
+        if (cp_spice_word_is(&word, "limit")) {
+            return refuse(r, "unsupported_model",
+                "ngspice reads limit(x,lo,hi) as a random value. Write min(max(x,lo),hi).");
         }
         if (cp_spice_word_in(&word, functions,
                              sizeof functions / sizeof functions[0])) {
@@ -267,6 +271,10 @@ static CpSpiceDefinition *define(Reader *r, const char *name, CpSpiceType type)
     (void)cp_copy(d->name, sizeof d->name, name);
     d->type = type;
     d->power = false;
+    d->initial = false;
+    d->elements = 0U;
+    d->expanded = 0U;
+    d->sum = 0U;
     d->file = r->file;
     d->line = r->start;
     d->first_terminal = l->terminal_count;
@@ -519,6 +527,24 @@ static bool add_command(Reader *r)
                  "Only .subckt, .ends, .model, .param and .func are permitted.");
 }
 
+/* The rest of an element that is not a call, and the name of its model. */
+static bool take_element(Reader *r, CpSpiceCursor *cursor, CpSpiceNames *names)
+{
+    const char *text = r->library->statement;
+    CpSpiceDefinition *d = &r->library->definitions[r->open];
+    CpSpiceWord model = {NULL, 0U};
+    bool initial = false;
+    if (!cp_spice_check_element(cursor, &initial)) {
+        return false;
+    }
+    d->initial = (bool)(d->initial || initial);
+    if (text[0] == 'm' && cp_spice_has_bulk(text, &model)) {
+        return cp_spice_names_use(names, &model, CP_SPICE_NAME_BULK);
+    }
+    return !cp_spice_take_model(text, &model)
+        || cp_spice_names_use(names, &model, CP_SPICE_NAME_VALUE);
+}
+
 /* Elements are only in a subcircuit, so that a model file cannot change the
  * circuit of the design. */
 static bool add_element(Reader *r)
@@ -540,16 +566,9 @@ static bool add_element(Reader *r)
     }
     CpSpiceCursor cursor = {text, 0U, NULL};
     CpSpiceNames names = names_of(r);
-    CpSpiceWord model = {NULL, 0U};
-    if (text[0] == 'x') {
-        (void)cp_spice_names_call(&names, &cursor);
-    } else {
-        (void)cp_spice_check_element(&cursor);
-        if (cursor.fault == NULL && text[0] == 'm'
-            && cp_spice_has_bulk(text, &model)) {
-            (void)cp_spice_names_bulk(&names, &model);
-        }
-    }
+    r->library->definitions[r->open].elements++;
+    (void)(text[0] == 'x' ? cp_spice_names_call(&names, &cursor)
+                          : take_element(r, &cursor, &names));
     return (bool)(cursor_ok(r, &cursor) && names_ok(r, &names)
                   && emit_text(r, text, '\n'));
 }

@@ -40,8 +40,10 @@ bool cp_spice_take_key(CpSpiceCursor *cursor, CpSpiceWord *key)
 
 /* Parameters */
 
-/* The names of ngspice for one parameter. type is the type of a model, or the
- * first letter of an element, or NULL for all of them. */
+/* The names of ngspice 42 for one parameter: the rows of its command devhelp with
+ * one number. type is the type of a model, or the first letter of an element, or
+ * NULL for all of them. test_aliases in test_spice_data.c has the same list for
+ * each type. */
 typedef struct {
     const char *type;
     const char *names[4];
@@ -50,7 +52,13 @@ typedef struct {
 static const Alias aliases[] = {{"d", {"is", "js"}}, {"d", {"vj", "pb"}},
     {"d", {"m", "mj"}}, {"d", {"cjo", "cj0", "cj"}}, {"d", {"cjp", "cjsw"}},
     {"d", {"cta", "ctc"}}, {"d", {"tpb", "tvj"}}, {"d", {"ibv", "ib"}},
-    {"d", {"trs", "trs1"}}, {"c", {"cj", "cox"}}, {"z", {"area", "m"}},
+    {"d", {"trs", "trs1"}}, {"c", {"cj", "cox"}}, {"cap", {"cj", "cox"}},
+    {"z", {"area", "m"}}, {NULL, {"cjsw", "capsw"}}, {NULL, {"vbi", "pb"}},
+    {NULL, {"vo", "v0"}}, {NULL, {"cbeo", "cbe0"}}, {NULL, {"cbco", "cbc0"}},
+    {NULL, {"qco", "qc0"}}, {NULL, {"xvo", "xv0"}}, {NULL, {"xrcx", "xrc"}},
+    {NULL, {"xrbx", "xrb"}}, {NULL, {"vbe_max", "bvbe"}},
+    {NULL, {"vbc_max", "bvbc"}}, {NULL, {"vce_max", "bvce"}},
+    {NULL, {"vsub_max", "bvsub"}}, {NULL, {"noisy", "noise"}},
     {NULL, {"tnom", "tref"}}, {NULL, {"ikf", "ik"}}, {NULL, {"vaf", "va"}},
     {NULL, {"var", "vb"}}, {NULL, {"ise", "c2"}}, {NULL, {"isc", "c4"}},
     {NULL, {"vje", "pe"}}, {NULL, {"mje", "me"}}, {NULL, {"vjc", "pc"}},
@@ -109,6 +117,16 @@ static bool keep_key(CpSpiceCursor *c, Keys *keys, const CpSpiceWord *key)
     return true;
 }
 
+static bool has_key(const Keys *keys, const char *name)
+{
+    for (size_t i = 0U; i < keys->count; ++i) {
+        if (cp_spice_word_is(&keys->names[i], name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Elements with a value or a model */
 
 /* words is the count of the words that must come first: the name, the nodes, and
@@ -129,9 +147,13 @@ typedef struct {
     CpSpiceEvaluator evaluator;
     size_t values;
     size_t names;
+    /* The words on and off. */
+    size_t states;
     /* The value has its key. */
     bool keyed;
     bool signal;
+    /* A parameter has an initial condition of 0. */
+    bool initial;
     Keys keys;
 } Element;
 
@@ -162,22 +184,61 @@ static bool is_value_key(const Element *e, const CpSpiceWord *key)
                           sizeof names / sizeof names[0])));
 }
 
-/* Some parameters can have more than one number: ic=1,2 and tc=1 2. */
-static bool take_list(Element *e, const CpSpiceWord *key)
+/* The next number of a list such as tc=1 2 or ic=0,0. */
+static bool at_next_number(CpSpiceCursor *c)
 {
-    const size_t most = cp_spice_word_is(key, "ic") ? 2U
-        : (cp_spice_word_is(key, "tc") ? 1U : 0U);
-    for (size_t i = 0U; i < most; ++i) {
-        CpSpiceCursor next = *e->c;
-        (void)cp_spice_take(&next, ',');
-        if (!cp_spice_at_number(&next)) {
-            break;
-        }
-        e->c->at = next.at;
-        if (!cp_spice_value(e->c, e->evaluator)) {
+    CpSpiceCursor next = *c;
+    (void)cp_spice_take(&next, ',');
+    if (!cp_spice_at_number(&next)) {
+        return false;
+    }
+    c->at = next.at;
+    return true;
+}
+
+/* tc=1 2 is tc1=1 tc2=2. */
+static bool take_second(Element *e)
+{
+    static const CpSpiceWord second = {"tc2", 3U};
+    return !at_next_number(e->c)
+        || (keep_key(e->c, &e->keys, &second)
+            && cp_spice_value(e->c, e->evaluator));
+}
+
+/* ic, icvds, icvbe and others, and for a line t also v1, i1, v2 and i2. */
+static bool is_initial(const Element *e, const CpSpiceWord *key)
+{
+    static const char *const names[] = {"ic", "icvds", "icvgs", "icvbs",
+                                        "icvbe", "icvce"};
+    static const char *const ends[] = {"v1", "i1", "v2", "i2"};
+    return (bool)(cp_spice_word_in(key, names, sizeof names / sizeof names[0])
+                  || (e->rule->kind == 't'
+                      && cp_spice_word_in(key, ends,
+                                          sizeof ends / sizeof ends[0])));
+}
+
+/* ngspice uses an initial condition only with uic, and Copperline writes each
+ * analysis without it. Many models have ic=0, which changes nothing. */
+static bool take_initial(Element *e)
+{
+    CpSpiceCursor *c = e->c;
+    size_t left = 4U;
+    do {
+        double value = 1.0;
+        cp_spice_skip_spaces(c);
+        const size_t start = c->at;
+        if (!cp_spice_value(c, CP_SPICE_PARAMETERS)) {
             return false;
         }
-    }
+        const CpSpiceWord text = {&c->text[start], c->at - start};
+        if (!cp_spice_read_number(&text, &value) || value < 0.0
+            || value > 0.0) {
+            return cp_spice_fault(c,
+                "An initial condition has no effect, because each run starts from the operating point. Only the number 0 is permitted.");
+        }
+        left--;
+    } while (left > 0U && at_next_number(c));
+    e->initial = true;
     return true;
 }
 
@@ -195,6 +256,9 @@ static bool take_parameter(Element *e)
     if (!cp_spice_take_key(e->c, &key)) {
         return false;
     }
+    if (is_initial(e, &key)) {
+        return keep_key(e->c, &e->keys, &key) && take_initial(e);
+    }
     if (e->signal && !signal_key_ok(&key)) {
         return cp_spice_fault(e->c,
             "ngspice ignores this parameter of an element with an expression of the simulation.");
@@ -207,26 +271,47 @@ static bool take_parameter(Element *e)
         e->values++;
         e->keyed = true;
     }
-    return take_list(e, &key);
+    return !cp_spice_word_is(&key, "tc") || take_second(e);
+}
+
+/* The initial state of a switch, off for a transistor or a diode, or the word
+ * thermal. */
+static bool take_flag(Element *e)
+{
+    static const char *const states[] = {"off", "on"};
+    static const char *const others[] = {"thermal"};
+    if (!cp_spice_take_word(e->c, states, sizeof states / sizeof states[0])) {
+        return cp_spice_take_word(e->c, others,
+                                  sizeof others / sizeof others[0]);
+    }
+    e->states++;
+    return true;
+}
+
+/* ngspice gives an error for d1 a k model 2. */
+static bool take_number(Element *e)
+{
+    e->values++;
+    if (e->rule->value) {
+        return cp_spice_value(e->c, e->evaluator);
+    }
+    return cp_spice_fault(e->c, e->rule->kind == 'd'
+        ? "The area of a diode needs its name, as in area=2." : no_value);
 }
 
 static bool take_item(Element *e)
 {
-    static const char *const flags[] = {"off", "on", "thermal"};
     CpSpiceCursor *c = e->c;
     if (cp_spice_at_key(c)) {
         return take_parameter(e);
     }
     if (cp_spice_at_number(c)) {
-        e->values++;
-        return e->rule->value ? cp_spice_value(c, e->evaluator)
-                              : cp_spice_fault(c, no_value);
+        return take_number(e);
     }
     if (cp_spice_take(c, ',')) {
         return cp_spice_at_key(c) ? true : cp_spice_fault(c, no_value);
     }
-    if (!e->rule->name && cp_spice_take_word(c, flags,
-                                             sizeof flags / sizeof flags[0])) {
+    if (!e->rule->name && take_flag(e)) {
         return true;
     }
     const CpSpiceWord name = cp_spice_item(c);
@@ -249,6 +334,13 @@ static bool value_ok(const Element *e)
         || (e->signal && e->names > 0U)) {
         return cp_spice_fault(e->c, no_value);
     }
+    if (e->states > 1U) {
+        return cp_spice_fault(e->c, "An element has two initial states.");
+    }
+    if (e->rule->kind == 't' && has_key(&e->keys, "td")
+        && (has_key(&e->keys, "f") || has_key(&e->keys, "nl"))) {
+        return cp_spice_fault(e->c, "ngspice ignores f= and nl= of a line with td=.");
+    }
     /* ngspice reads c1 a b {v(a)} as a charge. */
     if (e->rule->kind == 'c' && e->signal && !e->keyed) {
         return cp_spice_fault(e->c,
@@ -257,7 +349,8 @@ static bool value_ok(const Element *e)
     return true;
 }
 
-static bool check_rule(CpSpiceCursor *c, const Rule *rule, size_t words)
+static bool check_rule(CpSpiceCursor *c, const Rule *rule, size_t words,
+                       bool *initial)
 {
     Element e = {.c = c, .rule = rule, .keys.type = {c->text, 1U}};
     if (!take_words(c, words)) {
@@ -269,6 +362,7 @@ static bool check_rule(CpSpiceCursor *c, const Rule *rule, size_t words)
     while (c->fault == NULL && !cp_spice_at(c, '\0')) {
         (void)take_item(&e);
     }
+    *initial = e.initial;
     return (bool)(c->fault == NULL && value_ok(&e));
 }
 
@@ -352,11 +446,25 @@ bool cp_spice_has_bulk(const char *text, CpSpiceWord *model)
                              : count == 6U && !cp_spice_same_word(&source, &bulk));
 }
 
-bool cp_spice_check_element(CpSpiceCursor *cursor)
+bool cp_spice_take_model(const char *text, CpSpiceWord *name)
+{
+    CpSpiceCursor c = {text, 0U, NULL};
+    if (!cp_spice_in_list("rcl", text[0]) || !take_words(&c, 3U)) {
+        return false;
+    }
+    if (cp_spice_at_number(&c)) {
+        (void)cp_spice_value(&c, CP_SPICE_SIGNALS);
+    }
+    cp_spice_skip_spaces(&c);
+    *name = cp_spice_item(&c);
+    return (bool)(name->count > 0U && !cp_spice_at_key(&c));
+}
+
+bool cp_spice_check_element(CpSpiceCursor *cursor, bool *initial)
 {
     static const Rule rules[] = {{3U, "r", 'r', true, true},
         {3U, "c", 'c', true, true}, {3U, "l", 'l', true, true},
-        {3U, "k", 'k', true, true}, {4U, "area", 'd', true, false},
+        {3U, "k", 'k', true, true}, {4U, "area", 'd', false, false},
         {5U, "area", 'q', true, false}, {5U, "", 'm', false, false},
         {5U, "area", 'j', true, false}, {5U, "", 'z', false, false},
         {6U, "", 's', false, false}, {5U, "", 'w', false, false},
@@ -367,7 +475,8 @@ bool cp_spice_check_element(CpSpiceCursor *cursor)
     }
     for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
         if (rules[i].kind == kind) {
-            return check_rule(cursor, &rules[i], find_words(cursor, &rules[i]));
+            return check_rule(cursor, &rules[i], find_words(cursor, &rules[i]),
+                              initial);
         }
     }
     if (!take_words(cursor, 3U)) {

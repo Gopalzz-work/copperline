@@ -56,10 +56,14 @@ typedef struct {
     const Function *function;
     size_t commas;
     size_t conditions;
+    /* The position of the text in the bracket. */
+    size_t start;
     char close;
     bool call;
     /* A ! is before the operand. ngspice evaluates it before a power. */
     bool inverted;
+    /* The operand is the right side of a power. */
+    bool powered;
     Content part;
     Content all;
 } Level;
@@ -157,7 +161,8 @@ static bool open_level(Parser *p, char close, bool call,
         return fail(p, "An expression has too many brackets.");
     }
     p->depth++;
-    const Level level = {.function = function, .close = close, .call = call};
+    const Level level = {.function = function, .start = p->at, .close = close,
+                         .call = call};
     p->levels[p->depth] = level;
     p->operand = true;
     p->first = true;
@@ -174,6 +179,75 @@ static bool count_ok(const Level *level)
     /* A list of points has one x and pairs. */
     return (bool)(count >= f->least && (f->most == 0U ? count % 2U == 1U
                                                       : count <= f->most));
+}
+
+/* True for two equal numbers, or for two equal texts. */
+static bool same_value(const CpSpiceWord *left, const CpSpiceWord *right)
+{
+    static const double exact = 1e-12;
+    double a = 0.0;
+    double b = 0.0;
+    if (cp_spice_read_number(left, &a) && cp_spice_read_number(right, &b)) {
+        const double low = a < b ? a : b;
+        const double high = a < b ? b : a;
+        return (bool)(high - low <= exact * (high > -low ? high : -low));
+    }
+    return cp_spice_same_word(left, right);
+}
+
+/* The next argument of a function, without the spaces around it. at is then
+ * after its comma. */
+static CpSpiceWord next_argument(const CpSpiceWord *list, size_t *at)
+{
+    size_t depth = 0U;
+    size_t from = *at;
+    size_t i = from;
+    while (i < list->count && (depth > 0U || list->text[i] != ',')) {
+        depth += cp_spice_in_list("({", list->text[i]) ? 1U : 0U;
+        depth -= cp_spice_in_list(")}", list->text[i]) && depth > 0U ? 1U : 0U;
+        i++;
+    }
+    *at = i + 1U;
+    while (from < i && list->text[from] == ' ') {
+        from++;
+    }
+    while (i > from && list->text[i - 1U] == ' ') {
+        i--;
+    }
+    const CpSpiceWord argument = {&list->text[from], i - from};
+    return argument;
+}
+
+/* pwl(x, x1, y1, x2, y2, ...) continues in a straight line before its first
+ * point and after its last one. A flat segment at each end stops this. */
+static bool ends_flat(const CpSpiceWord *list)
+{
+    CpSpiceWord last = {NULL, 0U};
+    bool flat = false;
+    size_t values = 0U;
+    size_t at = 0U;
+    for (size_t i = 0U; at <= list->count; ++i) {
+        const CpSpiceWord argument = next_argument(list, &at);
+        if (i < 2U || i % 2U != 0U) {
+            continue;
+        }
+        flat = (bool)(values > 0U && same_value(&last, &argument));
+        if (values == 1U && !flat) {
+            return false;
+        }
+        last = argument;
+        values++;
+    }
+    return flat;
+}
+
+static bool points_ok(Parser *p, const Level *level)
+{
+    const CpSpiceWord list = {&p->text.text[level->start],
+                              p->at - level->start};
+    return level->function == NULL || level->function->most != 0U
+            || ends_flat(&list)
+        ? true : fail(p, "ngspice continues pwl() in a straight line outside its points. Add a point with the same value before the first one and after the last one, as in pwl(x,-1,0,0,0,1,5,2,5).");
 }
 
 /* End a part of an expression. In the simulation, ngspice reads the parameter 3
@@ -209,7 +283,7 @@ static bool close_level(Parser *p)
     if (!count_ok(level)) {
         return fail(p, "A function of ngspice has another number of arguments.");
     }
-    if (!end_part(p)) {
+    if (!points_ok(p, level) || !end_part(p)) {
         return false;
     }
     const Content all = level->all;
@@ -384,13 +458,15 @@ static bool take_comma(Parser *p)
     }
     level->commas++;
     level->inverted = false;
+    level->powered = false;
     p->first = true;
     p->at++;
     return end_part(p);
 }
 
-/* The evaluator of the simulation gives == and < one precedence. A function can
- * also be a part of an expression of the simulation. */
+/* The evaluator of the simulation gives == and < one precedence, and the
+ * evaluator of parameters does not. A person can read 0==0>1 in two ways. A
+ * function can also be a part of an expression of the simulation. */
 static bool take_comparison(Parser *p, char first, bool pair)
 {
     const Level *level = &p->levels[p->depth];
@@ -400,8 +476,8 @@ static bool take_comparison(Parser *p, char first, bool pair)
     if (equality && level->call && level->function == NULL) {
         return fail(p, "Put a comparison in an argument of a function in parentheses, as in f((a==b)).");
     }
-    if (level->part.compared && p->evaluator == CP_SPICE_SIGNALS) {
-        return fail(p, "Put a comparison of a comparison in parentheses.");
+    if (level->part.compared) {
+        return fail(p, "Put a comparison of a comparison in parentheses, as in (a==b)>c.");
     }
     if (equality && p->arguments != NULL
         && p->evaluator == CP_SPICE_PARAMETERS) {
@@ -429,9 +505,24 @@ static bool take_condition(Parser *p, char c)
     return end_part(p);
 }
 
-static bool take_operator(Parser *p)
+/* ngspice evaluates 2**3**2 from the left: it is 64. */
+static bool take_power(Parser *p, bool power)
 {
     Level *level = &p->levels[p->depth];
+    if (power && (p->negative || level->inverted)) {
+        return fail(p, "Put a value with a sign after an operator in parentheses, as in 2*(-a).");
+    }
+    if (power && level->powered) {
+        return fail(p, "Put a power of a power in parentheses, as in (a**b)**c.");
+    }
+    level->powered = power;
+    level->inverted = false;
+    p->negative = false;
+    return true;
+}
+
+static bool take_operator(Parser *p)
+{
     const char c = look(p, 0U);
     if (c == ')' || c == '}' || c == '\'') {
         return close_level(p);
@@ -447,8 +538,8 @@ static bool take_operator(Parser *p)
     if (!taken) {
         return fail(p, "An operator is absent, or ngspice does not have it.");
     }
-    if ((p->negative || level->inverted) && (c == '^' || (c == '*' && pair))) {
-        return fail(p, "Put a value with a sign after an operator in parentheses, as in 2*(-a).");
+    if (!take_power(p, (bool)(c == '^' || (c == '*' && pair)))) {
+        return false;
     }
     if (c == '?' || c == ':') {
         taken = take_condition(p, c);
@@ -457,8 +548,6 @@ static bool take_operator(Parser *p)
     } else if (c == '&' || c == '|') {
         taken = end_part(p);
     }
-    p->negative = false;
-    level->inverted = false;
     p->at += length;
     return taken;
 }

@@ -15,6 +15,8 @@ enum {
     CP_SPICE_MAX_DEFINITIONS = 256,
     CP_SPICE_MAX_TERMINALS = 4096,
     CP_SPICE_MAX_NAMES = 4096,
+    /* The most elements of one subcircuit with the subcircuits that it calls. */
+    CP_SPICE_MAX_ELEMENTS = 20000,
     CP_SPICE_NAME_CAP = 64,
     CP_SPICE_STATEMENT_CAP = 8192,
     CP_SPICE_NONE = -1
@@ -39,8 +41,15 @@ typedef struct {
     size_t line;
     size_t first_terminal;
     size_t terminal_count;
+    /* The elements of a subcircuit, and then also those of its calls. sum is a
+     * step to expanded. */
+    size_t elements;
+    size_t expanded;
+    size_t sum;
     /* A model of the type vdmos. */
     bool power;
+    /* An element of the subcircuit has an initial condition of 0. */
+    bool initial;
 } CpSpiceDefinition;
 
 typedef enum {
@@ -60,10 +69,13 @@ typedef enum {
     CP_SPICE_NAME_ARGUMENT = 7,
     CP_SPICE_NAME_ARGUMENT_USE = 8,
     /* The model of a transistor with a node for its bulk. */
-    CP_SPICE_NAME_BULK = 9
+    CP_SPICE_NAME_BULK = 9,
+    /* The word after the nodes of an element r, c or l: a model. */
+    CP_SPICE_NAME_VALUE = 10
 } CpSpiceNameKind;
 
-/* A name in a model file. count is the number of nodes of a call. same is true
+/* A name in a model file. count is the number of nodes of a call, and target is
+ * its subcircuit, or CP_SPICE_NONE if no file has it yet. same is true
  * for an argument that has only its own name as its value, as in k={k}. power is
  * true for a model of the type vdmos. */
 typedef struct {
@@ -74,6 +86,7 @@ typedef struct {
     size_t file;
     size_t line;
     size_t count;
+    int target;
     bool same;
     bool power;
 } CpSpiceName;

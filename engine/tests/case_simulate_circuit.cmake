@@ -319,6 +319,17 @@ foreach(item IN ITEMS
     "malformed_model|.subckt aa a b\nR1 a b 1k5\n.ends"
     "malformed_model|.subckt aa a b\nR1 a b 1k 5\n.ends"
     "malformed_model|.subckt aa a b\nC1 a b ic=0\n.ends"
+    "malformed_model|.subckt aa a b\nC1 a b 1u ic=5\n.ends"
+    "malformed_model|.subckt aa a b\nV1 a b sin(0 1 1k) td=1m\n.ends"
+    "malformed_model|.subckt aa a b\nV1 a b dc 0 ac 1\n.ends"
+    "malformed_model|.subckt aa a b\nB1 a b v={pwl(v(a),0,0,1,1)}\n.ends"
+    "malformed_model|.param g0={2**3**2}"
+    "malformed_model|.param g0={0==0>1}"
+    "malformed_model|.model qq npn(level=4 cbeo=1p cbe0=2p)"
+    "malformed_model|.subckt aa a b\nD1 a b dd 2\n.ends\n.model dd d"
+    "malformed_model|.param g0=1k\n.subckt aa a b\nR1 a b g0\n.ends"
+    "malformed_model|.subckt aa a b\nS1 a b a b sm on off\n.ends\n.model sm sw"
+    "malformed_model|.subckt aa a b\nX1 a b aa\n.ends"
     "malformed_model|.subckt aa a b\nI1 a b\n.ends"
     "malformed_model|.subckt aa a b\nX1 a b bb params: kk=0.5\n.ends\n.subckt bb a b params: k=1\nR1 a b {k}\n.ends")
   string(REPLACE "|" ";" item "${item}")

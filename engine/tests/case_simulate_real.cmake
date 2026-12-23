@@ -220,6 +220,47 @@ xm4 vdd buffered buffer g=1
 rm4 buffered vss 10k")
 accept_model("makers")
 simulate("makers" 0 pass)
+note_is("makers" initial_condition_unused "operating point: follower.lib")
+
+# Regression: a capacitor with ic=5 is not charged at the start of a run, because
+# each run starts from the operating point. The bench gave a pass for it. The
+# value 0 is the same as no value, and the report says so.
+set(hold "rsupply vdd vss 10k\nchold hold vss 1u ic=@\nrhold hold vss 1meg")
+string(REPLACE "@" "5" text "${hold}")
+fresh_bench(follower.lib "rsupply vdd vss 10k" "${text}")
+accept_model("initial condition")
+simulate("initial condition" 2 incomplete)
+cp_json_assert_eq("${out}" "malformed_model" "initial condition" error reason)
+string(JSON text GET "${out}" error message)
+cp_assert_match("${text}" "operating point" "initial condition")
+string(REPLACE "@" "0" text "${hold}")
+fresh_bench(follower.lib "rsupply vdd vss 10k" "${text}")
+accept_model("no initial condition")
+simulate("no initial condition" 0 pass)
+values_are_right("no initial condition")
+note_is("no initial condition" initial_condition_unused "follower.lib")
+fresh_bench()
+simulate("no condition" 0 pass)
+note_is("no condition" initial_condition_unused "")
+
+# Regression: pwl() in an expression continued in a straight line past its last
+# point. The input is 2.5 V, so this output was 2.5 V and not 1 V. With a flat
+# segment at each end, the value stays at its limit.
+set(clamp "ba stage_a vss v={pwl(v(inp_a),@)}")
+string(REPLACE "@" "0,0,1,1" text "${clamp}")
+fresh_bench(follower.lib "ea stage_a vss inp_a inn_a {gain}" "${text}")
+accept_model("open pwl")
+simulate("open pwl" 2 incomplete)
+cp_json_assert_eq("${out}" "malformed_model" "open pwl" error reason)
+string(JSON text GET "${out}" error message)
+cp_assert_match("${text}" "straight line" "open pwl")
+string(REPLACE "@" "-1,0,0,0,1,1,2,1" text "${clamp}")
+fresh_bench(follower.lib "ea stage_a vss inp_a inn_a {gain}" "${text}")
+accept_model("flat pwl")
+simulate("flat pwl" 3 fail)
+foreach(number IN ITEMS 1 6 11)
+  value_is("flat pwl" ${number} 0.9999 1.0001)
+endforeach()
 
 # Regression: ngspice silently used another number or another name for each of
 # these. With the reading of a person, or a refusal, no result is wrong.

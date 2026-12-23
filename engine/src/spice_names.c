@@ -67,6 +67,7 @@ static CpSpiceName *keep(CpSpiceNames *n, const CpSpiceWord *word,
     name->file = n->file;
     name->line = n->line;
     name->count = 0U;
+    name->target = CP_SPICE_NONE;
     name->same = false;
     name->power = false;
     l->name_count++;
@@ -134,9 +135,10 @@ bool cp_spice_names_model(CpSpiceNames *names, const CpSpiceWord *word,
     return true;
 }
 
-bool cp_spice_names_bulk(CpSpiceNames *names, const CpSpiceWord *model)
+bool cp_spice_names_use(CpSpiceNames *names, const CpSpiceWord *model,
+                        CpSpiceNameKind kind)
 {
-    return (bool)(keep(names, model, CP_SPICE_NAME_BULK) != NULL);
+    return (bool)(keep(names, model, kind) != NULL);
 }
 
 /* Parameters and functions */

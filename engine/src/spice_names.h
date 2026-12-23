@@ -25,8 +25,10 @@ bool cp_spice_take_name(const CpSpiceWord *word, char out[CP_SPICE_NAME_CAP]);
 /* Keep the name of a model in a subcircuit. power is true for the type vdmos. */
 bool cp_spice_names_model(CpSpiceNames *names, const CpSpiceWord *word,
                           bool power);
-/* Keep the model of a transistor with a node for its bulk. */
-bool cp_spice_names_bulk(CpSpiceNames *names, const CpSpiceWord *model);
+/* Keep the model of an element. kind is BULK for a transistor with a node for its
+ * bulk, or VALUE for a resistor, capacitor or inductor. */
+bool cp_spice_names_use(CpSpiceNames *names, const CpSpiceWord *model,
+                        CpSpiceNameKind kind);
 /* Read a=1 b={a*2} up to the end of a statement. kind is PARAMETER or HEADER.
  * One or more assignments are necessary for PARAMETER. */
 bool cp_spice_names_parameters(CpSpiceNames *names, CpSpiceCursor *cursor,

@@ -393,10 +393,10 @@ static void test_numbers(void)
     static const char *const frames[] = {".subckt s a b\nR1 a b ",
         ".subckt s a b\nR1 a b r=", ".subckt s a b\nC1 a b ",
         ".subckt s a b\nL1 a b 1u rser=", ".subckt s a b\nV1 a b ",
-        ".subckt s a b\nV1 a b dc ", ".subckt s a b\nV1 a b 1 ac ",
+        ".subckt s a b\nV1 a b dc ", ".subckt s a b\nV1 a b 1 ac 0 ",
         ".subckt s a b\nI1 a b 0 pulse(0 ", ".subckt s a b\nE1 a 0 b 0 ",
         ".subckt s a b\nF1 a 0 v1 ", ".subckt s a b\nK1 l1 l2 ",
-        ".subckt s a b\nD1 a b dd ", ".subckt s a b\nD1 a b dd area=",
+        ".subckt s a b\nQ1 a b b qq area=", ".subckt s a b\nD1 a b dd area=",
         ".subckt s a b\nM1 a b b b mm w=",
         ".subckt s a b\nJ1 a b b jj ", ".subckt s a b\nT1 a 0 b 0 z0=50 td=",
         ".subckt s a b\nB1 a b v=1 tc1=", ".subckt s a b\nX1 a b t k=",
@@ -438,13 +438,17 @@ static void test_expressions(void)
         "a ? (b ? 3 : 4) : 5", "-a**2",
         "!a", "a && !b", "a==1 || b!=2", "a<>b", "2^3", "max(a, b)",
         "f(a)", "f()", "ln(2)", "pow(a,2)", "a*(b+c)/2", "1e-3", "10u*a",
-        "if(a>1,2,3)", "f((a==b))", "max(a==b,2)", "-(-a)", "max(-a,-b)"};
+        "if(a>1,2,3)", "f((a==b))", "max(a==b,2)", "-(-a)", "max(-a,-b)",
+        "(a==b)>c", "a==(b>c)", "a>b && c>1 ? 1 : a<b", "max(a>1,b>1)",
+        "(2**3)**2", "2**(3**2)", "2**3*2**2", "max(2**3,2**2)", "2^3+2^2"};
     static const char *const wrong[] = {"2*-a", "2*-(a)", "2*-3**2", "2*-3^2",
         "a>0 ? -b : 5", "!a^2", "f(a==b)", "2+f(1,a!=b)", "!(a)**2", "a ? b ? 3 : 4 : 5",
         "2+-a", "2*+3", "- -a", "max(1,5,3)", "sqrt(4,9)",
         "max(5)", "sqrt 4", "exp+3", "max", "(2,3)", "1e-a", "0x10", "1mil",
         "a b", "a&b", "a|b", "~a", "a+", "*a", "a?b", "a:b", "(a", "a**",
-        "()", "sqrt()", "a=b", "v(1", "{a}", "a.b", "a..b", "f(1,)"};
+        "()", "sqrt()", "a=b", "v(1", "{a}", "a.b", "a..b", "f(1,)", "0==0>1",
+        "a>b==c", "3>2>1", "a!=b!=c", "2**3**2", "2^3^2", "a**b^c",
+        "1+2**3**2"};
     for (size_t i = 0U; i < sizeof right / sizeof right[0]
          + sizeof wrong / sizeof wrong[0]; ++i) {
         const size_t count = sizeof right / sizeof right[0];
@@ -496,6 +500,11 @@ static void test_elements(void)
         {ELEMENT("M1 a b b b mm w=1u w=2u"), bad},
         {ELEMENT("Q1 a b b qq 2_"), bad},
         {ELEMENT("Q1 a b b qq 2:"), bad},
+        {ELEMENT("D1 a b dd 2"), bad},
+        {ELEMENT("D1 a b dd 2 off"), bad},
+        {ELEMENT("R1 a b 1k tc=0.1 0.2 tc2=0.3"), bad},
+        {ELEMENT("S1 a b a b sw on off"), bad},
+        {ELEMENT("W1 a b v1 sw off off"), bad},
         {ELEMENT("Q1 a b b 2n2222 2"), NULL},
         {ELEMENT("Q1 a b b 0 2n2222"), NULL},
         {ELEMENT("Z1 a b b zz 5"), bad},
@@ -533,6 +542,8 @@ static void test_elements(void)
         {ELEMENT("B1 a b v=v(a) 5"), bad},
         {ELEMENT("B1 a b v=v(a) i=1"), bad},
         {ELEMENT("B1 a b v=pwl(v(a),0,0,1)"), bad},
+        /* The ends are flat, so only the odd number of values is wrong. */
+        {ELEMENT("B1 a b v=pwl(v(a),0,5,1,5,2)"), bad},
         /* ngspice reads this as a charge. */
         {ELEMENT("C1 a b {1u*v(a)}"), bad},
         {ELEMENT("C1 a b c={1u*v(a)}"), NULL},
@@ -543,23 +554,21 @@ static void test_elements(void)
         {ELEMENT("R1 a b rmod l=1u w=2u"), NULL},
         {ELEMENT("R1 a b 1k tc=0.1 0.2 m=2"), NULL},
         {ELEMENT("R1 a b 1k tc1 = 0.1, tc2 = 0.2"), NULL},
-        {ELEMENT("C1 a b 1uF ic=5"), NULL},
+        {ELEMENT("C1 a b 1uF"), NULL},
         {ELEMENT("L1 a b l=1u"), NULL},
         {ELEMENT("K1 l1 l2 k=0.9"), NULL},
         {ELEMENT("V1 a b"), NULL},
-        {ELEMENT("V1 a b ac"), NULL},
-        {ELEMENT("V1 a b dc 5 ac 1 90"), NULL},
+        {ELEMENT("V1 a b dc 5 ac 0 90"), NULL},
         {ELEMENT("V1 a b 5 pwl(0,0 1m,{2*2})"), NULL},
         {ELEMENT("V1 a b pwl((0 0) (1m 5)) td=1"), NULL},
         {ELEMENT("V1 a b sine(0 1 1k)"), NULL},
         {ELEMENT("V1 a b pulse 0 1 0 1n 1n 1u 2u"), NULL},
         {ELEMENT("I1 a b exp(0 1 0 1n 1n 1u) m=2"), NULL},
-        {ELEMENT("D1 a b dd 2 off"), NULL},
-        {ELEMENT("D1 a b dd area=2 temp=50 ic=0.5"), NULL},
+        {ELEMENT("D1 a b dd area=2 temp=50 off"), NULL},
         {ELEMENT("Q1 a b b qq"), NULL},
         {ELEMENT("Q1 a b b 0 qq 2"), NULL},
-        {ELEMENT("Q1 a b b 0 qq area=2 ic=0.6,5 off"), NULL},
-        {ELEMENT("M1 a b b b mm l=1u w=10u ad=1p ic=1,2,3"), NULL},
+        {ELEMENT("Q1 a b b 0 qq area=2 off"), NULL},
+        {ELEMENT("M1 a b b b mm l=1u w=10u ad=1p"), NULL},
         {ELEMENT("M1 a b b b mm m=2 thermal"), NULL},
         {ELEMENT("J1 a b b jj 2 off"), NULL},
         {ELEMENT("S1 a b a b sw on"), NULL},
@@ -577,8 +586,367 @@ static void test_elements(void)
         {ELEMENT("H1 a 0 v1 {2*3}"), NULL},
         {ELEMENT("B1 a b v={v(a)>1 ? -v(b) : 0} tc1=0.1"), NULL},
         {ELEMENT("B1 a b i = v(a)*2 + i(v1)"), NULL},
-        {ELEMENT("B1 a b v=pwl(v(a),0,0,1,{2*3})"), NULL}};
+        {ELEMENT("B1 a b v=pwl(v(a),0,0,1,0,2,{2*3},3,{2*3})"), NULL}};
     check_texts(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* A text of a model file, and a part of the message that refuses it, or NULL. */
+typedef struct {
+    const char *text;
+    const char *message;
+} Message;
+
+static void check_messages(const Message *cases, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        const bool accepted = add(cases[i].text);
+        const bool right = accepted ? cases[i].message == NULL
+            : cases[i].message != NULL
+                && strstr(error.message, cases[i].message) != NULL;
+        check(right, cases[i].text, accepted ? "accepted" : error.message);
+    }
+}
+
+/* Each run starts from the operating point, so an initial condition has no
+ * effect. Models often have ic=0. */
+static void test_initial_conditions(void)
+{
+    static const char point[] = "starts from the operating point";
+    static const Message cases[] = {
+        {ELEMENT("C1 a b 1u ic=5"), point},
+        {ELEMENT("C1 a b 1u ic=-1m"), point},
+        {ELEMENT("C1 a b ic=5 c=1u"), point},
+        {ELEMENT("C1 a b 1u ic={5}"), point},
+        {ELEMENT(".param k=0\nC1 a b 1u ic={k}"), point},
+        {ELEMENT(".param k=0\nC1 a b 1u ic=k"), point},
+        {ELEMENT("C1 a b c={1u*v(a)} ic=1"), point},
+        {ELEMENT("C1 a b 1u ic=0,1"), point},
+        {ELEMENT("L1 a b 1u ic=1"), point},
+        {ELEMENT("D1 a b dd ic=0.5"), point},
+        {ELEMENT("Q1 a b b qq ic=0.6,5"), point},
+        {ELEMENT("Q1 a b b qq ic=0,5"), point},
+        {ELEMENT("Q1 a b b qq icvbe=0.6"), point},
+        {ELEMENT("Q1 a b b qq icvce=5"), point},
+        {ELEMENT("M1 a b b b mm ic=0,0,3"), point},
+        {ELEMENT("M1 a b b b mm icvds=1"), point},
+        {ELEMENT("M1 a b b b mm icvgs=1"), point},
+        {ELEMENT("M1 a b b b mm icvbs=1"), point},
+        {ELEMENT("J1 a b b jj ic=1,2"), point},
+        {ELEMENT("Z1 a b b zz icvds=1"), point},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n ic=0,0,0,1"), point},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n v1=1"), point},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n i2=1"), point},
+        {ELEMENT("C1 a b 1u ic=0"), NULL},
+        {ELEMENT("C1 a b 1u ic=0.00V"), NULL},
+        {ELEMENT("C1 a b 1u ic = { 0 }"), NULL},
+        {ELEMENT("C1 a b c={1u*v(a)} ic=0"), NULL},
+        {ELEMENT("L1 a b 1u ic=-0"), NULL},
+        {ELEMENT("Q1 a b b qq ic=0,0 off"), NULL},
+        {ELEMENT("M1 a b b b mm ic=0,0,0"), NULL},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n v1=0 i1=0"), NULL}};
+    check_messages(cases, sizeof cases / sizeof cases[0]);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check((bool)(add(cases[i].text) == false
+                     || library.definitions[0].initial), cases[i].text,
+              "no mark for the note");
+    }
+    check((bool)(add(ELEMENT("C1 a b 1u")) && !library.definitions[0].initial),
+          "initial conditions", "a mark without a condition");
+}
+
+/* A part that no analysis of Copperline uses, or that ngspice uses only for
+ * another kind of element. */
+static void test_unused_parts(void)
+{
+    static const char points[] = "only for the function pwl";
+    static const char amplitude[] = "amplitude for an AC analysis";
+    static const Message cases[] = {
+        {ELEMENT("V1 a b pulse(0 5 0 1n 1n 1u 2u) td=1u"), points},
+        {ELEMENT("V1 a b sin(0 1 1k) td=1m"), points},
+        {ELEMENT("V1 a b sine(0 1 1k) td=1m"), points},
+        {ELEMENT("V1 a b exp(0 1 0 1n) td=1m"), points},
+        {ELEMENT("V1 a b sffm(0 1 1k) td=1m"), points},
+        {ELEMENT("V1 a b am(1 0 1k 10k) td=1m"), points},
+        {ELEMENT("V1 a b pulse(0 5 0 1n 1n 1u 2u) r=0"), points},
+        {ELEMENT("V1 a b sin(0 1 1k) r=0"), points},
+        {ELEMENT("V1 a b exp(0 1 0 1n) r=0"), points},
+        {ELEMENT("V1 a b sffm(0 1 1k) r=0"), points},
+        {ELEMENT("V1 a b am(1 0 1k 10k) r=0"), points},
+        {ELEMENT("V1 a b 5 td=1m"), points},
+        {ELEMENT("I1 a b pwl(0 0 1m 1) td=1m"), points},
+        {ELEMENT("I1 a b pwl(0 0 1m 1) r=0"), points},
+        {ELEMENT("V1 a b pwl(0 0 1m 1) td=1m r=0"), NULL},
+        {ELEMENT("V1 a b ac"), amplitude},
+        {ELEMENT("V1 a b dc 5 ac 1 90"), amplitude},
+        {ELEMENT("I1 a b ac=1m"), amplitude},
+        {ELEMENT(".param k=0\nV1 a b ac {k}"), amplitude},
+        {ELEMENT("V1 a b dc 5 ac 0"), NULL},
+        {ELEMENT("V1 a b distof1 1"), "distof1"},
+        {ELEMENT("I1 a b 1 distof2 0.1 0"), "distof2"},
+        {ELEMENT("V1 a b 5 portnum=1"), "does not have this parameter"},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n f=1k"), "f= and nl="},
+        {ELEMENT("T1 a 0 b 0 z0=50 nl=0.5 td=1n"), "f= and nl="},
+        {ELEMENT("T1 a 0 b 0 z0=50 f=1k nl=0.5"), NULL},
+        {ELEMENT("B1 a b v=v(a) m=2"), "does not have this parameter"},
+        {ELEMENT("E1 a b value={v(a)} m=2"), "does not have this parameter"},
+        {ELEMENT("B1 a b v=v(a) reciprocm=1"), "does not have this parameter"},
+        {ELEMENT("B1 a b i=v(a) m=2 reciprocm=1"), NULL},
+        {ELEMENT("G1 a b value={v(a)} m=2"), NULL}};
+    check_messages(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* pwl() in an expression continues past its ends, and a source pwl holds its
+ * value. */
+static void test_flat_ends(void)
+{
+    static const char line[] = "straight line";
+#define POINTS(list) ELEMENT("B1 a b v={pwl(v(a)," list ")}")
+    static const Message cases[] = {
+        {POINTS("0,0,1,1"), line},
+        {POINTS("0,0,1,1,2,1"), line},
+        {POINTS("-1,0,0,0,1,1"), line},
+        {POINTS("0,0,1,0,2,1,3,2"), line},
+        {POINTS("0,-1,1,1"), line},
+        {POINTS("0,1,1,1.000001"), line},
+        {POINTS("0,1m,1,1"), line},
+        {POINTS("0,{k},1,{j}"), line},
+        {ELEMENT("B1 a b v=1+pwl(time, 0, 0, 1u, 1)"), line},
+        {ELEMENT("R1 a b r={pwl(v(a),0,1k,1,2k)}"), line},
+        {ELEMENT("E1 a b value={max(pwl(v(a),0,0,1,1),0)}"), line},
+        {ELEMENT("B1 a b v={pwl(pwl(v(a),0,0,1,1),-1,0,0,0,1,1,2,1)}"), line},
+        {".func f(x) {pwl(x,0,0,1,1)}\n", line},
+        {".func f(x) {pwl(x,-1,0,0,0,1,1,2,1)}\n", NULL},
+        {POINTS("-1,0,0,0,1,1,2,1"), NULL},
+        {POINTS("0,1,1,1"), NULL},
+        {POINTS("0,1m,1,0.001"), NULL},
+        {POINTS("0,1meg,1,1000k"), NULL},
+        {POINTS("0,25.4u,1,1mil"), NULL},
+        {POINTS("0,-1,1,{-1}"), NULL},
+        {POINTS("0,-5, 1, -5 , 2, +7, 3, 7.0"), NULL},
+        {POINTS("0,1e-3,1,1m,2,2e3,3,2k"), NULL},
+        {POINTS("0,{k},1,{k}"), NULL},
+        {POINTS("0,0,1,0,2,5,3,5,4,5"), NULL},
+        {ELEMENT("B1 a b v={pwl(v(a,b),0,0,1,0)}"), NULL}};
+#undef POINTS
+    check_messages(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* The message says what to write. */
+static void test_messages(void)
+{
+    static const Message cases[] = {
+        {ELEMENT("D1 a b dd 2"), "area="},
+        {ELEMENT("B1 a b v=limit(v(a),-1,1)"), "min(max(x,lo),hi)"},
+        {ELEMENT("S1 a b a b sw on off"), "two initial states"},
+        {".param rval=1k\n" ELEMENT("R1 a b rval"), "{rval}"},
+        {ELEMENT("R1 a b rval") ".param rval=1k\n", "{rval}"},
+        {ELEMENT(".param rval=1k\nR1 a b rval m=2"), "{rval}"},
+        {ELEMENT(".param rval=1n\nC1 a b rval"), "{rval}"},
+        {".subckt s a b params: rval=1n\nL1 a b rval\n.ends\n", "{rval}"},
+        {ELEMENT(".param rval=1n\nR1 a b 1k rval"), "{rval}"},
+        {ELEMENT(".param rval=1n\nR1 a b {rval}"), NULL},
+        {ELEMENT(".param rval=1n\nR1 a b r=rval"), NULL},
+        {ELEMENT(".param rval=1n\nR1 rval b 1k"), NULL},
+        {ELEMENT("R1 a b rval") ".subckt t a b\n.param rval=1\n.ends\n", NULL},
+        {ELEMENT("R1 a b rmod l=1u") ".model rmod r(rsh=100)\n", NULL}};
+    check_messages(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* Write levels subcircuits. Each one calls the one before it two times. */
+static void write_tree(unsigned levels, const char *first)
+{
+    CpText text;
+    cp_text_init(&text, buffer, sizeof buffer);
+    cp_text_add(&text, ".subckt t0 a b\n");
+    cp_text_add(&text, first);
+    cp_text_add(&text, "\n.ends\n");
+    for (unsigned i = 1U; i <= levels; ++i) {
+        cp_text_add(&text, ".subckt t");
+        cp_text_uint(&text, i);
+        cp_text_add(&text, " a b\nX1 a b t");
+        cp_text_uint(&text, i - 1U);
+        cp_text_add(&text, "\nX2 a b t");
+        cp_text_uint(&text, i - 1U);
+        cp_text_add(&text, "\n.ends\n");
+    }
+}
+
+/* Few lines can need all the memory of the computer. */
+static void test_call_tree(void)
+{
+    static const char many[] = "too many elements";
+    static const char loop[] = "calls itself";
+    /* 3 * 2^12 - 2 elements, and two times this number. */
+    write_tree(12U, "R1 a b 1k");
+    check(add(buffer), "call tree", error.message);
+    write_tree(13U, "R1 a b 1k");
+    check((bool)(!add(buffer) && strcmp(error.reason, "limit_exceeded") == 0
+                 && strstr(error.message, many) != NULL
+                 && strncmp(error.message, "Line 52 ", 8U) == 0), "call tree",
+          error.message);
+    write_tree(200U, "R1 a b 1k");
+    check((bool)(!add(buffer) && strstr(error.message, many) != NULL),
+          "call tree", error.message);
+    write_tree(3U, "X1 a b t3");
+    check((bool)(!add(buffer) && (strstr(error.message, loop) != NULL
+                                  || strstr(error.message, many) != NULL)),
+          "call tree", error.message);
+    check((bool)(!add(ELEMENT("X1 a b s"))
+                 && strstr(error.message, loop) != NULL), "call tree",
+          error.message);
+    /* The callee can be in a later file. */
+    static const char caller[] = ELEMENT("X1 a b t");
+    static const char callee[] = ".subckt t a b\nX1 a b s\n.ends\n";
+    check((bool)(add(caller)
+                 && !cp_spice_library_add(&library, 1U, callee,
+                                          sizeof callee - 1U, &error)
+                 && strstr(error.message, loop) != NULL), "call tree",
+          error.message);
+}
+
+/* The parameters with more than one name. Each row has the names of one type
+ * and level that the command devhelp of ngspice 42 lists with one number, such
+ * as "devhelp -type -flags vbic". Two names of one parameter are refused, and
+ * all first names together are permitted. */
+typedef struct {
+    const char *start;
+    const char *end;
+    const char *groups;
+} Aliases;
+
+static const Aliases alias_rows[] = {
+        {".model m d ", "\n",
+         "is=js tnom=tref trs=trs1 cjo=cj0=cj vj=pb m=mj cjp=cjsw "
+         "ikf=ik cta=ctc tpb=tvj ibv=ib"},
+        {".model m d(level=3 ", ")\n",
+         "is=js tnom=tref trs=trs1 cjo=cj0=cj vj=pb m=mj cjp=cjsw "
+         "ikf=ik cta=ctc tpb=tvj ibv=ib"},
+        {".model m npn ", "\n",
+         "tnom=tref vaf=va ikf=ik ise=c2 var=vb isc=c4 vje=pe mje=me "
+         "vjc=pc mjc=mc cjs=csub=ccs vjs=ps mjs=ms trb1=trb trc1=trc "
+         "tre1=tre nkf=nk"},
+        {".model m pnp ", "\n",
+         "tnom=tref vaf=va ikf=ik ise=c2 var=vb isc=c4 vje=pe mje=me "
+         "vjc=pc mjc=mc cjs=csub=ccs vjs=ps mjs=ms trb1=trb trc1=trc "
+         "tre1=tre nkf=nk"},
+        {".model m npn(level=4 ", ")\n",
+         "tnom=tref vo=v0 cbeo=cbe0 cbco=cbc0 qco=qc0 xvo=xv0 "
+         "xrcx=xrc xrbx=xrb vbe_max=bvbe vbc_max=bvbc vce_max=bvce "
+         "vsub_max=bvsub"},
+        {".model m pnp(level=9 ", ")\n",
+         "tnom=tref vo=v0 cbeo=cbe0 cbco=cbc0 qco=qc0 xvo=xv0 "
+         "xrcx=xrc xrbx=xrb vbe_max=bvbe vbc_max=bvbc vce_max=bvce "
+         "vsub_max=bvsub"},
+        {".model m nmos ", "\n",
+         "vto=vt0 u0=uo"},
+        {".model m pmos(level=2 ", ")\n",
+         "vto=vt0 u0=uo"},
+        {".model m nmos(level=3 ", ")\n",
+         "vto=vt0 delvto=delvt0 u0=uo"},
+        {".model m nmos(level=6 ", ")\n",
+         "vto=vt0 u0=uo"},
+        {".model m nmos(level=9 ", ")\n",
+         "vto=vt0 delvto=delvt0 u0=uo"},
+        {".model m vdmos ", "\n",
+         "vto=vth0 tcvth=vtotc mu=bex"},
+        {".model m njf ", "\n",
+         "vt0=vto"},
+        {".model m pjf(level=2 ", ")\n",
+         "vbi=pb vt0=vto"},
+        {".model m nmf ", "\n",
+         "vt0=vto"},
+        {".model m r ", "\n",
+         "narrow=dw short=dlr tc1=tc1r tc2=tc2r defw=w r=res"},
+        {".model m res ", "\n",
+         "narrow=dw short=dlr tc1=tc1r tc2=tc2r defw=w r=res"},
+        {".model m c ", "\n",
+         "cj=cox cjsw=capsw defw=w defl=l"},
+        {".model m cap ", "\n",
+         "cj=cox cjsw=capsw defw=w defl=l"},
+        {".subckt s a b\nr1 a b rm ", "\n.ends\n",
+         "tc=tc1 noisy=noise"},
+        {".subckt s a b\nz1 a b b zm ", "\n.ends\n",
+         "area=m"},
+        {".subckt s a b\nt1 a 0 b 0 ", "\n.ends\n",
+         "z0=zo"}};
+
+/* Copy the name at a position. The position is then after it. */
+static bool take_alias(const char *text, size_t *at, char out[16])
+{
+    size_t count = 0U;
+    while (text[*at] != '\0' && text[*at] != ' ' && text[*at] != '='
+           && count < 15U) {
+        out[count] = text[*at];
+        count++;
+        (*at)++;
+    }
+    out[count] = '\0';
+    return count > 0U;
+}
+
+/* True if the filter permits two names, or the names in list. */
+static bool add_names(const Aliases *row, const char *left, const char *right)
+{
+    CpText text;
+    cp_text_init(&text, buffer, sizeof buffer);
+    cp_text_add(&text, row->start);
+    cp_text_add(&text, left);
+    cp_text_add(&text, "=0 ");
+    cp_text_add(&text, right);
+    cp_text_add(&text, "=0");
+    cp_text_add(&text, row->end);
+    return add(buffer);
+}
+
+/* Check each two names of the group at a position. */
+static void check_group(const Aliases *row, size_t *at)
+{
+    char names[4][16];
+    size_t count = 0U;
+    while (count < 4U && take_alias(row->groups, at, names[count])) {
+        count++;
+        if (row->groups[*at] != '=') {
+            break;
+        }
+        (*at)++;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        for (size_t k = i + 1U; k < count; ++k) {
+            const bool accepted = add_names(row, names[i], names[k]);
+            check((bool)(!accepted
+                         && strstr(error.message, "two values") != NULL),
+                  buffer, accepted ? "accepted" : error.message);
+        }
+    }
+    check((bool)(count > 1U), "aliases", row->groups);
+}
+
+static void test_aliases(void)
+{
+    for (size_t i = 0U; i < sizeof alias_rows / sizeof alias_rows[0]; ++i) {
+        const Aliases *row = &alias_rows[i];
+        char all[512];
+        CpText text;
+        size_t at = 0U;
+        cp_text_init(&text, all, sizeof all);
+        while (row->groups[at] != '\0') {
+            char name[16];
+            size_t start = at;
+            (void)take_alias(row->groups, &start, name);
+            cp_text_add(&text, name);
+            cp_text_add(&text, "=0 ");
+            check_group(row, &at);
+            at += row->groups[at] == ' ' ? 1U : 0U;
+        }
+        cp_text_init(&text, buffer, sizeof buffer);
+        cp_text_add(&text, row->start);
+        cp_text_add(&text, all);
+        cp_text_add(&text, row->end);
+        check(add(buffer), buffer, error.message);
+    }
+    /* Two parameters in one type, and one in another. */
+    static const Aliases mos = {".model m nmos ", "\n", ""};
+    check(add_names(&mos, "cj", "cox"), "aliases", error.message);
 }
 
 static void test_models(void)
@@ -1156,6 +1524,12 @@ int main(void)
     test_expressions();
     test_elements();
     test_models();
+    test_initial_conditions();
+    test_unused_parts();
+    test_flat_ends();
+    test_messages();
+    test_call_tree();
+    test_aliases();
     test_makers();
     test_names();
     test_files();

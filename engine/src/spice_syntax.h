@@ -46,6 +46,9 @@ bool cp_spice_is_identifier(const CpSpiceWord *word);
 size_t cp_spice_number_length(const char *text, size_t count);
 /* True for a word that is only one number, with an optional sign. */
 bool cp_spice_is_number(const CpSpiceWord *word);
+/* The value of a text that is only one number, also in brackets or quotation
+ * marks, as in {0}. */
+bool cp_spice_read_number(const CpSpiceWord *text, double *value);
 
 /* True for the = of an assignment, and not for ==, <=, >= or !=. */
 bool cp_spice_is_assignment(const char *text, size_t at);

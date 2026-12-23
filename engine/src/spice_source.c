@@ -65,23 +65,35 @@ typedef struct {
     size_t direct;
     size_t shapes;
     size_t small;
+    /* The function of time is pwl. */
+    bool points;
 } Source;
 
-/* The amplitude and the phase after ac, distof1 or distof2. */
+/* The amplitude and the phase after ac. ngspice uses 1 for no amplitude. The
+ * stimuli of a bench state the signal of an AC analysis, and another source with
+ * an amplitude adds to the measured value. */
 static bool take_small(CpSpiceCursor *c)
 {
+    double amplitude = 1.0;
     (void)cp_spice_take(c, '=');
     for (size_t i = 0U; i < 2U && cp_spice_at_number(c); ++i) {
+        const size_t start = c->at;
+        double value = 1.0;
         if (!cp_spice_value(c, CP_SPICE_PARAMETERS)) {
             return false;
         }
+        const CpSpiceWord text = {&c->text[start], c->at - start};
+        const bool number = cp_spice_read_number(&text, &value);
+        amplitude = i == 0U && number ? value : amplitude;
     }
-    return true;
+    return amplitude < 0.0 || amplitude > 0.0
+        ? cp_spice_fault(c, "A source of a model has an amplitude for an AC analysis. Only the test bench can have one.")
+        : true;
 }
 
 static bool take_option(CpSpiceCursor *c, char kind, const Source *source)
 {
-    static const char *const keys[] = {"r", "td", "m"};
+    static const char *const points[] = {"r", "td"};
     CpSpiceWord key = {NULL, 0U};
     if (!cp_spice_at_key(c)) {
         return cp_spice_fault(c, "A source has a text that is not one of its values.");
@@ -89,8 +101,12 @@ static bool take_option(CpSpiceCursor *c, char kind, const Source *source)
     if (!cp_spice_take_key(c, &key)) {
         return false;
     }
-    if (!cp_spice_word_in(&key, keys, sizeof keys / sizeof keys[0])
-        || (cp_spice_word_is(&key, "m") ? kind != 'i' : source->shapes == 0U)) {
+    if (cp_spice_word_in(&key, points, sizeof points / sizeof points[0])) {
+        return kind == 'v' && source->points
+            ? cp_spice_value(c, CP_SPICE_PARAMETERS)
+            : cp_spice_fault(c, "ngspice uses r= and td= only for the function pwl of a voltage source.");
+    }
+    if (kind != 'i' || !cp_spice_word_is(&key, "m")) {
         return cp_spice_fault(c, "A source does not have this parameter.");
     }
     return cp_spice_value(c, CP_SPICE_PARAMETERS);
@@ -99,7 +115,8 @@ static bool take_option(CpSpiceCursor *c, char kind, const Source *source)
 static bool take_part(CpSpiceCursor *c, char kind, Source *source)
 {
     static const char *const direct[] = {"dc"};
-    static const char *const small[] = {"ac", "distof1", "distof2"};
+    static const char *const small[] = {"ac"};
+    static const char *const unused[] = {"distof1", "distof2"};
     if (cp_spice_take_word(c, direct, 1U)) {
         (void)cp_spice_take(c, '=');
         source->direct++;
@@ -109,9 +126,13 @@ static bool take_part(CpSpiceCursor *c, char kind, Source *source)
         source->small++;
         return take_small(c);
     }
+    if (cp_spice_take_word(c, unused, sizeof unused / sizeof unused[0])) {
+        return cp_spice_fault(c, "Copperline has no analysis that uses distof1 or distof2.");
+    }
     const Shape *shape = take_shape(c);
     if (shape != NULL) {
         source->shapes++;
+        source->points = shape->pairs;
         return take_values(c, shape);
     }
     /* A value without dc comes before each other part. */
@@ -125,7 +146,7 @@ static bool take_part(CpSpiceCursor *c, char kind, Source *source)
 
 bool cp_spice_check_source(CpSpiceCursor *cursor, char kind)
 {
-    Source source = {0U, 0U, 0U};
+    Source source = {0U, 0U, 0U, false};
     while (cursor->fault == NULL && !cp_spice_at(cursor, '\0')) {
         (void)take_part(cursor, kind, &source);
     }
@@ -195,11 +216,14 @@ static bool check_braces(CpSpiceCursor *c, size_t end)
     return true;
 }
 
-/* An expression up to the end or the first of the parameters after it. */
-static bool take_signal(CpSpiceCursor *c)
+/* An expression up to the end or the first of the parameters after it. ngspice
+ * multiplies also the voltage of a source by m, but equal sources in parallel
+ * have one voltage. */
+static bool take_signal(CpSpiceCursor *c, bool voltage)
 {
-    static const char *const keys[] = {"m", "tc1", "tc2", "temp", "dtemp",
-                                       "reciproctc", "reciprocm"};
+    static const char *const keys[] = {"tc1", "tc2", "temp", "dtemp",
+                                       "reciproctc", "m", "reciprocm"};
+    const size_t count = sizeof keys / sizeof keys[0] - (voltage ? 2U : 0U);
     cp_spice_skip_spaces(c);
     const size_t end = find_key(c->text, c->at);
     const CpSpiceWord expression = {&c->text[c->at], end - c->at};
@@ -217,7 +241,7 @@ static bool take_signal(CpSpiceCursor *c)
         if (!cp_spice_take_key(c, &key)) {
             return false;
         }
-        if (!cp_spice_word_in(&key, keys, sizeof keys / sizeof keys[0])) {
+        if (!cp_spice_word_in(&key, keys, count)) {
             return cp_spice_fault(c, "A source does not have this parameter.");
         }
         if (!cp_spice_value(c, CP_SPICE_PARAMETERS)) {
@@ -236,8 +260,9 @@ bool cp_spice_check_behaviour(CpSpiceCursor *cursor)
     if (!cp_spice_take_key(cursor, &key)) {
         return false;
     }
-    return cp_spice_word_is(&key, "v") || cp_spice_word_is(&key, "i")
-        ? take_signal(cursor)
+    const bool voltage = cp_spice_word_is(&key, "v");
+    return voltage || cp_spice_word_is(&key, "i")
+        ? take_signal(cursor, voltage)
         : cp_spice_fault(cursor, "A source with an expression needs v= or i=.");
 }
 
@@ -315,7 +340,7 @@ bool cp_spice_check_controlled(CpSpiceCursor *cursor, char kind)
     static const char *const names[] = {"vcvs", "vccs", "cccs", "ccvs"};
     const bool nodes = (bool)(kind == 'e' || kind == 'g');
     if (nodes && at_expression(cursor, kind)) {
-        return take_signal(cursor);
+        return take_signal(cursor, (bool)(kind == 'e'));
     }
     (void)cp_spice_take_word(cursor, names, sizeof names / sizeof names[0]);
     if (nodes) {
