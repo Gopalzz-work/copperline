@@ -101,3 +101,20 @@ A stored expectation of the project before an upgrade. It is valid only for the 
 
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
+
+**Review file**:
+The file that joins the requirements of a design to its inputs, its evidence and the decisions that a person must make.
+
+**Manifest**:
+The digest of all inputs, all evidence and the state of each result of one revision. An approval is for exactly one manifest.
+_Avoid_: Version, preview digest
+
+**Review item**:
+One decision that a person must make about a revision, for example about one part. It has its own digest.
+
+**Decision record**:
+One entry in the history of a review: an approval, a rejection, a waiver or a reopening. It never changes.
+
+**Approver**:
+A person whose public key an administrator put in the list of approvers of a computer.
+_Avoid_: Reviewer, for a name without a proof

@@ -230,6 +230,31 @@ The list has one line for each key of a person:
 r.example namespaces="copperline-decision" ssh-ed25519 AAAA...
 ```
 
+### Set up one computer
+
+Do this one time for each computer that checks approvals. `<name>` is the name for `--person`, for example `r.example`.
+
+Linux and macOS (`/etc` is a link on macOS, and Copperline reads the real path):
+
+```sh
+ssh-keygen -t ed25519 -f ~/copperline-key
+sudo install -d -m 755 /etc/copperline
+echo "<name> namespaces=\"copperline-decision\" $(cat ~/copperline-key.pub)" | sudo tee -a /etc/copperline/approvers
+sudo chmod 644 /etc/copperline/approvers
+```
+
+Windows: make the key in a normal PowerShell. Then open PowerShell as an administrator for the last two commands.
+
+```powershell
+ssh-keygen -t ed25519 -f $HOME\copperline-key
+New-Item -ItemType Directory -Force "$env:ProgramFiles\copperline"
+Add-Content -Encoding ascii "$env:ProgramFiles\copperline\approvers" ('<name> namespaces="copperline-decision" ' + (Get-Content "$HOME\copperline-key.pub"))
+```
+
+Run Copperline itself as a normal user. Keep a copy of the key file and its password: without them, you need a new key and new approvals.
+
+### Rules
+
 | Rule | Reason |
 | --- | --- |
 | The list is `/etc/copperline/approvers` (macOS: `/private/etc/copperline/approvers`), or `copperline\approvers` in the Program Files directory of Windows. The registry of the computer gives this directory. No option, variable or project file can name another list. | An agent with the rights of the person cannot add its own key. |

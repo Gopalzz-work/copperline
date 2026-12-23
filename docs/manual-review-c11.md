@@ -201,6 +201,18 @@ This section records the additions of ticket #17. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
 - `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
 
+## Ticket #25 inventory and evidence
+
+This section records the additions of ticket #25. It does not claim approval.
+
+- **New sources:** 2 `decision_*.c`, 11 `review*.c` and `authority_ssh.c`. The engine has 136 owned C sources now.
+- **Authority:** `authority_ssh.c` is the only method that proves a person, and `review_sign.c` is the only place that selects it. No option, variable or file of a project can select another list or another program. The program checks the owner, the rights and the links of the list each time.
+- **OS calls:** they are only in `platform/`: a child process with a file as its input, a child process at the terminal, the system paths, and the check of the rights. No shell is used.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The history of 999 records is one static object of about 17 MB.
+- **Test hooks:** only a build with `COPPERLINE_TEST_FAULTS` can select another list, another program or another date. `unit_authority` tests that the product library ignores such variables.
+- **Accepted risk:** an agent with administrator rights, or one that reads the password, can sign. The history does not show that somebody removed its newest records. See the limits in [review](review.md#authority).
+- **Not run locally:** Windows and macOS. `platform/win32.c` was compiled with MinGW-w64. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

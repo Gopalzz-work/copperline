@@ -29,6 +29,8 @@ The `check schematic` and `check upgrade` commands run KiCad on private copies: 
 
 To move a project to a newer installed KiCad, run `copperline upgrade <project>`, and then the command that its report gives. The original project does not change. See [upgrade a project](docs/upgrade.md).
 
+To see which requirements are proved and what a person must still decide, run `copperline review <name>.review.json`. A person approves an exact revision with a signing key that has a password, so an agent cannot approve its own work. See [review a design](docs/review.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
