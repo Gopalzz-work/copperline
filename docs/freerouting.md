@@ -125,7 +125,7 @@ On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. The na
 | 1,152 pads | 8 s | `router_timeout` | 8 s | 8 ms |
 
 We also routed 54 variants of the test board, for example with locked arcs, T-junctions, two locked tracks to one pad, old narrow tracks, blind vias, layers without routing and an origin 950 mm away. Two of these jobs have an error and were refused before the start, as intended. All 52 sessions were accepted.
-We also routed 24 boards with random tracks. 22 sessions were accepted: 21 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. Two runs reached the time limit of 30 s.
+We also routed 24 boards with random locked tracks. All sessions were accepted: 23 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. The limit was 30 s. On a busier computer, two of these boards reached it (`router_timeout`).
 
 The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3.4 s for 20,000 (GCC, `-O2`). A net with 5,000 pads, where each pad has a short track to its centre, needs 5.3 s. The time limit of the router does not include this.
 
