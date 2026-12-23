@@ -481,10 +481,10 @@ typedef enum {
      * copper of the net of a plated pin with a side counts only in the half of
      * the other side. On its own layer, copper of a net that the part does not
      * have counts, and copper of one side counts in the half of the other side.
-     * Copper of the net of a pin without a side counts there too, but not the
-     * pads of the part and not one trace from each such pad straight out of the
-     * area. If the obligation names the part and not its pins, the check is
-     * incomplete. */
+     * Copper of the net of a pin without a side counts in the full area, but
+     * not the pads of the part and not one trace from each such pad straight
+     * out of the area. If the obligation names the part and not its pins, the
+     * check is incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
