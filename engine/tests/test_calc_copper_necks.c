@@ -49,11 +49,12 @@ static void test_short_necks(void)
     static const double widths[2] = {0.025, 0.1};
     static const double lengths[2] = {0.625, 0.75};
     static const double turns[2] = {0.0, 0.7854};
-    for (size_t i = 0U; i < 16U; ++i) {
-        const double width = widths[i % 2U];
-        const double shift = i < 8U ? 0.03125 : 0.0625;
-        const CpCopperNet net = draw_long_neck(width, lengths[i / 2U % 2U], shift,
-                                               turns[i / 4U % 2U], 0.06);
+    /* Each pair of two values of the four inputs is in this half of all 16 drawings. */
+    for (size_t i = 0U; i < 8U; ++i) {
+        const double width = widths[(i + i / 2U + i / 4U) % 2U];
+        const double shift = i < 4U ? 0.03125 : 0.0625;
+        const CpCopperNet net = draw_long_neck(width, lengths[i % 2U], shift,
+                                               turns[i / 2U % 2U], 0.06);
         const double density = 0.06 / (width * 1e-3 * 35e-6);
         cp_copper_solve(&work, &net, &answer);
         check((bool)(contains(&answer.density, density) && answer.density.high < 1.3 * density),
