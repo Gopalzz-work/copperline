@@ -54,6 +54,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sexpr.c
   engine/src/kicad_adapter.c
   engine/src/toolchain.c
+  engine/src/toolchain_cache.c
   engine/src/inspect.c
   engine/src/roundtrip.c
   ${COPPERLINE_CIRCUIT_SOURCES}
@@ -104,6 +105,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
+  engine/src/sheet_reuse.c
   engine/src/schem_verify.c
   engine/src/schem_files.c
   engine/src/schem_report.c
@@ -130,6 +132,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/relayout_map.c
   engine/src/relayout_blocks.c
   engine/src/relayout_groups.c
+  engine/src/relayout_select.c
   engine/src/relayout_place.c
   engine/src/relayout_files.c
   engine/src/relayout_report.c
@@ -146,6 +149,13 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sha256.c
   engine/src/project_files.c
   engine/src/preview_binding.c
+  engine/src/session.c
+  engine/src/native_lookup.c
+  engine/src/native_compare.c
+  engine/src/native_preview.c
+  engine/src/native_run.c
+  engine/src/native_report.c
+  engine/src/native_cli.c
   engine/src/preview_files.c
   engine/src/command_text.c
   engine/src/eval.c

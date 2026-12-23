@@ -3048,6 +3048,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     out_len[0] = 0U;
     out[0] = '\0';
     exit_code[0] = 0;
+    cp_platform_process_add();
     char line[WIN_LINE_CAP];
     if (!build_line(line, sizeof line, argv)) {
         return CP_SPAWN_FAILED;

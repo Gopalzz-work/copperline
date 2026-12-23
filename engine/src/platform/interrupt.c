@@ -9,6 +9,18 @@ typedef struct {
 /* One process runs one operation at a time, in one thread. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static Interrupt active;
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned long long processes;
+
+void cp_platform_process_add(void)
+{
+    processes++;
+}
+
+unsigned long long cp_platform_process_count(void)
+{
+    return processes;
+}
 
 void cp_platform_set_interrupt(CpInterruptCheck check, void *context)
 {

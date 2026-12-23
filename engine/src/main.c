@@ -8,6 +8,7 @@
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "platform/platform.h"
+#include "native.h"
 #include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
@@ -373,6 +374,10 @@ static int later_cli(CpContext *context, int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
         return cp_relayout_cli_run(context, argc, argv, stdout);
+    }
+    if (argc >= 2 && (cp_text_is(argv[1], "lookup")
+                      || cp_text_is(argv[1], "preview"))) {
+        return cp_native_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "eval")) {
         return cp_eval_cli_run(argc, argv, context, stdout);

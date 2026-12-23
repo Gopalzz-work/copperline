@@ -2,6 +2,7 @@
 #include "json_parse.h"
 #include "platform/platform.h"
 #include "text.h"
+#include "toolchain_cache.h"
 
 typedef struct {
     char out[256];
@@ -557,13 +558,16 @@ static void probe_all(CpToolchain *tc, const char *project_root)
         }
         const bool shown_only = (bool)(known.on && tc->has_explicit_cli
                                        && !candidate->explicit_setting);
-        if (shown_only && take_known(candidate)) {
+        if ((shown_only && take_known(candidate))
+            || cp_toolchain_cache_take(candidate)) {
             continue;
         }
+        cp_toolchain_cache_watch(candidate);
         probe_candidate(candidate, tc->timeout_ms, project_root);
         if (candidate->supported) {
             check_candidate_libraries(candidate);
         }
+        cp_toolchain_cache_keep(candidate);
         if (shown_only && known.count < (size_t)CP_MAX_CANDIDATES) {
             known.items[known.count] = *candidate;
             known.count++;

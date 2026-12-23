@@ -2626,6 +2626,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     out_len[0] = 0U;
     out[0] = '\0';
     exit_code[0] = 0;
+    cp_platform_process_add();
     /* Too large for the stack. One child runs at a time. */
     static char storage[POSIX_MAX_ARGS][CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char *args[POSIX_MAX_ARGS + 1];

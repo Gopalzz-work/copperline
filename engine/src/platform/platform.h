@@ -288,5 +288,9 @@ enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
     const char *project_root, const char *library_root,
     char *out, size_t out_cap, size_t *out_len, int *exit_code);
+/* The number of child processes that this process asked for until now. */
+unsigned long long cp_platform_process_count(void);
+/* For the platform sources only: count one more. */
+void cp_platform_process_add(void);
 
 #endif

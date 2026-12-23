@@ -11,6 +11,18 @@
     {"project", CP_MCP_ARG_PATH, true, \
      "Relative path of a KiCad project directory, .kicad_pro file or .kicad_sch file. Use \".\" for the server root."}
 
+#define REVISION_PARAMETER \
+    {"revision", CP_MCP_ARG_REVISION, false, \
+     "The revision of an earlier report. The tool refuses a project with other files."}
+
+#define FULL_PARAMETER \
+    {"full", CP_MCP_ARG_BOOLEAN, false, \
+     "Set true to forget all earlier results and compute each one again. The report is the same."}
+
+#define SHEET_PARAMETER \
+    {"sheet", CP_MCP_ARG_SHEET, true, \
+     "File name of the sheet, for example power.kicad_sch."}
+
 static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
     {"inspect_project", "Inspect a KiCad project", CP_MCP_OP_INSPECT_PROJECT,
      "Read one KiCad 10 project. Report its sheets, parts and nets, all KiCad installations found, the recorded and the selected toolchain profile, and the supported operations. It does not run an electrical or design rule check.",
@@ -52,7 +64,27 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
      {PROJECT_PARAMETER,
       {"expectation", CP_MCP_ARG_OTHER_PATH, true,
        "Relative path of the expectation file, with the schema " CP_EXPECTATION_SCHEMA "."}},
-     2U}
+     2U},
+    {"lookup_net", "Find the pins of a net", CP_MCP_OP_LOOKUP_NET,
+     "Find each pin of a named net in the files of a KiCad 10 project. The server keeps the last project, compares each byte of its files again for each call and reads only changed sheets, so a repeated call is fast. KiCad does not check the result. A name that the project does not have gives found=false.",
+     {PROJECT_PARAMETER,
+      {"name", CP_MCP_ARG_NAME, true,
+       "Name of a label or a power symbol, or a full name such as /CH_A/OUT."},
+      REVISION_PARAMETER, FULL_PARAMETER}, 4U},
+    {"preview_value", "Preview a new value", CP_MCP_OP_PREVIEW_VALUE,
+     "Show the result of a new Value of one part without a change to a file. The report has the changed part, the native checks that passed, the results that the edit makes invalid and each external check that did not run.",
+     {PROJECT_PARAMETER, SHEET_PARAMETER,
+      {"reference", CP_MCP_ARG_NAME, true,
+       "Reference of the part, for example R1."},
+      {"value", CP_MCP_ARG_VALUE, true, "The new value, for example 10k."},
+      REVISION_PARAMETER, FULL_PARAMETER}, 6U},
+    {"preview_block", "Preview a new place of a block",
+     CP_MCP_OP_PREVIEW_BLOCK,
+     "Show new places for the block of one part, at most 25 parts, without a change to a file. The other blocks of the sheet stay. The report has the new places, the native checks that passed and each external check that did not run.",
+     {PROJECT_PARAMETER, SHEET_PARAMETER,
+      {"reference", CP_MCP_ARG_NAME, true,
+       "Reference of a part of the block, for example R1."},
+      REVISION_PARAMETER, FULL_PARAMETER}, 5U}
 };
 
 const CpMcpTool *cp_mcp_tool_at(size_t index)
@@ -251,6 +283,20 @@ static bool read_argument(const Decoder *d, const CpMcpParameter *parameter,
     case CP_MCP_ARG_NAME:
         return read_text(d, node, d->arguments->name,
                          sizeof d->arguments->name);
+    case CP_MCP_ARG_SHEET:
+        return (bool)(read_text(d, node, d->arguments->sheet,
+                                sizeof d->arguments->sheet)
+            && (cp_is_relative_name(d->arguments->sheet)
+                || argument_error(d, node, "it must be a relative file name.")));
+    case CP_MCP_ARG_VALUE:
+        return read_text(d, node, d->arguments->value,
+                         sizeof d->arguments->value);
+    case CP_MCP_ARG_REVISION:
+        return (bool)(read_text(d, node, d->arguments->revision,
+                                sizeof d->arguments->revision)
+            && (cp_sha256_text_ok(d->arguments->revision)
+                || argument_error(d, node,
+                       "it must have 64 lowercase hexadecimal digits.")));
     case CP_MCP_ARG_BOOLEAN:
         d->arguments->flag = (bool)(value->kind == CP_JSON_TOKEN_TRUE);
         return (bool)(d->arguments->flag || value->kind == CP_JSON_TOKEN_FALSE

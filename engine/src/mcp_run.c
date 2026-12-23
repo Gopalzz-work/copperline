@@ -4,6 +4,7 @@
 #include "inspect.h"
 #include "mcp_path.h"
 #include "mcp_tools.h"
+#include "native.h"
 #include "part_report.h"
 #include "part_resolve.h"
 #include "platform/platform.h"
@@ -133,6 +134,16 @@ static void empty_input_item(CpMcpView *view)
     }
 }
 
+static void missing_item(CpMcpView *view, const char *kind, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpMcpItem *item = item_add(view, "missing");
+    if (item != NULL) {
+        item_id(item, (const char *const[8]){"selection:", kind, name, NULL});
+        item_text(item, "not_found",
+            "The project does not have the selected part or net.");
+    }
+}
+
 /* Inspections */
 
 static void inspect_view(const CpContext *context, CpMcpView *view)
@@ -145,14 +156,8 @@ static void inspect_view(const CpContext *context, CpMcpView *view)
     view->verdict = "none";
     cp_report_summary(context, view->summary, sizeof view->summary);
     if (context->selection_kind != CP_SELECT_NONE && !context->selection_found) {
-        CpMcpItem *item = item_add(view, "missing");
-        if (item != NULL) {
-            bool part = (bool)(context->selection_kind == CP_SELECT_PART);
-            item_id(item, (const char *const[8]){"selection:",
-                part ? "part:" : "net:", context->selection_query, NULL});
-            item_text(item, "not_found",
-                "The project does not have the selected part or net.");
-        }
+        missing_item(view, context->selection_kind == CP_SELECT_PART
+                               ? "part:" : "net:", context->selection_query);
     }
     if (empty) {
         empty_input_item(view);
@@ -566,6 +571,73 @@ static bool run_schematic(const Run *run)
     return cp_check_report_write(check, run->sink);
 }
 
+/* The report lists each external check as not checked, so the call also does. */
+static void native_items(CpMcpView *view, CpMcpOperation operation)
+{
+    static const char *const codes[] = {"kicad_connections", "electrical_rules"};
+    static const char *const messages[] = {
+        "KiCad did not read the result. Run check_schematic after the edit.",
+        "The electrical rules check did not run."};
+    for (size_t i = 0U; i < sizeof codes / sizeof codes[0]; ++i) {
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:", codes[i],
+                                                 NULL});
+            item_text(item, codes[i], messages[i]);
+        }
+    }
+    if (operation != CP_MCP_OP_LOOKUP_NET) {
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:preview", NULL});
+            item_text(item, "preview_only",
+                "The preview is not an edit and not a verification. See not_checked and invalidated in the report.");
+        }
+    }
+}
+
+static bool run_native(const Run *run)
+{
+    const CpMcpArguments *a = run->arguments;
+    const CpMcpOperation operation = a->tool->operation;
+    CpNative *n = cp_native();
+    CpMcpView *view = run->view;
+    CpNativeRequest request;
+    cp_zero_bytes(&request, sizeof request);
+    request.kind = operation == CP_MCP_OP_PREVIEW_VALUE ? CP_NATIVE_VALUE
+        : operation == CP_MCP_OP_PREVIEW_BLOCK ? CP_NATIVE_BLOCK
+                                               : CP_NATIVE_LOOKUP;
+    request.session.project = run->path;
+    request.session.allowed_root = run->root;
+    request.session.revision = a->revision[0] == '\0' ? NULL : a->revision;
+    request.session.full = a->flag;
+    request.name = a->name;
+    request.sheet = a->sheet;
+    request.reference = a->name;
+    request.value = a->value;
+    view->status = cp_native_run(n, &request);
+    view->work = n->session->work;
+    view->has_work = true;
+    if (view->status == CP_STATUS_OK) {
+        view->ok = true;
+        view->complete = (bool)(n->net_count > 0U);
+        view->verdict = "none";
+        if (request.kind == CP_NATIVE_LOOKUP && n->net_count == 0U) {
+            missing_item(view, "net:", a->name);
+        }
+        join(view->summary, sizeof view->summary, (const char *const[8]){
+            operation == CP_MCP_OP_LOOKUP_NET
+                ? "Copperline read the net from the project files."
+                : "The preview passed the native checks and wrote no file.",
+            " KiCad did not check the result.", NULL});
+        inspection_limits(view);
+        native_items(view, operation);
+    } else {
+        cp_mcp_view_fail(view, &n->error.error);
+    }
+    return cp_native_report_write(n, run->sink);
+}
+
 /* The report must be one JSON value without a line end. A project file can
  * have text that is not valid UTF-8, and the message must not repeat it. */
 static bool report_valid(const char *data, size_t length)
@@ -671,6 +743,11 @@ void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,
         break;
     case CP_MCP_OP_CHECK_SCHEMATIC:
         written = run_schematic(&run);
+        break;
+    case CP_MCP_OP_LOOKUP_NET:
+    case CP_MCP_OP_PREVIEW_VALUE:
+    case CP_MCP_OP_PREVIEW_BLOCK:
+        written = run_native(&run);
         break;
     case CP_MCP_OP_INSPECT_PROJECT:
     case CP_MCP_OP_INSPECT_PART:
