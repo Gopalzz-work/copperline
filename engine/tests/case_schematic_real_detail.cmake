@@ -36,8 +36,8 @@ cp_assert_eq("${nets}" "${expected}" "detail: nets of the input")
 
 # The headings, and the state of the part that is not fitted.
 file(READ "${base}/detail/inputs.kicad_sch" text)
-foreach(heading IN ITEMS "Four input channels" "Interface" "Reference voltage"
-    "Signal conditioning" "LM358DR" "Supply bypass" "Bias" "Test points")
+foreach(heading IN ITEMS "Four input channels" "Signal paths" "Reference voltage"
+    "Interface" "Supply pins and bypass" "Bias" "Test points")
   string(FIND "${text}" "(text \"${heading}\"" at)
   if(at EQUAL -1)
     cp_fail("detail: no heading ${heading}")

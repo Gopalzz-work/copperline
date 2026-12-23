@@ -37,13 +37,29 @@ The plan has at most 64 layouts and 256 groups. The page is the limit for the nu
 `detail` makes one sheet for a circuit block:
 
 - **Regions.** The title and the path of the sheet are above. The circuit is in the central region. The region at the right is for a pin index, and the region below is for notes. Both stay empty for ticket #15.
-- **Sections.** Each section has a heading. The order is: ports, child sheets, the groups of the plan, connectors, signal conditioning, each device, supply bypass, bias, other components, test points and power flags. A section without a component does not appear.
+- **Signal paths.** Each channel is one connected drawing that a reader follows from left to right. See [signal paths](#signal-paths).
+- **Sections.** Each section has a heading. The order is: signal paths, the groups of the plan, ports, child sheets, connectors, signal conditioning, each device, supply bypass, bias, other components, test points and power flags. If the sheet has no signal path, the ports and the child sheets come first. A section without a component does not appear.
 - **Banks.** Resistors, capacitors and other parts with two vertical pins become columns. Parts in series are one column from the upper net to the lower net. Columns next to each other share their equal nets with a wire. A bank has at most six columns, and labels connect more columns.
-- **Repeated channels.** Equal channels of one section have the same drawing and the same distance. The longest text of all channels gives the distance.
-- **Devices.** Each unit has a short wire and a label at each connected pin.
+- **Repeated channels.** Equal signal paths are below each other, at most four in one column. Equal banks are next to each other. All have the same drawing and the same distance. The longest text of all channels gives the distance.
+- **Devices.** Each unit outside a signal path has a short wire and a label at each connected pin.
 - **Fields.** The reference and the value of a part in a bank are at the right of its body. The space is sufficient for the longest reference of all instances of the sheet.
 
 A symbol is never turned, mirrored or made larger or smaller, so the pins and the polarity stay as in the library. The first pin of a stock resistor or capacitor is above. A bypass capacitor with pin 1 on the return net thus has the return net above. All items are on the 1.27 mm grid. A line with two sides gets two T junctions at different heights, never four wires at one point.
+
+### Signal paths
+
+A path has at most eight stages. A stage is a bank, such as a filter, or a unit of a device, such as an amplifier. One straight wire joins two stages, and the name of the net is on this wire.
+
+| Element | Rule |
+| --- | --- |
+| Direction | A unit gives a signal at an output pin at its right side: `output`, `tri_state`, `open_collector` or `open_emitter`. It takes a signal at another pin at its left side. The signal comes into a bank at the upper end of its first column. |
+| Port | A port of the sheet is at the left end of the path that takes its net, or at the right end of the path that gives it. The other ports are in the section `Interface`. |
+| Feedback | If the output net of a unit goes back to the lowest or the highest pin at its left side, a wire goes around the body. Another feedback has a label. |
+| Branch | If more than one stage takes a net, the first one is in the path. The other ones have a label with the same name. |
+| Supply pins | If all signal units of a device are in paths, its other units are in the section `Supply pins and bypass`. |
+| Group of the plan | A path does not go from one group to another. |
+
+Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries paths with at most three stages, then with one stage, and then no paths.
 
 ### Automatic sections
 
@@ -55,7 +71,7 @@ A component without a group gets its section from the circuit. State a group if 
 | Test points | The reference starts with `TP` |
 | Supply bypass | A part with two pins between two supply nets. If only one device without a group uses both nets, the part is in the section of this device. |
 | Bias | One part with two pins between a supply net and another net |
-| Signal conditioning | The other parts with two pins that have two nets |
+| Signal conditioning | The other parts with two pins that have two nets, if they are not in a signal path |
 | Device | A symbol with more than two pins. The heading is its value. |
 
 A supply net has a pin of the type `power_in` or `power_out` on any sheet, or a power flag.
@@ -80,6 +96,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 
 | Test | Evidence |
 | --- | --- |
-| `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, groups, regions, page selection and stable text identifiers |
+| `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.8: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

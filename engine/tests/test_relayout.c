@@ -6,6 +6,7 @@
 #include <string.h>
 #include "schem_harness.h"
 #include "../src/relayout.h"
+#include "../src/schem_layout_parts.h"
 #include "../src/text.h"
 
 enum { SHEET_CAP = 524288, MM = 1000000, GRID = 1270000 };
@@ -895,6 +896,12 @@ static void test_objects(TestState *state)
     divider("R1", "10k", 60, 60);
     add(" (text \"Turned\" (at 10 10 45) (effects (font (size 1.27 1.27))) (uuid \"x\"))");
     check_refused(state, "unsupported_object", "text at 45 degrees");
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 60, 60);
+    add(" (text \"");
+    add(cp_layout_overview_legend);
+    add("\" (at 10 10 0) (effects (font (size 1.27 1.27))) (uuid \"x\"))");
+    check_refused(state, "generated_overview", "generated overview");
     begin(" (paper \"A4\")");
     divider("R1", "10k", 60, 60);
     add(" (symbol (lib_id \"T:R\") (unit 1) (uuid \"x\"))");

@@ -550,23 +550,25 @@ static const CpLayoutText *text_of(const char *text)
     return &none;
 }
 
-/* Each channel has the same drawing, at one height and at equal distances. */
+/* Each channel has the same drawing below the one before it, at equal
+ * distances. */
 static void test_channels(TestState *state, const char *last)
 {
     const char *const channels[4][3] = {{"R1", "R2", "C1"},
         {"R3", "R4", "C2"}, {"R5", "R6", "C3"}, {last, "R8", "C4"}};
     const CpLayoutItem *first = unit_of("R1");
-    const int64_t step = unit_of("R3")->x - first->x;
+    const int64_t step = unit_of("R3")->y - first->y;
     check_cond(state, (bool)(step > 0), "distance of the channels");
     for (size_t i = 0U; i < 4U; ++i) {
         const CpLayoutItem *top = unit_of(channels[i][0]);
-        check_cond(state, (bool)(top->y == first->y
-            && top->x == first->x + (int64_t)i * step), "aligned channel");
+        check_cond(state, (bool)(top->x == first->x
+            && top->y == first->y + (int64_t)i * step), "aligned channel");
         for (size_t k = 1U; k < 3U; ++k) {
             const CpLayoutItem *own = unit_of(channels[i][k]);
             const CpLayoutItem *same = unit_of(channels[0][k]);
-            check_cond(state, (bool)(own->x - top->x == same->x - first->x
-                && own->y == same->y && own->y > top->y), "part of a channel");
+            check_cond(state, (bool)(own->x == same->x
+                && own->y - top->y == same->y - first->y && own->y > top->y),
+                "part of a channel");
         }
     }
     /* The fields are at the right of the body. */
@@ -576,12 +578,154 @@ static void test_channels(TestState *state, const char *last)
         "fields next to the body");
 }
 
+/* Signal paths */
+
+enum { JOINT = 40, LOOP = 41 };
+
+/* The wires of the last sheet with this part. */
+static size_t wires_of(unsigned part)
+{
+    const CpLayout *l = &harness.layout;
+    size_t count = 0U;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        count += l->wires[i].owner.part == part ? 1U : 0U;
+    }
+    return count;
+}
+
+/* The labels of the net at the left side or at the right side of an element. */
+static size_t labels_of(const char *net, unsigned angle, bool port)
+{
+    const CpLayout *l = &harness.layout;
+    size_t count = 0U;
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        const CpLayoutLabel *label = &l->labels[i];
+        count += label->angle == angle && label->port == port
+            && strcmp(harness.design.nets[label->net].name, net) == 0 ? 1U : 0U;
+    }
+    return count;
+}
+
+static const CpLayoutItem *port_of(const char *net)
+{
+    static const CpLayoutItem none = {0};
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        if (l->items[i].kind == CP_ITEM_PORT
+            && strcmp(harness.design.nets[l->items[i].index].name, net) == 0) {
+            return &l->items[i];
+        }
+    }
+    return &none;
+}
+
+/* Each channel is one connected path: port, filter, amplifier with feedback. */
+static void test_paths(TestState *state)
+{
+    static const char *const filtered[] = {"F1", "F2", "F3", "F4"};
+    static const char *const outputs[] = {"OUT1", "OUT2", "OUT3", "OUT4"};
+    static const char *const inputs[] = {"IN1", "IN2", "IN3", "IN4"};
+    check_cond(state, (bool)(wires_of(JOINT) == 4U && wires_of(LOOP) == 4U),
+               "one joint and one feedback in each channel");
+    for (size_t i = 0U; i < 4U; ++i) {
+        check_cond(state, (bool)(labels_of(filtered[i], 0U, false) == 1U
+            && labels_of(filtered[i], 180U, false) == 0U), "name of a joint");
+        /* The other label is at the test point. */
+        check_cond(state, (bool)(labels_of(outputs[i], 180U, false) == 1U),
+                   "no label at the feedback");
+        check_cond(state, (bool)(labels_of(inputs[i], 180U, true) == 1U
+            && port_of(inputs[i])->x == port_of(inputs[0])->x
+            && port_of(inputs[i])->x < unit_of("R1")->x), "port of a channel");
+    }
+    check_cond(state, (bool)(unit_of("U1")->x > unit_of("R2")->x),
+               "amplifier after the filter");
+    check_cond(state, (bool)(labels_of("VREF", 0U, true) == 1U
+        && port_of("VREF")->x > unit_of("R10")->x), "port of an output");
+}
+
+/* Give a pin of the circuit another net. */
+static bool move_pin(const char *pin, const char *net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char needle[96];
+    (void)snprintf(needle, sizeof needle, "\"source_trace_id\": \"t_%s\"", pin);
+    char *at = strstr(harness.circuit_text, needle);
+    at = at == NULL ? NULL : strstr(at, "\"n_");
+    char *end = at == NULL ? NULL : strchr(&at[1], '"');
+    if (end == NULL) {
+        return false;
+    }
+    static char rest[HARNESS_TEXT_CAP];
+    (void)snprintf(rest, sizeof rest, "%s", end);
+    (void)snprintf(at, sizeof harness.circuit_text
+        - (size_t)(at - harness.circuit_text), "\"n_%s%s", net, rest);
+    return true;
+}
+
+static bool start_stage(void)
+{
+    return harness_fixture("input-stage.plan.json", "input-stage.json");
+}
+
+/* The channels one after the other are one path. A smaller paper gets shorter
+ * paths, and labels join them. */
+static void test_long_path(TestState *state)
+{
+    check_cond(state, (bool)(start_stage() && move_pin("in_r3_1", "out1")
+        && move_pin("in_r5_1", "out2") && move_pin("in_r7_1", "out3")),
+        "channels in series");
+    check_text(state, harness_run(), "", "channels in series");
+    const size_t joints = wires_of(JOINT);
+    check_cond(state, (bool)(joints == 7U && wires_of(LOOP) == 4U),
+               "one path with eight stages");
+    check_cond(state, (bool)(unit_of("R1")->x < unit_of("R3")->x
+        && unit_of("R3")->x < unit_of("R5")->x
+        && unit_of("R5")->x < unit_of("R7")->x), "order of the signal");
+    check_cond(state, harness_edit(harness.plan_text, sizeof harness.plan_text,
+        "\"sheet\": \"inputs\",", "\"sheet\": \"inputs\", \"paper\": \"A3\","),
+        "smaller paper");
+    check_text(state, harness_run(), "", "channels in series on A3");
+    check_cond(state, (bool)(wires_of(JOINT) > 0U && wires_of(JOINT) < joints),
+               "shorter paths");
+}
+
+/* The feedback goes to one pin at the upper or at the lower end of the left
+ * side. Another feedback has a label. */
+static void test_feedback(TestState *state)
+{
+    check_cond(state, (bool)(start_stage() && move_pin("in_u1_3", "out1")
+        && move_pin("in_u1_2", "f1")), "feedback to the other pin");
+    check_text(state, harness_run(), "", "feedback to the other pin");
+    check_cond(state, (bool)(wires_of(LOOP) == 4U && wires_of(JOINT) == 4U),
+               "feedback at the other side of the body");
+    check_cond(state, (bool)(start_stage() && move_pin("in_u1_3", "out1")),
+               "feedback to two pins");
+    check_text(state, harness_run(), "", "feedback to two pins");
+    check_cond(state, (bool)(wires_of(LOOP) == 3U && wires_of(JOINT) == 3U
+        && labels_of("OUT1", 180U, false) == 2U), "label of a feedback");
+    check_cond(state, (bool)(start_stage() && move_pin("in_r2_2", "out1")),
+               "feedback to the filter");
+    check_text(state, harness_run(), "", "feedback to the filter");
+    check_cond(state, (bool)(wires_of(LOOP) == 4U && wires_of(JOINT) == 4U),
+               "path with a part between the input and the output");
+}
+
+/* Two units take one net: the first one is in the path, and the net keeps its
+ * name for the other one. */
+static void test_branch(TestState *state)
+{
+    check_cond(state, (bool)(start_stage() && move_pin("in_u1_5", "f1")),
+               "net with two inputs");
+    check_text(state, harness_run(), "", "net with two inputs");
+    check_cond(state, (bool)(labels_of("F1", 0U, false) == 1U
+        && labels_of("F1", 180U, false) == 1U && wires_of(LOOP) == 4U),
+        "label of the second input");
+}
+
 static void test_regions(TestState *state)
 {
     const CpLayout *l = &harness.layout;
-    static const char *const headings[] = {"Interface", "Reference voltage",
-        "Signal conditioning", "LM358DR", "Supply bypass", "Bias",
-        "Test points"};
+    static const char *const headings[] = {"Signal paths", "Reference voltage",
+        "Interface", "Supply pins and bypass", "Bias", "Test points"};
     for (size_t i = 0U; i < sizeof headings / sizeof headings[0]; ++i) {
         const CpLayoutText *text = text_of(headings[i]);
         check_cond(state, (bool)(text->role == CP_TEXT_HEADING && text->bold
@@ -600,7 +744,7 @@ static void test_regions(TestState *state)
     }
     /* The parts of the group are below its heading, before the next one. */
     const CpLayoutText *group = text_of("Reference voltage");
-    const CpLayoutText *next = text_of("Signal conditioning");
+    const CpLayoutText *next = text_of("Interface");
     static const char *const members[] = {"R9", "R10", "C5"};
     for (size_t i = 0U; i < 3U; ++i) {
         const CpLayoutItem *item = unit_of(members[i]);
@@ -615,16 +759,16 @@ static void test_bypass(TestState *state)
     const CpLayoutItem *left = unit_of("C6");
     const CpLayoutItem *right = unit_of("C7");
     check_cond(state, (bool)(left->y == right->y && left->x < right->x
-                             && text_of("Supply bypass")->y < left->y),
+                             && text_of("Supply pins and bypass")->y
+                                 < left->y),
                "bypass parts in one row");
-    /* With one other device, the bypass parts belong to its section. */
+    /* With one other device, the bypass parts belong to it. */
     check_text(state, run_stage("\"C5\"\n          ]\n        }",
         "\"C5\"]},{\"heading\":\"Second amplifier\",\"components\":[\"U2\"]}"),
         "", "one device without a group");
     check_cond(state, (bool)(text_of("Supply bypass")->text[0] == '\0'
-                             && unit_of("C6")->y > text_of("LM358DR")->y
-                             && text_of("Second amplifier")->bold),
-               "bypass parts of the device");
+        && unit_of("C6")->y > text_of("Supply pins and bypass")->y
+        && text_of("Second amplifier")->bold), "bypass parts of the device");
 }
 
 /* The page, and the identifiers of a different page. */
@@ -818,6 +962,7 @@ static void test_detail(TestState *state)
     harness_vertical = true;
     check_text(state, run_stage(NULL, NULL), "", "detail style");
     test_channels(state, "R7");
+    test_paths(state);
     test_regions(state);
     test_bypass(state);
     test_touching_pins(state);
@@ -826,6 +971,9 @@ static void test_detail(TestState *state)
     test_largest_paper(state);
     test_text_widths(state);
     test_instances(state);
+    test_long_path(state);
+    test_feedback(state);
+    test_branch(state);
     harness_vertical = false;
     /* Parts with horizontal pins are not turned. */
     check_text(state, run_stage(NULL, NULL), "", "detail style, flat parts");

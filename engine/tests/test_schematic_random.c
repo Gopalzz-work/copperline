@@ -47,6 +47,9 @@ static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
 static size_t links;
+/* Wires that join two stages of a signal path, and feedback wires. */
+static size_t joints;
+static size_t loops;
 static char first_store[HARNESS_STORE_CAP];
 
 static unsigned pick(unsigned count)
@@ -363,6 +366,15 @@ static size_t linked_parts(void)
     return count;
 }
 
+static size_t wires_of(unsigned part)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < harness.layout.wire_count; ++i) {
+        count += harness.layout.wires[i].owner.part == part ? 1U : 0U;
+    }
+    return count;
+}
+
 /* Each sheet obeys the rules of the layout. They come from another file than the
  * placement. */
 static bool rules_obeyed(void)
@@ -375,6 +387,8 @@ static bool rules_obeyed(void)
             return false;
         }
         links += linked_parts();
+        joints += wires_of(40U);
+        loops += wires_of(41U);
     }
     return true;
 }
@@ -457,7 +471,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[7] = {0U};
+    size_t totals[9] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         /* The same design in the detail style and in the simple style. */
         for (int style = 0; style < 2; ++style) {
@@ -474,15 +488,17 @@ int main(int argc, char **argv)
         totals[5] += stacked_groups();
     }
     totals[6] = links;
+    totals[7] = joints;
+    totals[8] = loops;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 7U; ++i) {
+    for (size_t i = 0U; i < 9U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
         }
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu joints, %zu feedback wires\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
-                 totals[5], totals[6]);
+                 totals[5], totals[6], totals[7], totals[8]);
     return 0;
 }

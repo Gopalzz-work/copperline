@@ -26,6 +26,7 @@ typedef struct {
     size_t rows;
     int64_t top[MAX_ROWS];
     int64_t x[MAX_BANK_COLUMNS];
+    bool entry;
     CpSchemBox area;
 } Bank;
 
@@ -344,10 +345,74 @@ static bool shares_supply(const CpBankSet *set, const CpBankColumn *column,
     return false;
 }
 
+/* The signature of a bank is that of all its columns. */
+static void sign(const CpBankSet *set, const CpSchematic *d, const bool *rails,
+                 CpBankRange *range)
+{
+    range->shape = shape_of(set, &set->columns[range->first], d, rails, false);
+    range->signature = 0U;
+    for (size_t i = 0U; i < range->count; ++i) {
+        range->signature = range->signature * 1099511628211ULL
+            + shape_of(set, &set->columns[range->first + i], d, rails, false);
+    }
+}
+
+size_t cp_bank_set_size(const CpBankSet *set, size_t column)
+{
+    return set_end(set, column) - column;
+}
+
+CpBankRange cp_bank_whole(const CpBankSet *set, const CpSchematic *design,
+                          const bool *rails, size_t column)
+{
+    CpBankRange range = {column, cp_bank_set_size(set, column), 0U, 0U, false,
+                         true};
+    if (range.count > (size_t)MAX_BANK_COLUMNS) {
+        range.count = 0U;
+    }
+    sign(set, design, rails, &range);
+    return range;
+}
+
+int cp_bank_entry(const CpBankSet *set, const CpBankRange *range,
+                  const CpSchematic *design, const bool *rails)
+{
+    if (range->count == 0U) {
+        return CP_SCHEM_NONE;
+    }
+    const CpBankColumn *first = &set->columns[range->first];
+    const int net = node_net(set, first, 0U);
+    if (range->count > 1U && row_net(set, first + 1, first->row) == net) {
+        return CP_SCHEM_NONE;
+    }
+    return is_signal(design, rails, net) ? net : CP_SCHEM_NONE;
+}
+
+static bool column_has(const CpBankSet *set, const CpBankColumn *column,
+                       int net)
+{
+    size_t i = 0U;
+    while (i <= column->count && node_net(set, column, i) != net) {
+        i++;
+    }
+    return (bool)(i <= column->count);
+}
+
+bool cp_bank_has(const CpBankSet *set, const CpBankRange *range, int net)
+{
+    size_t c = 0U;
+    while (c < range->count
+           && !column_has(set, &set->columns[range->first + c], net)) {
+        c++;
+    }
+    return (bool)(net >= 0 && c < range->count);
+}
+
 CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
                          const bool *rails, size_t column)
 {
-    CpBankRange range = {column, set_end(set, column) - column, 0U, 0U, false};
+    CpBankRange range = {column, cp_bank_set_size(set, column), 0U, 0U, false,
+                         false};
     const CpBankColumn *first = &set->columns[column];
     if (alone(set, column) && shares_supply(set, first, design, rails)) {
         const uint64_t shape = shape_of(set, first, design, rails, true);
@@ -364,11 +429,7 @@ CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
     }
     range.count = range.count > (size_t)MAX_BANK_COLUMNS
         ? (size_t)MAX_BANK_COLUMNS : range.count;
-    range.shape = shape_of(set, first, design, rails, false);
-    for (size_t i = 0U; i < range.count; ++i) {
-        range.signature = range.signature * 1099511628211ULL
-            + shape_of(set, &set->columns[column + i], design, rails, false);
-    }
+    sign(set, design, rails, &range);
     return range;
 }
 
@@ -451,6 +512,13 @@ static bool linked_left(const Bank *b, size_t column, size_t node) // NOLINT(bug
                              own->row + (int)node) == net);
 }
 
+/* The label of this node is at the left side. */
+static bool at_left(const Bank *b, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(b->entry && column == 0U && node == 0U
+                  && !linked(b, column, node));
+}
+
 /* The width to the right of the axis of a column. */
 static int64_t right_side(const Bank *b, size_t column) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -466,7 +534,7 @@ static int64_t right_side(const Bank *b, size_t column) // NOLINT(bugprone-easil
     }
     for (size_t i = 0U; i <= own->count; ++i) {
         int net = node_net(b->set, own, i);
-        if (net >= 0 && !linked(b, column, i)) {
+        if (net >= 0 && !linked(b, column, i) && !at_left(b, column, i)) {
             width = larger(width, LINE_STEP
                 + cp_layout_text_width(d->nets[net].name));
         }
@@ -502,6 +570,7 @@ static void start_bank(Bank *b, const CpBankSet *set, const CpBankRange *range,
     b->set = set;
     b->columns = &set->columns[range->first];
     b->count = range->count;
+    b->entry = range->entry;
     b->design = design;
 }
 
@@ -659,9 +728,10 @@ static bool put_side(Bank *b, const Node *n, size_t column, size_t node) // NOLI
 {
     const CpBankColumn *own = &b->columns[column];
     int64_t y = side_line(b, row_of(b, own, node), column);
-    bool link = linked(b, column, node);
-    const CpSchemBox line = {n->x, y,
-        link ? b->x[column + 1U] : n->x + LINE_STEP, y};
+    const bool link = linked(b, column, node);
+    const bool left = at_left(b, column, node);
+    const int64_t end = n->x + (left ? -(int64_t)LINE_STEP : (int64_t)LINE_STEP);
+    const CpSchemBox line = {n->x, y, link ? b->x[column + 1U] : end, y};
     if (!put_line(b, n, 3U, &line)) {
         return false;
     }
@@ -669,7 +739,8 @@ static bool put_side(Bank *b, const Node *n, size_t column, size_t node) // NOLI
         return true;
     }
     const CpLayoutLabel label = {n->owner,
-        (size_t)node_net(b->set, own, node), line.right, y, 0U, false};
+        (size_t)node_net(b->set, own, node), line.right, y, left ? 180U : 0U,
+        false};
     const CpSchemBox box = cp_layout_label_box(b->design, &label);
     cover(b, &box);
     return cp_layout_add_label(b->layout, &label);

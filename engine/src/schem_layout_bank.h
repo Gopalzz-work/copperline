@@ -43,13 +43,16 @@ typedef struct {
 } CpBankSet;
 
 /* The columns from first are one bank. equal is true for a row of single equal
- * columns. shape is that of the first column, and signature that of the bank. */
+ * columns. shape is that of the first column, and signature that of the bank.
+ * entry puts the label of the upper net of the first column at the left side,
+ * where the signal comes in. */
 typedef struct {
     size_t first;
     size_t count;
     uint64_t signature;
     uint64_t shape;
     bool equal;
+    bool entry;
 } CpBankRange;
 
 /* True for a part with one unit and two pins with different nets. */
@@ -65,6 +68,17 @@ void cp_bank_columns(CpBankSet *set, const CpSchematic *design,
  * bank, and labels connect them. */
 CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
                          const bool *rails, size_t column);
+/* The bank of one set alone, for a signal path. It starts at the first column of
+ * the set. count is zero for a set that needs more than one bank. */
+CpBankRange cp_bank_whole(const CpBankSet *set, const CpSchematic *design,
+                          const bool *rails, size_t column);
+/* The columns of the set that starts at this column. */
+size_t cp_bank_set_size(const CpBankSet *set, size_t column);
+/* The signal at the upper left end of a bank, or CP_SCHEM_NONE. */
+int cp_bank_entry(const CpBankSet *set, const CpBankRange *range,
+                  const CpSchematic *design, const bool *rails);
+/* True if the bank has this net. */
+bool cp_bank_has(const CpBankSet *set, const CpBankRange *range, int net);
 /* Find the space for the texts of each column. Equal banks get equal space, so
  * that all channels have the same drawing. */
 void cp_bank_measure(CpBankSet *set, const CpBankRange *ranges, size_t count,

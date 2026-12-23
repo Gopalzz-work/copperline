@@ -12,6 +12,10 @@ enum {
     CP_LAYOUT_TEXT_SIZE = 1270000
 };
 
+/* The text below the title of each overview. A layout change finds an overview
+ * by this text. */
+extern const char cp_layout_overview_legend[];
+
 /* Styles. */
 bool cp_layout_simple(const CpSchematic *design, size_t sheet,
                       CpLayout *layout, CpSchemError *error);
