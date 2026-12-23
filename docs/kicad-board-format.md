@@ -75,8 +75,8 @@ The index refuses some boards that KiCad does not write, with the reason `unsupp
 
 | Board | Size | Open and index | Slowest answer | Proposed limits |
 | --- | --- | --- | --- | --- |
-| Panel with 500 parts, 2,000 pads and 500 nets | 2.3 MB | 31 ms | 0.011 ms | 1 s and 10 ms |
-| KiCad demonstration board with 1,125 parts | 86 MB | 943 ms | 0.049 ms | 5 s and 10 ms |
+| Panel with 500 parts, 2,000 pads and 500 nets | 2.3 MB | 29 ms | 0.015 ms | 1 s and 10 ms |
+| KiCad demonstration board with 1,125 parts | 86 MB | 922 ms | 0.084 ms | 5 s and 10 ms |
 
 The command line opens the board for each question. A program that keeps the board open needs only the time of the answer.
 
