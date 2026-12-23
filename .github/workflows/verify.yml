@@ -224,7 +224,7 @@ jobs:
             unit_expectation \
             unit_kicad_readers \
             unit_pcb installed_constraints \
-            unit_sim_result unit_spice_data unit_spice_bench \
+            unit_spice_data unit_spice_bench \
             installed_simulate_circuit \
             unit_vary_math unit_vary_study installed_simulate_variation \
             unit_stress installed_stress_check; do

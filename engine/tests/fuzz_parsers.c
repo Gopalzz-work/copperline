@@ -10,6 +10,7 @@
  *   netlist-xml rules-json expectation sheet-marks constraint-model
  *   circuit-bench spice-model spice-raw stress-model
  *   system-scenario system-model system-variables system-series
+ *   variation-study variation-samples
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -33,9 +34,9 @@
  * constraint-model loads the input as a constraint model or as a process
  * profile, with fixed files for the rest. It accepts each review, evaluates all
  * rules, and writes the report and both KiCad files.
- * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
  * stress-model does the same for a stress model, with the fixed rail model of
  * fuzz_stress.h.
+ * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */

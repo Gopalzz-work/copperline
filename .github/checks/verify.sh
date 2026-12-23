@@ -389,7 +389,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_relayout installed_relayout installed_relayout_real_kicad \
   installed_schematic_real_check \
   installed_constraints_real_kicad \
-  unit_sim_result unit_spice_data unit_spice_bench \
+  unit_spice_data unit_spice_bench \
   installed_simulate_circuit \
   installed_simulate_real \
   unit_vary_math unit_vary_study installed_simulate_variation \

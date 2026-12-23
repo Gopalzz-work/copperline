@@ -31,7 +31,7 @@
 
 - Ticket #3 candidate awaits independent review, GitHub-hosted verification on the exact revision and human review. Local results do not authorize merge.
 - The qualification foundation compares the current profile with a compatible candidate patch using redistributable synthetic toolchain fixtures. Real candidate KiCad release qualification, candidate-watch publication and the KiCad 11 API trial belong to #35; no publication automation or automatic promotion is implemented here.
-- The prototype is not a general importer, layout engine or migration tool. Production approvals, the ngspice adapter and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
+- The prototype is not a general importer, layout engine or migration tool. Production approvals and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
 - Only the project shortcut belongs in `.pi/prompts/`. Keep `.pi/mcp.json` private and untracked.
 
 ## Next
