@@ -111,9 +111,9 @@ void cp_protect_fix_ground_via(CpMeasure *m, const CpOblLimit *limit);
 
 /* ---- measure_protection_fix.c -------------------------------------------------------- */
 
-/* Put the part on the line, before the circuit, and give it a ground via. distance is the way
- * from the connector to its pad after that. The line then goes across the pad. */
-bool cp_protect_fix_place(CpMeasure *m, int64_t *distance);
+/* Put the part on the line, before the circuit, and give it a ground via. way is the one from the
+ * connector to its pad after that. The line then goes across the pad. */
+bool cp_protect_fix_place(CpMeasure *m, CpMeasureWay *way);
 
 /* ---- measure_protection_filter.c ----------------------------------------------------- */
 

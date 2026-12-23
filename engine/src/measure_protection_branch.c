@@ -409,4 +409,3 @@ void cp_protect_side_branch(CpMeasure *m)
     cp_measure_say_object(m, pad_ref(worst->circuit));
     cp_measure_say(m, ".");
 }
-

@@ -22,5 +22,8 @@ void tp_protection(CpBoardPoint place);
 /* The other tests of the family. */
 void test_measure_protection_ground(void);
 void test_measure_protection_filter(void);
+void test_measure_protection_path(void);
+void test_measure_protection_area(void);
+void test_measure_protection_fix(void);
 
 #endif

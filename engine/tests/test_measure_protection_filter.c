@@ -95,13 +95,65 @@ static void test_plane_beneath(void)
     plane("In1.Cu", true);
     expect(item, 0, "the plane has an opening");
     CHECK(mt_note_has(item, "No copper couples the two sides"), "the note");
-    /* The bottom plane too, and it has a via to the first one. */
+}
+
+/* A via without a ring on each layer where nothing connects to it. Its hole of 0.6 mm has copper
+ * at the wall. */
+static void via_without_ring(CpBoardPoint at, const char *net)
+{
+    mt_add("(via (at %.3f %.3f) (size 1.2) (drill 0.6) (layers \"F.Cu\" \"B.Cu\")"
+           " (remove_unused_layers yes) (keep_end_layers no) (net \"%s\") (uuid V1))\n",
+           (double)at.x / 1e6, (double)at.y / 1e6, net);
+}
+
+/* Copper that is connected is one piece, also through a via or a plated hole. The wall of a hole
+ * is copper on each layer, also without a ring. */
+static void test_pieces_through_holes(void)
+{
+    /* The courtyard ends at x = 45. The ring at x = 45.5 is in it, and the wall is not. */
+    static const int64_t places[] = {40 * MM, 45200 * UM, 45500 * UM};
+    mt_board();
+    add_choke(&plain);
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = choke_rule();
+    for (size_t i = 0U; i < 3U; ++i) {
+        again(&plain);
+        via_without_ring(tp_at(places[i], 40 * MM), "X");
+        expect(item, i < 2U ? 1 : 0, "a via without a ring");
+    }
+    CHECK(mt_note_has(item, "No copper couples the two sides"), "the ring is not there");
+    /* Two planes with and without a via between them in the area. */
+    for (int via = 0; via < 4; ++via) {
+        again(&plain);
+        plane("In1.Cu", false);
+        plane("B.Cu", false);
+        if (via == 1) {
+            mt_via("V1", tp_at(40 * MM, 41 * MM), "GND");
+        } else if (via > 1) {
+            via_without_ring(tp_at(via == 2 ? 40 * MM : 60 * MM, 41 * MM), "GND");
+        }
+        expect(item, via == 1 || via == 2 ? 1 : 2, "two planes");
+    }
+    /* A via of another net in the clearance holes of the planes is one more piece, and a blind via
+     * comes only to its last layer. */
     again(&plain);
     plane("In1.Cu", false);
-    plane("B.Cu", false);
-    mt_via("V1", tp_at(40 * MM, 41 * MM), "GND");
-    /* The via is also copper of a different net on the top. */
-    expect(item, 2, "two planes");
+    plane("B.Cu", true);
+    via_without_ring(tp_at(40 * MM, 41 * MM), "X");
+    expect(item, 2, "a via of another net");
+    again(&plain);
+    plane("In1.Cu", false);
+    plane("In2.Cu", false);
+    mt_add("(via blind (at 40 41) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\")"
+           " (net \"GND\") (uuid V1))\n");
+    expect(item, 2, "a blind via");
+    /* The plated hole of another part, without a ring on the layer of the choke. */
+    again(&plain);
+    mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at 40 40)\n"
+           "(property \"Reference\" \"H1\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(pad \"1\" thru_hole oval (at 0 0) (size 2 3) (drill oval 1 2) (layers \"*.Cu\")"
+           " (remove_unused_layers yes) (keep_end_layers no) (net \"X\") (uuid H1_1)))\n");
+    expect(item, 1, "a plated hole");
 }
 
 static void test_other_layers(void)
@@ -386,6 +438,7 @@ static void test_one_net(void)
 void test_measure_protection_filter(void)
 {
     test_plane_beneath();
+    test_pieces_through_holes();
     test_other_layers();
     test_own_layer();
     test_ground_pin();

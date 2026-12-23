@@ -51,4 +51,3 @@ void tp_protection(CpBoardPoint place)
     mt_track("F.Cu", ground, via, 500 * UM, "GND");
     mt_via("G1", via, "GND");
 }
-

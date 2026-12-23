@@ -130,6 +130,27 @@ static void test_place(void)
     mt_expect(all.ground, CP_OBL_PASS, 250 * UM, 2 * UM);
 }
 
+/* The new way has an error, so the fix needs a limit that is a little larger than its value. */
+static void test_place_at_limit(void)
+{
+    static const int64_t more[] = {1 * MM, 60 * UM, 5 * UM};
+    int64_t predicted = 0;
+    for (size_t i = 0U; i < 3U; ++i) {
+        mt_board();
+        far_board();
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = mt_obligation(CP_OBL_PROTECTION_CONNECTOR_DISTANCE, "S:D1.1 V:J1.1",
+                                            -1, predicted + more[i]);
+        CHECK(mt_judge(item)->state == CP_OBL_FAIL, "the part is too far");
+        CHECK((mt_fix(item)[0] != '\0') == (i < 2U), "a fix that meets the limit");
+        predicted = i == 0U ? mt_predicted(item) : predicted;
+        if (i < 2U) {
+            CHECK(mt_open_fixed(item), "open the board with the edits");
+            mt_expect(item, CP_OBL_PASS, predicted, 25 * UM);
+        }
+    }
+}
+
 /* ---- Order and connector ------------------------------------------------------------ */
 
 static void line_track(int64_t x1, int64_t x2)
@@ -345,6 +366,57 @@ static void test_connector_names(void)
     mt_expect_reason(both, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OBJECT_MISSING);
 }
 
+/* Each part with the letters of a connector is one, if the obligation names none. */
+static void test_connector_letters(void)
+{
+    static const char *const names[] = {"J9", "P9", "CN9", "CON9", "CONN9", "USB9", "JST9",
+                                        "X9", "PS9", "U9"};
+    uint32_t item = 0U;
+    mt_board();
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        mt_again();
+        tp_two_pins(names[i], tp_at(10 * MM, 40 * MM), "LINE");
+        tp_two_pins("U1", tp_at(50 * MM, 40 * MM), "LINE");
+        tp_ground_plane();
+        tp_protection(tp_at(15 * MM, 40800 * UM));
+        line_track(10 * MM, 50 * MM);
+        CHECK(mt_open(), "open the board with a connector");
+        if (i == 0U) {
+            item = mt_obligation(CP_OBL_PROTECTION_TRACE_WIDTH, "S:D1", 200 * UM, -1);
+        }
+        if (i < 7U) {
+            mt_expect(item, CP_OBL_PASS, 300 * UM, 0);
+        } else {
+            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "no connector");
+        }
+    }
+}
+
+/* A part from the line to ground is before D1. A capacitor and a protection part do not belong to
+ * the circuit, but a resistor, such as a pull-down, does. */
+static void test_circuit_letters(void)
+{
+    static const char *const names[] = {"C9", "D9", "RV9", "VR9", "TVS9", "Z9", "ZD9", "GDT9",
+                                        "R9", "MK9", "L9"};
+    uint32_t item = 0U;
+    mt_board();
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        const int64_t before = i < 8U ? 0 : 1;
+        mt_again();
+        tp_ends();
+        tp_ground_plane();
+        tp_two_pins(names[i], tp_at(12 * MM, 40 * MM), "LINE");
+        tp_protection(tp_at(15 * MM, 40800 * UM));
+        line_track(10 * MM, 50 * MM);
+        CHECK(mt_open(), "open the board with a part to ground");
+        if (i == 0U) {
+            item = mt_obligation(CP_OBL_PROTECTION_PATH_ORDER, "S:D1.1 V:J1.1", -1, 0);
+        }
+        mt_expect(item, before == 0 ? CP_OBL_PASS : CP_OBL_FAIL, before * (int64_t)MM, 0);
+        CHECK(mt_judge(item)->measured.examined == 1U + (uint32_t)before, "the circuit");
+    }
+}
+
 /* Objects that are no protection part. */
 static void test_wrong_objects(void)
 {
@@ -540,6 +612,7 @@ void test_measure_protection(void)
 {
     test_side_branch();
     test_place();
+    test_place_at_limit();
     test_wrong_order();
     test_no_circuit();
     test_series_part();
@@ -547,6 +620,8 @@ void test_measure_protection(void)
     test_filled_line();
     test_no_route();
     test_connector_names();
+    test_connector_letters();
+    test_circuit_letters();
     test_wrong_objects();
     test_two_paths();
     test_other_side();
@@ -557,4 +632,7 @@ void test_measure_protection(void)
     test_arc();
     test_measure_protection_ground();
     test_measure_protection_filter();
+    test_measure_protection_path();
+    test_measure_protection_area();
+    test_measure_protection_fix();
 }

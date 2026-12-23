@@ -61,8 +61,15 @@ static Reach reach_of(CpMeasure *m, const CpProtectPins *pins, uint32_t pin)
 {
     CpProtectRoute route;
     Reach reach = {.pin = pin};
+    CpOblMeasurement *value = &m->answer->value;
+    const bool before = value->incomplete;
+    value->incomplete = false;
     cp_protect_route(m, pins, pin, &route);
-    if (route.found) {
+    /* Copper that is not known can make the route shorter, but not shorter than the straight
+     * distance. */
+    const bool complete = (bool)!value->incomplete;
+    value->incomplete = (bool)(value->incomplete || before);
+    if (route.found && complete) {
         reach.found = true;
         reach.routed = true;
         reach.length = route.length;
@@ -71,7 +78,10 @@ static Reach reach_of(CpMeasure *m, const CpProtectPins *pins, uint32_t pin)
         return reach;
     }
     cp_measure_incomplete(m, "");
-    if (straight(m, pins, &reach)) {
+    if (straight(m, pins, &reach) && route.found) {
+        return reach;
+    }
+    if (reach.found) {
         cp_measure_say(m, "No complete copper connects ");
         cp_measure_say_object(m, pad_ref(pin));
         cp_measure_say(m, " with ");
@@ -290,17 +300,17 @@ void cp_measure_protection(CpMeasure *m, CpOblRuleId rule)
 
 void cp_measure_fix_protection(CpMeasure *m, CpOblRuleId rule, const CpOblLimit *limit)
 {
-    int64_t distance = 0;
+    CpMeasureWay way = {.found = false};
     switch (rule) {
     case CP_OBL_PROTECTION_CONNECTOR_DISTANCE:
-        m->fix.count = cp_protect_fix_place(m, &distance) && limit->has_max
-            && distance <= limit->max ? m->fix.count : 0U;
-        m->fix.predicted = distance;
+        m->fix.count = cp_protect_fix_place(m, &way) && limit->has_max
+            && way.length + way.error <= limit->max ? m->fix.count : 0U;
+        m->fix.predicted = way.length;
         break;
     case CP_OBL_PROTECTION_PATH_ORDER:
     case CP_OBL_PROTECTION_SIDE_BRANCH:
         /* Each path then goes across the pad. */
-        (void)cp_protect_fix_place(m, &distance);
+        (void)cp_protect_fix_place(m, &way);
         m->fix.predicted = 0;
         break;
     case CP_OBL_PROTECTION_GROUND_VIA_DISTANCE:

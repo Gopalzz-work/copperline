@@ -122,6 +122,28 @@ static void test_no_ground_via(void)
     }
 }
 
+/* A new via has a distance of a whole number of 0.25 mm. The way to it has an error, so a limit
+ * directly at such a distance needs a nearer via, or there is no fix. */
+static void test_ground_via_at_limit(void)
+{
+    static const int64_t limits[] = {250 * UM, 270 * UM, 300 * UM, 500 * UM};
+    mt_board();
+    far_via();
+    CHECK(mt_open(), "open the board");
+    for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
+        const uint32_t item = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, ground_objects,
+                                            -1, limits[i]);
+        mt_expect(item, CP_OBL_FAIL, 9300 * UM, 5 * UM);
+        CHECK((mt_fix(item)[0] != '\0') == (limits[i] >= 300 * UM), "a fix that meets the limit");
+        if (mt_fix(item)[0] != '\0') {
+            apply_fix(item, far_via);
+            mt_again();
+            far_via();
+            CHECK(mt_open(), "open the first board again");
+        }
+    }
+}
+
 /* The via that is nearest in a straight line has a longer way. */
 static void test_way_and_not_line(void)
 {
@@ -233,6 +255,47 @@ static void test_ground_not_known(void)
     CHECK(!mt_judge(item)->measured.absent, "the via is not absent");
     mt_expect_reason(line, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
     CHECK(mt_note_has(line, "D1.1 has no pad on the ground net."), "the wrong pin");
+}
+
+/* The blind via beside the pad comes to a plane without a fill. Another via is farther: it is the
+ * nearest known one, if there is a second plane. */
+static void test_plane_without_fill(void)
+{
+    static const CpBoardBox box = {{1 * MM, 1 * MM}, {99 * MM, 79 * MM}};
+    uint32_t item = 0U;
+    mt_board();
+    for (int i = 0; i < 3; ++i) {
+        mt_again();
+        tp_ends();
+        mt_two_pads("D1", "TVS", tp_at(15 * MM, 40800 * UM), 270, "LINE", "GND");
+        ground_track(tp_at(15 * MM, 41600 * UM), tp_at(25 * MM, 41600 * UM));
+        mt_add("(via blind (at 16.5 41.6) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\")"
+               " (net \"GND\") (uuid near))\n");
+        mt_via("far", tp_at(25 * MM, 41600 * UM), "GND");
+        if (i > 0) {
+            mt_plane("GND", "In2.Cu", box, NULL, 0U);
+        }
+        if (i == 2) {
+            tp_ground_plane();
+        } else {
+            mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid empty) (hatch edge 0.5)\n"
+                   "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.3)\n"
+                   " (thermal_bridge_width 0.3))\n(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79)"
+                   " (xy 1 79))))\n");
+        }
+        CHECK(mt_open(), "open the board");
+        if (i == 0) {
+            item = mt_obligation(CP_OBL_PROTECTION_GROUND_VIA_DISTANCE, ground_objects, -1,
+                                 2 * MM);
+        }
+        if (i < 2) {
+            CHECK(mt_judge(item)->measured.incomplete, "the plane is not known");
+            CHECK(mt_note_has(item, " fill"), "the reason");
+        } else {
+            /* 1.5 mm without 0.45 mm and 0.3 mm. */
+            mt_expect(item, CP_OBL_PASS, 750 * UM, 5 * UM);
+        }
+    }
 }
 
 /* A blind via reaches the plane on In1.Cu, but not a plane on In2.Cu. The part has two ground
@@ -415,10 +478,12 @@ void test_measure_protection_ground(void)
 {
     test_far_ground_via();
     test_no_ground_via();
+    test_ground_via_at_limit();
     test_way_and_not_line();
     test_island();
     test_pad_on_plane();
     test_ground_not_known();
+    test_plane_without_fill();
     test_blind_via();
     test_wrong_vias();
     test_width();

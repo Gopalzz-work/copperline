@@ -79,22 +79,32 @@ static void find_via(CpMeasure *m, const CpMeasureGround *ground, uint32_t pad,
     }
 }
 
-/* The same on each layer of the pad. */
+/* The same on each layer of the pad. The answer depends on the copper of the layer as far as the
+ * via that was found. A zone on another layer is possibly the plane of a nearer via. */
 static void find_from_pad(CpMeasure *m, const CpMeasureGround *ground, uint32_t pad, Ground *best)
 {
+    enum { AREA_MORE = 50000 }; /* More than all errors of a way together. */
+    const CpBoardPad *record = &m->index->pads[pad];
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const bool alone = m->alone;
+        const bool unchecked = m->unchecked;
         CpMeasureNear near = {.layer = (CpBoardLayer)i, .plane = true};
         if (cp_board_copper_at(m->index, pad_ref(pad), (CpBoardLayer)i) == NULL) {
             continue;
         }
         m->alone = true;
+        m->unchecked = true;
         if (cp_measure_near_start(m, pad, &near)) {
             find_via(m, ground, pad, &near, best);
         }
         m->alone = alone;
-        const CpMeasureOwnVia found = {.found = best->found, .distance = best->length};
-        cp_measure_near_reads(m, &near, &found);
+        m->unchecked = unchecked;
+        const CpBoardBox area = cp_measure_larger_box(record->box,
+                                                      best->length + (int64_t)AREA_MORE);
+        cp_measure_reads_copper(m, record->net, cp_measure_layer_set(1U << i),
+                                best->found ? &area : NULL);
+        cp_measure_reads_copper(m, record->net,
+                                cp_measure_layer_set(cp_measure_all_layers(m) & ~(1U << i)), NULL);
     }
 }
 
@@ -216,19 +226,20 @@ static void place_ground(CpMeasure *m, const Ground *worst)
 void cp_protect_ground_via(CpMeasure *m)
 {
     Grounds all;
+    if (!cp_measure_planes_known(m)) {
+        return;
+    }
     find_grounds(m, &all);
     const Ground *worst = &all.worst;
-    if (worst->pad == CP_BOARD_NONE) {
+    /* With copper that is not known, a nearer via is possibly there. */
+    if (worst->pad == CP_BOARD_NONE || m->answer->value.incomplete) {
         return;
     }
     if (all.absent) {
-        /* With copper that is not known, a via is possibly there. */
-        if (!m->answer->value.incomplete) {
-            place_ground(m, worst);
-            cp_measure_say_object(m, pad_ref(worst->pad));
-            cp_measure_absent(m, " has no way on its layer to a via or a plated hole that"
-                                 " reaches a ground plane.");
-        }
+        place_ground(m, worst);
+        cp_measure_say_object(m, pad_ref(worst->pad));
+        cp_measure_absent(m, " has no way on its layer to a via or a plated hole that"
+                             " reaches a ground plane.");
         return;
     }
     const CpMeasureRange range = {worst->length, worst->length, all.most - worst->length};
@@ -256,7 +267,8 @@ void cp_protect_fix_ground_via(CpMeasure *m, const CpOblLimit *limit)
     if (all.worst.pad == CP_BOARD_NONE || !limit->has_max || all.next > limit->max) {
         return;
     }
-    const CpMeasureVia want = {limit->max, {0, 0}, all.worst.pad, false, true, 0};
+    const int64_t most = limit->max - cp_measure_fix_way(m, all.worst.pad);
+    const CpMeasureVia want = {most, {0, 0}, all.worst.pad, false, true, 0};
     if (cp_measure_fix_via(m, &want, &space)) {
         m->fix.predicted = space > all.next ? space : all.next;
     }

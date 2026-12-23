@@ -1,6 +1,7 @@
 #include "measure_protection.h"
 #include <math.h>
 #include "geom_math.h"
+#include "measure_piece.h"
 
 /* A better place for a protection part: on the line itself, before the circuit, with its own
  * ground via.
@@ -35,12 +36,41 @@ typedef struct {
 /* Places for the middle of the pad on the line. */
 typedef struct {
     CpBoardPoint at[PLACES];
-    double along[PLACES]; /* From the start of the path. */
     bool good[PLACES];
     uint32_t count;
 } Places;
 
 /* ---- The line ------------------------------------------------------------------------ */
+
+/* The line is more than one piece without this pad. For example, two tracks end at its two sides,
+ * and a move of the part then breaks the line. */
+static bool is_bridge(CpMeasure *m, const Line *line)
+{
+    const CpBoardPad *pad = &m->index->pads[line->pad];
+    const CpBoardNet *record = &m->index->nets[pad->net];
+    uint32_t pieces = 0U;
+    cp_measure_reads_net(m, pad->net);
+    cp_geom_shapes_clear(&m->shapes);
+    cp_piece_clear(m);
+    bool good = cp_measure_shapes(m, pad_ref(line->pad), line->layer, &m->shapes);
+    for (uint32_t i = 0U; good && i < record->item_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
+        CpBoardFacts facts;
+        if ((ref.kind == CP_BOARD_KIND_PAD && ref.index == line->pad)
+            || !cp_board_facts(m->index, ref, &facts)
+            || !cp_measure_boxes_touch(facts.box, pad->box)) {
+            continue;
+        }
+        for (uint32_t k = 0U; good && k < m->shapes.shape_count; ++k) {
+            good = cp_piece_add(m, ref, line->layer, &m->shapes.shapes[k]);
+        }
+    }
+    good = (bool)(good && cp_piece_join(m));
+    for (uint32_t i = 0U; good && cp_piece_next(m, &i); ++i) {
+        pieces++;
+    }
+    return (bool)(!good || pieces > 1U);
+}
 
 /* The part has one pad on the line, and all others are on ground. */
 static bool read_part(const CpMeasure *m, const CpProtectPins *pins, Line *line)
@@ -81,7 +111,8 @@ static bool read_line(CpMeasure *m, Line *line)
     line->pin = pins.pads[0];
     line->circuit_count = 0U;
     cp_protect_route(m, &pins, line->pin, &route);
-    if (!read_part(m, &pins, line) || !route.found || route.hop_count != 1U) {
+    if (!read_part(m, &pins, line) || !route.found || route.hop_count != 1U
+        || is_bridge(m, line)) {
         return false;
     }
     const CpBoardNet *record = &m->index->nets[m->index->pads[line->pin].net];
@@ -155,7 +186,6 @@ static bool find_places(CpMeasure *m, const Line *line, Places *places)
         const CpBoardPoint middle = cp_protect_on_track(m, m->index->pads[line->pin].net, at);
         const CpBoardPoint rounded = {on_grid(middle.x), on_grid(middle.y)};
         places->at[i] = rounded;
-        places->along[i] = along;
         places->good[i] = (bool)(at.layer == (uint32_t)line->layer);
         places->count++;
     }
@@ -187,42 +217,56 @@ static bool compare_paths(CpMeasure *m, const Line *line, Places *places)
 
 /* ---- The new place ------------------------------------------------------------------- */
 
-/* The length of the path from the connector to the edge of the pad at its new place: the
- * shapes of the pad are in CpMeasure.moved. along is the distance to its middle. */
-static double new_distance(CpMeasure *m, const Line *line, double along)
+/* The pad at its new place, in CpMeasure.moved, touches the pin of the connector. */
+static bool touches_pin(CpMeasure *m, const Line *line)
 {
-    CpMeasureWay way;
-    double low = 0.0;
-    double high = along;
-    if (!cp_measure_way(m, pad_ref(line->pin), pad_ref(line->circuits[0]), &way) || !way.found) {
-        return along;
+    const CpMeasureMoved *moved = &m->moved;
+    bool found = false;
+    cp_geom_shapes_clear(&m->others);
+    if (!cp_measure_shapes(m, pad_ref(line->pin), line->layer, &m->others)) {
+        return false;
     }
-    const CpProtectPath path = {m->stops, way.stop_count};
-    while (high - low > 1.0) {
-        const double middle = 0.5 * (low + high);
-        const CpGeomStop at = cp_protect_path_at(&path, middle);
-        bool inside = false;
-        for (uint32_t i = 0U; i < m->moved.list.shape_count; ++i) {
-            int64_t depth = -1;
-            inside = (bool)(inside || (m->moved.pads[i] == line->pad
-                                       && cp_geom_depth(&m->moved.shapes[i], at.at, &depth)
-                                              == CP_GEOM_OK && depth >= 0));
+    for (uint32_t i = 0U; i < moved->list.shape_count; ++i) {
+        for (uint32_t k = 0U; moved->pads[i] == line->pad && k < m->others.shape_count; ++k) {
+            CpGeomGap gap = {1, {0, 0}, {0, 0}};
+            found = (bool)(found || (cp_geom_distance(&moved->shapes[i], &m->others.shapes[k], &gap)
+                                         == CP_GEOM_OK && gap.distance == 0));
         }
-        high = inside ? middle : high;
-        low = inside ? low : middle;
     }
-    /* A way starts in the middle of a round pad, and its length does not have the radius. */
-    const int64_t outside = way.length - way.vertical;
-    const double start = cp_protect_path_length(&path) - (double)outside;
-    return fmax(0.0, high - fmax(0.0, start));
+    return found;
 }
 
-/* Move the part to the first free place, and give it a ground via. distance is the new value
- * of CP_OBL_PROTECTION_CONNECTOR_DISTANCE. */
-static bool put(CpMeasure *m, const Line *line, const Places *places, double *distance)
+/* The way from the connector to the edge of the pad at its new place. All copper of this way is
+ * there now, because the way ends where it comes to the new copper. */
+static bool find_new_way(CpMeasure *m, const Line *line, CpBoardPoint by, CpMeasureWay *way)
+{
+    const CpMeasureWay none = {.found = true};
+    CpGeomRim rim = {m->ports[0], (uint32_t)CP_GEOM_MAX_PORTS, 0U, 0};
+    *way = none;
+    if (touches_pin(m, line)) {
+        return true;
+    }
+    const CpGeomStatus status = cp_geom_board_rim(m->index, pad_ref(line->pad), line->layer,
+                                                  &m->others, &rim);
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+        return false;
+    }
+    for (uint32_t i = 0U; i < rim.count; ++i) {
+        m->ports[0][i].at = cp_measure_moved(m->ports[0][i].at, by);
+    }
+    if (!cp_measure_port_way(m, rim.count, pad_ref(line->pin), way)) {
+        return false;
+    }
+    way->error += rim.error;
+    return way->found;
+}
+
+/* Move the part to the first free place, and give it a ground via. way is then the new one of
+ * CP_OBL_PROTECTION_CONNECTOR_DISTANCE. */
+static bool put(CpMeasure *m, const Line *line, const Places *places, CpMeasureWay *way)
 {
     CpBoardPoint list[PLACES];
-    double along[PLACES];
     const uint32_t part = m->index->pads[line->pad].footprint;
     const CpBoardPoint own = m->index->footprints[part].position;
     const CpBoardPoint offset = cp_measure_apart(m->index->pads[line->pad].position, own);
@@ -232,31 +276,23 @@ static bool put(CpMeasure *m, const Line *line, const Places *places, double *di
     for (uint32_t i = 0U; i < places->count; ++i) {
         if (places->good[i]) {
             list[want.count] = cp_measure_moved(places->at[i], offset);
-            along[want.count] = places->along[i];
             want.count++;
         }
     }
     if (!cp_measure_fix_put(m, &want, &used)) {
         return false;
     }
-    const CpMeasureVia via = {(int64_t)GROUND_MOST, cp_measure_apart(own, list[used]),
-                              line->ground, true, true, 0};
-    if (!cp_measure_fix_via(m, &via, &space)) {
-        return false;
-    }
-    *distance = new_distance(m, line, along[used]);
-    return true;
+    const CpBoardPoint by = cp_measure_apart(own, list[used]);
+    const CpMeasureVia via = {(int64_t)GROUND_MOST, by, line->ground, true, true, 0};
+    return (bool)(cp_measure_fix_via(m, &via, &space) && find_new_way(m, line, by, way));
 }
 
-bool cp_protect_fix_place(CpMeasure *m, int64_t *distance)
+bool cp_protect_fix_place(CpMeasure *m, CpMeasureWay *way)
 {
     Line line = {.layer = (CpBoardLayer)CP_BOARD_NO_LAYER};
     Places places;
-    double found = 0.0;
     const bool good = (bool)(read_line(m, &line) && find_places(m, &line, &places)
-                             && compare_paths(m, &line, &places)
-                             && put(m, &line, &places, &found));
+                             && compare_paths(m, &line, &places) && put(m, &line, &places, way));
     m->fix.count = good ? m->fix.count : 0U;
-    *distance = cp_geom_round(found);
     return good;
 }

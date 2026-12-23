@@ -14,8 +14,9 @@ enum {
 };
 
 static const char *const connector_words = "J,P,CN,CON,CONN,USB,JST,";
-/* Parts that are beside the circuit if they go from its line to ground. */
-static const char *const parallel_words = "C,D,R,RV,VR,TVS,Z,ZD,GDT,";
+/* A capacitor and the protection parts. They are beside the circuit if they go from its line to
+ * ground. A resistor there is a part of the circuit. */
+static const char *const parallel_words = "C,D,RV,VR,TVS,Z,ZD,GDT,";
 
 static uint32_t net_of(const CpMeasure *m, uint32_t pad)
 {
