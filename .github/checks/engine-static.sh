@@ -324,6 +324,17 @@ sources=(
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/stop_posix.c

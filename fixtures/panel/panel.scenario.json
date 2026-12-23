@@ -1,0 +1,65 @@
+{
+  "schema": "copperline.scenario/1",
+  "name": "panel-start",
+  "circuit": "panel.circuit.json",
+  "requirements": "requirements.json",
+  "model": {"file": "models/PanelRails.mo", "name": "PanelRails", "revision": "A"},
+  "reviewed": {
+    "by": "Synthetic reviewer",
+    "circuit": "fnv1a64:99ca2f16058cd33a",
+    "requirements": "fnv1a64:cf910257bc95a11e",
+    "model": "fnv1a64:27499e37ef84d73d"
+  },
+  "reference": "GND",
+  "ports": [
+    {
+      "name": "rail_5v",
+      "variable": "v5",
+      "unit": "V",
+      "net": "V5",
+      "pins": [{"component": "c_q1", "pin": "2"}, {"component": "c_u1", "pin": "4"}]
+    },
+    {
+      "name": "rail_3v3",
+      "variable": "v33",
+      "unit": "V",
+      "net": "V3V3",
+      "pins": [{"component": "c_u1", "pin": "1"}, {"component": "c_u2", "pin": "1"}]
+    }
+  ],
+  "assumptions": [
+    "The input voltage rises in 1 ms on a straight line.",
+    "During the soft start, the load takes a current in proportion to the rail voltage.",
+    "The regulator has no current limit, no thermal limit and no overshoot.",
+    "The ground net has no resistance."
+  ],
+  "not_modelled": [],
+  "solver": {
+    "stop": {"value": 10, "unit": "ms"},
+    "intervals": 2000,
+    "tolerance": "1e-8"
+  },
+  "tests": [
+    {
+      "requirement": "SEQ-01",
+      "method": "openmodelica:start",
+      "parameters": [
+        {"name": "iLoad", "condition": "load"},
+        {"name": "vStart", "value": 3.6, "unit": "V", "source": "Regulator page 4: start voltage"},
+        {"name": "tSoft", "value": 1.5, "unit": "ms", "source": "Regulator page 4: longest soft start"}
+      ],
+      "load_mode": {"condition": "load_mode", "mode": "continuous"},
+      "measure": {
+        "kind": "delay",
+        "from": {
+          "port": "rail_5v",
+          "rises_to": {"value": 4.5, "unit": "V"}
+        },
+        "to": {
+          "port": "rail_3v3",
+          "rises_to": {"value": 3, "unit": "V"}
+        }
+      }
+    }
+  ]
+}

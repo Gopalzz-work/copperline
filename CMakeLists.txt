@@ -328,6 +328,17 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
@@ -840,7 +851,7 @@ if(BUILD_TESTING)
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
       snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade decision review authority
+      eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
@@ -1367,6 +1378,7 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_review case_review.cmake)
+  copperline_add_installed_case(installed_handoff case_handoff.cmake)
   copperline_add_installed_case(installed_native case_native.cmake)
   add_test(NAME installed_session
     COMMAND ${CMAKE_COMMAND}

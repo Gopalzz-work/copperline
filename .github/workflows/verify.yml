@@ -169,6 +169,7 @@ jobs:
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             decision_record.c decision_log.c \
             review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+            output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_page.c handoff_report.c handoff_cli.c \
             authority_ssh.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \

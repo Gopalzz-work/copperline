@@ -20,6 +20,20 @@ bool cp_review_row_blocks(const CpReviewRow *row)
                   && row->state != CP_EVIDENCE_WAIVED);
 }
 
+bool cp_review_input_blocks(const CpReview *review, size_t input)
+{
+    if (review == NULL || input >= review->input_count) {
+        return false;
+    }
+    const CpReviewInput *from = &review->inputs[input];
+    size_t i = 0U;
+    while (i < from->use_count
+           && !cp_review_use_is_stale(review, &from->uses[i])) {
+        i++;
+    }
+    return (bool)(i < from->use_count);
+}
+
 bool cp_review_has_gate(const CpReview *review)
 {
     size_t i = 0U;
@@ -214,6 +228,10 @@ void cp_review_apply(CpReview *review)
 {
     bool all = (bool)(review->item_count > 0U);
     review->blocking = 0U;
+    review->blocking_inputs = 0U;
+    for (size_t i = 0U; i < review->input_count; ++i) {
+        review->blocking_inputs += cp_review_input_blocks(review, i) ? 1U : 0U;
+    }
     for (size_t i = 0U; i < review->row_count; ++i) {
         apply_waiver(review, &review->rows[i]);
         review->blocking += cp_review_row_blocks(&review->rows[i]) ? 1U : 0U;
@@ -226,6 +244,7 @@ void cp_review_apply(CpReview *review)
     }
     /* A check with nothing to check does not pass. */
     review->approved = (bool)(all && review->blocking == 0U
+                              && review->blocking_inputs == 0U
                               && !review->log.damaged
                               && cp_review_has_gate(review));
 }

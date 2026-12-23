@@ -1080,8 +1080,14 @@ static void test_nothing(void)
                  && !review.approved), "nothing", "later only");
 }
 
-/* Replace one text of the review file. */
-static void refuse_edit(const char *from, const char *to, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+#define IN1_PATH "\"path\":\"in1.json\""
+#define IN1 "\"kind\":\"part\"," IN1_PATH
+#define ZEROS "0000000000000000000000000000000000000000000000000000000000000000"
+#define USE(id) "{\"id\":\"" id "\",\"sha256\":\"" ZEROS "\"}"
+#define MADE(id) ",\"made_from\":[" USE(id) "]"
+
+/* Replace one text of the review file of the base model. */
+static bool edit_review(const char *from, const char *to) // NOLINT(bugprone-easily-swappable-parameters)
 {
     static char edited[MAX_TEXT];
     CpText out;
@@ -1089,7 +1095,7 @@ static void refuse_edit(const char *from, const char *to, const char *reason) //
     const char *at = strstr(text_buffer, from);
     check((bool)(at != NULL), "format", from);
     if (at == NULL) {
-        return;
+        return false;
     }
     cp_text_init(&out, edited, sizeof edited);
     for (const char *p = text_buffer; p < at; ++p) {
@@ -1097,7 +1103,16 @@ static void refuse_edit(const char *from, const char *to, const char *reason) //
     }
     cp_text_add(&out, to);
     cp_text_add(&out, at + strlen(from));
+    check((bool)!out.failed, "format", "size");
     write_file("amp.review.json", edited);
+    return true;
+}
+
+static void refuse_edit(const char *from, const char *to, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (!edit_review(from, to)) {
+        return;
+    }
     check((bool)(!read_as(true) && cp_text_is(review.error.reason, reason)
                  && review.error.status == CP_STATUS_INPUT && !review.approved
                  && review.row_count == 0U && review.item_count == 0U
@@ -1121,7 +1136,20 @@ static void test_format(void)
         {"req.json", "none.json", "missing_file"},
         {"\"in0.json", "\"a/../in0.json", "path_escape"},
         {"\"in0.json", "\"none.json", "missing_input"},
-        {"\"in0.json", "\"amp", "unreadable_input"},
+        {"\"in0.json", "\"empty", "unreadable_input"},
+        {IN1, "\"kind\":\"bom\"," IN1_PATH, "invalid_review"},
+        {IN1, "\"kind\":\"drawings\"," IN1_PATH, "invalid_review"},
+        {IN1, "\"kind\":\"test_points\"," IN1_PATH, "invalid_review"},
+        {IN1, IN1 ",\"made_from\":[]", "invalid_review"},
+        {IN1, IN1 ",\"made_from\":{}", "invalid_review"},
+        {IN1, IN1 MADE("in1"), "unknown_input"},
+        {IN1, IN1 MADE("in2"), "unknown_input"},
+        {IN1, IN1 MADE("design"), "invalid_review"},
+        {IN1, "\"kind\":\"bom\"," IN1_PATH MADE("in0"), "invalid_review"},
+        {IN1, IN1 ",\"made_from\":[" USE("in0") "," USE("in0") "]",
+         "duplicate_id"},
+        {IN1, IN1 ",\"made_from\":[{\"id\":\"in0\",\"sha256\":\"0\"}]",
+         "invalid_review"},
         {"\"in1\",\"kind\"", "\"in0\",\"kind\"", "duplicate_id"},
         {"\"in1\",\"kind\"", "\"design\",\"kind\"", "reserved_id"},
         {"\"in1\",\"kind\"", "\"schematic\",\"kind\"", "reserved_id"},
@@ -1161,6 +1189,7 @@ static void test_format(void)
         {"\"after\":[\"part\"]", "\"after\":[\"part\",\"part\"]",
          "duplicate_id"}};
     start();
+    make_directory("empty");
     for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
         refuse_edit(edits[i][0], edits[i][1], edits[i][2]);
     }
@@ -1177,6 +1206,78 @@ static void test_format(void)
                  && !cp_review_read("none.review.json", NULL, &review)
                  && cp_text_is(review.error.reason, "missing_file")
                  && !cp_review_read(path, NULL, NULL)), "format", "path");
+}
+
+/* The member "made_from" of the bill of materials in in1.json. */
+static void made_from_design(char *out, size_t cap)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, "\"kind\":\"bom\"," IN1_PATH ",\"made_from\":[{\"id\":\"design\",\"sha256\":\"");
+    cp_text_add(&text, recorded[CP_REVIEW_IN_DESIGN]);
+    cp_text_add(&text, "\"},{\"id\":\"toolchain\",\"sha256\":\"");
+    cp_text_add(&text, recorded[CP_REVIEW_IN_TOOLCHAIN]);
+    cp_text_add(&text, "\"}]");
+    check((bool)!text.failed, "made from", "size");
+}
+
+/* A file that is made from the design is for this design only. */
+static void test_made_from(void)
+{
+    static char made[1024];
+    start();
+    made_from_design(made, sizeof made);
+    check(edit_review(IN1, made), "made from", "edit");
+    read_good("made from");
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("made from, approved");
+    check((bool)(review.blocking_inputs == 0U
+                 && review.inputs[FILE0 + 1U].use_count == 2U
+                 && !cp_review_input_blocks(&review, FILE0 + 1U)),
+          "made from", "current");
+    write_file("amp/notes.txt", "another revision");
+    read_good("made from, other design");
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("made from, other design, approved");
+    expect_item("schematic", CP_ITEM_APPROVED, "made from");
+    check((bool)(!review.approved && review.blocking_inputs == 1U
+                 && cp_review_input_blocks(&review, FILE0 + 1U)
+                 && !cp_review_input_blocks(&review, FILE0)
+                 && !cp_review_input_blocks(&review, review.input_count)
+                 && !cp_review_input_blocks(NULL, 0U)),
+          "made from", "other design");
+    remove_file("amp/notes.txt");
+    write_toolchain("10.0.9");
+    read_good("made from, other KiCad");
+    check((bool)(review.blocking_inputs == 1U), "made from", "other KiCad");
+}
+
+/* An input can be a directory. */
+static void test_directory(void)
+{
+    char hash[CP_SHA256_CAP];
+    start();
+    make_directory("pages");
+    write_file("pages/b.txt", "b");
+    make_directory("pages/sub");
+    write_file("pages/sub/a.txt", "a");
+    check(edit_review("\"in1.json", "\"pages"), "directory", "edit");
+    read_good("directory");
+    (void)cp_copy(hash, sizeof hash, review.inputs[FILE0 + 1U].hash);
+    check(cp_sha256_text_ok(hash), "directory", "digest");
+    write_file("pages/sub/a.txt", "c");
+    read_good("directory, other file");
+    check((bool)!cp_text_is(hash, review.inputs[FILE0 + 1U].hash),
+          "directory", "a changed file");
+    write_file("pages/sub/a.txt", "a");
+    write_file("pages/c.txt", "");
+    read_good("directory, new file");
+    check((bool)!cp_text_is(hash, review.inputs[FILE0 + 1U].hash),
+          "directory", "a new file");
+    remove_file("pages/c.txt");
+    read_good("directory, first files");
+    check(cp_text_is(hash, review.inputs[FILE0 + 1U].hash), "directory",
+          "the same files");
 }
 
 /* Commands. The digest that the person saw is in seen, and proof says if the
@@ -3070,6 +3171,8 @@ int main(void)
     test_second_read();
     test_nothing();
     test_format();
+    test_made_from();
+    test_directory();
     test_transaction();
     test_find();
     test_refusals();

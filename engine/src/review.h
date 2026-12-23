@@ -31,18 +31,24 @@ enum {
     CP_REVIEW_KEY_CAP = CP_DECISION_ID_CAP
 };
 
+/* An input with its hash at an earlier time, for example the time of the
+ * evidence. */
+typedef struct {
+    size_t input;
+    char hash[CP_SHA256_CAP];
+} CpReviewUse;
+
+/* A file, or a directory with files. */
 typedef struct {
     char id[CP_REVIEW_ID_CAP];
     char kind[16];
     char path[CP_SHEET_FILE_CAP];
     char hash[CP_SHA256_CAP];
+    /* The earlier inputs that this file was made from, for example the design of
+     * a bill of materials. */
+    CpReviewUse uses[CP_REVIEW_MAX_USES];
+    size_t use_count;
 } CpReviewInput;
-
-/* An input of a result with its hash at the time of the evidence. */
-typedef struct {
-    size_t input;
-    char hash[CP_SHA256_CAP];
-} CpReviewUse;
 
 typedef struct {
     /* "REQUIREMENT/case/method". */
@@ -120,8 +126,12 @@ typedef struct {
     char manifest[CP_SHA256_CAP];
     CpDecisionLog log;
     char today[CP_DECISION_DATE_CAP];
+    /* The rows that block the approval, and the inputs that were made from
+     * another revision. */
     size_t blocking;
-    /* Each item is approved, no row blocks and the history is complete. */
+    size_t blocking_inputs;
+    /* Each item is approved, no row and no input blocks, and the history is
+     * complete. */
     bool approved;
     CpError error;
 } CpReview;
@@ -140,6 +150,9 @@ bool cp_review_report(const CpReview *review, CpSink *sink);
 
 /* True if the row blocks the schematic approval. */
 bool cp_review_row_blocks(const CpReviewRow *row);
+/* True if the file was made from another revision of one of its inputs. A person
+ * cannot waive this: the file must be made again. */
+bool cp_review_input_blocks(const CpReview *review, size_t input);
 size_t cp_review_find_item(const CpReview *review, const char *id);
 size_t cp_review_find_row(const CpReview *review, const char *key);
 

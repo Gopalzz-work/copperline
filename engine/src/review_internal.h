@@ -6,6 +6,16 @@
 #include "review.h"
 
 /* The steps of cp_review_read. See docs/review.md. */
+
+/* The kinds of input that a handoff looks for. See docs/handoff.md. */
+#define CP_REVIEW_KIND_BOM "bom"
+#define CP_REVIEW_KIND_DRAWINGS "drawings"
+#define CP_REVIEW_KIND_ASSUMPTIONS "assumptions"
+#define CP_REVIEW_KIND_SIMULATION "simulation"
+#define CP_REVIEW_KIND_CONSTRAINTS "constraints"
+#define CP_REVIEW_KIND_TEST_POINTS "test_points"
+#define CP_REVIEW_KIND_BENCH "bench_procedure"
+
 enum {
     CP_REVIEW_MAX_BYTES = CP_JSON_TREE_MAX_BYTES,
     /* The inputs that always exist, in this order. */

@@ -1,0 +1,754 @@
+#include <stdio.h>
+#include <string.h>
+#include "../src/handoff_internal.h"
+#include "../src/table_write.h"
+#include "../src/text.h"
+
+/* The package of a review. The test writes a small design with each necessary
+ * file, and it states what each change must do to the package. */
+
+enum { MAX_TEXT = 65536, MADE = 24 };
+
+static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char root[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpHandoff handoff; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReview review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpHandoffList parsed; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char text_buffer[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char other_buffer[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* What the review file states. */
+typedef struct {
+    /* The number of the input that is not there, or MADE. */
+    size_t without;
+    /* The parts list, the drawings and the test points are from an earlier
+     * design. */
+    bool old;
+    const char *value;
+    const char *bom_path;
+} Model;
+
+static const Model good_model = {(size_t)MADE, false, "5.01", "bom/bom.csv"};
+static char design[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char toolchain[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char conditions[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void check(bool condition, const char *label, const char *detail) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (!condition) {
+        failures++;
+        if (fprintf(stderr, "FAIL %s: %s (%s %s)\n", label, detail,
+                    handoff.error.reason, handoff.error.message) < 0) {
+            failures++;
+        }
+    }
+}
+
+/* Files */
+
+static void path_of(const char *name, char out[CP_PATH_CAP])
+{
+    check(cp_path_join(out, root, name), "path", name);
+}
+
+static void write_file(const char *name, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char path[CP_PATH_CAP];
+    path_of(name, path);
+    FILE *file = fopen(path, "wb");
+    check((bool)(file != NULL), "write", name);
+    if (file != NULL) {
+        const size_t length = strlen(text);
+        const bool wrote = (bool)(fwrite(text, 1U, length, file) == length);
+        check((bool)(fclose(file) == 0 && wrote), "write", name);
+    }
+}
+
+/* The content of a file, in text_buffer. */
+static const char *read_file(const char *name)
+{
+    char path[CP_PATH_CAP];
+    size_t length = 0U;
+    path_of(name, path);
+    text_buffer[0] = '\0';
+    FILE *file = fopen(path, "rb");
+    if (file != NULL) {
+        length = fread(text_buffer, 1U, sizeof text_buffer - 1U, file);
+        check((bool)(fclose(file) == 0), "read", name);
+    }
+    text_buffer[length] = '\0';
+    return text_buffer;
+}
+
+static bool exists(const char *name)
+{
+    char path[CP_PATH_CAP];
+    path_of(name, path);
+    return (bool)(cp_platform_entry_kind(path) != CP_ENTRY_NONE);
+}
+
+static void remove_file(const char *name)
+{
+    char path[CP_PATH_CAP];
+    path_of(name, path);
+    check(cp_platform_unlink(path), "remove", name);
+}
+
+static void remove_tree(const char *name)
+{
+    char path[CP_PATH_CAP];
+    CpDirIdentity identity;
+    path_of(name, path);
+    if (cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
+        check((bool)(cp_platform_dir_identity(path, &identity)
+                     && cp_platform_remove_owned_tree(path, &identity)),
+              "remove", name);
+    }
+}
+
+static void make_directory(const char *name)
+{
+    char path[CP_PATH_CAP];
+    path_of(name, path);
+    check((bool)(cp_platform_mkdir(path) == CP_DIR_OK), "mkdir", name);
+}
+
+/* text with the first old text replaced by new_text, in other_buffer. */
+static const char *with(const char *text, const char *old_text, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *new_text)
+{
+    const char *at = strstr(text, old_text);
+    CpText out;
+    cp_text_init(&out, other_buffer, sizeof other_buffer);
+    check((bool)(at != NULL), "replace", old_text);
+    for (const char *p = text; at != NULL && p < at; ++p) {
+        cp_text_char(&out, *p);
+    }
+    cp_text_add(&out, new_text);
+    cp_text_add(&out, at == NULL ? "" : &at[strlen(old_text)]);
+    check((bool)!out.failed, "replace", "size");
+    return other_buffer;
+}
+
+/* The design */
+
+typedef struct {
+    const char *id;
+    const char *kind;
+    const char *path;
+    bool made;
+} Input;
+
+/* "bom" gets its path from the model. */
+static const Input inputs[] = {{"p1", "part", "part.json", false},
+    {"bom", "bom", NULL, true}, {"dr", "drawings", "drawings", true},
+    {"as", "assumptions", "assume.md", false},
+    {"si", "simulation", "sim", false},
+    {"tp", "test_points", "bom/tp.csv", true},
+    {"be", "bench_procedure", "bench.md", false}};
+enum { INPUTS = (int)(sizeof inputs / sizeof inputs[0]) };
+
+static void add_hash(CpText *out, const char *id, const char *hash) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    cp_text_add(out, "{\"id\":\"");
+    cp_text_add(out, id);
+    cp_text_add(out, "\",\"sha256\":\"");
+    cp_text_add(out, hash);
+    cp_text_add(out, "\"}");
+}
+
+static void add_uses(CpText *out, bool old)
+{
+    add_hash(out, "design", old ? toolchain : design);
+    cp_text_add(out, ",");
+    add_hash(out, "toolchain", toolchain);
+    cp_text_add(out, "]");
+}
+
+static void write_review(const Model *m)
+{
+    bool first = true;
+    CpText out;
+    cp_text_init(&out, text_buffer, sizeof text_buffer);
+    cp_text_add(&out, "{\"schema\":\"copperline.review.v1\",\"project\":\"amp\",\"requirements\":\"req.json\",\"inputs\":[");
+    for (size_t i = 0U; i < (size_t)INPUTS; ++i) {
+        if (i == m->without) {
+            continue;
+        }
+        cp_text_add(&out, first ? "{\"id\":\"" : ",{\"id\":\"");
+        cp_text_add(&out, inputs[i].id);
+        cp_text_add(&out, "\",\"kind\":\"");
+        cp_text_add(&out, inputs[i].kind);
+        cp_text_add(&out, "\",\"path\":\"");
+        cp_text_add(&out, inputs[i].path == NULL ? m->bom_path
+                                                 : inputs[i].path);
+        cp_text_add(&out, "\"");
+        if (inputs[i].made) {
+            cp_text_add(&out, ",\"made_from\":[");
+            add_uses(&out, m->old);
+        }
+        cp_text_add(&out, "}");
+        first = false;
+    }
+    cp_text_add(&out, "],\"results\":[{\"requirement\":\"R0\",\"case\":\"nominal\",\"method\":\"sim:a/b\",\"tool\":\"test 1\",\"measured\":{\"value\":\"");
+    cp_text_add(&out, m->value);
+    cp_text_add(&out, "\",\"unit\":\"V\"},\"requirement_sha256\":\"");
+    cp_text_add(&out, conditions);
+    cp_text_add(&out, "\",\"evidence\":{\"path\":\"sim/report.json\",\"sha256\":\"");
+    {
+        static CpSha256 state;
+        char hash[CP_SHA256_CAP];
+        cp_sha256_init(&state);
+        cp_sha256_update(&state, "report", 6U);
+        cp_sha256_final(&state, hash);
+        cp_text_add(&out, hash);
+    }
+    cp_text_add(&out, "\"},\"inputs\":[");
+    add_uses(&out, false);
+    cp_text_add(&out, "}],\"items\":[]}");
+    check((bool)!out.failed, "review", "size");
+    write_file("source/amp.review.json", text_buffer);
+}
+
+/* Authority: the context says if the records have a proof. */
+static void answer(void *context, const char *path, const char *bytes, // NOLINT(bugprone-easily-swappable-parameters)
+                   size_t length, CpAuthority *authority)
+{
+    const bool *proved = context;
+    cp_zero_bytes(authority, sizeof *authority);
+    authority->proved = (bool)(*proved && path != NULL && bytes != NULL
+                               && length > 0U);
+    (void)cp_copy(authority->person, sizeof authority->person, "test.person");
+    (void)cp_copy(authority->key, sizeof authority->key, "test-key");
+    (void)cp_copy(authority->reason, sizeof authority->reason,
+                  authority->proved ? "" : "no_proof");
+}
+
+static void read_source(void)
+{
+    bool proved = true;
+    const CpAuthoritySource source = {answer, &proved};
+    char path[CP_PATH_CAP];
+    path_of("source/amp.review.json", path);
+    check(cp_review_read(path, &source, &review), "read", review.error.message);
+}
+
+/* Write the review file with the digests of the files as they are now. */
+static void record(const Model *m)
+{
+    write_review(m);
+    read_source();
+    check((bool)(review.row_count == 1U), "record", "rows");
+    (void)cp_copy(design, sizeof design,
+                  review.inputs[CP_REVIEW_IN_DESIGN].hash);
+    (void)cp_copy(toolchain, sizeof toolchain,
+                  review.inputs[CP_REVIEW_IN_TOOLCHAIN].hash);
+    (void)cp_copy(conditions, sizeof conditions, review.rows[0].requirement_current);
+    write_review(m);
+}
+
+static void write_design(void)
+{
+    static const char *const directories[] = {"source", "source/amp",
+        "source/bom", "source/drawings", "source/drawings/sheets",
+        "source/sim"};
+    static const char *const files[][2] = {
+        {"source/part.json", "part"}, {"source/bom/bom.csv", "bom"},
+        {"source/bom/tp.csv", "points"}, {"source/assume.md", "assume"},
+        {"source/bench.md", "bench"}, {"source/sim/report.json", "report"},
+        {"source/drawings/index.html", "index"},
+        {"source/drawings/sheets/1.svg", "sheet"},
+        {"source/amp/amp.kicad_pro", "{\"meta\":{\"version\":3}}"},
+        {"source/amp/amp.kicad_dru", "(version 1)"},
+        {"source/amp/amp.kicad_sch", "(kicad_sch (version 20260306) (generator \"a\") (uuid \"11111111-1111-4111-8111-111111111111\"))"},
+        {"source/amp/copperline-toolchain.json", "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.9\",\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},\"libraries\":{\"symbols\":{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":\"fnv1a64:ac4e8c6b11d70a54\"}}}"},
+        {"source/req.json", "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{\"id\":\"R0\",\"sources\":[{\"reference\":\"brief\"}],\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\",\"limits\":{\"min\":{\"value\":4.75,\"unit\":\"V\"},\"max\":{\"value\":5.25,\"unit\":\"V\"}},\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{\"name\":\"input\",\"value\":24,\"unit\":\"V\"}]}],\"verification\":[{\"name\":\"sim:a/b\",\"kind\":\"simulation\",\"required_at\":[\"schematic\"]}],\"mandatory\":true}]}"}};
+    remove_tree("source");
+    for (size_t i = 0U; i < sizeof directories / sizeof directories[0]; ++i) {
+        make_directory(directories[i]);
+    }
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        write_file(files[i][0], files[i][1]);
+    }
+    (void)memset(conditions, '0', sizeof conditions - 1U);
+    (void)memset(design, '0', sizeof design - 1U);
+    (void)memset(toolchain, '0', sizeof toolchain - 1U);
+    record(&good_model);
+}
+
+/* A person approves the digests of the review as it is now. */
+static void approve(const char *name)
+{
+    static CpDecision d;
+    char directory[CP_PATH_CAP];
+    char file[CP_PATH_CAP];
+    CpError error;
+    bool proved = true;
+    const CpAuthoritySource source = {answer, &proved};
+    path_of(name, file);
+    check(cp_review_read(file, &source, &review), "approve", name);
+    cp_zero_bytes(&d, sizeof d);
+    d.action = CP_DECISION_APPROVE;
+    (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
+    (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
+    (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
+    (void)cp_copy(d.date, sizeof d.date, "2026-12-23");
+    (void)cp_copy(d.reason, sizeof d.reason, "test");
+    (void)cp_copy(d.targets[0].id, sizeof d.targets[0].id, "schematic");
+    (void)cp_copy(d.targets[0].digest, sizeof d.targets[0].digest,
+                  review.manifest);
+    d.target_count = 1U;
+    cp_error_clear(&error);
+    check((bool)(cp_decision_directory(file, directory)
+                 && cp_decision_log_add(directory, &d, file, &error)),
+          "approve", error.reason);
+}
+
+/* Calls */
+
+static CpStatus generate(const char *input, const char *output, // NOLINT(bugprone-easily-swappable-parameters)
+                         bool require, bool proved)
+{
+    char in[CP_PATH_CAP];
+    char out[CP_PATH_CAP];
+    const CpAuthoritySource source = {answer, &proved};
+    path_of(input, in);
+    path_of(output, out);
+    const CpHandoffRequest request = {in, out, require};
+    return cp_handoff_generate(&request, &source, &handoff);
+}
+
+static CpStatus make(const char *output)
+{
+    return generate("source/amp.review.json", output, false, true);
+}
+
+static CpStatus examine(const char *directory, bool require, bool proved)
+{
+    char in[CP_PATH_CAP];
+    const CpAuthoritySource source = {answer, &proved};
+    path_of(directory, in);
+    const CpHandoffRequest request = {in, NULL, require};
+    return cp_handoff_check(&request, &source, &handoff);
+}
+
+static void refused(CpStatus status, CpStatus expected, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *label)
+{
+    check((bool)(status == expected && handoff.error.status == expected
+                 && cp_text_is(handoff.error.reason, reason)), label, reason);
+}
+
+/* The check gives this problem, and it never calls the package complete. */
+static void has_problem(const char *reason, const char *subject, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *label)
+{
+    const CpStatus status = examine("out", false, true);
+    bool found = false;
+    for (size_t i = 0U; i < handoff.problem_count
+         && i < (size_t)CP_HANDOFF_MAX_PROBLEMS; ++i) {
+        found = (bool)(found
+            || (cp_text_is(handoff.problems[i].reason, reason)
+                && cp_text_is(handoff.problems[i].subject, subject)));
+    }
+    check((bool)(status == CP_STATUS_GATE && found), label, reason);
+}
+
+/* Tests */
+
+static void test_draft(void)
+{
+    write_design();
+    check((bool)(make("out") == CP_STATUS_OK && handoff.written
+                 && handoff.complete && !handoff.approved
+                 && handoff.missing_count == 0U), "draft", "written");
+    check((bool)(exists("out/" CP_HANDOFF_DRAFT) && exists("out/amp")
+                 && exists("out/drawings/sheets/1.svg")
+                 && !exists("out.copperline-stage")), "draft", "files");
+    check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE),
+                        "DRAFT. NOT APPROVED.") != NULL
+                 && strstr(text_buffer, "drawings/index.html\"") != NULL
+                 && strstr(text_buffer, "APPROVED. A person") == NULL),
+          "draft", "page");
+    check((bool)(examine("out", false, true) == CP_STATUS_OK
+                 && handoff.problem_count == 0U && handoff.complete),
+          "draft", "check");
+    refused(examine("out", true, true), CP_STATUS_GATE, "not_approved",
+            "draft check");
+    refused(generate("source/amp.review.json", "no", true, true),
+            CP_STATUS_GATE, "not_approved", "draft required");
+    check((bool)(!exists("no") && !exists("no.copperline-stage")), "draft",
+          "nothing written");
+    /* The same source gives the same list. */
+    (void)cp_copy(other_buffer, sizeof other_buffer,
+                  read_file("out/" CP_HANDOFF_LIST));
+    check((bool)(make("two") == CP_STATUS_OK
+                 && strcmp(read_file("two/" CP_HANDOFF_LIST), other_buffer)
+                    == 0), "draft", "repeatable");
+    remove_tree("two");
+}
+
+static void test_approved(void)
+{
+    /* The person signs in the package, and the next package has the mark. */
+    approve("out/amp.review.json");
+    refused(examine("out", true, true), CP_STATUS_GATE, "not_approved",
+            "mark of a draft");
+    check((bool)(handoff.approved && !handoff.list.approved
+                 && handoff.problem_count == 0U), "approved", "in place");
+    check((bool)(generate("out/amp.review.json", "final", true, true)
+                 == CP_STATUS_OK && handoff.approved), "approved", "written");
+    check((bool)(!exists("final/" CP_HANDOFF_DRAFT)
+                 && exists("final/amp.decisions/0001.json")
+                 && examine("final", true, true) == CP_STATUS_OK), "approved",
+          "check");
+    /* Without a valid proof on this computer, nothing is approved. */
+    refused(examine("final", false, false), CP_STATUS_GATE,
+            "handoff_not_valid", "no proof");
+    check((bool)(handoff.problem_count == 1U
+                 && cp_text_is(handoff.problems[0].reason,
+                               "approval_not_valid")), "approved", "no proof");
+    refused(generate("out/amp.review.json", "no", true, false),
+            CP_STATUS_GATE, "not_approved", "no proof");
+    /* A changed design makes the approval old. */
+    write_file("final/part.json", "another part");
+    refused(examine("final", true, true), CP_STATUS_GATE, "handoff_not_valid",
+            "changed after approval");
+    check((bool)!handoff.approved, "approved", "changed");
+    refused(generate("final/amp.review.json", "no", true, true),
+            CP_STATUS_GATE, "not_approved", "changed after approval");
+    check((bool)(generate("final/amp.review.json", "late", false, true)
+                 == CP_STATUS_OK && !handoff.approved
+                 && exists("late/" CP_HANDOFF_DRAFT)), "approved",
+          "a new draft");
+    remove_tree("final");
+    remove_tree("late");
+}
+
+static void test_changes(void)
+{
+    static const char *const listed[] = {"part.json", "amp/amp.kicad_dru",
+        "drawings/sheets/1.svg", CP_HANDOFF_PAGE, CP_HANDOFF_MATRIX,
+        CP_HANDOFF_DRAFT, "sim/report.json"};
+    for (size_t i = 0U; i < sizeof listed / sizeof listed[0]; ++i) {
+        char path[CP_PATH_CAP];
+        remove_tree("out");
+        check((bool)(make("out") == CP_STATUS_OK), "changes", listed[i]);
+        check((bool)(cp_copy(path, sizeof path, "out/")
+                     && cp_copy(&path[4], sizeof path - 4U, listed[i])),
+              "changes", "path");
+        write_file(path, "changed");
+        has_problem("file_changed", listed[i], "changed");
+        remove_file(path);
+        has_problem("file_missing", listed[i], "missing");
+    }
+    remove_tree("out");
+    check((bool)(make("out") == CP_STATUS_OK), "changes", "make");
+    write_file("out/more.txt", "x");
+    write_file("out/drawings/sheets/2.svg", "x");
+    has_problem("unknown_file", "more.txt", "unknown");
+    has_problem("unknown_file", "drawings/sheets/2.svg", "unknown");
+    remove_file("out/more.txt");
+    remove_file("out/drawings/sheets/2.svg");
+    /* The local files of a KiCad window are not a change. */
+    write_file("out/amp/amp.kicad_prl", "{}");
+    check((bool)(examine("out", false, true) == CP_STATUS_OK), "changes",
+          "local file of KiCad");
+    write_file("out/amp/new.kicad_sym", "x");
+    has_problem("manifest_changed", "amp.review.json", "new library");
+    has_problem("file_not_listed", "amp/new.kicad_sym", "new library");
+    remove_file("out/amp/new.kicad_sym");
+}
+
+/* A person or a program that writes the list by hand gains nothing. */
+static void test_forged_list(void)
+{
+    static const char *const changes[][3] = {
+        {"\"mark\":\"draft\"", "\"mark\":\"approved\"", "approval_not_valid"},
+        {"\"complete\":true", "\"complete\":false", "list_differs"},
+        {"\"project\":\"amp\"", "\"project\":\"pmp\"", "list_differs"},
+        {"\"path\":\"part.json\"", "\"path\":\"port.json\"",
+         "file_not_in_review"}};
+    static const char *const subjects[] = {"amp.review.json", "complete",
+        "project", "port.json"};
+    for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
+        char original[CP_NAME_CAP];
+        (void)cp_copy(original, sizeof original, changes[i][0]);
+        write_file("out/" CP_HANDOFF_LIST,
+                   with(read_file("out/" CP_HANDOFF_LIST), original,
+                        changes[i][1]));
+        has_problem(changes[i][2], subjects[i], "forged");
+        write_file("out/" CP_HANDOFF_LIST,
+                   with(read_file("out/" CP_HANDOFF_LIST), changes[i][1],
+                        original));
+    }
+    check((bool)(examine("out", false, true) == CP_STATUS_OK), "forged",
+          "restored");
+    write_file("out/" CP_HANDOFF_LIST, "{}");
+    refused(examine("out", false, true), CP_STATUS_GATE, "invalid_list",
+            "empty list");
+    remove_file("out/" CP_HANDOFF_LIST);
+    refused(examine("out", false, true), CP_STATUS_GATE, "missing_list",
+            "no list");
+    refused(examine("nothing", false, true), CP_STATUS_INPUT,
+            "missing_package", "no package");
+    remove_tree("out");
+}
+
+static void test_missing(void)
+{
+    static const char *const roles[] = {"part", "bom", "drawings",
+        "assumptions", "simulation", "test_points", "bench_procedure"};
+    write_design();
+    for (size_t i = 0U; i < (size_t)INPUTS; ++i) {
+        Model m = good_model;
+        m.without = i;
+        record(&m);
+        refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", roles[i]);
+        check((bool)(handoff.written && !handoff.complete
+                     && handoff.missing_count == 1U
+                     && cp_text_is(handoff.missing[0], roles[i])),
+              "missing", roles[i]);
+        refused(examine("out", false, true), CP_STATUS_GATE,
+                "incomplete_handoff", roles[i]);
+        remove_tree("out");
+    }
+    /* An approval of an incomplete revision never gives the mark. */
+    {
+        Model m = good_model;
+        m.without = 2U;
+        record(&m);
+        (void)make("out");
+        approve("out/amp.review.json");
+        refused(generate("out/amp.review.json", "no", true, true),
+                CP_STATUS_GATE, "not_approved", "approved and incomplete");
+        refused(generate("out/amp.review.json", "two", false, true),
+                CP_STATUS_GATE, "incomplete_handoff", "approved");
+        check((bool)(handoff.review.approved && !handoff.approved
+                     && exists("two/" CP_HANDOFF_DRAFT)), "missing", "mark");
+        write_file("two/" CP_HANDOFF_LIST,
+                   with(read_file("two/" CP_HANDOFF_LIST),
+                        "\"mark\":\"draft\"", "\"mark\":\"approved\""));
+        remove_tree("out");
+        refused(examine("two", false, true), CP_STATUS_GATE,
+                "handoff_not_valid", "forged mark");
+        check((bool)(handoff.problem_count == 1U
+                     && cp_text_is(handoff.problems[0].reason,
+                                   "approval_not_valid")), "missing",
+              "forged mark");
+        remove_tree("two");
+    }
+    remove_file("source/amp/amp.kicad_dru");
+    record(&good_model);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "rules");
+    check((bool)(handoff.missing_count == 1U
+                 && cp_text_is(handoff.missing[0], "rules")), "missing",
+          "rules");
+    remove_tree("out");
+}
+
+/* A failed or an old result never gives a complete package, and an approval of
+ * a person does not change that. */
+static void test_blocked(void)
+{
+    Model m = good_model;
+    write_design();
+    m.value = "5.26";
+    record(&m);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "failed");
+    check((bool)(handoff.review.blocking == 1U && !handoff.complete),
+          "blocked", "failed value");
+    approve("out/amp.review.json");
+    refused(generate("out/amp.review.json", "no", true, true), CP_STATUS_GATE,
+            "not_approved", "approval of a failure");
+    remove_tree("out");
+    /* The parts list is from an earlier revision. */
+    write_design();
+    write_file("source/amp/amp.kicad_dru", "(version 1) ");
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "old");
+    check((bool)(handoff.review.blocking_inputs == 3U
+                 && handoff.review.blocking == 1U), "blocked", "old inputs");
+    check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE),
+                        "bom/bom.csv: made from another revision") != NULL),
+          "blocked", "page");
+    remove_tree("out");
+    write_design();
+    m = good_model;
+    m.old = true;
+    write_review(&m);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "old list");
+    check((bool)(handoff.review.blocking_inputs == 3U
+                 && handoff.review.blocking == 0U
+                 && handoff.missing_count == 0U && !handoff.complete),
+          "blocked", "only old inputs");
+    remove_tree("out");
+    /* No file with the evidence. */
+    write_design();
+    remove_file("source/sim/report.json");
+    write_file("source/sim/other.json", "x");
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "evidence");
+    remove_tree("out");
+}
+
+static void test_output(void)
+{
+    Model m = good_model;
+    write_design();
+    refused(make("source/out"), CP_STATUS_INPUT, "invalid_destination",
+            "in the source");
+    refused(make("missing/out"), CP_STATUS_INPUT, "invalid_destination",
+            "no parent");
+    make_directory("out");
+    refused(make("out"), CP_STATUS_INPUT, "destination_exists", "exists");
+    remove_tree("out");
+    /* An interrupted run left this directory. */
+    make_directory("out.copperline-stage");
+    refused(make("out"), CP_STATUS_INPUT, "staging_exists", "interrupted");
+    check((bool)!exists("out"), "output", "interrupted");
+    remove_tree("out.copperline-stage");
+    /* Names that have another meaning in a package. */
+    write_file("source/Handoff.json", "x");
+    m.bom_path = "Handoff.json";
+    record(&m);
+    refused(make("out"), CP_STATUS_INPUT, "reserved_name", "list");
+    make_directory("source/AMP.decisions");
+    write_file("source/AMP.decisions/x", "x");
+    m.bom_path = "AMP.decisions/x";
+    write_review(&m);
+    refused(make("out"), CP_STATUS_INPUT, "reserved_name", "decisions");
+    remove_tree("source/AMP.decisions");
+    check((bool)(!exists("out") && !exists("out.copperline-stage")), "output",
+          "nothing written");
+    refused(generate("source/none.review.json", "out", false, true),
+            CP_STATUS_INPUT, "missing_file", "no review");
+    check((bool)(cp_handoff_generate(NULL, NULL, &handoff)
+                 == CP_STATUS_INTERNAL
+                 && cp_handoff_check(NULL, NULL, &handoff)
+                 == CP_STATUS_INTERNAL), "output", "no request");
+}
+
+/* The list */
+
+#define HASH "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define FILE_TEXT "{\"path\":\"a/b\",\"role\":\"part\",\"id\":\"\",\"sha256\":\"" HASH "\",\"bytes\":3}"
+#define LIST_TEXT "{\"schema\":\"copperline.handoff.v1\",\"review\":\"a.review.json\",\"project\":\"a\",\"manifest\":\"" HASH "\",\"mark\":\"draft\",\"complete\":true,\"scope\":\"x\",\"missing\":[],\"files\":[" FILE_TEXT "]}"
+
+static bool parses(const char *text)
+{
+    CpError error;
+    return cp_handoff_parse(text, strlen(text), &parsed, &error);
+}
+
+static void test_list(void)
+{
+    static const char *const bad[][2] = {
+        {"handoff.v1", "handoff.v2"}, {"\"draft\"", "\"signed\""},
+        {"\"complete\":true", "\"complete\":\"true\""},
+        {"\"complete\":true,", ""}, {"\"scope\"", "\"extra\""},
+        {"\"mark\":\"draft\"", "\"mark\":\"draft\",\"mark\":\"approved\""},
+        {"\"bytes\":3", "\"bytes\":-3"}, {",\"bytes\":3", ""},
+        {"\"bytes\":3", "\"bytes\":3,\"bytes\":3"},
+        {"\"a/b\"", "\"../b\""}, {"\"a/b\"", "\"/b\""},
+        {"\"a/b\"", "\"a\\\\b\""}, {"\"a/b\"", "\"\""},
+        {"\"a/b\"", "\"C:/b\""}, {"\"a.review.json\"", "\"../a\""},
+        {FILE_TEXT, FILE_TEXT "," FILE_TEXT}, {HASH, "0123"},
+        {"\"role\":\"part\"", "\"role\":3"}, {"]}", "]"},
+        {"]}", "]}x"}, {"{\"schema\"", "[\"schema\""},
+        {"\"sha256\":\"0", "\"sha256\":\"G"}};
+    check((bool)(parses(LIST_TEXT) && parsed.files.count == 1U
+                 && parsed.complete && !parsed.approved
+                 && parsed.files.files[0].bytes == 3ULL
+                 && cp_text_is(parsed.files.files[0].path, "a/b")), "list",
+          "good");
+    check((bool)(parses(with(LIST_TEXT, "draft", "approved"))
+                 && parsed.approved), "list", "approved");
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)(!parses(with(LIST_TEXT, bad[i][0], bad[i][1]))
+                     && parsed.files.count == 0U && !parsed.approved
+                     && !parsed.complete), "list", bad[i][1]);
+    }
+    check((bool)(!parses("")
+                 && !cp_handoff_parse(NULL, 0U, &parsed, &handoff.error)),
+          "list", "empty");
+}
+
+/* Texts */
+
+static void cell_is(const char *text, const char *expected) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char out[128];
+    CpSink sink;
+    cp_sink_buffer(&sink, out, sizeof out - 1U);
+    cp_csv_cell(&sink, text, false);
+    out[sink.len] = '\0';
+    check(cp_text_is(out, expected), "cell", text);
+}
+
+static void test_cells(void)
+{
+    cell_is("10k", "10k,");
+    cell_is("", ",");
+    cell_is("a,b", "\"a,b\",");
+    cell_is("say \"x\"", "\"say \"\"x\"\"\",");
+    cell_is("a\nb", "\"a\nb\",");
+    cell_is("=1+1", "'=1+1,");
+    cell_is("@x", "'@x,");
+    cell_is("+3V3", "+3V3,");
+    cell_is("-5 V", "-5 V,");
+    cell_is("+cmd|x", "'+cmd|x,");
+    cell_is("-HYPERLINK(\"x\")", "\"'-HYPERLINK(\"\"x\"\")\",");
+}
+
+/* No text of a file can become a part of the page. */
+static void test_page(void)
+{
+    write_design();
+    write_file("source/a<b&'c.md", "bench");
+    write_file("source/amp.review.json",
+               with(read_file("source/amp.review.json"), "bench.md",
+                    "a<b&'c.md"));
+    (void)make("out");
+    check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE), "a<b") == NULL
+                 && strstr(text_buffer, "./a%3Cb%26%27c.md") != NULL
+                 && strstr(text_buffer, "a&lt;b&amp;") != NULL), "page",
+          "escaped");
+    remove_tree("out");
+}
+
+static bool make_root(void)
+{
+    char temporary[CP_PATH_CAP];
+    CpDirIdentity identity;
+    if (!cp_platform_temp_directory(temporary)
+        || !cp_path_join(root, temporary, "copperline-handoff-unit")) {
+        return false;
+    }
+    return (bool)((!cp_platform_dir_identity(root, &identity)
+                   || cp_platform_remove_owned_tree(root, &identity))
+                  && cp_platform_mkdir(root) == CP_DIR_OK);
+}
+
+int main(void)
+{
+    CpDirIdentity identity;
+    if (!make_root()) {
+        return 1;
+    }
+    test_draft();
+    test_approved();
+    test_changes();
+    test_forged_list();
+    test_missing();
+    test_blocked();
+    test_output();
+    test_list();
+    test_cells();
+    test_page();
+    check((bool)(cp_platform_dir_identity(root, &identity)
+                 && cp_platform_remove_owned_tree(root, &identity)), "cleanup",
+          root);
+    if (failures == 0 && printf("PASS unit_handoff\n") < 0) {
+        return 1;
+    }
+    return failures == 0 ? 0 : 1;
+}

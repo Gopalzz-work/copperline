@@ -330,6 +330,26 @@ static bool read_requirements(CpReview *review)
     return true;
 }
 
+/* An input can be a directory, for example the drawings. Its digest has the hash
+ * and the name of each file. */
+static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
+{
+    if (cp_platform_path_kind(path) == CP_FS_DIR) {
+        if (!cp_project_files_read(path, &project_files, &review->error)) {
+            return false;
+        }
+        if (project_files.count == 0U) {
+            return refuse(review, "unreadable_input",
+                "The directory of an input has no files.", input->path);
+        }
+        return cp_copy(input->hash, sizeof input->hash, project_files.digest);
+    }
+    return (bool)(cp_project_file_hash(review->root, path, input->hash)
+        || refuse(review, "unreadable_input",
+            "An input is not a file that can be read, or it is larger than 16 MiB.",
+            input->path));
+}
+
 static bool hash_inputs(CpReview *review)
 {
     char path[CP_PATH_CAP];
@@ -344,10 +364,8 @@ static bool hash_inputs(CpReview *review)
             return refuse(review, "missing_input",
                           "The file of an input does not exist.", input->path);
         }
-        if (!cp_project_file_hash(review->root, path, input->hash)) {
-            return refuse(review, "unreadable_input",
-                "An input is not a file that can be read, or it is larger than 16 MiB.",
-                input->path);
+        if (!hash_input(review, path, input)) {
+            return false;
         }
     }
     return true;
@@ -369,6 +387,7 @@ static void reset(CpReview *review)
     review->log.problem[0] = '\0';
     review->today[0] = '\0';
     review->blocking = 0U;
+    review->blocking_inputs = 0U;
     review->approved = false;
     cp_error_clear(&review->error);
 }

@@ -191,29 +191,139 @@ static size_t find_input(const CpReview *review, const char *id)
     return i;
 }
 
+/* A known input that is not in the list before. */
+static bool take_input(const Loader *l, const char *id, const size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
+                       size_t used_count, size_t *out)
+{
+    *out = find_input(l->review, id);
+    if (*out >= l->review->input_count) {
+        return cp_review_refuse(l->error, "unknown_input",
+            "This name is not an input of the review file. An input can be made from the inputs before it only.",
+            id);
+    }
+    for (size_t i = 0U; i < used_count; ++i) {
+        if (used[i] == *out) {
+            return cp_review_refuse(l->error, "duplicate_id",
+                "One list names the same input two times.", id);
+        }
+    }
+    return true;
+}
+
+static bool uses_ok(const Loader *l, size_t count, const char *key)
+{
+    return (bool)((count > 0U && count <= (size_t)CP_REVIEW_MAX_USES)
+        || cp_review_refuse(l->error, "invalid_review",
+            "This list must have 1 to 16 inputs. Without an input, a change cannot make a result or a decision obsolete.",
+            key));
+}
+
+/* The member "inputs" of a result, or "made_from" of an input. name is what the
+ * list belongs to. */
+static bool read_uses(const Loader *l, int object, const char *key, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *name, CpReviewUse *uses, size_t *use_count)
+{
+    static const char *const keys[] = {"id", "sha256"};
+    size_t used[CP_REVIEW_MAX_USES] = {0};
+    char id[CP_REVIEW_ID_CAP];
+    int node = CP_JSON_TREE_NONE;
+    size_t count = 0U;
+    if (!read_list(l, object, key, &node, &count)
+        || !uses_ok(l, count, name)) {
+        return false;
+    }
+    for (size_t i = 0U; i < count && i < (size_t)CP_REVIEW_MAX_USES; ++i) {
+        CpReviewUse *use = &uses[i];
+        if (!members(l, node, keys, 2U)
+            || !read_text(l, node, "id", id, sizeof id)
+            || !take_input(l, id, used, i, &used[i])
+            || !read_hash(l, node, "sha256", use->hash)) {
+            return false;
+        }
+        use->input = used[i];
+        node = next_of(l, node);
+    }
+    *use_count = count;
+    return true;
+}
+
+static bool uses_input(const CpReviewUse *uses, size_t count, size_t input) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (i < count && uses[i].input != input) {
+        i++;
+    }
+    return (bool)(i < count);
+}
+
+/* True when a file of this kind comes from the project, so an older file can
+ * show another design. */
+static bool is_made_kind(const char *kind)
+{
+    return (bool)(cp_text_is(kind, CP_REVIEW_KIND_BOM)
+                  || cp_text_is(kind, CP_REVIEW_KIND_DRAWINGS)
+                  || cp_text_is(kind, CP_REVIEW_KIND_TEST_POINTS));
+}
+
+static bool read_kind(const Loader *l, int node, CpReviewInput *input)
+{
+    static const char *const kinds[] = {"part", "profile", "model", "library",
+        "file", "evidence", CP_REVIEW_KIND_BOM, CP_REVIEW_KIND_DRAWINGS,
+        CP_REVIEW_KIND_ASSUMPTIONS, CP_REVIEW_KIND_SIMULATION,
+        CP_REVIEW_KIND_CONSTRAINTS, CP_REVIEW_KIND_TEST_POINTS,
+        CP_REVIEW_KIND_BENCH};
+    const size_t count = sizeof kinds / sizeof kinds[0];
+    size_t kind = 0U;
+    if (!read_text(l, node, "kind", input->kind, sizeof input->kind)) {
+        return false;
+    }
+    while (kind < count && !cp_text_is(input->kind, kinds[kind])) {
+        kind++;
+    }
+    return (bool)(kind < count
+        || fail(l, cp_json_tree_member(l->tree, node, "kind"),
+            "The kind must be part, profile, model, library, file, evidence, bom, drawings, assumptions, simulation, constraints, test_points or bench_procedure."));
+}
+
+/* A file that KiCad helps to make depends on the design and on the KiCad
+ * version. */
+static bool read_made_from(const Loader *l, int node, CpReviewInput *input)
+{
+    const size_t design = (size_t)CP_REVIEW_IN_DESIGN;
+    const bool made = is_made_kind(input->kind);
+    if (cp_json_tree_member(l->tree, node, "made_from") < 0) {
+        return (bool)(!made || fail(l, node,
+            "An input of the kind bom, drawings or test_points needs the member 'made_from' with the inputs 'design' and 'toolchain'."));
+    }
+    if (!read_uses(l, node, "made_from", input->id, input->uses,
+                   &input->use_count)) {
+        return false;
+    }
+    const bool from_design = uses_input(input->uses, input->use_count, design);
+    if ((made && !from_design)
+        || (from_design
+            && !uses_input(input->uses, input->use_count,
+                           (size_t)CP_REVIEW_IN_TOOLCHAIN))) {
+        return fail(l, node,
+            "A file that is made from the design also depends on the KiCad version. Give the inputs 'design' and 'toolchain' with their hashes in 'made_from'.");
+    }
+    return true;
+}
+
 static bool read_input(const Loader *l, int node)
 {
-    static const char *const keys[] = {"id", "kind", "path"};
-    static const char *const kinds[] = {"part", "profile", "model", "library",
-                                        "file", "evidence"};
+    static const char *const keys[] = {"id", "kind", "path", "made_from"};
     CpReview *review = l->review;
     if (review->input_count >= (size_t)CP_REVIEW_MAX_INPUTS) {
         return cp_review_refuse(l->error, "limit_exceeded",
                                 "The review file has too many inputs.", NULL);
     }
     CpReviewInput *input = &review->inputs[review->input_count];
-    size_t kind = 0U;
-    if (!members(l, node, keys, 3U) || !read_id(l, node, input->id)
-        || !read_text(l, node, "kind", input->kind, sizeof input->kind)
-        || !read_path(l, node, "path", input->path)) {
+    if (!members(l, node, keys, 4U) || !read_id(l, node, input->id)
+        || !read_kind(l, node, input)
+        || !read_path(l, node, "path", input->path)
+        || !read_made_from(l, node, input)) {
         return false;
-    }
-    while (kind < 6U && !cp_text_is(input->kind, kinds[kind])) {
-        kind++;
-    }
-    if (kind == 6U) {
-        return fail(l, cp_json_tree_member(l->tree, node, "kind"),
-            "The kind must be part, profile, model, library, file or evidence.");
     }
     if (find_input(review, input->id) < review->input_count) {
         return cp_review_refuse(l->error, "duplicate_id",
@@ -251,60 +361,7 @@ static bool read_inputs(const Loader *l)
     return true;
 }
 
-/* A known input that is not in the list before. */
-static bool take_input(const Loader *l, const char *id, const size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
-                       size_t used_count, size_t *out)
-{
-    *out = find_input(l->review, id);
-    if (*out >= l->review->input_count) {
-        return cp_review_refuse(l->error, "unknown_input",
-            "A result or an item names an input that the review file does not have.",
-            id);
-    }
-    for (size_t i = 0U; i < used_count; ++i) {
-        if (used[i] == *out) {
-            return cp_review_refuse(l->error, "duplicate_id",
-                "A result or an item names the same input two times.", id);
-        }
-    }
-    return true;
-}
-
-static bool uses_ok(const Loader *l, size_t count, const char *key)
-{
-    return (bool)((count > 0U && count <= (size_t)CP_REVIEW_MAX_USES)
-        || cp_review_refuse(l->error, "invalid_review",
-            "This list must have 1 to 16 inputs. Without an input, a change cannot make a result or a decision obsolete.",
-            key));
-}
-
 /* Results */
-
-static bool read_uses(const Loader *l, int object, CpReviewRow *result)
-{
-    static const char *const keys[] = {"id", "sha256"};
-    size_t used[CP_REVIEW_MAX_USES] = {0};
-    char id[CP_REVIEW_ID_CAP];
-    int node = CP_JSON_TREE_NONE;
-    size_t count = 0U;
-    if (!read_list(l, object, "inputs", &node, &count)
-        || !uses_ok(l, count, result->key)) {
-        return false;
-    }
-    for (size_t i = 0U; i < count && i < (size_t)CP_REVIEW_MAX_USES; ++i) {
-        CpReviewUse *use = &result->uses[i];
-        if (!members(l, node, keys, 2U)
-            || !read_text(l, node, "id", id, sizeof id)
-            || !take_input(l, id, used, i, &used[i])
-            || !read_hash(l, node, "sha256", use->hash)) {
-            return false;
-        }
-        use->input = used[i];
-        node = next_of(l, node);
-    }
-    result->use_count = count;
-    return true;
-}
 
 static bool read_evidence(const Loader *l, int object, CpReviewRow *result)
 {
@@ -448,7 +505,9 @@ static bool read_result(const Loader *l, int node)
                       : read_optional(l, node, "tool", result->tool,
                                       sizeof result->tool))
         || !read_hash(l, node, "requirement_sha256", result->requirement_hash)
-        || !read_evidence(l, node, result) || !read_uses(l, node, result)
+        || !read_evidence(l, node, result)
+        || !read_uses(l, node, "inputs", result->key, result->uses,
+                      &result->use_count)
         || !toolchain_ok(l, node, result)) {
         return false;
     }
