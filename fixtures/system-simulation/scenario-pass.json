@@ -1,0 +1,90 @@
+{
+  "schema": "copperline.scenario/1",
+  "name": "rails-pass",
+  "circuit": "rails.circuit.json",
+  "requirements": "requirements-modelled.json",
+  "model": {"file": "RailSequence.mo", "name": "RailSequence", "revision": "1"},
+  "reviewed": {
+    "by": "Copperline test fixture",
+    "circuit": "fnv1a64:ac36ec970f4cf0b3",
+    "requirements": "fnv1a64:3a03b76b54b61a9a",
+    "model": "fnv1a64:b67820e0bfabeea6"
+  },
+  "reference": "GND",
+  "ports": [
+    {
+      "name": "rail_5v",
+      "variable": "v5",
+      "unit": "V",
+      "net": "+5V",
+      "pins": [
+        {"component": "c_u1", "pin": "3"},
+        {"component": "c_j2", "pin": "1"}
+      ]
+    },
+    {
+      "name": "rail_3v3",
+      "variable": "v33",
+      "unit": "V",
+      "net": "+3V3",
+      "pins": [
+        {"component": "c_u3", "pin": "4"},
+        {"component": "c_j2", "pin": "2"}
+      ]
+    }
+  ],
+  "assumptions": [
+    "The input voltage is present before the start and has no ripple.",
+    "U1 and U3 have no current limit, no thermal limit and no switching ripple.",
+    "During the soft start, the loads take a current in proportion to the rail voltage.",
+    "The ground net has no resistance."
+  ],
+  "not_modelled": [],
+  "solver": {"stop": {"value": 20, "unit": "ms"}, "intervals": 200, "tolerance": "1e-8"},
+  "tests": [
+    {
+      "requirement": "PWR-01",
+      "method": "openmodelica:steady-state",
+      "parameters": [
+        {"name": "vIn", "condition": "input"},
+        {"name": "iLoad5", "condition": "load"}
+      ],
+      "load_mode": {"condition": "load_mode", "mode": "continuous"},
+      "measure": {"kind": "range", "port": "rail_5v", "after": {"value": 5, "unit": "ms"}, "before": {"value": 14, "unit": "ms"}}
+    },
+    {
+      "requirement": "PWR-02",
+      "method": "openmodelica:load-step",
+      "parameters": [
+        {"name": "iLoad5", "condition": "load"},
+        {"name": "iStep", "condition": "load_step"}
+      ],
+      "load_mode": {"condition": "load_mode", "mode": "peak"},
+      "measure": {"kind": "minimum", "port": "rail_5v", "after": {"value": 14, "unit": "ms"}}
+    },
+    {
+      "requirement": "PWR-03",
+      "method": "openmodelica:steady-state",
+      "parameters": [
+        {"name": "iLoad33", "condition": "load"}
+      ],
+      "load_mode": {"condition": "load_mode", "mode": "continuous"},
+      "measure": {"kind": "range", "port": "rail_3v3", "after": {"value": 10, "unit": "ms"}}
+    },
+    {
+      "requirement": "SEQ-01",
+      "method": "openmodelica:start-sequence",
+      "parameters": [
+        {"name": "iLoad5", "condition": "load"},
+        {"name": "vGood", "value": 4.5, "unit": "V", "source": "Synthetic value: threshold of the supervisor U2"},
+        {"name": "tDelay", "value": 2, "unit": "ms", "source": "Synthetic value: delay of the supervisor U2"}
+      ],
+      "load_mode": {"condition": "load_mode", "mode": "continuous"},
+      "measure": {
+        "kind": "delay",
+        "from": {"port": "rail_5v", "rises_to": {"value": 4.5, "unit": "V"}},
+        "to": {"port": "rail_3v3", "rises_to": {"value": 3, "unit": "V"}}
+      }
+    }
+  ]
+}
