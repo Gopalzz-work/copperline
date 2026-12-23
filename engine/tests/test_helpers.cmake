@@ -64,6 +64,16 @@ function(cp_write_history project text)
   endforeach()
 endfunction()
 
+# Write a text file with the line ends of KiCad. On Windows, file(WRITE) makes
+# two characters of each line end.
+function(cp_write_text path text)
+  if(WIN32)
+    file(CONFIGURE OUTPUT "${path}" CONTENT "${text}" @ONLY NEWLINE_STYLE UNIX)
+  else()
+    file(WRITE "${path}" "${text}")
+  endif()
+endfunction()
+
 # Change a file and give it its bytes again. On Windows, file(WRITE) changes the
 # line ends.
 function(cp_hold_file path)
