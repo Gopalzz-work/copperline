@@ -2,8 +2,9 @@
 
 /* Questions about the copper of one finished mesh. */
 
-/* The next triangle around a point that is a corner of this one. Areas that only
- * touch there have a vertex each, so compare the position. */
+/* The next triangle around a point that is a corner of this one. After some steps, the first
+ * triangle comes again. Areas that only touch there have a vertex each, so compare the
+ * position. */
 static int32_t next_around(const CpGeomMesh *mesh, int32_t index, CpBoardPoint point)
 {
     for (int32_t i = 0; i < 3; ++i) {
@@ -17,7 +18,8 @@ static int32_t next_around(const CpGeomMesh *mesh, int32_t index, CpBoardPoint p
 
 int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point)
 {
-    int32_t index = cp_geom_tri_find(mesh, point);
+    const int32_t first = cp_geom_tri_find(mesh, point);
+    int32_t index = first;
     int32_t best = index;
     bool corner = false;
     for (int32_t i = 0; i < 3; ++i) {
@@ -33,6 +35,7 @@ int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point)
     for (uint32_t i = 0U; corner && index >= 0 && i < mesh->triangle_count; ++i) {
         best = mesh->triangles[index].part > mesh->triangles[best].part ? index : best;
         index = next_around(mesh, index, point);
+        corner = (bool)(index != first);
     }
     return best;
 }
@@ -187,7 +190,8 @@ static int32_t exit_side(const CpGeomMesh *mesh, CpGeomSide line, int32_t triang
  * another triangle there. Look at the triangles around it. */
 static int32_t first_triangle(const CpGeomMesh *mesh, CpGeomSide line)
 {
-    int32_t index = cp_geom_tri_find(mesh, line.from);
+    const int32_t first = cp_geom_tri_find(mesh, line.from);
+    int32_t index = first;
     if (exit_side(mesh, line, index) >= 0) {
         return index;
     }
@@ -207,6 +211,7 @@ static int32_t first_triangle(const CpGeomMesh *mesh, CpGeomSide line)
             return index;
         }
         index = next_around(mesh, index, line.from);
+        corner = (bool)(index != first);
     }
     return CP_GEOM_NONE;
 }
