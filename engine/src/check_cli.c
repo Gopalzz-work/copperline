@@ -9,6 +9,11 @@
 static CpCheck cli_check; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemRun cli_design; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+CpCheck *cp_check_cli_work(void)
+{
+    return &cli_check;
+}
+
 typedef enum {
     COMMAND_SCHEMATIC = 0,
     COMMAND_UPGRADE = 1,
