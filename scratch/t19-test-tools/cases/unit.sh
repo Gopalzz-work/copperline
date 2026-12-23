@@ -1,2 +1,0 @@
-S=/path/to/work; cd /home/user/copperline/engine/src
-gcc -std=c11 -g -O1 -fsanitize=address,undefined -Wall -Wextra -Wconversion -Wshadow -I. ../tests/test_fab.c gerber_*.c drill_read.c fab_netlist.c fab_table.c text.c platform/posix.c platform/list_common.c -D_GNU_SOURCE -D_XOPEN_SOURCE=700 -DCOPPERLINE_PLATFORM_LINUX=1 -I$S/cm/generated -lm -o $S/t/unit 2>&1 | grep -E "warning|error|undefined" | head -20; time $S/t/unit ../../fixtures/fab | sort | uniq -c | head -50
