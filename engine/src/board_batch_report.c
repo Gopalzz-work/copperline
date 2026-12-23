@@ -92,6 +92,7 @@ static bool write_report(const void *context, CpSink *sink)
     cp_json_write_text(&w, "state", save->binding.state);
     cp_json_write_text(&w, "project", save->binding.project);
     cp_json_write_text(&w, "board", save->board);
+    cp_json_write_optional(&w, "checkpoint", save->checkpoint);
     write_hash(&w, "base", batch->base, true);
     write_hash(&w, "result", batch->result, true);
     cp_json_write_bool(&w, "refill_needed", batch->refill_needed);
@@ -207,19 +208,17 @@ static bool read_row_member(CpJsonPull *pull, Row *row, unsigned *seen)
 /* The object of a row, with the UUID in the written form. */
 static bool read_item(const Row *row, CpDigestUndo *change)
 {
-    CpDigestItem old;
     char uuid[CP_OBJECT_UUID_CAP];
     if (!cp_batch_digest_identity(row->type, row->uuid, &change->item)) {
         return false;
     }
     cp_batch_digest_uuid(&change->item, uuid);
-    change->type_before = change->item.type;
-    if (row->has_before) {
-        if (!cp_batch_digest_identity(row->type_before, row->uuid, &old)) {
-            return false;
-        }
-        change->type_before = old.type;
+    change->before = change->item;
+    if (row->has_before
+        && !cp_batch_digest_identity(row->type_before, row->uuid, &change->before)) {
+        return false;
     }
+    change->before.content = row->before;
     return (bool)(cp_text_is(row->uuid, uuid)
                   && row->has_before == (row->type_before[0] != '\0'));
 }
@@ -250,7 +249,6 @@ static bool read_row(CpBoardSaveCheck *check)
     }
     change->action = (CpBatchAction)action;
     change->item.content = row.has_after ? row.after : row.before;
-    change->before = row.before;
     check->change_count++;
     return true;
 }
@@ -282,6 +280,11 @@ static bool read_member(CpBoardSaveCheck *check, unsigned *seen)
         return (bool)(cp_json_pull_once(pull, seen, 2U) && cp_json_pull_value(pull)
                       && read_hash(pull, &check->base));
     }
+    if (cp_text_is(pull->text, "checkpoint")) {
+        return (bool)(cp_json_pull_once(pull, seen, 8U) && cp_json_pull_value(pull)
+                      && read_optional(pull, check->save.checkpoint,
+                                       sizeof check->save.checkpoint));
+    }
     if (cp_text_is(pull->text, "objects")) {
         return (bool)(cp_json_pull_once(pull, seen, 4U) && cp_json_pull_value(pull)
                       && read_objects(check));
@@ -303,5 +306,5 @@ bool cp_board_save_parse(CpBoardSaveCheck *check, size_t len)
             return false;
         }
     }
-    return (bool)(cp_json_pull_finish(&check->pull) && seen == 7U);
+    return (bool)(cp_json_pull_finish(&check->pull) && seen == 15U);
 }

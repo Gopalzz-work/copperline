@@ -103,6 +103,23 @@ static bool open_project(CpContext *context, const char *project, CpBoardSave *s
     return true;
 }
 
+static bool read_checkpoints(CpBoardSave *save, CpError *error)
+{
+    return cp_tx_checkpoints(save->directory, save->checkpoints, &save->checkpoint_count,
+                             error);
+}
+
+/* The checkpoint that is the newest one before the preview. */
+static bool find_checkpoint(CpBoardSave *save, CpError *error)
+{
+    if (!read_checkpoints(save, error)) {
+        return false;
+    }
+    const size_t count = save->checkpoint_count;
+    return (bool)(count == 0U || cp_copy(save->checkpoint, sizeof save->checkpoint,
+                                         save->checkpoints[count - 1U].name));
+}
+
 static bool is_file_hash(const CpProjectFiles *files, const char *name, CpSha256 *hash)
 {
     char found[CP_SHA256_CAP];
@@ -168,24 +185,26 @@ static bool make_parents(const char *root, const char *name) // NOLINT(bugprone-
     return true;
 }
 
+/* A file that cannot be read to its end, or that has more bytes than permitted,
+ * is not the file of the list. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool copy_bytes(CpPlatformFile *from, CpPlatformFile *to)
+static bool copy_bytes(CpPlatformFile *from, CpPlatformFile *to, CpError *error)
 {
     /* Too large for the stack. The engine has one thread. */
     static char chunk[CHUNK]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     for (size_t i = 0U; i < (size_t)CHUNK_STEPS; ++i) {
         size_t got = 0U;
         if (cp_platform_file_read(from, chunk, sizeof chunk, &got) != CP_FILE_OK) {
-            return false;
+            return source_changed(error);
         }
         if (got == 0U) {
             return true;
         }
         if (cp_platform_file_write(to, chunk, got) != CP_FILE_OK) {
-            return false;
+            return write_failed(error);
         }
     }
-    return false;
+    return source_changed(error);
 }
 
 /* The file was there when the list of the files was made. */
@@ -207,10 +226,10 @@ static bool copy_file(const Work *w, const char *name)
         (void)cp_platform_file_close(&source);
         return write_failed(w->error);
     }
-    const bool copied = copy_bytes(&source, &target);
+    const bool copied = copy_bytes(&source, &target, w->error);
     const bool closed = cp_platform_file_close(&target);
-    return (bool)((cp_platform_file_close(&source) && closed && copied)
-                  || write_failed(w->error));
+    const bool good = (bool)(cp_platform_file_close(&source) && closed);
+    return (bool)(copied && (good || write_failed(w->error)));
 }
 
 /* The new text of a file that the batch changes, or a text without data. */
@@ -354,6 +373,7 @@ bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
         return false;
     }
     return (bool)(check_batch(&w) && open_project(context, request->project, save, error)
+                  && find_checkpoint(save, error)
                   && cp_project_files_read(save->directory, &save->current, error)
                   && check_files(&w) && make_preview(&w));
 }
@@ -440,27 +460,31 @@ static bool load_preview(CpBoardSaveCheck *check, CpError *error)
 }
 
 /* Find the newest transaction with this preview. The preview stays on the disk
- * after an apply, so the project can have the changes of the batch. */
+ * after an apply, so the project can have the changes of the batch. A person can
+ * put the old files back by hand and apply the preview again, so two transactions
+ * can have it. */
 static bool find_apply(CpBoardSaveCheck *check, CpError *error)
 {
-    const char *directory = check->save.directory;
+    CpBoardSave *save = &check->save;
     CpTxView *view = &check->view;
-    size_t count = 0U;
     check->applied = false;
-    cp_preview_digest(&check->save.binding, check->save.digest);
-    if (!cp_tx_checkpoints(directory, check->checkpoints, &count, error)) {
+    cp_preview_digest(&save->binding, save->digest);
+    if (!read_checkpoints(save, error)) {
         return false;
     }
-    for (size_t i = count; i > 0U; --i) {
-        const CpTxCheckpoint *item = &check->checkpoints[i - 1U];
+    for (size_t i = save->checkpoint_count; i > 0U; --i) {
+        const CpTxCheckpoint *item = &save->checkpoints[i - 1U];
+        if (cp_text_is(item->name, save->checkpoint)) {
+            break;
+        }
         /* A damaged checkpoint has no kind. It can be that of the preview. */
         if (item->kind[0] != '\0' && !cp_text_is(item->kind, KIND)) {
             continue;
         }
-        if (!cp_tx_view(directory, item->name, view, error)) {
+        if (!cp_tx_view(save->directory, item->name, view, error)) {
             return false;
         }
-        if (cp_text_is(view->plan.preview, check->save.digest)) {
+        if (cp_text_is(view->plan.preview, save->digest)) {
             check->applied = cp_text_is(view->state, "applied");
             return !cp_text_is(view->state, "review")
                 || scope(error, "undo_incomplete",

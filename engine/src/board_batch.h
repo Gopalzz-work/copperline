@@ -263,13 +263,12 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
                              CpBoardDifference *difference);
 
 /* One object that a batch changed. item has the content after the batch, or
- * the old content of a deleted object. before and type_before are the old content
- * and type of a changed object. at is work storage. */
+ * the old content of a deleted object. before is the object before the batch, and
+ * a created object has none. at is work storage. */
 typedef struct {
     CpBatchAction action;
     CpDigestItem item;
-    uint64_t before;
-    CpObjectName type_before;
+    CpDigestItem before;
     size_t at;
 } CpDigestUndo;
 

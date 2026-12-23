@@ -336,17 +336,14 @@ static bool is_known(const CpDigestItem *last, bool complete, const CpDigestItem
     return (bool)(complete || compare_items(item, last) <= 0);
 }
 
-/* Take the new objects out, and give the changed ones their old content. */
+/* Take the new objects and the new forms of the changed ones out. */
 static void take_back(CpBoardDigest *digest, const CpDigestUndo *changes, size_t count)
 {
     size_t kept = 0U;
     for (size_t i = 0U; i < count; ++i) {
         if (changes[i].at < digest->count) {
-            CpDigestItem *item = &digest->items[changes[i].at];
-            item->content = changes[i].before;
             /* No object has this type. */
-            item->type = changes[i].action == CP_BATCH_CREATED ? CP_NAME_COUNT
-                                                               : changes[i].type_before;
+            digest->items[changes[i].at].type = CP_NAME_COUNT;
         }
     }
     for (size_t i = 0U; i < digest->count; ++i) {
@@ -381,9 +378,9 @@ bool cp_board_digest_undo(CpBoardDigest *digest, CpDigestUndo *changes, size_t c
     for (size_t i = 0U; i < count; ++i) {
         digest->total -= changes[i].action == CP_BATCH_CREATED ? 1U : 0U;
         digest->total += changes[i].action == CP_BATCH_DELETED ? 1U : 0U;
-        if (changes[i].action == CP_BATCH_DELETED
-            && is_known(&last, complete, &changes[i].item)) {
-            keep_item(digest, &changes[i].item);
+        if (changes[i].action != CP_BATCH_CREATED
+            && is_known(&last, complete, &changes[i].before)) {
+            keep_item(digest, &changes[i].before);
         }
     }
     sort_items(digest->items, digest->count);

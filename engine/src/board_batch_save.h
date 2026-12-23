@@ -53,6 +53,11 @@ typedef struct {
     CpProjectFiles current;
     CpProjectFiles merged;
     CpPreviewBinding binding;
+    CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
+    size_t checkpoint_count;
+    /* The newest checkpoint before the preview, or an empty text. The report has
+     * it, so the digest of the preview is never that of an older checkpoint. */
+    char checkpoint[CP_TX_NAME_CAP];
     /* The digest that confirms the preview. */
     char digest[CP_SHA256_CAP];
 } CpBoardSave;
@@ -77,7 +82,6 @@ bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,
 typedef struct {
     bool applied;
     CpBoardSave save;
-    CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
     CpTxView view;
     CpBoardDigest before;
     CpBoardDigest now;
@@ -90,10 +94,11 @@ typedef struct {
 
 /* Compare the board of the project with the board that a preview started from.
  * If the project has the changes of the preview, compare it with the board of the
- * preview. So the difference never has the changes of the batch. The checkpoints
- * of the project tell if the preview was applied, and each one is read, so many
- * checkpoints take time. project and preview are as for cp_board_save_preview.
- * Use it when an apply is refused with stale_preview. */
+ * preview. So the difference does not have the changes of the batch. The
+ * checkpoints that are newer than the preview tell if it was applied. If somebody
+ * deleted the checkpoint, the changes of the batch are in the difference. project
+ * and preview are as for cp_board_save_preview. Use it when an apply is refused
+ * with stale_preview. */
 bool cp_board_save_difference(const char *project, const char *preview,
                               CpContext *context, CpBoardSaveCheck *check,
                               CpBoardDifference *difference, CpError *error);

@@ -33,7 +33,7 @@ The same edits of the same board give the same bytes. The UUID of a new object c
 
 The interface is in [`board_batch_save.h`](../engine/src/board_batch_save.h).
 
-1. **Preview.** `cp_board_save_preview` writes the complete project with the changed board to `<project>.copperline-preview`, next to the project. The project does not change. KiCad can open the preview. `report.json` lists each changed object with its type before and after, and the number of its first and last edit. `digest` confirms exactly this preview.
+1. **Preview.** `cp_board_save_preview` writes the complete project with the changed board to `<project>.copperline-preview`, next to the project. The project does not change. KiCad can open the preview. `report.json` lists each changed object with its type before and after, and the number of its first and last edit. The report also names the newest checkpoint, so the same edit has another digest after another change. `digest` confirms exactly this preview.
 2. **Apply.** `copperline eval <project> --apply <digest>` or `cp_eval_run` applies the preview. The board file and the project file change together in one [transaction](transactions.md). An interruption leaves the old files, or files that `copperline tx` puts back.
 3. **Undo.** `copperline tx <project>` lists the checkpoint and puts the old bytes back after a confirmation.
 
@@ -55,7 +55,7 @@ The preview is refused if a file on the disk is not the file that the batch was 
 
 Copperline writes the new preview only after the checks of the files. A refusal before that keeps the earlier preview. A failure after it (`source_changed`, `limit_exceeded` or `write_failed`) leaves no preview.
 
-The apply has the refusals of [`eval`](edits.md#what-can-be-refused-at-the-apply). If a file changed after the preview, the reason is `stale_preview` and no byte changes. `cp_board_save_difference` then names the objects that somebody else created, changed or deleted, but not the changes of the preview. It compares the board file with the board that the preview started from, or, after an apply, with the board of the preview. It finds the apply in the [checkpoints](transactions.md). If you deleted the checkpoint, it also names the changes of the preview. After an undo that left some files, the reason is `undo_incomplete`.
+The apply has the refusals of [`eval`](edits.md#what-can-be-refused-at-the-apply). If a file changed after the preview, the reason is `stale_preview` and no byte changes. `cp_board_save_difference` then names the objects that somebody else created, changed or deleted, but not the changes of the preview. It compares the board file with the board that the preview started from, or, after an apply, with the board of the preview. It finds the apply in the [checkpoints](transactions.md) that are newer than the preview. If you deleted the checkpoint, it also names the changes of the preview. If a newer checkpoint is damaged, the reason is `damaged_transaction`. After an undo that left some files, it is `undo_incomplete`.
 
 Copperline and KiCad can save the same board in turns. Close the board in KiCad before an apply, because KiCad keeps the old board in its window. An apply is refused with `project_open` while KiCad has its lock file.
 

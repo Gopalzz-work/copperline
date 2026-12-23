@@ -323,8 +323,9 @@ static void test_refusals(void)
 static void test_source_changed(void)
 {
     static const char *const notes = "p/sub/deep/notes.txt";
+    static char grown[LIMIT + 100000];
     CpBoardOp edit = edit_of(CP_EDIT_MOVE, ID "01");
-    for (size_t i = 0U; i < 5U; ++i) {
+    for (size_t i = 0U; i < 6U; ++i) {
         start(board_text);
         check(run(&edit, 1U), "one edit");
         cp_error_clear(&error);
@@ -340,9 +341,11 @@ static void test_source_changed(void)
         } else if (i == 3U && at < save.current.count) {
             /* The file changed back before the last look. */
             save.current.hashes[at][0] = 'x';
+        } else if (i == 4U) {
+            put(notes, grown, sizeof grown);
         }
         const bool good = cp_board_save_finish(&request, &save, &error);
-        check(good == (i == 4U), "a changed project is refused");
+        check(good == (i == 5U), "a changed project is refused");
         check(good || (strcmp(error.reason, "source_changed") == 0 && !exists(preview)),
               "source_changed without a preview");
     }
@@ -501,23 +504,70 @@ static void test_difference_after_apply(void)
     put_text("p.copperline/0009/journal.json", "{}\n");
     check(!compare(board_text) && strcmp(error.reason, "damaged_transaction") == 0,
           "a damaged checkpoint can be that of the preview");
+    put_text("p/p.kicad_pcb", board_text);
+    check(four_edits() && store() && compare(board_text) && difference.listed == 0U,
+          "a damaged checkpoint before the preview");
 }
+
+/* The person puts the old files back without an undo. */
+static void put_back(void)
+{
+    put_text("p/p.kicad_pcb", board_text);
+    put_text("p/p.kicad_pro", project_text);
+}
+
+/* The same preview is applied two times, or the same edit has two previews. */
+static void test_difference_again(void)
+{
+    char name[2][CP_TX_NAME_CAP];
+    char digest[CP_SHA256_CAP];
+    start(board_text);
+    check(four_edits() && store() && apply(name[0]), "the first apply");
+    put_back();
+    check(apply(name[1]), "the same preview again");
+    check(undo(name[1]) && strcmp(view.state, "restored") == 0, "undo of the second apply");
+    check(compare(board_text) && !work.applied && difference.listed == 0U,
+          "the newest checkpoint tells the state");
+    check(apply(name[1]) && cp_tx_view(directory, name[1], &view, &error)
+              && strcmp(view.state, "applied") == 0, "the third apply");
+    (void)get("p.copperline-preview/project/p.kicad_pcb");
+    check(cp_board_save_difference(directory, NULL, &context, &work, &difference, &error)
+              && work.applied && difference.listed == 0U, "the third apply tells the state");
+    /* The person changes the board, so an undo leaves it. */
+    put_text("p/p.kicad_pcb", HEAD "\t(embedded_fonts no)\n)\n");
+    check(undo(name[1]) && strcmp(view.state, "review") == 0, "a part of an undo");
+    put_back();
+    (void)cp_copy(digest, sizeof digest, save.digest);
+    check(four_edits() && store() && strcmp(digest, save.digest) != 0,
+          "the same edit has another digest");
+    check(compare(board_text) && !work.applied && difference.listed == 0U,
+          "the old checkpoints are not those of the new preview");
+}
+
+#define RECT(uuid) "\t(gr_rect\n\t\t(start 0 0)\n\t\t(end 9 5)\n\t\t(stroke\n\t\t\t(width 0.2)\n" \
+    "\t\t\t(type solid)\n\t\t)\n\t\t(fill no)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"" uuid \
+    "\")\n\t)\n"
 
 /* A turned rectangle becomes a polygon. The board of the person had a rectangle. */
 static void test_difference_type(void)
 {
+    static const char *const short_id = HEAD RECT("abc") SEGMENT("01", "1")
+        "\t(embedded_fonts no)\n)\n";
     CpBoardOp edit = edit_of(CP_EDIT_ROTATE, ID "70");
     edit.angle = 450000000000;
     edit.has_center = true;
-    start(HEAD "\t(gr_rect\n\t\t(start 0 0)\n\t\t(end 9 5)\n\t\t(stroke\n\t\t\t(width 0.2)\n"
-          "\t\t\t(type solid)\n\t\t)\n\t\t(fill no)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"" ID
-          "70\")\n\t)\n" SEGMENT("01", "1") "\t(embedded_fonts no)\n)\n");
+    start(HEAD RECT(ID "70") SEGMENT("01", "1") "\t(embedded_fonts no)\n)\n");
     check(run(&edit, 1U) && store(), "turn a rectangle");
     check(strstr(get("p.copperline-preview/report.json"),
                  "\"type\":\"gr_poly\",\"type_before\":\"gr_rect\"") != NULL, "both types");
     check(compare(HEAD SEGMENT("01", "1") "\t(embedded_fonts no)\n)\n")
               && difference.listed == 1U && lists(0U, CP_BATCH_DELETED, ID "70")
               && difference.items[0].type == CP_NAME_GR_RECT, "the type on the board");
+    /* An object without a complete UUID has the type as its identity. */
+    edit.uuid = "abc";
+    start(short_id);
+    check(run(&edit, 1U) && store() && compare(short_id) && difference.listed == 0U,
+          "a rectangle with a short UUID");
 }
 
 /* A report must have exactly the form that Copperline writes. */
@@ -526,7 +576,8 @@ static void test_difference_type(void)
     "\"type_before\":" type ",\"uuid\":" uuid ",\"before\":" before ",\"after\":" after "}"
 #define TYPE "\"segment\""
 #define UUID "\"0a0b0c0d-0000-4000-8000-000000000001\""
-#define BASE "{\"schema\":\"copperline.board-edit.v1\",\"base\":\"fnv1a64:00000000000000ff\","
+#define SCHEMA "{\"schema\":\"copperline.board-edit.v1\",\"base\":\"fnv1a64:00000000000000ff\","
+#define BASE SCHEMA "\"checkpoint\":null,"
 #define ONE "\"fnv1a64:0123456789abcdef\""
 #define GOOD ROW("\"changed\"", TYPE, UUID, ONE, ONE)
 
@@ -578,6 +629,9 @@ static void test_report(void)
         bool good;
     } reports[] = {
         {BASE "\"other\":{\"a\":[1]}," OBJECTS "]}", true},
+        {SCHEMA "\"checkpoint\":\"0001\"," OBJECTS "]}", true},
+        {SCHEMA "\"checkpoint\":\"\"," OBJECTS "]}", false},
+        {SCHEMA OBJECTS "]}", false},
         {BASE OBJECTS "]", false},
         {BASE OBJECTS "]} x", false},
         {BASE "\"objects\":1}", false},
@@ -670,9 +724,9 @@ static void undo_many(size_t count, size_t made, bool last)
     digest_many(&digests[0]);
     changes[0].action = CP_BATCH_DELETED;
     changes[0].item = item_of(&digests[0], gone);
+    changes[0].before = changes[0].item;
     changes[1].action = CP_BATCH_CHANGED;
-    changes[1].before = item_of(&digests[0], other).content;
-    changes[1].type_before = CP_NAME_VIA;
+    changes[1].before = item_of(&digests[0], other);
     changes[2].action = CP_BATCH_CREATED;
     write_many(count, gone, other);
     digest_many(&digests[1]);
@@ -718,6 +772,7 @@ int main(int argc, char **argv)
     test_state();
     test_difference();
     test_difference_after_apply();
+    test_difference_again();
     test_difference_type();
     test_report();
     test_report_size();
