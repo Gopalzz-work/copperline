@@ -249,32 +249,44 @@ static void test_many_ports(void)
     CHECK(cp_geom_path(&board.net, &ends, &path) == CP_GEOM_BAD_INPUT, "too many ports");
 }
 
-/* The most ports on both ends of a neck. Each port has another width, and the widest one is
- * the last one or the first one. The narrower of the two widest ports limits the way. */
+/* One end of a neck: count ports in a line. Each one is wider than the one before it. */
+static void ports_of_neck(CpGeomPort *ports, int32_t count, CpGeomPort first, bool back)
+{
+    for (int32_t i = 0; i < count; ++i) {
+        CpGeomPort *port = &ports[back ? count - 1 - i : i];
+        *port = first;
+        port->at.x += MM / 1000 * i;
+        port->width += MM / 1000 * i;
+    }
+}
+
+/* Up to the most ports on both ends of a neck. The widest one is the last one or the first
+ * one. All ports of one end are wider than those of the other end, so the widest port of the
+ * other end limits the way, and a circle in a wrong place changes the result. */
 static void test_many_ports_of_neck(void)
 {
     static CpGeomPort ports[2][CP_GEOM_MAX_PORTS];
-    enum { STEP = 1000 };
+    static const int32_t counts[6][2] = {
+        {CP_GEOM_MAX_PORTS, CP_GEOM_MAX_PORTS}, {CP_GEOM_MAX_PORTS, 1}, {1, CP_GEOM_MAX_PORTS},
+        {CP_GEOM_MAX_PORTS, 300}, {300, CP_GEOM_MAX_PORTS}, {1, 1}};
     board_reset();
     CHECK(board_layer(copper, 3U) == CP_GEOM_OK && board_net() == CP_GEOM_OK, "copper");
-    for (int order = 0; order < 8; ++order) {
-        const int32_t more[2] = {(order & 1) * 500, (1 - (order & 1)) * 500};
-        for (int32_t i = 0; i < 2 * CP_GEOM_MAX_PORTS; ++i) {
-            const int32_t end = i % 2;
-            const int32_t place = i / 2;
-            const bool back = (bool)((order & (2 << end)) != 0);
-            CpGeomPort *port = &ports[end][back ? CP_GEOM_MAX_PORTS - 1 - place : place];
-            port->at.x = (end == 0 ? MM : 18 * MM) + 1000 * place;
-            port->at.y = 5 * MM;
-            port->layer = 0U;
-            port->width = STEP * (place + 1) + more[end];
-        }
-        const CpGeomEnds ends = {ports[0], CP_GEOM_MAX_PORTS, ports[1], CP_GEOM_MAX_PORTS};
-        const int32_t x = ((order & 1) != 0 ? 18 * MM : MM) + 1000 * (CP_GEOM_MAX_PORTS - 1);
+    for (int32_t i = 0; i < 48; ++i) {
+        const int32_t *count = counts[i / 8];
+        const int32_t more = (i & 1) != 0 ? MM : 0;
+        const CpGeomPort from = {{MM, 5 * MM}, 0U, MM / 1000 + more};
+        const CpGeomPort to = {{18 * MM, 5 * MM}, 0U, MM / 1000 + MM - more};
+        ports_of_neck(ports[0], count[0], from, (bool)((i & 2) != 0));
+        ports_of_neck(ports[1], count[1], to, (bool)((i & 4) != 0));
+        const int32_t last[2] = {MM / 1000 * (count[0] - 1), MM / 1000 * (count[1] - 1)};
+        const bool second = (bool)(to.width + last[1] < from.width + last[0]);
+        const int32_t x = second ? to.at.x + last[1] : from.at.x + last[0];
+        const int32_t width = second ? to.width + last[1] : from.width + last[0];
+        const CpGeomEnds ends = {ports[0], (uint32_t)count[0], ports[1], (uint32_t)count[1]};
         CpGeomNeck neck;
-        CHECK(cp_geom_neck(&board.net, &ends, &neck) == CP_GEOM_OK
-            && neck.width == STEP * CP_GEOM_MAX_PORTS && neck.from.x == x && neck.to.x == x
-            && neck.from.y == 5 * MM && neck.ports_skipped == 0U, "the widest ports");
+        CHECK(cp_geom_neck(&board.net, &ends, &neck) == CP_GEOM_OK && neck.width == width
+            && neck.from.x == x && neck.to.x == x && neck.from.y == 5 * MM
+            && neck.ports_skipped == 0U, "the widest ports");
     }
 }
 
