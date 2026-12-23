@@ -68,7 +68,7 @@ The service also has tools that write to a workspace. They are not in the list, 
 - Remove the signature from a temporary download address. State the address of the manufacturer in `document.locator` instead.
 - If a credential was in a file that other people or tools could read, revoke it at the service.
 
-The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, secret JSON members with a text value (also `api_key`, `apikey`, `api-key` and `x-api-key`), API key headers with or without a space after the colon, API key parameters, a cookie with a value, an address with a user name and a password, and addresses with a token or a signature of a signed download (`token`, `Signature`, `sig`, `Key-Pair-Id`, and the Amazon and Google forms). A word such as "token" or "signature" in a normal text is permitted. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
+The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, secret JSON members with a text value (also `api_key`, `apikey`, `api-key` and `x-api-key`), the headers `X-Api-Key` and `Api-Key` with or without a space after the colon, API key parameters, a cookie with a value, an address with a user name and a password, and addresses with a token or a signature of a signed download (`token`, `Signature`, `sig`, `Key-Pair-Id`, and the Amazon and Google forms). A word such as "token" or "signature" in a normal text is permitted. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
 
 ### Without an account
 
@@ -179,7 +179,7 @@ These rules apply to each value:
 - A pin number has letters and at most one group of digits, for example `12`, `A1` or `EP`. A list or a range such as `5-8` is not one pin.
 - A package with one lead less than the pin table can have an exposed pad. The import does not decide this.
 - Text with control characters, invisible characters or characters that change the writing direction is not used.
-- An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading of any level that begins with the word page, for example `## Page 3 of 40` or `### **Page 3**`, the page is unknown. The marks `*`, `_` and `` ` `` do not count as a part of the word.
+- An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading of any level that begins with the word page, for example `## Page 3 of 40` or `### **Page 3**`, the page is unknown. The marks `*`, `_` and `` ` `` do not count as a part of the word. **Limit:** the import does not recognize a page heading that begins with a link or an HTML tag, for example `## [Page 3](a)` or `<h2>Page 3</h2>`. After such a heading, the page before stays in force. Compare the page with the manufacturer document.
 - The evidence uses the first source of a list. If the list has more sources, the notice `evidence_more_sources` names the group.
 - These marks are in `notices`. They do not stop the import. Read them before the review.
 
@@ -188,10 +188,12 @@ These rules apply to each value:
   | `pin_name_number_differs`, `pin_name_spelling`, `pin_name_from_functions` | The pin table and the pinout do not give the same text as the name of a pin, but the names agree. See [names and types of pins](#names-and-types-of-pins). |
   | `pin_type_less_exact`, `supply_pin_passive` | The two sources give types that agree, but one says less. |
   | `pins_from_pinout` | The pins come only from the pinout. |
-  | `package_name_spelling`, `package_name_partial` | The two package names agree, but their texts differ. |
+  | `package_name_other` | Another member of the response gives this other name of the package. See [names of packages](#names-of-packages). |
+  | `package_name_partial` | Only one of this name and the package name of the draft has a size or an item of its list. |
+  | `package_name_spelling` | A package name agrees with the name of the draft, but its text differs. |
   | `limits_differ_without_condition`, `typical_rows_repeated` | See the rules for ratings above. |
   | `evidence_more_sources` | The evidence shows only the first source. |
-  | `distributor_mismatch` | A distributor gives another value. |
+  | `distributor_mismatch` | A distributor gives another value for a rating or a package name. |
   | `supplier_warning` | The service gives a warning about its own extraction. |
   | `row_not_canonical` | The service did not map this row to its scheme. |
   | `dimension_unchecked` | The service does not mark this dimension as checked, or it gives no mark. |
@@ -245,15 +247,27 @@ The import compares two package names in parts:
 
 - **Items:** a comma separates the items of a list, for example `DPAK, TO-252`. Each item is a name of the same package.
 - **Words:** each group of letters and each group of digits is a word. Case, order, separators and brackets do not count. Two items are equal if they have the same words the same number of times, for example `SOIC-8` and `8-SOIC`.
-- **Sizes:** a number with a fraction, a unit or a times sign (`x` or `×`) is a size, for example `3.90mm`, `0.154"` or `3 x 3`. `P0.65` and `0.65mm Pitch` are a pitch. The words width, length, height, body and pitch after a size only describe it.
+- **Sizes:** a number with a fraction, a unit or a times sign (`x` or `×`) is a size, for example `3.90mm`, `0.154"` or `3 x 3`. `P0.65` and `0.65mm Pitch` are a pitch. The words width, length, height, body and pitch after a size say what it is.
 
-Sizes are compared as numbers in any order: `3.9` is `3.90`. A size in inches agrees with a size in millimetres if the difference is not more than 0.0127 mm. An inch size that repeats a millimetre size of the same name does not count again.
+Sizes are compared as numbers in any order: `3.9` is `3.90`. A size in inches agrees with a size in millimetres if the difference is not more than 0.0127 mm. If both names say that a size is the width, the length or the height, the words must be the same: `3.9mm Width` is not `3.9mm Length`. A size without such a word agrees with each of them. An inch size that repeats a millimetre size of the same name does not count again.
+
+The draft has the name of the row `Package / Case` of `package_information`. The import compares three other names of the response with it:
+
+| Other name | Another package |
+| --- | --- |
+| `metadata.package` | Conflict |
+| `Supplier Device Package` of `package_information` | Notice `package_name_other` with the other name |
+| `Package / Case` of each row of `ordering_information` with the requested part number | Notice `package_name_other` with the other name |
+
+Read the notice `package_name_other` before you select a footprint. The other name can be only a code of the manufacturer, but it can also show another body or an exposed pad. For example, the package data says `SOIC-8`, and the ordering row says `8-SOP-EP`. Several ordering rows with different names give one notice each. If the package data has no name, each other name is in such a notice, and the draft stays without a name.
+
+**The import ignores the ordering rows of all other part numbers.** The part number must be exactly the text of the request. A name of more than 63 bytes is cut in a notice and ends with `...`.
 
 | Result | Condition | In one response | With `--reviewed` |
 | --- | --- | --- | --- |
 | Same | The items and the sizes are equal. | Notice `package_name_spelling` if the texts differ | Agrees |
-| Partial | At least one item is equal, and only one of the names has more items, a body size or a pitch. For example `QFN8` and `8-QFN (3x3)`. | Notice `package_name_partial` | Not compared, with the notice `reviewed_package_partial`. The status is `partial`. |
-| Different | No item is equal, or both names have an item that the other does not have. Or both state a body size or a pitch, and these are not equal. For example `DFN-8 (2x2)` and `DFN-8 (2x3)`. | Conflict | Conflict |
+| Partial | At least one item is equal, and only one of the names has more items, a body size or a pitch. For example `QFN8` and `8-QFN (3x3)`. | Notice `package_name_partial` with the other name | Not compared, with the notice `reviewed_package_partial`. The status is `partial`. |
+| Different | No item is equal, or both names have an item that the other does not have. Or both state a body size or a pitch, and these are not equal. For example `DFN-8 (2x2)` and `DFN-8 (2x3)`. | Conflict for `metadata.package`, otherwise the notice `package_name_other` | Conflict |
 
 A name with more than 64 words or 32 sizes, or a size with more than six digits before or after the point, agrees only with the same text. The import does not compare a size in a package name with `package_dimensions`.
 
@@ -310,6 +324,7 @@ Repository tests use only [synthetic responses](../fixtures/datasheets-md/README
 | Other spellings of one pin name agree with a notice, other pins and exchanged names do not | `unit_part_import`, `installed_part_import` |
 | A supply word is in conflict with each signal type | `unit_part_import`, `installed_part_import` |
 | Two package names with different sizes do not agree | `unit_part_import`, `installed_part_import` |
+| Each other package name of the requested part is visible | `unit_part_import`, `installed_part_import` |
 | A supply word gives no type | `unit_part_import`, `installed_part_import` |
 | `agrees` only when each statement was compared and each row is usable | `unit_part_import`, `installed_part_import` |
 | Denial, timeout and cache miss write nothing and keep the reviewed record | `installed_part_import` |

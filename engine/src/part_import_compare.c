@@ -106,6 +106,7 @@ typedef struct {
     int64_t micro;
     bool pitch;
     bool inch;
+    char side; /* w, l or h for a stated width, length or height, or 0 */
 } Size;
 
 /* The items of a list are the names of one package. Its sizes belong to all
@@ -233,13 +234,19 @@ static size_t size_word(const char *text)
     return used;
 }
 
-/* Skip these words after a size. Return the new position. */
-static size_t skip_size_words(const char *text, size_t at, bool *pitch)
+/* Skip these words after a size and keep what they say. Return the new
+ * position. */
+static size_t skip_size_words(const char *text, size_t at, bool *pitch,
+                              char *side)
 {
     size_t start = blanks(text, at);
     size_t used = size_word(&text[start]);
     while (used > 0U) {
-        *pitch = (bool)(*pitch || word_is(&text[start], "pitch") > 0U);
+        char first = small(text[start]);
+        *pitch = (bool)(*pitch || first == 'p');
+        if (first != 'p' && first != 'b') {
+            *side = first;
+        }
         at = start + used;
         start = blanks(text, at);
         used = size_word(&text[start]);
@@ -247,12 +254,18 @@ static size_t skip_size_words(const char *text, size_t at, bool *pitch)
     return at;
 }
 
-static void finish_sizes(Package *name, size_t first, bool pitch, bool inch) // NOLINT(bugprone-easily-swappable-parameters)
+/* Give the sizes of one group its unit and words. A width or a length belongs
+ * only to a single size. */
+static void finish_sizes(Package *name, size_t first, const Size *group)
 {
+    bool single = (bool)(first + 1U == name->size_count);
     for (size_t i = first; i < name->size_count; ++i) {
         Size *size = &name->sizes[i];
-        size->pitch = pitch;
-        size->inch = (bool)(size->inch || inch);
+        size->pitch = group->pitch;
+        if (single) {
+            size->side = group->side;
+        }
+        size->inch = group->inch;
         if (size->inch && size->micro >= 0) {
             size->micro = size->micro * 254 / 10;
         }
@@ -266,15 +279,17 @@ static size_t read_sizes(const char *text, bool pitch, Package *name)
     size_t at = 0U;
     size_t first = name->size_count;
     size_t next = 0U;
-    bool inch = false;
+    Size group = {0, pitch, false, '\0'};
     for (size_t i = 0U; i <= (size_t)PACKAGE_SIZES && (i == 0U || next > 0U);
          ++i) {
-        Size size = {0, pitch, false};
+        Size size = {0, pitch, false, '\0'};
+        bool inch = false;
         bool fraction = false;
         at += next;
         size_t end = at + read_decimal(&text[at], &size.micro, &fraction);
         size_t unit = read_length_unit(&text[end], &inch);
         end += unit;
+        group.inch = (bool)(group.inch || inch);
         size_t more = times(&text[end]);
         if (i == 0U && !fraction && unit == 0U && more == 0U) {
             return 0U;
@@ -284,8 +299,8 @@ static size_t read_sizes(const char *text, bool pitch, Package *name)
         at = end;
         next = more;
     }
-    at = skip_size_words(text, at, &pitch);
-    finish_sizes(name, first, pitch, inch);
+    at = skip_size_words(text, at, &group.pitch, &group.side);
+    finish_sizes(name, first, &group);
     name->full = (bool)(name->full || next > 0U);
     return at;
 }
@@ -315,19 +330,39 @@ static bool size_equal(const Size *left, const Size *right)
                   && right->micro >= 0 && gap <= limit && gap >= -limit);
 }
 
-/* A name can state one size in inches and again in millimetres. */
+/* True when two equal sizes can belong to the same side of the package. */
+static bool same_side(const Size *left, const Size *right)
+{
+    return (bool)(left->side == '\0' || right->side == '\0'
+                  || left->side == right->side);
+}
+
+/* True when the name states a size in inches again in millimetres. The words
+ * of the first statement then belong to the second one. */
+static bool restated(Package *name, const Size *size)
+{
+    size_t k = 0U;
+    while (k < name->size_count
+           && (name->sizes[k].inch || !size_equal(size, &name->sizes[k])
+               || !same_side(size, &name->sizes[k]))) {
+        k++;
+    }
+    if (!size->inch || k == name->size_count) {
+        return false;
+    }
+    if (name->sizes[k].side == '\0') {
+        name->sizes[k].side = size->side;
+    }
+    return true;
+}
+
 static void drop_inches(Package *name)
 {
     size_t kept = 0U;
     for (size_t i = 0U; i < name->size_count; ++i) {
-        bool again = false;
-        for (size_t k = 0U; k < name->size_count && name->sizes[i].inch; ++k) {
-            again = (bool)(again || (!name->sizes[k].inch
-                                     && size_equal(&name->sizes[i],
-                                                   &name->sizes[k])));
-        }
-        if (!again) {
-            name->sizes[kept] = name->sizes[i];
+        const Size size = name->sizes[i];
+        if (!restated(name, &size)) {
+            name->sizes[kept] = size;
             kept++;
         }
     }
@@ -428,6 +463,24 @@ static size_t count_sizes(const Package *name, bool pitch, const Size *size)
     return count;
 }
 
+/* True when each size of the left name has an equal size for the same side in
+ * the right name. */
+static bool same_sides(const Pair *pair, bool pitch)
+{
+    bool same = true;
+    for (size_t i = 0U; i < pair->left->size_count && same; ++i) {
+        bool found = (bool)(pair->left->sizes[i].pitch != pitch);
+        for (size_t k = 0U; k < pair->right->size_count && !found; ++k) {
+            found = (bool)(size_equal(&pair->left->sizes[i],
+                                      &pair->right->sizes[k])
+                           && same_side(&pair->left->sizes[i],
+                                        &pair->right->sizes[k]));
+        }
+        same = found;
+    }
+    return same;
+}
+
 /* Compare the body sizes or the pitch of both names. */
 static CpPackageMatch match_sizes(const Pair *pair, bool pitch)
 {
@@ -443,6 +496,9 @@ static CpPackageMatch match_sizes(const Pair *pair, bool pitch)
                       || count_sizes(pair->left, pitch, size)
                           == count_sizes(pair->right, pitch, size));
     }
+    const Pair turned = {pair->right, pair->left};
+    same = (bool)(same && same_sides(pair, pitch)
+                  && same_sides(&turned, pitch));
     return same ? CP_PACKAGE_SAME : CP_PACKAGE_DIFFERS;
 }
 

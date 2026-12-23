@@ -63,6 +63,7 @@ static const char *convert(const char *response)
 {
     memset(&g_import, 0, sizeof g_import);
     const char *reason = cp_import_filter(response, strlen(response),
+        g_statement.part_number,
         g_work.kept, sizeof g_work.kept, &g_work.kept_length);
     if (reason != NULL) {
         return reason;
@@ -147,12 +148,13 @@ static void test_credentials(TestState *state)
         "Authorization:Basic EXAMPLE0", "{\"x-api-key\":\"EXAMPLE\"}",
         "{\"X-API-Key\" : \"EXAMPLE\"}", "{\"apiKey\":\"EXAMPLE\"}",
         "{\"api-key\":\"EXAMPLE\"}", "Cookie: session=EXAMPLE",
+        "Api-Key: EXAMPLE0", "api-key:EXAMPLE0",
         "https://user:EXAMPLE@example.invalid/a.pdf",
         "\"eyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0.EXAMPLE\""};
     static const char *const plain[] = {
         "", "the bearer of this part", "dsh_", "\"api_key\": null",
         "\"password\": \"\"", "\"x-api-key\": \"\"", "\"apikey\": null",
-        "X-Api-Key:", "X-Api-Key: \"\"", "the X-Api-Key header", "\"authorization\" is required",
+        "X-Api-Key:", "Api-Key:", "the Api-Key header", "X-Api-Key: \"\"", "the X-Api-Key header", "\"authorization\" is required",
         "AAAAeyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0", "eyJ", "\"password\"",
         "The device signature = 0x1E950F and the token are in table 4.",
         "Device signature=0x1E950F00", "?signature=", "one token=8 bytes",
@@ -172,7 +174,9 @@ static void test_filter(TestState *state)
 {
     static const char *const bad[] = {"", "{", "{\"uuid\":}", "{} {}",
         "{\"param_data\":{\"pin_table\":[}", "{\"param_data\":{}",
-        "{\"uuid\":\"a\",}"};
+        "{\"uuid\":\"a\",}",
+        "{\"param_data\":{\"ordering_information\":[{\"Part Number\":}]}}",
+        "{\"param_data\":{\"ordering_information\":[{\"a\":1}"};
     const char *text = "{\"x\":[1,{\"uuid\":2}],\"uuid\":\"a\",\"param_data\":"
         "{\"y\":{},\"pin_table\":[1, 2]},\"cad_config\":{\"pinout\":[],"
         "\"z\":0},\"revision\":3}";
@@ -180,19 +184,20 @@ static void test_filter(TestState *state)
         "\"cad_config\":{\"pinout\":[]},\"revision\":3}";
     char out[256];
     size_t length = 0U;
-    check_cond(state, cp_import_filter(text, strlen(text), out, sizeof out,
-               &length) == NULL && strcmp(out, kept) == 0
+    check_cond(state, cp_import_filter(text, strlen(text), "P1", out,
+               sizeof out, &length) == NULL && strcmp(out, kept) == 0
                && length == strlen(kept), "kept members");
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
-        const char *reason = cp_import_filter(bad[i], strlen(bad[i]), out,
-                                              sizeof out, &length);
+        const char *reason = cp_import_filter(bad[i], strlen(bad[i]), "P1",
+                                              out, sizeof out, &length);
         check_cond(state, reason != NULL && strcmp(reason, "invalid_json") == 0,
                    bad[i]);
     }
-    const char *reason = cp_import_filter("[]", 2U, out, sizeof out, &length);
+    const char *reason = cp_import_filter("[]", 2U, "P1", out, sizeof out,
+                                          &length);
     check_cond(state, reason != NULL
                && strcmp(reason, "unsupported_response") == 0, "array");
-    reason = cp_import_filter(text, strlen(text), out, 16U, &length);
+    reason = cp_import_filter(text, strlen(text), "P1", out, 16U, &length);
     check_cond(state, reason != NULL && strcmp(reason, "limit_read_bytes") == 0,
                "kept members do not fit");
 }
@@ -403,7 +408,7 @@ static const Edit contradictions[] = {
     {"\"package\": \"QFN8\"", "\"package\": \"MO-220, SC-59, qfn8\"", NULL,
      NULL, CP_IMPORT_FINDING_NOTICE},
     {"\"package\": \"QFN8\"", "\"package\": \"8-QFN (3x3)\"",
-     "package_name_partial", "metadata.package", CP_IMPORT_FINDING_NOTICE},
+     "package_name_partial", "8-QFN (3x3)", CP_IMPORT_FINDING_NOTICE},
     {"\"package\": \"QFN8\"", "\"package\": \"QFN-8\"",
      "package_name_spelling", "metadata.package", CP_IMPORT_FINDING_NOTICE},
     {"\"nom\": 0.5", "\"value\": 0.65, \"nom\": 0.5", "package_conflict",
@@ -1056,6 +1061,19 @@ static void test_package_names(TestState *state)
         {"8-SOIC (0.154\", 3.90mm Width)", "SOIC-8, 3.9mm", CP_PACKAGE_SAME},
         {"8-SOIC (0.154\")", "SOIC-8, 3.9mm", CP_PACKAGE_SAME},
         {"8-SOIC (0.209 in)", "SOIC-8, 3.9mm", CP_PACKAGE_DIFFERS},
+        {"SOIC-8, 3.9mm Width", "SOIC-8, 3.9mm Length", CP_PACKAGE_DIFFERS},
+        {"SOIC-8, 3.9mm Width, P0.5", "SOIC-8, 3.9mm Length",
+         CP_PACKAGE_DIFFERS},
+        {"SOIC-8, 3.9mm Body Width", "SOIC-8, 3.90mm width", CP_PACKAGE_SAME},
+        {"SOIC-8, 3.9mm Body", "SOIC-8, 3.9mm Height", CP_PACKAGE_SAME},
+        {"SOIC-8, 3.9mm Width, 4.9mm Length", "SOIC-8 (4.9 x 3.9 mm)",
+         CP_PACKAGE_SAME},
+        {"SOIC-8, 3.9mm Width, 4.9mm Length",
+         "SOIC-8, 3.9mm Length, 4.9mm Width", CP_PACKAGE_DIFFERS},
+        {"8-SOIC (0.154\" Width, 3.90mm)", "SOIC-8, 3.9mm Length",
+         CP_PACKAGE_DIFFERS},
+        {"8-SOIC (0.154\", 3.90mm Width)", "SOIC-8, 3.9mm Length",
+         CP_PACKAGE_DIFFERS},
         {"QFN8", "8-QFN (3x3)", CP_PACKAGE_PARTIAL},
         {"QFN8", "QFN-8", CP_PACKAGE_SAME},
         {"DFN-8 (2x2), P0.5", "DFN-8 (2x2)", CP_PACKAGE_PARTIAL},
@@ -1087,6 +1105,113 @@ static void test_package_names(TestState *state)
         check_cond(state, cp_import_match_package(item->right, item->left)
                    == item->match, item->right);
     }
+}
+
+#define CASE_ROW(value, more) \
+    "{\"name\":\"Package / Case\",\"value\":" value more "}"
+#define DEVICE_ROW(value, more) \
+    "{\"name\":\"Supplier Device Package\",\"value\":" value more "}"
+#define ORDER_ROW(part, value) \
+    "{\"Part Number\":" part ",\"Package / Case\":" value "}"
+#define LONG_NAME "AAAAAAAAAABBBBBBBBBBCCCCCCCCCCDDDDDDDDDDEEEEEEEEEEFFFFFFFF"
+
+typedef struct {
+    const char *rows;
+    const char *orders;
+    const char *code;
+    const char *subject;
+    size_t count; /* The number of findings with this code. */
+} OtherName;
+
+/* The package data, the supplier device package and the ordering rows of the
+ * requested part CPR330QN give package names. */
+static const OtherName other_names[] = {
+    {CASE_ROW("\"QFN8\"", ",\"_dk\":{\"status\":\"mismatch\",\"dk\":\"X\"}"),
+     "[]", "distributor_mismatch", "package_information[0]", 1U},
+    {DEVICE_ROW("\"QFN8\"", ",\"_dk\":{\"status\":\"mismatch\"}") ","
+     CASE_ROW("\"QFN8\"", ",\"_dk\":{\"status\":\"mismatch\"}"),
+     "[]", "distributor_mismatch", "package_information[1]", 2U},
+    {CASE_ROW("\"QFN8\"", ",\"_dk\":{\"status\":\"agree\"}"), "[]",
+     "distributor_mismatch", NULL, 0U},
+    {CASE_ROW("\"QFN8\"", ",\"_dk\":{\"status\":\"ours_missing\"}"), "[]",
+     "distributor_mismatch", NULL, 0U},
+    {CASE_ROW("\"QFN8\"", ""), "[]", "distributor_mismatch", NULL, 0U},
+    {CASE_ROW("\"QFN8\"", ",\"_status\":\"unmapped\""), "[]",
+     "row_not_canonical", "package_information[0]", 1U},
+    {CASE_ROW("\"QFN8\"", ",\"_status\":\"canonical\""), "[]",
+     "row_not_canonical", NULL, 0U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "\"8-SOP-EP\"")
+     "]", "package_name_other", "8-SOP-EP", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "\"A-1\"") ","
+     ORDER_ROW("\"CPR330\"", "\"B-1\"") "," ORDER_ROW("\"CPR330QN\"", "\"C-1\"")
+     "," ORDER_ROW("\"CPR330QN\"", "\"A-1\"") "]", "package_name_other", "C-1",
+     2U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QNR\"", "\"A-1\"") ","
+     ORDER_ROW("\"cpr330qn\"", "\"A-1\"") "," ORDER_ROW("null", "\"A-1\"")
+     ",{\"Package / Case\":\"A-1\"},{}]", "package_name_other", NULL, 0U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\" CPR330QN \"", "\"A-1\"")
+     "]", "package_name_other", "A-1", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "\"SOIC-8\"")
+     "," ORDER_ROW("\"CPR330QN\"", "null") "]", "package_name_other", NULL, 0U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "\"8-SOIC\"")
+     "]", "package_name_spelling", "ordering_information", 1U},
+    {CASE_ROW("\"QFN8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "\"QFN8 (3x3)\"")
+     "]", "package_name_partial", "QFN8 (3x3)", 1U},
+    {CASE_ROW("\"SOIC-8\"", "") "," DEVICE_ROW("\"DDA\"", ""), "null",
+     "package_name_other", "DDA", 1U},
+    {CASE_ROW("null", "") "," DEVICE_ROW("\"SOT25\"", ""),
+     "[" ORDER_ROW("\"CPR330QN\"", "\"SOT-23-5\"") "]", "package_name_other",
+     "SOT25", 2U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"",
+     "\"" LONG_NAME "1\xC3\x97" "345\"") "]", "package_name_other",
+     LONG_NAME "1...", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"",
+     "\"A\\u202EB\"") "]", "member_unusable", "ordering_information", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "{\"Part Number\":\"CPR330QN\"}",
+     "member_unusable", "ordering_information", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[[],1," ORDER_ROW("[1]", "\"A-1\"") "]",
+     "member_unusable", "ordering_information", 1U},
+    {CASE_ROW("\"SOIC-8\"", ""), "[" ORDER_ROW("\"CPR330QN\"", "[\"A-1\"]") "]",
+     "member_unusable", "ordering_information", 1U},
+    {CASE_ROW("\"SOIC-8\"", "") "," DEVICE_ROW("{}", ""), "[]",
+     "member_unusable", "Supplier Device Package", 1U}};
+
+static const char *convert_names(const char *rows, const char *orders)
+{
+    (void)snprintf(g_text, sizeof g_text, "{\"metadata\":{},\"param_data\":"
+                   "{\"package_information\":[%s],\"ordering_information\":%s}}",
+                   rows, orders);
+    return convert(g_text);
+}
+
+static void test_other_names(TestState *state)
+{
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    for (size_t i = 0U; i < sizeof other_names / sizeof other_names[0]; ++i) {
+        const OtherName *item = &other_names[i];
+        bool done = (bool)(convert_names(item->rows, item->orders) == NULL);
+        check_cond(state, done && count_code(item->code, NULL) == item->count,
+                   item->orders);
+        check_cond(state, done && (item->count == 0U
+                   || count_code(item->code, item->subject) == 1U), item->rows);
+        check_cond(state, done && count_code("package_conflict", NULL) == 0U,
+                   item->rows);
+    }
+    /* Many rows of other parts do not use the space of the import. */
+    static char rows[600000];
+    size_t at = (size_t)snprintf(rows, sizeof rows, "{\"metadata\":{},"
+        "\"param_data\":{\"package_information\":[" CASE_ROW("\"SOIC-8\"", "")
+        "],\"ordering_information\":[");
+    for (size_t i = 0U; i < 10000U; ++i) {
+        at += (size_t)snprintf(&rows[at], sizeof rows - at, "%s,",
+                               ORDER_ROW("\"CPR330\"", "\"B-1\""));
+    }
+    (void)snprintf(&rows[at], sizeof rows - at, "%s]}}",
+                   ORDER_ROW("\"CPR330QN\"", "\"A-1\""));
+    check_cond(state, convert(rows) == NULL
+               && count_code("package_name_other", NULL) == 1U
+               && count_code("package_name_other", "A-1") == 1U,
+               "rows of other parts");
 }
 
 typedef struct {
@@ -1281,6 +1406,7 @@ int main(void)
     test_rails(&state);
     test_supply_types(&state);
     test_package_names(&state);
+    test_other_names(&state);
     test_open_limits(&state);
     test_output_error(&state);
     test_refusals(&state);

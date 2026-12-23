@@ -243,7 +243,7 @@ static bool load_response(const CpImportRequest *request, CpImportWork *work,
         return true;
     }
     const char *reason = cp_import_filter(work->response,
-        work->response_length, work->kept, sizeof work->kept,
+        work->response_length, import->statement.part_number, work->kept, sizeof work->kept,
         &work->kept_length);
     if (reason != NULL) {
         return refuse_response(import, reason);

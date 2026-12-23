@@ -1215,43 +1215,136 @@ static void check_leads(const Convert *c, const CpImportPart *part,
     }
 }
 
-/* Compare the package of the part with the package of its data. */
+/* Give one notice with a text of the supplier as its subject. A text that is too
+ * long is cut before a whole character. The same notice is given one time. */
+static void note_name(const Convert *c, const char *code, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *message)
+{
+    static const char more[] = "...";
+    char subject[CP_PART_NAME_CAP];
+    size_t len = 0U;
+    while (name[len] != '\0') {
+        len++;
+    }
+    bool whole = (bool)(len < sizeof subject);
+    len = whole ? len : sizeof subject - sizeof more;
+    while (!whole && len > 0U && ((unsigned char)name[len] & 0xC0U) == 0x80U) {
+        len--;
+    }
+    for (size_t i = 0U; i < len; ++i) {
+        subject[i] = name[i];
+    }
+    subject[len] = '\0';
+    for (size_t i = 0U; !whole && i < sizeof more; ++i) {
+        subject[len + i] = more[i];
+    }
+    for (size_t i = 0U; i < c->findings->stored; ++i) {
+        const CpImportFinding *item = &c->findings->items[i];
+        if (cp_text_is(item->code, code) && cp_text_is(item->subject, subject)
+            && cp_text_is(item->message, message)) {
+            return;
+        }
+    }
+    cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE, code, subject,
+                   message);
+}
+
+typedef struct {
+    const char *member;  /* The place of the name in the response. */
+    const char *differs; /* The message for another name. */
+    bool conflict;       /* Another name is a conflict and not a notice. */
+} NameSource;
+
+/* Compare one more package name of the response with the name in the draft. */
+static void other_name(const Convert *c, int node, const NameSource *source,
+                       const CpImportPackage *package)
+{
+    char other[CP_PART_TEXT_CAP];
+    bool usable = cp_import_text(c->source->tree, node, other, sizeof other);
+    if (!usable && (!source->conflict || package->name[0] == '\0')) {
+        note_member(c, source->member);
+        return;
+    }
+    if (usable && (other[0] == '\0' || cp_text_is(package->name, other))) {
+        return;
+    }
+    CpPackageMatch match = usable
+        ? cp_import_match_package(package->name, other) : CP_PACKAGE_DIFFERS;
+    if (package->name[0] == '\0' || (match == CP_PACKAGE_DIFFERS
+                                     && !source->conflict)) {
+        note_name(c, "package_name_other", other, source->differs);
+    } else if (match == CP_PACKAGE_DIFFERS) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
+            "package_conflict", source->member, source->differs);
+    } else if (match == CP_PACKAGE_PARTIAL) {
+        note_name(c, "package_name_partial", other,
+            "Only one of this name and the package name of the draft states a size or an item of its list. The draft keeps the name of the package data.");
+    } else {
+        note_name(c, "package_name_spelling", source->member,
+            "The response writes the package name in two forms. The draft keeps the name of the package data.");
+    }
+}
+
+static const char case_name[] = "Package / Case";
+static const char supplier_name[] = "Supplier Device Package";
+
+/* Note the marks of each row that gives a package name. */
+static void package_marks(const Convert *c, const CpJsonNode *rows)
+{
+    const CpJsonTree *tree = c->source->tree;
+    int row = rows == NULL ? CP_JSON_TREE_NONE : rows->first;
+    for (size_t i = 0U; rows != NULL && i < rows->count; ++i) {
+        if (row_named(tree, row, "name", case_name)
+            || row_named(tree, row, "name", supplier_name)) {
+            note_marks(c, row, i);
+        }
+        row = next_of(tree, row);
+    }
+}
+
+/* The filter keeps only the ordering rows of the requested part number. */
+static void ordering_names(const Convert *c, int params, // NOLINT(bugprone-easily-swappable-parameters)
+                           const CpImportPackage *package)
+{
+    static const NameSource source = {"ordering_information",
+        "The ordering information gives this other package name for the requested part number. Another name can mean another body or an exposed pad.",
+        false};
+    const CpJsonTree *tree = c->source->tree;
+    const CpJsonNode *rows = array_of(c, params, source.member, true);
+    int row = rows == NULL ? CP_JSON_TREE_NONE : rows->first;
+    for (size_t i = 0U; rows != NULL && i < rows->count; ++i) {
+        other_name(c, cp_json_tree_member(tree, row, case_name), &source,
+                   package);
+        row = next_of(tree, row);
+    }
+}
+
+/* Read the package name and compare it with each other name of the response. */
 static void package_name(const Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
                          CpImportPackage *package)
 {
+    static const NameSource part = {"metadata.package",
+        "The response gives this part two different package names.", true};
+    static const NameSource supplier = {supplier_name,
+        "The supplier device package has this other name. Another name can mean another body or an exposed pad.",
+        false};
     const CpJsonTree *tree = c->source->tree;
     const Table table = {array_of(c, params, "package_information", true),
                          "name"};
-    int row = find_row(c, &table, "Package / Case");
-    char other[CP_PART_TEXT_CAP];
+    package_marks(c, table.rows);
+    int row = find_row(c, &table, case_name);
     if (!cp_import_text(tree, cp_json_tree_member(tree, row, "value"),
                         package->name, sizeof package->name)
         || package->name[0] == '\0') {
         package->name[0] = '\0';
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "package_name_missing",
             "package_information", "The package data of the response gives no package name.");
-        return;
     }
-    bool usable = cp_import_text(tree,
-        cp_json_tree_member(tree, metadata, "package"), other, sizeof other);
-    if (usable && (other[0] == '\0' || cp_text_is(package->name, other))) {
-        return;
-    }
-    CpPackageMatch match = usable
-        ? cp_import_match_package(package->name, other) : CP_PACKAGE_DIFFERS;
-    if (match == CP_PACKAGE_DIFFERS) {
-        cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
-            "package_conflict", "metadata.package",
-            "The response gives this part two different package names.");
-    } else if (match == CP_PACKAGE_PARTIAL) {
-        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
-            "package_name_partial", "metadata.package",
-            "Only one of the two package names of the response states a size or an item of its list. The draft keeps the name of the package data.");
-    } else {
-        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
-            "package_name_spelling", "metadata.package",
-            "The response writes the package name in two forms. The draft keeps the name of the package data.");
-    }
+    other_name(c, cp_json_tree_member(tree, metadata, "package"), &part,
+               package);
+    row = find_row(c, &table, supplier_name);
+    other_name(c, cp_json_tree_member(tree, row, "value"), &supplier, package);
+    ordering_names(c, params, package);
 }
 
 static void convert_package(const Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
@@ -1375,6 +1468,7 @@ const char *cp_import_convert(const CpImportSource *source,
     convert_ratings(&c, params, "absolute_maximum_ratings",
                     &part->absolute_maximum);
     if (c.refused == NULL) {
+        c.section = "package_information";
         convert_package(&c, params, metadata, part);
         read_warnings(&c, params);
     }

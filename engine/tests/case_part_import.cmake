@@ -583,6 +583,32 @@ foreach(item IN ITEMS
     subject "${subject}")
 endforeach()
 
+# The row of the package name, the supplier device package and the ordering row
+# of the requested part can say something else. The draft stays possible.
+import_edit(regulator-response.json "${changed}" "\"value\": \"QFN8\""
+  "\"value\": \"QFN8\", \"_status\": \"unmapped\", \"_dk\": {\"status\": \"mismatch\"}}, {\"name\": \"Supplier Device Package\", \"value\": \"QFN8 (3x3)\"")
+file(READ "${changed}" text)
+string(REPLACE "\"_warnings\"" "\"ordering_information\": [{\"Part Number\": \"CPR330QN\", \"Package / Case\": \"8-SOP-EP\"}, {\"Part Number\": \"CPR330\", \"Package / Case\": \"DIP-8\"}], \"_warnings\"" text "${text}")
+file(WRITE "${changed}" "${text}")
+import_expect("other package names" draft missing_evidence ${request}
+  --response "${changed}" --markdown "${source}/regulator-datasheet.md")
+foreach(pair IN ITEMS "package_name_other|8-SOP-EP"
+    "package_name_partial|QFN8 (3x3)"
+    "distributor_mismatch|package_information[0]"
+    "row_not_canonical|package_information[0]")
+  string(FIND "${pair}" "|" position)
+  string(SUBSTRING "${pair}" 0 ${position} code)
+  math(EXPR position "${position} + 1")
+  string(SUBSTRING "${pair}" ${position} -1 subject)
+  cp_part_find("${out}" "other package names" notices -- code "${code}"
+    subject "${subject}")
+endforeach()
+if("${out}" MATCHES "DIP-8")
+  message(FATAL_ERROR "A row of another part number is in the report.")
+endif()
+cp_part_find("${out}" "distributor summary" not_checked -- code
+  distributor_crosscheck)
+
 # A limit has its name in the message. Rows that repeat one typical value for
 # each variant of a part do not use the budget.
 function(import_limit label content message)

@@ -189,7 +189,7 @@ static size_t skip_spaces(const char *data, size_t len, size_t at)
 static bool header(const char *data, size_t len)
 {
     static const char *const names[][2] = {
-        {"x-api-key:", ""}, {"authorization:", "basic "},
+        {"x-api-key:", ""}, {"api-key:", ""}, {"authorization:", "basic "},
         {"authorization:", "token "}};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         size_t at = starts(data, len, names[i][0]);
@@ -594,6 +594,7 @@ bool cp_import_statement_read(const CpJsonTree *tree, CpImportStatement *out,
 typedef struct {
     CpJsonScanner scanner;
     const char *text;
+    const char *part_number;
     char *out;
     size_t cap;
     size_t used;
@@ -606,7 +607,8 @@ static const char *const outer_keys[] = {"uuid", "revision", "error",
 static const char *const param_keys[] = {"pin_table",
     "absolute_maximum_ratings", "recommended_operating_conditions",
     "package_information", "_warnings", "_pin_table_sources",
-    "_package_information_figures", "_package_information_sources"};
+    "_package_information_figures", "_package_information_sources",
+    "ordering_information"};
 
 static void put(Filter *f, const char *data, size_t len)
 {
@@ -684,6 +686,140 @@ static CpJsonScanStatus value_end(Filter *f, const CpJsonToken *first,
     return status;
 }
 
+/* Compare as cp_import_text does: without the blanks around the text. */
+static bool names_part(const char *text, const char *part_number) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t at = 0U;
+    size_t used = 0U;
+    while (text[at] == ' ') {
+        at++;
+    }
+    while (part_number[used] != '\0' && text[at] == part_number[used]) {
+        at++;
+        used++;
+    }
+    bool same = (bool)(used > 0U && part_number[used] == '\0');
+    while (text[at] == ' ') {
+        at++;
+    }
+    return (bool)(same && text[at] == '\0');
+}
+
+typedef struct {
+    bool wanted; /* The row has the requested part number. */
+    bool wrong;  /* A row or its part number has another JSON form. */
+} Row;
+
+/* Read the value of one member of an ordering row. */
+static CpJsonScanStatus row_value(Filter *f, bool number, Row *row)
+{
+    CpJsonToken token;
+    char text[CP_PART_ID_CAP] = {0};
+    size_t end = 0U;
+    CpJsonScanStatus status = cp_json_scan_next(&f->scanner, &token, text,
+                                                sizeof text);
+    if (status != CP_JSON_SCAN_OK) {
+        return status;
+    }
+    if (token.kind == CP_JSON_TOKEN_NUMBER) {
+        for (size_t i = 0U; i < token.length && i + 1U < sizeof text; ++i) {
+            text[i] = f->text[token.offset + i];
+        }
+        token.truncated = (bool)(token.length >= sizeof text);
+    } else if (number && token.kind != CP_JSON_TOKEN_STRING
+               && token.kind != CP_JSON_TOKEN_NULL) {
+        row->wrong = true;
+    }
+    bool usable = (bool)(number && !token.truncated && !token.has_nul
+                         && (token.kind == CP_JSON_TOKEN_STRING
+                             || token.kind == CP_JSON_TOKEN_NUMBER));
+    row->wanted = (bool)(row->wanted
+                         || (usable && names_part(text, f->part_number)));
+    return value_end(f, &token, &end);
+}
+
+static void put_row(Filter *f, const CpJsonToken *first,
+                    const CpJsonToken *last)
+{
+    size_t end = last->offset + last->length;
+    put(f, ",", f->comma ? 1U : 0U);
+    put(f, &f->text[first->offset], end - first->offset);
+    f->comma = true;
+}
+
+/* Read one member of an ordering row, or the end of the row. */
+static CpJsonScanStatus row_step(Filter *f, const CpJsonToken *first, Row *row,
+                                 bool *last)
+{
+    CpJsonToken token;
+    char name[CP_PART_NAME_CAP] = {0};
+    CpJsonScanStatus status = cp_json_scan_next(&f->scanner, &token, name,
+                                                sizeof name);
+    if (status != CP_JSON_SCAN_OK) {
+        return status;
+    }
+    if (token.kind == CP_JSON_TOKEN_KEY) {
+        bool number = (bool)(!token.truncated && !token.has_nul
+                             && cp_text_is(name, "Part Number"));
+        return row_value(f, number, row);
+    }
+    if (row->wanted) {
+        put_row(f, first, &token);
+    }
+    *last = true;
+    return status;
+}
+
+/* Read one ordering row after its first token. */
+static CpJsonScanStatus take_row(Filter *f, const CpJsonToken *first, Row *row)
+{
+    CpJsonScanStatus status = CP_JSON_SCAN_OK;
+    bool last = false;
+    row->wanted = false;
+    if (first->kind != CP_JSON_TOKEN_OBJECT_BEGIN) {
+        size_t end = 0U;
+        row->wrong = true;
+        return value_end(f, first, &end);
+    }
+    for (size_t step = 0U; status == CP_JSON_SCAN_OK && !last
+                           && step <= (size_t)CP_JSON_SCAN_TOKEN_CAP; ++step) {
+        status = row_step(f, first, row, &last);
+    }
+    return status;
+}
+
+/* Copy the ordering rows of the requested part. A row with another JSON form
+ * becomes one false, so that the conversion reports it. */
+static CpJsonScanStatus take_rows(Filter *f, const CpJsonToken *first)
+{
+    size_t end = 0U;
+    if (first->kind != CP_JSON_TOKEN_ARRAY_BEGIN) {
+        bool absent = (bool)(first->kind == CP_JSON_TOKEN_NULL);
+        put(f, absent ? "null" : "false", absent ? 4U : 5U);
+        return value_end(f, first, &end);
+    }
+    Row row = {false, false};
+    CpJsonScanStatus status = CP_JSON_SCAN_OK;
+    put(f, "[", 1U);
+    f->comma = false;
+    for (size_t step = 0U; status == CP_JSON_SCAN_OK
+                           && step <= (size_t)CP_JSON_SCAN_TOKEN_CAP; ++step) {
+        CpJsonToken token;
+        status = cp_json_scan_next(&f->scanner, &token, NULL, 0U);
+        if (status == CP_JSON_SCAN_OK && token.kind == CP_JSON_TOKEN_ARRAY_END) {
+            break;
+        }
+        if (status == CP_JSON_SCAN_OK) {
+            status = take_row(f, &token, &row);
+        }
+    }
+    put(f, ",", row.wrong && f->comma ? 1U : 0U);
+    put(f, "false", row.wrong ? 5U : 0U);
+    put(f, "]", 1U);
+    f->comma = true;
+    return status;
+}
+
 /* Read one member. inside changes when the member is a filtered object. */
 static CpJsonScanStatus take_member(Filter *f, const char *name,
                                     const char **inside)
@@ -703,6 +839,10 @@ static CpJsonScanStatus take_member(Filter *f, const char *name,
         f->comma = false;
         *inside = kept;
         return status;
+    }
+    if (kept != NULL && cp_text_is(kept, "ordering_information")) {
+        put_key(f, kept);
+        return take_rows(f, &token);
     }
     size_t start = token.offset;
     size_t end = start;
@@ -749,15 +889,17 @@ static CpJsonScanStatus filter_members(Filter *f)
     return last ? cp_json_scan_next(&f->scanner, &token, NULL, 0U) : status;
 }
 
-const char *cp_import_filter(const char *text, size_t len, char *out,
-                             size_t cap, size_t *out_len)
+const char *cp_import_filter(const char *text, size_t len,
+                             const char *part_number, char *out, size_t cap,
+                             size_t *out_len)
 {
-    if (text == NULL || out == NULL || out_len == NULL || cap == 0U) {
+    if (text == NULL || part_number == NULL || out == NULL || out_len == NULL || cap == 0U) {
         return "invalid_json";
     }
     Filter f;
     cp_zero_bytes(&f, sizeof f);
     f.text = text;
+    f.part_number = part_number;
     f.out = out;
     f.cap = cap;
     *out_len = 0U;

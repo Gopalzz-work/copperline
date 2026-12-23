@@ -345,8 +345,8 @@ static bool fuzz_import_convert(size_t len)
     CpPartLoadError error;
     clear_bytes(&fuzz_import, sizeof fuzz_import);
     CpImportStatement *statement = &fuzz_import.statement;
-    if (cp_import_filter(fuzz_input, first, work->kept, sizeof work->kept,
-                         &work->kept_length) != NULL
+    if (cp_import_filter(fuzz_input, first, "CPR330QN", work->kept,
+                         sizeof work->kept, &work->kept_length) != NULL
         || cp_json_tree_parse(&work->tree, work->kept, work->kept_length)
                != CP_JSON_TREE_OK
         || !cp_import_index(&fuzz_input[second], len - second, &work->index)) {

@@ -163,6 +163,7 @@ static const Note not_checked_notes[] = {
     {"retrieval", "The caller states the retrieval date and the import date. Copperline did not use the network or the clock."},
     {"body_orientation", "The response does not say which side of the body is horizontal in the footprint."},
     {"electrical_characteristics", "Characteristics are not operating limits, so the import does not read them."},
+    {"distributor_crosscheck", "The service has a summary of its comparison with a distributor, _digikey_crosscheck. The import reads only the marks of the rows that it uses and not this summary."},
     {"availability", "Stock, price and lifecycle are not part evidence."}};
 
 static void write_notes(CpJsonWriter *w, const Note *notes, size_t count)

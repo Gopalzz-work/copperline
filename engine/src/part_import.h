@@ -230,9 +230,11 @@ bool cp_import_has_credential(const char *data, size_t len);
 bool cp_import_statement_read(const CpJsonTree *tree, CpImportStatement *out,
                               CpPartLoadError *error);
 /* Copy only the members that the import reads, because a full response is
- * larger than the JSON tree. Return a stable reason, or NULL. */
-const char *cp_import_filter(const char *text, size_t len, char *out,
-                             size_t cap, size_t *out_len);
+ * larger than the JSON tree. Of the ordering information, only the rows of
+ * part_number stay. Return a stable reason, or NULL. */
+const char *cp_import_filter(const char *text, size_t len,
+                             const char *part_number, char *out, size_t cap,
+                             size_t *out_len);
 /* Copy a supplier text. Return false for a wrong kind, a control or invisible
  * character, or a text that does not fit. An absent or null member and an
  * empty text give an empty text and true. */
