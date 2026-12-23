@@ -1,5 +1,6 @@
 #include "mcp_cli.h"
 #include <stdio.h>
+#include "copperline_parts_mcp.h"
 #include "mcp_server.h"
 #include "platform/platform.h"
 #include "status.h"
@@ -12,7 +13,7 @@ static CpMcpServer server;
 static const char usage[] =
     "Usage: copperline mcp --root <directory> [--time-limit-ms N]\n"
     "                      [--report-limit-bytes N]\n"
-    "Read-only Model Context Protocol server on standard input and output.\n"
+    "Model Context Protocol server on standard input and output. It changes no design file.\n"
     "--root is the only directory from which the tools read input files.\n"
     "--time-limit-ms bounds one tool call: 100 to 600000, default 120000.\n"
     "--report-limit-bytes bounds one report: 4096 to 4194304, default 1048576.\n"
@@ -128,6 +129,7 @@ int cp_mcp_cli_run(int argc, char **argv)
     if (config.report_limit == 0U) {
         config.report_limit = (size_t)CP_MCP_DEFAULT_REPORT_LIMIT;
     }
+    config.extension = CP_PARTS_MCP;
     if (!cp_platform_stdout_open()) {
         return (int)CP_STATUS_INTERNAL;
     }

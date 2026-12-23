@@ -74,6 +74,15 @@ expect_lines(6 "session")
 expect_text([=["id":1,"result":{"protocolVersion":"2025-11-25"]=] "initialize")
 expect_text([=["id":2,"error":{"code":-32600]=] "before initialized")
 expect_text([=["id":3,"result":{"tools":[{"name":"inspect_project"]=] "list")
+# A build without board parts has no command "guide", and only the eleven tools
+# of the first release.
+execute_process(COMMAND "${CLI}" guide OUTPUT_VARIABLE guide ERROR_QUIET)
+string(REGEX MATCHALL "\"inputSchema\"" tools "${session_out}")
+list(LENGTH tools tools)
+if(guide MATCHES "\"reason\":\"usage\"" AND NOT tools EQUAL 11
+   OR NOT guide MATCHES "\"reason\":\"usage\"" AND NOT tools GREATER 11)
+  cp_fail("The server offers ${tools} tools, and the command 'guide' gives ${guide}")
+endif()
 expect_text([=["id":4,"result":{"content":[{"type":"text"]=] "call")
 expect_text([=["id":10,"result":{}}]=] "ping")
 expect_text([=["id":10,"error":{"code":-32600]=] "repeated ID")

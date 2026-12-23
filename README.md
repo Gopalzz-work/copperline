@@ -52,7 +52,7 @@ To see which requirements are proved and what a person must still decide, run `c
 
 The `lookup` and `preview` commands answer from the project files: the pins of a net, or the result of a new value or a new place before the edit. In the MCP server, a repeated request starts no KiCad process if the session can keep the installation. A preview writes no file and is not a verification. See [fast lookups and previews](docs/native-previews.md) and the [benchmark](docs/benchmark.md).
 
-The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
+The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root and cannot approve a design. It changes no file of a design: its only new files are the requests of an agent to the engineer. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).
 

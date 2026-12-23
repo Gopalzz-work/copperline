@@ -1,12 +1,14 @@
 #ifndef CP_COMMAND_STORAGE_H
 #define CP_COMMAND_STORAGE_H
 
+#include "board_request.h"
 #include "check.h"
 #include "circuit_inspect.h"
 #include "drawings.h"
 #include "eval.h"
 #include "inspect.h"
 #include "native.h"
+#include "obligation_check.h"
 #include "part_resolve.h"
 #include "pcb.h"
 #include "rail.h"
@@ -62,6 +64,11 @@ typedef struct {
     CpCheck check;
 } CpMcpSchematicStorage;
 
+typedef struct {
+    CpOblWork work;
+    CpBoardRequests requests;
+} CpObligationStorage;
+
 /* The MCP server runs one operation at a time. Each operation starts with the
  * bytes of the one before it. */
 typedef union {
@@ -71,6 +78,8 @@ typedef union {
     CpPartStorage part;
     CpRailRun rail;
     CpMcpSchematicStorage schematic;
+    /* Also for the commands check obligations and review of a board. */
+    CpObligationStorage obligation;
 } CpMcpStorage;
 
 /* The session keeps the project between two calls, also when another operation
@@ -112,7 +121,8 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
-    /* mcp. The commands lookup and preview use only mcp.native. */
+    /* mcp. The commands lookup and preview use only mcp.native, and check
+     * obligations and review of a board only mcp.operation.obligation. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
 
