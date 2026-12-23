@@ -67,7 +67,7 @@ static void list_passage(CpMeasure *m, uint32_t passage)
 static void list_passages(CpMeasure *m, const CpMeasureTie *ways)
 {
     CpMeasurePassages *graph = &m->passages;
-    cp_measure_zero(graph->head, graph->node_count * sizeof graph->head[0]);
+    cp_measure_clear(graph->head, graph->node_count);
     for (uint32_t i = 0U; i < graph->passage_count; ++i) {
         const CpGeomStep *step = &m->steps[i];
         const uint32_t root = (uint32_t)step->root;
@@ -140,8 +140,8 @@ static void find_blocks(CpMeasure *m)
     CpMeasurePassages *graph = &m->passages;
     const uint32_t start = graph->node_count;
     Search search = {start, 0U, 0U};
-    cp_measure_zero(graph->order, (start + 1U) * sizeof graph->order[0]);
-    cp_measure_zero(graph->mark, (start + 1U) * sizeof graph->mark[0]);
+    cp_measure_clear(graph->order, start + 1U);
+    cp_measure_clear(graph->mark, start + 1U);
     enter(graph, &search, start, CP_BOARD_NONE);
     /* Each step uses one passage from one side, or goes back. */
     const uint64_t limit = 2U * ((uint64_t)graph->passage_count + graph->end_count) + start + 2U;
@@ -208,15 +208,20 @@ static bool is_in_any_pad(CpMeasure *m, const CpMeasureTie *ways, uint32_t passa
     return false;
 }
 
-bool cp_measure_narrow_branch(CpMeasure *m, const CpMeasureTie *ways, double width,
-                              CpMeasureNeck *neck)
+void cp_measure_find_ways(CpMeasure *m, const CpMeasureTie *ways)
 {
-    const CpMeasurePassages *graph = &m->passages;
     list_passages(m, ways);
     list_ends(m, ways);
     find_blocks(m);
+}
+
+bool cp_measure_narrow_branch(CpMeasure *m, const CpMeasureTie *ways, double size,
+                              CpMeasureNeck *neck)
+{
+    const CpMeasurePassages *graph = &m->passages;
     /* The last passage is the narrowest one. */
-    for (uint32_t i = graph->passage_count; i > 0U && m->steps[i - 1U].key < width; --i) {
+    for (uint32_t i = graph->passage_count;
+         i > 0U && cp_measure_passage_size(m, i - 1U) < size; --i) {
         if (is_branch(graph, &m->steps[i - 1U]) && !is_in_any_pad(m, ways, i - 1U)) {
             cp_measure_passage_neck(m, i - 1U, neck);
             return true;

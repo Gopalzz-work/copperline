@@ -50,18 +50,23 @@ bool cp_measure_find_contact(CpMeasure *m, bool count, CpMeasureThermal *worst)
     const CpMeasureThermal none = {.found = false};
     *worst = none;
     for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
-        CpMeasureThermal next = {.found = true};
-        if (!cp_measure_thermal_pad(m, &m->objects[i], &next.pad)
-            || !cp_measure_pad_vias(m, &next.pad, &next.vias)
-            || !cp_measure_contact(m, &next.pad, &next.vias, &next.contact)) {
+        CpMeasureHeatVias *vias = &m->heat_vias[0];
+        CpMeasureContact contact = {.found = false};
+        CpMeasurePad pad;
+        if (!cp_measure_thermal_pad(m, &m->objects[i], &pad)
+            || !cp_measure_pad_vias(m, &pad, vias)
+            || !cp_measure_contact(m, &pad, vias, &contact)) {
             cp_measure_skipped(m, 1U);
             continue;
         }
         cp_measure_examined(m, 1U);
-        const int64_t value = count ? (int64_t)next.contact.vias : next.contact.size.area;
+        const int64_t value = count ? (int64_t)contact.vias : contact.size.area;
         const int64_t least = count ? (int64_t)worst->contact.vias : worst->contact.size.area;
         if (!worst->found || value < least) {
-            *worst = next;
+            worst->found = true;
+            worst->pad = pad;
+            worst->vias = *vias;
+            worst->contact = contact;
         }
     }
     return worst->found;

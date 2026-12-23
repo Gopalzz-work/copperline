@@ -5,19 +5,19 @@ With two or more pins on a net, the path is between these pins. With a net only,
 | Rule | How it measures | Error | Incomplete or none found |
 |---|---|---|---|
 | Copper width (`current.copper_width`) | The narrowest copper of the widest path, in tracks, pours, pads and in the contact at the edge of a pad. A straight or curved track gives its width from the file. The note gives the narrowest copper of the other branches, and says that the plating of vias is not included. | 0 in one track. In a pour 0.1 µm. More where curved edges cross: usually some µm, and much more if they cross at a small angle | Not completely routed |
-| Number of vias (`current.via_count`) | The smallest number of vias that divides the two ends of the widest path. Vias through narrow copper beside the change count too. A plated pad of another part counts as a via. | 0 | None found if the path has no layer change |
+| Number of vias (`current.via_count`) | The smallest number of vias that divides the two ends of the widest path. Vias through narrow copper beside the change count too, but not if this copper goes equally wide to two changes. A plated pad of another part counts as a via. | 0 | None found if the path has no layer change |
 | Current density (`current.density`) | See below | The range between the two limits | Incomplete if the path goes through holes, because the board file has no plating thickness. Incomplete without the copper thickness in the stackup. |
 | Voltage drop (`current.voltage_drop`) | See below | 0, but the value is only a lower limit | Always incomplete |
 | Temperature (`current.temperature`) | The ambient temperature, as a lower limit | 0, but the value is only a lower limit | Always incomplete |
 
-**Current density.** Current / (width x thickness), in each branch of the path. Without a second branch, the value is exact. The check does not calculate how the current divides. With branches, it gives two limits, and the value is their middle:
+**Current density.** Current / (width x thickness), in each branch of the path. Without a second branch, the value is that of the place with the smallest width x thickness. A wide track on a thin inner layer can be this place. The check does not calculate how the current divides. With branches, it gives two limits, and the value is their middle, so the range goes from the lower to the upper limit:
 
 - At least: all of the current goes through the smallest cross-section that the check finds. The check makes at most 16 cuts.
-- At most: all of the current goes through the narrowest copper of any branch, with the thinnest copper of these layers.
+- At most: all of the current goes through the smallest width x thickness of any branch.
 
 So the rule passes or fails only if both limits agree. In 48 random grids of tracks, the density from a separate resistor network was always between the two limits.
 
-**Voltage drop.** The highest temperature of the copper needs the cooling of the board, and the drop needs the plating of the vias. Neither the board file nor the obligation gives them. The check guesses neither. It calculates the drop with all copper at the ambient temperature, and with holes that are full of copper. A real board has more. So the rule fails if this drop is above the limit, and else it is not checked. The calculation is that of `calc_copper.h`. All copper is at 40 °C and 0.035 mm thick.
+**Voltage drop.** The highest temperature of the copper needs the cooling of the board, and the drop needs the plating of the vias. Neither the board file nor the obligation gives them. The check guesses neither. It calculates the drop with all copper at the ambient temperature, and with a plating of 0.2 mm in each hole, which is more than any real plating. A real board has a higher drop. So the rule fails if this drop is above the limit, and else it is not checked. The calculation is that of `calc_copper.h`. All copper is at 40 °C and 0.035 mm thick.
 
 | Layout | Exact drop | Value of the check |
 |---|---|---|
@@ -31,7 +31,7 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 **Fixes**
 
 - Copper width and density: wider tracks, if there is a free space of 0.2 mm for them. Density uses steps of 0.01 mm.
-- Number of vias: more vias in the copper of the two layers, beside the pads, with a space of 0.2 mm between them. The size is that of a via of the same change.
+- Number of vias: more vias in the copper of the two layers, where it is as wide as the path, beside the pads, with a space of 0.2 mm between them. The size is that of a via of the same change.
 - Each fix has at most 8 edits. The new value is measured again with the edits, and it must meet the limit. There is no fix for a neck in a pour, for locked tracks, for more than one branch in the density rule, for the voltage drop and for the temperature.
 - The filled copper stays as it is in the prediction. KiCad fills the zones again later.
 
@@ -39,8 +39,12 @@ So the rule passes or fails only if both limits agree. In 48 random grids of tra
 
 - A step between two tracks that is smaller than 2.1 µm does not show.
 - Copper width: a net with holes does not include the plating in the width. The number of vias is a separate rule.
+- Number of vias: a via in a thin track that connects two parts of the path does not count, also if it helps. The rule can then ask for one via more, but it never passes with one via less.
 - Density: the thickness is the nominal one from the stackup. The current crowds at a corner and around a hole: this peak does not count, as the definition says.
-- Density: the check looks for its lower limit at the narrowest copper. If all of the current is in another, wider track, the lower limit is too low, but it stays correct. With more than about 16 branches there is no lower limit.
+- Density: the check looks for its lower limit at the smallest width x thickness of the path. If all of the current is in another, wider track, the lower limit is too low, but it stays correct. With more than about 16 branches there is no lower limit.
 - Voltage drop: with more than two pads, the check uses the two with the narrowest copper between them. The drop in parts, such as a fuse, is not included.
-- Voltage drop: the lower limit of a long track is 1 % to 11 % too low. The calculation needs 0.15 s to 0.25 s for a net and about 130 MB, which the program must give.
+- Density: if a track is wider than the pad at its end, the copper beside the pad can count as a branch. The upper limit is then too high, and the rule can stay not checked.
+- Voltage drop with several nets: the drops add up only if these pads make one chain from part to part, for example J1 - F1 - U1. Else the check uses the largest drop of one net, and the note says this. Name the pins of the path to get a chain.
+- Voltage drop: the lower limit of a long track is too low. Straight tracks of 20 mm to 90 mm: 0.5 % to 8 % with a width of 1 mm, 11 % to 18 % with 0.5 mm, and 14 % to 30 % with 0.25 mm or 0.3 mm. With 0.15 mm or 0.2 mm, it is 22 % to 25 % too low at a length of 20 mm, and longer tracks usually have no result: the calculation then stops before its end, and the rule is not checked.
+- Voltage drop: the calculation needs 0.15 s to 0.25 s for a net and about 130 MB, which the program must give.
 - On a board with 250 pads and 1200 holes in one net, the width needs 30 ms to 50 ms and the density 60 ms to 130 ms. The speed test ran while other programs used the processors.

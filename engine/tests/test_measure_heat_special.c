@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../src/measure_work.h"
 
 /* Special layouts for the copper that cools a part. The thermal pad U1.9 is 4 mm x 4 mm with
  * the center at (30, 30), on the top side. */
@@ -308,6 +309,112 @@ static void test_open_relief(void)
     }
 }
 
+/* The same relief in a closed frame with one space of 1.2 mm. The channel goes through the middle
+ * of this space, so the copper beside it is narrower than the pad. If the channel counted as a
+ * part of the relief, the pad would connect to the complete plane. Some parts of the edge of
+ * this opening are at the pad, and others are far from it. */
+static void test_long_relief(void)
+{
+    for (int i = 0; i < 8; ++i) {
+        const double at = i < 4 ? 29.35 : 30.65; /* The channel is beside the middle. */
+        CpBoardBox openings[14] = {
+            ct_box(29.2, 29.2, 29.8, 29.5), ct_box(29.2, 29.5, 29.5, 29.8),
+            ct_box(30.2, 29.2, 30.8, 29.5), ct_box(30.5, 29.5, 30.8, 29.8),
+            ct_box(29.2, 30.5, 29.8, 30.8), ct_box(29.2, 30.2, 29.5, 30.5),
+            ct_box(30.2, 30.5, 30.8, 30.8), ct_box(30.5, 30.2, 30.8, 30.5)};
+        /* The channel and the frame, with the space on the top. The directions of the axes
+         * change below. */
+        const double sides[6][4] = {
+            {at - 0.1, 27.0, at + 0.1, 29.2}, {27.5, 27.5, at - 0.6, 27.7},
+            {at + 0.6, 27.5, 32.5, 27.7},     {27.5, 32.3, 32.5, 32.5},
+            {27.5, 27.7, 27.7, 32.3},         {32.3, 27.7, 32.5, 32.3}};
+        for (int k = 0; k < 6; ++k) {
+            const double *box = sides[k];
+            const bool down = (bool)((i & 1) != 0);
+            const double low = down ? 60.0 - box[3] : box[1];
+            const double high = down ? 60.0 - box[1] : box[3];
+            openings[8 + k] = (i & 2) != 0 ? ct_box(low, box[0], high, box[2])
+                                           : ct_box(box[0], low, box[2], high);
+        }
+        mt_board();
+        part("J1", middle, "(pad \"1\" thru_hole rect (at 0 0) (size 1 1) (drill 0.5)"
+             " (layers \"*.Cu\") (net \"GND\") (uuid J1_1))\n");
+        mt_plane("GND", "In1.Cu", full, openings, 14U);
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_COPPER_AREA, "S:J1", 100 * MM, -1);
+        /* 4.6 mm x 4.6 mm without the four gaps of 0.27 mm2 and 1.5 mm of the channel. */
+        mt_expect(item, CP_OBL_FAIL, 21160 * 1000 - 1080 * 1000 - 300 * 1000, 0);
+    }
+}
+
+/* ---- One mesh for several answers -------------------------------------------------------- */
+
+/* Eight vias of another net are around U1. The plane has a space of 3 mm between their
+ * clearance holes, and the thermal pad has 4 mm. */
+static void hole_ring(bool tracks)
+{
+    static const char *const names[8] = {"S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"};
+    static const double x[8] = {26.0, 30.0, 34.0, 26.0, 34.0, 26.0, 30.0, 34.0};
+    static const double y[8] = {26.0, 26.0, 26.0, 30.0, 30.0, 34.0, 34.0, 34.0};
+    CpBoardBox holes[8];
+    thermal("");
+    mt_via("V1", middle, "GND");
+    for (int i = 0; i < 8; ++i) {
+        holes[i] = ct_box(x[i] - 0.5, y[i] - 0.5, x[i] + 0.5, y[i] + 0.5);
+        mt_via(names[i], ct_at(x[i], y[i]), "VDD");
+        if (tracks) {
+            mt_track("In1.Cu", ct_at(x[i], y[i]), ct_at(x[i] + 0.05, y[i]), 200 * UM, "VDD");
+        }
+    }
+    mt_plane("GND", "In1.Cu", full, holes, 8U);
+}
+
+/* Two rules use the same plane. Then a short track of the other net comes into each clearance
+ * hole. The plane does not change. But these holes are now more than the clearance of a via, so
+ * they divide the plane: only the square between them is left. Both answers must change. */
+static void test_change_in_hole(void)
+{
+    mt_board();
+    hole_ring(false);
+    CHECK(mt_open(), "open the board");
+    const uint32_t items[2] = {
+        contact_item(), mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, "S:U1.9", 1000 * MM, -1)};
+    mt_expect(items[0], CP_OBL_PASS, full_area - 8 * MM, 0);
+    mt_expect(items[1], CP_OBL_PASS, full_area - 8 * MM, 0);
+    mt_again();
+    hole_ring(true);
+    CHECK(mt_open(), "open the board with the tracks");
+    mt_expect(items[0], CP_OBL_FAIL, 49 * MM, 0);
+    mt_expect(items[1], CP_OBL_FAIL, 49 * MM, 0);
+}
+
+/* Three parts have a thermal pad on the top, and each one has a via to the same plane. All of
+ * them can use one mesh of the plane without its closed holes. */
+static void test_one_mesh(void)
+{
+    static const char *const parts[3] = {"U1", "U2", "U3"};
+    static const char *const vias[3] = {"V1", "V2", "V3"};
+    static const char *const objects[3] = {"S:U1", "S:U2", "S:U3"};
+    const CpBoardBox hole = ct_box(59.5, 59.5, 60.5, 60.5);
+    uint32_t count = 0U;
+    mt_board();
+    for (int i = 0; i < 3; ++i) {
+        const CpBoardPoint at = ct_at(20.0 + 20.0 * i, 30.0);
+        part(parts[i], at, "(pad \"9\" smd rect (at 0 0) (size 4 4) (layers \"F.Cu\")"
+                           " (net \"GND\"))\n");
+        mt_via(vias[i], at, "GND");
+    }
+    mt_via("S1", ct_at(60.0, 60.0), "VDD");
+    mt_plane("GND", "In1.Cu", full, &hole, 1U);
+    CHECK(mt_open(), "open the board");
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t item = mt_obligation(CP_OBL_HEAT_PLANE_CONTACT, objects[i], 1000 * MM, -1);
+        mt_expect(item, CP_OBL_PASS, full_area - 1 * MM, 0);
+        count = i == 0 ? mt_work(item)->solid_count : count;
+        CHECK(mt_work(item)->solid_count == count, "the parts share the mesh");
+    }
+}
+
 void test_heat_special(void)
 {
     test_short_vias();
@@ -320,4 +427,7 @@ void test_heat_special(void)
     test_hole_behind();
     test_round_reliefs();
     test_open_relief();
+    test_long_relief();
+    test_change_in_hole();
+    test_one_mesh();
 }

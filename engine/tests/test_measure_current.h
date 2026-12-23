@@ -27,11 +27,9 @@ void ct_write(void);
 size_t ct_fix(uint32_t number);
 
 /* The tests in the other files. */
-void test_current_random(void);
 void test_current_fix(void);
 void test_current_density(void);
 void test_layer_changes(void);
-void test_voltage_drop(void);
 void test_heat_fix(void);
 void test_heat_special(void);
 void test_heat_pads(void);

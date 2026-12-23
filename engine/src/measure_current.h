@@ -10,8 +10,9 @@
 
 /* ---- The ways between pads (measure_passage.c) -------------------------------------- */
 
-/* Start with the copper of a net and without ends. */
-bool cp_measure_passages(CpMeasure *m, CpGeomNet *net);
+/* Start with the copper of a net and without ends. With thick, the thickness of each layer must
+ * be known: see measure_passage.h. */
+bool cp_measure_passages(CpMeasure *m, CpGeomNet *net, bool thick);
 /* Add a pad as an end. With pin, the end has all pads of this part with the same number on
  * the net. An end can have no copper. */
 bool cp_measure_end(CpMeasure *m, uint32_t pad, bool pin);
@@ -20,6 +21,8 @@ bool cp_measure_end_next(const CpMeasure *m, const CpMeasureEnd *end, uint32_t *
 /* Sort the passages and find the joins. The narrowest way and the fewest vias between any two
  * ends are also those of one of the joins. */
 bool cp_measure_passages_ready(CpMeasure *m);
+/* The width of a passage, or its cross-section in square nanometres with thick. */
+double cp_measure_passage_size(const CpMeasure *m, uint32_t passage);
 
 /* A place of a way. For a contact, from and to are the same position beside the pad of
  * the end. For all others, end is CP_BOARD_NONE. */
@@ -40,14 +43,17 @@ uint32_t cp_measure_first_link(const CpMeasurePassages *graph);
 
 /* Below, ways names the two ends of the ways. With NULL, the ways are between any two ends. */
 
-/* Find the narrowest copper on all ways that go through no place two times. It can be on a
- * branch beside the widest way. The copper of the pads at the ends does not count. Return false
- * if nothing is narrower than width. */
-bool cp_measure_narrow_branch(CpMeasure *m, const CpMeasureTie *ways, double width,
+/* Find all ways that go through no place two times. Do this before the next two functions, with
+ * the same ways. */
+void cp_measure_find_ways(CpMeasure *m, const CpMeasureTie *ways);
+
+/* The narrowest copper on all these ways. It can be on a branch beside the widest way. The
+ * copper of the pads at the ends does not count. Return false if no passage has a smaller size
+ * than this one: see cp_measure_passage_size. */
+bool cp_measure_narrow_branch(CpMeasure *m, const CpMeasureTie *ways, double size,
                               CpMeasureNeck *neck);
 
-/* The layers of all these ways, and if one of them goes through a hole to another layer. Call
- * cp_measure_narrow_branch with the same ways first. */
+/* The layers of all these ways, and if one of them goes through a hole to another layer. */
 typedef struct {
     uint32_t layers;
     bool holes;
@@ -86,9 +92,11 @@ bool cp_measure_track_section(CpMeasure *m, CpBoardRef track, uint32_t eighths,
 /* ---- Layer changes (measure_layers.c) --------------------------------------------------- */
 
 /* The layer change of the widest way between two ends that has the fewest vias in parallel.
- * vias has the first ones, as numbers of the links of the net. */
+ * vias has the first ones, as numbers of the links of the net. Copper of at least this width is
+ * as wide as the way. */
 typedef struct {
     bool found;
+    double width;
     uint32_t count;
     uint32_t vias[CP_MEASURE_PLACES];
     CpBoardLayer from;
@@ -115,6 +123,8 @@ CpGeomNet *cp_measure_current_copper(CpMeasure *m, uint32_t net);
 /* Find all ways between the pins that the obligation names, or without two of them between
  * all pads of the net. It counts the ways, and it says which pads have no way. */
 bool cp_measure_current_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom);
+/* The same with the order of the cross-sections: see thick in measure_passage.h. */
+bool cp_measure_current_sections(CpMeasure *m, uint32_t net, CpGeomNet *geom);
 
 /* ---- The two rules for copper (measure_current.c) ---------------------------------------- */
 
@@ -156,11 +166,12 @@ typedef struct {
     double low;
     double value;
     double high;
-    bool unsure;  /* Not all of the current has to go through the narrowest place. */
+    bool unsure;  /* Not all of the current has to go through the thinnest place. */
     bool holes;   /* The current goes through holes to another layer. */
-    bool other;   /* The narrowest place is possibly between two other pads. */
+    bool other;   /* The thinnest place is possibly between two other pads. */
+    double margin; /* The thinnest place can be smaller by this, in square nanometres. */
     uint32_t place_count;
-    CpMeasureNeck necks[2]; /* The narrowest copper of all ways first. */
+    CpMeasureNeck necks[2]; /* The thinnest copper of all ways first. */
     CpMeasureNarrowest narrow[2];
 } CpMeasureDensity;
 /* Return false without a density: the note then has the reason. */

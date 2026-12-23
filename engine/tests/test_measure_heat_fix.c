@@ -146,6 +146,63 @@ static void test_locked_via(void)
           "a new via in the center");
 }
 
+static uint32_t count_of(const char *text, const char *word)
+{
+    uint32_t count = 0U;
+    for (const char *at = strstr(text, word); at != NULL; at = strstr(at + 1, word)) {
+        count++;
+    }
+    return count;
+}
+
+/* Vias beside the pad. V1 is at x = 33 mm. The pour on the top has the pad C1.1 in it. */
+typedef struct {
+    const char *what;
+    double pad;       /* The position of C1. Its first pad is 0.8 mm to the left. */
+    double pour;      /* The left edge of the pour, or 0 without one. */
+    double second;    /* The position of V2, or 0. */
+    int wanted;
+    uint32_t moves;   /* The other vias of the fix are new. */
+    bool blind;       /* V1 goes only to In1.Cu. */
+} BesideCase;
+
+/* A via that connects a pad or a pour with the plane stays, and the fix has a new via. */
+static void test_via_that_connects(void)
+{
+    static const BesideCase cases[8] = {
+        {"only a plane", 60.0, 0.0, 0.0, 1, 1U, false},
+        {"the only via of a pour", 36.0, 32.4, 0.0, 1, 0U, false},
+        {"a pour with another via", 36.0, 32.4, 34.6, 1, 1U, false},
+        {"one of two vias can move", 36.0, 32.4, 33.8, 2, 1U, false},
+        {"the edge of the pour is in the via", 36.0, 32.9, 34.6, 1, 0U, false},
+        {"a pad touches the via", 34.4, 0.0, 0.0, 1, 0U, false},
+        {"no copper touches the via", 34.55, 0.0, 0.0, 1, 1U, false},
+        {"a blind via", 60.0, 0.0, 0.0, 1, 0U, true}};
+    for (int i = 0; i < 8; ++i) {
+        const BesideCase *now = &cases[i];
+        start();
+        ct_via("V9", ct_at(70.0, 60.0));
+        mt_two_pads("C1", "100n", ct_at(now->pad, 30.0), 0, "GND", "VDD");
+        if (now->blind) {
+            mt_add("(via blind (at 33 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"In1.Cu\")"
+                   " (net \"GND\") (uuid V1))\n");
+        } else {
+            ct_via("V1", ct_at(33.0, 30.0));
+        }
+        if (now->second > 0.0) {
+            ct_via("V2", ct_at(now->second, 30.0));
+        }
+        if (now->pour > 0.0) {
+            mt_plane("GND", "F.Cu", ct_box(now->pour, 29.0, 35.5, 31.0), NULL, 0U);
+        }
+        CHECK(open_board(square, false), "open the board");
+        const uint32_t vias = mt_obligation(CP_OBL_HEAT_PAD_VIAS, "S:U1", now->wanted * MM, -1);
+        const char *fix = mt_fix(vias);
+        CHECK(count_of(fix, "\"edit\":\"move\"") == now->moves
+              && count_of(fix, "\"edit\":") == (uint32_t)now->wanted, now->what);
+    }
+}
+
 /* Without a plane or a via that gives a size, there is no fix. */
 static void test_no_fix(void)
 {
@@ -170,6 +227,7 @@ void test_heat_fix(void)
     test_small_pad();
     test_edge_of_plane();
     test_locked_via();
+    test_via_that_connects();
     test_no_fix();
 }
 

@@ -9,7 +9,7 @@
  * between it and the area, and it is still in parallel with the others. So:
  *
  *   1. Join the copper that is as wide as the way. This gives the areas.
- *   2. Find the areas on the widest way. The others are ends without a way, or narrower.
+ *   2. Find the areas on the widest way, and on the ways beside it that are as wide.
  *   3. Join all narrower copper too, the widest first, but never two areas of step 2.
  *   4. The layer change with the fewest vias is the smallest number of vias that divides the
  *      two ends. Find it as the largest number of ways that share no via.
@@ -24,6 +24,7 @@ enum {
     START = 1,  /* The first end touches it. */
     GOAL = 2,   /* The second end touches it. */
     ON_WAY = 4,
+    BETWEEN = 8, /* Narrow copper between two areas. */
     /* The two sides of a via in the search: the way comes in, or goes out. */
     OUT = 0x40000000
 };
@@ -94,7 +95,7 @@ static bool mark_end(CpMeasurePassages *graph, Marked marked, double width)
 static void list_joints(CpMeasure *m, uint32_t *area, uint32_t count)
 {
     CpMeasurePassages *graph = &m->passages;
-    cp_measure_zero(graph->head, graph->node_count * sizeof graph->head[0]);
+    cp_measure_clear(graph->head, graph->node_count);
     for (uint32_t i = 0U; i < count; ++i) {
         CpGeomStep *step = &m->steps[i];
         if (is_joint(graph, step)) {
@@ -107,94 +108,167 @@ static void list_joints(CpMeasure *m, uint32_t *area, uint32_t count)
     }
 }
 
-/* The area at the other side of a joint. */
-static uint32_t area_at(CpMeasure *m, uint32_t joint)
-{
-    return cp_measure_set_of(m->passages.area, (uint32_t)m->steps[joint - 1U].left);
-}
+/* A way from the first end to the second one goes through no area and through no via two times.
+ * An area is on the way if one of these ways goes through it. So an island beside the way is
+ * not on it, also if its vias have copper on several layers.
+ *
+ * Think of a line between the two ends. Then these ways and the line make rings. All rings with
+ * the line together are one block: a part that stays in one piece without any one of its nodes.
+ * One search through all nodes finds this block. order is the number of a node in the search,
+ * up the node before it, and low the first node that a ring from the nodes behind it reaches. */
 
-/* Put all areas of a via into the stack. */
-static void reach_through(CpMeasure *m, uint32_t link, Search *search)
+/* root is a copy of area with one set for all areas of the first end, and one for the second. */
+static void join_ends(CpMeasurePassages *graph, uint32_t ends[2])
 {
-    CpMeasurePassages *graph = &m->passages;
-    for (uint32_t i = graph->head[link]; i != 0U; i = (uint32_t)m->steps[i - 1U].side) {
-        const uint32_t area = area_at(m, i);
-        if ((graph->mark[area] & (uint32_t)ON_WAY) == 0U) {
-            graph->mark[area] |= (uint32_t)ON_WAY;
-            graph->stack[search->count] = area;
-            search->count++;
-        }
+    ends[0] = CP_BOARD_NONE;
+    ends[1] = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < graph->node_count; ++i) {
+        graph->root[i] = graph->area[i];
     }
-    /* All areas of this via are done. */
-    graph->head[link] = 0U;
-}
-
-/* All areas that a wide way reaches from the first end get the mark ON_WAY. */
-static void reach_areas(CpMeasure *m)
-{
-    CpMeasurePassages *graph = &m->passages;
-    Search search = {0U, CP_BOARD_NONE};
     for (uint32_t i = 0U; i < cp_measure_first_link(graph); ++i) {
-        if ((graph->mark[i] & (uint32_t)START) != 0U) {
-            graph->mark[i] |= (uint32_t)ON_WAY;
-            graph->stack[search.count] = i;
-            search.count++;
-        }
-    }
-    for (uint32_t next = 0U; next < search.count; ++next) {
-        for (uint32_t i = graph->head[graph->stack[next]]; i != 0U;
-             i = (uint32_t)m->steps[i - 1U].right) {
-            reach_through(m, (uint32_t)m->steps[i - 1U].root, &search);
+        if (graph->mark[i] != 0U) {
+            uint32_t *end = &ends[(graph->mark[i] & (uint32_t)START) != 0U ? 0 : 1];
+            *end = *end == CP_BOARD_NONE ? i : *end;
+            graph->root[i] = *end;
         }
     }
 }
 
-/* order has the first other area + 1 to which an area has vias, and CP_BOARD_NONE for more
- * than one. */
-static void find_neighbour(CpMeasure *m, uint32_t joint)
+/* Take the next joint of a node out of its list. Return the node at its other side, or
+ * CP_BOARD_NONE at the end of the list. */
+static uint32_t next_node(CpMeasure *m, uint32_t node)
 {
     CpMeasurePassages *graph = &m->passages;
-    const uint32_t area = area_at(m, joint);
-    for (uint32_t i = graph->head[m->steps[joint - 1U].root]; i != 0U;
-         i = (uint32_t)m->steps[i - 1U].side) {
-        const uint32_t other = area_at(m, i);
-        if (other != area && (graph->mark[other] & (uint32_t)ON_WAY) != 0U) {
-            const uint32_t known = graph->order[area];
-            graph->order[area] = known == 0U || known == other + 1U ? other + 1U : CP_BOARD_NONE;
-        }
+    const uint32_t joint = graph->head[node];
+    if (joint == 0U) {
+        return CP_BOARD_NONE;
     }
+    const CpGeomStep *step = &m->steps[joint - 1U];
+    const bool link = (bool)(node >= cp_measure_first_link(graph));
+    graph->head[node] = (uint32_t)(link ? step->side : step->right);
+    return link ? cp_measure_set_of(graph->root, (uint32_t)step->left) : (uint32_t)step->root;
 }
 
-/* An area with vias to only one other area is an end without a way. */
-static bool remove_dead_ends(CpMeasure *m, uint32_t count)
+static uint32_t smaller(uint32_t one, uint32_t two)
+{
+    return one < two ? one : two;
+}
+
+/* The search starts at the second end, as if it came from the first one. The stack gets the
+ * nodes in their order. Return their number. */
+static uint32_t search_block(CpMeasure *m, const uint32_t ends[2])
 {
     CpMeasurePassages *graph = &m->passages;
-    const uint32_t links = cp_measure_first_link(graph);
-    bool changed = false;
-    cp_measure_zero(graph->order, links * sizeof graph->order[0]);
-    for (uint32_t i = 0U; i < count; ++i) {
-        if (is_joint(graph, &m->steps[i])) {
-            find_neighbour(m, i + 1U);
+    const uint64_t most = (uint64_t)graph->node_count + 2ULL * graph->passage_count;
+    uint32_t count = 1U;
+    uint32_t node = ends[1];
+    cp_measure_clear(graph->order, graph->node_count);
+    graph->order[ends[0]] = 1U;
+    graph->low[ends[0]] = 1U;
+    graph->order[node] = 2U;
+    graph->low[node] = 2U;
+    graph->up[node] = ends[0];
+    graph->stack[0] = node;
+    /* Each round uses one joint of a node, or leaves a node. */
+    for (uint64_t i = 0U; i < most && node != ends[0]; ++i) {
+        const uint32_t next = next_node(m, node);
+        if (next == CP_BOARD_NONE) {
+            const uint32_t before = graph->up[node];
+            graph->low[before] = smaller(graph->low[before], graph->low[node]);
+            node = before;
+        } else if (graph->order[next] != 0U) {
+            graph->low[node] = smaller(graph->low[node], graph->order[next]);
+        } else {
+            graph->stack[count] = next;
+            count++;
+            graph->order[next] = count + 1U;
+            graph->low[next] = count + 1U;
+            graph->up[next] = node;
+            node = next;
         }
     }
-    for (uint32_t i = 0U; i < links; ++i) {
-        if (graph->mark[i] == (uint32_t)ON_WAY && graph->order[i] != CP_BOARD_NONE) {
-            graph->mark[i] = 0U;
-            changed = true;
-        }
-    }
-    return changed;
+    return count;
 }
 
 /* Step 2. */
 static void find_way_areas(CpMeasure *m, uint32_t wide)
 {
     CpMeasurePassages *graph = &m->passages;
-    list_joints(m, graph->area, wide);
-    reach_areas(m);
-    list_joints(m, graph->area, wide);
-    for (uint32_t i = 0U; i < cp_measure_first_link(graph) && remove_dead_ends(m, wide); ++i) {
-        /* Each round removes at least one area. */
+    uint32_t ends[2];
+    join_ends(graph, ends);
+    if (ends[0] == CP_BOARD_NONE || ends[1] == CP_BOARD_NONE) {
+        return;
+    }
+    list_joints(m, graph->root, wide);
+    const uint32_t count = search_block(m, ends);
+    graph->mark[ends[1]] |= (uint32_t)ON_WAY;
+    for (uint32_t i = 1U; i < count; ++i) {
+        const uint32_t node = graph->stack[i];
+        const uint32_t before = graph->up[node];
+        /* Without the node before it, this node reaches a node that is still before that. */
+        if ((graph->mark[before] & (uint32_t)ON_WAY) != 0U
+            && graph->low[node] < graph->order[before]) {
+            graph->mark[node] |= (uint32_t)ON_WAY;
+        }
+    }
+}
+
+/* ---- Narrower copper ---------------------------------------------------------------------- */
+
+/* The widest narrower copper comes first. Copper that has the same width to two marked areas is
+ * between them: a via in it is beside both layer changes, or beside none. It stays an area of
+ * its own, so it makes no layer change larger. The order of the passages has no effect.
+ *
+ * order is the marked area next to a set, + 1, or CP_BOARD_NONE for more than one. */
+
+/* The passages from first up to end have the same width. Each one joins two sets. */
+typedef struct {
+    uint32_t first;
+    uint32_t end;
+} Group;
+
+/* The sets at the two sides of a passage. A set with a mark is the second one. Return false for
+ * one set, and if both have a mark. */
+static bool read_sides(CpMeasure *m, uint32_t passage, uint32_t sets[2])
+{
+    CpMeasurePassages *graph = &m->passages;
+    const CpGeomStep *step = &m->steps[passage];
+    if (!is_side(graph, step)) {
+        return false;
+    }
+    const uint32_t one = cp_measure_set_of(graph->root, (uint32_t)step->root);
+    const uint32_t two = cp_measure_set_of(graph->root, (uint32_t)step->left);
+    const bool marked = (bool)(graph->mark[one] != 0U);
+    sets[0] = marked ? two : one;
+    sets[1] = marked ? one : two;
+    return (bool)(one != two && graph->mark[sets[0]] == 0U);
+}
+
+/* Join the sets of a group, first without the marked areas. */
+static void join_group(CpMeasure *m, Group group)
+{
+    CpMeasurePassages *graph = &m->passages;
+    uint32_t sets[2];
+    for (uint32_t i = group.first; i < group.end; ++i) {
+        if (read_sides(m, i, sets) && graph->mark[sets[1]] == 0U) {
+            graph->root[sets[0]] = sets[1];
+        }
+    }
+    for (uint32_t i = group.first; i < group.end; ++i) {
+        if (read_sides(m, i, sets)) {
+            uint32_t *next = &graph->order[sets[0]];
+            *next = *next == 0U || *next == sets[1] + 1U ? sets[1] + 1U : CP_BOARD_NONE;
+        }
+    }
+    for (uint32_t i = group.first; i < group.end; ++i) {
+        if (!read_sides(m, i, sets)) {
+            continue;
+        }
+        if (graph->order[sets[0]] == CP_BOARD_NONE) {
+            graph->mark[sets[0]] = (uint32_t)BETWEEN;
+        } else {
+            graph->root[sets[0]] = sets[1];
+        }
     }
 }
 
@@ -202,21 +276,19 @@ static void find_way_areas(CpMeasure *m, uint32_t wide)
 static void join_narrow(CpMeasure *m, uint32_t wide)
 {
     CpMeasurePassages *graph = &m->passages;
+    Group group = {wide, wide};
     for (uint32_t i = 0U; i < graph->node_count; ++i) {
         graph->root[i] = graph->area[i];
     }
+    cp_measure_clear(graph->order, graph->node_count);
     for (uint32_t i = wide; i < graph->passage_count; ++i) {
-        const CpGeomStep *step = &m->steps[i];
-        if (!is_side(graph, step)) {
-            continue;
+        if (m->steps[i].key < m->steps[group.first].key - (double)EQUAL) {
+            join_group(m, group);
+            group.first = i;
         }
-        const uint32_t one = cp_measure_set_of(graph->root, (uint32_t)step->root);
-        const uint32_t two = cp_measure_set_of(graph->root, (uint32_t)step->left);
-        if (one != two && (graph->mark[one] == 0U || graph->mark[two] == 0U)) {
-            graph->root[two] = one;
-            graph->mark[one] |= graph->mark[two];
-        }
+        group.end = i + 1U;
     }
+    join_group(m, group);
 }
 
 /* ---- Ways without a common via ---------------------------------------------------------- */
@@ -286,8 +358,8 @@ static bool find_way(CpMeasure *m, Search *search)
     CpMeasurePassages *graph = &m->passages;
     const Search empty = {0U, CP_BOARD_NONE};
     *search = empty;
-    cp_measure_zero(graph->order, graph->node_count * sizeof graph->order[0]);
-    cp_measure_zero(graph->low, graph->node_count * sizeof graph->low[0]);
+    cp_measure_clear(graph->order, graph->node_count);
+    cp_measure_clear(graph->low, graph->node_count);
     for (uint32_t i = 0U; i < cp_measure_first_link(graph); ++i) {
         if (graph->root[i] == i && (graph->mark[i] & (uint32_t)START) != 0U) {
             visit(graph, search, (Step){i, i});
@@ -423,7 +495,7 @@ bool cp_measure_layer_change(CpMeasure *m, const CpMeasureTie *way, CpMeasureCha
     CpMeasurePassages *graph = &m->passages;
     const double least = m->steps[way->passage].key - (double)EQUAL;
     const uint32_t links = cp_measure_first_link(graph);
-    const CpMeasureChange none = {.found = false};
+    const CpMeasureChange none = {.found = false, .width = least};
     *change = none;
     if (way->flat) {
         return true;
@@ -433,7 +505,7 @@ bool cp_measure_layer_change(CpMeasure *m, const CpMeasureTie *way, CpMeasureCha
         return false;
     }
     const uint32_t wide = join_wide(m, least);
-    cp_measure_zero(graph->mark, graph->node_count * sizeof graph->mark[0]);
+    cp_measure_clear(graph->mark, graph->node_count);
     (void)mark_end(graph, (Marked){way->one, (uint32_t)START}, least);
     if (mark_end(graph, (Marked){way->two, (uint32_t)GOAL}, least)) {
         return true;

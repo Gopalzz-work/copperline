@@ -24,6 +24,7 @@ static void look_beside(CpMeasure *m, const CpMeasureTie *join, CpMeasureWidth *
     CpMeasureNarrowest narrow;
     CpMeasureChange change;
     width->has_vias = (bool)(cp_measure_layer_change(m, join, &change) && change.found);
+    cp_measure_find_ways(m, join);
     width->has_branch = (bool)(
         cp_measure_narrow_branch(m, join, (double)(width->narrow.width - width->narrow.error)
                                  - (double)(2 * CP_GEOM_ROUND_ERROR_NM), &width->branch)

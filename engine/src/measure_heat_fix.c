@@ -1,10 +1,12 @@
 #include "measure_heat.h"
 #include <math.h>
 #include "geom_net.h"
+#include "measure_current.h"
 
 /* A fix for a thermal pad with too few vias: move the vias of the net from beside the pad into
- * it, or else add new ones. The value after the edits comes from the same functions as the
- * measurement, with the vias at their new places. */
+ * it, or else add new ones. A via that connects a pad, a track or a zone stays. The value after
+ * the edits comes from the same functions as the measurement, with the vias at their new
+ * places. */
 
 enum {
     MORE = 1000000,    /* The space around new copper that can matter. */
@@ -57,6 +59,138 @@ static bool is_in_a_pad(const CpMeasure *m, const CpBoardVia *via)
     return false;
 }
 
+/* ---- The connection of a via ---------------------------------------------------------------- */
+
+/* A via can move only if the copper at its old place stays connected. The pieces of copper on
+ * all layers are nodes with the numbers first + part, and the other vias and plated pads join
+ * them. */
+typedef struct {
+    const CpGeomNet *net;
+    uint32_t first[CP_GEOM_MAX_LAYERS];
+    CpBoardRef via;
+} Pieces;
+
+/* A via that moves joins nothing at its old place. */
+static bool is_moved(const Plan *plan, const Pieces *pieces, CpBoardRef ref)
+{
+    bool moved = (bool)(ref.kind == CP_BOARD_KIND_VIA && ref.index == pieces->via.index);
+    for (uint32_t i = 0U; i < plan->near_count && ref.kind == CP_BOARD_KIND_VIA; ++i) {
+        moved = (bool)(moved || plan->near[i].index == ref.index);
+    }
+    return moved;
+}
+
+/* Join the pieces that a link touches. */
+static void join_link(CpMeasure *m, const Pieces *pieces, uint32_t link)
+{
+    const CpGeomNet *net = pieces->net;
+    uint32_t *root = m->passages.root;
+    uint32_t before = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < net->layer_count; ++i) {
+        const int32_t triangle = net->state[link * net->layer_count + i].triangle;
+        const int32_t part = triangle >= 0 ? net->layers[i].triangles[triangle].part : 0;
+        if (part <= 0) {
+            continue;
+        }
+        const uint32_t node = cp_measure_set_of(root, pieces->first[i] + (uint32_t)part);
+        if (before != CP_BOARD_NONE) {
+            root[node] = cp_measure_set_of(root, before);
+        }
+        before = node;
+    }
+}
+
+/* Join all pieces without the vias that move. Return false if the net is too large. The links
+ * have the order of the items of the net. */
+static bool join_pieces(CpMeasure *m, const Plan *plan, Pieces *pieces)
+{
+    const CpBoardNet *record = &m->index->nets[plan->pad.net];
+    uint64_t count = 0U;
+    uint32_t link = 0U;
+    pieces->net = cp_measure_net(m, plan->pad.net);
+    if (pieces->net == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < pieces->net->layer_count; ++i) {
+        pieces->first[i] = (uint32_t)count;
+        count += (uint64_t)pieces->net->layers[i].piece_count + 1U;
+    }
+    if (count > (uint64_t)CP_MEASURE_PASS_NODES) {
+        return false;
+    }
+    cp_measure_sets_start(m->passages.root, (uint32_t)count);
+    for (uint32_t i = 0U; i < record->item_count && link < pieces->net->link_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
+        CpGeomLink next;
+        if (!cp_geom_board_link(m->index, ref, &next)) {
+            continue;
+        }
+        if (!is_moved(plan, pieces, ref)) {
+            join_link(m, pieces, link);
+        }
+        link++;
+    }
+    return true;
+}
+
+/* The copper of the via on one layer. */
+typedef enum {
+    ALONE,   /* It touches nothing. */
+    COVERED, /* It is completely in filled copper. */
+    TOUCHES  /* It can be a part of a connection on this layer. */
+} Around;
+
+static Around look_around(const CpGeomMesh *mesh, const CpBoardVia *via, int32_t *part)
+{
+    const CpGeomShape shape = {&via->position, 1U, via->size / 2, false};
+    const double own = atan(1.0) * (double)via->size * (double)via->size;
+    CpGeomGap gap = {0, {0, 0}, {0, 0}};
+    int64_t area = 0;
+    if (mesh->triangle_count == 0U) {
+        return ALONE;
+    }
+    if (cp_geom_part_at(mesh, via->position, part) != CP_GEOM_OK) {
+        return TOUCHES;
+    }
+    if (*part <= 0) {
+        return ALONE;
+    }
+    if (cp_geom_edge_distance(mesh, &shape, CP_GEOM_EDGE_ANY, &gap) == CP_GEOM_OK
+        && gap.distance > 0) {
+        return COVERED;
+    }
+    return cp_geom_part_area(mesh, *part, &area) == CP_GEOM_OK && (double)area < 1.01 * own
+        ? ALONE : TOUCHES;
+}
+
+/* All filled copper that the via touches is also connected without it. */
+static bool is_free_to_move(CpMeasure *m, const Plan *plan, CpBoardRef ref)
+{
+    const CpBoardVia *via = &m->index->vias[ref.index];
+    Pieces pieces = {.via = ref};
+    uint32_t set = CP_BOARD_NONE;
+    if (!join_pieces(m, plan, &pieces)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < pieces.net->layer_count; ++i) {
+        int32_t part = 0;
+        const Around around = look_around(&pieces.net->layers[i], via, &part);
+        if (around == TOUCHES) {
+            return false;
+        }
+        if (around == ALONE) {
+            continue;
+        }
+        const uint32_t next = cp_measure_set_of(m->passages.root,
+                                                pieces.first[i] + (uint32_t)part);
+        if (set != CP_BOARD_NONE && set != next) {
+            return false;
+        }
+        set = next;
+    }
+    return true;
+}
+
 static void set_size(Plan *plan, const CpBoardVia *via)
 {
     if (via->size > plan->size) {
@@ -82,7 +216,7 @@ static void find_near(CpMeasure *m, Plan *plan)
         any = any == NULL ? via : any;
         if (plan->near_count < (uint32_t)CP_MEASURE_EDITS && !via->locked
             && cp_measure_box_has(box, via->position) && !is_in_a_pad(m, via)
-            && !has_track(m, via)) {
+            && !has_track(m, via) && is_free_to_move(m, plan, ref)) {
             plan->near[plan->near_count] = ref;
             plan->near_count++;
             set_size(plan, via);
@@ -179,13 +313,14 @@ static bool is_in_area(CpMeasure *m, const Plan *plan, const CpMeasureAreas *are
 /* Keep only the places at the largest area that a via at one of them can reach. */
 static bool aim(CpMeasure *m, Plan *plan, const CpMeasureHeatVias *old)
 {
-    CpMeasureHeatVias all = *old;
+    CpMeasureHeatVias *all = &m->heat_vias[1];
     CpMeasureContact target;
+    *all = *old;
     uint32_t kept = 0U;
     for (uint32_t i = 0U; i < plan->place_count; ++i) {
-        add_new(m, &all, plan->places[i]);
+        add_new(m, all, plan->places[i]);
     }
-    if (!cp_measure_contact(m, &plan->pad, &all, &target) || !target.found) {
+    if (!cp_measure_contact(m, &plan->pad, all, &target) || !target.found) {
         return false;
     }
     CpMeasureAreas areas = {.net = plan->pad.net, .layer = target.layer,

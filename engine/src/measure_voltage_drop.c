@@ -6,14 +6,16 @@
  *
  * The drop needs the resistance of the copper at its highest temperature. That temperature needs
  * the cooling of the board, and nobody gives it. The drop also needs the plating of the vias. So
- * this check calculates only a lower limit: all copper has the ambient temperature, and a hole
- * is full of copper. A real board with this copper has a higher drop. If the lower limit is
- * above the limit of the obligation, the rule fails. In all other cases it is not checked. */
+ * this check calculates only a lower limit: all copper has the ambient temperature, and the
+ * plating of a hole is 0.2 mm thick. That is thicker than any real plating. Holes up to 0.4 mm
+ * are full of copper then. A real board has a higher drop. If the lower limit is above the
+ * limit of the obligation, the rule fails. In all other cases it is not checked. */
 
 enum {
-    /* The solution of calc_copper.h stops at this number of squares. For a track of 30 mm, the
-     * lower limit is then 1 % to 11 % too low, and the solution needs 0.15 s to 0.25 s. With four
-     * times more squares, it is 0.5 % to 5 % too low, but the solution needs 5 s. */
+    /* The solution of calc_copper.h stops at this number of squares. For a track of 30 mm x
+     * 1 mm, the lower limit is then 1 % to 11 % too low, and the solution needs 0.15 s to 0.25 s.
+     * With four times more squares, it is 0.5 % to 5 % too low, but the solution needs 5 s. A
+     * narrow and long track has only a few squares in its width: see the page of these rules. */
     SQUARES = 16000,
     /* The size of the first squares is a multiple of this. The density in such a window has no
      * use here. */
@@ -227,12 +229,20 @@ static double solve_net(CpMeasure *m, const Load *load)
 
 /* ---- The path ----------------------------------------------------------------------------- */
 
+/* The drop between two pads of one net. */
 typedef struct {
-    double drop;  /* The sum of all nets, in volts. */
-    double most;  /* The largest one of a net. */
-    uint32_t net; /* The net with the largest one. */
+    double drop; /* In volts. */
+    uint32_t net;
     CpBoardRef pads[2];
     CpMeasureNeck neck;
+    uint32_t chain; /* The first pair that connects to this one. */
+    bool certain;   /* The current goes through all pairs of the chain, one after the other. */
+} Pair;
+
+/* All nets of the path. */
+typedef struct {
+    Pair pairs[CP_MEASURE_CURRENT_NETS];
+    uint32_t count;
 } Path;
 
 /* Add one net of the path. With more than two pads, use the two with the narrowest copper: the
@@ -244,13 +254,14 @@ static bool add_net(CpMeasure *m, uint32_t net, const Load *load, Path *path)
         return false;
     }
     const CpMeasureTie tie = *cp_measure_narrowest_tie(&m->passages);
-    CpMeasureNeck neck;
-    cp_measure_passage_neck(m, tie.passage, &neck);
+    Pair pair = {.net = net, .chain = path->count, .certain = true,
+                 .pads = {m->passages.ends[tie.one].pad, m->passages.ends[tie.two].pad}};
+    cp_measure_passage_neck(m, tie.passage, &pair.neck);
     if (!draw_net(m, net, &tie)) {
         return false;
     }
-    const double drop = solve_net(m, load);
-    if (drop < 0.0) {
+    pair.drop = solve_net(m, load);
+    if (pair.drop < 0.0) {
         const CpCalcResult *result = &m->flow->answer.drop[1];
         cp_measure_incomplete(m, "The calculation of the voltage in ");
         cp_measure_say_net(m, net);
@@ -261,35 +272,116 @@ static bool add_net(CpMeasure *m, uint32_t net, const Load *load, Path *path)
         cp_measure_say(m, ".");
         return false;
     }
-    if (drop > path->most || path->net == CP_BOARD_NONE) {
-        path->most = drop;
-        path->net = net;
-        path->pads[0] = m->passages.ends[tie.one].pad;
-        path->pads[1] = m->passages.ends[tie.two].pad;
-        path->neck = neck;
-    }
-    path->drop += drop;
+    path->pairs[path->count] = pair;
+    path->count++;
     return true;
 }
 
-static void say_path(CpMeasure *m, const Path *path, const Load *load)
+/* ---- Pairs one after the other ------------------------------------------------------------ */
+
+/* The current goes from a net through a part to the next net. So two pairs are one after the
+ * other if both have a pad of the same part. This is certain only for a chain: no part has more
+ * than two of the pairs, and the chain is no ring. The drops of a chain add up. If it is not
+ * certain, the largest drop of one net is still a lower limit. */
+
+/* The number of other pairs with a pad of the same part as this end. All of them get the same
+ * number of the chain. */
+static uint32_t join_end(const CpMeasure *m, Path *path, uint32_t pair, uint32_t end)
+{
+    const uint32_t part = m->index->pads[path->pairs[pair].pads[end].index].footprint;
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < 2U * path->count; ++i) {
+        const Pair *other = &path->pairs[i / 2U];
+        const uint32_t chains[2] = {path->pairs[pair].chain, other->chain};
+        if (i / 2U == pair || m->index->pads[other->pads[i % 2U].index].footprint != part) {
+            continue;
+        }
+        count++;
+        for (uint32_t k = 0U; k < path->count; ++k) {
+            Pair *next = &path->pairs[k];
+            next->chain = next->chain == chains[1] ? chains[0] : next->chain;
+        }
+    }
+    return count;
+}
+
+static void find_chains(const CpMeasure *m, Path *path)
+{
+    uint32_t open[CP_MEASURE_CURRENT_NETS] = {0U};
+    bool shared[CP_MEASURE_CURRENT_NETS] = {false};
+    for (uint32_t i = 0U; i < 2U * path->count; ++i) {
+        const uint32_t others = join_end(m, path, i / 2U, i % 2U);
+        open[i / 2U] += others == 0U ? 1U : 0U;
+        shared[i / 2U] = (bool)(shared[i / 2U] || others > 1U);
+    }
+    for (uint32_t i = 0U; i < path->count; ++i) {
+        uint32_t ends = 0U;
+        for (uint32_t k = 0U; k < path->count; ++k) {
+            const bool same = (bool)(path->pairs[k].chain == path->pairs[i].chain);
+            ends += same ? open[k] : 0U;
+            path->pairs[i].certain = (bool)(path->pairs[i].certain && !(same && shared[k]));
+        }
+        path->pairs[i].certain = (bool)(path->pairs[i].certain && ends == 2U);
+    }
+}
+
+/* A drop that adds up. worst is its largest pair, and count is the number of its pairs. */
+typedef struct {
+    double drop;
+    uint32_t worst;
+    uint32_t count;
+} Sum;
+
+/* The drop of a pair, with all other pairs of its chain. */
+static Sum add_chain(const Path *path, uint32_t first)
+{
+    const Pair *start = &path->pairs[first];
+    Sum sum = {start->drop, first, 1U};
+    for (uint32_t i = 0U; i < path->count && start->certain; ++i) {
+        const Pair *next = &path->pairs[i];
+        if (i != first && next->chain == start->chain) {
+            sum.drop += next->drop;
+            sum.worst = next->drop > path->pairs[sum.worst].drop ? i : sum.worst;
+            sum.count++;
+        }
+    }
+    return sum;
+}
+
+/* The largest drop. There must be a pair. */
+static Sum find_sum(const Path *path)
+{
+    Sum best = add_chain(path, 0U);
+    for (uint32_t i = 1U; i < path->count; ++i) {
+        const Sum next = add_chain(path, i);
+        best = next.drop > best.drop ? next : best;
+    }
+    return best;
+}
+
+static void say_path(CpMeasure *m, const Path *path, const Sum *sum, const Load *load)
 {
     const CpBoardRef none = {CP_BOARD_KIND_NONE, 0U};
-    const CpMeasurePlace place = {cp_measure_middle(path->neck.from, path->neck.to),
-                                  path->neck.layer, none, none};
+    const Pair *worst = &path->pairs[sum->worst];
+    const CpMeasurePlace place = {cp_measure_middle(worst->neck.from, worst->neck.to),
+                                  worst->neck.layer, none, none};
     cp_measure_say(m, "With ");
     cp_measure_say_value(m, (int64_t)llround(load->current / scale), " A");
     cp_measure_say(m, " and all copper at ");
     cp_measure_say_value(m, (int64_t)llround(load->ambient / scale), " degC");
     cp_measure_say(m, ", the voltage drop is at least ");
-    cp_measure_say_value(m, (int64_t)floor(path->drop / scale), " V");
+    cp_measure_say_value(m, (int64_t)floor(sum->drop / scale), " V");
     cp_measure_say(m, ". The largest part is in ");
-    cp_measure_say_net(m, path->net);
+    cp_measure_say_net(m, worst->net);
     cp_measure_say(m, " between ");
-    cp_measure_say_object(m, path->pads[0]);
+    cp_measure_say_object(m, worst->pads[0]);
     cp_measure_say(m, " and ");
-    cp_measure_say_object(m, path->pads[1]);
+    cp_measure_say_object(m, worst->pads[1]);
     cp_measure_say(m, ".");
+    if (sum->count < path->count) {
+        cp_measure_say(m, "The drops of all nets are not added, because the paths in these nets "
+                          "are not one chain of parts.");
+    }
     cp_measure_place(m, &place);
 }
 
@@ -299,7 +391,7 @@ void cp_measure_voltage_drop(CpMeasure *m)
     const Load load = {cp_measure_read_current(m) * scale,
                        ambient != NULL ? (double)ambient->value * scale : 0.0};
     CpMeasureCurrentNets list;
-    Path path = {.drop = 0.0, .most = 0.0, .net = CP_BOARD_NONE};
+    Path path = {.count = 0U};
     if (ambient == NULL || !(load.current > 0.0)) {
         cp_measure_incomplete(m, ambient == NULL
                               ? "The obligation gives no ambient temperature." : "");
@@ -316,13 +408,15 @@ void cp_measure_voltage_drop(CpMeasure *m)
     for (uint32_t i = 0U; i < list.count; ++i) {
         (void)add_net(m, list.nets[i], &load, &path);
     }
-    if (path.net == CP_BOARD_NONE) {
+    if (path.count == 0U) {
         return;
     }
-    const int64_t value = (int64_t)floor(fmin(path.drop / scale, 1e18));
+    find_chains(m, &path);
+    const Sum sum = find_sum(&path);
+    const int64_t value = (int64_t)floor(fmin(sum.drop / scale, 1e18));
     const CpMeasureRange range = {value, value, 0};
     cp_measure_value(m, range);
-    say_path(m, &path, &load);
+    say_path(m, &path, &sum, &load);
     cp_measure_incomplete(m, "The real drop is higher, because the current heats the copper. The "
                              "check does not calculate this temperature: it needs the cooling of "
                              "the board, and neither the board file nor the obligation gives it.");

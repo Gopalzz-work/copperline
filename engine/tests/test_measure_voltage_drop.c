@@ -218,6 +218,68 @@ static void test_two_nets(void)
     CHECK(mt_note_has(item, "The largest part is in VF between"), "the narrow net");
 }
 
+/* J2 also uses VIN before the fuse. The way from J1 to J2 has the narrowest copper of VIN, but
+ * its current does not go through the fuse. So the drops of the two nets do not add up. */
+static void test_other_branch(void)
+{
+    mt_board();
+    ct_clear();
+    ct_part("J1", ct_at(10.0, 10.0), ct_at(2.0, 2.0), "VIN");
+    ct_part("J2", ct_at(30.0, 30.0), ct_at(2.0, 2.0), "VIN");
+    mt_two_pads("F1", "3A", ct_at(32.0, 10.0), 0, "VIN", "VF");
+    ct_part("U1", ct_at(54.0, 10.0), ct_at(2.0, 2.0), "VF");
+    ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(31.2, 10.0), 1.0);
+    ct_track("T2", "F.Cu", ct_at(31.2, 10.0), ct_at(30.0, 30.0), 0.99);
+    ct_net("VF");
+    ct_track("T3", "F.Cu", ct_at(32.8, 10.0), ct_at(54.0, 10.0), 1.0);
+    ct_write();
+    CHECK(mt_open(), "open the board");
+    /* The pads end at 11, 30.8, 33.2 and 53 mm, and at y = 29 mm. */
+    const double first = 3.0 * resistance(19.8, 0.035, 40.0);
+    const double branch = 3.0 * resistance(19.0, 0.99 * 0.035, 40.0);
+    const uint32_t item = drop_item("S:=VIN S:=VF", (Load){3, 100000});
+    CHECK(is_below(item, first + branch, first + branch), "the narrow way in VIN");
+    CHECK(mt_note_has(item, "are not one chain of parts"), "no sum");
+    /* With names, the path is known: it goes through the fuse. */
+    CHECK(is_below(drop_item("S:J1.1 V:F1 V:U1.1", (Load){3, 100000}), 2.0 * first, 2.0 * first),
+          "the sum of both nets");
+}
+
+/* A part with a pad on each net. The pads are 5 mm below each other. */
+static void wide_part(const char *name, double x, const char *third)
+{
+    const char *const nets[3] = {"VIN", "GND", third};
+    mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid %s) (at %.1f 10)\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n", name, x, name);
+    for (int i = 0; i < 3; ++i) {
+        mt_add("(pad \"%d\" smd rect (at 0 %d) (size 2 2) (layers \"F.Cu\") (net \"%s\"))\n",
+               i + 1, 5 * i, nets[i]);
+    }
+    mt_add(")\n");
+}
+
+/* The current goes to P2 and back. Both nets are between the same two parts, so it is not clear
+ * if one current goes through both. A third net at P1 gives no order too. The largest drop is
+ * that of the narrow track in GND. */
+static void test_no_chain(void)
+{
+    static const char *const objects[2] = {"S:=VIN S:=GND", "S:=VIN S:=GND S:=VF"};
+    const double most = resistance(28.0, 0.7 * 0.035, 40.0);
+    mt_board();
+    wide_part("P1", 10.0, "VF");
+    wide_part("P2", 40.0, "OUT");
+    ct_part("J3", ct_at(40.0, 40.0), ct_at(2.0, 2.0), "VF");
+    mt_track("F.Cu", ct_at(10.0, 10.0), ct_at(40.0, 10.0), 1 * MM, "VIN");
+    mt_track("F.Cu", ct_at(10.0, 15.0), ct_at(40.0, 15.0), 700 * UM, "GND");
+    mt_track("F.Cu", ct_at(10.0, 20.0), ct_at(40.0, 40.0), 1 * MM, "VF");
+    CHECK(mt_open(), "open the board");
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t item = drop_item(objects[i], (Load){1, 100000});
+        CHECK(is_below(item, most, most) && mt_note_has(item, "The largest part is in GND"),
+              "the largest drop of one net");
+    }
+}
+
 /* ---- No result ------------------------------------------------------------------------------- */
 
 static bool has_no_value(uint32_t item, const char *reason)
@@ -265,15 +327,25 @@ static void test_no_thickness(void)
                        "does not give the thickness of each copper layer"), "no thickness");
 }
 
-void test_voltage_drop(void)
+void test_measure_voltage_drop(void)
 {
     test_track();
     test_vias();
     test_long_holes();
     test_arc();
+    test_other_branch();
+}
+
+void test_measure_voltage_pour(void)
+{
     test_third_pad();
     test_pour();
     test_two_nets();
+    test_no_chain();
+}
+
+void test_measure_voltage_none(void)
+{
     test_no_result();
     test_no_thickness();
 }

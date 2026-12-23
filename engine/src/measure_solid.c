@@ -258,18 +258,33 @@ static CpGeomStatus fill_mesh(CpMeasure *m, const CpMeasureAreas *areas, const C
     return status;
 }
 
+/* cp_measure_is_closed reads the objects in these boxes. An answer with a mesh from before
+ * depends on them too. */
+static void read_holes(CpMeasure *m, const CpMeasureCover *cover, bool hatched)
+{
+    if (hatched) {
+        cp_measure_say_hatched(m);
+    }
+    const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
+        cp_measure_reads_area(m, all, m->holes.boxes[i]);
+    }
+}
+
 /* A mesh from before, or a new one, or NULL. */
 static const CpMeasureSolid *find_solid(CpMeasure *m, const CpMeasureAreas *areas, uint32_t pin)
 {
-    CpMeasureCover cover = {.pair = {CP_BOARD_NONE, CP_BOARD_NONE}};
-    if (!cp_measure_cover(m, areas->net, areas->layer, &cover)) {
+    CpMeasureCover cover;
+    if (!cp_measure_cover(m, areas->net, areas->layer, NULL, &cover)) {
         return NULL;
     }
     const CpMeasureCopper *copper = &m->coppers[m->copper_of[areas->net] - 1U];
+    bool hatched = false;
     for (uint32_t i = 0U; i < m->solid_count; ++i) {
         const CpMeasureSolid *old = &m->solids[i];
         if (old->name == copper->name && old->text == copper->text
             && old->round == m->history.round && old->layer == areas->layer && old->pin == pin) {
+            read_holes(m, &cover, old->hatched);
             return old;
         }
     }
@@ -279,6 +294,7 @@ static const CpMeasureSolid *find_solid(CpMeasure *m, const CpMeasureAreas *area
     }
     for (uint32_t i = 0U; i < cover.mesh->hole_count; ++i) {
         (void)cp_measure_is_closed(m, &cover, -(int32_t)i - 1);
+        hatched = (bool)(hatched || cp_measure_hole_hatched(m, i));
     }
     if (m->solid_count >= (uint32_t)CP_MEASURE_SOLIDS
         || m->solid_hole_count > (uint32_t)CP_MEASURE_HOLES / 2U) {
@@ -288,7 +304,7 @@ static const CpMeasureSolid *find_solid(CpMeasure *m, const CpMeasureAreas *area
     CpMeasureSolid *solid = &m->solids[m->solid_count];
     const CpMeasureSolid start = {.name = copper->name, .text = copper->text,
                                   .round = m->history.round, .layer = areas->layer, .pin = pin,
-                                  .first_hole = m->solid_hole_count};
+                                  .first_hole = m->solid_hole_count, .hatched = hatched};
     *solid = start;
     const CpGeomStatus status = fill_mesh(m, areas, cover.mesh, solid);
     if (status != CP_GEOM_OK) {

@@ -508,6 +508,4 @@ void test_measure_current(void)
     test_layer_changes();
     test_current_fix();
     test_current_density();
-    test_voltage_drop();
-    test_current_random();
 }

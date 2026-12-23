@@ -61,9 +61,9 @@ static void test_pour(void)
     const int64_t error = mt_judge(item)->measured.error;
     CHECK(error > 0 && error < 3 * DENSITY, "the error is that of the width");
     CHECK(mt_place_near(item, ct_at(31.0, 20.0), 1 * MM + 1), "the place is the neck");
-    CHECK(mt_note_has(item, "VIN carries 10 A between J1.1 and U1.1. The narrowest copper has a "
-                            "width of 1 mm in a zone of VIN on F.Cu with 0.035 mm of copper. The "
-                            "density there is 285.71 A/mm2."), "the note");
+    CHECK(mt_note_has(item, "VIN carries 10 A between J1.1 and U1.1. The smallest cross-section "
+                            "has a width of 1 mm in a zone of VIN on F.Cu with 0.035 mm of "
+                            "copper. The density there is 285.71 A/mm2."), "the note");
     CHECK(mt_fix(item)[0] == '\0', "no edit makes a pour wider");
     mt_again();
     pour(6.0);
@@ -166,6 +166,42 @@ static void test_two_layers(void)
     CHECK(is_between(item, density(10.0, 0.035 + 0.0175), density(10.0, 0.0175)),
           "the limits with the thickness of each layer");
     CHECK(mt_judge(item)->state == CP_OBL_PASS, "the holes of the pads are no vias");
+    /* The thinnest copper is not the narrowest one. */
+    mt_again();
+    two_tracks("In1.Cu", 1.2);
+    CHECK(mt_open(), "open the board with a wider inner track");
+    CHECK(is_between(item, density(10.0, 0.035 + 1.2 * 0.0175), density(10.0, 1.2 * 0.0175)),
+          "the limits with a wider inner track");
+    CHECK(mt_place_near(item, ct_at(25.0, 11.5), 16 * MM), "the place is the inner track");
+}
+
+/* One path without a branch. The inner track is wider than the track on the top, but it has half
+ * the thickness, so its cross-section is smaller. In the second case, the top is smaller. */
+static void test_thin_layer(void)
+{
+    static const double top[2] = {1.0, 0.5};
+    static const char *const names[2] = {"on In1.Cu with 0.0175 mm", "on F.Cu with 0.035 mm"};
+    const double places[2] = {30.0, 15.0};
+    const int64_t values[2] = {density(7.0, 1.2 * 0.0175), density(7.0, 0.5 * 0.035)};
+    for (int i = 0; i < 2; ++i) {
+        mt_board();
+        ct_clear();
+        ct_part("J1", ct_at(10.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_part("J2", ct_at(50.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(20.0, 10.0), top[i]);
+        ct_track("T2", "In1.Cu", ct_at(20.0, 10.0), ct_at(40.0, 10.0), 1.2);
+        ct_track("T3", "F.Cu", ct_at(40.0, 10.0), ct_at(50.0, 10.0), 2.0);
+        ct_via("V1", ct_at(20.0, 10.0));
+        ct_via("V2", ct_at(40.0, 10.0));
+        ct_write();
+        CHECK(mt_open(), "open the board");
+        const uint32_t item = density_item("S:J1.1 V:J2.1", 7, values[i] / DENSITY - 3);
+        mt_expect(item, CP_OBL_FAIL, values[i], 1);
+        CHECK(mt_judge(item)->measured.error < values[i] / 100, "one path has no range");
+        CHECK(mt_note_has(item, names[i]), "the layer with the smallest cross-section");
+        CHECK(mt_place_near(item, ct_at(places[i], 10.0), 10 * MM), "the place");
+        CHECK(ct_fix(item) == 1U, "only one track is too thin");
+    }
 }
 
 /* A thin track beside a wide one that touches only a corner of the pad. The narrowest place of
@@ -188,6 +224,52 @@ static void test_corner(void)
     const double contact = sqrt(0.1 * 0.1 + 0.3 * 0.3);
     CHECK(found->low + found->error >= density(10.0, contact * 0.035),
           "the contact of the branch counts");
+}
+
+/* U1 is a round pad in an opening of 2.2 mm. Its edge is 0.12 mm in front of the opening. The
+ * line across the opening is in the pad, so the current does not go through it. The smallest
+ * cross-section goes from each corner of the opening to the pad and around the edge of the pad. */
+static void test_pad_in_opening(void)
+{
+    const double radius = 2.0;
+    const double depth = radius - 0.12; /* from the middle of the pad to the corners */
+    const double corner = sqrt(depth * depth + 1.1 * 1.1);
+    const double angle = atan2(1.1, depth) - acos(radius / corner);
+    const double exact = 2.0 * (sqrt(corner * corner - radius * radius) + radius * angle);
+    const CpBoardBox walls[2] = {ct_box(39.9, 30.0, 40.1, 38.9), ct_box(39.9, 41.1, 40.1, 50.0)};
+    for (int i = 0; i < 2; ++i) {
+        const double side = i == 0 ? 1.0 : -1.0;
+        mt_board();
+        ct_clear();
+        mt_plane("VIN", "F.Cu", ct_box(30.0, 30.0, 50.0, 50.0), walls, 2U);
+        mt_add("(footprint \"T:U\" (layer \"F.Cu\") (uuid U1) (at %.6f 40)\n"
+               "(property \"Reference\" \"U1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" smd circle (at 0 0) (size 4 4) (layers \"F.Cu\") (net \"VIN\")"
+               " (uuid U1_1)))\n", 40.0 + side * (0.1 - depth));
+        ct_part("J1", ct_at(40.0 + side * 8.0, 40.0), ct_at(2.0, 16.0), "VIN");
+        CHECK(mt_open(), "open the board");
+        const CpOblMeasurement *found = &mt_judge(density_item("S:=VIN", 10, 200))->measured;
+        const int64_t density_there = density(10.0, exact * 0.035);
+        CHECK(found->has_value && found->low - found->error <= density_there
+              && found->low + found->error >= density_there,
+              "the exact density is between the limits");
+    }
+}
+
+/* The track ends in the pad of U1, which is less high than the track is wide. The copper between
+ * the edge of the track and the edge of the pad is no branch of the path. */
+static void test_track_wider_than_pad(void)
+{
+    mt_board();
+    ct_clear();
+    ct_part("J1", ct_at(10.0, 10.0), ct_at(3.0, 3.0), "VIN");
+    ct_part("U1", ct_at(26.0, 10.0), ct_at(4.0, 1.6), "VIN");
+    ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(24.5, 9.8), 1.7);
+    ct_write();
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = density_item("S:=VIN", 10, 175);
+    mt_expect(item, CP_OBL_PASS, density(10.0, 1.7 * 0.035), 1);
+    CHECK(mt_judge(item)->measured.error < 2 * DENSITY, "one path has no range");
 }
 
 /* Three pads: the path is each way between two of them. The thin track goes only to J3. */
@@ -226,8 +308,9 @@ static void test_branch_of_three(void)
     const int64_t high = density(10.0, 0.1 * 0.035);
     CHECK(found->low + found->error >= high && found->low + found->error < high / 40 * 41,
           "the upper limit has the thin branch");
-    CHECK(mt_note_has(item, "VIN carries 10 A on each path between two pads. The narrowest copper "
-                            "has a width of 0.1 mm"), "the branch is not on the way to J3");
+    CHECK(mt_note_has(item, "VIN carries 10 A on each path between two pads. The smallest "
+                            "cross-section has a width of 0.1 mm"),
+          "the branch is not on the way to J3");
 }
 
 /* ---- Holes ----------------------------------------------------------------------------- */
@@ -408,7 +491,10 @@ void test_current_density(void)
     test_two_tracks();
     test_one_track_at_end();
     test_two_layers();
+    test_thin_layer();
     test_corner();
+    test_pad_in_opening();
+    test_track_wider_than_pad();
     test_three_pads();
     test_branch_of_three();
     test_vias();

@@ -1,5 +1,7 @@
 #include "measure_current.h"
 #include <math.h>
+#include "geom_mesh.h"
+#include "geom_net.h"
 
 /* Edits for the rules of the current: wider tracks, and more vias at a layer change.
  *
@@ -82,11 +84,11 @@ static bool fix_density(CpMeasure *m, double most)
             m->fix.predicted = (int64_t)llround(worst.value);
             return true;
         }
-        /* The upper limit has this error of the width: see measure_density.c. */
-        const double error = 2.0 * (double)CP_GEOM_ROUND_ERROR_NM
-            + 2.0 * (double)CP_GEOM_GRID_ERROR_NM;
         const CpMeasureNarrowest *narrow = &worst.narrow[0];
-        const double wide = ((double)narrow->width - error) * worst.high / most + error;
+        const double copper = (double)m->stack.copper[worst.necks[0].layer];
+        /* The upper limit is the density in the cross-section without its margin. */
+        const double section = (double)narrow->width * copper - worst.margin;
+        const double wide = (section * worst.high / most + worst.margin) / copper;
         const double steps = ceil(wide / (double)STEP);
         if (!narrow->track || narrow->object.kind != CP_BOARD_KIND_TRACK
             || !(steps * (double)STEP < (double)CP_GEOM_MAX_RADIUS_NM)
@@ -108,6 +110,7 @@ typedef struct {
     CpBoardPoint near;
     int32_t size;
     int32_t drill;
+    double width; /* The copper at the via is at least so wide. */
 } NewVia;
 
 /* A via of the layer change gives the size. A plated pad cannot do that, so use another via
@@ -134,7 +137,8 @@ static bool find_size(const CpMeasure *m, const CpMeasureVias *vias, NewVia *via
     return true;
 }
 
-/* The complete hole is in the two pieces of copper. */
+/* The complete hole is in the two pieces of copper, and these are as wide as the way there. In
+ * narrower copper beside the way, a via can be a part of no layer change. */
 static bool is_in_copper(CpMeasure *m, const NewVia *via, CpBoardPoint at)
 {
     const CpGeomShape hole = {&at, 1U, via->drill / 2, false};
@@ -145,7 +149,9 @@ static bool is_in_copper(CpMeasure *m, const NewVia *via, CpBoardPoint at)
         if (mesh == NULL || cp_geom_part_at(mesh, at, &part) != CP_GEOM_OK
             || part != via->parts[i]
             || cp_geom_edge_distance(mesh, &hole, CP_GEOM_EDGE_ANY, &gap) != CP_GEOM_OK
-            || gap.distance == 0) {
+            || gap.distance == 0
+            || cp_geom_circle_at(mesh, cp_geom_tri_best(mesh, at), at, via->width).width
+                < via->width) {
             return false;
         }
     }
@@ -229,7 +235,7 @@ static bool add_vias(CpMeasure *m, const CpMeasureVias *vias, uint32_t missing)
     enum { REACH = GRID * GRID_STEPS + MORE };
     const CpGeomLink first = m->passages.net->links[vias->change.vias[0]];
     NewVia via = {.net = vias->net, .layers = {vias->change.from, vias->change.to},
-                  .near = first.at};
+                  .near = first.at, .width = vias->change.width};
     const CpBoardBox point = {first.at, first.at};
     /* The copper of the board is enough to find a place. */
     cp_measure_trial_end(m);

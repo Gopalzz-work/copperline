@@ -104,21 +104,6 @@ bool cp_measure_is_largest(CpMeasure *m, uint32_t pad, const CpMeasureLargest *b
 /* The point is in the thermal pad. Its pin can have several large pads. */
 bool cp_measure_in_pad(CpMeasure *m, const CpMeasurePad *pad, CpBoardPoint at);
 
-enum {
-    CP_MEASURE_HEAT_VIAS = 256
-};
-
-/* The vias and plated holes with their center in a thermal pad. A new via of a fix has no
- * object. */
-typedef struct {
-    CpBoardRef ref;
-    CpBoardPoint at;
-    uint32_t layers;
-} CpMeasureHeatVia;
-typedef struct {
-    CpMeasureHeatVia list[CP_MEASURE_HEAT_VIAS];
-    uint32_t count;
-} CpMeasureHeatVias;
 bool cp_measure_pad_vias(CpMeasure *m, const CpMeasurePad *pad, CpMeasureHeatVias *vias);
 
 /* The value for an area. more is the size of copper that possibly counts too. */

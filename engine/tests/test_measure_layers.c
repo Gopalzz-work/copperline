@@ -149,6 +149,119 @@ static void test_equal_ways(void)
     CHECK(result->state == CP_OBL_PASS && result->measured.none_found, "no layer change");
 }
 
+/* The way goes from the pad J1 through one via to In1.Cu and to the pad J2. A thin track on another
+ * layer connects the two pads too. Both pads are plated, so the check looks for this way last.
+ * The thin track is no way without a layer change for this current. */
+static void test_thin_bypass(void)
+{
+    static const char *const layers[3] = {NULL, "In2.Cu", "B.Cu"};
+    static const char *const objects[2] = {"S:=VIN", "S:J1.1 V:J2.1"};
+    for (int i = 0; i < 6; ++i) {
+        const char *layer = layers[i / 2];
+        mt_board();
+        ct_clear();
+        ct_plated("J1", ct_at(10.0, 10.0), 2.4, "VIN");
+        ct_plated("J2", ct_at(40.0, 10.0), 2.4, "VIN");
+        ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(20.0, 10.0), 2.0);
+        ct_track("T2", "In1.Cu", ct_at(20.0, 10.0), ct_at(40.0, 10.0), 2.0);
+        ct_via("V1", ct_at(20.0, 10.0));
+        if (layer != NULL) {
+            ct_track("N1", layer, ct_at(10.0, 10.0), ct_at(10.0, 20.0), 0.2);
+            ct_track("N2", layer, ct_at(10.0, 20.0), ct_at(40.0, 20.0), 0.2);
+            ct_track("N3", layer, ct_at(40.0, 20.0), ct_at(40.0, 10.0), 0.2);
+        }
+        mt_expect(count_item(objects[i % 2]), CP_OBL_FAIL, 1 * MM, 0);
+    }
+}
+
+/* V1 and V2 go from the track to the pour at the bottom. An island beside them has one or two
+ * more vias, and a narrow track to the track of the pad. So all of them are in parallel. This is
+ * the same if the vias also meet a pour on In1.Cu. */
+static void test_island(void)
+{
+    for (int i = 0; i < 4; ++i) {
+        const int count = 3 + (i & 1);
+        start();
+        ct_plated("U1", ct_at(40.0, 10.0), 2.0, "VIN");
+        ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(20.0, 10.0), 2.0);
+        ct_track("I1", "F.Cu", ct_at(16.0, 15.0), ct_at(19.0, 15.0), 2.0);
+        ct_track("N1", "F.Cu", ct_at(14.0, 10.0), ct_at(14.0, 15.0), 0.4);
+        ct_track("N2", "F.Cu", ct_at(14.0, 15.0), ct_at(16.0, 15.0), 0.4);
+        ct_via("V1", ct_at(18.0, 10.0));
+        ct_via("V2", ct_at(19.0, 10.0));
+        ct_via("V3", ct_at(18.0, 15.0));
+        if (count == 4) {
+            ct_via("V4", ct_at(19.0, 15.0));
+        }
+        mt_plane("VIN", "B.Cu", ct_box(16.0, 5.0, 42.0, 18.0), NULL, 0U);
+        if (i >= 2) {
+            mt_plane("VIN", "In1.Cu", ct_box(16.0, 5.0, 42.0, 18.0), NULL, 0U);
+        }
+        mt_expect(count_item("S:=VIN"), CP_OBL_PASS, count * MM, 0);
+    }
+}
+
+/* The current goes down through two vias and up through one. The thin track above it has the
+ * same width up to both changes, so the via in it can belong to each of them. The answer is the
+ * smaller number, at each place of the via and in each direction of the tracks. */
+static void test_between(void)
+{
+    for (int i = 0; i < 8; ++i) {
+        const bool mirror = (bool)((i & 1) != 0);
+        const double sign = mirror ? -1.0 : 1.0;
+        const double place = 24.0 + 3.7 * (double)(i / 2);
+        const CpBoardPoint ends[2] = {ct_at(30.0 - sign * 10.0, 10.0),
+                                      ct_at(30.0 + sign * 10.0, 10.0)};
+        mt_board();
+        ct_clear();
+        ct_part("J1", ct_at(30.0 - sign * 20.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_part("U1", ct_at(30.0 + sign * 20.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_track("T1", "F.Cu", ct_at(30.0 - sign * 20.0, 10.0), ends[0], 2.0);
+        ct_track("T2", "In1.Cu", ct_at(30.0 - sign * 11.0, 10.0), ends[1], 2.0);
+        ct_track("T3", "F.Cu", ends[1], ct_at(30.0 + sign * 20.0, 10.0), 2.0);
+        ct_track("N1", "F.Cu", ends[i / 2 % 2], ends[1 - i / 2 % 2], 0.35);
+        ct_via("V1", ct_at(30.0 - sign * 11.0, 10.0));
+        ct_via("V2", ends[0]);
+        ct_via("V3", ends[1]);
+        ct_via("V4", ct_at(place, 10.0));
+        mt_expect(count_item("S:J1.1 V:U1.1"), CP_OBL_FAIL, 1 * MM, 0);
+    }
+}
+
+/* The second layer change needs one more via. The nearest free place is in the thin track, and a
+ * via there does not help. The next one is in the copper that is as wide as the way. */
+static void test_new_via_place(void)
+{
+    uint32_t item = 0U;
+    for (int i = 0; i < 2; ++i) {
+        if (i == 0) {
+            mt_board();
+            ct_clear();
+            ct_track("T1", "F.Cu", ct_at(10.0, 10.0), ct_at(21.0, 10.0), 0.6);
+            ct_track("T2", "In1.Cu", ct_at(19.0, 10.0), ct_at(43.0, 10.0), 0.6);
+            ct_track("T3", "F.Cu", ct_at(40.0, 10.0), ct_at(50.0, 10.0), 0.6);
+            ct_track("N1", "F.Cu", ct_at(21.0, 10.0), ct_at(40.0, 10.0), 0.4);
+            ct_via("V1", ct_at(20.0, 10.0));
+            ct_via("V2", ct_at(21.0, 10.0));
+            ct_via("V3", ct_at(40.0, 10.0));
+        } else {
+            CHECK(ct_fix(item) == 1U, "one new via");
+            mt_again();
+        }
+        ct_part("J1", ct_at(10.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_part("U1", ct_at(50.0, 10.0), ct_at(2.0, 2.0), "VIN");
+        ct_write();
+        CHECK(mt_open(), "open the board");
+        if (i == 0) {
+            item = mt_obligation(CP_OBL_CURRENT_VIA_COUNT, "S:J1.1 V:U1.1", 2 * MM, -1);
+            mt_expect(item, CP_OBL_FAIL, 1 * MM, 0);
+            CHECK(mt_predicted(item) == 2 * MM, "the fix gives two vias");
+        } else {
+            mt_expect(item, CP_OBL_PASS, 2 * MM, 0);
+        }
+    }
+}
+
 void test_layer_changes(void)
 {
     test_three_changes();
@@ -156,4 +269,8 @@ void test_layer_changes(void)
     test_long_way();
     test_dead_layers();
     test_equal_ways();
+    test_thin_bypass();
+    test_island();
+    test_between();
+    test_new_via_place();
 }

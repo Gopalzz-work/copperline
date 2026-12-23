@@ -16,7 +16,7 @@ The thermal pad is the pad of the subject pin, or the largest pad of the part. O
 
 **Fixes** (thermal vias, contact with a plane)
 
-- Move vias of the net from beside the pad into it, if they have no track, are not locked and are not in another pad. Then add new vias with the size of a via of this net. They are in a grid of 1.2 mm, 1.0 mm or via size + 0.2 mm, with the nearest to the center first.
+- Move through vias of the net from beside the pad into it, if they are not locked and connect nothing at their old place: no track, no pad, and no zone that needs this via to reach the zones on the other layers. Then add new vias with the size of a via of this net. They are in a grid of 1.2 mm, 1.0 mm or via size + 0.2 mm, with the nearest to the center first.
 - Each via must be completely in the pad and in the area, and 0.2 mm from other copper on all layers. A fix has at most 8 edits.
 - The new value is measured again with the edits, and it must meet the limit. There is no fix for the copper area, the distance and the temperature.
 

@@ -10,9 +10,11 @@
  *
  * - At least: all of the current goes through the smallest cross-section that divides the two
  *   ends. The density of one of its parts is not below the mean.
- * - At most: no branch has more than all of the current, also not the narrowest one.
+ * - At most: no branch has more than all of the current, also not the thinnest one.
  *
- * Without a second branch at the narrowest place, both limits are the same place. */
+ * Without a second branch at the thinnest place, both limits are the same place. A place is thin
+ * if its width times its thickness is small. So a wide track on an inner layer can be thinner
+ * than a narrow one on the top. */
 
 enum {
     /* A passage can be narrower than the narrowest one that was found by this error. */
@@ -40,58 +42,65 @@ static const CpMeasureTie *ways_of(const CpMeasure *m, const CpMeasureTie *tie)
     return m->passages.end_count > 2U ? NULL : tie;
 }
 
-/* Find the narrowest place of the widest way, and that of all ways. */
+static double thickness_at(const CpMeasure *m, const CpMeasureNeck *neck)
+{
+    return (double)m->stack.copper[neck->layer];
+}
+
+/* The largest thickness of these layers. */
+static double most_thickness(const CpMeasure *m, uint32_t layers)
+{
+    int32_t most = 0;
+    for (uint32_t i = 0U; i < m->stack.copper_count; ++i) {
+        most = ((layers >> i) & 1U) != 0U && m->stack.copper[i] > most ? m->stack.copper[i] : most;
+    }
+    return (double)most;
+}
+
+/* Find the thinnest place of the way with the most copper, and that of all ways. */
 static bool find_places(CpMeasure *m, const CpMeasureTie *tie, CpMeasureDensity *density)
 {
+    const CpMeasureTie *ways = ways_of(m, tie);
+    CpMeasureWaysUse use = {0U, false};
     CpMeasureNeck branch;
     cp_measure_passage_neck(m, tie->passage, &density->necks[0]);
     if (!cp_measure_look_at_neck(m, density->net, &density->necks[0], &density->narrow[0])) {
         return false;
     }
     density->place_count = 1U;
-    const double least = (double)(density->narrow[0].width - density->narrow[0].error);
-    if (!cp_measure_narrow_branch(m, ways_of(m, tie), least - (double)MARGIN, &branch)) {
+    cp_measure_find_ways(m, ways);
+    cp_measure_ways_use(m, density->net, ways, &use);
+    density->holes = use.holes;
+    density->margin = (double)MARGIN * most_thickness(m, use.layers
+                                                      | (1U << density->necks[0].layer));
+    const double least = (double)(density->narrow[0].width - density->narrow[0].error)
+        * thickness_at(m, &density->necks[0]);
+    if (!cp_measure_narrow_branch(m, ways, least - density->margin, &branch)) {
         return true;
     }
     density->necks[1] = density->necks[0];
     density->narrow[1] = density->narrow[0];
     density->necks[0] = branch;
     density->place_count = 2U;
-    density->other = (bool)(ways_of(m, tie) == NULL);
+    density->other = (bool)(ways == NULL);
     return cp_measure_look_at_neck(m, density->net, &branch, &density->narrow[0]);
 }
 
-/* The smallest thickness of the layers of all ways, or 0 if it is not known. */
-static int32_t least_thickness(const CpMeasure *m, uint32_t layers)
-{
-    int32_t least = INT32_MAX;
-    for (uint32_t i = 0U; i < (uint32_t)CP_GEOM_MAX_LAYERS; ++i) {
-        if (((layers >> i) & 1U) != 0U) {
-            const int32_t copper = i < m->stack.copper_count ? m->stack.copper[i] : 0;
-            least = copper < least ? copper : least;
-        }
-    }
-    return least;
-}
-
-/* Set the limits. The last place is on the widest way, and the first one is the narrowest. */
-static void set_limits(const CpMeasure *m, const CpMeasureWaysUse *use, double section,
-                       CpMeasureDensity *density)
+/* Set the limits. The last place is on the way with the most copper, and the first one is the
+ * thinnest of all. section is a cross-section with all of the current, or 0. */
+static void set_limits(const CpMeasure *m, double section, CpMeasureDensity *density)
 {
     const uint32_t last = density->place_count - 1U;
-    const CpMeasureNarrowest *narrow = &density->narrow[0];
-    const double copper = (double)m->stack.copper[density->necks[last].layer];
-    const double least = fmax((double)(narrow->width - narrow->error - (int64_t)MARGIN), 0.0);
-    const double thickness = (double)least_thickness(
-        m, use->layers | (1U << density->necks[last].layer));
+    const double copper = thickness_at(m, &density->necks[last]);
     const double alone = (double)density->narrow[last].width * copper;
-    const double error = (double)(density->narrow[last].error + 2 * (int64_t)MARGIN) * copper;
-    density->holes = use->holes;
+    const double error = (double)density->narrow[last].error * copper + 2.0 * density->margin;
+    density->margin += (double)density->narrow[0].error * thickness_at(m, &density->necks[0]);
     density->low = section > 0.0 ? density_in(density, section) : 0.0;
-    density->high = density_in(density, least * thickness);
+    density->high = density_in(density, (double)density->narrow[0].width
+                                            * thickness_at(m, &density->necks[0])
+                                            - density->margin);
     density->unsure = (bool)(last > 0U || !(section > 0.0) || section > alone + error);
-    density->value = density->unsure ? 0.5 * (density->low + density->high)
-                                     : density_in(density, alone);
+    density->value = density_in(density, alone);
     density->low = fmin(density->low, density->value);
     density->high = fmax(density->high, density->value);
     density->found = true;
@@ -100,10 +109,9 @@ static void set_limits(const CpMeasure *m, const CpMeasureWaysUse *use, double s
 static bool measure_net(CpMeasure *m, uint32_t net, double current, CpMeasureDensity *density)
 {
     const CpMeasureDensity empty = {.net = net, .current = current};
-    CpMeasureWaysUse use = {0U, false};
     CpGeomNet *geom = cp_measure_current_copper(m, net);
     *density = empty;
-    if (geom == NULL || !cp_measure_current_ways(m, net, geom)) {
+    if (geom == NULL || !cp_measure_current_sections(m, net, geom)) {
         return false;
     }
     const CpMeasureTie tie = *cp_measure_narrowest_tie(&m->passages);
@@ -112,8 +120,7 @@ static bool measure_net(CpMeasure *m, uint32_t net, double current, CpMeasureDen
     if (!find_places(m, &tie, density)) {
         return false;
     }
-    cp_measure_ways_use(m, net, ways_of(m, &tie), &use);
-    set_limits(m, &use, cp_measure_section(m, net, &tie), density);
+    set_limits(m, cp_measure_section(m, net, &tie), density);
     return true;
 }
 
@@ -165,8 +172,11 @@ bool cp_measure_find_density(CpMeasure *m, CpMeasureDensity *worst)
             *worst = next;
         }
         worst->low = low;
-        worst->value = fmax(worst->value, low);
+        worst->unsure = (bool)(worst->unsure || low > worst->value);
         worst->holes = holes;
+    }
+    if (worst->unsure) {
+        worst->value = 0.5 * (worst->low + worst->high);
     }
     return worst->found;
 }
@@ -210,7 +220,7 @@ static void say_worst(CpMeasure *m, const CpMeasureDensity *worst)
         cp_measure_say(m, " and ");
         cp_measure_say_object(m, worst->pads[1]);
     }
-    cp_measure_say(m, ". The narrowest copper has ");
+    cp_measure_say(m, ". The smallest cross-section has ");
     say_place(m, &worst->necks[0], &worst->narrow[0]);
     cp_measure_say(m, ".");
     if (worst->unsure) {

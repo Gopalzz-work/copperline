@@ -62,44 +62,28 @@ static bool look_at_side(const CpMeasure *m, uint32_t side, NewVia *via)
     return true;
 }
 
-/* The pads of a part that a fix moves are not in the room, but in CpMeasure.moved. */
-static bool is_free(const CpMeasure *m, const NewVia *via, const CpMeasureNew *copper)
-{
-    enum { CLEARANCE = 200000 };
-    bool good = cp_measure_room_copper(m, copper);
-    for (uint32_t i = 0U; via->want->moved && good && i < m->moved.list.shape_count; ++i) {
-        CpGeomGap gap = {0, {0, 0}, {0, 0}};
-        good = (bool)(m->index->pads[m->moved.pads[i]].net == via->net
-                      || !cp_board_layer_overlap(m->moved.layers[i], copper->layers)
-                      || (cp_geom_distance(copper->shape, &m->moved.shapes[i], &gap) == CP_GEOM_OK
-                          && gap.distance >= (int64_t)CLEARANCE));
-    }
-    return good;
-}
-
-/* Another pad of the net can use the new via as its own one if it is not farther from it. Two
- * new vias also need a space between their holes. */
+/* Another pad of the net can use the new via as its own one if it is not farther from it. */
 static bool is_alone(const CpMeasure *m, const NewVia *via, int64_t space)
 {
-    enum { APART = VIA_WIDTH + 200000 };
     const CpBoardNet *net = &m->index->nets[via->net];
     const CpBoardBox middle = {via->via, via->via};
-    for (uint32_t i = 0U; i < net->pad_count; ++i) {
+    bool alone = true;
+    for (uint32_t i = 0U; alone && i < net->pad_count; ++i) {
         const uint32_t pad = m->index->net_items[net->first_item + i].index;
-        if (pad != via->want->pad && cp_measure_boxes_near(m->index->pads[pad].box, middle,
-                                                              space + (int64_t)VIA_WIDTH / 2)) {
-            return false;
-        }
+        alone = (bool)(pad == via->want->pad
+                       || !cp_measure_boxes_near(m->index->pads[pad].box, middle,
+                                                 space + (int64_t)VIA_WIDTH / 2));
     }
-    for (uint32_t i = 0U; i < m->fix.count; ++i) {
-        const CpBoardPoint apart = cp_measure_apart(m->fix.edits[i].at, via->via);
-        if (m->fix.edits[i].kind == CP_MEASURE_EDIT_VIA
-            && (int64_t)apart.x * apart.x + (int64_t)apart.y * apart.y
-                < (int64_t)APART * APART) {
-            return false;
-        }
-    }
-    return true;
+    return alone;
+}
+
+/* The track does not go over another via or hole of the net: the pad would then use this one. A
+ * pad with a hole of its own has it below its track. */
+static bool is_first(const CpMeasure *m, const NewVia *via, const CpMeasureNew *track)
+{
+    CpMeasureNew strict = *track;
+    strict.keepout = 0U; /* Only a track can touch a via of its net. */
+    return (bool)(m->index->pads[via->want->pad].drill.x > 0 || cp_measure_room_copper(m, &strict));
 }
 
 /* The via and its track are on free places, and the via is on the main area of a ground plane
@@ -113,7 +97,8 @@ static bool is_good(CpMeasure *m, const NewVia *via)
                                   (unsigned)CP_BOARD_KEEPOUT_VIAS};
     const CpMeasureNew track = {&line, cp_measure_layer_set(1U << via->layer), via->net,
                                 (unsigned)CP_BOARD_KEEPOUT_TRACKS};
-    if (!is_free(m, via, &through) || !is_free(m, via, &track)) {
+    if (!cp_measure_room_copper(m, &through) || !cp_measure_room_copper(m, &track)
+        || !is_first(m, via, &track)) {
         return false;
     }
     bool plane = !via->want->plane;
@@ -186,6 +171,21 @@ static bool try_space(CpMeasure *m, NewVia *via, int64_t space)
         }
     }
     return false;
+}
+
+int64_t cp_measure_fix_way(CpMeasure *m, uint32_t pad)
+{
+    /* The errors of a way without that of the places on the rim of the pad: see measure_way.c. */
+    enum { MORE = 8300 };
+    const CpMeasureVia want = {.pad = pad};
+    NewVia via = {.want = &want, .layer = (CpBoardLayer)CP_BOARD_NO_LAYER};
+    CpGeomRim rim = {m->ports[0], (uint32_t)CP_GEOM_MAX_PORTS, 0U, 0};
+    if (!look_at_side(m, 0U, &via)
+        || cp_geom_board_rim(m->index, pad_ref(pad), via.layer, &m->others, &rim) != CP_GEOM_OK) {
+        return 0;
+    }
+    /* The measured length can be larger than the correct one by its error. */
+    return 2 * (rim.error + (int64_t)MORE);
 }
 
 bool cp_measure_fix_via(CpMeasure *m, const CpMeasureVia *want, int64_t *space)

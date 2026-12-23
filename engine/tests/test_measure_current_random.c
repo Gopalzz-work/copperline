@@ -193,9 +193,8 @@ static Expected search_all(const Grid *grid)
 
 /* ---- The comparison ---------------------------------------------------------------------- */
 
-static void compare_width(const Expected *expected)
+static void compare_width(uint32_t item, const Expected *expected)
 {
-    const uint32_t item = mt_obligation(CP_OBL_CURRENT_COPPER_WIDTH, "S:=VIN", 1 * MM, -1);
     const CpOblMeasurement *found = &mt_judge(item)->measured;
     CHECK(found->has_value == (expected->width > 0), "the net has a way");
     CHECK(found->incomplete == expected->open || expected->pads < 2, "the net is open");
@@ -204,9 +203,8 @@ static void compare_width(const Expected *expected)
     }
 }
 
-static void compare_vias(const Expected *expected)
+static void compare_vias(uint32_t item, const Expected *expected)
 {
-    const uint32_t item = mt_obligation(CP_OBL_CURRENT_VIA_COUNT, "S:=VIN", 1 * MM, -1);
     const CpOblMeasurement *found = &mt_judge(item)->measured;
     CHECK(found->has_value == (expected->vias > 0), "the net has a layer change");
     if (found->has_value) {
@@ -294,10 +292,11 @@ typedef struct {
     int equal;
 } Known;
 
-/* The real density is between the two limits. */
-static void compare_density(const Grid *grid, Known *known)
+/* The first two pads with a way. The function gives false if no two pads have one. */
+static bool find_ends(const Grid *grid, int ends[2])
 {
-    int ends[2] = {0, 0};
+    ends[0] = 0;
+    ends[1] = 0;
     for (int i = 0; i < (int)PLACES * (int)PLACES && ends[1] == 0; ++i) {
         const int pair[2] = {i / (int)PLACES, i % (int)PLACES};
         if (pair[0] < pair[1] && grid->pad[pair[0]] && grid->pad[pair[1]]
@@ -306,13 +305,12 @@ static void compare_density(const Grid *grid, Known *known)
             ends[1] = pair[1];
         }
     }
-    if (ends[1] == 0) {
-        return; /* No two pads have a way. */
-    }
-    char objects[32];
-    (void)snprintf(objects, sizeof objects, "S:J%d.1 V:J%d.1", ends[0], ends[1]);
-    const uint32_t item = mt_obligation(CP_OBL_CURRENT_DENSITY, objects, -1, 100 * MM);
-    mt_input(item, CP_OBL_INPUT_CURRENT, 1 * MM);
+    return (bool)(ends[1] != 0);
+}
+
+/* The real density is between the two limits. */
+static void compare_density(const Grid *grid, uint32_t item, const int ends[2], Known *known)
+{
     const CpOblMeasurement *found = &mt_judge(item)->measured;
     const double low = (double)(found->low - found->error) / 1e6;
     const double high = (double)(found->low + found->error) / 1e6;
@@ -321,14 +319,42 @@ static void compare_density(const Grid *grid, Known *known)
     CHECK(low < real * 1.0001 && real < high * 1.0001, "the density is between the limits");
     CHECK(high < 1.0 / (0.5 * 0.035) * 1.02, "no track is narrower");
     if (low >= real * 1.0001 || real >= high * 1.0001) {
-        printf("     %s: %.3f to %.3f, and it is %.3f\n", objects, low, high, real);
+        printf("     J%d to J%d: %.3f to %.3f, and it is %.3f\n", ends[0], ends[1], low, high,
+               real);
     }
     known->high += low > 0.0 ? 0 : 1;
     known->both += low > 0.0 ? 1 : 0;
     known->equal += low > real * 0.98 ? 1 : 0;
 }
 
-void test_current_random(void)
+/* All obligations come before the first result: each new one measures all of them again. */
+static void compare_board(const Grid *grid, uint32_t seed, const Expected *expected, Known *known)
+{
+    const bool same = (bool)(seed % 2U == 0U);
+    /* No track is narrower than 0.5 mm. The other limit starts the search for a correction, which
+     * takes most of the time: one board of five has it. */
+    const int64_t least = seed % 5U == 0U ? 1 * MM : 500 * UM;
+    int ends[2];
+    char objects[32];
+    uint32_t density = 0U;
+    const uint32_t width = mt_obligation(CP_OBL_CURRENT_COPPER_WIDTH, "S:=VIN", least, -1);
+    const uint32_t vias = same
+        ? mt_obligation(CP_OBL_CURRENT_VIA_COUNT, "S:=VIN", 1 * MM, -1) : 0U;
+    if (find_ends(grid, ends)) {
+        (void)snprintf(objects, sizeof objects, "S:J%d.1 V:J%d.1", ends[0], ends[1]);
+        density = mt_obligation(CP_OBL_CURRENT_DENSITY, objects, -1, 100 * MM);
+        mt_input(density, CP_OBL_INPUT_CURRENT, 1 * MM);
+    }
+    compare_width(width, expected);
+    if (density != 0U) {
+        compare_density(grid, density, ends, known);
+    }
+    if (same) {
+        compare_vias(vias, expected);
+    }
+}
+
+void test_measure_current_random(void)
 {
     static Grid grid;
     int changes = 0;
@@ -342,11 +368,7 @@ void test_current_random(void)
         fill_grid(&grid, seed, same);
         CHECK(mt_open(), "open the board");
         const Expected expected = search_all(&grid);
-        compare_width(&expected);
-        compare_density(&grid, &known);
-        if (same) {
-            compare_vias(&expected);
-        }
+        compare_board(&grid, seed, &expected, &known);
         changes += expected.vias > 0 ? 1 : 0;
         many += expected.vias > 1 ? 1 : 0;
         open += expected.open ? 1 : 0;
