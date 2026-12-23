@@ -182,17 +182,10 @@ cp_json_assert_eq("${settings}" "2" "default width of POWER" net_settings
 run("second generation" 0 generate constraints "${model}" --project
   "${base}/project" --output "${base}/second")
 cp_schem_same_files("${base}/first" "${base}/second" "generation")
-# Each file has line feeds only and no path of the test. The report is too long
-# for one regular expression, so examine it in parts.
+# Each file has line feeds only and no path of the test.
 foreach(name IN LISTS names)
-  file(SIZE "${base}/first/${name}" size)
-  set(offset 0)
-  while(offset LESS size)
-    file(READ "${base}/first/${name}" hex OFFSET ${offset} LIMIT 4096 HEX)
-    string(REGEX MATCH "^([0-9a-f][0-9a-f])*0d" carriage "${hex}")
-    cp_assert_eq("${carriage}" "" "${name}: line endings")
-    math(EXPR offset "${offset}+4096")
-  endwhile()
+  cp_schem_find_bytes(carriage "${base}/first/${name}" "0d")
+  cp_assert_eq("${carriage}" "-1" "${name}: line endings")
   file(READ "${base}/first/${name}" text)
   string(FIND "${text}" "${WORK}" at)
   cp_assert_eq("${at}" "-1" "${name}: absolute path")

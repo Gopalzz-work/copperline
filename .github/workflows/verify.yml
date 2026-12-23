@@ -378,7 +378,8 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # engine-fuzz needs 30 seconds for each of 45 modes.
+    timeout-minutes: ${{ matrix.check == 'engine-fuzz' && 45 || 35 }}
     strategy:
       fail-fast: false
       matrix:
