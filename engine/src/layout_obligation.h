@@ -44,12 +44,13 @@ enum {
     CP_OBL_PIN_CAP = 24,
     CP_OBL_NET_CAP = 1024,
     CP_OBL_NAMES_CAP = 4194304,
+    CP_OBL_NAMES_EACH = 65536, /* The names and paths of one obligation. */
     CP_OBL_ID_CAP = 48,
     CP_OBL_PERSON_CAP = 128,
     CP_OBL_REASON_CAP = 512,
     CP_OBL_NUMBER_MAX = 999999, /* The last ID of a project. */
     CP_OBL_FILE_MAX_BYTES = 50331648,
-    CP_OBL_CONTENT_CAP = 196608,
+    CP_OBL_CONTENT_CAP = 262144,
     CP_OBL_SCALE = 1000000
 };
 
@@ -127,7 +128,8 @@ typedef enum {
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
  *   Those that overlap are a slot. Exception: the overlapping holes of the two
- *   vias, or of two adjacent pins, of one pair are no slot for this pair.
+ *   vias, or of two adjacent pins, of one pair are no slot and no edge for this
+ *   pair.
  * - A plane layer has filled copper of all nets together on at least a quarter
  *   of the board. The copper of each net on it is a plane. The reference plane
  *   at a point of a trace is the copper there on the nearest plane layer other
@@ -289,7 +291,8 @@ typedef enum {
      * length here and below is as KiCad measures it for its rule "length". Each
      * net of the obligation, but not a net with CP_OBL_ROLE_REFERENCE, is one
      * member of the group, so a length through a part in series is not
-     * added. */
+     * added. For this rule and each other one that compares nets, a checker
+     * that has only one net to compare sets incomplete. */
     CP_OBL_MATCHING_GROUP_SPREAD,
     /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
@@ -399,11 +402,12 @@ typedef enum {
      * bound. The note gives it. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
     /* A/mm2, max: Highest current density in the path of the current, in all
-     * its parallel branches and in the plating of its vias. The resistance of
-     * each branch gives its part of the current. If the check cannot calculate
-     * this, it is incomplete, also if the plating thickness of the vias is not
-     * known. Use the current as the source of the limit gives it, RMS or
-     * peak. */
+     * its parallel branches and in the plating of its vias. It is the mean over
+     * a full cross-section of a branch, from edge to edge, so the peak at a
+     * sharp corner does not count. The resistance of each branch gives its part
+     * of the current. If the check cannot calculate this, it is incomplete,
+     * also if the plating thickness of the vias is not known. Use the current
+     * as the source of the limit gives it, RMS or peak. */
     CP_OBL_CURRENT_DENSITY,
     /* degC, max: Highest calculated temperature of the copper in the path of
      * the current, from the inputs of this obligation only.
@@ -422,7 +426,7 @@ typedef enum {
      * smaller side of the thermal pad does not count. The clearance hole of one
      * via or pin makes no neck, and a spoke at a plated hole of this pad is
      * also no neck. The note gives the number of vias that connect only through
-     * spokes. CP_OBL_HEAT_TEMPERATURE measures their effect. */
+     * spokes: then also use CP_OBL_HEAT_TEMPERATURE. */
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
@@ -482,9 +486,10 @@ typedef enum {
      * the other side. On its own layer, copper of a net that the part does not
      * have counts, and copper of one side counts in the half of the other side.
      * Copper of the net of a pin without a side counts in the full area, but
-     * not the pads of the part and not one trace from each such pad straight
-     * out of the area. If the obligation names the part and not its pins, the
-     * check is incomplete. */
+     * not the pads of the part and not one trace on its own layer from each
+     * such pad to the nearest edge of the area. If pins of the same net are on
+     * both sides, give these pins no role. If the obligation names the part and
+     * not its pins, the check is incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
@@ -704,12 +709,12 @@ typedef enum {
 
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
- * time. CP_OBL_IMPEDANCE_TRACE_WIDTH always needs it. After a change of the
- * stackup, or if the stackup is not known, the limit is outdated. It is 0 for
- * all other limits. A limit or an input never comes from a measurement of the
- * current layout, because an edit does not end it. The only exception is the
- * position of a part that a person locked. The set writes origin and withdrawn,
- * so a caller leaves them 0. */
+ * time. Each calculated CP_OBL_IMPEDANCE_TRACE_WIDTH needs it. After a change
+ * of the stackup, or if the stackup is not known, the limit is outdated. It is
+ * 0 for all other limits. A limit or an input never comes from a measurement
+ * of the current layout, because an edit does not end it. The only exception
+ * is the position of a part that a person locked. The set writes origin and
+ * withdrawn, so a caller leaves them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
@@ -795,13 +800,15 @@ typedef struct {
  * has_accepted, it covers a failure with all values from accepted_low to
  * accepted_high. With accepts_absent, it covers the failure
  * CP_OBL_REASON_ABSENT and nothing else. Without these two, it covers a missing
- * check only. It never covers a violation that KiCad reports. The values must
- * be in this range also with their stated error. A waiver of a failure needs a
- * complete measurement: it has no effect with skipped, object_missing,
- * incomplete, estimate or outside_model, or if examined is 0, because a worse
- * value is then possible. Complete the check first. If this is not possible,
- * the obligation needs another limit, or an engineer removes it for this
- * design. Both hashes are 0 for the other kinds. */
+ * check only, and then also the KiCad proof that is missing. A waiver of a
+ * failure does not cover a missing KiCad proof. It never covers a violation
+ * that KiCad reports. The values must be in this range also with their stated
+ * error. A waiver of a failure needs a complete measurement: it has no effect
+ * with skipped, object_missing, incomplete, estimate or outside_model, or if
+ * examined is 0, because a worse value is then possible. Complete the check
+ * first. If this is not possible, the obligation needs another limit, or an
+ * engineer removes it for this design. Both hashes are 0 for the other kinds.
+ * */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
@@ -886,7 +893,9 @@ struct CpOblSet {
 
 struct CpLayoutProfile; /* See layout_profile.h. */
 
-/* Make an empty set. This is necessary before each other call. */
+/* Make an empty set. This is necessary before each other call. A new set must
+ * be zero before the first call, as static storage is: change continues, so
+ * that no result from before this call counts later. */
 void cp_obl_init(CpOblSet *set);
 
 /* Add one obligation. If the set has one with the same rule and objects, give
@@ -901,7 +910,8 @@ void cp_obl_init(CpOblSet *set);
  * The result is then advisory, as after cp_obl_withdraw_limit. Thus give all
  * limits and inputs of one origin for one obligation in one draft. statement
  * and unconfirmed come from the handoff, or else from the engine, or else from
- * an agent. match comes from the engine, or else in the same order.
+ * an agent. match comes from the engine, or else in the same order. The labels
+ * of the objects come from the same origin as statement.
  *
  * A draft that is equal to the last one of its origin does not change the
  * obligation. A limit that cp_obl_withdraw_limit took back then stays so. A
@@ -910,7 +920,11 @@ void cp_obl_init(CpOblSet *set);
  * about the obligation, also of a removal. An obligation has at most
  * CP_OBL_LIMITS_EACH limits. If a draft is refused for this reason, take back a
  * limit of an agent first, which frees its place. A limit of the design that
- * was replaced or not given any more also frees its place.
+ * was replaced or not given any more also frees its place. The places of
+ * the project, such as CP_OBL_MAX_LIMITS, are free again after a load.
+ *
+ * Two obligations with an equal 64-bit key are refused with key_collision. This
+ * occurs only if somebody made such names.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
@@ -947,7 +961,8 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
 void cp_obl_derive_begin(CpOblSet *set);
 /* Give the current identities of the objects of one obligation, in the order of
  * cp_obl_object. count is CpObligation.object_count. A new identity ends the
- * proof of all decisions about the obligation. */
+ * proof of all decisions about the obligation. Outside a round, a new identity
+ * from this function or from a draft means that the set is not derived. */
 bool cp_obl_derive_identity(CpOblSet *set, uint32_t number,
                             const uint64_t *identities, size_t count,
                             CpError *error);
@@ -978,7 +993,8 @@ bool cp_obl_dispute(CpOblSet *set, uint32_t number, const char *by,
  * that is not mandatory. Each other decision needs the proof of an engineer,
  * and is refused with CP_STATUS_GATE and engineer_required without it. If the
  * set is not derived, a decision with an authority that needs this proof is
- * refused with not_derived, but not the adoption of a profile. */
+ * refused with not_derived, but not the adoption of a profile. Nobody can
+ * accept an obligation with an object whose identity is 0: object_unknown. */
 bool cp_obl_decide(CpOblSet *set, const CpOblDecision *decision,
                    const struct CpLayoutProfile *profile,
                    const CpOblAuthority *authority, CpError *error);
@@ -1031,12 +1047,15 @@ typedef struct {
 } CpOblBoardFacts;
 
 /* One source that was compared. evidence points into the set or the profile,
- * so a change of either one ends it. */
+ * so a change of either one ends it. statement is what a source of the profile
+ * says, or empty. Such a source can have no number: then has_limit is false. */
 typedef struct {
     CpOblSourceKind source;
+    bool has_limit;
     CpOblLimit limit;
     uint64_t stackup;
     const char *evidence;
+    const char *statement;
     bool used;
 } CpOblView;
 
@@ -1185,7 +1204,8 @@ typedef struct {
  * value has its own field, so set each one that applies. A FAIL for something
  * absent or outside the limit comes before incomplete.
  *
- * A violation of KiCad gives FAIL, also when the native value is good. A clean
+ * A violation of KiCad gives FAIL, also when the native value is good, but not
+ * if object_missing says that KiCad could not examine the object. A clean
  * verdict is no value, and it does not change a native FAIL.
  *
  * fix is one JSON value: the edit that would help, ready to send, with its
@@ -1289,12 +1309,16 @@ typedef enum {
     CP_OBL_BLOCK_KICAD_PROOF_MISSING,
     CP_OBL_BLOCK_DECISION_UNPROVEN,
     CP_OBL_BLOCK_DECISION_MISSING,
+    CP_OBL_BLOCK_OBJECT_UNKNOWN,
     CP_OBL_BLOCK_COUNT
 } CpOblBlock;
 
-/* blocks has the number of items for each reason. A mandatory obligation that
- * does not apply blocks until an engineer removes it. approvable means that
- * this check does not prevent an approval. It is never an approval. */
+/* blocks has the number of items for each reason, and first the number of the
+ * first obligation, or 0 if the reason is not about one. For a number without
+ * an obligation, it is the first of them. A mandatory obligation
+ * that does not apply blocks until an engineer removes it, and one with an
+ * object without an identity blocks until a round gives it. approvable means
+ * that this check does not prevent an approval. It is never an approval. */
 typedef struct {
     uint32_t last;    /* The number of the last result. */
     uint32_t change;  /* CpOblSet.change at the start. */
@@ -1311,6 +1335,7 @@ typedef struct {
     bool advisory;
     bool approvable;
     size_t blocks[CP_OBL_BLOCK_COUNT];
+    uint32_t first[CP_OBL_BLOCK_COUNT];
 } CpOblRelease;
 
 /* Collect the results of all obligations. First call cp_obl_release_begin,
@@ -1318,6 +1343,7 @@ typedef struct {
  * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end. A
  * result that is repeated, out of order, for another board or profile, or
  * older than a change of the set, does not count, and a missing result blocks.
+ * After a change of the set before the end, no result counts.
  * design_hash is that of cp_obl_derived for the current design. */
 void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
                           const struct CpLayoutProfile *profile,
