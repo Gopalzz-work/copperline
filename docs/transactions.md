@@ -1,0 +1,83 @@
+# Transactions, recovery and undo
+
+A command that changes several files of a project uses one transaction. The change is complete, or `copperline tx` can put the old files back. The transaction code is in `engine/src/project_tx.c` and `engine/src/tx_*.c`.
+
+## Commands
+
+```text
+copperline tx <project>
+copperline tx <project> --recover <digest>
+copperline tx <project> --checkpoint <name>
+copperline tx <project> --checkpoint <name> --recover <digest>
+```
+
+1. The first form shows the open transaction and all checkpoints. It changes nothing. For each file, it shows its place and what a recovery does with it.
+2. `next` in the report is the exact next command. It contains the digest of the state that the report shows. If the state changes, the digest is refused (`stale_digest`, exit code 4).
+3. `--checkpoint` shows the undo of a finished change.
+
+`<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
+
+The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `transaction`, `checkpoints` and `error`. The exit code is 3 when a file needs a review or when an open transaction stops the command.
+
+A recovery does not restore an approval. `approvals_restored` is always `false`. Review and confirm the project again.
+
+## Files
+
+The state is in `<project>.copperline`, next to the project. KiCad does not see it, and a copy of the project does not contain it.
+
+| Path | Content |
+| --- | --- |
+| `pending/` | The open transaction. There is at most one |
+| `0001/` to `0999/` | The finished transactions (checkpoints) |
+| `prepare-<n>/` | A preparation. It contains copies only, and the project is not changed yet |
+| `*/journal.json` | The paths, actions, SHA-256 hashes and new directories. It does not change after the start |
+| `*/before/<n>` | The old file of entry `n` |
+| `*/after/<n>` | The new file of entry `n`, before it moves into the project or after a recovery |
+| `*/state-applied`, `state-restored`, `state-review` | The markers for the end of a change or a recovery |
+
+Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change needs a free number: it is refused after `0999`.
+
+## Steps of a change
+
+1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable.
+2. Copy the new files to a `prepare-<n>` directory, check their hashes, write the journal, and flush them to the storage device.
+3. Rename the directory to `pending`. This is the start of the transaction. Only one process can do it.
+4. For each file, move the old file to `before`, read it again, and move the new file to its place.
+5. Check all places, write the marker, and rename `pending` to the next number.
+
+No step replaces or deletes the bytes of a project file. Each move refuses an existing destination. A new file on POSIX gets the permission bits of the file that it replaces. If a step fails, the same command puts the moved files back.
+
+## Places and recovery
+
+A recovery finds the place of each file from the files on the disk, not from a log.
+
+| Place | Meaning | Recovery |
+| --- | --- | --- |
+| `before` | The project has the old state | Nothing |
+| `moved` | The old file is in the transaction, and its place is empty | Move the old file back |
+| `after` | The project has the new state | Move the new file out, then move the old file back |
+| `unknown` | The file has other bytes, or it is a link, missing or damaged | Leave it for a person |
+
+A recovery can stop at each step. Run `copperline tx <project>` again, and it continues from the places that it finds. An undo first renames the checkpoint to `pending`, so its interruption is visible too.
+
+When a file is `unknown`, the other files go back and the state is `review`. The old bytes of that file stay in `before` if the change had moved it. The report gives its name there (`stored_as`). If you want the old file, move your file away and put the old file in its place.
+
+An undo of a checkpoint also uses these rules. If you changed one file after the change, the undo restores only the other files. The report shows this before you confirm it.
+
+## Limits
+
+- The project and its parent directory must be on one volume (`different_volume`).
+- A change has at most 256 files and 16 new directories. Two names that differ only in the case of letters are refused.
+- The lock check finds a KiCad editor that has the project open at the start. It does not prevent a later start of KiCad. The hash checks before and after each move find a change of a file, but a program can still write to an open file after its move.
+- A recovery needs a project that Copperline can read. For example, remove a link that was added to the project.
+- Windows has no flush for the names in a directory. After a power failure, the last moves can be missing. The places show this, and the recovery uses them.
+- An empty directory of a deleted file stays in the project.
+
+## Tests
+
+| Test | Proof |
+| --- | --- |
+| `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo |
+| `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, and 400 random projects with random interruptions and work of a person |
+| `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left |
+| `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

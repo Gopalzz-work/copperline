@@ -13,6 +13,7 @@
 #include "schem_cli.h"
 #include "status.h"
 #include "text.h"
+#include "tx_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -46,6 +47,7 @@ static bool write_usage(FILE *out)
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline mcp --root <directory>\n"
+        "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
@@ -54,6 +56,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
+        "Recovery of an interrupted change and undo of a finished change with tx.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -348,6 +351,27 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* Return -1 for another command. */
+static int later_cli(CpContext *context, int argc, char **argv)
+{
+    if (argc >= 3 && cp_text_is(argv[1], "generate")
+        && cp_text_is(argv[2], "schematic")) {
+        return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
+        return cp_mcp_cli_run(argc, argv);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "tx")) {
+        return cp_tx_cli_run(argc, argv, context, stdout);
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (argc >= 2 && cp_text_is(argv[1], "tx-test-apply")) {
+        return cp_tx_cli_test_apply(argc, argv, stdout);
+    }
+#endif
+    return -1;
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -383,12 +407,9 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "generate")
-        && cp_text_is(argv[2], "schematic")) {
-        return cp_schem_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
-        return cp_mcp_cli_run(argc, argv);
+    const int later = later_cli(context, argc, argv);
+    if (later >= 0) {
+        return later;
     }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(context, "usage",
