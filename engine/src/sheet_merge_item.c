@@ -45,39 +45,124 @@ bool cp_merge_needs_decision(const CpMergeItem *item)
                       || item->action == CP_MERGE_CHANGED));
 }
 
-/* Copy a statement in one line. A long one ends with "...". */
+/* A statement in one line. Each white space is one space. */
+typedef struct {
+    const char *text;
+    size_t at;
+    size_t end;
+    bool started;
+    bool gap;
+} Line;
+
+static const char dots[] = "...";
+
+static Line line_of(const CpMergeSide *s, CpMergeSpan span)
+{
+    const Line line = {s->text, span.start, span.end, false, false};
+    return line;
+}
+
+static bool next_byte(Line *line, char *out)
+{
+    for (; line->at < line->end; line->at++) {
+        const char c = line->text[line->at];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            line->gap = line->started;
+            continue;
+        }
+        if (line->gap && c != ')') {
+            line->gap = false;
+            *out = ' ';
+            return true;
+        }
+        line->gap = false;
+        line->started = true;
+        line->at++;
+        *out = c;
+        return true;
+    }
+    return false;
+}
+
+static bool is_inner(char c)
+{
+    return (bool)(((unsigned char)c & 0xC0U) == 0x80U);
+}
+
+/* Go to this byte, and then to the start of a character. */
+static void skip_bytes(Line *line, size_t count)
+{
+    char c = '\0';
+    for (size_t i = 0U; i < count && next_byte(line, &c); ++i) {
+        /* The byte is before the window. */
+    }
+    for (size_t i = 0U; i < 4U; ++i) {
+        Line probe = *line;
+        if (!next_byte(&probe, &c) || !is_inner(c)) {
+            return;
+        }
+        *line = probe;
+    }
+}
+
+/* Copy the line from this byte. "..." shows each end that is cut. */
+static void copy_window(char *out, size_t cap, Line line, size_t start) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t used = 0U;
+    char c = '\0';
+    if (start > 0U) {
+        skip_bytes(&line, start);
+        (void)cp_copy(out, cap, dots);
+        used = sizeof dots - 1U;
+    }
+    while (used + 1U < cap && next_byte(&line, &c)) {
+        out[used] = c;
+        used++;
+    }
+    out[used] = '\0';
+    if (!next_byte(&line, &c)) {
+        return;
+    }
+    used = used < cap - sizeof dots ? used : cap - sizeof dots;
+    while (used > 0U && is_inner(out[used])) {
+        used--;
+    }
+    (void)cp_copy(&out[used], cap - used, dots);
+}
+
 static void copy_line(char *out, size_t cap, const CpMergeSide *s,
                       CpMergeSpan span)
 {
-    static const char dots[] = "...";
-    size_t used = 0U;
-    size_t i = span.start;
-    bool space = false;
-    while (i < span.end) {
-        const char c = s->text[i];
-        uint32_t code = 0U;
-        const size_t bytes = cp_utf8_next(&s->text[i], span.end - i, &code);
-        const size_t step = bytes == 0U ? 1U : bytes;
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-            space = true;
-            i++;
-            continue;
+    copy_window(out, cap, line_of(s, span), 0U);
+}
+
+/* The first byte that is different, or SIZE_MAX for equal lines. */
+static size_t first_difference(Line left, Line right)
+{
+    char a = '\0';
+    char b = '\0';
+    const size_t end = left.end - left.at + right.end - right.at;
+    for (size_t i = 0U; i <= end; ++i) {
+        const bool more = next_byte(&left, &a);
+        if (next_byte(&right, &b) != more || (more && a != b)) {
+            return i;
         }
-        const bool gap = (bool)(space && used > 0U && c != ')');
-        if (used + step + (gap ? 1U : 0U) + sizeof dots > cap) {
-            (void)cp_copy(&out[used], cap - used, dots);
-            return;
+        if (!more) {
+            break;
         }
-        out[used] = ' ';
-        used += gap ? 1U : 0U;
-        space = false;
-        for (size_t k = 0U; k < step; ++k) {
-            out[used + k] = s->text[i + k];
-        }
-        used += step;
-        i += step;
     }
-    out[used] = '\0';
+    return SIZE_MAX;
+}
+
+static bool is_long(Line line)
+{
+    char c = '\0';
+    for (size_t i = 0U; i + 1U < (size_t)CP_MERGE_TEXT_CAP; ++i) {
+        if (!next_byte(&line, &c)) {
+            return false;
+        }
+    }
+    return next_byte(&line, &c);
 }
 
 static void copy_words(char *out, size_t cap, const CpMergeSide *s,
@@ -104,6 +189,10 @@ static void name_attribute(char *out, size_t cap, const CpMergeSide *s, // NOLIN
     if (box != NULL && cp_merge_span_is(s, box->word, "property")) {
         copy_words(out, cap, s, box->name, "");
         dot = ".";
+    } else if (node->kind == (uint8_t)CP_NODE_GROUP && node->name.end != 0U) {
+        copy_words(out, cap, s, node->word, "");
+        copy_words(out, cap, s, node->name, " ");
+        return;
     } else if (box != NULL && cp_merge_span_is(s, box->word, "pin")) {
         const bool numbered = (bool)(object->class_of
                                      != (uint8_t)CP_MERGE_SHEET);
@@ -197,13 +286,50 @@ static void name_object(const CpMergeSide *s, const CpMergeObject *object,
     }
 }
 
+/* The part of a long text of one revision that a person must see: the start of
+ * its own change, or else that of the other revision. */
+static size_t window_of(const Line lines[3], const bool present[3], size_t i)
+{
+    const size_t context = (size_t)CP_MERGE_TEXT_CAP / 4U;
+    const size_t base = present[CP_SIDE_BASELINE] ? (size_t)CP_SIDE_BASELINE
+        : (size_t)(CP_SIDE_CURRENT + CP_SIDE_PROPOSED) - i;
+    size_t first = present[base] ? first_difference(lines[base], lines[i])
+                                 : SIZE_MAX;
+    for (size_t k = 0U; k < 3U && first == SIZE_MAX; ++k) {
+        first = present[k] ? first_difference(lines[i], lines[k]) : SIZE_MAX;
+    }
+    return first == SIZE_MAX || first < context ? 0U : first - context;
+}
+
+static void show_texts(const CpMergeWork *work, const CpMergeTriple *at,
+                       CpMergeItem *item)
+{
+    char *const texts[3] = {item->baseline, item->current, item->proposed};
+    Line lines[3];
+    bool present[3];
+    for (size_t i = 0U; i < 3U; ++i) {
+        const CpMergeSpan none = {0U, 0U};
+        const CpMergeObject *object = at->object[i];
+        const CpMergeNode *node = object == NULL ? NULL : at->node[i];
+        present[i] = (bool)(node != NULL || (object != NULL && at->whole));
+        lines[i] = line_of(side_of(work, i), !present[i] ? none
+            : (node != NULL ? node->span : object->span));
+    }
+    for (size_t i = 0U; i < 3U; ++i) {
+        if (present[i]) {
+            copy_window(texts[i], (size_t)CP_MERGE_TEXT_CAP, lines[i],
+                        is_long(lines[i]) ? window_of(lines, present, i)
+                                          : 0U);
+        }
+    }
+}
+
 /* The names come from the current file, or else from the proposal. */
 static void describe(const CpMergeWork *work, const CpMergeTriple *at,
                      CpMergeItem *item)
 {
     static const size_t order[3] = {CP_SIDE_BASELINE, CP_SIDE_PROPOSED,
                                     CP_SIDE_CURRENT};
-    char *const texts[3] = {item->baseline, item->current, item->proposed};
     (void)cp_copy(item->file, sizeof item->file, work->file);
     for (size_t k = 0U; k < 3U; ++k) {
         const size_t i = order[k];
@@ -219,11 +345,8 @@ static void describe(const CpMergeWork *work, const CpMergeTriple *at,
                            node);
             name_instance(item->instance, sizeof item->instance, s, node);
         }
-        if (node != NULL || at->whole) {
-            copy_line(texts[i], (size_t)CP_MERGE_TEXT_CAP, s,
-                      node != NULL ? node->span : object->span);
-        }
     }
+    show_texts(work, at, item);
 }
 
 static CpMergeDecision choose(CpMergeChoices *choices, const char *id)

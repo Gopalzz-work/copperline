@@ -242,6 +242,76 @@ evaluate("connection kept" 0 ready_for_confirmation ${from_plan}
 string(FIND "${out}" "\"needs_decision\":true" at)
 cp_assert_eq("${at}" "-1" "connection kept: other decisions")
 
+# The same connection is lost when the proposal moves the channel. The decision
+# about a new part on the other sheet is not a decision about this connection.
+file(REMOVE_RECURSE "${base}/newer")
+file(COPY "${before}/" DESTINATION "${base}/newer")
+move_sheet("${base}/newer/${left}")
+file(READ "${project}/${right}" text)
+string(FIND "${text}" "(reference \"R301\")" end)
+string(SUBSTRING "${text}" 0 ${end} head)
+string(FIND "${head}" "\n\t(symbol\n" start REVERSE)
+string(SUBSTRING "${text}" ${start} -1 part)
+string(FIND "${part}" "\n\t)\n" end)
+math(EXPR end "${end} + 3")
+string(SUBSTRING "${part}" 0 ${end} part)
+string(REPLACE "\"R301\"" "\"R900\"" part "${part}")
+string(REGEX REPLACE "\\(uuid \"[0-9a-f]+-" "(uuid \"aaaaaaaa-" part "${part}")
+string(REGEX REPLACE "\\(at ([0-9])" "(at 1\\1" part "${part}")
+append_statement("${project}/${right}" "${part}")
+evaluate("lost connection" 3 blocked --baseline "${before}"
+  --proposed "${base}/newer" --scope "${left}")
+set(keep "")
+foreach(list IN ITEMS items changed_connections)
+  cp_json_length("${out}" count ${list})
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    string(JSON item GET "${out}" ${list} ${index} id)
+    string(JSON class ERROR_VARIABLE ignored GET "${out}" ${list} ${index}
+      needs_decision)
+    if(NOT class STREQUAL "OFF")
+      list(APPEND keep --keep "${item}")
+    endif()
+  endforeach()
+endforeach()
+evaluate("lost connection, all kept" 3 blocked --baseline "${before}"
+  --proposed "${base}/newer" --scope "${left}" ${keep})
+cp_json_assert_eq("${out}" "0" "lost connection" open_decisions)
+cp_json_assert_eq("${out}" "merge_breaks_connections" "lost connection"
+  blocked_by)
+
+# The person takes the proposal for the new part itself. Its connections are then
+# lost because of this decision, and the report names the pins.
+file(REMOVE_RECURSE "${project}" "${preview}")
+file(COPY "${before}/" DESTINATION "${project}")
+append_statement("${project}/${right}" "${part}")
+evaluate("own part" 3 needs_reconciliation ${from_plan} --scope "${right}")
+cp_json_assert_eq("${out}" "1" "own part" open_decisions)
+cp_json_assert_eq("${out}" "R900" "own part" items 0 reference)
+cp_json_assert_eq("${out}" "correct" "own part" connections result)
+string(JSON item GET "${out}" items 0 id)
+evaluate("own part taken away" 0 ready_for_confirmation ${from_plan}
+  --scope "${right}" --take "${item}")
+cp_json_assert_eq("${out}" "decided" "own part" connections result)
+cp_json_assert_eq("${out}" "R900 1, R900 2" "own part" connections
+  first_decided_pins)
+
+# A variant in which the person does not fit a part needs a decision, also after
+# KiCad wrote the sheet.
+file(REMOVE_RECURSE "${project}" "${preview}")
+file(COPY "${before}/" DESTINATION "${project}")
+file(READ "${project}/${left}" text)
+string(REGEX REPLACE "(\\(reference \"R201\"\\)[ \r\n\t]*\\(unit 1\\))"
+  "\\1 (variant (name \"LowCost\") (dnp yes))" changed "${text}")
+if(changed STREQUAL text)
+  cp_fail("R201 has no instance")
+endif()
+file(WRITE "${project}/${left}" "${changed}")
+kicad("save the variant" sch upgrade --force "${project}/${left}")
+evaluate("variant" 3 needs_reconciliation ${from_plan} --scope "${right}")
+cp_json_assert_eq("${out}" "1" "variant" open_decisions)
+cp_json_assert_eq("${out}" "variant LowCost" "variant" items 0 attribute)
+
 # A direct edit of the fitted state, and its undo.
 file(REMOVE_RECURSE "${project}" "${preview}")
 file(COPY "${before}/" DESTINATION "${project}")

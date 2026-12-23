@@ -14,7 +14,7 @@ It has three inputs: the accepted baseline, the current file and the proposal. I
 
 An object is known by its UUID, and an embedded symbol definition by its name.
 A field is known by its name, a symbol pin by its number, and a sheet pin by its UUID.
-The reference and the unit are known by the project and the sheet path of the instance.
+The reference and the unit are known by the project and the sheet path of the instance, and a design variant also by its name.
 
 KiCad gives a UUID to each object without one when it saves the file.
 The merge finds the partner of such an object by its content.
@@ -48,11 +48,13 @@ The merge compares meaning, so a file that KiCad only saved again has no change.
 | The person removed an object that the proposal only moved | removed | only for an electrical object |
 
 Electrical statements are the value, the footprint, the part number, `dnp`, the use in the bill of materials, on the board and in the simulation, the symbol, its definition, and a sheet and its file.
+A design variant is one statement. It has the class `use`, because it can change the fitted state, the use and the value. If it has only fields without an electrical meaning, it has the class `field`. KiCad writes only what is different from the symbol, so `(dnp no)` in a variant is a statement. A variant that has only its name is no change.
 A new reference needs no decision.
 Wires, labels and power symbols have the class `wiring`. A sheet does not show if a net changed, so the caller must compare the netlists.
 
 `KEEP` and `TAKE` are valid for each item. `KEEP` gives the statement of the current file, and `TAKE` that of the proposal.
 The ID of an item is a hash of the difference. If the difference changes, the decision is not valid for the new one.
+The ID uses the complete texts. The item shows at most a part of a long text: the part around the first difference, with `...` at each place where it is cut.
 All changed positions of one object with one source are one item.
 
 A symbol of the result needs its definition. The definition then stays, or comes with the symbol, whatever its own item says. Such an item has `overruled`.

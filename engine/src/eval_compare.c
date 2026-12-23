@@ -50,6 +50,7 @@ static bool read_side(CpEval *e, CpEvalRevisionId id)
     if (!cp_side_netlist(e->check, side, "netlist")) {
         return take_error(e);
     }
+    cp_eval_pick(e, &side->snapshot, e->pin_work.picks);
     cp_eval_pins(&side->snapshot, &e->pin_work, &e->pins[id]);
     /* The findings of the two revisions that the person will compare. */
     if ((id == CP_REV_CURRENT || id == CP_REV_MERGED)
@@ -120,9 +121,11 @@ static bool decide_link(CpEval *e, CpEvalLink *link)
     return true;
 }
 
+/* A person must see each change that needs a decision. A note, for example
+ * about another reference, needs none. */
 static bool list_links(CpEval *e)
 {
-    if (e->human.count > e->human.stored) {
+    if (cp_eval_omitted(&e->human) > 0U) {
         return cp_eval_refuse(e, CP_STATUS_INPUT, "limit_exceeded",
             "The current project has more differences to the baseline than the report can list.",
             "Use the last accepted revision as the baseline.");
@@ -156,19 +159,38 @@ static bool is_one_of(uint64_t id, const uint64_t *ids, size_t count)
     return false;
 }
 
-static void name_pins(CpEval *e, const CpSnapshot *s, const uint64_t *ids, // NOLINT(bugprone-easily-swappable-parameters)
-                      size_t count, CpText *out)
+static void name_pins(const CpSnapshot *s, const uint64_t *ids, size_t count,
+                      CpText *out)
 {
-    cp_eval_pins(s, &e->pin_work, &e->pins[CP_REV_BASELINE]);
     for (size_t i = 0U; i < s->pin_count && out->len + 64U < out->cap; ++i) {
         const CpSnapPin *pin = &s->pins[i];
-        if (is_one_of(e->pin_work.ids[i], ids, count)) {
+        if (is_one_of(cp_eval_pin_id(s, i), ids, count)) {
             cp_text_add(out, out->len == 0U ? "" : ", ");
             cp_text_add(out, cp_snap_text(s,
                 s->components[pin->component].reference));
             cp_text_char(out, ' ');
             cp_text_add(out, cp_snap_text(s, pin->number));
         }
+    }
+}
+
+/* Name the first pins of a list. A pin that the result does not have has its
+ * name in another revision. */
+static void list_pins(CpEval *e, const uint64_t *ids, size_t count,
+                      char out[CP_COMPARE_TEXT_CAP])
+{
+    static const CpEvalRevisionId from[] = {CP_REV_MERGED, CP_REV_CURRENT,
+                                            CP_REV_PROPOSED};
+    const size_t listed = count < (size_t)CP_EVAL_MAX_BROKEN
+        ? count : (size_t)CP_EVAL_MAX_BROKEN;
+    CpText text;
+    cp_text_init(&text, out, (size_t)CP_COMPARE_TEXT_CAP);
+    for (size_t i = 0U; i < sizeof from / sizeof from[0] && listed > 0U
+         && text.len == 0U; ++i) {
+        name_pins(&side_of(e, from[i])->snapshot, ids, listed, &text);
+    }
+    if (text.failed) {
+        out[0] = '\0';
     }
 }
 
@@ -187,107 +209,16 @@ static bool differs(const CpEvalPins *left, const CpEvalPins *right)
     return false;
 }
 
-/* True when a person decided about a statement that can be a connection. */
-static bool decided_wires(const CpEval *e)
-{
-    for (size_t i = 0U; i < e->items.count; ++i) {
-        const CpMergeItem *item = &e->items.items[i];
-        if (item->decision != CP_MERGE_UNDECIDED
-            && (item->class_of == CP_MERGE_WIRING
-                || item->class_of == CP_MERGE_SYMBOL
-                || item->class_of == CP_MERGE_DEFINITION
-                || item->class_of == CP_MERGE_SHEET
-                || item->class_of == CP_MERGE_OTHER)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static void check_connections(CpEval *e)
 {
-    uint64_t ids[CP_EVAL_MAX_BROKEN];
-    CpText text;
+    const CpEvalPinResult *r = &e->pin_result;
     e->person_connections = differs(&e->pins[CP_REV_BASELINE],
                                     &e->pins[CP_REV_CURRENT]);
     e->proposed_connections = differs(&e->pins[CP_REV_BASELINE],
                                       &e->pins[CP_REV_PROPOSED]);
-    e->broken_pins = cp_eval_broken(e->pins, decided_wires(e), &e->pin_work,
-                                    ids);
-    if (e->broken_pins == 0U) {
-        return;
-    }
-    const size_t listed = e->broken_pins < (size_t)CP_EVAL_MAX_BROKEN
-        ? e->broken_pins : (size_t)CP_EVAL_MAX_BROKEN;
-    cp_text_init(&text, e->broken, sizeof e->broken);
-    name_pins(e, &side_of(e, CP_REV_MERGED)->snapshot, ids, listed, &text);
-    if (text.len == 0U) {
-        name_pins(e, &side_of(e, CP_REV_CURRENT)->snapshot, ids, listed,
-                  &text);
-    }
-    if (text.failed) {
-        e->broken[0] = '\0';
-    }
-}
-
-/* The name of the field follows the reference, which can be another one. */
-static const char *field_of(const CpDifference *item)
-{
-    if (cp_diff_part(item->kind) != CP_PART_FIELDS) {
-        return "";
-    }
-    size_t at = 0U;
-    while (item->subject[at] != '\0' && item->subject[at] != ' ') {
-        at++;
-    }
-    return &item->subject[at];
-}
-
-static bool has_same(const CpComparison *list, const CpDifference *item)
-{
-    for (size_t i = 0U; i < list->stored; ++i) {
-        const CpDifference *other = &list->items[i];
-        if (other->kind == item->kind && cp_text_is(other->path, item->path)
-            && cp_text_is(field_of(other), field_of(item))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Differences of list that neither first nor second has. */
-static size_t count_other(const CpComparison *list, const CpComparison *first, // NOLINT(bugprone-easily-swappable-parameters)
-                          const CpComparison *second)
-{
-    size_t count = list->count - list->stored;
-    for (size_t i = 0U; i < list->stored; ++i) {
-        const CpDifference *item = &list->items[i];
-        if (!is_connection(item) && item->level == CP_LEVEL_BLOCKING
-            && !has_same(first, item)
-            && (second == NULL || !has_same(second, item))) {
-            count++;
-        }
-    }
-    return count;
-}
-
-bool cp_eval_is_requested(const CpEval *e, const CpDifference *item)
-{
-    return (bool)(e != NULL && item != NULL
-                  && (is_connection(item) || has_same(&e->requested, item)));
-}
-
-/* True when a person decided about an item, or must still decide. */
-static bool has_choice(const CpEval *e, CpMergeDecision decision)
-{
-    for (size_t i = 0U; i < e->items.count; ++i) {
-        if (e->items.items[i].decision == decision
-            && (decision != CP_MERGE_UNDECIDED
-                || e->items.items[i].source == CP_MERGE_CONFLICT)) {
-            return true;
-        }
-    }
-    return false;
+    cp_eval_check_pins(e->pins, &e->pin_work, &e->pin_result);
+    list_pins(e, r->wrong_ids, r->wrong, e->broken);
+    list_pins(e, r->decided_ids, r->decided, e->decided);
 }
 
 static void compare_design(CpEval *e, CpEvalRevisionId left, // NOLINT(bugprone-easily-swappable-parameters)
@@ -308,17 +239,7 @@ static bool compare_regeneration(CpEval *e)
     compare_design(e, CP_REV_BASELINE, CP_REV_CURRENT, &e->human);
     compare_design(e, CP_REV_BASELINE, CP_REV_PROPOSED, &e->requested);
     compare_design(e, CP_REV_CURRENT, CP_REV_MERGED, &e->effect);
-    if (!list_links(e)) {
-        return false;
-    }
-    /* A change that the person asked back is one that the person made. */
-    e->incidental = count_other(&e->effect, &e->requested,
-        has_choice(e, CP_MERGE_TAKE) ? &e->human : NULL);
-    if (!has_choice(e, CP_MERGE_KEEP)
-        && !has_choice(e, CP_MERGE_UNDECIDED)) {
-        e->missing = count_other(&e->requested, &e->effect, &e->human);
-    }
-    return true;
+    return list_links(e);
 }
 
 /* A direct edit changes no connection. */
@@ -332,8 +253,6 @@ static bool compare_edit(CpEval *e)
     compare_design(e, CP_REV_CURRENT, CP_REV_MERGED, &e->effect);
     e->pins[CP_REV_BASELINE] = e->pins[CP_REV_CURRENT];
     e->pins[CP_REV_PROPOSED] = e->pins[CP_REV_CURRENT];
-    /* KiCad must read the changed statement. */
-    e->missing = e->items.count > 0U && e->effect.count == 0U ? 1U : 0U;
     return true;
 }
 
@@ -353,6 +272,7 @@ bool cp_eval_compare(CpEval *e)
             "Give a project with at least one part.");
     }
     check_connections(e);
+    cp_eval_judge(e);
     cp_compare_findings(&side_of(e, CP_REV_CURRENT)->snapshot,
                         &side_of(e, CP_REV_MERGED)->snapshot,
                         &e->check->compare_work, &e->effect);

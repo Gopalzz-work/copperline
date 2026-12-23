@@ -132,11 +132,13 @@ sources=(
   engine/src/eval_cli.c
   engine/src/eval_compare.c
   engine/src/eval_edit.c
+  engine/src/eval_explain.c
   engine/src/eval_finding.c
   engine/src/eval_merge.c
   engine/src/eval_next.c
   engine/src/eval_pins.c
   engine/src/eval_report.c
+  engine/src/eval_scope.c
   engine/src/eval_state.c
   engine/src/xml_read.c
   engine/src/snapshot.c

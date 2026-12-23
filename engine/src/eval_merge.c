@@ -12,86 +12,12 @@ typedef struct {
     bool derived;
 } FileCase;
 
-static size_t length_of(const char *text)
-{
-    size_t length = 0U;
-    while (text[length] != '\0') {
-        length++;
-    }
-    return length;
-}
-
-static bool is_sheet(const char *name)
-{
-    static const char end[] = ".kicad_sch";
-    const size_t length = length_of(name);
-    return (bool)(length >= sizeof end
-                  && cp_text_is(&name[length - (sizeof end - 1U)], end));
-}
-
-/* The records that a regeneration makes from the plan. Their changes follow
- * from the changes of the design. */
-static bool is_derived(const char *name)
-{
-    static const char *const files[] = {"copperline-schematic.json",
-        "copperline-pins.json", "copperline-generated.kicad_sym",
-        "copperline-toolchain.json"};
-    static const char folder[] = "copperline-review/";
-    size_t i = 0U;
-    for (size_t k = 0U; k < sizeof files / sizeof files[0]; ++k) {
-        if (cp_text_is(name, files[k])) {
-            return true;
-        }
-    }
-    while (folder[i] != '\0' && name[i] == folder[i]) {
-        i++;
-    }
-    return (bool)(folder[i] == '\0');
-}
-
 static const char *hash_in(const CpEval *e, CpEvalRevisionId id,
                            const char *name)
 {
     const CpProjectFiles *files = &e->revisions[id].files;
     const size_t at = cp_project_files_find(files, name);
     return at < files->count ? files->hashes[at] : "";
-}
-
-/* Scope */
-
-/* True when the part has this reference in one place of its sheet. The context
- * has the parts of the proposal. */
-static bool has_reference(const CpEval *e, const char *uuid, // NOLINT(bugprone-easily-swappable-parameters)
-                          const char *reference)
-{
-    const CpContext *x = e->context;
-    for (size_t i = 0U; i < x->part_count && uuid[0] != '\0'; ++i) {
-        if (cp_text_is(x->parts[i].uuid, uuid)
-            && cp_text_is(x->parts[i].reference, reference)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* item is NULL for the complete file. */
-static bool in_scope(const CpEval *e, const char *file,
-                     const CpMergeItem *item)
-{
-    const CpEvalRequest *r = e->request;
-    if (r->scope_all) {
-        return true;
-    }
-    for (size_t i = 0U; i < r->scope_count; ++i) {
-        const char *reference = r->scopes[i].reference;
-        if (cp_text_is(r->scopes[i].file, file)
-            && (reference[0] == '\0' || item == NULL
-                || cp_text_is(reference, item->reference)
-                || has_reference(e, item->uuid, reference))) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* The scope can name a part by each of its references. */
@@ -101,40 +27,6 @@ static bool read_parts(CpEval *e)
     return cp_project_open_files(e->context,
         e->revisions[CP_REV_PROPOSED].directory, CP_SHEET_FORMATS_EXACT,
         &e->error);
-}
-
-static void add_outside(CpEval *e, const char *file, const char *reference) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    char name[CP_SHEET_FILE_CAP];
-    if (!cp_copy(name, sizeof name, file)
-        || (reference[0] != '\0'
-            && (!cp_append(name, sizeof name, ":")
-                || !cp_append(name, sizeof name, reference)))) {
-        (void)cp_copy(name, sizeof name, file);
-    }
-    for (size_t i = 0U; i < e->outside_count
-         && i < (size_t)CP_EVAL_MAX_SCOPES; ++i) {
-        if (cp_text_is(e->outside[i], name)) {
-            return;
-        }
-    }
-    if (e->outside_count < (size_t)CP_EVAL_MAX_SCOPES) {
-        (void)cp_copy(e->outside[e->outside_count], sizeof e->outside[0],
-                      name);
-    }
-    e->outside_count++;
-}
-
-/* The changes of the proposal that a scope with a reference does not name. */
-static void check_items(CpEval *e, size_t first, const char *file)
-{
-    for (size_t i = first; i < e->items.count; ++i) {
-        const CpMergeItem *item = &e->items.items[i];
-        if (item->source != CP_MERGE_CURRENT
-            && !in_scope(e, file, item)) {
-            add_outside(e, file, item->reference);
-        }
-    }
 }
 
 /* Files that are not merged by their statements */
@@ -179,7 +71,7 @@ static CpMergeItem *add_file(CpEval *e, const FileCase *f,
     e->items.count++;
     cp_zero_bytes(item, sizeof *item);
     item->source = source;
-    item->class_of = is_sheet(f->name) ? CP_MERGE_SHEET : CP_MERGE_OTHER;
+    item->class_of = cp_eval_is_sheet(f->name) ? CP_MERGE_SHEET : CP_MERGE_OTHER;
     if (f->hash[from][0] == '\0') {
         item->action = CP_MERGE_REMOVED;
     } else {
@@ -268,7 +160,6 @@ static bool merge_sheet(CpEval *e, const FileCase *f)
             "A sheet cannot be merged.",
             "Report this defect with the command that you used.");
     }
-    check_items(e, first, f->name);
     /* Without an edit of the person, the file of the proposal is the result.
      * It then has the bytes that the generator wrote. */
     if (cp_text_is(f->hash[0], f->hash[1])
@@ -288,14 +179,17 @@ static bool merge_file(CpEval *e, const FileCase *f)
     if (f->derived) {
         return (bool)(!proposal || take_file(e, f));
     }
-    if (proposal && !in_scope(e, f->name, NULL)) {
-        add_outside(e, f->name, "");
+    const bool all = (bool)(f->hash[0][0] != '\0' && f->hash[1][0] != '\0'
+                            && f->hash[2][0] != '\0');
+    if (proposal && !cp_eval_in_scope(e, f->name,
+                                      (bool)(!all || !cp_eval_is_sheet(f->name)))) {
+        cp_eval_outside(e, f->name, "");
         return true;
     }
     if (cp_text_is(f->hash[1], f->hash[2])) {
         return decide_file(e, f, CP_MERGE_AGREED);
     }
-    if (is_sheet(f->name) && f->hash[1][0] != '\0'
+    if (cp_eval_is_sheet(f->name) && f->hash[1][0] != '\0'
         && f->hash[2][0] != '\0') {
         return merge_sheet(e, f);
     }
@@ -309,7 +203,7 @@ static bool merge_name(CpEval *e, const char *name)
 {
     const FileCase f = {name, {hash_in(e, CP_REV_BASELINE, name),
         hash_in(e, CP_REV_CURRENT, name), hash_in(e, CP_REV_PROPOSED, name)},
-        is_derived(name)};
+        cp_eval_is_record(name)};
     return merge_file(e, &f);
 }
 
@@ -329,16 +223,6 @@ static bool merge_names(CpEval *e, CpEvalRevisionId id)
         }
     }
     return true;
-}
-
-static bool check_scope(CpEval *e)
-{
-    if (e->outside_count == 0U) {
-        return true;
-    }
-    return cp_eval_refuse(e, CP_STATUS_SCOPE, "outside_scope",
-        "The proposal changes more than the scope that you gave. outside_scope lists it.",
-        "Correct the proposal, or add these files with --scope after you examined them.");
 }
 
 /* A direct edit is the proposal of itself. It only needs its list. */
@@ -392,6 +276,14 @@ static bool count_items(CpEval *e)
     return true;
 }
 
+bool cp_eval_replaces_edit(const CpEval *e, const char *file)
+{
+    const char *current = hash_in(e, CP_REV_CURRENT, file);
+    return (bool)(e->mode == CP_EVAL_REGENERATE && cp_eval_is_record(file)
+        && !cp_text_is(current, hash_in(e, CP_REV_BASELINE, file))
+        && !cp_text_is(current, hash_in(e, CP_REV_MERGED, file)));
+}
+
 bool cp_eval_merge(CpEval *e)
 {
     if (e == NULL) {
@@ -400,7 +292,7 @@ bool cp_eval_merge(CpEval *e)
     CpEvalRevision *merged = &e->revisions[CP_REV_MERGED];
     if (e->mode == CP_EVAL_REGENERATE
         && (!read_parts(e) || !merge_names(e, CP_REV_BASELINE) || !merge_names(e, CP_REV_CURRENT)
-            || !merge_names(e, CP_REV_PROPOSED) || !check_scope(e))) {
+            || !merge_names(e, CP_REV_PROPOSED) || !cp_eval_check_scope(e))) {
         return false;
     }
     if (!cp_project_files_read(merged->directory, &merged->files, &e->error)
