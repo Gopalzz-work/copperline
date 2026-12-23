@@ -603,7 +603,7 @@ command("no record" 0 adopted amp --adopt "${digest}")
 command("no record" 0 original_ready amp-kicad-10.0.30 --back)
 
 # 14. The reviews next to the project (K2, K4). A patch makes only those decisions
-# obsolete that use the toolchain. The list is there before the adoption.
+# obsolete that use the toolchain. Each result of the design uses it. The list is there before the adoption.
 fresh_all()
 set(places "${base}/work")
 file(COPY "${amp}/" DESTINATION "${places}/other")
@@ -635,11 +635,11 @@ cp_json_assert_eq("${out}" "toolchain" "reviews" affected_approvals 4
   changed_inputs 0)
 cp_review_effects(found "${out}" 4 decisions)
 cp_assert_eq("${found}"
-  "part-u1=unchanged;power-stage=obsolete;schematic=obsolete;PWR-1/worst_case/ngspice:dc-load=unchanged"
+  "part-u1=unchanged;power-stage=obsolete;schematic=obsolete;PWR-1/worst_case/ngspice:dc-load=obsolete"
   "reviews: decisions")
 cp_review_effects(found "${out}" 4 results)
 cp_assert_eq("${found}"
-  "PWR-1/nominal/ngspice:dc-load=obsolete;PWR-1/worst_case/ngspice:dc-load=unchanged;POL-1/nominal/review:polarity=unchanged"
+  "PWR-1/nominal/ngspice:dc-load=obsolete;PWR-1/worst_case/ngspice:dc-load=obsolete;POL-1/nominal/review:polarity=unchanged"
   "reviews: results")
 cp_json_assert_off("${out}" "reviews: proof" affected_approvals 4 decisions 1
   proved)
@@ -647,7 +647,7 @@ cp_json_assert_eq("${out}" "second.review.json" "reviews" affected_approvals 5
   review)
 cp_json_assert_eq("${out}" "no_decision_obsolete" "reviews" affected_approvals 5
   result)
-cp_json_assert_match("${out}" "become obsolete: 2\\." "reviews" summary)
+cp_json_assert_match("${out}" "become obsolete: 3\\." "reviews" summary)
 file(READ "${preview}/report.json" report)
 cp_json_assert_eq("${report}" "power-stage" "reviews: stored report"
   affected_approvals 4 decisions 1 id)

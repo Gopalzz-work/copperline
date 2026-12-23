@@ -136,8 +136,8 @@ static const char *digest_in(const CpDecisionEntry *entry, const char *id)
 bool cp_review_waiver_date_ok(const CpReviewRow *row, const char *expires)
 {
     return (bool)(cp_text_is(expires, "revision")
-                  || (row->use_count > 0U
-                      && !cp_text_is(row->reason, "stale_requirement")));
+                  || (row->use_count > 0U && !row->duplicate
+                      && !cp_review_requirement_is_stale(row)));
 }
 
 const char *cp_review_waiver_problem(const CpReview *review,

@@ -190,11 +190,17 @@ static void test_apply(void)
 }
 
 /* The work before a recovery runs one time, before the first move. */
-static void note_recovery(void *context, const CpTxView *seen)
+static bool note_recovery(void *context, const CpTxView *seen,
+                          CpError *reason)
 {
     unsigned *calls = context;
     *calls += cp_text_is(seen->name, "0001") ? 1U : 100U;
     project_is(&wanted, "notice", "a file moved before");
+    if (*calls == 1U) {
+        cp_error_set(reason, CP_STATUS_GATE, "gate", "test_refused", "Test.",
+                     "Test.");
+    }
+    return (bool)(*calls != 1U);
 }
 
 static void test_notice(void)
@@ -215,16 +221,22 @@ static void test_notice(void)
             "notice", "project_open");
     take(project, "~p.kicad_sch.lck");
     check((bool)(calls == 0U), "notice", "refused");
+    /* The work can stop the undo: nothing moved, and nothing is open. */
+    refused(cp_tx_recover(project, "0001", digest, &notice, &view, &error),
+            "notice", "test_refused");
+    project_is(&wanted, "notice", "refused by the work");
+    check((bool)(calls == 1U && !cp_tx_is_pending(project)), "notice",
+          "refused by the work");
     cp_error_clear(&error);
     check((bool)(cp_tx_recover(project, "0001", digest, &notice, &view, &error)
-                 && calls == 1U), "notice", error.message);
+                 && calls == 2U), "notice", error.message);
     project_is(&original, "notice", "content");
     check((bool)(cp_tx_view(project, "0001", &view, &error)
                  && cp_copy(digest, sizeof digest, view.digest)), "notice",
           "view");
     refused(cp_tx_recover(project, "0001", digest, &notice, &view, &error),
             "notice", "nothing_to_recover");
-    check((bool)(calls == 1U), "notice", "nothing to recover");
+    check((bool)(calls == 2U), "notice", "nothing to recover");
 }
 
 /* An undo leaves a file that changed after the apply, and keeps its old bytes

@@ -388,6 +388,39 @@ static bool read_key(const Loader *l, int object, char out[CP_REVIEW_KEY_CAP])
     return (bool)(!text.failed || fail(l, object, "The names are too long."));
 }
 
+/* ASCII only, so it does not depend on the locale. */
+static int lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+}
+
+static bool names_kicad(const char *tool)
+{
+    static const char word[] = "kicad";
+    size_t matched = 0U;
+    for (size_t i = 0U; tool[i] != '\0' && word[matched] != '\0'; ++i) {
+        /* Only the first letter of the word can start it again. */
+        if (lower(tool[i]) != word[matched]) {
+            matched = 0U;
+        }
+        matched += lower(tool[i]) == word[matched] ? 1U : 0U;
+    }
+    return (bool)(word[matched] == '\0');
+}
+
+/* Another KiCad can give another answer for the same files. Without this input,
+ * the result would stay current. */
+static bool toolchain_ok(const Loader *l, int node, const CpReviewRow *result)
+{
+    const bool needed =
+        (bool)(cp_review_row_uses(result, (size_t)CP_REVIEW_IN_DESIGN)
+               || names_kicad(result->tool));
+    return (bool)(!needed
+        || cp_review_row_uses(result, (size_t)CP_REVIEW_IN_TOOLCHAIN)
+        || fail(l, node,
+            "A result that uses the input 'design', or a tool with 'KiCad' in its name, also depends on the KiCad version. Add the input 'toolchain' with its hash to the 'inputs' of this result."));
+}
+
 static bool read_result(const Loader *l, int node)
 {
     static const char *const keys[] = {"requirement", "case", "method",
@@ -415,7 +448,8 @@ static bool read_result(const Loader *l, int node)
                       : read_optional(l, node, "tool", result->tool,
                                       sizeof result->tool))
         || !read_hash(l, node, "requirement_sha256", result->requirement_hash)
-        || !read_evidence(l, node, result) || !read_uses(l, node, result)) {
+        || !read_evidence(l, node, result) || !read_uses(l, node, result)
+        || !toolchain_ok(l, node, result)) {
         return false;
     }
     file->result_count++;

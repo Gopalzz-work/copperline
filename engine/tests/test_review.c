@@ -12,7 +12,7 @@
 /* The matrix, the staleness and the authority of a review. The test has its own
  * model of the review file, and it states what each change must do. */
 
-enum { MAX_TEXT = 65536, ALL = 40, NONE = 99 };
+enum { MAX_TEXT = 131072, ALL = 128, NONE = 999 };
 
 typedef struct {
     const char *requirement;
@@ -23,6 +23,8 @@ typedef struct {
     /* The number of its evidence file, or NONE. */
     size_t evidence;
     uint32_t uses;
+    /* NULL is "test 1" for a value, and no tool for an outcome. */
+    const char *tool;
 } Result;
 
 typedef struct {
@@ -71,7 +73,24 @@ static const char conditions[] =
 static const char claim_conditions[] =
     "+5V\nsteady_state_voltage\n4.75 V\n5.25 V\ninput\n24 V\n24 V\n\nload\n2 A\n"
     "2 A\n\nambient\n25 degC\n25 degC\n\nload_mode\n\n\ncontinuous\n";
+/* The same with an open question about the mode of the load. */
+static const char open_conditions[] =
+    "+5V\nsteady_state_voltage\ninput\n24 V\n24 V\n\nload\n2 A\n2 A\n\n"
+    "ambient\n25 degC\n25 degC\n\nload_mode\n\n\nunspecified\n";
+/* What a measured result is for. */
+static const char *result_conditions = conditions; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static const char *load_value = "2"; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* The methods "m0", "m1" and so on after "sim:a/b" of each requirement. */
+static size_t more_methods; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* The smallest project that Copperline can open. */
+#define PROJECT_TEXT "{\"meta\":{\"version\":3}}"
+#define SHEET_WITH(mark, content) "(kicad_sch (version 20260306) (generator \"" \
+    mark "\") (uuid \"11111111-1111-4111-8111-111111111111\")" content ")"
+#define SHEET(mark) SHEET_WITH(mark, "")
+/* A sheet symbol for another file. */
+#define CHILD(file) " (sheet (at 10 10) (size 10 10) (uuid \"22222222-2222-4222-8222-222222222222\") (property \"Sheetname\" \"child\") (property \"Sheetfile\" \"" \
+    file "\"))"
 
 /* Files */
 
@@ -160,6 +179,10 @@ static void write_requirements(const Requirement *list, size_t count)
         cp_text_add(&out, list[i].open ? "unspecified" : "continuous");
         cp_text_add(&out, "\"}]}],\"verification\":[{\"name\":\"sim:a/b\",\"kind\":\"simulation\",\"required_at\":[\"");
         cp_text_add(&out, list[i].stage);
+        for (size_t k = 0U; k < more_methods; ++k) {
+            cp_text_add(&out, numbered("\"]},{\"name\":\"m", k, "\","));
+            cp_text_add(&out, "\"kind\":\"simulation\",\"required_at\":[\"schematic");
+        }
         cp_text_add(&out, "\"]}],\"mandatory\":");
         cp_text_add(&out, list[i].optional ? "false}" : "true}");
     }
@@ -187,8 +210,12 @@ static void add_result(CpText *out, const Result *r)
     cp_text_add(out, r->requirement);
     cp_text_add(out, "\",\"case\":\"nominal\",\"method\":\"");
     cp_text_add(out, r->method == NULL ? "sim:a/b" : r->method);
+    if (r->value != NULL || r->tool != NULL) {
+        cp_text_add(out, "\",\"tool\":\"");
+        cp_text_add(out, r->tool == NULL ? "test 1" : r->tool);
+    }
     if (r->value != NULL) {
-        cp_text_add(out, "\",\"tool\":\"test 1\",\"measured\":{\"value\":\"");
+        cp_text_add(out, "\",\"measured\":{\"value\":\"");
         cp_text_add(out, r->value);
         cp_text_add(out, "\"},");
         /* The unit is a part of the value text: "5 V". */
@@ -197,7 +224,7 @@ static void add_result(CpText *out, const Result *r)
         cp_text_add(out, r->outcome);
         cp_text_add(out, "\",");
     }
-    hash_of(r->outcome == NULL ? conditions : claim_conditions, hash);
+    hash_of(r->outcome == NULL ? result_conditions : claim_conditions, hash);
     cp_text_add(out, "\"requirement_sha256\":\"");
     cp_text_add(out, hash);
     cp_text_add(out, "\",");
@@ -289,11 +316,14 @@ static void answer(void *context, const char *path, const char *bytes, // NOLINT
                   authority->proved ? "" : "no_proof");
 }
 
+/* The review file of the calls below. */
+static const char *review_name = "amp.review.json"; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static bool read_as(bool proved)
 {
     char path[CP_PATH_CAP];
     const CpAuthoritySource source = {answer, &proved};
-    path_of("amp.review.json", path);
+    path_of(review_name, path);
     return cp_review_read(path, &source, &review);
 }
 
@@ -335,23 +365,35 @@ static void write_inputs(const Model *m)
 
 static void write_project(void)
 {
-    write_file("amp/amp.kicad_pro", "{}");
-    write_file("amp/amp.kicad_sch", "(kicad_sch 1)");
+    write_file("amp/amp.kicad_pro", PROJECT_TEXT);
+    write_file("amp/amp.kicad_sch", SHEET("a"));
     write_toolchain("10.0.8");
+}
+
+static void remove_tree(const char *name)
+{
+    char path[CP_PATH_CAP];
+    CpDirIdentity identity;
+    path_of(name, path);
+    if (cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
+        check((bool)(cp_platform_dir_identity(path, &identity)
+                     && cp_platform_remove_owned_tree(path, &identity)),
+              "remove", name);
+    }
+}
+
+static void make_directory(const char *name)
+{
+    char path[CP_PATH_CAP];
+    path_of(name, path);
+    check((bool)(cp_platform_mkdir(path) == CP_DIR_OK), "mkdir", name);
 }
 
 /* Decisions */
 
 static void clear_history(void)
 {
-    char path[CP_PATH_CAP];
-    CpDirIdentity identity;
-    path_of("amp.decisions", path);
-    if (cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
-        check((bool)(cp_platform_dir_identity(path, &identity)
-                     && cp_platform_remove_owned_tree(path, &identity)),
-              "history", "clear");
-    }
+    remove_tree("amp.decisions");
 }
 
 static const char *digest_of(const char *id)
@@ -375,7 +417,7 @@ static void decide(CpDecisionAction action, const char *targets, // NOLINT(bugpr
     CpError error;
     cp_zero_bytes(&d, sizeof d);
     d.action = action;
-    (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
+    (void)cp_copy(d.review, sizeof d.review, review_name);
     (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
     (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
     (void)cp_copy(d.date, sizeof d.date, "2026-12-23");
@@ -407,7 +449,7 @@ static void decide(CpDecisionAction action, const char *targets, // NOLINT(bugpr
                       digest_of(d.targets[i].id));
     }
     cp_error_clear(&error);
-    path_of("amp.review.json", file);
+    path_of(review_name, file);
     check((bool)(cp_decision_directory(file, directory)
                  && cp_decision_log_add(directory, &d, file, &error)),
           "decide", error.reason);
@@ -484,13 +526,13 @@ static const Requirement base_requirements[] = {
 
 /* in0 and in1 are parts, in2 is a model and in3 is a profile. */
 static const Model base_model = {4U,
-    {{"R0", NULL, "5\",\"unit\":\"V", NULL, 0U, DESIGN | 8U << 2U},
-     {"R1", NULL, "5.25\",\"unit\":\"V", NULL, 1U, 8U},
-     {"R2", NULL, "4.75\",\"unit\":\"V", NULL, 2U, TOOL},
-     {"R3", NULL, "5000\",\"unit\":\"mV", NULL, 3U, 8U << 3U},
-     {"R4", NULL, NULL, "pass", 4U, 8U << 1U},
-     {"R5", NULL, NULL, "not_applicable", NONE, DESIGN},
-     {"R7", NULL, "9\",\"unit\":\"V", NULL, 5U, 8U << 1U}}, 7U,
+    {{"R0", NULL, "5\",\"unit\":\"V", NULL, 0U, DESIGN | TOOL | 8U << 2U, NULL},
+     {"R1", NULL, "5.25\",\"unit\":\"V", NULL, 1U, 8U, NULL},
+     {"R2", NULL, "4.75\",\"unit\":\"V", NULL, 2U, TOOL, NULL},
+     {"R3", NULL, "5000\",\"unit\":\"mV", NULL, 3U, 8U << 3U, NULL},
+     {"R4", NULL, NULL, "pass", 4U, 8U << 1U, NULL},
+     {"R5", NULL, NULL, "not_applicable", NONE, DESIGN | TOOL, NULL},
+     {"R7", NULL, "9\",\"unit\":\"V", NULL, 5U, 8U << 1U, NULL}}, 7U,
     {{"part", 8U, 0U}, {"model", 8U << 2U, 0U}, {"tools", TOOL, 0U},
      {"child", 8U << 1U, 1U}, {"last", 8U << 3U, 1U << 3U}}, 5U};
 
@@ -544,10 +586,11 @@ static void test_changes(void)
         {"in1.json", "x", 1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U,
          "stale_input", 4U},
         /* The model: also the row of the design that used it. */
-        {"in2.json", "x", 1U, 1U << 1U, "stale_input", 0U},
+        {"in2.json", "x", 1U, 1U << 1U | 1U << 2U, "stale_input", 0U},
         {"in3.json", "x", 1U << 3U, 1U << 4U, "stale_input", 3U},
-        /* The design has no item of its own, but the model item has a row. */
-        {"amp/amp.kicad_sch", "x", 1U | 1U << 5U, 1U << 1U, "stale_input", 0U},
+        /* The design has no item of its own, but two items have its rows. */
+        {"amp/amp.kicad_sch", SHEET("x"), 1U | 1U << 5U, 1U << 1U | 1U << 2U,
+         "stale_input", 0U},
         {"amp/copperline-upgrade.json", "{}", 0U, 0U, "", 0U},
         {"e1.json", "x", 1U << 1U, 1U | 1U << 3U | 1U << 4U,
          "evidence_changed", 1U}};
@@ -577,29 +620,183 @@ static void test_changes(void)
     }
 }
 
+/* A sheet that the digest of the design does not cover. Approve the revision if
+ * that is possible, and then change only this sheet. */
+static void change_sheet(const char *root_sheet, const char *outside, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *reason)
+{
+    start();
+    write_file(outside, SHEET("b"));
+    write_file("amp/amp.kicad_sch", root_sheet);
+    if (read_as(true)) {
+        record_hashes(&base_model);
+        decide(CP_DECISION_APPROVE, NULL, NULL);
+        read_good(outside);
+        check(review.approved, "sheet", outside);
+    }
+    write_file(outside, SHEET("c"));
+    const bool good = read_as(true);
+    check((bool)!review.approved, "a changed sheet keeps the approval",
+          outside);
+    check((bool)(reason == NULL ? good
+              : (!good && cp_text_is(review.error.reason, reason)
+                 && review.error.status == CP_STATUS_INPUT
+                 && review.manifest[0] == '\0')), "sheet", outside);
+    if (reason == NULL) {
+        expect_item("schematic", CP_ITEM_SUPERSEDED, outside);
+    }
+}
+
+static void test_outside_sheets(void)
+{
+    static const struct {
+        const char *sheet;
+        const char *outside;
+        const char *reason;
+    } items[] = {
+        {SHEET_WITH("a", CHILD("sub/psu.kicad_sch")), "amp/sub/psu.kicad_sch",
+         NULL},
+        {SHEET_WITH("a", CHILD("../psu.kicad_sch")), "psu.kicad_sch",
+         "path_escape"},
+        {SHEET_WITH("a", CHILD(".history/psu.kicad_sch")),
+         "amp/.history/psu.kicad_sch", "unsupported_sheet_name"},
+        {SHEET_WITH("a", CHILD(".git/psu.kicad_sch")),
+         "amp/.git/psu.kicad_sch", "unsupported_sheet_name"},
+        {SHEET_WITH("a", CHILD("psu.kicad_prl")), "amp/psu.kicad_prl",
+         "unsupported_sheet_name"},
+        {SHEET_WITH("a", CHILD("fp-info-cache")), "amp/fp-info-cache",
+         "unsupported_sheet_name"},
+        {SHEET_WITH("a", CHILD("~psu.lck")), "amp/~psu.lck",
+         "unsupported_sheet_name"},
+        {SHEET_WITH("a", CHILD("amp-backups/psu.zip")),
+         "amp/amp-backups/psu.zip", "unsupported_sheet_name"},
+        /* The sheet of a sheet. */
+        {SHEET_WITH("a", CHILD("sub/two.kicad_sch")), "amp/sub/two.kicad_prl",
+         "unsupported_sheet_name"}};
+    make_directory("amp/sub");
+    make_directory("amp/.history");
+    make_directory("amp/.git");
+    make_directory("amp/amp-backups");
+    write_file("amp/sub/two.kicad_sch",
+               SHEET_WITH("d", CHILD("two.kicad_prl")));
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        change_sheet(items[i].sheet, items[i].outside, items[i].reason);
+    }
+    remove_tree("amp");
+    make_directory("amp");
+    remove_file("psu.kicad_sch");
+}
+
+/* KiCad 10 reads more top-level sheets from the project file. Copperline does not
+ * read them, so it cannot know the files of their sheets. */
+static void test_top_level_sheets(void)
+{
+#define TOP(list) "{\"meta\":{\"version\":3},\"schematic\":{\"other\":[1]," \
+    "\"top_level_sheets\":" list "}}"
+    static const struct {
+        const char *project;
+        bool good;
+    } items[] = {
+        {TOP("[]"), true},
+        {TOP("[{\"uuid\":\"1\",\"filename\":\"amp.kicad_sch\"}]"), true},
+        {TOP("[{\"filename\":\"two.kicad_sch\"}]"), false},
+        {TOP("[{\"filename\":\"amp.kicad_sch\"},{\"filename\":\"two.kicad_sch\"}]"),
+         false},
+        {TOP("[{\"name\":\"two\"}]"), false},
+        {TOP("[{\"filename\":7}]"), false}, {TOP("7"), false},
+        /* The second list with the same name. */
+        {TOP("[],\"top_level_sheets\":[{\"filename\":\"two.kicad_sch\"}]"),
+         false}};
+#undef TOP
+    write_file("two.kicad_sch", SHEET("b"));
+    write_file("amp/two.kicad_sch", SHEET_WITH("b", CHILD("../two.kicad_sch")));
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        start();
+        write_file("amp/amp.kicad_pro", items[i].project);
+        const bool good = read_as(true);
+        check((bool)(good == items[i].good
+                     && (good || cp_text_is(review.error.reason,
+                                            "unsupported_top_level_sheet"))),
+              "top level", items[i].project);
+    }
+    remove_file("amp/two.kicad_sch");
+    remove_file("two.kicad_sch");
+}
+
 /* K2: another patch of KiCad, and nothing else. */
 static void test_toolchain(void)
 {
+    const uint32_t rows = 1U | 1U << 2U | 1U << 5U;
+    const uint32_t items = 1U << 1U | 1U << 2U;
     start();
     save_digests();
     write_toolchain("10.0.9");
     read_good("patch");
-    expect_changed(1U << 2U, 1U << 2U, "patch");
+    expect_changed(rows, items, "patch");
     expect_row("R2", CP_EVIDENCE_NOT_CHECKED, "stale_input");
-    expect_row("R0", CP_EVIDENCE_PASS, "");
+    expect_row("R1", CP_EVIDENCE_PASS, "");
     /* The same state again, but for other bytes: the digest is another one. */
     save_digests();
     write_toolchain("10.0.10");
     read_good("second patch");
-    expect_changed(1U << 2U, 1U << 2U, "second patch");
+    expect_changed(rows, items, "second patch");
     remove_file("amp/copperline-toolchain.json");
     read_good("no record");
-    expect_changed(1U << 2U, 1U << 2U, "no record");
+    expect_changed(rows, items, "no record");
     expect_row("R2", CP_EVIDENCE_NOT_CHECKED, "toolchain_not_recorded");
     /* Also when the evidence recorded that there was no record. */
     Model model = base_model;
     record_hashes(&model);
     expect_row("R2", CP_EVIDENCE_NOT_CHECKED, "toolchain_not_recorded");
+}
+
+/* The answer of KiCad depends on its version, also without a changed file. A
+ * result with such an input or tool must have the toolchain as an input. */
+static void test_toolchain_needed(void)
+{
+    static const struct {
+        const char *tool;
+        uint32_t uses;
+        bool good;
+    } items[] = {
+        {"KiCad 10.0.8", 8U, false}, {"kicad-cli 10", 8U, false},
+        {"my KICAD script", 8U << 1U, false}, {"KiCad 10.0.8", DESIGN, false},
+        {"test 1", DESIGN, false}, {NULL, DESIGN | 8U, false},
+        {"KiCad 10.0.8", TOOL, true}, {"KiCad 10.0.8", DESIGN | TOOL, true},
+        {"test 1", DESIGN | TOOL, true}, {"test 1", 8U, true},
+        {"Ki Cad", 8U, true}, {"kica", REQ | 8U, true}};
+    Model model = base_model;
+    start();
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        /* A measured value, and then an outcome. */
+        for (size_t k = 0U; k < 2U; ++k) {
+            const size_t at = k == 0U ? 1U : 4U;
+            model = base_model;
+            model.results[at].uses = items[i].uses;
+            model.results[at].tool = items[i].tool;
+            render(&model);
+            const bool good = read_as(true);
+            check((bool)(good == items[i].good
+                && (good || (cp_text_is(review.error.reason, "invalid_review")
+                             && strstr(review.error.message, "'toolchain'")
+                                != NULL
+                             && review.error.status == CP_STATUS_INPUT))),
+                  "toolchain needed", numbered("item ", i, ""));
+        }
+    }
+    /* The rules check of KiCad, and a claim from a data sheet. */
+    model = base_model;
+    model.results[1].uses = DESIGN | TOOL;
+    model.results[1].tool = "KiCad 10.0.8";
+    record_hashes(&model);
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("before the patch");
+    check(review.approved, "toolchain needed", "approved");
+    write_toolchain("10.0.9");
+    read_good("after the patch");
+    expect_row("R1", CP_EVIDENCE_NOT_CHECKED, "stale_input");
+    expect_row("R4", CP_EVIDENCE_PASS, "claimed");
+    check((bool)!review.approved, "toolchain needed", "after the patch");
 }
 
 static void with_result(size_t index, Result result, const char *label)
@@ -835,7 +1032,7 @@ static void test_waivers(void)
 
 static void test_nothing(void)
 {
-    static const Model nothing = {1U, {{NULL, NULL, NULL, NULL, NONE, 0U}}, 0U,
+    static const Model nothing = {1U, {{NULL, NULL, NULL, NULL, NONE, 0U, NULL}}, 0U,
                                   {{"part", 8U, 0U}}, 1U};
     start();
     write_requirements(base_requirements, 0U);
@@ -1362,6 +1559,159 @@ static void test_open_date(void)
             CP_STATUS_INPUT);
 }
 
+/* Each reason that can block, and if its waiver can have a date. */
+typedef enum {
+    CAUSE_ABOVE = 0,
+    CAUSE_CLAIMED_FAIL,
+    CAUSE_MISSING,
+    CAUSE_DUPLICATE,
+    /* The question of the requirement hides the second result. */
+    CAUSE_DUPLICATE_AND_QUESTION,
+    CAUSE_REQUIREMENT,
+    CAUSE_REQUIREMENT_AND_QUESTION,
+    CAUSE_INPUT,
+    CAUSE_NO_FILE,
+    CAUSE_OTHER_FILE,
+    CAUSE_NO_RECORD,
+    CAUSE_UNIT,
+    CAUSE_QUESTION
+} Cause;
+
+static const struct { // NOLINT(clang-analyzer-optin.performance.Padding)
+    Cause cause;
+    const char *reason;
+    size_t row;
+    bool dated;
+} causes[] = {
+    {CAUSE_ABOVE, "above_max", 1U, true},
+    {CAUSE_CLAIMED_FAIL, "claimed", 4U, true},
+    {CAUSE_MISSING, "missing_result", 6U, false},
+    {CAUSE_DUPLICATE, "duplicate_result", 1U, false},
+    {CAUSE_DUPLICATE_AND_QUESTION, "ambiguous_load_mode", 1U, false},
+    {CAUSE_REQUIREMENT, "stale_requirement", 1U, false},
+    {CAUSE_REQUIREMENT_AND_QUESTION, "ambiguous_load_mode", 1U, false},
+    {CAUSE_INPUT, "stale_input", 1U, true},
+    {CAUSE_NO_FILE, "evidence_missing", 1U, true},
+    {CAUSE_OTHER_FILE, "evidence_changed", 1U, true},
+    {CAUSE_NO_RECORD, "toolchain_not_recorded", 2U, true},
+    {CAUSE_UNIT, "incompatible_unit", 1U, true},
+    {CAUSE_QUESTION, "ambiguous_load_mode", 1U, true}};
+
+/* Make the project, the requirements and the review file of this case. */
+static void make_cause(Cause cause)
+{
+    static Model model;
+    Requirement list[8];
+    start();
+    model = base_model;
+    for (size_t i = 0U; i < 8U; ++i) {
+        list[i] = base_requirements[i];
+    }
+    const bool twice = (bool)(cause == CAUSE_DUPLICATE
+                              || cause == CAUSE_DUPLICATE_AND_QUESTION);
+    list[1].open = (bool)(cause == CAUSE_DUPLICATE_AND_QUESTION
+        || cause == CAUSE_REQUIREMENT_AND_QUESTION || cause == CAUSE_QUESTION);
+    if (cause == CAUSE_ABOVE) {
+        model.results[1].value = "5.31\",\"unit\":\"V";
+    } else if (cause == CAUSE_CLAIMED_FAIL) {
+        model.results[4].outcome = "fail";
+    } else if (cause == CAUSE_UNIT) {
+        model.results[1].value = "5\",\"unit\":\"A";
+    } else if (twice) {
+        model.results[7] = model.results[1];
+        model.results[7].value = "5.31\",\"unit\":\"V";
+        model.result_count = 8U;
+    } else if (cause == CAUSE_INPUT) {
+        write_file("in0.json", "x");
+    } else if (cause == CAUSE_NO_FILE) {
+        remove_file("e1.json");
+    } else if (cause == CAUSE_OTHER_FILE) {
+        write_file("e1.json", "x");
+    } else if (cause == CAUSE_NO_RECORD) {
+        remove_file("amp/copperline-toolchain.json");
+    }
+    load_value = cause == CAUSE_REQUIREMENT
+        || cause == CAUSE_REQUIREMENT_AND_QUESTION ? "2.5" : "2";
+    write_requirements(list, 8U);
+    load_value = "2";
+    result_conditions = cause == CAUSE_DUPLICATE_AND_QUESTION
+        || cause == CAUSE_QUESTION ? open_conditions : conditions;
+    render(&model);
+    result_conditions = conditions;
+}
+
+/* Change one character after the text in the last result of this requirement. A
+ * hash stays a hash, and a value stays a number. False when the result has no such text. */
+static bool change_result(const char *requirement, const char *before, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *after)
+{
+    char *at = NULL;
+    for (char *next = strstr(text_buffer, requirement); next != NULL;
+         next = strstr(&next[1], requirement)) {
+        at = next;
+    }
+    char *end = at == NULL ? NULL : strstr(at, "]}");
+    char *place = at == NULL ? NULL : strstr(at, before);
+    place = place == NULL || after == NULL ? place : strstr(place, after);
+    if (end == NULL || place == NULL || place > end) {
+        return false;
+    }
+    place += strlen(after == NULL ? before : after);
+    if (strcmp(before, "\"value\":\"") == 0) {
+        *place = '6';
+    } else {
+        *place = *place == 'f' ? 'e' : 'f';
+    }
+    write_file("amp.review.json", text_buffer);
+    return true;
+}
+
+/* Property: after a change of anything that the result states, a waiver with a
+ * date has no effect. If the digest of the row cannot give this, the waiver can
+ * only be for this revision. */
+static void test_dates_of_causes(void)
+{
+    static const char *const changes[][2] = {
+        {"\"tool\":\"", NULL}, {"\"reason\":\"", NULL},
+        {"\"requirement_sha256\":\"", NULL}, {"\"path\":\"", NULL},
+        {"\"evidence\"", "\"sha256\":\""}, {"\"inputs\"", "\"sha256\":\""},
+        {"\"value\":\"", NULL}};
+    for (size_t i = 0U; i < sizeof causes / sizeof causes[0]; ++i) {
+        const char *label = causes[i].reason;
+        const char *key = numbered("R", causes[i].row, "/nominal/sim:a/b");
+        char row_key[64];
+        char requirement[64];
+        size_t applied = 0U;
+        (void)cp_copy(row_key, sizeof row_key, key);
+        (void)cp_copy(requirement, sizeof requirement,
+                      numbered("{\"requirement\":\"R", causes[i].row, "\""));
+        const CpReviewRow *row = &review.rows[causes[i].row];
+        for (size_t k = 0U; k < sizeof changes / sizeof changes[0]; ++k) {
+            const char *expires = causes[i].dated ? "2999-12-31" : "revision";
+            make_cause(causes[i].cause);
+            read_good(label);
+            check(cp_text_is(row->reason, label), "cause", row->reason);
+            decide(CP_DECISION_WAIVE, row_key, "2999-12-31");
+            read_good(label);
+            check((bool)((row->waiver != NULL) == causes[i].dated), "date",
+                  label);
+            decide(CP_DECISION_WAIVE, row_key, expires);
+            read_good(label);
+            check((bool)(row->state == CP_EVIDENCE_WAIVED), "waived", label);
+            if (!change_result(requirement, changes[k][0], changes[k][1])) {
+                continue;
+            }
+            applied++;
+            (void)read_as(true);
+            check((bool)(row->waiver == NULL),
+                  "a waiver stays after another result",
+                  numbered(label, k, ""));
+        }
+        check((bool)(applied >= 4U || causes[i].cause == CAUSE_MISSING),
+              "changes", label);
+    }
+}
+
 /* Signatures: the signer of the test counts its calls and can fail. */
 
 typedef enum {
@@ -1555,7 +1905,7 @@ static CpAffected affected; // NOLINT(cppcoreguidelines-avoid-non-const-global-v
 
 static void write_next(const char *sheet, const char *version) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    write_file("next/amp.kicad_pro", "{}");
+    write_file("next/amp.kicad_pro", PROJECT_TEXT);
     write_file("next/amp.kicad_sch", sheet);
     write_toolchain_to("next/copperline-toolchain.json", version);
 }
@@ -1613,7 +1963,7 @@ static void test_affected(void)
     start();
     decide(CP_DECISION_APPROVE, NULL, NULL);
     decide(CP_DECISION_WAIVE, "R7/nominal/sim:a/b", "2999-12-31");
-    write_next("(kicad_sch 1)", "10.0.8");
+    write_next(SHEET("a"), "10.0.8");
     find_affected(true, "same");
     check((bool)(affected.review_count == 1U && affected.entry_count == 14U
                  && cp_text_is(affected.reviews[0].file, "amp.review.json")
@@ -1623,18 +1973,19 @@ static void test_affected(void)
           "same");
     expect_effect("", "", CP_EFFECT_OBSOLETE, "same");
     /* Another patch: only the decisions that use the toolchain. */
-    write_next("(kicad_sch 1)", "10.0.9");
+    write_next(SHEET("a"), "10.0.9");
     find_affected(true, "patch");
-    expect_effect(" tools schematic ", KEY("R2"), CP_EFFECT_OBSOLETE, "patch");
+    expect_effect(" model tools schematic ", KEY("R0") KEY("R2") KEY("R5"),
+                  CP_EFFECT_OBSOLETE, "patch");
     check((bool)(!affected.reviews[0].design_changed
                  && affected.reviews[0].toolchain_changed
                  && cp_review_affected_count(&affected, CP_EFFECT_OBSOLETE)
-                    == 2U), "affected", "patch");
-    /* The model item has a row that uses the design. */
-    write_next("x", "10.0.8");
+                    == 3U), "affected", "patch");
+    /* Two items have a row that uses the design. */
+    write_next(SHEET("x"), "10.0.8");
     find_affected(true, "design");
-    expect_effect(" model schematic ", KEY("R0") KEY("R5"), CP_EFFECT_OBSOLETE,
-                  "design");
+    expect_effect(" model tools schematic ", KEY("R0") KEY("R5"),
+                  CP_EFFECT_OBSOLETE, "design");
     check((bool)(affected.reviews[0].design_changed
                  && !affected.reviews[0].toolchain_changed), "affected",
           "design");
@@ -1645,7 +1996,7 @@ static void test_affected(void)
     /* A waiver for one manifest does not go to another one. */
     decide(CP_DECISION_WAIVE, "R7/nominal/sim:a/b", "revision");
     find_affected(true, "revision");
-    expect_effect(" model schematic " KEY("R7"), KEY("R0") KEY("R5"),
+    expect_effect(" model tools schematic " KEY("R7"), KEY("R0") KEY("R5"),
                   CP_EFFECT_OBSOLETE, "revision");
     /* A record without a proof is in the list, and it says so. */
     find_affected(false, "no proof");
@@ -1670,14 +2021,20 @@ static void test_affected_again(void)
 {
     start();
     decide(CP_DECISION_APPROVE, NULL, NULL);
-    write_file("amp/amp.kicad_sch", "x");
-    write_next("(kicad_sch 1)", "10.0.8");
+    write_file("amp/amp.kicad_sch", SHEET("x"));
+    write_next(SHEET("a"), "10.0.8");
     find_affected(true, "again");
-    expect_effect(" model schematic ", KEY("R0") KEY("R5"),
+    expect_effect(" model tools schematic ", KEY("R0") KEY("R5"),
                   CP_EFFECT_CURRENT_AGAIN, "again");
-    write_next("y", "10.0.8");
+    char summary[CP_SUMMARY_CAP];
+    CpText line;
+    cp_text_init(&line, summary, sizeof summary);
+    cp_review_affected_summary(&affected, &line);
+    check(cp_text_is(summary, " Decisions of reviews that apply again: 3."),
+          "again", summary);
+    write_next(SHEET("y"), "10.0.8");
     find_affected(true, "not current");
-    expect_effect(" model schematic ", KEY("R0") KEY("R5"),
+    expect_effect(" model tools schematic ", KEY("R0") KEY("R5"),
                   CP_EFFECT_NOT_CURRENT, "not current");
 }
 
@@ -1695,7 +2052,7 @@ static void test_affected_digest(void)
 {
     char last[CP_SHA256_CAP] = {0};
     start();
-    write_next("x", "10.0.8");
+    write_next(SHEET("x"), "10.0.8");
     digest_changes(last, true, "first");
     digest_changes(last, false, "same");
     decide(CP_DECISION_APPROVE, "part", NULL);
@@ -1742,6 +2099,49 @@ static void test_affected_digest(void)
     }
 }
 
+/* A sheet that the digest cannot cover: nobody can say that its change makes no
+ * decision obsolete. The sheet is in the project, or only in its next files. */
+static void test_affected_sheets(void)
+{
+    static const struct {
+        const char *now;
+        const char *next;
+        const char *outside;
+        const char *problem;
+    } items[] = {
+        {SHEET_WITH("a", CHILD("../psu.kicad_sch")), SHEET("a"),
+         "psu.kicad_sch", "path_escape"},
+        {SHEET_WITH("a", CHILD(".history/psu.kicad_sch")), SHEET("a"),
+         "amp/.history/psu.kicad_sch", "unsupported_sheet_name"},
+        {SHEET("a"), SHEET_WITH("a", CHILD("../psu.kicad_sch")),
+         "psu.kicad_sch", "path_escape"},
+        {SHEET("a"), SHEET_WITH("a", CHILD(".git/psu.kicad_sch")),
+         "next/.git/psu.kicad_sch", "unsupported_sheet_name"},
+        {SHEET("a"), SHEET_WITH("a", CHILD("sub/psu.kicad_sch")),
+         "next/sub/psu.kicad_sch", ""}};
+    make_directory("amp/.history");
+    make_directory("next/.git");
+    make_directory("next/sub");
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        start();
+        decide(CP_DECISION_APPROVE, "part", NULL);
+        write_file("amp/amp.kicad_sch", items[i].now);
+        write_next(items[i].next, "10.0.8");
+        write_file(items[i].outside, SHEET("b"));
+        find_affected(true, items[i].outside);
+        check((bool)(affected.review_count == 1U
+                     && cp_text_is(affected.reviews[0].problem,
+                                   items[i].problem)
+                     && (affected.reviews[0].count == 0U)
+                        == (items[i].problem[0] != '\0')),
+              "affected sheets", affected.reviews[0].problem);
+        remove_file(items[i].outside);
+    }
+    remove_tree("amp/.history");
+    remove_tree("next/.git");
+    remove_tree("next/sub");
+}
+
 static void test_affected_report(void)
 {
     CpSink sink;
@@ -1750,7 +2150,7 @@ static void test_affected_report(void)
     char summary[CP_SUMMARY_CAP];
     start();
     decide(CP_DECISION_APPROVE, "tools", NULL);
-    write_next("(kicad_sch 1)", "10.0.9");
+    write_next(SHEET("a"), "10.0.9");
     find_affected(false, "report");
     cp_sink_buffer(&sink, text_buffer, sizeof text_buffer - 1U);
     cp_json_write_init_sink(&w, &sink);
@@ -1760,7 +2160,7 @@ static void test_affected_report(void)
     check(cp_json_write_finish(&w), "report", "write");
     text_buffer[sink.len] = '\0';
     check((bool)(strstr(text_buffer, "[{\"kind\":\"review\",\"result\":\"decisions_obsolete\",") == text_buffer
-                 && strstr(text_buffer, "\"review\":\"amp.review.json\",\"problem\":null,\"changed_inputs\":[\"toolchain\"],\"decisions\":[{\"id\":\"tools\",\"effect\":\"obsolete\",\"action\":\"approve\",\"record\":1,\"proved\":false}],\"results\":[{\"id\":\"R0/nominal/sim:a/b\",\"effect\":\"unchanged\"},") != NULL),
+                 && strstr(text_buffer, "\"review\":\"amp.review.json\",\"problem\":null,\"changed_inputs\":[\"toolchain\"],\"decisions\":[{\"id\":\"tools\",\"effect\":\"obsolete\",\"action\":\"approve\",\"record\":1,\"proved\":false}],\"results\":[{\"id\":\"R0/nominal/sim:a/b\",\"effect\":\"obsolete\"},{\"id\":\"R1/nominal/sim:a/b\",\"effect\":\"unchanged\"},") != NULL),
           "report", text_buffer);
     cp_text_init(&line, summary, sizeof summary);
     cp_review_affected_summary(&affected, &line);
@@ -1771,9 +2171,103 @@ static void test_affected_report(void)
     check((bool)(line.len == 0U), "report", "no list");
 }
 
-/* Approve the project, and change it with a transaction. */
-static void apply_next(const char *project, char name[CP_TX_NAME_CAP],
-                       CpTxView *view)
+static size_t count_text(const char *text, const char *part) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t count = 0U;
+    for (const char *at = strstr(text, part); at != NULL;
+         at = strstr(&at[1], part)) {
+        count++;
+    }
+    return count;
+}
+
+/* More decisions and results than the report has places for. Each review says the
+ * truth about its last decision, also when that one has no place. */
+static void test_affected_limit(void)
+{
+    enum { NEEDS = 26, METHODS = 4, REVIEWS = CP_REVIEW_MAX_FILES };
+    static char report[1048576];
+    static char needs[NEEDS][8];
+    static Requirement list[NEEDS];
+    static Model model;
+    static const char *const methods[METHODS] = {NULL, "m0", "m1", "m2"};
+    static char names[REVIEWS][32];
+    CpSink sink;
+    CpJsonWriter w;
+    CpText line;
+    char summary[CP_SUMMARY_CAP];
+    size_t omitted = 0U;
+    start();
+    cp_zero_bytes(&model, sizeof model);
+    model.inputs = 1U;
+    for (size_t i = 0U; i < (size_t)NEEDS; ++i) {
+        list[i] = base_requirements[0];
+        (void)cp_copy(needs[i], sizeof needs[i], numbered("R", i, ""));
+        for (size_t k = 0U; k < (size_t)METHODS; ++k) {
+            model.results[model.result_count] = (Result){needs[i], methods[k],
+                "5\",\"unit\":\"V", NULL, 0U, 8U, NULL};
+            model.result_count++;
+        }
+    }
+    for (size_t i = 0U; i + 1U < (size_t)CP_REVIEW_MAX_ITEMS; ++i) {
+        (void)cp_copy(model.items[i].id, sizeof model.items[i].id,
+                      numbered("i", i, ""));
+        model.items[i].inputs = 8U;
+        model.item_count++;
+    }
+    more_methods = (size_t)METHODS - 1U;
+    write_requirements(list, (size_t)NEEDS);
+    more_methods = 0U;
+    write_inputs(&model);
+    record_hashes(&model);
+    remove_file("amp.review.json");
+    for (size_t i = 0U; i < (size_t)REVIEWS; ++i) {
+        (void)cp_copy(names[i], sizeof names[i],
+                      numbered("l", 10U + i, ".review.json"));
+        write_file(names[i], text_buffer);
+        review_name = names[i];
+        read_good(names[i]);
+        decide(CP_DECISION_APPROVE, NULL, NULL);
+    }
+    /* Only the last item of each review depends on the design. */
+    write_next(SHEET("x"), "10.0.8");
+    find_affected(true, "limit");
+    for (size_t i = 0U; i < affected.review_count; ++i) {
+        omitted += affected.reviews[i].omitted;
+    }
+    check((bool)(affected.review_count == (size_t)REVIEWS
+                 && affected.entry_count == (size_t)CP_AFFECTED_MAX_ENTRIES
+                 && affected.reviews[REVIEWS - 1].count == 0U
+                 && omitted == (size_t)REVIEWS * (64U + 104U) - 2048U),
+          "limit", "omitted");
+    cp_sink_buffer(&sink, report, sizeof report - 1U);
+    cp_json_write_init_sink(&w, &sink);
+    cp_json_write_array(&w, NULL);
+    cp_review_affected_write(&w, &affected);
+    cp_json_write_end(&w);
+    check(cp_json_write_finish(&w), "limit", "write");
+    report[sink.len] = '\0';
+    check((bool)(count_text(report, "\"result\":\"decisions_obsolete\"")
+                 == (size_t)REVIEWS
+                 && count_text(report, "makes no decision of this review obsolete")
+                    == 0U), "limit", "a false statement about a review");
+    check((bool)(cp_review_affected_count(&affected, CP_EFFECT_OBSOLETE)
+                 == (size_t)REVIEWS), "limit", "count");
+    cp_text_init(&line, summary, sizeof summary);
+    cp_review_affected_summary(&affected, &line);
+    check((bool)(!line.failed && strstr(summary, "become obsolete: 16.") != NULL
+                 && strstr(summary, "each decision: 4.") != NULL), "limit",
+          summary);
+    for (size_t i = 0U; i < (size_t)REVIEWS; ++i) {
+        remove_file(names[i]);
+        remove_tree(numbered("l", 10U + i, ".decisions"));
+    }
+    review_name = "amp.review.json";
+}
+
+/* Change the project with a transaction. */
+static void apply_files(const char *project, char name[CP_TX_NAME_CAP],
+                        CpTxView *view)
 {
     static CpProjectFiles before;
     static CpProjectFiles after;
@@ -1781,10 +2275,7 @@ static void apply_next(const char *project, char name[CP_TX_NAME_CAP],
     char next[CP_PATH_CAP];
     CpError error;
     path_of("next", next);
-    decide(CP_DECISION_APPROVE, NULL, NULL);
-    read_good("undo");
-    check(review.approved, "undo", "approved");
-    write_next("x", "10.0.8");
+    write_next(SHEET("x"), "10.0.8");
     cp_error_clear(&error);
     check((bool)(cp_project_files_read(project, &before, &error)
         && cp_project_files_read(next, &after, &error)
@@ -1793,12 +2284,24 @@ static void apply_next(const char *project, char name[CP_TX_NAME_CAP],
         && cp_copy(plan.preview, sizeof plan.preview, after.digest)
         && cp_tx_apply(project, next, &plan, name, &error)
         && cp_tx_view(project, name, view, &error)), "undo", error.message);
+}
+
+/* Approve the project first. */
+static void apply_next(const char *project, char name[CP_TX_NAME_CAP],
+                       CpTxView *view)
+{
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("undo");
+    check(review.approved, "undo", "approved");
+    apply_files(project, name, view);
     read_good("applied");
     check((bool)!review.approved, "undo", "applied");
 }
 
-static void undo_command(char *project, char *name, char *digest) // NOLINT(bugprone-easily-swappable-parameters)
+/* The report of the command goes to text_buffer. */
+static void undo_command(char *project, char *name, char *digest, int status) // NOLINT(bugprone-easily-swappable-parameters)
 {
+    size_t length = 0U;
     static CpContext context;
     char tool[] = "copperline";
     char command[] = "tx";
@@ -1808,8 +2311,190 @@ static void undo_command(char *project, char *name, char *digest) // NOLINT(bugp
                          digest};
     FILE *out = tmpfile();
     check((bool)(out != NULL
-                 && cp_tx_cli_run(7, arguments, &context, out) == 0
-                 && fclose(out) == 0), "undo", "command");
+                 && cp_tx_cli_run(7, arguments, &context, out) == status),
+          "undo", "command");
+    if (out != NULL) {
+        check((bool)(fseek(out, 0L, SEEK_SET) == 0), "undo", "rewind");
+        length = fread(text_buffer, 1U, sizeof text_buffer - 1U, out);
+        check((bool)(fclose(out) == 0), "undo", "close");
+    }
+    text_buffer[length] = '\0';
+}
+
+static void undo_cleanup(void)
+{
+    remove_tree("amp.copperline");
+}
+
+/* What stops a write or a search, also for the user root. */
+typedef enum {
+    BLOCK_WRITE = 0,
+    BLOCK_FULL,
+    BLOCK_LONG_NAME,
+    BLOCK_MANY_NAMES,
+    BLOCK_DAMAGED,
+    BLOCK_FULL_BUT_OPEN,
+    BLOCK_COUNT
+} Block;
+
+/* Fill the history: records with a rejection, and the last one with the action
+ * for each item. */
+static void fill_history(CpDecisionAction action)
+{
+    static CpDecision d;
+    static char record[CP_DECISION_BYTES];
+    char hash[CP_SHA256_CAP] = {0};
+    CpError error;
+    cp_zero_bytes(&d, sizeof d);
+    make_directory("amp.decisions");
+    (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
+    (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
+    (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
+    (void)cp_copy(d.date, sizeof d.date, "2026-12-23");
+    (void)cp_copy(d.reason, sizeof d.reason, "test");
+    for (unsigned n = 1U; n <= (unsigned)CP_DECISION_MAX; ++n) {
+        const bool last = (bool)(n == (unsigned)CP_DECISION_MAX);
+        size_t length = 0U;
+        d.sequence = n;
+        d.action = last ? action : CP_DECISION_REJECT;
+        d.target_count = last ? review.item_count : 1U;
+        for (size_t i = 0U; i < d.target_count; ++i) {
+            (void)cp_copy(d.targets[i].id, sizeof d.targets[i].id,
+                          review.items[i].id);
+            (void)cp_copy(d.targets[i].digest, sizeof d.targets[i].digest,
+                          review.items[i].digest);
+        }
+        (void)cp_copy(d.previous, sizeof d.previous, hash);
+        cp_error_clear(&error);
+        check(cp_decision_write(&d, record, sizeof record - 1U, &length, &error),
+              "fill", error.message);
+        record[length] = '\0';
+        hash_of(record, hash);
+        const char *zeros = n < 10U ? "000" : (n < 100U ? "00" : "0");
+        char name[64];
+        (void)cp_copy(name, sizeof name, "amp.decisions/");
+        (void)cp_append(name, sizeof name, zeros);
+        (void)cp_append(name, sizeof name, numbered("", n, ".json"));
+        write_file(name, record);
+    }
+}
+
+static const char *long_name(void)
+{
+    static char name[160];
+    for (size_t i = 0U; i < 130U; ++i) {
+        name[i] = 'n';
+    }
+    return name;
+}
+
+static void set_block(Block block, bool on)
+{
+    if (block == BLOCK_WRITE) {
+        /* Each temporary name for the next record is in use. */
+        for (size_t i = 0U; i < 10U; ++i) {
+            const char *name = numbered("amp.decisions/0002.new-", i, "");
+            if (on) {
+                write_file(name, "x");
+            } else {
+                remove_file(name);
+            }
+        }
+    } else if (block == BLOCK_LONG_NAME) {
+        if (on) {
+            write_file(long_name(), "x");
+        } else {
+            remove_file(long_name());
+        }
+    } else if (block == BLOCK_MANY_NAMES) {
+        for (size_t i = 0U; i < 1024U; ++i) {
+            if (on) {
+                write_file(numbered("many", i, ""), "x");
+            } else {
+                remove_file(numbered("many", i, ""));
+            }
+        }
+    } else if (block == BLOCK_DAMAGED && on) {
+        write_file("amp.decisions/0009.json", "{}");
+    } else if (block == BLOCK_FULL || block == BLOCK_FULL_BUT_OPEN) {
+        clear_history();
+        if (on) {
+            fill_history(block == BLOCK_FULL ? CP_DECISION_APPROVE
+                                             : CP_DECISION_REOPEN);
+        }
+    }
+}
+
+/* Property: an undo of a finished change never gives an approval back. It does
+ * not start when it cannot reopen a review, and it works after the next step. A
+ * review that is a draft in any case does not stop it. */
+static void test_blocked_undo(void)
+{
+    static const struct {
+        Block block;
+        const char *cause;
+        const char *step;
+    } items[] = {
+        {BLOCK_WRITE, "(write_failed). Name: amp.review.json", "*.new-*"},
+        {BLOCK_FULL, "(limit_exceeded). Name: amp.review.json",
+         "Continue with a new review file"},
+        {BLOCK_LONG_NAME, "(unreadable_directory)", "1024 names"},
+        {BLOCK_MANY_NAMES, "(unreadable_directory)", "1024 names"},
+        {BLOCK_DAMAGED, NULL, NULL}, {BLOCK_FULL_BUT_OPEN, NULL, NULL}};
+    static CpTxView view;
+    static CpProjectFiles files;
+    char project[CP_PATH_CAP];
+    char name[CP_TX_NAME_CAP];
+    char digest[CP_SHA256_CAP];
+    char changed[CP_SHA256_CAP];
+    CpError error;
+    path_of("amp", project);
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        const char *label = numbered("blocked undo ", i, "");
+        const bool full = (bool)(items[i].block == BLOCK_FULL
+                                 || items[i].block == BLOCK_FULL_BUT_OPEN);
+        cp_error_clear(&error);
+        start();
+        if (full) {
+            /* The digests of the old files, before the change. */
+            set_block(items[i].block, true);
+            read_good(label);
+            check((bool)(review.approved == (items[i].block == BLOCK_FULL)),
+                  label, "approved");
+        } else {
+            decide(CP_DECISION_APPROVE, NULL, NULL);
+        }
+        apply_files(project, name, &view);
+        (void)cp_copy(digest, sizeof digest, view.digest);
+        if (!full) {
+            set_block(items[i].block, true);
+        }
+        check(cp_project_files_read(project, &files, &error), label, "files");
+        (void)cp_copy(changed, sizeof changed, files.digest);
+        undo_command(project, name, digest, items[i].cause == NULL ? 0 : 3);
+        check((bool)(cp_project_files_read(project, &files, &error)
+                     && cp_text_is(changed, files.digest)
+                        == (items[i].cause != NULL)
+                     && !cp_tx_is_pending(project)), label, "files");
+        (void)read_as(true);
+        check((bool)!review.approved, label, "the undo gave an approval back");
+        if (items[i].cause != NULL) {
+            check((bool)(strstr(text_buffer, "\"reason\":\"approval_not_reopened\"") != NULL
+                         && strstr(text_buffer, items[i].cause) != NULL
+                         && strstr(text_buffer, items[i].step) != NULL
+                         && strstr(text_buffer, "\"new_records\":0") != NULL),
+                  label, text_buffer);
+            check((bool)(cp_tx_view(project, name, &view, &error)
+                         && cp_text_is(view.state, "applied")
+                         && cp_text_is(view.digest, digest)), label,
+                  "checkpoint");
+            set_block(items[i].block, false);
+            undo_command(project, name, digest, 0);
+            read_good(label);
+            check((bool)!review.approved, label, "after the next step");
+        }
+        undo_cleanup();
+    }
 }
 
 /* An undo puts the approved files back. */
@@ -1819,13 +2504,10 @@ static void test_undo(void)
     char project[CP_PATH_CAP];
     char name[CP_TX_NAME_CAP];
     char digest[CP_SHA256_CAP];
-    char state[CP_PATH_CAP];
-    CpDirIdentity identity;
     CpError error;
     start();
     cp_error_clear(&error);
     path_of("amp", project);
-    path_of("amp.copperline", state);
     /* The files alone would give the old approval back. */
     apply_next(project, name, &view);
     (void)cp_copy(digest, sizeof digest, view.digest);
@@ -1835,7 +2517,7 @@ static void test_undo(void)
     check(review.approved, "undo", "files only");
     /* The command reopens it first. */
     apply_next(project, name, &view);
-    undo_command(project, name, view.digest);
+    undo_command(project, name, view.digest, 0);
     read_good("undone");
     const char *reason = review.log.entries[2].decision.reason;
     check((bool)(!review.approved && review.log.count == 3U
@@ -1843,9 +2525,7 @@ static void test_undo(void)
     for (size_t i = 0U; i < review.item_count; ++i) {
         expect_item(review.items[i].id, CP_ITEM_PENDING, "undo");
     }
-    check((bool)(cp_platform_dir_identity(state, &identity)
-                 && cp_platform_remove_owned_tree(state, &identity)), "undo",
-          "cleanup");
+    undo_cleanup();
 }
 
 /* Property: a change of one input changes exactly the rows that used it, the
@@ -1871,8 +2551,10 @@ static void random_model(uint32_t *seed, Model *m)
         m->results[i] = (Result){names[i], NULL,
             next_random(seed) % 4U == 0U ? "6\",\"unit\":\"V"
                                          : "5\",\"unit\":\"V",
-            NULL, i, next_random(seed) & next_random(seed) & mask};
+            NULL, i, next_random(seed) & next_random(seed) & mask, NULL};
         m->results[i].uses |= m->results[i].uses == 0U ? DESIGN : 0U;
+        /* What KiCad reads from the design depends on its version. */
+        m->results[i].uses |= (m->results[i].uses & DESIGN) != 0U ? TOOL : 0U;
     }
     m->item_count = next_random(seed) % 10U;
     for (size_t i = 0U; i < m->item_count; ++i) {
@@ -1897,7 +2579,7 @@ static void change_input(size_t input)
         check((bool)(file != NULL && fputs("\n", file) >= 0
                      && fclose(file) == 0), "random", "requirements");
     } else if (input == 1U) {
-        write_file("amp/amp.kicad_sch", "changed");
+        write_file("amp/amp.kicad_sch", SHEET("x"));
     } else if (input == 2U) {
         write_toolchain("10.0.9");
     } else {
@@ -1959,9 +2641,9 @@ static void test_affected_random(void)
         record_hashes(&model);
         save_digests();
         decide(CP_DECISION_APPROVE, NULL, NULL);
-        write_next(design ? "x" : "(kicad_sch 1)", version);
+        write_next(design ? SHEET("x") : SHEET("a"), version);
         find_affected(true, label);
-        write_file("amp/amp.kicad_sch", design ? "x" : "(kicad_sch 1)");
+        write_file("amp/amp.kicad_sch", design ? SHEET("x") : SHEET("a"));
         write_toolchain(version);
         read_good(label);
         for (size_t i = 0U; i < review.item_count; ++i) {
@@ -2014,7 +2696,10 @@ int main(void)
     }
     test_states();
     test_changes();
+    test_outside_sheets();
+    test_top_level_sheets();
     test_toolchain();
+    test_toolchain_needed();
     test_reasons();
     test_requirement();
     test_limits();
@@ -2032,14 +2717,18 @@ int main(void)
     test_waive_command();
     test_waiver_dates();
     test_open_date();
+    test_dates_of_causes();
     test_sign();
     test_not_signed();
     test_hidden();
     test_affected();
     test_affected_again();
     test_affected_digest();
+    test_affected_sheets();
     test_affected_report();
+    test_affected_limit();
     test_undo();
+    test_blocked_undo();
     test_random();
     test_affected_random();
     check((bool)(cp_platform_dir_identity(root, &identity)

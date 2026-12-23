@@ -564,10 +564,11 @@ cp_review_effects(found "${out}" 0 decisions)
 cp_assert_eq("${found}"
   "part-u1=unchanged;power-stage=obsolete;schematic=obsolete;PWR-1/worst_case/ngspice:dc-load=obsolete"
   "reviews: decisions")
-# This project has no recorded toolchain, so the first result is not current.
+# This project has no recorded toolchain, so its simulation results are not
+# current before and after.
 cp_review_effects(found "${out}" 0 results)
 cp_assert_eq("${found}"
-  "PWR-1/nominal/ngspice:dc-load=not_current;PWR-1/worst_case/ngspice:dc-load=obsolete;POL-1/nominal/review:polarity=unchanged"
+  "PWR-1/nominal/ngspice:dc-load=not_current;PWR-1/worst_case/ngspice:dc-load=not_current;POL-1/nominal/review:polarity=unchanged"
   "reviews: results")
 cp_json_assert_eq("${out}" "no_decision_obsolete" "reviews" affected_approvals 1
   result)

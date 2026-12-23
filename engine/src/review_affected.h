@@ -9,7 +9,7 @@
 /* What a change of a project does to the decisions and results of its reviews.
  * See docs/review.md. This writes nothing, and it transfers no decision. */
 
-enum { CP_AFFECTED_MAX_ENTRIES = 2048 };
+enum { CP_AFFECTED_MAX_ENTRIES = 2048, CP_EFFECT_COUNT = 4 };
 
 typedef enum {
     /* It applies to the files of now, and not to the changed ones. */
@@ -48,6 +48,8 @@ typedef struct {
     size_t first;
     size_t count;
     size_t omitted;
+    /* The decisions with each effect, also those without a place. */
+    size_t decisions[CP_EFFECT_COUNT];
 } CpAffectedReview;
 
 typedef struct {
@@ -66,7 +68,8 @@ typedef struct {
  * is too large for the stack. */
 void cp_review_affected(const char *project, const char *changed,
                         const CpAuthoritySource *source, CpAffected *affected);
-/* The number of the decisions with this effect in each review. */
+/* The number of the decisions with this effect in all reviews, also of those that
+ * have no place in the list. */
 size_t cp_review_affected_count(const CpAffected *affected, CpEffect effect);
 /* Write one object for each review to the open array. */
 void cp_review_affected_write(CpJsonWriter *w, const CpAffected *affected);

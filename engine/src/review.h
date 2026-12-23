@@ -73,6 +73,8 @@ typedef struct {
     char evidence_current[CP_SHA256_CAP];
     CpReviewUse uses[CP_REVIEW_MAX_USES];
     size_t use_count;
+    /* There is a second result, which has no place in the row. */
+    bool duplicate;
     char digest[CP_SHA256_CAP];
     /* original, or CP_EVIDENCE_WAIVED. */
     CpEvidenceState state;
@@ -163,6 +165,9 @@ typedef struct {
     size_t added;
 } CpReviewReopening;
 
+/* True when the history can be read and has places for the reopening of each
+ * decision. This writes nothing. */
+bool cp_review_can_reopen(const char *file, CpError *error);
 /* Add a reopening of each item and waiver with a decision. A review without a
  * decision gets no record. */
 bool cp_review_reopen_all(const char *file, const char *reason,
