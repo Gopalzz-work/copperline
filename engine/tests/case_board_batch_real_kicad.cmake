@@ -343,4 +343,133 @@ foreach(net A100 B100 A163 B163)
     message(FATAL_ERROR "The replacement lost the net ${net}")
   endif()
 endforeach()
+# A library with each other kind of object. KiCad writes the file first, so it has
+# each list of KiCad: 31 layers of the custom pad stack, and no margins of the bar
+# code. The board has 2 copper layers.
+set(letters "(effects (font (size 1 1) (thickness 0.15)))")
+set(cell "(margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") ${letters}")
+set(format "(format (prefix \"\") (suffix \"\") (units 3) (units_format 0) (precision 4) (suppress_zeroes yes))")
+set(style "(style (thickness 0.1) (arrow_length 1.27) (text_position_mode 0)")
+file(MAKE_DIRECTORY "${base}/forms.pretty")
+set(contacts "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\"))
+(pad \"2\" smd rect (at 3 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\"))")
+set(library "(footprint \"forms\" (version 20260206) (generator \"pcbnew\")
+(generator_version \"10.0\") (layer \"F.Cu\") (attr smd) (duplicate_pad_numbers_are_jumpers no)
+(fp_line (start 0 0) (end 5 0) ${stroke} (layer \"F.SilkS\"))")
+set(shapes "(table (column_count 2) (layer \"F.SilkS\") (border (external yes) (header yes) ${stroke})
+(separators (rows yes) (cols yes) ${stroke}) (column_widths 5 5) (row_heights 3)
+(cells (table_cell \"a\" (start 0 0) (end 5 3) ${cell}) (table_cell \"b\" (start 5 0) (end 10 3) ${cell})))
+(dimension (type aligned) (layer \"F.Fab\") (pts (xy 0 0) (xy 10 0)) (height 2) ${format}
+${style} (arrow_direction outward) (extension_height 0.58642) (extension_offset 0) (keep_text_aligned yes))
+(gr_text \"10\" (at 5 1 0) (layer \"F.Fab\") ${letters}))
+(dimension (type orthogonal) (layer \"F.Fab\") (pts (xy 0 0) (xy 10 5)) (height 2) (orientation 0) ${format}
+${style} (arrow_direction outward) (extension_height 0.58642) (extension_offset 0) (keep_text_aligned yes))
+(gr_text \"10\" (at 5 1 0) (layer \"F.Fab\") ${letters}))
+(dimension (type leader) (layer \"F.Fab\") (pts (xy 0 0) (xy 10 5)) (format (prefix \"\") (suffix \"\") (units 0)
+(units_format 0) (precision 4) (override_value \"A\")) ${style} (text_frame 1) (extension_offset 0))
+(gr_text \"A\" (at 12 5 0) (layer \"F.Fab\") ${letters}))
+(dimension (type center) (layer \"F.Fab\") (pts (xy 0 0) (xy 3 0)) ${style} (extension_offset 0)))
+(dimension (type radial) (layer \"F.Fab\") (pts (xy 0 0) (xy 3 0)) (leader_length 4) ${format}
+${style} (extension_offset 0) (keep_text_aligned yes)) (gr_text \"R 3\" (at 9 1 0) (layer \"F.Fab\") ${letters}))")
+set(code "(barcode (at 9 9 0) (layer \"F.SilkS\") (size 5 5) (text \"abc\") (text_height 1) (type qr) (ecc_level L) (hide no) (knockout no))")
+set(oval "(point (at 1 2) (size 1) (layer \"F.Fab\"))
+${contacts}
+(pad \"3\" thru_hole circle (at 0 5) (size 2 2) (drill oval 0.8 0.8) (layers \"*.Cu\" \"*.Mask\") (remove_unused_layers no))")
+set(stack "(pad \"4\" thru_hole circle (at 5 5) (size 2 2) (drill 0.8) (layers \"*.Cu\" \"*.Mask\") (remove_unused_layers no)
+(padstack (mode custom) (layer \"In1.Cu\" (shape rect) (size 1.5 1.5)) (layer \"B.Cu\" (shape rect) (size 1.8 1.8))))")
+set(copper "(zone (layers \"F.Cu\" \"In5.Cu\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) ${fill} ${shape}
+(filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 9 0) (xy 9 9))) (filled_polygon (layer \"In5.Cu\") (pts (xy 0 0) (xy 9 0) (xy 9 9))))")
+file(WRITE "${base}/forms.pretty/shapes.kicad_mod"
+  "${library}\n${shapes}\n${code}\n${oval}\n${stack}\n${copper}\n(embedded_fonts no))\n")
+file(WRITE "${base}/forms.pretty/pads.kicad_mod" "${library}\n${code}\n${oval}\n${stack}\n${copper}\n(embedded_fonts no))\n")
+file(WRITE "${base}/forms.pretty/sides.kicad_mod" "${library}\n${oval}\n${copper}\n(embedded_fonts no))\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HOME=${base}/home" "XDG_CONFIG_HOME=${base}/home"
+    "KICAD_CONFIG_HOME=${base}/home" "TMPDIR=${base}/home" "LC_ALL=C"
+    "${REAL_KICAD_CLI}" fp upgrade --force "${base}/forms.pretty"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+cp_assert_eq("${result}" "0" "KiCad saves the library (${output}${error})")
+file(READ "${base}/forms.pretty/shapes.kicad_mod" text)
+foreach(list "layer \"In30.Cu\"" "filled_polygon" "drill oval 0.8" "type radial" "table_cell" "barcode")
+  string(FIND "${text}" "(${list}" place)
+  if(place EQUAL -1)
+    message(FATAL_ERROR "The library of KiCad has no ${list}")
+  endif()
+endforeach()
+set(uuid "33333333-0000-4000-8000-000000000")
+cp_batch("${base}/parts-source.kicad_pcb" forms 6
+  "replace ${uuid}100 ${base}/forms.pretty/shapes.kicad_mod test:shapes" "move ${uuid}100 1 2"
+  "replace ${uuid}108 ${base}/forms.pretty/pads.kicad_mod test:pads"
+  "rotate ${uuid}108 90" "flip ${uuid}116"
+  "replace ${uuid}116 ${base}/forms.pretty/sides.kicad_mod test:sides")
+
+# KiCad gives a via the net of the track that it touches. This is the only
+# difference to the board of Copperline.
+cp_apply("${base}/inner-source.kicad_pcb" via-net 2 "segment ${new}60 F.Cu GND 0.25 20 100 40 100"
+  "via ${new}61 - - 0.6 0.3 30 100")
+cp_apply("${base}/inner-source.kicad_pcb" via-net-kicad 2 "segment ${new}60 F.Cu GND 0.25 20 100 40 100"
+  "via ${new}61 - GND 0.6 0.3 30 100")
+cp_compare(via-net via-net-kicad)
+
+# KiCad moves the data of a file in a footprint to the end of the board. The
+# footprint and the list with the files of the board are the only differences.
+set(data "|KLUv/SAJSQAAZGF0YXNoZWV0|")
+file(WRITE "${base}/forms.pretty/file.kicad_mod" "${library}\n${contacts}\n(embedded_fonts no) (embedded_files
+(file (name \"datasheet.bin\") (type datasheet) (data ${data}) (checksum \"6DB6475A99F75E2BD7FEC4F491636229\"))))\n")
+cp_apply("${base}/parts-source.kicad_pcb" file 1 "replace ${uuid}116 ${base}/forms.pretty/file.kicad_mod test:file")
+file(COPY_FILE "${base}/file.kicad_pcb" "${base}/file-kicad.kicad_pcb")
+cp_kicad_save("${base}/file-kicad.kicad_pcb")
+execute_process(COMMAND "${BATCH_EXE}" compare "${base}/file.kicad_pcb" "${base}/file-kicad.kicad_pcb"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+if(NOT output MATCHES "objects [0-9]+ different 3\n")
+  message(FATAL_ERROR "KiCad changed another object: ${output}${error}")
+endif()
+file(READ "${base}/file-kicad.kicad_pcb" text)
+string(FIND "${text}" "\n\t(embedded_files" place)
+string(FIND "${text}" "${data}" first)
+string(FIND "${text}" "${data}" last REVERSE)
+if(place EQUAL -1 OR first LESS place OR NOT first EQUAL last)
+  message(FATAL_ERROR "The board of KiCad does not have the data of the file one time")
+endif()
+
+# A part of a footprint that has an angle between two axes. KiCad calculates its
+# relative coordinates again, and they can differ by 1 nm.
+function(cp_line_nm path result)
+  file(READ "${path}" text)
+  if(NOT text MATCHES "\\(fp_line[^(]*\\(start ([-0-9.]+) ([-0-9.]+)\\)[^(]*\\(end ([-0-9.]+) ([-0-9.]+)\\)")
+    message(FATAL_ERROR "No line is in ${path}")
+  endif()
+  set(all)
+  foreach(value "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" "${CMAKE_MATCH_3}" "${CMAKE_MATCH_4}")
+    if(NOT value MATCHES "^(-?)([0-9]+)(\\.([0-9]+))?$")
+      message(FATAL_ERROR "The coordinate ${value} is not a number")
+    endif()
+    set(sign "${CMAKE_MATCH_1}")
+    set(whole "${CMAKE_MATCH_2}")
+    string(SUBSTRING "${CMAKE_MATCH_4}000000" 0 6 part)
+    math(EXPR nm "${sign}(${whole} * 1000000 + 1${part} - 1000000)")
+    list(APPEND all "${nm}")
+  endforeach()
+  set(${result} "${all}" PARENT_SCOPE)
+endfunction()
+string(REGEX REPLACE "\n\\(footprint.*" "" board "${board}")
+string(APPEND board "\n(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${new}70\") (at 20 20 33) (attr smd)
+(fp_line (start 0.1 0.2) (end 5.3 1.7) ${stroke} (layer \"F.SilkS\") (uuid \"${new}71\")))\n(embedded_fonts no))\n")
+file(WRITE "${base}/turned-source.kicad_pcb" "${board}")
+cp_kicad_save("${base}/turned-source.kicad_pcb")
+cp_line_nm("${base}/turned-source.kicad_pcb" before)
+foreach(step 1 2 3 4 5 6 7 8 9)
+  cp_apply("${base}/turned-source.kicad_pcb" turned 1 "move ${new}71 1.23456${step} ${step}.7")
+  cp_line_nm("${base}/turned.kicad_pcb" ours)
+  cp_kicad_save("${base}/turned.kicad_pcb")
+  cp_line_nm("${base}/turned.kicad_pcb" theirs)
+  if(ours STREQUAL before)
+    message(FATAL_ERROR "The line did not move")
+  endif()
+  foreach(mine other IN ZIP_LISTS ours theirs)
+    math(EXPR difference "${mine} - ${other}")
+    if(difference GREATER 1 OR difference LESS -1)
+      message(FATAL_ERROR "KiCad moved the line by ${difference} nm")
+    endif()
+  endforeach()
+endforeach()
 message(STATUS "PASS installed_board_batch_real_kicad")

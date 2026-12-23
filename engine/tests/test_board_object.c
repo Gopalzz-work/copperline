@@ -55,6 +55,20 @@ typedef struct {
     "(footprint \"P\" (version 20260206) (generator \"pcbnew\") (layer \"F.Cu\")" content ")"
 #define WHOLE(content) \
     KEEP(" (duplicate_pad_numbers_are_jumpers no) " content " (embedded_fonts no)")
+/* A library with this list before its pads and shapes, or after them. */
+#define OWN(content) \
+    KEEP(" " content " (duplicate_pad_numbers_are_jumpers no) (embedded_fonts no)")
+#define LAST(content) \
+    KEEP(" (duplicate_pad_numbers_are_jumpers no) (embedded_fonts no) " content)
+/* The layers of a pad stack. */
+#define SHAPE(layer) " (layer \"" layer "\" (shape rect) (size 1 1))"
+#define SHAPES(ten) SHAPE("In" ten "1.Cu") SHAPE("In" ten "2.Cu") SHAPE("In" ten "3.Cu") \
+    SHAPE("In" ten "4.Cu") SHAPE("In" ten "5.Cu") SHAPE("In" ten "6.Cu") \
+    SHAPE("In" ten "7.Cu") SHAPE("In" ten "8.Cu") SHAPE("In" ten "9.Cu")
+#define EACH_SHAPE SHAPES("") SHAPE("In10.Cu") SHAPES("1") SHAPE("In20.Cu") SHAPES("2") \
+    SHAPE("In30.Cu") SHAPE("B.Cu")
+#define STACKED(stack) "(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers" \
+    " \"*.Cu\" \"*.Mask\") (remove_unused_layers no) (padstack " stack "))"
 #define NO_MOTION .motion = {.angle = 0}
 #define STEP(x_mm, y_mm) .motion = {.dx = (x_mm) * MM, .dy = (y_mm) * MM}
 
@@ -449,6 +463,15 @@ static const Row rows[] = {
      KEEP(" (pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes))"),
      KEEP(" (pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections))"),
      NULL, NO_MOTION},
+    {"library pad stack on a board with fewer layers", LIBRARY, KEEP(STACKED("(mode custom)" EACH_SHAPE)),
+     KEEP(STACKED("(mode custom)" SHAPE("In1.Cu") SHAPE("B.Cu"))), NULL, NO_MOTION},
+    {"library pad stack with a common inner layer", LIBRARY,
+     KEEP(STACKED("(mode front_inner_back)" SHAPE("Inner") SHAPE("B.Cu"))),
+     KEEP(STACKED("(mode front_inner_back)" SHAPE("Inner") SHAPE("B.Cu"))), NULL, NO_MOTION},
+    {"library zone with copper on a missing layer", LIBRARY,
+     KEEP(" (zone (layers \"F.Cu\" \"In5.Cu\") (property (layer \"F.Cu\") (hatch_position (xy 1 2))) (property (layer \"In5.Cu\") (hatch_position (xy 1 2))) (fill yes (island_removal_mode 0)) (filled_polygon (layer \"F.Cu\")) (filled_polygon (layer \"In5.Cu\")))"),
+     KEEP(" (zone (layer \"F.Cu\") (property (layer \"F.Cu\") (hatch_position (xy 1 2))) (fill yes (island_removal_mode 0)) (filled_polygon (layer \"F.Cu\")))"),
+     NULL, NO_MOTION},
     {"library shapes without a fill", LIBRARY,
      KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0)) (gr_circle (center 0 0) (end 1 0) (width 0.1)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1))))"),
      KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0) (fill yes)) (gr_circle (center 0 0) (end 1 0) (width 0.1) (fill no)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1) (fill yes))))"),
@@ -480,8 +503,8 @@ static const Row rows[] = {
          ".45\"))"),
      "", NULL, NO_MOTION},
     {"library line with a UUID and a lock", CHECK,
-     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"F.Fa"
-         "b\") (uuid \"aaaaaaaa-0000-4000-8000-000000000001\") (locked yes))"),
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (locked yes) (layer \"F.Fa"
+         "b\") (uuid \"aaaaaaaa-0000-4000-8000-000000000001\"))"),
      "", NULL, NO_MOTION},
     {"library line without an end", CHECK,
      WHOLE("(fp_line (start 0 0)  (stroke (width 0.1) (type solid)) (layer \"F.Fab\"))"),
@@ -727,28 +750,35 @@ static const Row rows[] = {
          "io 0.6))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library hole", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill 0.5) (remove_unused_layers no))"),
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
      "", NULL, NO_MOTION},
     {"library oval hole", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill oval 0.5 0.6 (offset 0.1 0)) (remove_unused_layers no))"),
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill oval 0.5 0.6 (offset 0.1 0)) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
      "", NULL, NO_MOTION},
     {"library hole without a drill", CHECK,
      WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\")  "
          "(remove_unused_layers no))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library drill without a size", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill) (remove_unused_layers no))"),
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library oval drill with one size", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill oval 0.5) (remove_unused_layers no))"),
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill oval 0.5) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
+     "", NULL, NO_MOTION},
+    {"library oval drill without a size", CHECK,
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill oval) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
      NULL, "invalid_footprint", NO_MOTION},
+    {"library surface pad with an oval offset", CHECK,
+     WHOLE("(pad \"1\" smd circle (at 1 2) (size 1 1) (drill oval (offset 0.1 0)) (layers \"F.Cu\"))"),
+     "", NULL, NO_MOTION},
     {"library drill with two sizes", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill 0.5 0.6) (remove_unused_layers no))"),
+     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 0.6) (layers \"*.Cu\" "
+         "\"*.Mask\") (remove_unused_layers no))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library hole without its unused layers", CHECK,
      WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
@@ -768,20 +798,28 @@ static const Row rows[] = {
          " (primitives (gr_line (start 0 0) (end 1 0) (width 0.1))))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library pad stack with inner layers", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill 0.5) (remove_unused_layers no) (padstack (mode front_inner_back) (layer "
-         "\"Inner\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape circle) (size 1.2 1."
-         "2))))"),
+     WHOLE(STACKED("(mode front_inner_back)" SHAPE("Inner") SHAPE("B.Cu"))),
      "", NULL, NO_MOTION},
+    {"library pad stack without its back", CHECK,
+     WHOLE(STACKED("(mode front_inner_back)" SHAPE("Inner"))),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library pad stack with a layer two times", CHECK,
+     WHOLE(STACKED("(mode front_inner_back)" SHAPE("Inner") SHAPE("B.Cu") SHAPE("B.Cu"))),
+     NULL, "invalid_footprint", NO_MOTION},
     {"library pad stack with each layer", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill 0.5) (remove_unused_layers no) (padstack (mode custom) (layer \"In1.Cu\""
-         " (shape rect) (size 1 1)) (layer \"B.Cu\" (shape circle) (size 1.2 1.2))))"),
+     WHOLE(STACKED("(mode custom)" EACH_SHAPE)),
      "", NULL, NO_MOTION},
+    {"library pad stack with a common inner layer", CHECK,
+     WHOLE(STACKED("(mode custom)" SHAPE("Inner") SHAPE("B.Cu"))),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library pad stack without all layers", CHECK,
+     WHOLE(STACKED("(mode custom)" SHAPE("In1.Cu") SHAPE("B.Cu"))),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library pad stack with a silkscreen", CHECK,
+     WHOLE(STACKED("(mode custom)" EACH_SHAPE SHAPE("F.SilkS"))),
+     NULL, "invalid_footprint", NO_MOTION},
     {"library pad stack of an unknown kind", CHECK,
-     WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\" \"*.Mask\") ("
-         "drill 0.5) (remove_unused_layers no) (padstack (mode all) (layer \"Inner\" (sh"
-         "ape rect) (size 1 1)) (layer \"B.Cu\" (shape circle) (size 1.2 1.2))))"),
+     WHOLE(STACKED("(mode all)" SHAPE("Inner") SHAPE("B.Cu"))),
      NULL, "invalid_footprint", NO_MOTION},
     {"library zone", CHECK,
      WHOLE("(zone (layers \"*.Cu\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thi"
@@ -812,14 +850,14 @@ static const Row rows[] = {
          "l_bridge_width 0.5)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library model", CHECK,
-     WHOLE("(model \"a.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)"
+     LAST("(model \"a.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)"
          "))"),
      "", NULL, NO_MOTION},
     {"library model without numbers", CHECK,
-     WHOLE("(model \"a.step\" (offset (xyz)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"),
+     LAST("(model \"a.step\" (offset (xyz)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library model without a scale", CHECK,
-     WHOLE("(model \"a.step\" (offset (xyz 0 0 0)) (rotate (xyz 0 0 0)))"),
+     LAST("(model \"a.step\" (offset (xyz 0 0 0)) (rotate (xyz 0 0 0)))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library two groups", CHECK,
      WHOLE("(group \"\" (members \"aaaaaaaa-0000-4000-8000-000000000001\")) (group \"\" (m"
@@ -832,8 +870,239 @@ static const Row rows[] = {
      WHOLE("(jumper_pad_groups (\"1\" \"2\") (\"3\" \"4\"))"),
      "", NULL, NO_MOTION},
     {"library embedded file", CHECK,
-     WHOLE("(embedded_files (file (name \"a\") (type other) (data |KLUv|) (checksum \"0\")"
+     LAST("(embedded_files (file (name \"a\") (type other) (data |KLUv|) (checksum \"0\")"
          "))"),
+     "", NULL, NO_MOTION},
+    {"library barcode without margins", CHECK,
+     WHOLE("(barcode (at 0 0 0) (layer \"F.SilkS\") (size 40 40) (text \"x\") (text_height 1"
+         ".27) (type qr) (ecc_level L) (hide no) (knockout no) (uuid \"b4eaa8ef-b34b-4e2f-"
+         "bc9b-bcdc08165eb9\"))"),
+     "", NULL, NO_MOTION},
+    {"library barcode with margins", CHECK,
+     WHOLE("(barcode (at 0 0 0) (layer \"F.SilkS\") (size 40 40) (text \"x\") (text_height 1"
+         ".27) (type qr) (ecc_level L) (hide no) (knockout no) (margins 1 1) (uuid \"b4eaa"
+         "8ef-b34b-4e2f-bc9b-bcdc08165eb9\"))"),
+     "", NULL, NO_MOTION},
+    {"library barcode of an unknown type", CHECK,
+     WHOLE("(barcode (at 0 0 0) (layer \"F.SilkS\") (size 40 40) (text \"x\") (text_height 1"
+         ".27) (type ean) (ecc_level L) (hide no) (knockout no) (uuid \"b4eaa8ef-b34b-4e2f"
+         "-bc9b-bcdc08165eb9\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table", CHECK,
+     WHOLE("(table (column_count 2) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3) (cells (table_cell "
+         "\"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Silk"
+         "S\") (effects (font (size 1 1) (thickness 0.15)))) (table_cell \"b\" (start 5 0)"
+         " (end 10 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") (effects (f"
+         "ont (size 1 1) (thickness 0.15))))))"),
+     "", NULL, NO_MOTION},
+    {"library table without columns", CHECK,
+     WHOLE("(table (column_count 0) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3) (cells (table_cell "
+         "\"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Silk"
+         "S\") (effects (font (size 1 1) (thickness 0.15)))) (table_cell \"b\" (start 5 0)"
+         " (end 10 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") (effects (f"
+         "ont (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table with a wrong number of columns", CHECK,
+     WHOLE("(table (column_count 1) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3) (cells (table_cell "
+         "\"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Silk"
+         "S\") (effects (font (size 1 1) (thickness 0.15)))) (table_cell \"b\" (start 5 0)"
+         " (end 10 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") (effects (f"
+         "ont (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table without a height", CHECK,
+     WHOLE("(table (column_count 2) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3 3) (cells (table_cell"
+         " \"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Sil"
+         "kS\") (effects (font (size 1 1) (thickness 0.15)))) (table_cell \"b\" (start 5 0"
+         ") (end 10 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") (effects ("
+         "font (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table without all cells", CHECK,
+     WHOLE("(table (column_count 2) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3) (cells (table_cell "
+         "\"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Silk"
+         "S\") (effects (font (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table cell with a knockout word", CHECK,
+     WHOLE("(table (column_count 2) (layer \"F.SilkS\") (border (external yes) (header yes) "
+         "(stroke (width 0.1) (type solid))) (separators (rows yes) (cols yes) (stroke (wi"
+         "dth 0.1) (type solid))) (column_widths 5 5) (row_heights 3) (cells (table_cell "
+         "\"a\" (start 0 0) (end 5 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.Silk"
+         "S\" knockout) (effects (font (size 1 1) (thickness 0.15)))) (table_cell \"b\" (s"
+         "tart 5 0) (end 10 3) (margins 0.1 0.1 0.1 0.1) (span 1 1) (layer \"F.SilkS\") (e"
+         "ffects (font (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library aligned dimension", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (format (prefix \"\") (suffix"
+         " \"\") (units 0) (units_format 1) (precision 4)) (style (thickness 0.2) (arrow_l"
+         "ength 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height 0"
+         ".58642) (extension_offset 0) (keep_text_aligned yes)) (gr_text \"0.2296 in\" (at"
+         " 2.206094 1.989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e"
+         "-8b34-cfeb6cffbc07\") (effects (font (size 1.27 1.27)))))"),
+     "", NULL, NO_MOTION},
+    {"library orthogonal dimension", CHECK,
+     WHOLE("(dimension (type orthogonal) (layer \"Dwgs.User\") (uuid \"0b2385a7-3964-4779-b1"
+         "9d-5d0907970b6f\") (pts (xy 0 0) (xy 5 3)) (height 2) (orientation 0) (format (p"
+         "refix \"\") (suffix \"\") (units 0) (units_format 1) (precision 4)) (style (thic"
+         "kness 0.2) (arrow_length 1.27) (text_position_mode 0) (arrow_direction outward) "
+         "(extension_height 0.58642) (extension_offset 0) (keep_text_aligned yes)) (gr_tex"
+         "t \"0.1969 in\" (at 2.5 0.57125 0) (layer \"Dwgs.User\") (uuid \"0b2385a7-3964-4"
+         "779-b19d-5d0907970b6f\") (effects (font (size 1.27 1.27)))))"),
+     "", NULL, NO_MOTION},
+    {"library leader dimension", CHECK,
+     WHOLE("(dimension (type leader) (layer \"Dwgs.User\") (uuid \"b8b09d3b-2107-407d-86f6-6"
+         "7169ecdff78\") (pts (xy 0 0) (xy 5 3)) (format (prefix \"\") (suffix \"\") (unit"
+         "s 0) (units_format 0) (precision 4) (override_value \"Leader\")) (style (thickne"
+         "ss 0.2) (arrow_length 1.27) (text_position_mode 0) (text_frame 2) (extension_off"
+         "set 0)) (gr_text \"Leader\" (at 0 0 0) (layer \"Dwgs.User\") (uuid \"b8b09d3b-21"
+         "07-407d-86f6-67169ecdff78\") (effects (font (size 1.27 1.27)))))"),
+     "", NULL, NO_MOTION},
+    {"library center dimension", CHECK,
+     WHOLE("(dimension (type center) (layer \"Dwgs.User\") (uuid \"d914ee85-3fc8-4912-b27c-b"
+         "0d24da4a328\") (pts (xy 0 0) (xy 5 3)) (style (thickness 0.2) (arrow_length 1.27"
+         ") (text_position_mode 0) (extension_offset 0) (keep_text_aligned yes)))"),
+     "", NULL, NO_MOTION},
+    {"library radial dimension", CHECK,
+     WHOLE("(dimension (type radial) (layer \"Dwgs.User\") (uuid \"6ffe20b9-a239-4b3c-9b3f-4"
+         "163385d05e4\") (pts (xy 0 0) (xy 5 3)) (leader_length 3.81) (format (prefix \"R "
+         "\") (suffix \"\") (units 0) (units_format 0) (precision 4)) (style (thickness 0."
+         "2) (arrow_length 1.27) (text_position_mode 0) (extension_offset 0) (keep_text_al"
+         "igned yes)) (gr_text \"R 0.2296\" (at 0 0 -31) (layer \"Dwgs.User\") (uuid \"6ff"
+         "e20b9-a239-4b3c-9b3f-4163385d05e4\") (effects (font (size 1.27 1.27)))))"),
+     "", NULL, NO_MOTION},
+    {"library radial dimension with an extension", CHECK,
+     WHOLE("(dimension (type radial) (layer \"Dwgs.User\") (uuid \"6ffe20b9-a239-4b3c-9b3f-4"
+         "163385d05e4\") (pts (xy 0 0) (xy 5 3)) (leader_length 3.81) (format (prefix \"R "
+         "\") (suffix \"\") (units 0) (units_format 0) (precision 4)) (style (thickness 0."
+         "2) (arrow_length 1.27) (text_position_mode 0) (extension_height 0.5) (extension_"
+         "offset 0) (keep_text_aligned yes)) (gr_text \"R 0.2296\" (at 0 0 -31) (layer \"D"
+         "wgs.User\") (uuid \"6ffe20b9-a239-4b3c-9b3f-4163385d05e4\") (effects (font (size"
+         " 1.27 1.27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library radial dimension with a frame", CHECK,
+     WHOLE("(dimension (type radial) (layer \"Dwgs.User\") (uuid \"6ffe20b9-a239-4b3c-9b3f-4"
+         "163385d05e4\") (pts (xy 0 0) (xy 5 3)) (leader_length 3.81) (format (prefix \"R "
+         "\") (suffix \"\") (units 0) (units_format 0) (precision 4)) (style (thickness 0."
+         "2) (arrow_length 1.27) (text_position_mode 0) (text_frame 0) (extension_offset 0"
+         ") (keep_text_aligned yes)) (gr_text \"R 0.2296\" (at 0 0 -31) (layer \"Dwgs.User"
+         "\") (uuid \"6ffe20b9-a239-4b3c-9b3f-4163385d05e4\") (effects (font (size 1.27 1."
+         "27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library center dimension with an extension", CHECK,
+     WHOLE("(dimension (type center) (layer \"Dwgs.User\") (uuid \"d914ee85-3fc8-4912-b27c-b"
+         "0d24da4a328\") (pts (xy 0 0) (xy 5 3)) (style (thickness 0.2) (arrow_length 1.27"
+         ") (text_position_mode 0) (extension_height 0.5) (extension_offset 0) (keep_text_"
+         "aligned yes)))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library center dimension with a height", CHECK,
+     WHOLE("(dimension (type center) (layer \"Dwgs.User\") (uuid \"d914ee85-3fc8-4912-b27c-b"
+         "0d24da4a328\") (pts (xy 0 0) (xy 5 3)) (height 2) (style (thickness 0.2) (arrow_"
+         "length 1.27) (text_position_mode 0) (extension_offset 0) (keep_text_aligned yes)"
+         "))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library aligned dimension without a height", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (format (prefix \"\") (suffix \"\") (uni"
+         "ts 0) (units_format 1) (precision 4)) (style (thickness 0.2) (arrow_length 1.27)"
+         " (text_position_mode 0) (arrow_direction outward) (extension_height 0.58642) (ex"
+         "tension_offset 0) (keep_text_aligned yes)) (gr_text \"0.2296 in\" (at 2.206094 1"
+         ".989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-cfeb6"
+         "cffbc07\") (effects (font (size 1.27 1.27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library aligned dimension without an extension", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (format (prefix \"\") (suffix"
+         " \"\") (units 0) (units_format 1) (precision 4)) (style (thickness 0.2) (arrow_l"
+         "ength 1.27) (text_position_mode 0) (arrow_direction outward) (extension_offset 0"
+         ") (keep_text_aligned yes)) (gr_text \"0.2296 in\" (at 2.206094 1.989843 329.0362"
+         "435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-cfeb6cffbc07\") (effe"
+         "cts (font (size 1.27 1.27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library aligned dimension without a format", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (style (thickness 0.2) (arrow"
+         "_length 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height"
+         " 0.58642) (extension_offset 0) (keep_text_aligned yes)) (gr_text \"0.2296 in\" ("
+         "at 2.206094 1.989843 329.0362435) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-49"
+         "6e-8b34-cfeb6cffbc07\") (effects (font (size 1.27 1.27)))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library aligned dimension without a text", CHECK,
+     WHOLE("(dimension (type aligned) (layer \"Dwgs.User\") (uuid \"042ee7d8-4d8f-496e-8b34-"
+         "cfeb6cffbc07\") (pts (xy 0 0) (xy 5 3)) (height 2) (format (prefix \"\") (suffix"
+         " \"\") (units 0) (units_format 1) (precision 4)) (style (thickness 0.2) (arrow_l"
+         "ength 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height 0"
+         ".58642) (extension_offset 0) (keep_text_aligned yes)))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library image", CHECK,
+     WHOLE("(image (at 3 4) (layer \"F.SilkS\") (data \"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIA"
+         "AAAmkwkpAAAAHElEQVR4nGNgYGD4DwMMDA4OSJyG\" \"BiTOgQNwDgCobybdRRGGNgAAAABJRU5ErkJ"
+         "ggg==\"))"),
+     "", NULL, NO_MOTION},
+    {"library image of an unknown type", CHECK,
+     WHOLE("(image (at 3 4) (layer \"F.SilkS\") (data \"AAAAAAAAAAAAAAANSUhEUgAAAAQAAAAECAIA"
+         "AAAmkwkpAAAAHElEQVR4nGNgYGD4DwMMDA4OSJyG\" \"BiTOgQNwDgCobybdRRGGNgAAAABJRU5ErkJ"
+         "ggg==\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library image that is not in base 64", CHECK,
+     WHOLE("(image (at 3 4) (layer \"F.SilkS\") (data \"iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIA"
+         "AAAmkwkpAAAAHElEQVR4nGNgYGD4DwMMDA4OSJyG\" \"B!TOgQNwDgCobybdRRGGNgAAAABJRU5ErkJ"
+         "ggg==\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library point", CHECK,
+     WHOLE("(point (at 1 2) (size 1) (layer \"F.Fab\"))"),
+     "", NULL, NO_MOTION},
+    {"library with four own layers", CHECK,
+     OWN("(stackup (layer \"F.Cu\") (layer \"B.Cu\") (layer \"In1.Cu\") (layer \"In2.Cu\")"
+         ")"),
+     "", NULL, NO_MOTION},
+    {"library with three own layers", CHECK,
+     OWN("(stackup (layer \"F.Cu\") (layer \"B.Cu\") (layer \"In1.Cu\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library with a gap in its own layers", CHECK,
+     OWN("(stackup (layer \"F.Cu\") (layer \"B.Cu\") (layer \"In3.Cu\") (layer \"In2.Cu\")"
+         ")"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library without its own back layer", CHECK,
+     OWN("(stackup (layer \"F.Cu\") (layer \"In3.Cu\") (layer \"In1.Cu\") (layer \"In2.Cu"
+         "\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library with a silkscreen as own layer", CHECK,
+     OWN("(stackup (layer \"F.Cu\") (layer \"B.Cu\") (layer \"In1.Cu\") (layer \"F.SilkS\""
+         "))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library without own layers", CHECK,
+     OWN("(stackup)"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library text box with a knockout word", CHECK,
+     WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 1 1 1 1) (layer \"F.SilkS\" kn"
+         "ockout) (effects (font (size 1 1) (thickness 0.15))) (border yes) (stroke (width"
+         " 0.1) (type solid)) (knockout no))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library line with its UUID first", CHECK,
+     WHOLE("(fp_line (uuid \"aaaaaaaa-0000-4000-8000-000000000001\") (start 0 0) (end 1 0) ("
+         "stroke (width 0.1) (type solid)) (layer \"F.Fab\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library line with its layer first", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (layer \"F.Fab\") (stroke (width 0.1) (type solid"
+         ")))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library with a line and then its jumpers", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"F.Fab"
+         "\")) (jumper_pad_groups (\"1\" \"2\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library with its shapes in another order", CHECK,
+     WHOLE("(fp_text user \"A\" (at 0 0 0) (layer \"F.Fab\") (effects (font (size 1 1)))) (f"
+         "p_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"F.Fab\")"
+         ")"),
      "", NULL, NO_MOTION},
     {"library with a second footprint", CHECK, WHOLE("") " (footprint \"B\")", NULL,
      "invalid_footprint", NO_MOTION},

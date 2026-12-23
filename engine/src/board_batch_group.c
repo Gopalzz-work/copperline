@@ -120,7 +120,7 @@ static bool ambiguous(CpBatchPlanner *planner)
                            "Two groups on the board have the same UUID.");
 }
 
-/* free_at saves the search for a lock in a group that an earlier edit read. */
+/* free saves the search for a lock in a group that an earlier edit read. */
 static bool check_group(CpBatchPlanner *planner, CpBatchKey *key, bool patterns)
 {
     CpBatchTarget group;
@@ -130,7 +130,7 @@ static bool check_group(CpBatchPlanner *planner, CpBatchKey *key, bool patterns)
     CpObjectSpan rest = {key->start, planner->board.len};
     bool pattern = (bool)(!patterns && cp_object_type(cp_object_part(planner->board, rest))
                                            == CP_NAME_GENERATED);
-    if (key->free_at == planner->locks && !pattern) {
+    if (key->free && !pattern) {
         return true;
     }
     if (!cp_batch_current(planner, key->start, &group)) {
@@ -144,7 +144,7 @@ static bool check_group(CpBatchPlanner *planner, CpBatchKey *key, bool patterns)
         return cp_batch_conflict(planner, group.top, "object_locked",
             "The object is in a locked group. Unlock the group first if this change is intended.");
     }
-    key->free_at = planner->locks;
+    key->free = true;
     return true;
 }
 

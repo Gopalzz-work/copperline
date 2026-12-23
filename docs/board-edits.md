@@ -22,7 +22,7 @@ The batch works on a board in memory. It writes no file and has no command yet. 
 
 Later edits of a batch see the results of earlier edits. All bytes outside the listed objects stay the same, with their line endings. New text uses the line endings of the file.
 
-If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all.
+If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes.
 
 The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
 
@@ -34,11 +34,11 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 
 | Edit | Objects |
 | --- | --- |
-| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields and graphics. |
+| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields, graphics, zones, dimensions, tables, images, barcodes and points, but not pads. |
 | Rotate around the object or a center | As for a move, but not tables, images and dimensions. An absolute angle is for footprints, texts and barcodes. |
 | Flip to the other side | As for a rotation, but not barcodes, targets, points or parts of a footprint |
 | Lock, unlock | All objects with a lock in KiCad. Pads, targets and points have none. |
-| Delete | All objects, except groups and tuning patterns. In a footprint: texts and graphics, but not pads and fields. |
+| Delete | All objects, except groups and tuning patterns. In a footprint: the same parts as for a move, but not fields. |
 | Set the text | Texts, text boxes and fields |
 | Hide, show | Fields of a footprint |
 | Set the layer | Tracks, arcs, zones, graphics and texts. A track or zone needs a copper layer. A text stays on its side. A graphic that leaves the copper has no net. |
@@ -70,17 +70,17 @@ The error names the reason, and `failed_edit` the number of the edit.
 | `object_missing` | The edit has no UUID of an object. |
 | `center_missing` | The object has no position to turn around. Give a center. |
 | `object_locked`, `object_in_pattern` | See [Locks and groups](#locks-and-groups). `conflict` names the object that prevents the edit. |
-| `edit_unsupported` | The object does not have this edit. |
+| `edit_unsupported` | The object does not have this edit, or it is a part of a part, for example a cell of a table. |
 | `object_incomplete` | The object does not have the items that KiCad writes for its type. |
 | `outside_range` | A coordinate would be more than 2147 mm from the origin, or a length of a new object is too large. |
 | `net_not_found`, `layer_not_found`, `layer_not_copper` | The board does not have the net or layer, or the object needs a copper layer. |
-| `project_missing` | The limit is in the project file, and the batch did not get that file. |
+| `project_missing`, `rules_missing` | The limit is in the project file, and the batch did not get that file, or the file has no place for the rules. |
 | `invalid_batch` | The batch has no edit or more than 16,384 edits. |
 | `invalid_…` | A value is not possible, for example `invalid_via` for a hole as large as the via, `invalid_angle` for more than one turn, `invalid_points` for an arc whose points are on one line or for equal neighbours in an outline, or `invalid_limit` for a rule that KiCad would replace with its default. |
 | `invalid_footprint`, `footprint_format`, `pad_missing`, `pad_net_unclear` | See [Replace a footprint](#replace-a-footprint). |
-| `limit_exceeded` | The batch needs more memory, or the board has more names or groups than a limit of Copperline. Use smaller batches. Groups that become empty count as changes. |
+| `limit_exceeded` | The batch needs more memory, the board has more names or groups than a limit of Copperline, or an object is in more than 31 nested groups. Use smaller batches. Groups that become empty count as changes. |
 | `batch_not_planned`, `batch_not_applied` | Apply got a batch without a complete preview, or undo got a batch that is not applied. |
-| `edit_invalid`, `result_mismatch` | The result was not a correct board or not equal to its preview. The old bytes are back. This is an error in Copperline. |
+| `edit_invalid`, `result_mismatch` | The result was not a correct board or not equal to its preview. The old bytes are back, so the board is as before the batch. This is an error in Copperline. |
 | `undo_failed` | The old bytes are not back. Do not save the board in memory. |
 
 These objects have more limits:
@@ -108,16 +108,17 @@ The edit gets the text of a `.kicad_mod` file and its library name.
 - These items stay from the board: position, angle, side, UUID, lock, schematic links, fields with their text and place, own clearances, variants, and the marks for "do not populate", the parts list, the position files and "not in schematic".
 - These items come from the library: pads, graphics, models, description and keywords.
 - A new pad gets the net, the pin name and the pin type of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number.
-- A layer list of a library zone gets the layers of the board, for example for `*.Cu`. It loses the layers that the board does not have. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
+- A layer list of a library zone gets the layers of the board, for example for `*.Cu`. It loses the layers that the board does not have, with their copper. A pad stack loses such layers too. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
 - A pad without copper loses its number, as in KiCad.
 - Copperline writes older lists in the form that KiCad 10 saves, for example `solder_paste_ratio`.
 
 A library file can come from any source, so Copperline checks it first. It must be exactly one footprint in the file format of the board, in the form that KiCad 10 or its libraries use:
 
-- Each list must be one that KiCad writes at this place, with the correct number and type of values.
+- Each list must be one that KiCad writes at this place, with the correct number and type of values. The lists must have the order of KiCad, because KiCad stops with an error at some other orders.
 - All lists that KiCad always writes must be there, and none more often than KiCad permits.
 - Texts must have quotes, and layers must be names that KiCad knows.
-- Shapes must be possible. For example, the middle point of an arc must be on the arc, and a hole must fit its type.
+- Shapes must be possible. For example, the middle point of an arc must be near its real middle, a hole must fit its type, and a table must have all its cells.
+- Of an image, Copperline checks only the start and the characters of the data. KiCad cannot open a board with a damaged image, and this check does not find each one.
 - A footprint can have at most 512 fields. Each field needs a name. If two fields have the same name, only the last one is used, as in KiCad.
 
 Other files are refused with `invalid_footprint` or `footprint_format`. The text of the error has the line. Save the footprint in KiCad 10 if it has an older or different form. A field of the board that does not have the form of KiCad is refused with `object_incomplete`.
@@ -130,7 +131,7 @@ During the development, a script replaced a small footprint with each of the 15,
 
 KiCad 10.0.9 saves each result again without a change of the edited objects. The tests check this with `kicad-cli pcb upgrade --force`. These points are different or need care:
 
-- **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm.
+- **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm. This is also true when only a part of such a footprint moves.
 - **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
 - **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
 - **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, and when a text box turns by an angle between two axes. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
@@ -138,8 +139,9 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Zone connections of a via.** A flip exchanges the layers in `zone_layer_connections`. KiCad keeps the old names until the next fill.
 - **Flat arcs.** An arc with a radius of 2000 mm or more is refused. KiCad would change it to a line.
 - **Equal graphics.** KiCad removes a graphic that is an exact copy of another one when it saves.
-- **Nets of graphics.** KiCad can give a graphic on copper the net of a pad or track that it touches when it saves.
-- **First corner of a polygon.** A flipped rectangle or polygon can start at another corner. The shape is the same.
+- **Nets.** When KiCad saves, it can give a track, a via or a graphic on copper the net of the copper that it touches.
+- **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint.
+- **First corner.** A flipped rectangle or polygon can start at another corner. KiCad also exchanges the corners of a rectangle that is wider or higher than 2147 mm when it saves. The shape is the same.
 
 ## Open points
 
@@ -148,6 +150,7 @@ These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62)
 | Part | Waits for |
 | --- | --- |
 | Save to disk with a confirmation, one writer and declared files (criterion L9) | Project transactions of #17 |
+| A check that the project file did not change after the preview. A batch compares only the revision of the board. | Project transactions of #17 |
 | Alternating saves by Copperline and a person in KiCad on Windows, macOS and Linux (criteria C8 and L9) | Save to disk, and possibly a person |
 | Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the save to disk |
 | Measurements in each reply | Copper geometry (#58) |

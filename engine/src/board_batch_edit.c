@@ -227,6 +227,29 @@ static bool ambiguous(CpBatchPlanner *planner)
                   "More than one object on the board has this UUID.");
 }
 
+/* A list at any depth of the object has this UUID. */
+static bool has_deep_part(CpObjectText object, const char *uuid)
+{
+    CpObjectWalk walk;
+    CpWalkEvent event = CP_WALK_OPEN;
+    bool found = false;
+    cp_walk_init(&walk, object);
+    for (size_t step = 0U; step <= object.len && !found && event != CP_WALK_END
+             && event != CP_WALK_BAD; ++step) {
+        event = cp_walk_next(&walk);
+        CpObjectText token = {object.data + walk.token.start, walk.token.len};
+        found = (bool)(event == CP_WALK_VALUE && walk.names[walk.depth] == CP_NAME_UUID
+                       && cp_object_uuid_is(token, uuid));
+    }
+    return found;
+}
+
+static bool too_deep(CpBatchPlanner *planner)
+{
+    return refuse(planner, "edit_unsupported",
+        "The object is a part of another object. Copperline can change parts of a footprint only.");
+}
+
 static bool find_target(CpBatchPlanner *planner, const char *uuid, CpBatchTarget *target)
 {
     CpBatchKey *key = cp_batch_find(planner->batch, uuid, false);
@@ -257,14 +280,16 @@ static bool find_target(CpBatchPlanner *planner, const char *uuid, CpBatchTarget
     target->nested = true;
     if (cp_object_type(target->top) != CP_NAME_FOOTPRINT
         || !cp_object_place(target->top, &target->place)) {
-        return refuse(planner, "edit_unsupported",
-            "The object is a part of another object. Copperline can change parts of a footprint only.");
+        return too_deep(planner);
     }
     size_t found = find_part(target->top, uuid, &target->part);
     if (found > 1U) {
         return ambiguous(planner);
     }
-    return found == 1U ? true : not_found(planner);
+    if (found == 0U) {
+        return has_deep_part(target->top, uuid) ? too_deep(planner) : not_found(planner);
+    }
+    return true;
 }
 
 bool cp_batch_conflict(CpBatchPlanner *planner, CpObjectText object, const char *reason,
@@ -638,8 +663,10 @@ static bool change_object(CpBatchPlanner *planner, const CpBoardOp *edit)
     }
     if (!lock) {
         note_copper(planner, cp_object_part(target.top, target.part));
-    } else if (cp_batch_class(cp_object_type(target.top)) == CP_CLASS_GROUP) {
-        planner->locks++;
+    }
+    CpBatchKey *key = lock ? cp_batch_find(planner->batch, edit->uuid, false) : NULL;
+    if (key != NULL) {
+        key->free = false;
     }
     if (edit->kind == CP_EDIT_DELETE) {
         return delete_part(planner, edit->uuid, &target);

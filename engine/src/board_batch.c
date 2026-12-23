@@ -259,7 +259,6 @@ bool cp_board_batch_plan(CpBoardBatch *batch, const CpBatchRequest *request, CpE
     planner.board.data = request->board->data;
     planner.board.len = request->board->len;
     planner.error = error;
-    planner.locks = 1U;
     planner.deleted = false;
     batch->base = cp_batch_hash(request->board);
     batch->base_len = request->board->len;

@@ -301,6 +301,23 @@ static bool add_connections(Reader *reader)
     return true;
 }
 
+/* KiCad does not write the shapes of a pad or zone on a layer that the board does
+ * not have. */
+static bool has_layer(const Reader *reader)
+{
+    CpObjectSpan span;
+    CpObjectSpan layer;
+    if (!ahead_part(reader, &span)) {
+        return true;
+    }
+    CpObjectText list = cp_object_part(reader->in, span);
+    bool named = (bool)(cp_object_type(list) == CP_NAME_LAYER
+        ? cp_object_value(list, 0U, &layer)
+        : cp_object_child_value(list, CP_NAME_LAYER, 0U, &layer));
+    return !named || cp_object_is(list, layer, "Inner")
+        || cp_object_layer_known(reader->layers, cp_object_part(list, layer));
+}
+
 static bool read_zone_list(Reader *reader, CpObjectName name)
 {
     CpObjectSpan span;
@@ -337,6 +354,10 @@ static bool read_list(Reader *reader)
     if (parent == CP_NAME_PRIMITIVES
         && (name == CP_NAME_GR_CIRCLE || name == CP_NAME_GR_RECT || name == CP_NAME_GR_POLY)) {
         return add_fill(reader, name);
+    }
+    if (parent == CP_NAME_PADSTACK || (parent == CP_NAME_ZONE && (name == CP_NAME_PROPERTY
+                                                || name == CP_NAME_FILLED_POLYGON))) {
+        return has_layer(reader) || drop_list(reader);
     }
     if (depth == 1U) {
         return name != CP_NAME_PAD || write_number(reader);

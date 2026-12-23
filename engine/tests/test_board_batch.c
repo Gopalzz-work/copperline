@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "../src/board_batch.h"
 #include "../src/board_copy.h"
 #include "../src/cp_limits.h"
@@ -884,6 +885,44 @@ static void test_difference(void)
     }
 }
 
+/* Compare a board with one more object to a board with more objects than a digest
+ * can hold. The objects that a digest does not know are not in the difference. */
+static void test_large_difference(void)
+{
+    enum { MANY = 66000 };
+    static CpBoardDifference difference;
+    static const char *const names[] = {"00000000-0000-4000-8000-000000000000",
+                                        "ffffffff-0000-4000-8000-000000000000"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        size_t len = (size_t)snprintf(board_text, sizeof board_text, "(kicad_pcb");
+        if (i > 0U) {
+            len += (size_t)snprintf(board_text + len, sizeof board_text - len,
+                                    "(net (uuid \"%s\"))", names[i - 1U]);
+        }
+        for (size_t j = 0U; j < (size_t)MANY; ++j) {
+            len += (size_t)snprintf(board_text + len, sizeof board_text - len,
+                "(net (uuid \"77777777-0000-4000-8000-%012lu\"))", (unsigned long)j);
+        }
+        len += (size_t)snprintf(board_text + len, sizeof board_text - len, ")");
+        board.data = board_text;
+        board.len = len;
+        board.hash = hash_of(board_text, len);
+        cp_board_digest(i == 0U ? &old_digest : &new_digest, &board);
+        if (i == 0U) {
+            continue;
+        }
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        size_t known = i == 1U ? 1U : 0U;
+        check(!difference.complete && !difference.only_layout && difference.changed == 0U
+                  && difference.deleted == 0U && difference.created == known
+                  && difference.listed == known,
+              "only the new object is in the difference of two large boards");
+        cp_board_digest_compare(&new_digest, &old_digest, &difference);
+        check(difference.deleted == known && difference.created == 0U,
+              "only the old object is in the difference of two large boards");
+    }
+}
+
 /* A locked object or group refuses each edit and is named (B8). Deleted objects
  * leave their groups. */
 static void test_locks(void)
@@ -1053,6 +1092,117 @@ static void test_unlock_member(void)
           "the locked group of the unlocked group is named");
     edits[2].uuid = NEW "41";
     check(plan(edits, 4U), "the group and then its member can be unlocked");
+}
+
+/* A lock in the batch protects a member that the batch moved before. */
+static void test_lock_after_move(void)
+{
+    static const char *const groups[] = {NEW "40", NEW "41"};
+    if (!open_body("", small_board)) {
+        return;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpBoardOp edits[5] = {move_by(NEW "30", MM, 0), edit_of(CP_EDIT_LOCK, groups[i]),
+                              edit_of(CP_EDIT_UNLOCK, groups[i]), move_by(NEW "30", MM, 0),
+                              move_by(NEW "30", MM, 0)};
+        check(plan(edits, 4U), "the member moves again after its group is unlocked");
+        edits[2] = edits[3];
+        check(refused(edits, 3U, "object_locked", 2U) && strstr(batch.conflict, groups[i]) != NULL,
+              "a group that was locked after the first move");
+    }
+}
+
+/* A chain of groups, each with the group before it as its only member. The first
+ * one has track 30 or line 21. The outer groups are first in the text, and the last
+ * group has the object too. KiCad then puts the object in that last group. */
+static size_t write_chain(char *out, size_t cap, size_t count, const char *member,
+                          const char *last)
+{
+    size_t len = 0U;
+    for (size_t i = count; i > 0U; --i) {
+        char inner[64];
+        (void)snprintf(inner, sizeof inner, "88888888-0000-4000-8000-%012lu",
+                       (unsigned long)i - 1U);
+        len += (size_t)snprintf(out + len, cap - len,
+            "\t(group \"\" (uuid \"88888888-0000-4000-8000-%012lu\") (members \"%s\"))\n",
+            (unsigned long)i, i == 1U ? member : inner);
+    }
+    if (last != NULL) {
+        len += (size_t)snprintf(out + len, cap - len,
+            "\t(group \"\" (uuid \"" NEW "90\") (members \"%s\" \"%s\"))\n", member, last);
+    }
+    return len;
+}
+
+/* 31 groups around an object are permitted, and 32 are not. */
+static void test_deep_groups(void)
+{
+    static char body[16384];
+    const char *groups = strstr(small_board, "\t(group");
+    size_t head = (size_t)(groups - small_board);
+    /* The last group of the object is the chain, or a group beside the chain. */
+    for (size_t i = 0U; i < 8U; ++i) {
+        size_t count = i % 2U == 0U ? 31U : 32U;
+        bool inside = (bool)(i >= 4U);
+        const char *member = inside ? NEW "23" : NEW "30";
+        const char *last = i % 4U < 2U ? NULL : inside ? NEW "24" : NEW "31";
+        const char *part = strstr(small_board, "\t\t(pad \"1\"");
+        size_t start = inside ? (size_t)(part - small_board) : head;
+        memcpy(body, small_board, start);
+        size_t len = start + write_chain(body + start, sizeof body - start, count, member, last);
+        (void)snprintf(body + len, sizeof body - len, "%.*s", (int)(head - start),
+                       small_board + start);
+        CpBoardOp edits[2] = {move_by(member, MM, 0), edit_of(CP_EDIT_DELETE, member)};
+        if (!open_body("", body)) {
+            return;
+        }
+        if (count == 31U) {
+            if (apply(edits, 2U, "move and delete an object in 31 groups")) {
+                check(!has(member) && !has("88888888-0000-4000-8000-0000000000")
+                          && has(NEW "90") == (last != NULL),
+                      "the empty groups are gone");
+                undo();
+            }
+            continue;
+        }
+        check(plan(edits, 1U) == (last != NULL), "a move with 32 groups");
+        check(!plan(edits, 2U) && cp_text_is(error.reason, "limit_exceeded"),
+              "a deletion with 32 groups");
+    }
+}
+
+/* The refusal names the edit that deleted the member of a group. */
+static void test_group_edit(void)
+{
+    static char body[8192];
+    const char *groups = strstr(small_board, "\t(group");
+    (void)snprintf(body, sizeof body, "%.*s"
+        "\t(group \"a\" (uuid \"" NEW "40\") (members \"" NEW "30\"))\n"
+        "\t(group \"b\" (uuid \"" NEW "40\") (members \"" NEW "31\"))\n"
+        "\t(group \"c\" (uuid \"" NEW "42\") (members \"" NEW "30\"))\n",
+        (int)(groups - small_board), small_board);
+    CpBoardOp edits[3] = {move_by(NEW "20", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30"),
+                          move_by(NEW "20", MM, 0)};
+    if (open_body("", body)) {
+        (void)refused(edits, 3U, "object_ambiguous", 1U);
+    }
+}
+
+/* Copperline changes a part of a footprint, but not a part of that part. */
+static void test_deep_part(void)
+{
+    static const char body[] = "\t(footprint \"L:T\" (layer \"F.Cu\") (uuid \"" NEW "20\") (at 5 5)\n"
+        "\t\t(table (column_count 1) (uuid \"" NEW "21\") (layer \"F.SilkS\")\n"
+        "\t\t\t(column_widths 5) (row_heights 3) (cells (table_cell \"a\" (start 0 0) (end 5 3)\n"
+        "\t\t\t(margins 1 1 1 1) (span 1 1) (layer \"F.SilkS\") (uuid \"" NEW "22\")))))\n";
+    CpBoardOp edit = text_edit(CP_EDIT_SET_TEXT, NEW "22", "b");
+    if (open_body("", body)) {
+        (void)refused(&edit, 1U, "edit_unsupported", 0U);
+        edit = move_by(NEW "22", MM, 0);
+        (void)refused(&edit, 1U, "edit_unsupported", 0U);
+        edit.uuid = NEW "29";
+        (void)refused(&edit, 1U, "object_not_found", 0U);
+    }
 }
 
 /* Two groups with one UUID. Each edit that needs the group is refused. */
@@ -1230,7 +1380,10 @@ static void test_library_text(void)
     const char *path = strstr(small_board, "\t\t(path");
     (void)snprintf(body, sizeof body, "%.*s\t\t(solder_paste_margin_ratio -0.2)\n%s",
                    (int)(path - small_board), small_board, path);
-    edit = replace_plus(text, sizeof text, "\t(solder_paste_ratio -0.1)");
+    const char *kind = strstr(library, "\t(attr");
+    (void)snprintf(text, sizeof text, "%.*s\t(solder_paste_ratio -0.1)\n%s", (int)(kind - library),
+                   library, kind);
+    edit = replace_with(text);
     if (open_body("", body) && apply(&edit, 1U, "replace with an older name of a list")) {
         check(has("(solder_paste_margin_ratio -0.2)") && !has("-0.1)"),
               "the paste ratio of the board stays");
@@ -1253,13 +1406,13 @@ static void test_library_groups(void)
         "\t(zone (layers \"In1.Cu\") (uuid \"" PART "5\") (hatch edge 0.5)\n"
         "\t\t(connect_pads (clearance 0)) (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))\n"
         "\t\t(polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
-        "\t(embedded_fonts no)\n\t(group \"parts\" (uuid \"" PART "6\") (members ";
+        "\t(group \"parts\" (uuid \"" PART "6\") (members ";
     static char text[4096];
     if (!open_body("", small_board)) {
         return;
     }
     (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "2\" \"" PART "5\" \"" PART
-                   "3\" \"" PART "9\"))\n)\n", start);
+                   "3\" \"" PART "9\"))\n\t(embedded_fonts no)\n)\n", start);
     /* The case of the letters has no meaning, and nothing has the last UUID. */
     CpBoardOp edit = replace_with(text);
     if (apply(&edit, 1U, "replace with a group")) {
@@ -1275,7 +1428,7 @@ static void test_library_groups(void)
               "the members are in the order of their UUIDs");
         undo();
     }
-    (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "5\"))\n)\n", start);
+    (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "5\"))\n\t(embedded_fonts no)\n)\n", start);
     edit = replace_with(text);
     (void)refused(&edit, 1U, "invalid_footprint", 0U);
 #undef PART
@@ -1868,6 +2021,70 @@ static void test_refill_mask(void)
           "a zone on the mask needs a fill");
 }
 
+/* The outline and the margin of the board limit the copper of a zone too. */
+static void test_refill_outline(void)
+{
+    static const char *const layers[] = {"Edge.Cuts", "Margin", "F.SilkS"};
+    static char body[8192];
+    for (size_t i = 0U; i < 3U; ++i) {
+        if (!open_filled(false)) {
+            return;
+        }
+        const char *start = strstr(board.data, "\t(footprint");
+        (void)snprintf(body, sizeof body, "\t(gr_line (start 0 0) (end 9 0) (stroke (width 0.1)"
+            " (type solid)) (layer \"%s\") (uuid \"" NEW "70\"))\n%.*s", layers[i],
+            (int)(strstr(start, "\t(embedded_fonts") - start), start);
+        CpBoardOp edit = move_by(NEW "70", MM, 0);
+        check(open_body("", body) && plan(&edit, 1U) && batch.refill_needed == (i < 2U),
+              "a line on the outline or the margin");
+    }
+}
+
+/* Locks of a small group between the edits of a large group. A lock of the small
+ * group must not make each member read the large group again, so these locks take
+ * about the same time as locks of a track. */
+static void test_many_locks(void)
+{
+    enum { MEMBERS = 24000, ROUNDS = 5000 };
+    static char body[BOARD_CAP];
+    static char uuids[ROUNDS][CP_OBJECT_UUID_CAP];
+    static CpBoardOp edits[3 * ROUNDS];
+    size_t len = 0U;
+    for (size_t i = 0U; i < (size_t)ROUNDS; ++i) {
+        (void)snprintf(uuids[i], sizeof uuids[i], "77777777-0000-4000-8000-%012lu",
+                       (unsigned long)i);
+        len += (size_t)snprintf(body + len, sizeof body - len,
+            "\t(segment (start 0 1) (end 0 2) (width 0.2) (layer \"F.Cu\") (uuid \"%s\"))\n",
+            uuids[i]);
+        edits[3U * i] = edit_of(CP_EDIT_LOCK, NEW "41");
+        edits[3U * i + 1U] = edit_of(CP_EDIT_UNLOCK, NEW "41");
+        edits[3U * i + 2U] = move_by(uuids[i], MM, 0);
+    }
+    len += (size_t)snprintf(body + len, sizeof body - len,
+        "\t(segment (start 0 1) (end 0 2) (width 0.2) (layer \"F.Cu\") (uuid \"" NEW "31\"))\n"
+        "\t(group \"small\" (uuid \"" NEW "41\") (members \"" NEW "32\"))\n"
+        "\t(group \"large\" (uuid \"" NEW "40\") (members");
+    for (size_t i = 0U; i < (size_t)MEMBERS; ++i) {
+        len += (size_t)snprintf(body + len, sizeof body - len,
+                                " \"77777777-0000-4000-8000-%012lu\"", (unsigned long)i);
+    }
+    (void)snprintf(body + len, sizeof body - len, "))\n");
+    if (!open_body("", body)) {
+        return;
+    }
+    clock_t times[2] = {0, 0};
+    for (size_t round = 0U; round < 2U; ++round) {
+        for (size_t i = 0U; i < 3U * (size_t)ROUNDS; ++i) {
+            edits[i].uuid = i % 3U == 2U ? edits[i].uuid : round == 0U ? NEW "31" : NEW "41";
+        }
+        clock_t start = clock();
+        check(plan(edits, 3U * (size_t)ROUNDS) && batch.count == (size_t)ROUNDS,
+              "locks between the edits of a large group");
+        times[round] = clock() - start;
+    }
+    check(times[1] < 4 * times[0] + CLOCKS_PER_SEC, "the time for the locks of another group");
+}
+
 /* Many edits of the members of nested groups. The time for the groups does not
  * grow with the number of edits. */
 static void test_many_members(void)
@@ -2050,14 +2267,20 @@ int main(int argc, char **argv)
     test_refusals();
     test_changed_board();
     test_difference();
+    test_large_difference();
     test_refill();
     test_refill_mask();
+    test_refill_outline();
     test_no_change();
     test_locks();
     test_locked_parts();
     test_locked_dimension();
     test_two_groups();
     test_unlock_member();
+    test_lock_after_move();
+    test_deep_groups();
+    test_group_edit();
+    test_deep_part();
     test_equal_groups();
     test_replace();
     test_pin_names();
@@ -2076,6 +2299,7 @@ int main(int argc, char **argv)
     test_exchange();
     test_many();
     test_many_members();
+    test_many_locks();
     test_many_inner_groups();
     test_copy(argv[2]);
     printf("%d failures\n", failures);

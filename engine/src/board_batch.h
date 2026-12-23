@@ -120,10 +120,10 @@ typedef struct {
     size_t start;
     size_t patch;
     size_t group;
-    /* For a group: free_at is the count of lock changes for which the group and
-     * the groups around it have no lock. changed and gone tell that some or all
-     * members were deleted, and edit is the number of the last such edit. */
-    size_t free_at;
+    /* For a group: free tells that the group was read and has no lock now.
+     * changed and gone tell that some or all members were deleted, and edit is
+     * the number of the last such edit. */
+    bool free;
     bool changed;
     bool gone;
     size_t edit;
@@ -221,7 +221,8 @@ typedef struct {
 } CpDigestItem;
 
 /* items are in the order of their identity. total counts all objects. The
- * digest is complete when total is equal to count. */
+ * digest is complete when total is equal to count. A larger board has the objects
+ * with the smallest identities in its digest. */
 typedef struct {
     uint64_t board;
     CpDigestItem items[CP_DIGEST_MAX_OBJECTS];
@@ -242,7 +243,8 @@ typedef struct {
     size_t created;
     size_t changed;
     size_t deleted;
-    /* False when a board has more objects than the digest can hold. */
+    /* False when a board has more objects than the digest can hold. The changes
+     * are correct then, but there can be more. */
     bool complete;
     /* The boards differ only in the order of objects or the space between them. */
     bool only_layout;

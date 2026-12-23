@@ -12,7 +12,10 @@ enum {
     /* Elements in the values of a rule. */
     MAX_ELEMENTS = 4,
     MAX_DECIMALS = 6,
-    MAX_WHOLE_DIGITS = 9
+    MAX_WHOLE_DIGITS = 9,
+    /* The bits of a stack after B.Cu and In1.Cu to In30.Cu. */
+    FRONT_BIT = 31,
+    INNER_BIT = 32
 };
 
 /* The rules for the lists in a list. IN_ANY has no rules. */
@@ -94,14 +97,18 @@ typedef enum {
 } Context;
 
 typedef enum {
-    /* The list is optional, necessary, or can be there more than one time. */
+    /* The list is optional or necessary. */
     MAY = 0,
     NEED,
-    MANY,
     /* Exactly one of the lists with this mark is there. */
     ONE,
+    /* Any number. */
+    MANY,
     /* One or more. */
-    SOME
+    SOME,
+    /* Any number, at any place. The fields of some KiCad libraries are not at the
+     * place where KiCad writes them. */
+    FREE
 } Times;
 
 /* values describes the values of the list, separated by spaces. An element is a
@@ -121,27 +128,29 @@ typedef struct {
     const char *values;
 } Rule;
 
+/* The rules of a context are in the order in which KiCad writes the lists. Lists
+ * with the mark MANY that follow each other here can be mixed. KiCad stops, or
+ * writes the lists in another order, if the order is wrong. */
 static const Rule rules[] = {
     {IN_FOOTPRINT, NEED, IN_NOTHING, "version", "="},
     {IN_FOOTPRINT, NEED, IN_NOTHING, "generator", "$"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "generator_version", "$"},
-    {IN_FOOTPRINT, NEED, IN_NOTHING, "layer", "\"F.Cu\""},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "locked", "yes"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "placed", "yes"},
+    {IN_FOOTPRINT, NEED, IN_NOTHING, "layer", "\"F.Cu\""},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "descr", "$"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "tags", "$"},
-    {IN_FOOTPRINT, MANY, IN_PROPERTY, "property", "$|ki_fp_filters $"},
+    {IN_FOOTPRINT, FREE, IN_PROPERTY, "property", "$|ki_fp_filters $"},
+    {IN_FOOTPRINT, MAY, IN_CLASSES, "component_classes", ""},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "path", "$"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "sheetname", "$"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "sheetfile", "$"},
     {IN_FOOTPRINT, MAY, IN_UNITS, "units", ""},
-    {IN_FOOTPRINT, MANY, IN_VARIANT, "variant", ""},
-    {IN_FOOTPRINT, MAY, IN_CLASSES, "component_classes", ""},
-    {IN_FOOTPRINT, MAY, IN_NOTHING, "clearance", "%"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "solder_paste_margin", "%"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "solder_paste_margin_ratio", "#"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "solder_paste_ratio", "#"},
+    {IN_FOOTPRINT, MAY, IN_NOTHING, "clearance", "%"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "zone_connect", "0|1|2|3"},
     {IN_FOOTPRINT, MAY, IN_NOTHING, "attr",
      "smd|through_hole|board_only|exclude_from_pos_files|"
@@ -151,6 +160,7 @@ static const Rule rules[] = {
     {IN_FOOTPRINT, MAY, IN_NOTHING, "net_tie_pad_groups", "$+"},
     {IN_FOOTPRINT, NEED, IN_NOTHING, "duplicate_pad_numbers_are_jumpers", "yes|no"},
     {IN_FOOTPRINT, MAY, IN_JUMPERS, "jumper_pad_groups", ""},
+    {IN_FOOTPRINT, FREE, IN_VARIANT, "variant", ""},
     {IN_FOOTPRINT, MANY, IN_LINE, "fp_line", ""},
     {IN_FOOTPRINT, MANY, IN_RECT, "fp_rect", ""},
     {IN_FOOTPRINT, MANY, IN_CIRCLE, "fp_circle", ""},
@@ -192,6 +202,8 @@ static const Rule rules[] = {
     {IN_CLASSES, MANY, IN_NOTHING, "class", "$"},
     {IN_STACKUP, MANY, IN_NOTHING, "layer", "&"},
     {IN_JUMPERS, MANY, IN_NOTHING, "", "$*"},
+    {IN_LINE, NEED, IN_NOTHING, "start", "% %"},
+    {IN_LINE, NEED, IN_NOTHING, "end", "% %"},
     {IN_LINE, NEED, IN_STROKE, "stroke", ""},
     {IN_LINE, MAY, IN_NOTHING, "locked", "yes"},
     {IN_LINE, ONE, IN_NOTHING, "layer", "&"},
@@ -199,29 +211,30 @@ static const Rule rules[] = {
     {IN_LINE, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_LINE, MAY, IN_NOTHING, "net", "$"},
     {IN_LINE, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_LINE, NEED, IN_NOTHING, "start", "% %"},
-    {IN_LINE, NEED, IN_NOTHING, "end", "% %"},
+    {IN_RECT, NEED, IN_NOTHING, "start", "% %"},
+    {IN_RECT, NEED, IN_NOTHING, "end", "% %"},
+    {IN_RECT, MAY, IN_NOTHING, "radius", ">"},
     {IN_RECT, NEED, IN_STROKE, "stroke", ""},
+    {IN_RECT, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
     {IN_RECT, MAY, IN_NOTHING, "locked", "yes"},
     {IN_RECT, ONE, IN_NOTHING, "layer", "&"},
     {IN_RECT, ONE, IN_NOTHING, "layers", "& &"},
     {IN_RECT, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_RECT, MAY, IN_NOTHING, "net", "$"},
     {IN_RECT, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_RECT, NEED, IN_NOTHING, "start", "% %"},
-    {IN_RECT, NEED, IN_NOTHING, "end", "% %"},
-    {IN_RECT, MAY, IN_NOTHING, "radius", ">"},
-    {IN_RECT, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
+    {IN_CIRCLE, NEED, IN_NOTHING, "center", "% %"},
+    {IN_CIRCLE, NEED, IN_NOTHING, "end", "% %"},
     {IN_CIRCLE, NEED, IN_STROKE, "stroke", ""},
+    {IN_CIRCLE, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
     {IN_CIRCLE, MAY, IN_NOTHING, "locked", "yes"},
     {IN_CIRCLE, ONE, IN_NOTHING, "layer", "&"},
     {IN_CIRCLE, ONE, IN_NOTHING, "layers", "& &"},
     {IN_CIRCLE, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_CIRCLE, MAY, IN_NOTHING, "net", "$"},
     {IN_CIRCLE, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_CIRCLE, NEED, IN_NOTHING, "center", "% %"},
-    {IN_CIRCLE, NEED, IN_NOTHING, "end", "% %"},
-    {IN_CIRCLE, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
+    {IN_ARC, NEED, IN_NOTHING, "start", "% %"},
+    {IN_ARC, NEED, IN_NOTHING, "mid", "% %"},
+    {IN_ARC, NEED, IN_NOTHING, "end", "% %"},
     {IN_ARC, NEED, IN_STROKE, "stroke", ""},
     {IN_ARC, MAY, IN_NOTHING, "locked", "yes"},
     {IN_ARC, ONE, IN_NOTHING, "layer", "&"},
@@ -229,18 +242,16 @@ static const Rule rules[] = {
     {IN_ARC, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_ARC, MAY, IN_NOTHING, "net", "$"},
     {IN_ARC, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_ARC, NEED, IN_NOTHING, "start", "% %"},
-    {IN_ARC, NEED, IN_NOTHING, "mid", "% %"},
-    {IN_ARC, NEED, IN_NOTHING, "end", "% %"},
+    {IN_POLY, NEED, IN_OUTLINE, "pts", ""},
     {IN_POLY, NEED, IN_STROKE, "stroke", ""},
+    {IN_POLY, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
     {IN_POLY, MAY, IN_NOTHING, "locked", "yes"},
     {IN_POLY, ONE, IN_NOTHING, "layer", "&"},
     {IN_POLY, ONE, IN_NOTHING, "layers", "& &"},
     {IN_POLY, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_POLY, MAY, IN_NOTHING, "net", "$"},
     {IN_POLY, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_POLY, NEED, IN_OUTLINE, "pts", ""},
-    {IN_POLY, NEED, IN_NOTHING, "fill", "yes|no|hatch|reverse_hatch|cross_hatch"},
+    {IN_CURVE, NEED, IN_FOUR, "pts", ""},
     {IN_CURVE, NEED, IN_STROKE, "stroke", ""},
     {IN_CURVE, MAY, IN_NOTHING, "locked", "yes"},
     {IN_CURVE, ONE, IN_NOTHING, "layer", "&"},
@@ -248,7 +259,6 @@ static const Rule rules[] = {
     {IN_CURVE, MAY, IN_NOTHING, "solder_mask_margin", "%"},
     {IN_CURVE, MAY, IN_NOTHING, "net", "$"},
     {IN_CURVE, MAY, IN_NOTHING, "uuid", "@"},
-    {IN_CURVE, NEED, IN_FOUR, "pts", ""},
     {IN_STROKE, NEED, IN_NOTHING, "width", ">"},
     {IN_STROKE, NEED, IN_NOTHING, "type", "dash|dot|dash_dot|dash_dot_dot|solid|default"},
     {IN_STROKE, MAY, IN_NOTHING, "color", "= = = #"},
@@ -259,8 +269,8 @@ static const Rule rules[] = {
     {IN_PTS_ARC, NEED, IN_NOTHING, "start", "% %"},
     {IN_PTS_ARC, NEED, IN_NOTHING, "mid", "% %"},
     {IN_PTS_ARC, NEED, IN_NOTHING, "end", "% %"},
-    {IN_TEXT, NEED, IN_NOTHING, "at", "% % #"},
     {IN_TEXT, MAY, IN_NOTHING, "locked", "yes"},
+    {IN_TEXT, NEED, IN_NOTHING, "at", "% % #"},
     {IN_TEXT, MAY, IN_NOTHING, "unlocked", "yes"},
     {IN_TEXT, NEED, IN_NOTHING, "layer", "& knockout?"},
     {IN_TEXT, MAY, IN_NOTHING, "uuid", "@"},
@@ -277,31 +287,31 @@ static const Rule rules[] = {
     {IN_CACHE, MANY, IN_CACHE_POLYGON, "polygon", ""},
     {IN_CACHE_POLYGON, MANY, IN_LETTERS, "pts", ""},
     {IN_LETTERS, MANY, IN_NOTHING, "xy", "% %"},
+    {IN_BOX, MAY, IN_NOTHING, "locked", "yes"},
+    {IN_BOX, ONE, IN_FOUR, "pts", ""},
     {IN_BOX, ONE, IN_NOTHING, "start", "% %"},
     {IN_BOX, MAY, IN_NOTHING, "end", "% %"},
-    {IN_BOX, ONE, IN_FOUR, "pts", ""},
     {IN_BOX, NEED, IN_NOTHING, "margins", "% % % %"},
     {IN_BOX, MAY, IN_NOTHING, "angle", "#"},
-    {IN_BOX, MAY, IN_NOTHING, "locked", "yes"},
-    {IN_BOX, NEED, IN_NOTHING, "layer", "& knockout?"},
+    {IN_BOX, NEED, IN_NOTHING, "layer", "&"},
     {IN_BOX, MAY, IN_NOTHING, "uuid", "@"},
     {IN_BOX, NEED, IN_EFFECTS, "effects", ""},
-    {IN_BOX, MAY, IN_CACHE, "render_cache", "$ #"},
     {IN_BOX, NEED, IN_NOTHING, "border", "yes|no"},
     {IN_BOX, NEED, IN_STROKE, "stroke", ""},
     {IN_BOX, NEED, IN_NOTHING, "knockout", "yes|no"},
-    {IN_BARCODE, NEED, IN_NOTHING, "at", "% % #"},
+    {IN_BOX, MAY, IN_CACHE, "render_cache", "$ #"},
     {IN_BARCODE, MAY, IN_NOTHING, "locked", "yes"},
+    {IN_BARCODE, NEED, IN_NOTHING, "at", "% % #"},
     {IN_BARCODE, NEED, IN_NOTHING, "layer", "&"},
     {IN_BARCODE, NEED, IN_NOTHING, "size", "! !"},
     {IN_BARCODE, NEED, IN_NOTHING, "text", "$"},
     {IN_BARCODE, NEED, IN_NOTHING, "text_height", "!"},
     {IN_BARCODE, NEED, IN_NOTHING, "type", "code39|code128|datamatrix|qr|microqr"},
     {IN_BARCODE, MAY, IN_NOTHING, "ecc_level", "L|M|Q|H"},
-    {IN_BARCODE, MAY, IN_NOTHING, "uuid", "@"},
     {IN_BARCODE, NEED, IN_NOTHING, "hide", "yes|no"},
     {IN_BARCODE, NEED, IN_NOTHING, "knockout", "yes|no"},
-    {IN_BARCODE, NEED, IN_NOTHING, "margins", "% %"},
+    {IN_BARCODE, MAY, IN_NOTHING, "margins", "% %"},
+    {IN_BARCODE, MAY, IN_NOTHING, "uuid", "@"},
     {IN_IMAGE, NEED, IN_NOTHING, "at", "% %"},
     {IN_IMAGE, NEED, IN_NOTHING, "layer", "&"},
     {IN_IMAGE, MAY, IN_NOTHING, "scale", "#"},
@@ -331,7 +341,7 @@ static const Rule rules[] = {
     {IN_CELL, NEED, IN_NOTHING, "span", "= ="},
     {IN_CELL, MAY, IN_NOTHING, "angle", "#"},
     {IN_CELL, MAY, IN_NOTHING, "locked", "yes"},
-    {IN_CELL, NEED, IN_NOTHING, "layer", "& knockout?"},
+    {IN_CELL, NEED, IN_NOTHING, "layer", "&"},
     {IN_CELL, MAY, IN_NOTHING, "uuid", "@"},
     {IN_CELL, NEED, IN_EFFECTS, "effects", ""},
     {IN_CELL, MAY, IN_CACHE, "render_cache", "$ #"},
@@ -386,7 +396,6 @@ static const Rule rules[] = {
     {IN_PAD, NEED, IN_NOTHING, "layers", "~+"},
     {IN_PAD, MAY, IN_NOTHING, "remove_unused_layers", "yes|no"},
     {IN_PAD, MAY, IN_NOTHING, "keep_end_layers", "yes|no"},
-    {IN_PAD, MAY, IN_NOTHING, "zone_layer_connections", "&*"},
     {IN_PAD, MAY, IN_NOTHING, "roundrect_rratio", "/"},
     {IN_PAD, MAY, IN_NOTHING, "chamfer_ratio", "/"},
     {IN_PAD, MAY, IN_NOTHING, "chamfer", "top_left|top_right|bottom_left|bottom_right*"},
@@ -466,19 +475,19 @@ static const Rule rules[] = {
     {IN_PADSTACK, NEED, IN_NOTHING, "mode", "front_inner_back|custom"},
     {IN_PADSTACK, MANY, IN_STACK_LAYER, "layer", "^"},
     {IN_STACK_LAYER, NEED, IN_NOTHING, "shape", "circle|rect|oval|trapezoid|roundrect|custom"},
-    {IN_STACK_LAYER, NEED, IN_NOTHING, "size", "! !"},
+    {IN_STACK_LAYER, NEED, IN_NOTHING, "size", "> >"},
     {IN_STACK_LAYER, MAY, IN_NOTHING, "rect_delta", "% %"},
     {IN_STACK_LAYER, MAY, IN_NOTHING, "offset", "% %"},
     {IN_STACK_LAYER, MAY, IN_NOTHING, "roundrect_rratio", "/"},
     {IN_STACK_LAYER, MAY, IN_NOTHING, "chamfer_ratio", "/"},
     {IN_STACK_LAYER, MAY, IN_NOTHING, "chamfer", "top_left|top_right|bottom_left|bottom_right*"},
-    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_bridge_width", ">"},
-    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_gap", ">"},
-    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_bridge_angle", "#"},
-    {IN_STACK_LAYER, MAY, IN_NOTHING, "zone_connect", "-1|0|1|2|3"},
-    {IN_STACK_LAYER, MAY, IN_NOTHING, "clearance", "%"},
     {IN_STACK_LAYER, MAY, IN_STACK_OPTIONS, "options", ""},
     {IN_STACK_LAYER, MAY, IN_PRIMITIVES, "primitives", ""},
+    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_bridge_angle", "#"},
+    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_gap", ">"},
+    {IN_STACK_LAYER, MAY, IN_NOTHING, "thermal_bridge_width", ">"},
+    {IN_STACK_LAYER, MAY, IN_NOTHING, "clearance", "%"},
+    {IN_STACK_LAYER, MAY, IN_NOTHING, "zone_connect", "-1|0|1|2|3"},
     {IN_ZONE, MAY, IN_NOTHING, "net", "$|="},
     {IN_ZONE, MAY, IN_NOTHING, "net_name", "$"},
     {IN_ZONE, ONE, IN_NOTHING, "layer", "~"},
@@ -570,6 +579,8 @@ typedef struct {
     bool complete;
     uint64_t seen;
     size_t points;
+    /* The rule of the list before, or the first rule of its mixed lists. */
+    size_t last;
 } Frame;
 
 typedef struct {
@@ -686,6 +697,17 @@ bool cp_object_is_quoted(CpObjectText token)
             valid = (bool)(token.data[i] == '\\' || token.data[i] == '"'
                            || token.data[i] == 'n' || token.data[i] == 'r');
         }
+    }
+    return valid;
+}
+
+static bool is_base_64(CpObjectText text)
+{
+    bool valid = true;
+    for (size_t i = 0U; valid && i < text.len; ++i) {
+        char c = text.data[i];
+        valid = (bool)((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                       || c == '+' || c == '/' || c == '=');
     }
     return valid;
 }
@@ -850,8 +872,9 @@ static bool check_drill(CpObjectText pad, bool hole)
     CpObjectSpan value;
     bool one = cp_object_child_value(pad, CP_NAME_DRILL, 0U, &value);
     bool two = cp_object_child_value(pad, CP_NAME_DRILL, 1U, &value);
-    bool three = cp_object_child_value(pad, CP_NAME_DRILL, 2U, &value);
-    return child_is(pad, CP_NAME_DRILL, "oval") ? three : (bool)(!two && (one || !hole));
+    /* An oval hole with equal sides has one size. */
+    return child_is(pad, CP_NAME_DRILL, "oval") ? (bool)(two || !hole)
+                                                : (bool)(!two && (one || !hole));
 }
 
 /* The kind and the shape of a pad need some of its lists. */
@@ -900,13 +923,201 @@ static bool check_islands(CpObjectText fill)
         == cp_object_child(fill, CP_NAME_ISLAND_AREA_MIN, 0U, &span);
 }
 
-/* KiCad moves a dimension away from the copper. */
+/* A list that only some types of dimensions have. The types have different first
+ * letters. */
+typedef struct {
+    CpObjectName name;
+    const char *types;
+} DimensionList;
+
+static bool has_lists(CpObjectText object, char type, const DimensionList *lists, size_t count)
+{
+    CpObjectSpan span;
+    bool valid = true;
+    for (size_t i = 0U; valid && i < count; ++i) {
+        bool wanted = false;
+        for (size_t j = 0U; lists[i].types[j] != '\0'; ++j) {
+            wanted = (bool)(wanted || lists[i].types[j] == type);
+        }
+        valid = (bool)(cp_object_child(object, lists[i].name, 0U, &span) == wanted);
+    }
+    return valid;
+}
+
+/* KiCad stops at a list that belongs to another type of dimension. It moves a
+ * dimension away from the copper. */
 static bool check_dimension(const Checker *checker, CpObjectText dimension)
 {
+    static const DimensionList lists[] = {
+        {CP_NAME_HEIGHT, "ao"}, {CP_NAME_ORIENTATION, "o"}, {CP_NAME_LEADER_LENGTH, "r"},
+        {CP_NAME_FORMAT, "aolr"}, {CP_NAME_GR_TEXT, "aolr"}
+    };
+    static const DimensionList styles[] = {
+        {CP_NAME_ARROW_DIRECTION, "ao"}, {CP_NAME_EXTENSION_HEIGHT, "ao"},
+        {CP_NAME_TEXT_FRAME, "l"}
+    };
+    CpObjectSpan type;
+    CpObjectSpan style;
     CpObjectSpan layer;
-    return cp_object_child_value(dimension, CP_NAME_LAYER, 0U, &layer)
+    if (!cp_object_child_value(dimension, CP_NAME_TYPE, 0U, &type)
+        || !cp_object_child(dimension, CP_NAME_STYLE, 0U, &style)) {
+        return false;
+    }
+    char letter = dimension.data[type.start];
+    return has_lists(dimension, letter, lists, sizeof lists / sizeof lists[0])
+        && has_lists(cp_object_part(dimension, style), letter, styles,
+                     sizeof styles / sizeof styles[0])
+        && cp_object_child_value(dimension, CP_NAME_LAYER, 0U, &layer)
         && cp_object_layer_copper(checker->layers, cp_object_part(dimension, layer))
             >= checker->layers->copper_count;
+}
+
+/* Count the values of a list, or the lists of cells. */
+static size_t count_items(CpObjectText object, CpObjectName name)
+{
+    CpObjectSpan span;
+    CpObjectWalk walk;
+    size_t count = 0U;
+    if (!cp_object_child(object, name, 0U, &span)) {
+        return 0U;
+    }
+    CpObjectText list = cp_object_part(object, span);
+    cp_walk_init(&walk, list);
+    for (size_t step = 0U; step <= list.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        count += event == CP_WALK_VALUE && walk.depth == 1U ? 1U : 0U;
+        count += event == CP_WALK_OPEN && walk.depth == 2U ? 1U : 0U;
+    }
+    return count;
+}
+
+/* A table has a width for each column, a height for each row, and all cells. */
+static bool check_table(CpObjectText table)
+{
+    size_t columns = count_items(table, CP_NAME_COLUMN_WIDTHS);
+    size_t rows = count_items(table, CP_NAME_ROW_HEIGHTS);
+    CpObjectSpan value;
+    CpObjectSpan none = {0U, 0U};
+    size_t stated = 0U;
+    value = cp_object_child_value(table, CP_NAME_COLUMN_COUNT, 0U, &value) ? value : none;
+    for (size_t i = value.start; i < value.end; ++i) {
+        stated = stated * 10U + (size_t)(table.data[i] - '0');
+    }
+    return (bool)(columns > 0U && stated == columns && rows <= table.len
+                  && count_items(table, CP_NAME_CELLS) == columns * rows);
+}
+
+/* The bit of a copper layer: B.Cu, then the inner layers, F.Cu and "Inner". */
+static bool stack_bit(CpObjectText name, size_t *bit)
+{
+    CpObjectSpan all = {0U, name.len};
+    *bit = 0U;
+    if (cp_object_is(name, all, "B.Cu")) {
+        return true;
+    }
+    if (cp_object_is(name, all, "F.Cu") || cp_object_is(name, all, "Inner")) {
+        *bit = name.data[0] == 'F' ? (size_t)FRONT_BIT : (size_t)INNER_BIT;
+        return true;
+    }
+    if (name.len < 3U || name.data[0] != 'I') {
+        return false;
+    }
+    for (size_t i = 2U; i < name.len && name.data[i] >= '0' && name.data[i] <= '9'
+             && *bit < (size_t)FRONT_BIT; ++i) {
+        *bit = *bit * 10U + (size_t)(name.data[i] - '0');
+    }
+    return (bool)(*bit > 0U && *bit < (size_t)FRONT_BIT);
+}
+
+/* The bits of the copper layers in a stack. Each layer is there one time, and no
+ * other layer. */
+static bool read_stack(CpObjectText stack, uint64_t *layers)
+{
+    CpObjectWalk walk;
+    cp_walk_init(&walk, stack);
+    *layers = 0U;
+    for (size_t step = 0U; step <= stack.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            return event == CP_WALK_END;
+        }
+        if (event != CP_WALK_VALUE || walk.depth != 2U || walk.names[2] != CP_NAME_LAYER) {
+            continue;
+        }
+        CpObjectText token = {stack.data + walk.token.start, walk.token.len};
+        size_t bit = 0U;
+        if (!stack_bit(unquoted(token), &bit) || (*layers >> bit & 1U) != 0U) {
+            return false;
+        }
+        *layers |= UINT64_C(1) << bit;
+    }
+    return false;
+}
+
+/* KiCad writes all layers of a pad stack, also those that no board has. */
+static bool check_pad_stack(CpObjectText stack)
+{
+    const uint64_t each = (UINT64_C(1) << (unsigned)FRONT_BIT) - 1U;
+    const uint64_t inner = UINT64_C(1) << (unsigned)INNER_BIT | 1U;
+    uint64_t layers = 0U;
+    return read_stack(stack, &layers)
+        && layers == (child_is(stack, CP_NAME_MODE, "custom") ? each : inner);
+}
+
+/* The own layers of a footprint are both outer layers, and an even number of inner
+ * layers from the first one. */
+static bool check_stack(CpObjectText stack)
+{
+    const uint64_t outer = UINT64_C(1) << (unsigned)FRONT_BIT | 1U;
+    uint64_t layers = 0U;
+    if (!read_stack(stack, &layers) || (layers & outer) != outer
+        || (layers >> (unsigned)INNER_BIT) != 0U) {
+        return false;
+    }
+    uint64_t inner = (layers & ~outer) >> 1U;
+    size_t count = 0U;
+    while ((inner >> count & 1U) != 0U) {
+        count++;
+    }
+    return (bool)(inner >> count == 0U && count % 2U == 0U);
+}
+
+/* The data has the start of a type of picture that KiCad reads, in base 64. */
+static bool check_image(CpObjectText image)
+{
+    static const char *const starts[] = {"iVBORw0KGgo", "/9j/", "R0lGOD", "Qk", "SUkq", "TU0A"};
+    CpObjectWalk walk;
+    CpObjectSpan span;
+    bool known = false;
+    if (!cp_object_child(image, CP_NAME_DATA, 0U, &span)) {
+        return false;
+    }
+    CpObjectText data = cp_object_part(image, span);
+    if (!cp_object_value(data, 0U, &span)) {
+        return false;
+    }
+    CpObjectText first = unquoted(cp_object_part(data, span));
+    for (size_t i = 0U; i < sizeof starts / sizeof starts[0]; ++i) {
+        size_t len = 0U;
+        while (starts[i][len] != '\0' && len < first.len && starts[i][len] == first.data[len]) {
+            len++;
+        }
+        known = (bool)(known || starts[i][len] == '\0');
+    }
+    cp_walk_init(&walk, data);
+    for (size_t step = 0U; known && step <= data.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END) {
+            return true;
+        }
+        CpObjectText token = {data.data + walk.token.start, walk.token.len};
+        known = (bool)(event != CP_WALK_BAD
+                       && (event != CP_WALK_VALUE || is_base_64(unquoted(token))));
+    }
+    return false;
 }
 
 static bool read_point(CpObjectText object, CpObjectName name, CpBoardPoint *point)
@@ -999,6 +1210,14 @@ static bool check_object(Checker *checker, const Frame *frame)
         return check_islands(object);
     case IN_DIMENSION:
         return check_dimension(checker, object);
+    case IN_TABLE:
+        return check_table(object);
+    case IN_PADSTACK:
+        return check_pad_stack(object);
+    case IN_STACKUP:
+        return check_stack(object);
+    case IN_IMAGE:
+        return check_image(object);
     case IN_ZONE:
         return cp_object_child(object, CP_NAME_KEEPOUT, 0U, &span)
             == cp_object_child(object, CP_NAME_PLACEMENT, 0U, &span);
@@ -1051,6 +1270,20 @@ static bool skip_list(Checker *checker)
     return true;
 }
 
+static bool is_in_order(Frame *frame, size_t first, size_t rule)
+{
+    size_t place = rule;
+    while (rules[rule].times == MANY && place > first && rules[place - 1U].times == MANY) {
+        place--;
+    }
+    if (rules[rule].times == FREE) {
+        return true;
+    }
+    bool ordered = (bool)(place >= frame->last);
+    frame->last = place;
+    return ordered;
+}
+
 static bool open_list(Checker *checker)
 {
     Frame *frame = &checker->frames[checker->depth - 1U];
@@ -1070,9 +1303,11 @@ static bool open_list(Checker *checker)
         return refuse(checker, "KiCad does not write a list with this name here.");
     }
     uint64_t bit = UINT64_C(1) << (i - first);
-    if (rules[i].times != MANY && rules[i].times != SOME
-        && (frame->seen & bit) != 0U) {
+    if (rules[i].times < MANY && (frame->seen & bit) != 0U) {
         return refuse(checker, "This list is there two times.");
+    }
+    if (!is_in_order(frame, first, i)) {
+        return refuse(checker, "KiCad writes this list before the list that is before it here.");
     }
     frame->seen |= bit;
     frame->lists = true;
@@ -1083,7 +1318,7 @@ static bool open_list(Checker *checker)
     if (checker->depth >= (size_t)MAX_NESTED) {
         return refuse(checker, "The lists are nested too deeply.");
     }
-    Frame inner = {rules[i].inner, rules[i].values, start, false, false, false, 0U, 0U};
+    Frame inner = {rules[i].inner, rules[i].values, start, false, false, false, 0U, 0U, 0U};
     checker->frames[checker->depth] = inner;
     checker->depth++;
     return unnamed ? read_value(checker) : true;
@@ -1092,7 +1327,7 @@ static bool open_list(Checker *checker)
 bool cp_object_library_check(CpObjectText library, const CpObjectLayers *layers, CpError *error)
 {
     Checker checker = {.text = library, .layers = layers, .error = error, .depth = 1U};
-    Frame root = {IN_FOOTPRINT, "$", 0U, false, false, false, 0U, 0U};
+    Frame root = {IN_FOOTPRINT, "$", 0U, false, false, false, 0U, 0U, 0U};
     checker.frames[0] = root;
     cp_board_lex_init(&checker.lexer, library.data, library.len);
     cp_board_lex_next(&checker.lexer, &checker.token);

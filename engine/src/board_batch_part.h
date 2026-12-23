@@ -35,8 +35,6 @@ typedef struct {
     CpBatchSurvey survey;
     size_t edit;
     CpError *error;
-    /* One more than the number of edits that changed the lock of a group. */
-    size_t locks;
     bool deleted;
 } CpBatchPlanner;
 

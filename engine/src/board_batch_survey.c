@@ -184,7 +184,7 @@ void cp_batch_key_init(CpBatchKey *key, CpObjectText value, bool net)
     key->start = 0U;
     key->patch = 0U;
     key->group = 0U;
-    key->free_at = 0U;
+    key->free = false;
     key->changed = false;
     key->gone = false;
     key->edit = 0U;

@@ -101,31 +101,44 @@ static void sort_items(CpDigestItem *items, size_t count)
     }
 }
 
+/* Keep the items with the smallest identities. Two large boards then have the same
+ * part of their objects in the digest. A full digest is a heap with the largest
+ * item at the start. */
+static void keep_item(CpBoardDigest *digest, const CpDigestItem *item)
+{
+    const size_t most = (size_t)CP_DIGEST_MAX_OBJECTS;
+    if (digest->count < most) {
+        digest->items[digest->count] = *item;
+        digest->count++;
+        for (size_t i = digest->count == most ? most / 2U : 0U; i > 0U; --i) {
+            sift(digest->items, i - 1U, most);
+        }
+    } else if (compare_items(item, &digest->items[0]) < 0) {
+        digest->items[0] = *item;
+        sift(digest->items, 0U, most);
+    }
+}
+
 /* An object without a UUID is known by its name and by its number among the
  * objects with this name. Until number_items, place is used as the number. */
 static void add_item(CpBoardDigest *digest, CpObjectText object, size_t place)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
+    CpDigestItem item = {{0U, 0U}, cp_board_hash_start(), cp_object_type(object), false};
     digest->total++;
-    if (digest->count >= (size_t)CP_DIGEST_MAX_OBJECTS) {
-        return;
-    }
-    CpDigestItem *item = &digest->items[digest->count];
-    digest->count++;
-    item->type = cp_object_type(object);
-    item->content = cp_board_hash_start();
-    cp_hash_fnv1a_update(&item->content, (const unsigned char *)object.data, object.len);
-    item->has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
-        && read_uuid(cp_object_part(object, uuid), item->identity));
-    if (!item->has_uuid) {
+    cp_hash_fnv1a_update(&item.content, (const unsigned char *)object.data, object.len);
+    item.has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
+        && read_uuid(cp_object_part(object, uuid), item.identity));
+    if (!item.has_uuid) {
         cp_walk_init(&walk, object);
         (void)cp_walk_next(&walk);
-        item->identity[0] = cp_board_hash_start();
-        cp_hash_fnv1a_update(&item->identity[0],
+        item.identity[0] = cp_board_hash_start();
+        cp_hash_fnv1a_update(&item.identity[0],
             (const unsigned char *)object.data + walk.name.start, walk.name.len);
-        item->identity[1] = (uint64_t)place;
+        item.identity[1] = (uint64_t)place;
     }
+    keep_item(digest, &item);
 }
 
 /* The items are sorted, so the objects with one name are together and in the
@@ -188,10 +201,27 @@ typedef struct {
     size_t count;
 } Run;
 
-static Run next_run(const CpBoardDigest *digest, size_t start)
+/* The items of a digest that both boards know. A board with more objects than the
+ * digest can hold knows only the identities before the last one. */
+static Run known_items(const CpBoardDigest *digest, const CpBoardDigest *other)
 {
-    Run run = {&digest->items[start], 0U};
-    while (start + run.count < digest->count
+    const CpBoardDigest *const both[2] = {digest, other};
+    Run known = {digest->items, digest->count};
+    for (size_t i = 0U; i < 2U; ++i) {
+        const CpDigestItem *last = &both[i]->items[both[i]->count > 0U ? both[i]->count - 1U : 0U];
+        while (both[i]->total > both[i]->count && known.count > 0U
+               && (same_identity(&known.items[known.count - 1U], last)
+                   || compare_items(&known.items[known.count - 1U], last) > 0)) {
+            known.count--;
+        }
+    }
+    return known;
+}
+
+static Run next_run(Run all, size_t start)
+{
+    Run run = {&all.items[start], 0U};
+    while (start + run.count < all.count
            && same_identity(run.items, &run.items[run.count])) {
         run.count++;
     }
@@ -248,10 +278,12 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
     difference->created = 0U;
     difference->changed = 0U;
     difference->deleted = 0U;
+    Run old_items = known_items(before, now);
+    Run new_items = known_items(now, before);
     difference->complete = (bool)(before->total == before->count && now->total == now->count);
-    while (left < before->count || right < now->count) {
-        Run old = next_run(before, left);
-        Run new = next_run(now, right);
+    while (left < old_items.count || right < new_items.count) {
+        Run old = next_run(old_items, left);
+        Run new = next_run(new_items, right);
         int order = compare_identity(old, new);
         left += order <= 0 ? old.count : 0U;
         right += order >= 0 ? new.count : 0U;
