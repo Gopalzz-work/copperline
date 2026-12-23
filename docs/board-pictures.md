@@ -81,11 +81,11 @@ KiCad can remove the unused copper of a pad or via from inner layers. Copperline
 
 - A filled zone is connected to the pad or via on this layer.
 - A track or arc of the same net on this layer overlaps the hole. An overlap with the removed ring is not sufficient.
-- Another pad or via of the same net that is also on this layer overlaps it on any copper layer. Where one of them can lose its copper, only its hole counts.
+- Another pad or via of the same net that is also on this layer overlaps it on any copper layer. Where one of them can lose its copper, only its hole counts. This is also so on a layer where a zone keeps its copper.
 
 Two pads of one part never connect, and two pads that can both lose copper never connect. Graphic shapes do not count. Round edges that meet at one point do not overlap.
 
-The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 4,000 differs. Almost all of these agree when the other nets are not on the board. In two cases an arc ends at the edge of a hole. A layer without copper shows the hole as a thin outline.
+The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 4,000 differs. Almost all of these agree when the other nets are not on the board. In the others only the round end of an arc overlaps a hole. For some arcs KiCad does not count this overlap, but it does when the same arc is drawn in the other direction. Copperline always counts it. A layer without copper shows the hole as a thin outline.
 
 There are two known differences:
 

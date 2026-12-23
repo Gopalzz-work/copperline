@@ -278,6 +278,23 @@ static bool stay_apart(const CpBoardIndex *index, CpBoardRef first, CpBoardRef s
                   || (can_lose_copper(index, first) && can_lose_copper(index, second)));
 }
 
+/* True when an object has copper on a layer without any connection. A connection
+ * to a zone keeps the copper, but KiCad does not use this copper to connect other
+ * objects. */
+static bool is_always_there(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer)
+{
+    bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
+    bool plated = (bool)(via || index->pads[ref.index].type == CP_BOARD_PAD_THRU_HOLE);
+    CpBoardUnused unused = via ? index->vias[ref.index].unused : index->pads[ref.index].unused;
+    CpBoardLayer first = via ? index->vias[ref.index].top : (CpBoardLayer)0;
+    CpBoardLayer last = via ? index->vias[ref.index].bottom
+        : (CpBoardLayer)(index->copper_count - 1U);
+    bool end = (bool)(layer == first || layer == last);
+    return (bool)(cp_board_copper_state(index, ref, layer) == CP_BOARD_COPPER_PRESENT
+                  && (!plated || unused == CP_BOARD_UNUSED_ALWAYS
+                      || (end && unused != CP_BOARD_UNUSED_REMOVE_ALL)));
+}
+
 /* The form of a pad or via on a layer for the connection: its copper if it is
  * always there, otherwise its hole. */
 static bool form_on(const Search *search, CpBoardRef ref, CpBoardLayer layer,
@@ -287,7 +304,7 @@ static bool form_on(const Search *search, CpBoardRef ref, CpBoardLayer layer,
     if (copper == NULL) {
         return false;
     }
-    if (cp_board_copper_state(search->index, ref, layer) == CP_BOARD_COPPER_PRESENT) {
+    if (is_always_there(search->index, ref, layer)) {
         *solid = cp_view_solid_copper(search->index, ref, copper);
         return true;
     }
