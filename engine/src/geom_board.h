@@ -75,15 +75,23 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
  * itself does not limit a way that leaves it. It limits only a way through its
  * hole. meshes has the mesh of the net for each copper layer.
  *
- * Each part of the edge with other copper is one contact, and has at least one
- * position. The width of a port is the largest distance from an end of its contact to
- * another point of it, or 0 for a contact all around the pad. The end of a contact is
- * 2,000 nm outside the edge. So a neck there has the errors of a curved edge in geom.h
- * with 3 * CP_GEOM_ROUND_ERROR_NM in place of E.
+ * All shapes of a pad together are one pad. Each part of its edge with other copper is
+ * one contact, and has at least one position. A gap of up to CP_GEOM_GRID_ERROR_NM is no
+ * gap. The width of a port is the largest distance from an end of its contact to another
+ * point of it, or 0 for a contact all around an edge of the pad. More than INT32_MAX nm
+ * gives INT32_MAX. The points are up to 2,000 nm outside the edge, so a contact that goes
+ * around corners can be up to 4,000 nm wider. An end of the contact has the errors of an
+ * edge in geom.h: E for a curve, and the error divided by the sine of the angle where the
+ * other copper goes away from the pad at a small angle.
  *
- * The distance between two positions of a contact is not larger than the width of the
- * pad, or 1/64 of the length of its edge. Around one shape of the pad, 128 contacts are
- * possible. More give CP_GEOM_FULL. */
+ * The distance between two positions of a contact is not larger than the area of the pad
+ * divided by half of the length of its edge, or 1/64 of this length. For a long pad, the
+ * first value is its width. Around one edge of the pad, 128 contacts are possible. More
+ * give CP_GEOM_FULL.
+ *
+ * During the call, the memory of the meshes needs room for a mesh of the pad with a radius
+ * of 2,000 nm more. This larger pad must be in the limits of geom.h. The meshes stay
+ * valid. A mesh with a problem gives its status. */
 CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
                                  const CpGeomMesh *meshes, CpGeomShapes *list,
                                  CpGeomPort *ports, uint32_t capacity, uint32_t *count);

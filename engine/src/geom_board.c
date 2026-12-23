@@ -506,6 +506,14 @@ static CpBoardPoint hole_size(const CpBoardIndex *index, CpBoardRef ref)
     return index->pads[ref.index].drill;
 }
 
+static Place hole_place(const CpBoardIndex *index, CpBoardRef ref)
+{
+    const bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
+    const Place place = {via ? index->vias[ref.index].position : index->pads[ref.index].position,
+                         via ? 0.0 : index->pads[ref.index].angle};
+    return place;
+}
+
 /* Add a circle around a point to a box. */
 static void box_around(CpBoardBox *box, CpBoardPoint at, int32_t size)
 {
@@ -518,20 +526,21 @@ static void box_around(CpBoardBox *box, CpBoardPoint at, int32_t size)
     box->max.y = box->max.y > circle.max.y ? box->max.y : circle.max.y;
 }
 
+/* A slot turns with its pad, so its two round ends give the box. */
 static CpBoardBox ring_box(const CpBoardIndex *index, uint32_t first, uint32_t count,
                            const Ring *ring)
 {
     CpBoardBox box = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
-    const bool via = (bool)(ring->ref.kind == CP_BOARD_KIND_VIA);
-    const CpBoardPoint at = via ? index->vias[ring->ref.index].position
-                                : index->pads[ring->ref.index].position;
     const CpBoardPoint hole = hole_size(index, ring->ref);
+    const int32_t radius = smaller(hole.x, hole.y) / 2;
+    const Place place = hole_place(index, ring->ref);
     for (uint32_t i = 0U; i < count; ++i) {
         box_around(&box, index->copper[first + i].box.min, 0);
         box_around(&box, index->copper[first + i].box.max, 0);
     }
     if (hole.x > 0) {
-        box_around(&box, at, smaller(hole.x, hole.y));
+        box_around(&box, placed(&place, radius - hole.x / 2, radius - hole.y / 2), 2 * radius);
+        box_around(&box, placed(&place, hole.x / 2 - radius, hole.y / 2 - radius), 2 * radius);
     }
     return box;
 }
@@ -606,11 +615,10 @@ static CpBoardDrills drills_of(const CpBoardIndex *index, CpBoardRef ref)
 static CpGeomStatus add_hole(CpGeomShapes *list, const CpBoardIndex *index, CpBoardRef ref,
                              CpBoardPoint size)
 {
+    const Place place = hole_place(index, ref);
     CpBoardCopper hole = {.outline = CP_BOARD_OUTLINE_OVAL};
-    hole.center = ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].position
-                                                : index->pads[ref.index].position;
+    hole.center = place.center;
     hole.size = size;
-    const Place place = place_of(index, ref, &hole);
     return add_outline(list, &hole, &place);
 }
 

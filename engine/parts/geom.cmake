@@ -24,6 +24,8 @@ copperline_part(geom
   PROGRAM copperline-geom-board-tests
     FILES
       engine/tests/test_geom_board.c
+      engine/tests/test_geom_exits.c
+      engine/tests/geom_board_testing.c
       engine/tests/board_index_helpers.c
 
   CASE unit_geom
