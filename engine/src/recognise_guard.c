@@ -231,6 +231,21 @@ static bool on_both_sides(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
     return false;
 }
 
+/* The net that names a side: ground, or else a supply, or else the net with the
+ * most pads. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool names_side_better(const CpRcCircuit *c, uint32_t net, uint32_t best)
+{
+    static const unsigned rank[] = {0U, 2U, 1U}; /* By CpRcNetClass. */
+    if (best == CP_BOARD_NONE) {
+        return true;
+    }
+    unsigned own = rank[(size_t)cp_rc_net_class(c, net)];
+    unsigned other = rank[(size_t)cp_rc_net_class(c, best)];
+    return (bool)(own > other
+                  || (own == other && cp_rc_net_pads(c, net) > cp_rc_net_pads(c, best)));
+}
+
 static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
@@ -248,8 +263,7 @@ static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
         if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
             b->ground[side] = net;
         }
-        if (b->net[side] == CP_BOARD_NONE
-            || cp_rc_net_pads(c, net) > cp_rc_net_pads(c, b->net[side])) {
+        if (names_side_better(c, net, b->net[side])) {
             b->net[side] = net;
         }
     }

@@ -5,6 +5,7 @@
 
 enum {
     LABEL_CAP = 48,
+    GROUND_TRIES = 16, /* Ground nets of one part that are compared. */
     VALUES_LEN = 110 /* The space for part values in the text of a match. */
 };
 
@@ -253,6 +254,22 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
     return best;
 }
 
+/* Compare two net names by their bytes. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    CpBoardText a = c->board->nets[left].name;
+    CpBoardText b = c->board->nets[right].name;
+    for (uint32_t i = 0U; i < a.len && i < b.len; ++i) {
+        unsigned char x = (unsigned char)c->board->text[a.start + i];
+        unsigned char y = (unsigned char)c->board->text[b.start + i];
+        if (x != y) {
+            return (bool)(x < y);
+        }
+    }
+    return (bool)(a.len < b.len);
+}
+
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -262,6 +279,63 @@ uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
         }
     }
     return CP_BOARD_NONE;
+}
+
+/* The number of pads of the part on the net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t pads_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        count += cp_rc_pad_of(c, fp->first_pad + i)->net == net ? 1U : 0U;
+    }
+    return count;
+}
+
+/* The ground net with the most pads of the part, or CP_BOARD_NONE. count
+ * receives the number of pads. */
+static uint32_t main_ground(const CpRcCircuit *c, uint32_t part, uint32_t *count)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t best = CP_BOARD_NONE;
+    uint32_t tried = 0U;
+    *count = 0U;
+    for (uint32_t i = 0U; i < fp->pad_count && tried < (uint32_t)GROUND_TRIES; ++i) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (net == best || cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
+            continue;
+        }
+        uint32_t pads = pads_on(c, part, net);
+        tried++;
+        if (pads > *count || (pads == *count && cp_rc_net_before(c, net, best))) {
+            best = net;
+            *count = pads;
+        }
+    }
+    return best;
+}
+
+uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net)
+{
+    static const CpRcPartClass classes[] = {CP_RC_PART_IC, CP_RC_PART_CONNECTOR};
+    uint32_t best = CP_BOARD_NONE;
+    uint32_t most = 0U;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (size_t k = 0U; k < sizeof classes / sizeof classes[0] && best == CP_BOARD_NONE; ++k) {
+        for (uint32_t i = 0U; i < pads; ++i) {
+            uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+            uint32_t count = 0U;
+            uint32_t ground = cp_rc_class_of(c, part) == classes[k]
+                ? main_ground(c, part, &count) : CP_BOARD_NONE;
+            if (count > most || (count == most && ground != CP_BOARD_NONE
+                                 && cp_rc_net_before(c, ground, best))) {
+                best = ground;
+                most = count;
+            }
+        }
+    }
+    return best == CP_BOARD_NONE ? c->r->main_ground : best;
 }
 
 /* The position of a pad in the footprint, before its rotation. */
@@ -630,6 +704,26 @@ static CpRecogSeen *seen_place(CpRcCircuit *c, CpOblRuleId rule)
     return NULL;
 }
 
+/* True if the draft has an object with each role that the rule needs. A board
+ * without a ground net has no return net, for example. The match then says so. */
+static bool has_roles(CpRcCircuit *c, CpOblRuleId id)
+{
+    const CpOblRule *rule = cp_obl_rule(id);
+    const CpRecogDraft *draft = &c->r->draft;
+    unsigned roles = 0U;
+    for (size_t i = 0U; i < draft->count; ++i) {
+        roles |= 1U << (unsigned)draft->objects[i].role;
+    }
+    if (rule == NULL || (roles & rule->roles) == rule->roles) {
+        return true;
+    }
+    if (c->match->missing[0] == '\0') {
+        cp_rc_match_missing(c, "The board has no ground net, so some obligations are not proposed.",
+                            cp_rc_item_none());
+    }
+    return false;
+}
+
 void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
 {
     const CpRecogDraft *draft = &c->r->draft;
@@ -642,6 +736,9 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
     }
     if (draft->unusable || draft->count == 0U) {
         c->r->examined.unnamed++;
+        return;
+    }
+    if (!has_roles(c, rule)) {
         return;
     }
     CpRecogSeen *place = seen_place(c, rule);

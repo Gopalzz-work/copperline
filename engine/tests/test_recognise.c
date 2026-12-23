@@ -462,7 +462,8 @@ static void test_incomplete(void)
     } items[] = {
         {"inverting converter in one IC", "an inverting converter"},
         {"two amplifiers with the same pin names and two shunts at ground", "at ground is not known"},
-        {"boost converter with three pins", "feedback pin"}
+        {"boost converter with three pins", "feedback pin"},
+        {"clock through a series resistor", "no ground net"}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(run(find_case(items[i].name)->board, &set)

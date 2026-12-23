@@ -159,6 +159,13 @@ static bool find_ends(const CpRcCircuit *c, uint32_t part, uint32_t ends[2])
     return (bool)(count >= 2U);
 }
 
+bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part)
+{
+    char letters[CP_NAME_CAP];
+    reference_letters(c, part, letters);
+    return cp_rc_name_has(letters, " J P X CN CON ");
+}
+
 static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *start)
 {
     char name[CP_NAME_CAP];
@@ -230,6 +237,23 @@ static void classify_nets(CpRcCircuit *c)
     }
 }
 
+/* The ground net with the most pads. */
+static uint32_t find_main_ground(const CpRcCircuit *c)
+{
+    uint32_t best = CP_BOARD_NONE;
+    uint32_t most = 0U;
+    for (uint32_t net = 0U; net < c->board->net_count; ++net) {
+        uint32_t pads = cp_rc_net_pads(c, net);
+        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND
+            && (pads > most || (pads == most && best != CP_BOARD_NONE
+                                && cp_rc_net_before(c, net, best)))) {
+            best = net;
+            most = pads;
+        }
+    }
+    return best;
+}
+
 static void count_pads(CpRcCircuit *c)
 {
     CpRecogExamined *examined = &c->r->examined;
@@ -271,6 +295,7 @@ void cp_rc_circuit_classify(CpRcCircuit *c)
         }
     }
     classify_nets(c);
+    c->r->main_ground = find_main_ground(c);
     count_pads(c);
 }
 

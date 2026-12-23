@@ -315,28 +315,12 @@ static void find_ends(const CpRcCircuit *c, Chain *chain)
     }
 }
 
-/* Compare two net names by their bytes. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool name_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
-{
-    CpBoardText a = c->board->nets[left].name;
-    CpBoardText b = c->board->nets[right].name;
-    for (uint32_t i = 0U; i < a.len && i < b.len; ++i) {
-        unsigned char x = (unsigned char)c->board->text[a.start + i];
-        unsigned char y = (unsigned char)c->board->text[b.start + i];
-        if (x != y) {
-            return (bool)(x < y);
-        }
-    }
-    return (bool)(a.len < b.len);
-}
-
 /* The step with the first name, from the position from. */
 static size_t first_step(const CpRcCircuit *c, const Chain *chain, size_t from)
 {
     size_t first = from;
     for (size_t k = from + 1U; k < chain->count; ++k) {
-        if (name_before(c, chain->nets[k][0], chain->nets[first][0])) {
+        if (cp_rc_net_before(c, chain->nets[k][0], chain->nets[first][0])) {
             first = k;
         }
     }
@@ -367,10 +351,11 @@ static void propose_pair(CpRcCircuit *c, const Chain *chain)
     cp_rc_draft_propose(c, CP_OBL_PAIR_GAP, "The traces of the pair have the correct gap.");
     cp_rc_draft_propose(c, CP_OBL_PAIR_UNCOUPLED_LENGTH, "The traces of the pair run side by side.");
     cp_rc_draft_propose(c, CP_OBL_PAIR_UNPAIRED_VIAS, "The vias of the pair are in pairs.");
-    cp_rc_draft_propose(c, CP_OBL_PAIR_SPACING, "The pair is away from other signals.");
     cp_rc_draft_propose(c, CP_OBL_MATCHING_PAIR_SKEW, "The two nets of the pair have equal lengths.");
     cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_DIFFERENTIAL, "The pair has the correct differential impedance.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The pair does not cross a split of its plane.");
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, chain->nets[0][0])));
+    cp_rc_draft_propose(c, CP_OBL_PAIR_SPACING, "The pair is away from other signals.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the pair has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the pair.");

@@ -207,7 +207,7 @@ const RecogniseCase recognise_circuits[] = {
      "U2|Package_BGA:BGA-256|SOC|s1|20000|0|0\n.20|DM0|output|/DM\n.21|DQS0_P|bidirectional|/DQS_P\n"
      ".22|DQS0_N|bidirectional|/DQS_N\n.1|DQ0|bidirectional|/D0\n.2|DQ1|bidirectional|/D1\n"
      ".3|DQ2|bidirectional|/D2\n.4|DQ3|bidirectional|/D3\n.5|DQ4|bidirectional|/D4\n.6|DQ5|bidirectional|/D5\n"
-     ".7|DQ6|bidirectional|/D6\n.8|DQ7|bidirectional|/D7\n",
+     ".7|DQ6|bidirectional|/D6\n.8|DQ7|bidirectional|/D7\n.30|VSS|power_in|GND\n",
      "memory_lane U1;pair /DQS_P;"},
     {"regulator with a tab",
      "U1|Package_TO_SOT_SMD:SOT-223-3_TabPin2|LDO|s1|0|0|0\n.1|GND|power_in|GND|0|0|2000|1500\n"
@@ -418,7 +418,17 @@ const RecogniseCase recognise_circuits[] = {
      "Q1|Package_SO:PowerPAK|NMOS|s1|6000|0|0\n" ".1|S|passive|PHA\n.4|G|input|GA\n.5|D|passive|+24V\n"
      "Q2|Package_SO:PowerPAK|NMOS|s1|6000|0|0\n" ".1|S|passive|GND\n.4|G|input|GB\n.5|D|passive|PHA\n"
      "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+24V\n.2||passive|GND\n",
-     "converter PHA;gate_driver U1;gate_driver U1;"}
+     "converter PHA;gate_driver U1;gate_driver U1;"},
+    {"clock between two parts with an analog and a digital ground",
+     "U1|Package_QFP:LQFP-32|CODEC|s1|0|0|0\n" ".1|AGND|power_in|AGND\n.2|DGND|power_in|GND\n.3|DGND|power_in|GND\n.5|BCLK|output|BCLK\n"
+     "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|BCLK\n.2|2|passive|EARTH\n.3|3|passive|EARTH\n.4|4|passive|EARTH\n",
+     "clock BCLK;"},
+    {"crystal on a board with a connector that has another reference",
+     "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n" ".1|VSS|power_in|GND\n.5|XIN|input|XI\n.6|XOUT|output|XO\n"
+     "Y1|Crystal:Crystal_SMD_3225|16MHz|s1|5000|0|0\n" ".1|1|passive|XI\n.2|2|passive|XO\n"
+     "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|N1\n.2|2|passive|N2\n.3|3|passive|N3\n"
+     "USB1|Connector_USB:USB_C_Receptacle|USB_C|s1|20000|0|0\n" ".1|1|passive|N4\n.2|2|passive|N5\n.3|3|passive|N6\n",
+     "crystal Y1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -789,7 +799,25 @@ const RecogniseObjects recognise_objects[] = {
     {"full-bridge driver with letters before the output names", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:U1.11 S:Q1.4 S:Q1.1 S:U1.12"},
     {"full-bridge driver with letters before the output names", CP_OBL_SWITCHING_LOOP_LENGTH,
-     "S:U1.13 S:Q2.4 S:Q2.1 S:U1.14"}
+     "S:U1.13 S:Q2.4 S:Q2.1 S:U1.14"},
+    {"clock between two parts with an analog and a digital ground", CP_OBL_CRITICAL_SPACING,
+     "S:BCLK R:GND"},
+    {"clock between two parts with an analog and a digital ground", CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+     "S:BCLK R:GND"},
+    {"clock between two parts with an analog and a digital ground", CP_OBL_RETURN_PLANE_CROSSINGS,
+     "S:BCLK"},
+    {"USB pair with series resistors and protection", CP_OBL_PAIR_SPACING,
+     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN R:GND"},
+    {"USB pair with series resistors and protection", CP_OBL_RETURN_MISSING_GROUND_VIA,
+     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN R:GND"},
+    {"crystal with load capacitors", CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
+     "S:Y1 S:C1 S:C2 S:XI S:XO R:GND"},
+    {"memory with a mask pin that has a second name", CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+     "S:/D0 S:/D1 S:/D2 S:/D3 S:/D4 S:/D5 S:/D6 S:/D7 S:/DM S:/DQS_P S:/DQS_N R:GND"},
+    {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
+     "S:Y1 S:XI S:XO A:USB1"},
+    {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_GROUND_GAPS,
+     "S:Y1 S:XI S:XO R:GND"}
 };
 
 const unsigned recognise_objects_count =

@@ -9,6 +9,7 @@ enum {
     LANE_BITS = 8,
     LANE_EXTRA = 3, /* Two strobe nets and one mask net. */
     LINE_PARTS = 2,
+    OTHER_CONNECTORS = 40, /* Of the 64 objects of an obligation. */
     MARK_USED = 1,
     MARK_MODULE = 2 /* The output of an oscillator module. */
 };
@@ -39,14 +40,18 @@ static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
     if (kind == CP_RECOG_CLOCK) {
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "The clock is away from the board edge.");
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
+        cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS,
+                            "The trace does not cross a split of its plane.");
+        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, net)));
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                             "Each ground via is close to the layer change of the clock.");
     } else {
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "The reset is away from the board edge.");
+        cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS,
+                            "The trace does not cross a split of its plane.");
     }
-    cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The trace does not cross a split of its plane.");
 }
 
 /* ---- Crystals ---------------------------------------------------------- */
@@ -142,9 +147,28 @@ static void add_oscillator(CpRcCircuit *c, const Crystal *x)
     }
 }
 
+/* Name the connectors that a check cannot find by their reference. */
+static void add_other_connectors(CpRcCircuit *c)
+{
+    size_t count = 0U;
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        if (cp_rc_class_of(c, part) != CP_RC_PART_CONNECTOR || cp_rc_connector_by_name(c, part)) {
+            continue;
+        }
+        if (count == (size_t)OTHER_CONNECTORS) {
+            cp_rc_match_missing(c, "More connectors with an unusual reference are on the board than the obligation can name.",
+                                cp_rc_item_none());
+            return;
+        }
+        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(part));
+        count++;
+    }
+}
+
 static void propose_crystal(CpRcCircuit *c, const Crystal *x)
 {
     uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
+    uint32_t ground = x->ground != CP_BOARD_NONE ? x->ground : cp_rc_return_net(c, x->nets[0]);
     cp_rc_draft_begin(c);
     for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(x->pads[i]));
@@ -156,13 +180,15 @@ static void propose_crystal(CpRcCircuit *c, const Crystal *x)
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_OTHER_SIDE, "Its parts are on the side of the chip.");
     add_oscillator(c, x);
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, "It is away from the board edge.");
-    cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, "It is away from the connectors.");
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(ground));
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "No other signal is near it.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x->ground));
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
                         "It is away from the edge of its ground plane.");
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_GROUND_GAPS, "Connected ground copper is beneath it.");
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_SIGNALS_BENEATH, "No other signal is beneath it.");
+    add_oscillator(c, x);
+    add_other_connectors(c);
+    cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, "It is away from the connectors.");
 }
 
 /* An oscillator module has a supply, a ground and one output. */
@@ -318,6 +344,7 @@ static void propose_lane(CpRcCircuit *c, const Lane *lane)
     cp_rc_draft_propose(c, CP_OBL_MATCHING_VIA_DIFFERENCE, "The lines of the lane have equal numbers of vias.");
     cp_rc_draft_propose(c, CP_OBL_MATCHING_LAYERS, "The lines of the lane are on the same layer.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "No line of the lane crosses a split of its plane.");
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, lane->data[0])));
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the lane has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the lane.");

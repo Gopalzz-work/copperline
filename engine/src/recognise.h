@@ -139,6 +139,7 @@ typedef struct {
     uint64_t design_hash; /* Of the parts, values, pins and nets. Never 0. */
     CpRecogExamined examined;
     CpRecogPart parts[CP_RECOG_MAX_PARTS];
+    uint32_t main_ground; /* The ground net with the most pads, or CP_BOARD_NONE. */
     unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
     uint32_t work[CP_RECOG_MAX_NETS];

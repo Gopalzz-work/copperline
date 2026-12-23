@@ -59,12 +59,13 @@ A check that measures an obligation gets its objects by role:
 | Feedback net of a converter | Subject: the feedback net. Away from: the switch nets and the inductor. A pin that senses directly at the output, such as `VOS`, does not count. If the IC has no feedback pin with a known name, the match says so. |
 | Loop of a gate driver | Subjects: pads in the order of the loop. Driver output, both pads of the resistor, gate, source, return pin of the driver. |
 | Pair | Subjects: positive net, negative net, then the next two nets after series parts, and so on. |
+| Pair, clock and memory lane: distance to other signals, ground vias | The same subjects. Reference: the return net, which is the ground net with the most pads of an IC on the line, or else of a connector, or else of the board. Without a ground net, these obligations are not proposed and the match says so. |
 | Memory lane | Subjects: data nets, then the mask net. For matching, plane crossings and ground vias also the strobe nets. |
 | Decoupling | Subject: the capacitor pads. Serves: the supply pin. Reference: the ground net. |
 | Crystal, distance to the chip | Subject and serves alternate: a pad of the crystal, and the pin that it goes to. |
-| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, the check finds the connectors by the class of each part. |
+| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, "away from" names each connector with a reference other than J, P, X, CN or CON. A check finds the others by the reference. |
 | Sense resistor | Subjects: the two pads of the resistor. Serves: the two pins that measure. |
-| Isolation | Subject: the part. References: the ground or supply net of each side. |
+| Isolation | Subject: the part. References: the ground of each side, or else a supply, or else the net with the most pads. |
 
 ## Known limits
 
@@ -87,7 +88,7 @@ A check that measures an obligation gets its objects by role:
 
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
-| 52 circuits and 31 look-alikes in the unit test | All expected | 0 | 0 |
+| 54 circuits and 31 look-alikes in the unit test | All expected | 0 | 0 |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 
