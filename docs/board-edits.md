@@ -1,0 +1,118 @@
+# Board edits
+
+Copperline changes a KiCad 10 board with a batch of edits. A batch changes all its objects or none. This page is for people who write tools on the engine and for reviewers. The interface is in [`board_batch.h`](../engine/src/board_batch.h).
+
+The batch works on a board in memory. It writes no file and has no command yet. The confirmation by a person and the save to disk come with the [project transactions](#open-points).
+
+| Question | Section |
+| --- | --- |
+| What happens between a request and the changed board? | [Steps](#steps) |
+| Which objects can I change, and how? | [Edits](#edits) |
+| Which changes does Copperline refuse? | [Refusals](#refusals) |
+| How are locked objects protected? | [Locks and groups](#locks-and-groups) |
+| What happens to nets and fields when a footprint is replaced? | [Replace a footprint](#replace-a-footprint) |
+| Where do the results differ from KiCad? | [Differences from KiCad](#differences-from-kicad) |
+| What is not possible yet? | [Open points](#open-points) |
+
+## Steps
+
+1. **Preview.** `cp_board_batch_plan` gets the edits and the revision of the board that the caller has seen. It calculates the new text of each object. The board does not change. The result lists each created, changed and deleted object with its UUID and its bytes before and after. It also has the revision of the board after the batch.
+2. **Apply.** `cp_board_batch_apply` compares the board with the revision of the preview. It then replaces the bytes of the listed objects, compares the result with the preview, and reads the complete board again with the rules of the KiCad format. If a step fails, the old bytes return.
+3. **Undo.** `cp_board_batch_undo` returns to the exact bytes from before the batch. It refuses a board that changed after the batch.
+
+Later edits of a batch see the results of earlier edits. All bytes outside the listed objects stay the same, with their line endings. New text uses the line endings of the file.
+
+If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all.
+
+The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
+
+`refill_needed` is true when filled zones are on the board and a change can affect them. Fill the zones in KiCad before a check or an export.
+
+## Edits
+
+Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees, counterclockwise.
+
+| Edit | Objects |
+| --- | --- |
+| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields and graphics. |
+| Rotate around the object or a center | As for a move, but not tables, images and dimensions. An absolute angle is for footprints, texts and barcodes. |
+| Flip to the other side | As for a rotation, but not barcodes, targets, points or parts of a footprint |
+| Lock, unlock | All objects with a lock in KiCad. Pads, targets and points have none. |
+| Delete | All objects, except groups and tuning patterns. In a footprint: texts and graphics, but not pads and fields. |
+| Set the text | Texts, text boxes and fields |
+| Hide, show | Fields of a footprint |
+| Set the layer | Tracks, arcs, zones, graphics and texts. A text stays on its side. |
+| Set the net | Tracks, arcs, vias and zones. The net must be on the board already. |
+| Set the width | Tracks, arcs and the lines of graphics |
+| Set diameter and hole | Vias without a pad stack |
+| Set the points | Tracks, arcs, graphics and the outline of a zone with one outline |
+| Create | Track, arc, via, zone, rule area, line, rectangle, circle, arc, polygon and text |
+| Replace the library footprint | Footprints |
+| Set a board limit | 3 limits of the board setup and 14 rules of the project file |
+
+A zone with a new layer, net or outline loses its copper, because the old copper is wrong. A moved or flipped zone keeps its copper with the zone.
+
+A rectangle or text box that turns by an angle between two axes gets corner points, as in KiCad. A rectangle becomes a polygon.
+
+The project file has most limits, for example `min_clearance`. A batch with such a limit also gets the text of the project file and returns its new text. All other bytes of the project file stay the same.
+
+## Refusals
+
+The error names the reason, and `failed_edit` the number of the edit.
+
+| Reason | Meaning |
+| --- | --- |
+| `board_changed` | The board is not the board of the preview. |
+| `board_read_only` | Copperline can only read this board format or generator version. |
+| `object_not_found`, `object_ambiguous` | No object, or more than one object, has the UUID. |
+| `object_locked`, `object_in_pattern` | See [Locks and groups](#locks-and-groups). `conflict` names the object that prevents the edit. |
+| `edit_unsupported` | The object does not have this edit. |
+| `object_incomplete` | The object does not have the items that KiCad writes for its type. |
+| `outside_range` | A coordinate would be more than 2147 mm from the origin. |
+| `net_not_found`, `layer_not_found`, `layer_not_copper` | The board does not have the net or layer, or the object needs a copper layer. |
+| `invalid_…` | A value is not possible, for example `invalid_via` for a hole as large as the via. |
+| `pad_missing`, `pad_net_unclear` | See [Replace a footprint](#replace-a-footprint). |
+| `limit_exceeded` | The batch needs more memory, or has more than 16,384 edits. Use smaller batches. |
+
+These objects have more limits:
+
+- A footprint with an image, dimension or table can move, but not turn or flip.
+- A via or a pad with a pad stack, or with a drill or machining from one side, cannot flip.
+- An object on a user layer that belongs to one side cannot flip, because the board does not name the opposite layer.
+
+## Locks and groups
+
+A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint.
+
+A member of a tuning pattern does not change. KiCad would draw the pattern again over the edit.
+
+A deleted object leaves its group. A group without members is deleted too.
+
+## Replace a footprint
+
+The edit gets the text of a `.kicad_mod` file and its library name.
+
+- These items stay from the board: position, angle, side, UUID, lock, schematic links, fields with their text and place, own clearances, and variants.
+- These items come from the library: pads, graphics, models, description and keywords.
+- A new pad gets the net of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number.
+
+## Differences from KiCad
+
+KiCad 10.0.9 saves each result again without a change of the edited objects. The tests check this with `kicad-cli pcb upgrade --force`. These points are different or need care:
+
+- **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm.
+- **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
+- **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
+- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text or the side of its anchor changes. KiCad makes it again.
+- **First corner of a polygon.** A flipped rectangle or polygon can start at another corner. The shape is the same.
+
+## Open points
+
+These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62) wait for other tickets:
+
+| Part | Waits for |
+| --- | --- |
+| Save to disk with a confirmation, one writer and declared files | Project transactions of #17 |
+| Measurements in each reply | Copper geometry (#58) |
+| A conflict of space, for example a part that would overlap a locked part | Placement (#65) |
+| Commands and MCP tools | Command ticket (#60) |

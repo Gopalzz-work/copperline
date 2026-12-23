@@ -1,0 +1,16 @@
+# Regression properties of the board edits
+
+The [rule](../regression-properties.md) applies to these rows. All were found during the development of #62, before a release.
+
+| Source | Invariant and variation | Required check |
+| --- | --- | --- |
+| #62 locked group in a footprint | A text or graphic in a locked group of its footprint does not change, and the refusal names the group. Reproduced with a moved line whose footprint has a locked group; vary move and delete, and a lock of the object itself. | [Batches](../../../engine/tests/test_board_batch.c), `test_inner_groups` |
+| #62 member of a group in a footprint | A deleted graphic leaves the group of its footprint, and an empty group is deleted. Reproduced with a group that kept the UUID of a deleted circle; vary the group and the number of members. | [Batches](../../../engine/tests/test_board_batch.c), `test_inner_groups` |
+| #62 track with a mask opening | A track with an opening in the solder mask takes it to the other side, and loses it with its margin on an inner layer. Reproduced with `F.Mask` on a track of `B.Cu`; vary the target layer. | [Objects](../../../engine/tests/test_board_object.c) |
+| #62 order of the lists of a replaced footprint | The footprint, its pads and its attributes have the order that KiCad writes. Reproduced with 250 library footprints that KiCad saved with another order; vary the library, side and angle. | [Real KiCad](../../../engine/tests/case_board_batch_real_kicad.cmake) |
+| #62 zones and tags of a library footprint | A replaced footprint has no layer that the board does not have and no empty `descr` or `tags`. Reproduced with a zone on `In1.Cu` for a board with two copper layers; vary the layers. | [Batches](../../../engine/tests/test_board_batch.c) and [real KiCad](../../../engine/tests/case_board_batch_real_kicad.cmake) |
+| #62 upright texts | A text of a footprint stays readable from the bottom or right after a turn or flip, unless it is unlocked. Then its angle has 180 degrees less and its anchor sides change. Reproduced with a footprint at 180 degrees; vary angle, side, unlock and anchor. | [Batches](../../../engine/tests/test_board_batch.c), `test_upright` |
+| #62 text box after a full turn | A text box with the angle 0 has no `angle` list. Reproduced with 4 turns of 90 degrees; vary the angle. | [Batches](../../../engine/tests/test_board_batch.c), `test_return` |
+| #62 place of a lock | `locked` is after the UUID of a group and at the place of KiCad for each other type. Reproduced with a group that has a `lib_id`, and with a tuning pattern that was refused; vary the type. | [Objects](../../../engine/tests/test_board_object.c), [batches](../../../engine/tests/test_board_batch.c) and [real KiCad](../../../engine/tests/case_board_batch_real_kicad.cmake) |
+| #62 very small angle | An angle below 0.0001 degrees has an exponent, as in KiCad. Reproduced with `0.00001`, which KiCad saves as `1e-05`; vary the sign and the number of digits. | [Objects](../../../engine/tests/test_board_object.c), `test_angles` |
+| #62 type of a new object | A new object of a type that Copperline cannot make is refused with `invalid_type`, not with a wrong number of points. Reproduced with a footprint and four points. | [Batches](../../../engine/tests/test_board_batch.c), `test_wrong_new` |
