@@ -77,6 +77,9 @@ bool cp_kicad_resave(CpKicadRun *run, const char *file, CpError *error);
 
 /* Remove the time of the export from the title of a drawing. */
 size_t cp_kicad_drawing_settle(char *text, size_t length);
+/* The drawing sheet of KiCad has the version of KiCad as a text. Remove it for
+ * a comparison: it is not a part of the design. */
+size_t cp_kicad_drawing_unversion(char *text, size_t length);
 /* True for a complete SVG document. */
 bool cp_kicad_drawing_complete(const char *text, size_t length);
 
