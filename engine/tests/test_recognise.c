@@ -1,9 +1,13 @@
-/* Unit tests for the recognition of circuits. They need no board file.
- * Usage: copperline-recognise-tests */
+/* Unit tests for the recognition of circuits.
+ * Usage: copperline-recognise-tests <fixtures/recognition>
+ *        copperline-recognise-tests --counts <board>
+ * The second form prints the number of matches and possible matches of each
+ * kind. .github/checks/board-recognition.sh uses it. */
 #include <stdio.h>
 #include <string.h>
 #include "recognise_board.h"
 #include "recognise_cases.h"
+#include "../src/board_workspace.h"
 #include "../src/recognise.h"
 #include "../src/recognise_name.h"
 
@@ -485,8 +489,146 @@ static void test_values(void)
     }
 }
 
-int main(void)
+/* ---- Boards that KiCad saved -------------------------------------------- */
+
+static CpBoardWorkspace workspace;
+static CpBoardIndex saved;
+
+static bool open_board(const char *path)
 {
+    memset(&error, 0, sizeof error);
+    return cp_board_workspace_open_indexed(&workspace, path, 0U, &error)
+        && cp_board_index_build(&saved, &workspace, &error);
+}
+
+/* Find a line and remove it, thus each line counts one time. */
+static bool take_line(char *text, const char *line)
+{
+    size_t len = strlen(line);
+    for (char *at = strstr(text, line); at != NULL; at = strstr(at + 1, line)) {
+        if ((at == text || at[-1] == '\n') && at[len] == '\n') {
+            memset(at, '#', len);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Compare a board with the list that a person checked. */
+static void check_board(const char *directory, const char *name)
+{
+    static char expected[LIST_CAP];
+    char path[1024];
+    size_t wrong = 0U;
+    size_t missed = 0U;
+    (void)snprintf(path, sizeof path, "%s/%s.txt", directory, name);
+    FILE *file = fopen(path, "rb");
+    size_t len = file == NULL ? 0U : fread(expected, 1U, sizeof expected - 1U, file);
+    expected[len] = '\0';
+    if (file != NULL) {
+        (void)fclose(file);
+    }
+    check(len > 0U && len + 1U < sizeof expected, name, "no list of matches");
+    (void)snprintf(path, sizeof path, "%s/%s.kicad_pcb", directory, name);
+    cp_obl_init(&set);
+    if (!open_board(path) || !cp_recognise(&result, &saved, &set, &error)) {
+        check(false, name, error.message);
+        return;
+    }
+    for (size_t i = 0U; i < result.match_count; ++i) {
+        char line[2U * CP_NAME_CAP];
+        (void)snprintf(line, sizeof line, "%s%s %s", result.matches[i].possible ? "?" : "",
+                       cp_recog_kind_name(result.matches[i].kind), result.matches[i].name);
+        bool there = take_line(expected, line);
+        check(there, name, line);
+        wrong += there ? 0U : 1U;
+    }
+    for (char *line = strtok(expected, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+        bool there = line[0] == '#';
+        check(there, name, line);
+        missed += there ? 0U : 1U;
+    }
+    printf("%s: %zu matches, %zu false, %zu missed\n", name, result.match_count, wrong, missed);
+    check_evidence(name);
+    size_t count = set.count;
+    keep_texts();
+    for (size_t i = 0U; i < (size_t)RUNS; ++i) {
+        check(cp_recognise(&again, &saved, &set, &error) && again.added == 0U && set.count == count
+                  && changed_texts() == 0U, name, "a later run is different");
+    }
+    cp_board_workspace_release(&workspace);
+}
+
+/* O1: these circuits need at least these obligations. No limit is given, so the
+ * layout profile gives it or the obligation stays open. */
+static void check_o1(void)
+{
+    static const struct {
+        CpRecogKind kind;
+        CpOblRuleId rules[9];
+        size_t count;
+    } needs[] = {
+        {CP_RECOG_CONVERTER, {CP_OBL_SWITCHING_LOOP_LENGTH, CP_OBL_SWITCHING_LOOP_LAYERS,
+             CP_OBL_SWITCHING_NODE_AREA, CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+             CP_OBL_CURRENT_COPPER_WIDTH, CP_OBL_CURRENT_VIA_COUNT}, 6U},
+        {CP_RECOG_CRYSTAL, {CP_OBL_OSCILLATOR_CHIP_DISTANCE, CP_OBL_OSCILLATOR_OTHER_SIDE,
+             CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE, CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
+             CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, CP_OBL_OSCILLATOR_GROUND_GAPS,
+             CP_OBL_OSCILLATOR_SIGNALS_BENEATH, CP_OBL_OSCILLATOR_SIGNAL_DISTANCE}, 8U},
+        {CP_RECOG_MEMORY_LANE, {CP_OBL_IMPEDANCE_SINGLE, CP_OBL_MATCHING_GROUP_SPREAD,
+             CP_OBL_MATCHING_VIA_DIFFERENCE, CP_OBL_MATCHING_LAYERS, CP_OBL_RETURN_PLANE_CROSSINGS,
+             CP_OBL_RETURN_MISSING_GROUND_VIA}, 6U},
+        {CP_RECOG_PAIR, {CP_OBL_PAIR_WIDTH, CP_OBL_PAIR_GAP, CP_OBL_PAIR_UNCOUPLED_LENGTH,
+             CP_OBL_PAIR_UNPAIRED_VIAS, CP_OBL_PAIR_SPACING, CP_OBL_MATCHING_PAIR_SKEW,
+             CP_OBL_IMPEDANCE_DIFFERENTIAL, CP_OBL_RETURN_PLANE_CROSSINGS,
+             CP_OBL_RETURN_MISSING_GROUND_VIA}, 9U},
+        {CP_RECOG_THERMAL_PAD, {CP_OBL_HEAT_COPPER_AREA, CP_OBL_HEAT_PAD_VIAS, CP_OBL_HEAT_PLANE_CONTACT}, 3U},
+        {CP_RECOG_SENSE_RESISTOR, {CP_OBL_SENSE_OFF_PAD_STARTS, CP_OBL_SENSE_UNPAIRED_LENGTH,
+             CP_OBL_SENSE_PARTS_BETWEEN, CP_OBL_CURRENT_COPPER_WIDTH}, 4U}
+    };
+    for (size_t i = 0U; i < sizeof needs / sizeof needs[0]; ++i) {
+        for (size_t k = 0U; k < needs[i].count; ++k) {
+            bool found = false;
+            for (size_t m = 0U; m < result.match_count; ++m) {
+                const CpRecogMatch *match = &result.matches[m];
+                for (size_t n = 0U; match->kind == needs[i].kind && n < match->number_count; ++n) {
+                    size_t at = cp_obl_find(&set, result.numbers[match->first_number + n]);
+                    found = found || (at < set.count && set.items[at].rule == needs[i].rules[k]);
+                }
+            }
+            check(found, "O1", cp_recog_kind_name(needs[i].kind));
+        }
+    }
+}
+
+static int print_counts(const char *path)
+{
+    size_t counts[CP_RECOG_KIND_COUNT][2] = {{0U}};
+    if (!open_board(path) || !cp_recognise(&result, &saved, NULL, &error)) {
+        printf("FAIL %s\n", error.message);
+        return 1;
+    }
+    for (size_t i = 0U; i < result.match_count; ++i) {
+        counts[result.matches[i].kind][result.matches[i].possible ? 1 : 0]++;
+    }
+    for (size_t i = 0U; i < (size_t)CP_RECOG_KIND_COUNT; ++i) {
+        if (counts[i][0] + counts[i][1] > 0U) {
+            printf("%s %zu %zu\n", cp_recog_kind_name((CpRecogKind)i), counts[i][0], counts[i][1]);
+        }
+    }
+    cp_board_workspace_release(&workspace);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "--counts") == 0) {
+        return print_counts(argv[2]);
+    }
+    if (argc != 2) {
+        printf("Usage: copperline-recognise-tests <fixtures/recognition>\n");
+        return 2;
+    }
     for (unsigned i = 0U; i < recognise_circuit_count; ++i) {
         check_case(&recognise_circuits[i]);
     }
@@ -507,6 +649,9 @@ int main(void)
     test_polarity();
     test_lanes();
     test_values();
+    check_board(argv[1], "look-alikes");
+    check_board(argv[1], "common-circuits");
+    check_o1();
     printf("%u circuits, %u decoys, %d failures\n", recognise_circuit_count, recognise_decoy_count,
            failures);
     return failures == 0 ? 0 : 1;

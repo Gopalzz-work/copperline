@@ -28,7 +28,8 @@ enum {
     CP_RECOG_FACT_CAP = 224
 };
 
-/* The order is also the order of the matches in the result. */
+/* The order is also the order of the matches in the result. A converter is each
+ * circuit with a switch node: also a half bridge for a motor. */
 typedef enum {
     CP_RECOG_CONVERTER = 0,
     CP_RECOG_GATE_DRIVER = 1,

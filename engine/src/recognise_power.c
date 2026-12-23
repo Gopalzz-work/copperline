@@ -28,11 +28,17 @@ typedef struct {
     size_t transistors;
     size_t diodes;
     bool to_ground;  /* A transistor or diode goes to ground. */
+    bool low_side;   /* A transistor goes to ground. */
     uint32_t rail;   /* The other net that a transistor or diode goes to. */
     uint32_t hot;    /* The supply side of the loop with the switched current. */
     uint32_t shunt;  /* A sense resistor between a transistor and ground. */
     uint32_t foot;   /* The net between them. */
 } SwitchNode;
+
+static const SwitchNode empty_node = {
+    CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
+    {0U}, 0U, 0U, 0U, false, false, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE
+};
 
 /* The value of a resistor is above zero and at most 1 ohm. */
 static bool is_low_value(const CpRcCircuit *c, uint32_t part)
@@ -57,6 +63,20 @@ static uint32_t ground_shunt(const CpRcCircuit *c, uint32_t net)
     return CP_BOARD_NONE;
 }
 
+/* Another net of a transistor or diode on the switch net. */
+static void add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t net)
+{
+    if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
+        node->to_ground = true;
+    } else if (cp_rc_net_capacitors(c, net) > 0U) {
+        node->rail = net;
+    } else if (node->shunt == CP_BOARD_NONE) {
+        node->shunt = ground_shunt(c, net);
+        node->foot = net;
+        node->to_ground = (bool)(node->to_ground || node->shunt != CP_BOARD_NONE);
+    }
+}
+
 static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -77,18 +97,17 @@ static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t par
     }
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
-        if (net == node->sw || !cp_rc_net_real(c, net)) {
-            continue;
+        bool gate = (bool)((cp_rc_pad_bits(c, fp->first_pad + i) & (uint32_t)CP_RC_PIN_GATE) != 0U);
+        if (net != node->sw && !gate && cp_rc_net_real(c, net)) {
+            add_far_net(c, node, net);
         }
-        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
-            node->to_ground = true;
-        } else if (cp_rc_net_capacitors(c, net) > 0U) {
-            node->rail = net;
-        } else if (node->shunt == CP_BOARD_NONE) {
-            node->shunt = ground_shunt(c, net);
-            node->foot = net;
-            node->to_ground = (bool)(node->to_ground || node->shunt != CP_BOARD_NONE);
-        }
+    }
+    if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && cp_rc_ground_pad(c, part) != CP_BOARD_NONE) {
+        node->low_side = true;
+    }
+    if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && node->shunt != CP_BOARD_NONE
+        && cp_rc_part_pad_on(c, part, node->foot) != CP_BOARD_NONE) {
+        node->low_side = true;
     }
 }
 
@@ -326,20 +345,13 @@ static void propose_converter(CpRcCircuit *c, const SwitchNode *node)
 static void check_inductor(CpRcCircuit *c, uint32_t part)
 {
     const uint32_t *ends = c->r->parts[part].ends;
-    SwitchNode best = {0};
+    SwitchNode best = empty_node;
     unsigned best_score = 0U;
     for (size_t side = 0U; side < 2U; ++side) {
-        SwitchNode node = {0};
+        SwitchNode node = empty_node;
         node.inductor = part;
         node.sw = ends[side];
         node.out = ends[1U - side];
-        node.chip = CP_BOARD_NONE;
-        node.pin = CP_BOARD_NONE;
-        node.loose = CP_BOARD_NONE;
-        node.rail = CP_BOARD_NONE;
-        node.hot = CP_BOARD_NONE;
-        node.shunt = CP_BOARD_NONE;
-        node.foot = CP_BOARD_NONE;
         unsigned score = look_at_node(c, &node) ? judge_node(c, &node) : 0U;
         if (score > best_score) {
             best = node;
@@ -368,12 +380,58 @@ static void check_inductor(CpRcCircuit *c, uint32_t part)
     propose_converter(c, &best);
 }
 
+/* True if a converter of this run has the switch net. */
+static bool has_converter(const CpRcCircuit *c, uint32_t net)
+{
+    for (size_t i = 0U; i < c->r->match_count; ++i) {
+        if (c->r->matches[i].net == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A half bridge without an inductor drives a motor or another load through a
+ * connector. Its supply has the same loop with the switched current. */
+static void check_bridge(CpRcCircuit *c, uint32_t net)
+{
+    SwitchNode node = empty_node;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    node.sw = net;
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        bool gate = (bool)((cp_rc_pad_bits(c, cp_rc_net_pad(c, net, i)) & (uint32_t)CP_RC_PIN_GATE) != 0U);
+        if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && !gate
+            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) != CP_BOARD_NONE) {
+            add_switch_part(c, &node, part);
+        }
+    }
+    if (!node.low_side || cp_rc_net_class(c, node.rail) != CP_RC_NET_SUPPLY || has_converter(c, net)
+        || !cp_rc_match_begin(c, CP_RECOG_CONVERTER, CP_BOARD_NONE, net)) {
+        return;
+    }
+    node.hot = node.rail;
+    for (size_t i = 0U; i < node.part_count && i < 2U; ++i) {
+        cp_rc_match_fact(c, "$1 switches $2.", cp_rc_item_part(node.parts[i]), cp_rc_item_net(net),
+                         cp_rc_item_none());
+    }
+    cp_rc_match_fact(c, "They are a half bridge from $1 to ground.", cp_rc_item_net(node.rail),
+                     cp_rc_item_none(), cp_rc_item_none());
+    propose_converter(c, &node);
+}
+
 void cp_rc_find_converters(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
         if (cp_rc_class_of(c, part) == CP_RC_PART_INDUCTOR
             && c->r->parts[part].ends[0] != CP_BOARD_NONE) {
             check_inductor(c, part);
+        }
+    }
+    for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
+        if (cp_rc_net_real(c, net) && cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL
+            && cp_rc_net_capacitors(c, net) == 0U) {
+            check_bridge(c, net);
         }
     }
 }
@@ -786,7 +844,8 @@ static void find_supplies(CpRcCircuit *c, uint32_t part)
 void cp_rc_find_decoupling(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
-        if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
+        /* The supply pin of a protection part is only a clamp. */
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC && !cp_rc_protection_name(c, part)) {
             find_supplies(c, part);
         }
     }

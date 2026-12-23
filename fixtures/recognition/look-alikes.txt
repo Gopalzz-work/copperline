@@ -1,0 +1,7 @@
+?decoupling U141
+?decoupling U141
+?decoupling U61
+?isolation U181
+?protection D162
+?sense_resistor R91
+decoupling U21

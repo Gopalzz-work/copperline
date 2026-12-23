@@ -57,6 +57,12 @@ const RecogniseCase recognise_circuits[] = {
      "U2|Package_TO_SOT_SMD:SOT-23-5|INA0005|s1|8000|9000|0\n"
      ".1|OUT|output|IMEAS\n.2|GND|power_in|GND\n.3|IN+|input|SHUNT\n.4|IN-|input|GND\n.5|V+|power_in|+12V\n",
      "converter L1;gate_driver U1;gate_driver U1;sense_resistor R3;decoupling U1;decoupling U2;"},
+    {"half bridge for a motor",
+     "Q1|Package_SO:PowerPAK|NMOS|s1|0|0|0\n.1|S|passive|PHASE\n.4|G|input|GH1\n.5|D|passive|+24V\n"
+     "Q2|Package_SO:PowerPAK|NMOS|s1|0|5000|0\n.1|S|passive|GND\n.4|G|input|GL1\n.5|D|passive|PHASE\n"
+     "C1|Capacitor_SMD:C_1210|10u|s1|5000|0|0\n.1||passive|+24V\n.2||passive|GND\n"
+     "J1|Connector:Conn_01x02|MOTOR|s1|20000|0|0\n.1|1|passive|PHASE\n.2|2|passive|GND\n",
+     "converter PHASE;"},
     {"crystal with load capacitors",
      "U1|Package_QFP:LQFP-32|MCU|s2|0|0|0\n" MCU_POWER
      ".5|PH0-OSC_IN|bidirectional|XI\n.6|PH1-OSC_OUT|bidirectional|XO\n" MCU_CAP
@@ -142,6 +148,11 @@ const RecogniseCase recognise_decoys[] = {
      "U1|RF_Module:QFN-16|RADIO|s1|0|0|0\n.1|RF|passive|RF1\n.2|GND|power_in|GND\n"
      "L1|Inductor_SMD:L_0402|3n9|s1|3000|0|0\n.1||passive|RF1\n.2||passive|RF2\n"
      "C1|Capacitor_SMD:C_0402|1p|s1|5000|0|0\n.1||passive|RF2\n.2||passive|GND\n", ""},
+    {"a load switch with a discharge transistor on its gate is not a half bridge",
+     "Q1|Package_SO:PowerPAK|PMOS|s1|0|0|0\n.1|S|passive|+5V\n.4|G|input|GP\n.5|D|passive|+5V_SW\n"
+     "Q2|Package_TO_SOT_SMD:SOT-23|NMOS|s1|0|5000|0\n.1|G|input|ON\n.2|S|passive|GND\n.3|D|passive|GP\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|5000|0|0\n.1||passive|+5V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|7000|0|0\n.1||passive|+5V_SW\n.2||passive|GND\n", ""},
     {"a relay driver is not a gate driver",
      "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n.5|PB0|bidirectional|RELAY\n"
      "Q1|Package_TO_SOT_SMD:SOT-23|2N7002|s1|5000|0|0\n.1|G|input|RELAY\n.2|S|passive|GND\n.3|D|passive|COIL\n"
