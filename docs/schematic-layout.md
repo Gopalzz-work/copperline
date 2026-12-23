@@ -112,6 +112,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 | Test | Evidence |
 | --- | --- |
 | `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
-| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 200 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
+| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 100 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.9: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

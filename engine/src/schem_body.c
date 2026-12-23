@@ -206,7 +206,8 @@ static CpKlibStatus take_pin(Body *b)
             : cp_text_is(word, "hide") ? take_hide(b, &hidden)
             : cp_walk_skip(&b->reader, b->reader.depth);
     }
-    for (unsigned i = b->unit; !(hidden && unused) && angle >= 0 && i <= last; ++i) {
+    const bool cuts = (bool)(angle >= 0 && !(hidden && unused));
+    for (unsigned i = b->unit; cuts && i <= last; ++i) {
         cut_unit(b, i, angle);
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
