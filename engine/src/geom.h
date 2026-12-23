@@ -365,6 +365,15 @@ typedef enum {
 CpGeomStatus cp_geom_edge_distance(const CpGeomMesh *mesh, const CpGeomShape *shape,
                                    CpGeomEdgeKind kind, CpGeomGap *gap);
 
+/* The same for a shape above a plane in which some holes do not count, such as the
+ * clearance around one via. closed has one entry for each hole: that for the part -(i + 1)
+ * is closed[i], and it is not 0 if the hole counts as copper. NULL closes no hole.
+ * distance is 0 when a part of the shape is not above the plane. beside is the part on the
+ * other side of the edge, 0 or a hole, or the part at a shape without copper beneath it.
+ * Return CP_GEOM_NOT_CONNECTED for a mesh without copper. */
+CpGeomStatus cp_geom_plane_edge(const CpGeomMesh *mesh, const CpGeomShape *shape,
+                                const uint8_t *closed, CpGeomGap *gap, int32_t *beside);
+
 /* A part of a line without copper beneath it. part is 0 or a hole. */
 typedef struct {
     CpBoardPoint from;
@@ -443,6 +452,10 @@ typedef struct {
 /* Check the net and find the copper of each link. All layers must be finished
  * meshes in the same memory. */
 CpGeomStatus cp_geom_net_init(CpGeomNet *net);
+
+/* The copper of one layer of a net without its links, as a net with one layer. It uses the
+ * meshes of the net and is valid as long as the net. The net stays valid. */
+CpGeomStatus cp_geom_net_layer(const CpGeomNet *net, uint32_t layer, CpGeomNet *single);
 
 /* A point on one layer of the net. layer is the position in CpGeomNet.layers,
  * not the layer of the board. This applies to each layer in the results also.

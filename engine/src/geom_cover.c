@@ -63,17 +63,33 @@ CpGeomStatus cp_geom_part_at(const CpGeomMesh *mesh, CpBoardPoint point,
 
 /* ---- Distances ----------------------------------------------------------- */
 
-typedef enum {
-    WANT_ANY = 0,
-    WANT_OUTER = 1
+/* The edges that count. closed is NULL, or it has one entry for each hole: the edge of a
+ * hole with an entry other than 0 does not count. */
+typedef struct {
+    bool outer;
+    const uint8_t *closed;
 } Want;
+
+static bool is_closed(const uint8_t *closed, int32_t part)
+{
+    return (bool)(closed != NULL && part < 0 && closed[-(part + 1)] != 0U);
+}
+
+/* The part on the other side of an edge: 0 or a hole. */
+static int32_t part_beside(const CpGeomMesh *mesh, CpGeomEdge edge)
+{
+    const int32_t next = mesh->triangles[edge.triangle].next[edge.side];
+    return next < 0 ? 0 : mesh->triangles[next].part;
+}
 
 static bool is_edge(const CpGeomMesh *mesh, CpGeomEdge edge, Want want)
 {
     const CpGeomTriangle *triangle = &mesh->triangles[edge.triangle];
-    int32_t next = triangle->next[edge.side];
-    return (bool)(triangle->part > 0 && triangle->turn[edge.side] != 0
-        && (want == WANT_ANY || next < 0 || mesh->triangles[next].part == 0));
+    if (triangle->part <= 0 || triangle->turn[edge.side] == 0) {
+        return false;
+    }
+    const int32_t beside = part_beside(mesh, edge);
+    return (bool)((!want.outer || beside == 0) && !is_closed(want.closed, beside));
 }
 
 /* The space between the box of a shape and an edge. */
@@ -88,8 +104,10 @@ static int64_t box_space(const CpBoardBox *box, CpGeomSide side)
     return x > y ? x : y;
 }
 
-/* The nearest edge of the copper. distance is -1 when there is none. */
-static CpGeomGap nearest_edge(const CpGeomMesh *mesh, const CpGeomShape *shape, Want want)
+/* The nearest edge of the copper. distance is -1 when there is none. beside is the part on
+ * its other side. */
+static CpGeomGap nearest_edge(const CpGeomMesh *mesh, const CpGeomShape *shape, Want want,
+                              int32_t *beside)
 {
     CpGeomGap best = {-1, {0, 0}, {0, 0}};
     CpBoardBox box = {{0, 0}, {0, 0}};
@@ -109,6 +127,7 @@ static CpGeomGap nearest_edge(const CpGeomMesh *mesh, const CpGeomShape *shape, 
         if (cp_geom_distance(shape, &line, &gap) == CP_GEOM_OK
             && (best.distance < 0 || gap.distance < best.distance)) {
             best = gap;
+            *beside = part_beside(mesh, edge);
         }
     }
     return best;
@@ -133,7 +152,9 @@ CpGeomStatus cp_geom_mesh_distance(const CpGeomMesh *mesh, const CpGeomShape *sh
         gap->to = shape->points[0];
         return CP_GEOM_OK;
     }
-    *gap = nearest_edge(mesh, shape, WANT_ANY);
+    const Want any = {false, NULL};
+    int32_t beside = 0;
+    *gap = nearest_edge(mesh, shape, any, &beside);
     return CP_GEOM_OK;
 }
 
@@ -147,15 +168,42 @@ CpGeomStatus cp_geom_edge_distance(const CpGeomMesh *mesh, const CpGeomShape *sh
     if (status != CP_GEOM_OK || gap == NULL) {
         return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
     }
-    const bool outer = (bool)(kind == CP_GEOM_EDGE_OUTER);
-    CpGeomGap best = nearest_edge(mesh, shape, WANT_ANY);
+    const Want any = {false, NULL};
+    const Want outer = {true, NULL};
+    int32_t beside = 0;
+    CpGeomGap best = nearest_edge(mesh, shape, any, &beside);
     if (best.distance != 0 && part_at(mesh, shape->points[0]) <= 0) {
         return CP_GEOM_OFF_COPPER;
     }
-    if (outer) {
-        best = nearest_edge(mesh, shape, WANT_OUTER);
+    if (kind == CP_GEOM_EDGE_OUTER) {
+        best = nearest_edge(mesh, shape, outer, &beside);
     }
     *gap = best;
+    return CP_GEOM_OK;
+}
+
+CpGeomStatus cp_geom_plane_edge(const CpGeomMesh *mesh, const CpGeomShape *shape,
+                                const uint8_t *closed, CpGeomGap *gap, int32_t *beside)
+{
+    if (mesh->status != CP_GEOM_OK) {
+        return mesh->status;
+    }
+    CpGeomStatus status = cp_geom_shape_check(shape);
+    if (status != CP_GEOM_OK || gap == NULL || beside == NULL) {
+        return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
+    }
+    if (mesh->piece_count == 0U) {
+        return CP_GEOM_NOT_CONNECTED;
+    }
+    const int32_t part = part_at(mesh, shape->points[0]);
+    if (part <= 0 && !is_closed(closed, part)) {
+        const CpGeomGap none = {0, shape->points[0], shape->points[0]};
+        *gap = none;
+        *beside = part;
+        return CP_GEOM_OK;
+    }
+    const Want want = {false, closed};
+    *gap = nearest_edge(mesh, shape, want, beside);
     return CP_GEOM_OK;
 }
 

@@ -400,6 +400,19 @@ static CpGeomStatus add_graphic(CpGeomShapes *list, const CpBoardIndex *index,
     return add_shape(list, &line);
 }
 
+CpGeomStatus cp_geom_board_line(const CpBoardIndex *index, uint32_t shape,
+                                CpGeomShapes *list)
+{
+    const Outline line = {list->point_count, 0, false};
+    const uint32_t count = list->shape_count;
+    CpBoardShape copy = index->shapes[shape];
+    copy.width = 0;
+    copy.fill = CP_BOARD_FILL_NONE;
+    const CpGeomStatus status = add_graphic(list, index, &copy);
+    /* An area without a width has no copper, so it is not in the list yet. */
+    return status == CP_GEOM_OK && list->shape_count == count ? close_shape(list, line) : status;
+}
+
 static CpGeomStatus add_track(CpGeomShapes *list, const CpBoardSegment *track)
 {
     const CpGeomArc arc = {track->start, track->mid, track->end};
@@ -420,7 +433,6 @@ static CpGeomStatus add_zone(CpGeomShapes *list, const CpBoardIndex *index,
 {
     CpGeomStatus status = CP_GEOM_OK;
     uint32_t first = zone->first_polygon + zone->outline_count;
-    uint32_t found = 0U;
     if (zone->rule_area || !cp_board_layer_has(zone->layers, layer)) {
         return CP_GEOM_OK;
     }
@@ -430,10 +442,10 @@ static CpGeomStatus add_zone(CpGeomShapes *list, const CpBoardIndex *index,
             const CpGeomShape shape = {
                 &index->points[polygon->first_point], polygon->point_count, 0, true};
             status = add_shape(list, &shape);
-            found++;
         }
     }
-    list->unfilled += found == 0U ? 1U : 0U;
+    /* KiCad fills all layers of a zone together, and a layer can stay empty. */
+    list->unfilled += zone->fill_count == 0U ? 1U : 0U;
     return status;
 }
 
@@ -904,6 +916,26 @@ static int32_t hole_width(CpBoardPoint drill)
     return width < (double)INT32_MAX ? (int32_t)cp_geom_round(width) : INT32_MAX;
 }
 
+bool cp_geom_board_link(const CpBoardIndex *index, CpBoardRef ref, CpGeomLink *link)
+{
+    const CpGeomLink none = {{0, 0}, 0U, 0};
+    *link = none;
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardVia *via = &index->vias[ref.index];
+        const CpBoardPoint drill = {via->drill, via->drill};
+        link->at = via->position;
+        link->layers = link_layers(index, via->layers, via->drills);
+        link->width = hole_width(drill);
+    } else if (ref.kind == CP_BOARD_KIND_PAD
+               && index->pads[ref.index].type == CP_BOARD_PAD_THRU_HOLE) {
+        const CpBoardPad *pad = &index->pads[ref.index];
+        link->at = pad->position;
+        link->layers = link_layers(index, pad->layers, pad->drills);
+        link->width = hole_width(pad->drill);
+    }
+    return (bool)(link->layers != 0U && link->width > 0);
+}
+
 CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
                                  CpGeomLink *links, uint32_t capacity, uint32_t *count)
 {
@@ -912,22 +944,9 @@ CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
         return CP_GEOM_BAD_INPUT;
     }
     for (uint32_t i = 0U; i < index->nets[net].item_count; ++i) {
-        CpBoardRef ref = index->net_items[index->nets[net].first_item + i];
-        CpGeomLink link = {{0, 0}, 0U, 0};
-        if (ref.kind == CP_BOARD_KIND_VIA) {
-            const CpBoardVia *via = &index->vias[ref.index];
-            const CpBoardPoint drill = {via->drill, via->drill};
-            link.at = via->position;
-            link.layers = link_layers(index, via->layers, via->drills);
-            link.width = hole_width(drill);
-        } else if (ref.kind == CP_BOARD_KIND_PAD
-                   && index->pads[ref.index].type == CP_BOARD_PAD_THRU_HOLE) {
-            const CpBoardPad *pad = &index->pads[ref.index];
-            link.at = pad->position;
-            link.layers = link_layers(index, pad->layers, pad->drills);
-            link.width = hole_width(pad->drill);
-        }
-        if (link.layers == 0U || link.width <= 0) {
+        CpGeomLink link;
+        if (!cp_geom_board_link(index, index->net_items[index->nets[net].first_item + i],
+                                &link)) {
             continue;
         }
         if (*count < capacity) {

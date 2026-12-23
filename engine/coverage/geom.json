@@ -12,6 +12,7 @@
     "engine/src/geom_neck.c": {"line_percent": 98.0, "branch_percent": 82.0, "measured_line_percent": 99.60, "measured_branch_percent": 83.05},
     "engine/src/geom_net.c": {"line_percent": 97.0, "branch_percent": 88.0, "measured_line_percent": 98.78, "measured_branch_percent": 89.21},
     "engine/src/geom_path.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 98.52, "measured_branch_percent": 90.50},
+    "engine/src/geom_rim.c": {"line_percent": 90.0, "branch_percent": 80.0, "measured_line_percent": 91.00, "measured_branch_percent": 81.00},
     "engine/src/geom_room.c": {"line_percent": 92.0, "branch_percent": 86.0, "measured_line_percent": 93.47, "measured_branch_percent": 87.01},
     "engine/src/geom_shape.c": {"line_percent": 99.0, "branch_percent": 89.0, "measured_line_percent": 100.00, "measured_branch_percent": 90.07}
   }
