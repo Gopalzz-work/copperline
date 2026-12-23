@@ -374,6 +374,64 @@ static void test_unused_pairs(void)
     cp_board_workspace_release(&board);
 }
 
+/* A back drill is the hole on its layers, but KiCad looks no farther than the copper
+ * and the normal hole. A pad without a plated hole counts only for its first copper
+ * layer. KiCad 10.0.9 keeps the copper on the same layers. The layers of a back drill
+ * have no copper. */
+static void test_unused_drills(void)
+{
+#define VIA(x, y, size, more) \
+        "(via (at " x " " y ") (size " size ") (drill 0.4) (layers F.Cu B.Cu) " more ")\n"
+#define LOWER(x, y, more) \
+        "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers In2.Cu B.Cu) " more ")\n"
+#define ALL "(remove_unused_layers yes) (keep_end_layers no) (net A)"
+#define DRILL(size, last) "(backdrill (size " size ") (layers B.Cu " last "))"
+#define PART(x, y, kind, more) \
+        "(footprint a (layer F.Cu) (at " x " " y ")\n" \
+        "(pad 1 " kind " circle (at 0 0) (size 2 2) " more "))\n"
+    static const char body[] =
+        VIA("0", "0", "1.2", ALL "(uuid near1)")
+        VIA("0.45", "0", "1.2", DRILL("0.6", "In2.Cu") ALL "(uuid near2)")
+        VIA("0", "5", "1.2", ALL "(uuid far1)")
+        VIA("0.55", "5", "1.2", DRILL("0.6", "In2.Cu") ALL "(uuid far2)")
+        VIA("0", "10", "0.8", ALL "(uuid large1)")
+        VIA("0.85", "10", "0.8", DRILL("1.4", "In2.Cu") ALL "(uuid large2)")
+        LOWER("0", "15", ALL "(uuid lower1)")
+        VIA("0.7", "15", "1.2", DRILL("0.6", "In2.Cu") "(net A) (uuid lower2)")
+        VIA("0", "20", "1.2", ALL "(uuid ends1)")
+        PART("0.5", "20", "smd", "(layers F.Cu B.Cu) (net A) (uuid ends2)")
+        VIA("0", "25", "1.2", ALL "(uuid middle1)")
+        PART("0.5", "25", "smd", "(layers In1.Cu B.Cu) (net A) (uuid middle2)")
+        LOWER("0", "30", ALL "(uuid above1)")
+        PART("0.5", "30", "smd", "(layers In1.Cu B.Cu) (net A) (uuid above2)")
+        VIA("0", "35", "0.8", DRILL("1.4", "In1.Cu") ALL "(uuid bare1)")
+        PART("1.3", "35", "np_thru_hole", "(drill 0.5) (layers *.Cu) (net A) (uuid bare2)")
+        PART("0", "40", "thru_hole", "(drill 1) (layers *.Cu) " ALL "(uuid two1)")
+        PART("1", "40", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid two2)")
+        VIA("0", "45", "0.8", ALL "(uuid one1)")
+        PART("1", "45", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid one2)");
+#undef VIA
+#undef LOWER
+#undef ALL
+#undef DRILL
+#undef PART
+    static const char *const expected[][2] = {
+        {"near1", "++++"}, {"near2", "++--"}, {"far1", "----"}, {"far2", "----"},
+        {"large1", "----"}, {"large2", "----"}, {"lower1", "----"}, {"lower2", "++--"},
+        {"ends1", "+---"}, {"ends2", "+--+"}, {"middle1", "-+--"}, {"middle2", "-+-+"},
+        {"above1", "----"}, {"above2", "-+-+"}, {"bare1", "+---"}, {"bare2", "++++"},
+        {"two1", "----"}, {"two2", "++++"}, {"one1", "+---"}, {"one2", "++++"}
+    };
+    if (!open_body(body)) {
+        check(false, "open the board with back drills");
+        return;
+    }
+    for (size_t i = 0U; i < sizeof expected / sizeof expected[0]; ++i) {
+        check_layers(expected[i][0], expected[i][1]);
+    }
+    cp_board_workspace_release(&board);
+}
+
 /* ---- Measurements on a board ------------------------------------------------ */
 
 /* A pour of 20 x 10 mm between two pads, with a slot from the lower and one from
@@ -480,6 +538,8 @@ static void test_links_and_ports(void)
         " (uuid npth))\n"
         "(pad 3 smd rect (at 0 9) (size 1 1) (layers F.Cu) (net A) (uuid smd)))\n"
         "(via blind (at 5 5) (size 0.6) (drill 0.3) (layers F.Cu In1.Cu) (net A) (uuid blind))\n"
+        "(via (at 7 5) (size 0.6) (drill 0.3) (backdrill (size 0.5) (layers B.Cu In2.Cu))\n"
+        " (layers F.Cu B.Cu) (net A) (uuid drilled))\n"
         "(zone (net A) (layers F.Cu B.Cu) (uuid empty)\n"
         " (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n"
         "(zone (net A) (layer F.Cu) (uuid keepout) (keepout (tracks not_allowed) (vias allowed)\n"
@@ -493,15 +553,16 @@ static void test_links_and_ports(void)
     }
     const uint32_t number = net_of("A");
     check((bool)(cp_geom_board_links(&board_index, number, links, LINKS, &count) == CP_GEOM_OK
-                 && count == 2U), "a via and a plated pad are links");
+                 && count == 3U), "a via and a plated pad are links");
     for (uint32_t i = 0U; i < count; ++i) {
-        const bool blind = (bool)(links[i].at.x == 5 * MM);
+        /* A blind via, and a via with a back drill on the two lower layers. */
+        const bool upper = (bool)(links[i].at.x == 5 * MM || links[i].at.x == 7 * MM);
         /* The circumference: pi * 0.3 mm, and pi * 1 mm + 2 * 1 mm. */
-        check((bool)(links[i].layers == (blind ? 3U : 15U)
-                     && links[i].width == (blind ? 942478 : 5141593)), "the hole of a link");
+        check((bool)(links[i].layers == (upper ? 3U : 15U)
+                     && links[i].width == (upper ? 942478 : 5141593)), "the hole of a link");
     }
     check((bool)(cp_geom_board_links(&board_index, number, links, 1U, &count) == CP_GEOM_CUT
-                 && count == 2U), "a list that is too short for the links");
+                 && count == 3U), "a list that is too short for the links");
     check((bool)(cp_geom_board_links(&board_index, CP_BOARD_NONE, links, LINKS, &count)
                  == CP_GEOM_BAD_INPUT && count == 0U), "the links of no net");
     cp_geom_shapes_clear(&list);
@@ -795,6 +856,7 @@ int main(int argc, char **argv)
     test_graphic_outlines();
     test_unused_copper();
     test_unused_pairs();
+    test_unused_drills();
     test_pour();
     test_links_and_ports();
     test_exits_in_pour();

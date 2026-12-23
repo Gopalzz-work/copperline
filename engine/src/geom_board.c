@@ -474,19 +474,78 @@ static bool boxes_touch(CpBoardBox left, CpBoardBox right)
  * only when one of these touches it:
  *   - a track of its net on this layer. It must touch the hole.
  *   - another pad or via of its net that has this layer. They can touch on any
- *     copper layer. Where one of them can lose its copper, only its hole counts.
+ *     copper layer. Where one of them can lose its copper, only its hole counts,
+ *     with the size of the back drill on the layers of the back drill.
  *     Two pads of the same part do not count, and also not two pads that can both
- *     lose copper on some layers.
- * Zones have their own list in the index, and graphic shapes do not count. */
+ *     lose copper on some layers. A pad without a plated hole counts only for its
+ *     first copper layer. Its touch can be on another layer.
+ * Zones have their own list in the index, and graphic shapes do not count.
+ *
+ * range has the layers for which the pad or via counts. box has the copper and the
+ * hole without the back drill: KiCad looks no farther. */
 typedef struct {
     CpBoardRef ref;
     CpBoardLayerSet layers;
+    CpBoardLayerSet range;
     CpBoardBox box;
     CpBoardUnused unused;
+    bool marked; /* It can lose copper by its settings. */
     CpBoardLayer top;
     CpBoardLayer bottom;
     uint32_t part;
 } Ring;
+
+static CpBoardPoint hole_size(const CpBoardIndex *index, CpBoardRef ref)
+{
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardPoint size = {index->vias[ref.index].drill, index->vias[ref.index].drill};
+        return size;
+    }
+    return index->pads[ref.index].drill;
+}
+
+/* Add a circle around a point to a box. */
+static void box_around(CpBoardBox *box, CpBoardPoint at, int32_t size)
+{
+    const CpBoardBox circle = {
+        {fitted((int64_t)at.x - size / 2), fitted((int64_t)at.y - size / 2)},
+        {fitted((int64_t)at.x + size / 2), fitted((int64_t)at.y + size / 2)}};
+    box->min.x = smaller(box->min.x, circle.min.x);
+    box->min.y = smaller(box->min.y, circle.min.y);
+    box->max.x = box->max.x > circle.max.x ? box->max.x : circle.max.x;
+    box->max.y = box->max.y > circle.max.y ? box->max.y : circle.max.y;
+}
+
+static CpBoardBox ring_box(const CpBoardIndex *index, uint32_t first, uint32_t count,
+                           const Ring *ring)
+{
+    CpBoardBox box = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    const bool via = (bool)(ring->ref.kind == CP_BOARD_KIND_VIA);
+    const CpBoardPoint at = via ? index->vias[ring->ref.index].position
+                                : index->pads[ring->ref.index].position;
+    const CpBoardPoint hole = hole_size(index, ring->ref);
+    for (uint32_t i = 0U; i < count; ++i) {
+        box_around(&box, index->copper[first + i].box.min, 0);
+        box_around(&box, index->copper[first + i].box.max, 0);
+    }
+    if (hole.x > 0) {
+        box_around(&box, at, smaller(hole.x, hole.y));
+    }
+    return box;
+}
+
+/* Only the first copper layer. */
+static CpBoardLayerSet first_layer(const CpBoardIndex *index, CpBoardLayerSet layers)
+{
+    CpBoardLayerSet first = {{0U, 0U}};
+    for (uint32_t i = 0U; i < index->copper_count; ++i) {
+        if (cp_board_layer_has(layers, (CpBoardLayer)i)) {
+            first.bits[i / 64U] = (uint64_t)1U << (i % 64U);
+            break;
+        }
+    }
+    return first;
+}
 
 static bool ring_of(const CpBoardIndex *index, CpBoardRef ref, Ring *ring)
 {
@@ -494,23 +553,31 @@ static bool ring_of(const CpBoardIndex *index, CpBoardRef ref, Ring *ring)
     if (ref.kind == CP_BOARD_KIND_VIA) {
         const CpBoardVia *via = &index->vias[ref.index];
         ring->layers = via->layers;
-        ring->box = via->box;
+        ring->range = via->layers;
         ring->unused = via->unused;
+        ring->marked = (bool)(via->unused != CP_BOARD_UNUSED_ALWAYS);
         ring->top = via->top;
         ring->bottom = via->bottom;
         ring->part = CP_BOARD_NONE;
+        ring->box = ring_box(index, via->first_copper, via->copper_count, ring);
         return true;
     }
     if (ref.kind != CP_BOARD_KIND_PAD) {
         return false;
     }
     const CpBoardPad *pad = &index->pads[ref.index];
+    const bool plated = (bool)(pad->type == CP_BOARD_PAD_THRU_HOLE);
+    const bool hole = (bool)(plated || pad->type == CP_BOARD_PAD_NP_THRU_HOLE);
     ring->layers = pad->layers;
-    ring->box = pad->box;
-    ring->unused = pad->type == CP_BOARD_PAD_THRU_HOLE ? pad->unused : CP_BOARD_UNUSED_ALWAYS;
+    ring->range = plated ? pad->layers : first_layer(index, pad->layers);
+    /* The copper around an unplated hole stays, but the pad is still one that can
+     * lose copper when KiCad compares it with another pad. */
+    ring->unused = plated ? pad->unused : CP_BOARD_UNUSED_ALWAYS;
+    ring->marked = (bool)(hole && pad->unused != CP_BOARD_UNUSED_ALWAYS);
     ring->top = 0U;
     ring->bottom = (CpBoardLayer)(index->copper_count - 1U);
     ring->part = pad->footprint;
+    ring->box = ring_box(index, pad->first_copper, pad->copper_count, ring);
     return true;
 }
 
@@ -525,30 +592,37 @@ static bool can_lose(const Ring *ring, CpBoardLayer layer)
 static bool never_touch(const Ring *one, const Ring *two)
 {
     return (bool)(one->ref.kind == CP_BOARD_KIND_PAD && two->ref.kind == CP_BOARD_KIND_PAD
-        && (one->part == two->part || (one->unused != CP_BOARD_UNUSED_ALWAYS
-                                       && two->unused != CP_BOARD_UNUSED_ALWAYS)));
+        && (one->part == two->part || (one->marked && two->marked)));
 }
 
-static CpGeomStatus add_hole(CpGeomShapes *list, const CpBoardIndex *index, CpBoardRef ref)
+static CpBoardDrills drills_of(const CpBoardIndex *index, CpBoardRef ref)
+{
+    return ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].drills
+                                         : index->pads[ref.index].drills;
+}
+
+static CpGeomStatus add_hole(CpGeomShapes *list, const CpBoardIndex *index, CpBoardRef ref,
+                             CpBoardPoint size)
 {
     CpBoardCopper hole = {.outline = CP_BOARD_OUTLINE_OVAL};
-    if (ref.kind == CP_BOARD_KIND_VIA) {
-        hole.center = index->vias[ref.index].position;
-        hole.size.x = index->vias[ref.index].drill;
-        hole.size.y = hole.size.x;
-    } else {
-        hole.center = index->pads[ref.index].position;
-        hole.size = index->pads[ref.index].drill;
-    }
+    hole.center = ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].position
+                                                : index->pads[ref.index].position;
+    hole.size = size;
     const Place place = place_of(index, ref, &hole);
     return add_outline(list, &hole, &place);
 }
 
-/* The copper of a ring, or its hole where it can lose the copper. */
+/* The copper of a ring, or its hole where it can lose the copper. The back drill is the
+ * hole on its layers, also if the copper always stays. */
 static CpGeomStatus add_ring(CpGeomShapes *list, const CpBoardIndex *index,
                              const Ring *ring, CpBoardLayer layer)
 {
-    return can_lose(ring, layer) ? add_hole(list, index, ring->ref)
+    const CpBoardDrills drills = drills_of(index, ring->ref);
+    if (drills.size > 0 && cp_board_layer_has(drills.layers, layer)) {
+        const CpBoardPoint size = {drills.size, drills.size};
+        return add_hole(list, index, ring->ref, size);
+    }
+    return can_lose(ring, layer) ? add_hole(list, index, ring->ref, hole_size(index, ring->ref))
         : add_copper(list, index, ring->ref, layer);
 }
 
@@ -610,7 +684,7 @@ static CpGeomStatus track_touches(CpGeomShapes *list, const CpBoardIndex *index,
                                   const Ring *ring, const CpBoardSegment *track, bool *found)
 {
     const Mark mark = mark_of(list);
-    CpGeomStatus status = add_hole(list, index, ring->ref);
+    CpGeomStatus status = add_hole(list, index, ring->ref, hole_size(index, ring->ref));
     const uint32_t middle = list->shape_count;
     status = status == CP_GEOM_OK ? add_track(list, track) : status;
     *found = (bool)(status == CP_GEOM_OK && lists_touch(list, mark.shapes, middle));
@@ -655,7 +729,7 @@ static CpGeomStatus item_touches(CpGeomShapes *list, const CpBoardIndex *index,
     }
     if ((item.kind == ring->ref.kind && item.index == ring->ref.index)
         || !ring_of(index, item, &other) || !boxes_touch(ring->box, other.box)
-        || !cp_board_layer_has(other.layers, layer) || never_touch(ring, &other)) {
+        || !cp_board_layer_has(other.range, layer) || never_touch(ring, &other)) {
         return CP_GEOM_OK;
     }
     return rings_touch(list, index, ring, &other, found);
@@ -748,11 +822,15 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
     return last;
 }
 
-static uint32_t link_layers(const CpBoardIndex *index, CpBoardLayerSet layers)
+/* A back drill removes the plating of the hole on its layers. */
+static uint32_t link_layers(const CpBoardIndex *index, CpBoardLayerSet layers,
+                            CpBoardDrills drills)
 {
     uint32_t count = index->copper_count < (uint32_t)CP_GEOM_MAX_LAYERS
         ? index->copper_count : (uint32_t)CP_GEOM_MAX_LAYERS;
-    return (uint32_t)(layers.bits[0] & (((uint64_t)1U << count) - 1U));
+    const uint64_t bits = drills.size > 0 ? layers.bits[0] & ~drills.layers.bits[0]
+                                          : layers.bits[0];
+    return (uint32_t)(bits & (((uint64_t)1U << count) - 1U));
 }
 
 /* The circumference of a round or oval hole. */
@@ -778,13 +856,13 @@ CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
             const CpBoardVia *via = &index->vias[ref.index];
             const CpBoardPoint drill = {via->drill, via->drill};
             link.at = via->position;
-            link.layers = link_layers(index, via->layers);
+            link.layers = link_layers(index, via->layers, via->drills);
             link.width = hole_width(drill);
         } else if (ref.kind == CP_BOARD_KIND_PAD
                    && index->pads[ref.index].type == CP_BOARD_PAD_THRU_HOLE) {
             const CpBoardPad *pad = &index->pads[ref.index];
             link.at = pad->position;
-            link.layers = link_layers(index, pad->layers);
+            link.layers = link_layers(index, pad->layers, pad->drills);
             link.width = hole_width(pad->drill);
         }
         if (link.layers == 0U || link.width <= 0) {

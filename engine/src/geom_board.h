@@ -57,9 +57,9 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
                                 CpBoardLayer layer, CpGeomShapes *list,
                                 CpGeomMemory *memory, CpGeomMesh *mesh);
 
-/* The links of a net: each via and each pad with a plated hole. width is the
- * circumference of the hole. With CP_GEOM_CUT count is correct, but the array
- * has only the first capacity links. */
+/* The links of a net: each via and each pad with a plated hole. layers has no layer
+ * of a back drill. width is the circumference of the hole. With CP_GEOM_CUT count
+ * is correct, but the array has only the first capacity links. */
 CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
                                  CpGeomLink *links, uint32_t capacity, uint32_t *count);
 
