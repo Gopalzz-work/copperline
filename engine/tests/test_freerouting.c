@@ -147,6 +147,29 @@ static void test_partial(void)
           "the report of a partial route");
 }
 
+/* A result with copper over the edge is refused, or it is never complete, also
+ * when all connections are there. */
+static void test_outside(void)
+{
+    static const char net[] = "(net n0";
+    CpDsnJob job = test_job();
+    const char *at = strstr(session_text, net);
+    if (at == NULL) {
+        check(false, "the session has the expected net");
+        return;
+    }
+    int written = snprintf(changed, sizeof changed, "%.*s%s (via v0 300000 -100000)%s",
+                           (int)(at - session_text), session_text, net, at + strlen(net));
+    check(written > 0, "make a session with a via at the edge");
+    save("session.ses", changed);
+    expect_failure("complete", CP_STATUS_TOOL, "session_outline");
+    job.drop_outside = true;
+    check(route(&job), "a route with a via at the edge");
+    check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.copper.outside == 1U
+                 && report.copper.unrouted == 0U && report.copper.connections == 3U
+                 && report.copper.vias == 4U), "the report without the via");
+}
+
 static void test_failures(void)
 {
     char *moved = strstr(session_text, "130001 -130001");
@@ -388,7 +411,7 @@ static void test_real_classes(int32_t width)
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
-        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
+        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");
@@ -428,6 +451,7 @@ int main(int argc, char **argv)
     } else {
         test_success();
         test_partial();
+    test_outside();
         test_failures();
         test_timeout();
         test_existing_stage();

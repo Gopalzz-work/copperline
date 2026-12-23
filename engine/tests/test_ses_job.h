@@ -86,7 +86,7 @@ static CpDsnJob test_job(void)
         job_copper, COUNT_OF(job_copper), job_wires, COUNT_OF(job_wires),
         job_vias, COUNT_OF(job_vias), job_keepouts, COUNT_OF(job_keepouts),
         job_contours, COUNT_OF(job_contours), job_planes, COUNT_OF(job_planes),
-        job_points, COUNT_OF(job_points)
+        job_points, COUNT_OF(job_points), false
     };
     return job;
 }

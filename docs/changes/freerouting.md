@@ -9,7 +9,7 @@
 ## Changed
 
 - Copper of one net is connected when it overlaps, as in KiCad. Before, the end of a track had to be in the other copper.
-- Copperline does not use a track or via of the router that leaves the board, and counts it. Before, it refused the complete session.
+- For a job from a KiCad board, Copperline does not use a track or via of the router that leaves the board, and counts it. Such a result is never complete. `drop_outside = false` refuses the complete session, as before.
 - A pad or area can have a clearance of its own.
 
 ## Manual C review

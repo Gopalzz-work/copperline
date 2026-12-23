@@ -233,6 +233,7 @@ static void fill_job(const CpDsnBuild *build, CpDsnJob *job)
 {
     const CpDsnList *lists = build->lists;
     *job = (CpDsnJob){0};
+    job->drop_outside = true;
     job->layer_count = build->index->copper_count;
     job->routed_layers = build->routed_layers;
     job->origin = middle_of(build);

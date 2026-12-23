@@ -109,11 +109,17 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_layer` | Has an unknown layer, or a track on a layer without routing |
 | `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
 | `session_keepout` | Has a track or via in an area where it is not permitted |
+| `session_outline` | Has copper outside the board, when `drop_outside` is `false` |
 | `session_placement`, `session_pins` | Moves a footprint or swaps pins |
 | `session_design`, `session_area`, `session_syntax` | Is for a different file, has a copper area, or is incomplete or not known |
 | `session_limit` | Is larger than the memory of the caller |
 
-Freerouting can put copper over the edge of the board, near a pad at the edge or in a zone that is larger than the board. Copperline does not use a track or via that leaves the outline or enters a hole. The result field `outside` is their number, and the missing connections are counted without them.
+Freerouting can put copper over the edge of the board, near a pad at the edge or in a zone that is larger than the board. Such a track or via is never used. `drop_outside` in the job selects what happens to the rest of the session:
+
+- `true`, as in the job from a KiCad board: the other copper is used. The result field `outside` is the number of tracks and vias that are not used, and the missing connections are counted without them. The outcome is never `CP_ROUTER_COMPLETE`.
+- `false`: the complete session is refused with `session_outline`.
+
+Ticket #68 asks for the second one. The first one is the choice of the coordinator of this work, and the maintainer has not confirmed it.
 
 Freerouting can join two locked tracks in line, split one, or add a short track from the end of a locked track to the centre of its pad. The check accepts this, because the locked copper stays the same. It examines 33 points on the centre line of such a short track, not its width. The short track is not part of the result. Freerouting does not return a locked track that has no length on the grid. The check accepts that too: the track stays on the board, and copper of a different net on it is still refused.
 
@@ -141,7 +147,7 @@ The router itself uses the temporary directory of the computer. It puts a copy o
 | --- | --- |
 | `CP_ROUTER_NOTHING` | No connection of the examined nets is missing, except possibly those in `by_zones`. The router did not run |
 | `CP_ROUTER_COMPLETE` | The session is accepted and has all connections of the examined nets, except possibly those in `by_zones` |
-| `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing |
+| `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing, or some copper over the edge was not used |
 | `CP_ROUTER_FAILED` | No safe result. The error has the reason |
 
 A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
