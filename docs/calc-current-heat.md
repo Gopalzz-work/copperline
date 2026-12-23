@@ -87,7 +87,7 @@ The tests compare the density with values that do not come from this solver:
 | Two slits with nearly the same depth in the edge of a track, 0.15 to 0.35 of the window wide | The formula for the end of a crack |
 | A track with a square bend and a neck behind it | The higher one of the two exact values |
 
-At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map. At the end of a narrow slit with the depth d in the edge of a track of the width w, the density is the density in the track times sqrt((w / (pi r)) tan(pi d / (2 w))). The highest mean in a window of the side s is 1.992 times this value for r = s.
+At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map. At the end of a narrow slit with the depth d in the edge of a track of the width w, the density is the density in the track times sqrt((w / (pi r)) tan(pi d / (2 w))). The highest mean in a window of the side s is 1.994 times this value for r = s.
 
 We also made 800 random drawings with 2 to 5 slits in the edge of a track. The slits are 0.1 to 0.4 windows wide, and the targets are 20 % and 30 %. All 800 ranges contain the value from the formula.
 
