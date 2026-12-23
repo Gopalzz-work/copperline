@@ -313,7 +313,7 @@ The check does not find these faults:
 - **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
 - **Thick boards:** JLCPCB offers a thickness of 2.5 mm and more for 12 and more layers. The profile does not have these values, so such a board gives `not_offered`.
 - **Mask bridges:** the width of the mask between two openings.
-- **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
+- **One net:** the distance between two tracks of the same net, and the least width of a filled zone or a filled drawing.
 - **Back drills:** the check does not support them. KiCad 10.0.9 writes the same back drills in two files, so a board with back drills gives failures such as `duplicate_file` and `copper_extra`. A counterbore or a countersink gives `copper_graphics`.
 - **Special edges:** castellated holes, V-cuts, milled plated edges and panels.
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.

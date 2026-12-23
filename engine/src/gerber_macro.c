@@ -477,11 +477,8 @@ static bool along_edge(const CpGerberStore *store, const CpGerberShape *side,
     }
     off = fmax(off, fabs(point_gap(p[0], p[3]) - 2.0 * radius));
     off = fmax(off, fabs(point_gap(p[1], p[2]) - 2.0 * radius));
-    /* The long sides and the diagonals have the lengths of a rectangle. */
-    double length = point_gap(from, to);
-    double across = hypot(length, 2.0 * radius);
-    off = fmax(off, fabs(point_gap(p[0], p[1]) - length));
-    off = fmax(off, fabs(point_gap(p[3], p[2]) - length));
+    /* Only a rectangle has two diagonals with this length. */
+    double across = hypot(point_gap(from, to), 2.0 * radius);
     off = fmax(off, fabs(point_gap(p[0], p[2]) - across));
     off = fmax(off, fabs(point_gap(p[1], p[3]) - across));
     return (bool)(off <= (double)CORNER_STEP_NM);
