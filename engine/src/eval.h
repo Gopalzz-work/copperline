@@ -119,8 +119,12 @@ typedef struct {
     uint64_t expected;
     uint64_t removed;
     uint64_t moved;
-    /* The changes that have this net. */
+    /* The changes that have this net. Only pins from other nets expect a
+     * doubtful one, and a pin that shows the net can deny it. */
     uint64_t wrong;
+    uint64_t doubtful;
+    uint64_t asked;
+    uint64_t denied;
     /* The net continues a net of the baseline. */
     bool home;
 } CpEvalClassNet;
@@ -398,10 +402,11 @@ bool cp_eval_is_shown(const CpEval *e, const CpDifference *item);
  * the item of the proposal without a decision, or NULL. */
 const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
                                             const CpDifference *item);
-/* The value of the proposal or of the result for a change of the person, or an
- * empty text. */
+/* The value of the right side of this comparison for a change of the person, or
+ * NULL if the part or the field is not there. same is the value of the left
+ * side. */
 const char *cp_eval_value_in(const CpComparison *comparison,
-                             const CpDifference *item);
+                             const CpDifference *item, const char *same);
 /* True when an earlier link has the same decision. */
 bool cp_eval_is_repeated(const CpEval *e, size_t link);
 /* Count the differences of the result that nobody asked for, and the requested

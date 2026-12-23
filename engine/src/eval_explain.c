@@ -206,11 +206,37 @@ static const CpDifference *find_same(const CpComparison *list,
     return NULL;
 }
 
-const char *cp_eval_value_in(const CpComparison *list, const CpDifference *d)
+/* The difference that removes the part or the field of this one. */
+static bool removes(const CpDifference *other, const CpDifference *d)
 {
-    const CpDifference *same = list == NULL || d == NULL || !can_use_settings(d)
-        ? NULL : find_same(list, d);
-    return same != NULL ? same->actual : "";
+    if (other->kind == CP_DIFF_COMPONENT_MISSING
+        || other->kind == CP_DIFF_SHEET_MISSING) {
+        return is_below(d->path, other->path);
+    }
+    return (bool)(other->kind == CP_DIFF_FIELD_MISSING
+                  && cp_diff_part(d->kind) == CP_PART_FIELDS
+                  && cp_text_is(other->path, d->path)
+                  && cp_text_is(detail_of(other), detail_of(d)));
+}
+
+static bool is_gone(const CpComparison *list, const CpDifference *d)
+{
+    for (size_t i = 0U; i < list->stored; ++i) {
+        if (removes(&list->items[i], d)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const char *cp_eval_value_in(const CpComparison *list, const CpDifference *d, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *same)
+{
+    if (list == NULL || d == NULL || is_gone(list, d)) {
+        return NULL;
+    }
+    const CpDifference *found = find_same(list, d);
+    return found != NULL ? found->actual : same;
 }
 
 static bool has_same(const CpComparison *list, const CpDifference *item)
@@ -418,10 +444,22 @@ static bool has_open_settings(const CpEval *e)
     return false;
 }
 
+static bool takes_settings(const CpEval *e)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        if (is_settings(&e->items.items[i])
+            && cp_eval_pick_of(&e->items.items[i]) == CP_PICK_PROPOSED) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The result has another value than the person gave. */
 static bool is_replaced(const CpEval *e, const CpDifference *d)
 {
-    return (bool)(can_use_settings(d) && has_same(&e->effect, d));
+    return (bool)(can_use_settings(d) && (has_same(&e->effect, d)
+                                          || is_gone(&e->effect, d)));
 }
 
 const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
@@ -467,7 +505,8 @@ bool cp_eval_is_shown(const CpEval *e, const CpDifference *d)
         return false;
     }
     const CpDifference *same = find_same(&e->requested, d);
-    if ((can_use_settings(d) && has_open_settings(e))
+    if ((is_replaced(e, d) && takes_settings(e))
+        || (can_use_settings(d) && has_open_settings(e))
         || (same != NULL && cp_text_is(same->actual, d->actual))) {
         return true;
     }
@@ -570,6 +609,28 @@ static CheckKind check_of(const CpDifference *d)
         && d->kind != CP_DIFF_PIN_DEFINITION ? CHECK_PINS : CHECK_LIST;
 }
 
+/* A statement of the proposal can have another value beside the settings of the
+ * person. The person sees this value and accepts the statement, or the decision
+ * is still open. */
+static bool is_accepted(const CpEval *e, const CpDifference *d)
+{
+    const Place place = place_of(e, d);
+    for (size_t i = 0U; i < e->items.count && can_use_settings(d); ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        bool open = false;
+        for (size_t k = 0U; k < e->link_count; ++k) {
+            open = (bool)(open || (e->links[k].replaced
+                                   && cp_text_is(e->links[k].id, item->id)));
+        }
+        if (item->source == CP_MERGE_PROPOSED
+            && (open || item->decision == CP_MERGE_TAKE)
+            && explains(item, &place)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* True when the proposal or a decision asks for this change of the current
  * project. A direct edit asks for no other connection. */
 static bool is_asked(const CpEval *e, const CpDifference *d)
@@ -587,7 +648,7 @@ static bool is_asked(const CpEval *e, const CpDifference *d)
                       || is_decided(e, d, CP_PICK_PROPOSED));
     case CHECK_LIST:
     default:
-        return (bool)(has_equal(&e->requested, d)
+        return (bool)(has_equal(&e->requested, d) || is_accepted(e, d)
                       || is_decided(e, d, CP_PICK_PROPOSED));
     }
 }

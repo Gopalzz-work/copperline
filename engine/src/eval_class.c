@@ -167,16 +167,15 @@ static void read_sides(const Place *p, CpEvalClassWork *w, CpEvalClasses *out)
         size_t at = 0U;
         size_t bit = 0U;
         Name name;
-        while (p->lists[i] != NULL && next_name(p->lists[i], &at, &name)
-               && bit < (size_t)CP_EVAL_MAX_CLASSES) {
+        for (; bit < (size_t)CP_EVAL_MAX_CLASSES && p->lists[i] != NULL
+             && next_name(p->lists[i], &at, &name); ++bit) {
             net->inherited |= p->row->home[i]
                 && state_of(p, CP_REV_BASELINE, &name)
                 ? (uint64_t)1U << bit : 0U;
-            bit++;
         }
         net->home = (bool)(net->home || p->row->home[i]);
         out->complete = (bool)(out->complete
-                               && bit < (size_t)CP_EVAL_MAX_CLASSES);
+            && (p->lists[i] == NULL || p->lists[i][at] == '\0'));
     }
 }
 
@@ -199,9 +198,8 @@ static void read_merged(const Place *p, CpEvalClassWork *w)
     }
 }
 
-/* Add the net to the change of this class. */
-static void add_change(const CpEvalClassChange *change, size_t net,
-                       CpEvalClassWork *w, CpEvalClasses *out)
+/* The bit of the change of this class, or 0 if there are too many changes. */
+static uint64_t add_change(const CpEvalClassChange *change, CpEvalClasses *out)
 {
     size_t at = 0U;
     while (at < out->count
@@ -211,7 +209,7 @@ static void add_change(const CpEvalClassChange *change, size_t net,
     }
     if (at >= (size_t)CP_EVAL_MAX_CLASSES || change->name[0] == '\0') {
         out->complete = false;
-        return;
+        return 0U;
     }
     if (at == out->count) {
         out->items[at] = *change;
@@ -219,7 +217,7 @@ static void add_change(const CpEvalClassChange *change, size_t net,
     }
     out->items[at].requested = (bool)(out->items[at].requested
                                       || change->requested);
-    w->nets[CP_REV_MERGED][net].wrong |= (uint64_t)1U << at;
+    return (uint64_t)1U << at;
 }
 
 static CpEvalClassChange change_of(const Name *name, bool missing)
@@ -234,16 +232,34 @@ static CpEvalClassChange change_of(const Name *name, bool missing)
     return change;
 }
 
+/* A side put the pin on another net, which does not have the class there. */
+static bool is_left(const Place *p, const Name *name)
+{
+    return (bool)((p->row->away[CP_REV_CURRENT]
+                   && !state_of(p, CP_REV_CURRENT, name))
+                  || (p->row->away[CP_REV_PROPOSED]
+                      && !state_of(p, CP_REV_PROPOSED, name)));
+}
+
 static void test_missing(const Place *p, const Name *name, CpEvalClassWork *w,
                          CpEvalClasses *out)
 {
+    CpEvalClassNet *net = &w->nets[CP_REV_MERGED][p->nets[CP_REV_MERGED]];
     if (is_default(name) || lists(p->lists[CP_REV_MERGED], name)
-        || !is_expected(p, name) || !shows_net(p, w, name)) {
+        || !is_expected(p, name)) {
         return;
     }
+    const bool shown = shows_net(p, w, name);
+    if (!shown && is_left(p, name)) {
+        return;
+    }
+    const bool asked = (bool)!state_of(p, CP_REV_CURRENT, name);
     CpEvalClassChange change = change_of(name, true);
-    change.requested = (bool)!state_of(p, CP_REV_CURRENT, name);
-    add_change(&change, p->nets[CP_REV_MERGED], w, out);
+    change.requested = (bool)(shown && asked);
+    const uint64_t bit = add_change(&change, out);
+    net->wrong |= shown ? bit : 0U;
+    net->doubtful |= bit;
+    net->asked |= asked ? bit : 0U;
 }
 
 static void find_missing(const Place *p, CpEvalClassWork *w,
@@ -258,9 +274,26 @@ static void find_missing(const Place *p, CpEvalClassWork *w,
     }
 }
 
+/* A pin that shows the net does not expect the class, for example because the
+ * other side took it away from this net. */
+static void deny(const Place *p, CpEvalClassWork *w, const CpEvalClasses *out)
+{
+    CpEvalClassNet *net = &w->nets[CP_REV_MERGED][p->nets[CP_REV_MERGED]];
+    for (size_t i = 0U; i < out->count; ++i) {
+        const uint64_t bit = (uint64_t)1U << i;
+        size_t at = 0U;
+        Name name;
+        if ((net->doubtful & bit) != 0U
+            && next_name(out->items[i].name, &at, &name)
+            && !is_allowed(p, &name) && shows_net(p, w, &name)) {
+            net->denied |= bit;
+        }
+    }
+}
+
 static void find_extra(const Place *p, CpEvalClassWork *w, CpEvalClasses *out)
 {
-    const CpEvalClassNet *net = net_of(p, w, CP_REV_MERGED);
+    CpEvalClassNet *net = &w->nets[CP_REV_MERGED][p->nets[CP_REV_MERGED]];
     const uint64_t good = net->expected | (net->moved & ~net->removed);
     size_t at = 0U;
     Name name;
@@ -268,7 +301,7 @@ static void find_extra(const Place *p, CpEvalClassWork *w, CpEvalClasses *out)
          && next_name(p->lists[CP_REV_MERGED], &at, &name); ++bit) {
         if (!is_default(&name) && (good >> bit & 1U) == 0U) {
             const CpEvalClassChange change = change_of(&name, false);
-            add_change(&change, p->nets[CP_REV_MERGED], w, out);
+            net->wrong |= add_change(&change, out);
         }
     }
 }
@@ -283,9 +316,13 @@ static void list_nets(const CpSnapshot *s, const CpEvalClassWork *w,
     cp_sha256_line(&hash, change->missing ? "class missing" : "class extra");
     cp_sha256_line(&hash, change->name);
     for (size_t i = 0U; i < s->net_count; ++i) {
-        if ((w->nets[CP_REV_MERGED][i].wrong >> index & 1U) == 0U) {
+        const CpEvalClassNet *net = &w->nets[CP_REV_MERGED][i];
+        const uint64_t doubtful = net->doubtful & ~(net->denied | net->wrong);
+        if (((net->wrong | doubtful) >> index & 1U) == 0U) {
             continue;
         }
+        change->requested = (bool)(change->requested
+            || (doubtful & net->asked) >> index & 1U);
         cp_sha256_line(&hash, cp_snap_text(s, s->nets[i].name));
         if (change->net_count < (size_t)CP_EVAL_CLASS_NETS) {
             change->nets[change->net_count] = i;
@@ -296,6 +333,21 @@ static void list_nets(const CpSnapshot *s, const CpEvalClassWork *w,
     for (size_t i = 0U; i + 1U < sizeof change->id; ++i) {
         change->id[i] = digest[i];
     }
+}
+
+/* A change that a pin denied on each net is none. */
+static void list_changes(const CpSnapshot *s, const CpEvalClassWork *w,
+                         CpEvalClasses *out)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < out->count; ++i) {
+        list_nets(s, w, i, &out->items[i]);
+        if (out->items[i].net_count > 0U) {
+            out->items[count] = out->items[i];
+            count++;
+        }
+    }
+    out->count = count;
 }
 
 void cp_eval_check_classes(const CpSnapshot *const sides[CP_REV_COUNT],
@@ -326,9 +378,12 @@ void cp_eval_check_classes(const CpSnapshot *const sides[CP_REV_COUNT],
             find_extra(&place, w, out);
         }
     }
-    for (size_t i = 0U; i < out->count; ++i) {
-        list_nets(sides[CP_REV_MERGED], w, i, &out->items[i]);
+    for (size_t i = 0U; i < rows->row_count; ++i) {
+        if (read_place(sides, pins, &rows->rows[i], &place)) {
+            deny(&place, w, out);
+        }
     }
+    list_changes(sides[CP_REV_MERGED], w, out);
 }
 
 bool cp_eval_has_directive(const CpMergeList *items)
