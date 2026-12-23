@@ -81,6 +81,16 @@ if(NOT "${recovery}" MATCHES "${official}" OR
    NOT "${recovery}" MATCHES "${ubuntu}")
   message(FATAL_ERROR "unverified build recovery must name both tested builds: ${recovery}")
 endif()
+foreach(build "10.0.9+${official}" "10.0.8+${earlier}")
+  string(FIND "${recovery}" "${build}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "unverified build recovery must name ${build}: ${recovery}")
+  endif()
+endforeach()
+# The list has builds of two releases, so the text before it names no release.
+if("${recovery}" MATCHES "KiCad [0-9.]+ build")
+  message(FATAL_ERROR "unverified build recovery names one release: ${recovery}")
+endif()
 cp_snapshot("${rejected}" rejected_after)
 cp_assert_unchanged("${rejected_before}" "${rejected_after}"
   "unverified build preservation")
@@ -155,9 +165,18 @@ cp_run_found("${base}/recorded" ubuntu earlier-ubuntu)
 cp_assert_eq("${res}" "0" "recorded older release exit (${out})")
 cp_json_assert_eq("${out}" "10.0.8+${ubuntu}" "recorded older release"
   "toolchain" "selected" "exact_build")
+# The reason depends on the KiCad of the host, which can be the recorded build
+# with other libraries. The newer release must never replace the recorded one.
 cp_run_found("${base}/recorded" ubuntu)
-cp_expect_error("${res}" "${out}" "7" "environment" "recorded_missing"
-  "only the newer release for a record of the older one")
+cp_assert_eq("${res}" "7" "only the newer release, exit (${out})")
+cp_json_assert_type("${out}" "NULL" "only the newer release, selected null"
+  "toolchain" "selected")
+cp_json_find_cli(only_idx "${out}" "/ubuntu/bin/kicad-cli")
+if(only_idx LESS 0)
+  message(FATAL_ERROR "Expected the newer release in available list")
+endif()
+cp_json_assert_off("${out}" "only the newer release, not selected"
+  "toolchain" "available" ${only_idx} "selected")
 
 cp_snapshot("${base}/project" project_after)
 cp_assert_unchanged("${project_before}" "${project_after}"
