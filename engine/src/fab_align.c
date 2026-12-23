@@ -60,8 +60,8 @@ typedef struct {
     bool tried;
     /* An origin puts most points in their pads. */
     bool possible;
-    /* Another origin leaves fewer points outside of their pads. */
-    bool doubt;
+    /* The fewest misses of a possible origin that nothing shows exactly. */
+    size_t rival;
     /* The search tried the names of the pads, and it used all its steps. */
     bool named;
     bool ended;
@@ -420,13 +420,13 @@ static void try_origin(Align *align, CpGerberPoint origin, bool given)
     }
     bool possible = most(misses.pads, align->pads.used);
     align->possible = (bool)(align->possible || possible);
-    align->doubt = (bool)(align->doubt || (possible && align->tried && !accepted(align, &misses, given)
-                                           && total(&misses) < total(&align->misses)));
+    if (possible && !accepted(align, &misses, given) && total(&misses) < align->rival) {
+        align->rival = total(&misses);
+    }
     if (better(align, &misses, given)) {
         align->origin = origin;
         align->misses = misses;
         align->given = given;
-        align->doubt = false;
         align->tried = true;
     }
 }
@@ -516,17 +516,32 @@ static Range origins_of(const CpFabWork *work, const CpFabPoint *point, size_t i
     return range;
 }
 
-/* Keep the origins that agree with the next pad too, if there are some. */
-static void narrow(Range *all, const Range *next)
+static Range common_part(const Range *left, const Range *right)
 {
     Range both;
-    both.left = all->left > next->left ? all->left : next->left;
-    both.bottom = all->bottom > next->bottom ? all->bottom : next->bottom;
-    both.right = all->right < next->right ? all->right : next->right;
-    both.top = all->top < next->top ? all->top : next->top;
-    if (both.left <= both.right && both.bottom <= both.top) {
-        *all = both;
+    both.left = left->left > right->left ? left->left : right->left;
+    both.bottom = left->bottom > right->bottom ? left->bottom : right->bottom;
+    both.right = left->right < right->right ? left->right : right->right;
+    both.top = left->top < right->top ? left->top : right->top;
+    return both;
+}
+
+/* Keep the origins that agree with a point too. Parts can have one short name, so
+ * the point is used only when one of the pads with its name is possible. */
+static void narrow(CpFabWork *work, const CpFabPoint *point, Range *all)
+{
+    Range kept = *all;
+    size_t found = 0U;
+    for (size_t i = first_name(work, point); same_name(work, i, point) && found < 2U
+         && cp_gerber_step(&work->grid, 1U); ++i) {
+        Range next = origins_of(work, point, i);
+        Range both = common_part(all, &next);
+        if (both.left <= both.right && both.bottom <= both.top) {
+            kept = both;
+            found++;
+        }
     }
+    *all = found == 1U ? kept : *all;
 }
 
 /* When all pads have an offset, no middle shows the origin. Then look for an origin
@@ -535,15 +550,10 @@ static void try_boxes(Align *align, Range range)
 {
     CpFabWork *work = align->work;
     for (size_t i = 0U; i < work->netlist.count; ++i) {
-        const CpFabPoint *point = &work->netlist.points[i];
-        size_t pad = first_name(work, point);
-        if (!cp_gerber_step(&work->grid, ORDER_STEPS)) {
+        if (!cp_gerber_step(&work->grid, ORDER_STEPS) || work->grid.steps >= (uint64_t)ALIGN_STEPS) {
             return;
         }
-        if (pad < work->pad_name_count && !same_name(work, pad + 1U, point)) {
-            Range next = origins_of(work, point, pad);
-            narrow(&range, &next);
-        }
+        narrow(work, &work->netlist.points[i], &range);
     }
     int64_t x = (range.left + range.right) / 2;
     int64_t y = (range.bottom + range.top) / 2;
@@ -653,8 +663,9 @@ static bool place_of(const Align *align, const CpFabPoint *point, CpGerberPoint 
     return found;
 }
 
-/* Each position of the netlist is rounded, so use the mean of all pairs. */
-static CpGerberPoint mean_origin(const Align *align)
+/* Each position of the netlist is rounded, so use the mean of all pairs, if as many
+ * points agree with it. */
+static CpGerberPoint mean_origin(Align *align)
 {
     int64_t x = 0;
     int64_t y = 0;
@@ -673,7 +684,9 @@ static CpGerberPoint mean_origin(const Align *align)
         mean.x = (int32_t)(x / count);
         mean.y = (int32_t)(y / count);
     }
-    return mean;
+    Misses misses = {0U, 0U, 0U};
+    bool counted = count_misses(align, mean, &misses);
+    return counted && total(&misses) <= total(&align->misses) ? mean : align->origin;
 }
 
 static void move_netlist(CpFabWork *work, CpGerberPoint origin)
@@ -707,10 +720,20 @@ static bool other_holes(const Align *align)
     return (bool)(align->holes.used > 0U && 2U * align->work->drills.count > align->holes.used);
 }
 
+/* Another origin leaves fewer points outside of their pads. When most pads have one
+ * common offset, their middles show a wrong origin. A hole does not, and it is not
+ * plausible that the middles agree with the origin of the board by chance. */
+static bool uncertain(const Align *align)
+{
+    bool exact = (bool)(most(align->misses.holes, align->holes.used)
+                        || (align->given && certain(align, &align->misses)));
+    return (bool)(!exact && align->rival < total(&align->misses));
+}
+
 void cp_fab_align_netlist(CpFabWork *work)
 {
     static Align align;
-    align = (Align){.work = work};
+    align = (Align){.work = work, .rival = SIZE_MAX};
     work->netlist_origin = align.origin;
     if (!work->netlist_ready) {
         return;
@@ -721,7 +744,7 @@ void cp_fab_align_netlist(CpFabWork *work)
         return;
     }
     bool found = (bool)(align.tried && accepted(&align, &align.misses, align.given));
-    bool unknown = found ? (bool)(align.doubt && !certain(&align, &align.misses))
+    bool unknown = found ? (bool)uncertain(&align)
         : (bool)((align.ended && !align.named) || (align.possible && !other_holes(&align)));
     if (unknown) {
         leave_netlist(work, (bool)(align.ended && !align.possible));

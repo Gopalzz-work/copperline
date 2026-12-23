@@ -481,6 +481,19 @@ static void test_removed_holes(void)
     }
 }
 
+/* Move the copper of a pad. */
+static void move_pad(size_t index, CpGerberPoint by)
+{
+    CpGerberObject *object = &work.store.objects[index];
+    CpGerberShape *shape = &work.store.shapes[object->shape];
+    object->a.x += by.x;
+    object->a.y += by.y;
+    shape->box.left += by.x;
+    shape->box.right += by.x;
+    shape->box.bottom += by.y;
+    shape->box.top += by.y;
+}
+
 /* The plated holes are missing, and the pads have an offset. A hole without plating
  * or the board shows the origin. Without both, the number of the holes is wrong. */
 static void test_removed_holes_offset(void)
@@ -499,8 +512,9 @@ static void test_removed_holes_offset(void)
         }
         give_board(&other, "(setup (aux_axis_origin 100 140))");
         work.has_board = (bool)(kind == 1U);
-        /* One pad is not in the files, so no origin agrees with all points. */
-        work.store.objects[0].part = kind == 1U && round >= 12U ? 0U : work.store.objects[0].part;
+        /* One pad is at another place, so no origin agrees with all points. */
+        const CpGerberPoint by = {kind == 1U && round >= 12U ? 20000000 : 0, 0};
+        move_pad(0U, by);
         check(finds_origin(parts.origin) == (kind != 2U), "origin", "pads with an offset, no holes");
         check(work.netlist_ready == (kind != 2U), "netlist", "pads with an offset, no holes");
         check((bool)(work.results.checks[CP_FAB_DRILL].failed == (kind == 2U ? 1U : 0U)),
@@ -522,9 +536,8 @@ static void test_near_origin(void)
                              .turned = true};
         make_parts(&parts);
         for (size_t i = 0U; i < 1U + round / 2U && moved; ++i) {
-            work.store.objects[i].a.x += 600000;
-            work.store.shapes[i].box.left += 600000;
-            work.store.shapes[i].box.right += 600000;
+            const CpGerberPoint by = {600000, 0};
+            move_pad(i, by);
         }
         give_board(&other, moved ? "(setup (aux_axis_origin 100 140))"
                                  : "(setup (aux_axis_origin 100.2 140.1))");
@@ -534,6 +547,70 @@ static void test_near_origin(void)
         check(work.netlist_ready == moved, "netlist", "near the drill origin of the board");
         work.has_board = false;
     }
+}
+
+/* The number of points that the moved netlist has outside of their pads. The pad of
+ * each point is the object with the same number. */
+static size_t points_outside(const Parts *parts)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < parts->pads; ++i) {
+        CpGerberPoint at = work.netlist.points[i].at;
+        const CpGerberShape *shape = &work.store.shapes[work.store.objects[i].shape];
+        int64_t reach = (int64_t)shape->radius + CP_FAB_POSITION_NM;
+        bool inside = (bool)(at.x >= shape->box.left - reach && at.x <= shape->box.right + reach
+                             && at.y >= shape->box.bottom - reach && at.y <= shape->box.top + reach);
+        count += inside ? 0U : 1U;
+    }
+    return count;
+}
+
+/* Give most pads one common offset, and the others none or another one. */
+static void move_most(size_t pads, size_t round)
+{
+    CpGerberPoint common = {(int32_t)random_to(900U) * 1000 - 450000,
+                            round_pads ? 0 : (int32_t)random_to(700U) * 1000 - 350000};
+    /* The other pads can be on the edge of their copper for a wrong origin. */
+    common.x = round % 7U == 0U ? 250000 + (int32_t)random_to(30U) * 100 : common.x;
+    size_t part = 1U + random_to(10U);
+    for (size_t i = 0U; i < pads; ++i) {
+        CpGerberPoint by = {common.x, common.y};
+        if (random_to(10U) >= part) {
+            by.x = random_to(2U) == 0U ? 0 : -common.x;
+            by.y = 0;
+        }
+        move_pad(i, by);
+    }
+}
+
+/* All files are correct, but most pads have one common offset, and the others have
+ * none or another one. The netlist gets its origin or is not used, and it never has
+ * a point outside of its pad. */
+static void test_common_offset(void)
+{
+    static CpBoardOther other;
+    size_t known = 0U;
+    for (size_t round = 0U; round < 600U; ++round) {
+        const Parts parts = {.pads = 3U + random_to(30U), .origin = far_origin,
+                             .equal = (bool)(round % 5U == 0U)};
+        round_pads = (bool)(round % 2U == 1U);
+        make_parts(&parts);
+        move_most(parts.pads, round);
+        size_t vias = round % 6U == 0U ? 1U + random_to(5U) : 0U;
+        add_vias(vias, 0);
+        bool saved = (bool)(round % 3U == 0U);
+        give_board(&other, saved ? "(setup (aux_axis_origin 100 140))"
+                                 : "(setup (aux_axis_origin 97 141))");
+        work.has_board = (bool)(round % 3U < 2U);
+        bool found = finds_origin(parts.origin);
+        check((bool)(!work.netlist_ready || points_outside(&parts) == 0U), "point outside of its pad",
+              "pads with a common offset");
+        check((bool)(found || (!saved && vias == 0U)), "origin", "pads with a common offset");
+        known += work.netlist_ready ? 1U : 0U;
+        work.has_board = false;
+    }
+    check((bool)(known > 250U && known < 590U), "number of known origins", "pads with a common offset");
+    round_pads = false;
 }
 
 /* The number of the holes needs no origin. The netlist does not have each hole
@@ -882,6 +959,7 @@ int main(int argc, char **argv)
     test_removed_holes();
     test_removed_holes_offset();
     test_near_origin();
+    test_common_offset();
     test_number_of_holes();
     test_changed_origin();
     test_nameless();
