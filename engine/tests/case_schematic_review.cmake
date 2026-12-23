@@ -242,13 +242,24 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   file(COPY "${base}/edited/" DESTINATION "${base}/swapped")
   cp_schem_edit("${base}/swapped/${local_file}" "A person reviewed this symbol"
     "Another person changed this symbol")
+  # The other directory can have a link in its path, as each temporary directory
+  # of macOS, or a short name, as on the Windows runners.
+  set(targets edited swapped)
+  if(NOT CMAKE_HOST_WIN32)
+    file(MAKE_DIRECTORY "${base}/linked")
+    foreach(target IN LISTS targets)
+      file(CREATE_LINK "${base}/${target}" "${base}/linked/${target}" SYMBOLIC)
+      list(APPEND targets "linked/${target}")
+    endforeach()
+  endif()
   cp_stub_cli(fault_kicad "${kicad}")
   cp_stub_share(fault_share "${kicad}")
   foreach(change IN ITEMS changed=part_record left=part_removed)
     string(REGEX REPLACE "=.*" "" name "${change}")
     string(REGEX REPLACE ".*=" "" item "${change}")
     preview("swap ${name}" edited "${${name}}" "${item}")
-    foreach(target IN ITEMS edited swapped)
+    foreach(target IN LISTS targets)
+      string(REPLACE "/" "-" output "swap-${name}-${target}")
       cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
         "PATH=${base}/empty" "ProgramFiles=${base}/empty"
         "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
@@ -256,13 +267,13 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
         "COPPERLINE_TEST_OTHER_PREVIOUS=${base}/${target}"
         "${FAULT_CLI}" generate schematic "${${name}}" --previous
         "${base}/edited" --local-symbols keep --review "${digest}"
-        --output "${base}/swap-${name}-${target}")
-      if(target STREQUAL "edited")
-        cp_assert_eq("${result}" "0" "swap ${name} of equal text (${out})")
+        --output "${base}/${output}")
+      if(target MATCHES "edited$")
+        cp_assert_eq("${result}" "0" "${output} of equal text (${out})")
       else()
-        cp_json_assert_eq("${out}" "stale_review" "swap ${name} (${out})" error
+        cp_json_assert_eq("${out}" "stale_review" "${output} (${out})" error
           reason)
-        cp_assert_absent("${base}/swap-${name}-swapped" "swap ${name}")
+        cp_assert_absent("${base}/${output}" "${output}")
       endif()
     endforeach()
   endforeach()
