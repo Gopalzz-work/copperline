@@ -163,6 +163,11 @@ static const Note not_checked_notes[] = {
     {"retrieval", "The caller states the retrieval date and the import date. Copperline did not use the network or the clock."},
     {"body_orientation", "The response does not say which side of the body is horizontal in the footprint."},
     {"electrical_characteristics", "Characteristics are not operating limits, so the import does not read them."},
+    {"response_sections", "The import does not read thermal_characteristics, general, others or any other section of the part data that it does not know. Such a section can have a limit, for example an operating temperature. The notice section_not_read names each one with content. The import also does not read the other members outside the part data."},
+    {"package_information_rows", "Of package_information, the import reads only the rows Package / Case and Supplier Device Package."},
+    {"ordering_information_columns", "Of ordering_information, the import reads only the column Package / Case of the requested part number. Another column can have a limit, for example temperature_range. Rows without a part number are ignored."},
+    {"package_dimensions", "Of package_dimensions, the import reads only the nominal lead count, pitch, body length and body width. It does not read tolerances or other rows."},
+    {"other_columns", "The import does not read typical values, pin descriptions or other columns of the rows that it reads."},
     {"distributor_crosscheck", "The service has a summary of its comparison with a distributor, _digikey_crosscheck. The import reads only the marks of the rows that it uses and not this summary."},
     {"availability", "Stock, price and lifecycle are not part evidence."}};
 

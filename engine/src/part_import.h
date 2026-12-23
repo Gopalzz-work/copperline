@@ -23,6 +23,7 @@ enum {
     CP_IMPORT_UUID_CAP = 40,
     CP_IMPORT_REVISION_CAP = 33,
     CP_IMPORT_MAX_TABLES = 4,
+    CP_IMPORT_MAX_SECTIONS = 40,
     CP_IMPORT_MAX_ANCHORS = 65536
 };
 
@@ -231,7 +232,9 @@ bool cp_import_statement_read(const CpJsonTree *tree, CpImportStatement *out,
                               CpPartLoadError *error);
 /* Copy only the members that the import reads, because a full response is
  * larger than the JSON tree. Of the ordering information, only the rows of
- * part_number stay. Return a stable reason, or NULL. */
+ * part_number stay. The member _sections of param_data gets the name of each
+ * section with content that the import does not read. An item is null when
+ * there are more sections. Return a stable reason, or NULL. */
 const char *cp_import_filter(const char *text, size_t len,
                              const char *part_number, char *out, size_t cap,
                              size_t *out_len);

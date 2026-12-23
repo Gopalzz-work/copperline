@@ -296,7 +296,24 @@ static bool pin_number_ok(const char *text)
     return (bool)(text[0] != '\0' && groups <= 1U);
 }
 
-/* The service marks a row that its scheme does not declare. */
+/* A person changed the row at the service. */
+static bool edited_row(const CpJsonTree *tree, int row)
+{
+    char origin[CP_PART_NAME_CAP];
+    const CpJsonNode *mark = cp_json_tree_node(tree,
+        cp_json_tree_member(tree, row, "_edited"));
+    bool user = (bool)(cp_import_text(tree,
+        cp_json_tree_member(tree, row, "_origin"), origin, sizeof origin)
+        && same_text(origin, "user"));
+    return (bool)(user || (mark != NULL && mark->kind != CP_JSON_TOKEN_NULL
+                           && mark->kind != CP_JSON_TOKEN_FALSE));
+}
+
+static const char edited_message[] =
+    "A person changed this row at the service. The page of its evidence can show another value. Compare the row with the manufacturer document.";
+
+/* The service marks a row that its scheme does not declare, and a row that a
+ * person changed. */
 static void note_status(const Convert *c, int row, // NOLINT(bugprone-easily-swappable-parameters)
                         size_t index)
 {
@@ -307,6 +324,10 @@ static void note_status(const Convert *c, int row, // NOLINT(bugprone-easily-swa
         || (status[0] != '\0' && !cp_text_is(status, "canonical"))) {
         note_row(c, CP_IMPORT_FINDING_NOTICE, "row_not_canonical", index,
                  "The service did not map this row to its own scheme. Compare the row with the manufacturer document.");
+    }
+    if (edited_row(tree, row)) {
+        note_row(c, CP_IMPORT_FINDING_NOTICE, "row_edited_by_hand", index,
+                 edited_message);
     }
 }
 
@@ -1046,7 +1067,7 @@ static void convert_ratings(Convert *c, int params, const char *key,
     }
     if (ratings->count == 0U && c->refused == NULL) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "ratings_missing", key,
-                        "The response gives no value for this group of limits.");
+                        "This section of the response gives no value. Another section can have one, but the import does not read it as a limit. See the notices section_not_read.");
     }
 }
 
@@ -1252,6 +1273,7 @@ static void note_name(const Convert *c, const char *code, const char *name, // N
 typedef struct {
     const char *member;  /* The place of the name in the response. */
     const char *differs; /* The message for another name. */
+    const char *alone;   /* The message when the draft has no name. */
     bool conflict;       /* Another name is a conflict and not a notice. */
 } NameSource;
 
@@ -1270,8 +1292,9 @@ static void other_name(const Convert *c, int node, const NameSource *source,
     }
     CpPackageMatch match = usable
         ? cp_import_match_package(package->name, other) : CP_PACKAGE_DIFFERS;
-    if (package->name[0] == '\0' || (match == CP_PACKAGE_DIFFERS
-                                     && !source->conflict)) {
+    if (package->name[0] == '\0') {
+        note_name(c, "package_name_other", other, source->alone);
+    } else if (match == CP_PACKAGE_DIFFERS && !source->conflict) {
         note_name(c, "package_name_other", other, source->differs);
     } else if (match == CP_PACKAGE_DIFFERS) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
@@ -1308,6 +1331,7 @@ static void ordering_names(const Convert *c, int params, // NOLINT(bugprone-easi
 {
     static const NameSource source = {"ordering_information",
         "The ordering information gives this other package name for the requested part number. Another name can mean another body or an exposed pad.",
+        "Only the ordering information of the requested part number gives this package name. The package data gives none, so the draft has none.",
         false};
     const CpJsonTree *tree = c->source->tree;
     const CpJsonNode *rows = array_of(c, params, source.member, true);
@@ -1315,6 +1339,9 @@ static void ordering_names(const Convert *c, int params, // NOLINT(bugprone-easi
     for (size_t i = 0U; rows != NULL && i < rows->count; ++i) {
         other_name(c, cp_json_tree_member(tree, row, case_name), &source,
                    package);
+        if (edited_row(tree, row)) {
+            note_name(c, "row_edited_by_hand", source.member, edited_message);
+        }
         row = next_of(tree, row);
     }
 }
@@ -1324,9 +1351,12 @@ static void package_name(const Convert *c, int params, int metadata, // NOLINT(b
                          CpImportPackage *package)
 {
     static const NameSource part = {"metadata.package",
-        "The response gives this part two different package names.", true};
+        "The response gives this part two different package names.",
+        "Only the metadata of the part gives this package name. The package data gives none, so the draft has none.",
+        true};
     static const NameSource supplier = {supplier_name,
         "The supplier device package has this other name. Another name can mean another body or an exposed pad.",
+        "Only the supplier device package gives this package name. The row Package / Case gives none, so the draft has none.",
         false};
     const CpJsonTree *tree = c->source->tree;
     const Table table = {array_of(c, params, "package_information", true),
@@ -1347,10 +1377,37 @@ static void package_name(const Convert *c, int params, int metadata, // NOLINT(b
     ordering_names(c, params, package);
 }
 
-static void convert_package(const Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
+static bool read_dimension(const CpJsonTree *tree, int row)
+{
+    static const char *const names[] = {"package:leadCount", "package:pitch",
+        "package:bodyLength", "package:bodyWidth"};
+    for (size_t k = 0U; k < sizeof names / sizeof names[0]; ++k) {
+        if (row_named(tree, row, "k", names[k])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Note the marks of each dimension row that the import reads. */
+static void dimension_marks(Convert *c, const CpJsonNode *rows)
+{
+    const CpJsonTree *tree = c->source->tree;
+    int row = rows == NULL ? CP_JSON_TREE_NONE : rows->first;
+    c->section = "package_dimensions";
+    for (size_t i = 0U; rows != NULL && i < rows->count; ++i) {
+        if (read_dimension(tree, row)) {
+            note_status(c, row, i);
+        }
+        row = next_of(tree, row);
+    }
+}
+
+static void convert_package(Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
                             CpImportPart *part)
 {
     CpImportPackage *package = &part->package;
+    c->section = "package_information";
     package_name(c, params, metadata, package);
     CpImportPlace place;
     CpText text;
@@ -1369,12 +1426,31 @@ static void convert_package(const Convert *c, int params, int metadata, // NOLIN
             "The data sheet text does not give the page of the package drawing.");
     }
     const Table table = {array_of(c, 0, "package_dimensions", true), "k"};
+    dimension_marks(c, table.rows);
     package->has_pitch = read_size(c, &table, "package:pitch", &package->pitch);
     bool length = read_size(c, &table, "package:bodyLength", &package->body[0]);
     bool width = read_size(c, &table, "package:bodyWidth", &package->body[1]);
     package->has_body = (bool)(length && width);
     read_leads(c, &table, package);
-    check_leads(c, part, package);
+}
+
+/* The filter gives the names of the sections with content that the import does
+ * not read. */
+static void note_sections(const Convert *c, int params)
+{
+    const CpJsonTree *tree = c->source->tree;
+    const CpJsonNode *names = typed(tree,
+        cp_json_tree_member(tree, params, "_sections"),
+        CP_JSON_TOKEN_ARRAY_BEGIN);
+    int node = names == NULL ? CP_JSON_TREE_NONE : names->first;
+    for (size_t i = 0U; names != NULL && i < names->count; ++i) {
+        char name[CP_PART_TEXT_CAP];
+        bool shown = (bool)(cp_import_text(tree, node, name, sizeof name)
+                            && name[0] != '\0');
+        note_name(c, "section_not_read", shown ? name : "other",
+            "The response has content in this section, and the import does not read it. It can have limits. Compare it with the draft and the manufacturer document.");
+        node = next_of(tree, node);
+    }
 }
 
 /* Identity and warnings */
@@ -1462,14 +1538,16 @@ const char *cp_import_convert(const CpImportSource *source,
             "component_revision_missing", "revision",
             "The response has no usable component revision.");
     }
+    /* A full store keeps the first notices, so these come before the rows. */
+    note_sections(&c, params);
+    convert_package(&c, params, metadata, part);
     convert_pins(&c, params, part);
     convert_ratings(&c, params, "recommended_operating_conditions",
                     &part->recommended);
     convert_ratings(&c, params, "absolute_maximum_ratings",
                     &part->absolute_maximum);
     if (c.refused == NULL) {
-        c.section = "package_information";
-        convert_package(&c, params, metadata, part);
+        check_leads(&c, part, &part->package);
         read_warnings(&c, params);
     }
     return c.refused;

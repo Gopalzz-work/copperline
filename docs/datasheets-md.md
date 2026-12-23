@@ -172,7 +172,7 @@ These rules apply to each value:
 - A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit. If more rows have only a typical value and the same parameter, condition and unit, the draft has the first one. The other rows are in `counts.repeated_rows`, and the notice `typical_rows_repeated` names the group. The service writes such rows for the variants of a part. A row with a limit is never left out.
 - If two rows have the same parameter, different limits and no condition, both stay in the draft with the notice `limits_differ_without_condition`.
 - If one limit of a row is not one plain number, both limits stay absent. One limit alone would hide the problem.
-- The two groups of ratings stay separate. Electrical characteristics are not operating limits, so the import does not read them.
+- The two groups of ratings stay separate. The import does not read a limit from another section. See [data that the import does not read](#data-that-the-import-does-not-read). `ratings_missing` says only that the section of this group has no value.
 - Rows without a value are only counted, in `counts.empty_rows`.
 - A pin table that differs from the pinout of the same response is a conflict. A pin that is in one of them more than one time is also a conflict. See [names and types of pins](#names-and-types-of-pins).
 - An item of the package with two different values is a conflict. This is also true for a dimension row whose `value` and `nom` are different numbers. The package name of the package data and the name in the metadata of the part must agree. See [names of packages](#names-of-packages).
@@ -194,6 +194,8 @@ These rules apply to each value:
   | `limits_differ_without_condition`, `typical_rows_repeated` | See the rules for ratings above. |
   | `evidence_more_sources` | The evidence shows only the first source. |
   | `distributor_mismatch` | A distributor gives another value for a rating or a package name. |
+  | `section_not_read` | The response has content in this section, and the import does not read it. |
+  | `row_edited_by_hand` | A person changed this row at the service (`_edited`, or `_origin` with the value `user`). The page of its evidence can show another value. |
   | `supplier_warning` | The service gives a warning about its own extraction. |
   | `row_not_canonical` | The service did not map this row to its scheme. |
   | `dimension_unchecked` | The service does not mark this dimension as checked, or it gives no mark. |
@@ -201,6 +203,23 @@ These rules apply to each value:
 - Conflicts that the check of a part record finds in the draft, for example a repeated pin or crossed limits, are in `record_conflicts`. They stop the draft in the same way as `conflicts`.
 
 A reviewer must add the members in `needs_review`: the libraries, the symbols, the footprint, the model, the numbering, other packages and the unit, polarity, exposed pad and pads of each pin. The service also gives symbols and footprints. They are not manufacturer evidence, so the import does not read them.
+
+### Data that the import does not read
+
+A response can have limits in places that the import does not read. For example, `thermal_characteristics` can have a row "Operating Temperature", and an ordering row can have `temperature_range`. These values can differ from the ratings of the draft. The import does not compare them. **Read these places before you complete the record.**
+
+| Place in the response | How the report says it |
+| --- | --- |
+| Each other section of `param_data` with content, for example `thermal_characteristics`, `general`, `others`, `electrical_characteristics` or a section with an unknown name | Notice `section_not_read` with the name, and `response_sections` in `not_checked`. Names that begin with `$` or `_` have no notice. After 40 sections, one notice with the name `other` stands for the rest. |
+| Other rows of `package_information`, for example `Mounting Type` and `Land Pattern` | `package_information_rows` in `not_checked` |
+| Other columns of the ordering row, for example `temperature_range`, and ordering rows of other or absent part numbers | `ordering_information_columns` in `not_checked` |
+| Tolerances and other rows of `package_dimensions` | `package_dimensions` in `not_checked` |
+| Typical values, pin descriptions and other columns of a row that the import reads | `other_columns` in `not_checked` |
+| Electrical characteristics | `electrical_characteristics` in `not_checked` |
+| The summary `_digikey_crosscheck` | `distributor_crosscheck` in `not_checked` |
+| Members outside `param_data`, for example images and documents | `response_sections` in `not_checked` |
+
+The items of `not_checked` are always in the report. They do not say that this response has such data. If the store of the report is full, the notices about sections and package names have priority over the notices about rows.
 
 ### Names and types of pins
 
@@ -261,7 +280,7 @@ The draft has the name of the row `Package / Case` of `package_information`. The
 
 Read the notice `package_name_other` before you select a footprint. The other name can be only a code of the manufacturer, but it can also show another body or an exposed pad. For example, the package data says `SOIC-8`, and the ordering row says `8-SOP-EP`. Several ordering rows with different names give one notice each. If the package data has no name, each other name is in such a notice, and the draft stays without a name.
 
-**The import ignores the ordering rows of all other part numbers.** The part number must be exactly the text of the request. A name of more than 63 bytes is cut in a notice and ends with `...`.
+**The import ignores the ordering rows of all other part numbers, and rows without a part number.** The part number must be exactly the text of the request. A name of more than 63 bytes is cut in a notice and ends with `...`.
 
 | Result | Condition | In one response | With `--reviewed` |
 | --- | --- | --- | --- |
@@ -329,6 +348,7 @@ Repository tests use only [synthetic responses](../fixtures/datasheets-md/README
 | `agrees` only when each statement was compared and each row is usable | `unit_part_import`, `installed_part_import` |
 | Denial, timeout and cache miss write nothing and keep the reviewed record | `installed_part_import` |
 | A planted credential is never in an output or a file | `unit_part_import`, `installed_part_import` |
+| Each section with content that the import does not read is visible | `unit_part_import`, `installed_part_import` |
 | A text that looks like an instruction stays data | `installed_part_import` |
 | Any response, and each draft is a record that the loader accepts | `fuzz_replay`, mode `part-import` |
 

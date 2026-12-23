@@ -591,8 +591,18 @@ bool cp_import_statement_read(const CpJsonTree *tree, CpImportStatement *out,
 
 /* Member filter */
 
+/* A key with its quotation marks in the text of the response. */
+typedef struct {
+    size_t offset;
+    size_t length;
+} Key;
+
 typedef struct {
     CpJsonScanner scanner;
+    Key sections[CP_IMPORT_MAX_SECTIONS]; /* Sections that are not read. */
+    size_t section_count;
+    Key key;     /* The last key. */
+    bool hidden; /* The last key begins with $ or _. */
     const char *text;
     const char *part_number;
     char *out;
@@ -820,6 +830,54 @@ static CpJsonScanStatus take_rows(Filter *f, const CpJsonToken *first)
     return status;
 }
 
+/* True when the value has content. An empty array, an empty object, an empty
+ * text and null have none. */
+static bool has_content(const Filter *f, const CpJsonToken *first, size_t end)
+{
+    size_t at = first->offset + 1U;
+    while (at < end && (f->text[at] == ' ' || f->text[at] == '\t'
+                        || f->text[at] == '\r' || f->text[at] == '\n')) {
+        at++;
+    }
+    if (opens(first->kind) || first->kind == CP_JSON_TOKEN_STRING) {
+        return (bool)(at + 1U < end);
+    }
+    return (bool)(first->kind != CP_JSON_TOKEN_NULL);
+}
+
+/* Keep the name of a section that the import does not read. One place more than
+ * the storage tells that there are more sections. */
+static void keep_section(Filter *f)
+{
+    if (f->hidden || f->section_count > (size_t)CP_IMPORT_MAX_SECTIONS) {
+        return;
+    }
+    if (f->section_count < (size_t)CP_IMPORT_MAX_SECTIONS) {
+        f->sections[f->section_count] = f->key;
+    }
+    f->section_count++;
+}
+
+/* Write the names at the end of param_data. */
+static void put_sections(Filter *f)
+{
+    if (f->section_count == 0U) {
+        return;
+    }
+    put_key(f, "_sections");
+    put(f, "[", 1U);
+    for (size_t i = 0U; i < f->section_count; ++i) {
+        put(f, ",", i > 0U ? 1U : 0U);
+        if (i < (size_t)CP_IMPORT_MAX_SECTIONS && f->sections[i].length > 0U) {
+            put(f, &f->text[f->sections[i].offset], f->sections[i].length);
+        } else {
+            put(f, "null", 4U);
+        }
+    }
+    put(f, "]", 1U);
+    f->section_count = 0U;
+}
+
 /* Read one member. inside changes when the member is a filtered object. */
 static CpJsonScanStatus take_member(Filter *f, const char *name,
                                     const char **inside)
@@ -851,7 +909,21 @@ static CpJsonScanStatus take_member(Filter *f, const char *name,
         put_key(f, kept);
         put(f, &f->text[start], end - start);
     }
+    if (status == CP_JSON_SCAN_OK && kept == NULL && *inside != NULL
+        && cp_text_is(*inside, "param_data") && has_content(f, &token, end)) {
+        keep_section(f);
+    }
     return status;
+}
+
+/* Keep the place of a key. A name that no finding can show has no place. */
+static void read_key(Filter *f, const CpJsonToken *token, const char *name)
+{
+    bool shown = (bool)(!token->has_nul
+                        && token->length <= (size_t)CP_PART_TEXT_CAP);
+    f->key.offset = token->offset;
+    f->key.length = shown ? token->length : 0U;
+    f->hidden = (bool)(name[0] == '$' || name[0] == '_');
 }
 
 /* Read one key with its value, or the end of an object. */
@@ -866,8 +938,10 @@ static CpJsonScanStatus filter_step(Filter *f, const char **inside, bool *last)
     }
     if (token.kind == CP_JSON_TOKEN_KEY) {
         bool whole = (bool)(!token.truncated && !token.has_nul);
+        read_key(f, &token, name);
         return take_member(f, whole ? name : "", inside);
     }
+    put_sections(f);
     put(f, "}", 1U);
     f->comma = true;
     *last = (bool)(*inside == NULL);
@@ -893,7 +967,8 @@ const char *cp_import_filter(const char *text, size_t len,
                              const char *part_number, char *out, size_t cap,
                              size_t *out_len)
 {
-    if (text == NULL || part_number == NULL || out == NULL || out_len == NULL || cap == 0U) {
+    if (text == NULL || part_number == NULL || out == NULL || out_len == NULL
+        || cap == 0U) {
         return "invalid_json";
     }
     Filter f;

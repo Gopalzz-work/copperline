@@ -588,12 +588,13 @@ endforeach()
 import_edit(regulator-response.json "${changed}" "\"value\": \"QFN8\""
   "\"value\": \"QFN8\", \"_status\": \"unmapped\", \"_dk\": {\"status\": \"mismatch\"}}, {\"name\": \"Supplier Device Package\", \"value\": \"QFN8 (3x3)\"")
 file(READ "${changed}" text)
-string(REPLACE "\"_warnings\"" "\"ordering_information\": [{\"Part Number\": \"CPR330QN\", \"Package / Case\": \"8-SOP-EP\"}, {\"Part Number\": \"CPR330\", \"Package / Case\": \"DIP-8\"}], \"_warnings\"" text "${text}")
+string(REPLACE "\"_warnings\"" "\"ordering_information\": [{\"Part Number\": \"CPR330QN\", \"Package / Case\": \"8-SOP-EP\", \"temperature_range\": \"-55 to 125\"}, {\"Part Number\": \"CPR330\", \"Package / Case\": \"DIP-8\"}], \"thermal_characteristics\": [{\"name\": \"Operating Temperature\", \"min\": -10, \"max\": 60, \"unit\": \"C\"}], \"_warnings\"" text "${text}")
 file(WRITE "${changed}" "${text}")
 import_expect("other package names" draft missing_evidence ${request}
   --response "${changed}" --markdown "${source}/regulator-datasheet.md")
 foreach(pair IN ITEMS "package_name_other|8-SOP-EP"
     "package_name_partial|QFN8 (3x3)"
+    "section_not_read|thermal_characteristics"
     "distributor_mismatch|package_information[0]"
     "row_not_canonical|package_information[0]")
   string(FIND "${pair}" "|" position)
@@ -606,8 +607,11 @@ endforeach()
 if("${out}" MATCHES "DIP-8")
   message(FATAL_ERROR "A row of another part number is in the report.")
 endif()
-cp_part_find("${out}" "distributor summary" not_checked -- code
-  distributor_crosscheck)
+foreach(code IN ITEMS response_sections package_information_rows
+    ordering_information_columns package_dimensions other_columns
+    electrical_characteristics distributor_crosscheck)
+  cp_part_find("${out}" "not read ${code}" not_checked -- code "${code}")
+endforeach()
 
 # A limit has its name in the message. Rows that repeat one typical value for
 # each variant of a part do not use the budget.

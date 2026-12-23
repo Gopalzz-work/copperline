@@ -1215,6 +1215,109 @@ static void test_other_names(TestState *state)
 }
 
 typedef struct {
+    const char *members; /* Members of param_data. */
+    const char *code;
+    const char *subject;
+    size_t count; /* The number of findings with this code. */
+} SectionCase;
+
+static void test_sections(TestState *state)
+{
+    static const SectionCase cases[] = {
+        {"\"thermal_characteristics\":[{\"name\":\"Operating Temperature\","
+         "\"min\":-40,\"max\":85,\"unit\":\"C\"}],\"ordering_information\":["
+         "{\"Part Number\":\"CPR330QN\",\"temperature_range\":\"-55 to 125\"}]",
+         "section_not_read", "thermal_characteristics", 1U},
+        {"\"electrical_characteristics\":[{}],\"others\":[],\"general\":[1],"
+         "\"New Section\":[[]]", "section_not_read", "New Section", 3U},
+        {"\"a\":[ \n],\"b\":{ },\"c\":null,\"d\":\"\",\"_e\":[1],\"$f\":[1],"
+         "\"pin_table\":[{}],\"_sections\":[\"x\"]", "section_not_read", NULL,
+         0U},
+        {"\"a\":{\"b\":1}", "section_not_read", "a", 1U},
+        {"\"a\":\"x\"", "section_not_read", "a", 1U},
+        {"\"a\\u202Eb\":[1],\"a\\u0000b\":[1],\"\":[1]", "section_not_read",
+         "other", 1U},
+        {"\"" LONG_NAME "1234567\":[1]", "section_not_read",
+         LONG_NAME "12...", 1U},
+        {"\"_" LONG_NAME "1234567\":[1]", "section_not_read", NULL, 0U},
+        {"\"pin_table\":[{\"_edited\":true}]", "row_edited_by_hand",
+         "pin_table[0]", 1U},
+        {"\"recommended_operating_conditions\":[{\"max\":1},{\"max\":2,"
+         "\"_origin\":\"user\"}]", "row_edited_by_hand",
+         "recommended_operating_conditions[1]", 1U},
+        {"\"package_information\":[" CASE_ROW("\"A\"", ",\"_edited\":true") ","
+         DEVICE_ROW("\"A\"", ",\"_edited\":false,\"_origin\":\"workbook\"")
+         ",{\"name\":\"Land Pattern\",\"_edited\":true}]", "row_edited_by_hand",
+         "package_information[0]", 1U},
+        {"\"ordering_information\":[{\"Part Number\":\"CPR330QN\",\"_edited\":"
+         "true},{\"Part Number\":\"CPR330\",\"_edited\":true}]",
+         "row_edited_by_hand", "ordering_information", 1U}};
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const SectionCase *item = &cases[i];
+        (void)snprintf(g_text, sizeof g_text,
+                       "{\"metadata\":{},\"param_data\":{%s}}", item->members);
+        bool done = (bool)(convert(g_text) == NULL);
+        check_cond(state, done && count_code(item->code, NULL) == item->count,
+                   item->members);
+        check_cond(state, done && (item->count == 0U
+                   || count_code(item->code, item->subject) == 1U),
+                   item->members);
+    }
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{},"
+        "\"package_dimensions\":[{\"k\":\"x\",\"_edited\":true},"
+        "{\"k\":\"package:pitch\",\"_edited\":true}]}") == NULL
+        && count_code("row_edited_by_hand", NULL) == 1U
+        && count_code("row_edited_by_hand", "package_dimensions[1]") == 1U,
+        "a changed dimension");
+}
+
+/* A name that only the metadata has is not one of two names. */
+static void test_single_name(TestState *state)
+{
+    check_cond(state, convert("{\"metadata\":{\"package\":\"QFN8\"},"
+        "\"param_data\":{}}") == NULL
+        && count_code("package_name_other", "QFN8") == 1U, "one package name");
+    for (size_t i = 0U; i < g_import.findings.stored; ++i) {
+        const CpImportFinding *item = &g_import.findings.items[i];
+        check_cond(state, strstr(item->message, "two different package") == NULL,
+                   "no second package name");
+    }
+}
+
+/* Many sections and many gaps of pins do not hide the first notices. */
+static void test_full_notices(TestState *state)
+{
+    static const size_t counts[] = {39U, 40U, 41U, 200U};
+    for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
+        size_t at = (size_t)snprintf(g_text, sizeof g_text, "%s",
+            "{\"metadata\":{},\"param_data\":{\"package_information\":["
+            CASE_ROW("\"SOIC-8\"", "") "," DEVICE_ROW("\"DDA\"", "") "],");
+        for (size_t k = 0U; k < counts[i]; ++k) {
+            at += (size_t)snprintf(&g_text[at], sizeof g_text - at,
+                                   "\"a%zu\":[1],", k);
+        }
+        at += (size_t)snprintf(&g_text[at], sizeof g_text - at, "%s",
+                               "\"pin_table\":[{}");
+        for (size_t k = 0U; k < 200U; ++k) {
+            at += (size_t)snprintf(&g_text[at], sizeof g_text - at, "%s",
+                                   ",{}");
+        }
+        (void)snprintf(&g_text[at], sizeof g_text - at, "%s", "]}}");
+        size_t named = counts[i] < 40U ? counts[i] : 40U;
+        check_cond(state, convert(g_text) == NULL
+                   && g_import.findings.count > g_import.findings.stored
+                   && count_code("package_name_other", "DDA") == 1U
+                   && count_code("section_not_read", "a0") == 1U
+                   && count_code("section_not_read", "other")
+                       == (counts[i] > 40U ? 1U : 0U)
+                   && count_code("section_not_read", NULL)
+                       == named + (counts[i] > 40U ? 1U : 0U),
+                   "full findings keep the first notices");
+    }
+}
+
+typedef struct {
     const char *rows;
     size_t notices;
 } LimitCase;
@@ -1407,6 +1510,9 @@ int main(void)
     test_supply_types(&state);
     test_package_names(&state);
     test_other_names(&state);
+    test_sections(&state);
+    test_single_name(&state);
+    test_full_notices(&state);
     test_open_limits(&state);
     test_output_error(&state);
     test_refusals(&state);
