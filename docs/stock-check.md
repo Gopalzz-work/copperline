@@ -43,9 +43,11 @@ A request is JSON with the schema `copperline.stock-request.v1`. See [the exampl
 | `items[].manufacturer`, `orderable_id`, `package` | The exact part. Use the texts that the response uses. |
 | `items[].quantity_per_board` | At least 1 |
 | `items[].provider_part_id` | Optional. The part number of the provider. |
-| `items[].references` | Optional. Reference designators, only for the report. |
+| `items[].references` | Optional. The reference designator of each part on one board. Their number must be `quantity_per_board`. |
 
-The requested quantity is `build_quantity` multiplied by `quantity_per_board`. It does not include assembly attrition or spare parts. Copperline does not compare the number of references with `quantity_per_board`.
+The requested quantity is `build_quantity` multiplied by `quantity_per_board`. It does not include assembly attrition or spare parts.
+
+If an item has `references`, a different number of references is `reference_count_mismatch`, and a reference that the request already has is `duplicate_reference`. Both are invalid input, because a quantity that is too small hides a shortage. Copperline compares references byte for byte and does not read a range: `R1-R4` is one reference. An item without `references` has no such check.
 
 Put each part in one item only. Two items with the same manufacturer, orderable ID and package, or with the same `provider_part_id`, are invalid input. Separate verdicts would hide a combined shortage.
 
@@ -81,7 +83,8 @@ Leave out an optional member if the provider does not state it. The report then 
 
 - An unknown, repeated or malformed member makes the file invalid (exit 2). `error.path` names the first one.
 - A whole number has digits only, and its largest value is 9007199254740991. A sign, a fraction and an exponent are refused. A requested quantity above this value is `quantity_overflow`.
-- A text has 1 to 127 bytes and no control character. A reference has at most 31 bytes.
+- A text has 1 to 127 bytes. A reference has at most 31 bytes.
+- A text has no control character (U+0000 to U+001F, U+007F to U+009F), no line or paragraph separator (U+2028, U+2029) and no character that sets the text direction (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069). They can make two different parts look the same. Other characters are accepted, for example `µ` and a no-break space.
 - `unit_price` has 1 to 12 digits and optionally a point with 1 to 8 digits.
 - A time has the form `YYYY-MM-DDTHH:MM:SSZ` in UTC, for the years 1970 to 9999. A leap second is refused.
 - One file has at most 262144 bytes, 2048 references, 512 parts and 4096 price breaks. The [JSON budgets](../engine/src/json_tree.h) also apply.

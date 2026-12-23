@@ -261,6 +261,36 @@ file(WRITE "${stock}/large.json" "${text}${spaces}")
 file(READ "${stock}/sufficient.json" text)
 string(REPLACE "\"stock\": 400" "\"stock\": -400" negative "${text}")
 file(WRITE "${stock}/negative.json" "${negative}")
+
+# References that do not agree with the quantity hide a shortage. Characters
+# that a person cannot see hide a difference between two parts.
+file(READ "${request}" text)
+string(REPLACE "\"quantity_per_board\": 4" "\"quantity_per_board\": 1" changed
+  "${text}")
+file(WRITE "${stock}/reference-count.json" "${changed}")
+cp_stock_refuse("too small quantity" reference_count_mismatch
+  "${stock}/reference-count.json" ${sufficient} ${as_of})
+cp_json_assert_eq("${out}" "items[0].references" "reference path" error path)
+string(REPLACE "\"U1\"" "\"R4\"" changed "${text}")
+file(WRITE "${stock}/reference-twice.json" "${changed}")
+cp_stock_refuse("reference in two items" duplicate_reference
+  "${stock}/reference-twice.json" ${sufficient} ${as_of})
+cp_json_assert_eq("${out}" "items[1].references[0]" "second reference"
+  error path)
+foreach(code IN ITEMS 0080 009f 061c 200e 200f 2028 2029 202a 202e 2066 2069)
+  string(REPLACE "CPR-0603-10K" "CPR-0603-10K\\u${code}" changed "${text}")
+  file(WRITE "${stock}/hidden-request.json" "${changed}")
+  file(READ "${stock}/sufficient.json" changed)
+  string(REPLACE "CPR-0603-10K" "CPR-0603-10K\\u${code}" changed "${changed}")
+  file(WRITE "${stock}/hidden-response.json" "${changed}")
+  cp_stock_refuse("request with U+${code}" invalid_value
+    "${stock}/hidden-request.json" ${sufficient} ${as_of})
+  cp_json_assert_eq("${out}" "items[0].orderable_id" "U+${code}" error path)
+  cp_stock_refuse("response with U+${code}" invalid_value "${request}"
+    --response "${stock}/hidden-response.json" ${as_of})
+  cp_json_assert_eq("${out}" "results[0].query.orderable_id" "U+${code}"
+    error path)
+endforeach()
 cp_stock_refuse("overflow" quantity_overflow "${stock}/overflow.json")
 cp_json_assert_eq("${out}" "items[0]" "overflow path" error path)
 cp_stock_refuse("no items" empty_list "${stock}/no-items.json" ${sufficient})

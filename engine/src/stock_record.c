@@ -106,7 +106,36 @@ static bool known_members(const Loader *l, int object, const char *const *keys,
     return true;
 }
 
-/* A text has at least one byte and no control character. */
+/* True if the character at text is invisible or changes the order of the text
+ * around it: U+0080 to U+009F, U+061C, U+200E, U+200F, U+2028 to U+202E and
+ * U+2066 to U+2069. The JSON reader accepts only correct UTF-8, so each first
+ * byte is a first byte here. A zero byte ends each comparison. */
+static bool hidden_character(const char *text)
+{
+    unsigned char lead = (unsigned char)text[0];
+    if (lead != 0xC2U && lead != 0xD8U && lead != 0xE2U) {
+        return false;
+    }
+    unsigned char next = (unsigned char)text[1];
+    if (lead == 0xC2U) {
+        return (bool)(next >= 0x80U && next <= 0x9FU);
+    }
+    if (lead == 0xD8U) {
+        return (bool)(next == 0x9CU);
+    }
+    if (next != 0x80U && next != 0x81U) {
+        return false;
+    }
+    unsigned char last = (unsigned char)text[2];
+    if (next == 0x81U) {
+        return (bool)(last >= 0xA6U && last <= 0xA9U);
+    }
+    return (bool)(last == 0x8EU || last == 0x8FU
+                  || (last >= 0xA8U && last <= 0xAEU));
+}
+
+/* A text has at least one byte, no control character and no character that
+ * hides a difference. */
 static bool copy_text(const Loader *l, int node, char *out, size_t cap)
 {
     if (kind_of(l, node, CP_JSON_TOKEN_STRING) == NULL) {
@@ -116,7 +145,8 @@ static bool copy_text(const Loader *l, int node, char *out, size_t cap)
     bool plain = (bool)(text[0] != '\0');
     for (size_t i = 0U; text[i] != '\0'; ++i) {
         unsigned char c = (unsigned char)text[i];
-        plain = (bool)(plain && c >= 32U && c != 127U);
+        plain = (bool)(plain && c >= 32U && c != 127U
+                       && !hidden_character(&text[i]));
     }
     if (!plain) {
         return fail(l, node, "invalid_value");
@@ -243,6 +273,20 @@ static bool load_identity(const Loader *l, int object, CpStockIdentity *out)
 
 /* Request */
 
+/* The last reference of the request must be new. */
+static bool new_reference(const CpStockRequest *request)
+{
+    const char *last = request->references[request->reference_count];
+    for (size_t i = 0U; i < request->reference_count; ++i) {
+        if (cp_text_is(request->references[i], last)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Each reference is one part on the board. A quantity that does not agree with
+ * them could hide a shortage. */
 static bool load_references(const Loader *l, int object, CpStockRequest *request,
                             CpStockItem *item)
 {
@@ -264,11 +308,15 @@ static bool load_references(const Loader *l, int object, CpStockRequest *request
                        (size_t)CP_STOCK_REFERENCE_CAP)) {
             return false;
         }
+        if (!new_reference(request)) {
+            return fail(l, child, "duplicate_reference");
+        }
         request->reference_count++;
         item->reference_count++;
         child = cp_json_tree_node(l->tree, child)->next;
     }
-    return true;
+    return (uint64_t)item->reference_count == item->quantity_per_board
+        ? true : fail(l, array, "reference_count_mismatch");
 }
 
 static bool same_item(const CpStockItem *a, const CpStockItem *b)

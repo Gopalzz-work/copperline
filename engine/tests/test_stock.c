@@ -165,6 +165,7 @@ static void test_clock(TestState *state)
 #define ITEM "{\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\",\"quantity_per_board\":2}"
 #define ITEM_WITH(more) "{\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\",\"quantity_per_board\":2," more "}"
 #define REQUEST(build, items) "{\"schema\":\"copperline.stock-request.v1\",\"build_quantity\":" build ",\"items\":[" items "]}"
+#define OTHER_WITH(quantity, references) "{\"manufacturer\":\"M\",\"orderable_id\":\"P2\",\"package\":\"K\",\"quantity_per_board\":" quantity ",\"references\":" references "}"
 #define QUERY "\"query\":{\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\"}"
 #define PART(more) "{\"provider_part_id\":\"C\",\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\"," more "}"
 #define PARTS(parts) "{" QUERY ",\"status\":\"ok\",\"parts\":[" parts "]}"
@@ -261,6 +262,16 @@ static void test_bad_requests(TestState *state)
          "malformed_field", "items[0].references[1]"},
         {REQUEST("1", ITEM_WITH("\"references\":[\"R12345678901234567890123456789012\"]")),
          "limit_exceeded", "items[0].references[0]"},
+        {REQUEST("1", ITEM_WITH("\"references\":[]")),
+         "reference_count_mismatch", "items[0].references"},
+        {REQUEST("1", ITEM_WITH("\"references\":[\"R1\"]")),
+         "reference_count_mismatch", "items[0].references"},
+        {REQUEST("1", ITEM_WITH("\"references\":[\"R1\",\"R2\",\"R3\"]")),
+         "reference_count_mismatch", "items[0].references"},
+        {REQUEST("1", ITEM_WITH("\"references\":[\"R1\",\"R1\"]")),
+         "duplicate_reference", "items[0].references[1]"},
+        {REQUEST("1", ITEM_WITH("\"references\":[\"R1\",\"R2\"]") "," OTHER_WITH("1", "[\"R2\"]")),
+         "duplicate_reference", "items[1].references[0]"},
         {REQUEST("1", ITEM "," ITEM), "duplicate_item", "items[1]"},
         {REQUEST("1", ITEM "," ITEM_WITH("\"provider_part_id\":\"C\"")),
          "duplicate_item", "items[1]"},
@@ -271,6 +282,150 @@ static void test_bad_requests(TestState *state)
         expect_bad(state, &files[i], loaded,
                    (bool)(g_check.request.item_count == 0U
                           && g_check.request.hash[0] == '\0'));
+    }
+}
+
+/* If an item has references, their number is the quantity for each board, and
+ * the request has each reference one time. Without references there is no
+ * number to compare. */
+static void test_references(TestState *state)
+{
+    bool same = true;
+    for (unsigned at = 0U; at < 5U * 5U * 5U * 2U; ++at) {
+        unsigned quantity = at % 5U + 1U;
+        unsigned first = at / 5U % 5U;
+        unsigned second = at / 25U % 5U;
+        bool repeat = at >= 125U;
+        char names[2][64] = {{0}};
+        const unsigned lengths[2] = {first, second};
+        for (unsigned i = 0U; i < 2U; ++i) {
+            for (unsigned k = 0U; k < lengths[i]; ++k) {
+                size_t used = strlen(names[i]);
+                (void)snprintf(&names[i][used], sizeof names[i] - used,
+                               "%s\"%c%u\"", k == 0U ? "" : ",",
+                               i == 0U || repeat ? 'R' : 'C', k + 1U);
+            }
+        }
+        (void)snprintf(g_other, sizeof g_other,
+            REQUEST("1", OTHER_WITH("%u", "[%s]") "," "{\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\",\"quantity_per_board\":2,\"references\":[%s]}"),
+            quantity, names[0], names[1]);
+        bool expected = (bool)(first == quantity && second == 2U && !repeat);
+        same = (bool)(same && load_request(g_other) == expected);
+    }
+    check_cond(state, same, "references agree with the quantity");
+    check_cond(state, load_request(REQUEST("1", ITEM_WITH("\"references\":[\"R1\",\"r1\"]"))),
+               "references with a different letter case");
+    check_cond(state, load_request(REQUEST("1", ITEM))
+                   && g_check.request.items[0].reference_count == 0U,
+               "an item without references");
+}
+
+/* The rule for one character, from its number and not from its bytes. */
+static bool shown(unsigned long code)
+{
+    bool control = (bool)(code < 0x20UL || (code >= 0x7FUL && code <= 0x9FUL));
+    bool hidden = (bool)(code == 0x61CUL || code == 0x200EUL || code == 0x200FUL
+                         || (code >= 0x2028UL && code <= 0x202EUL)
+                         || (code >= 0x2066UL && code <= 0x2069UL));
+    return (bool)(!control && !hidden);
+}
+
+/* Write one character as UTF-8. */
+static void encode(char out[4], unsigned long code)
+{
+    memset(out, 0, 4U);
+    if (code < 0x80UL) {
+        out[0] = (char)code;
+    } else if (code < 0x800UL) {
+        out[0] = (char)(0xC0UL | code >> 6U);
+        out[1] = (char)(0x80UL | (code & 0x3FUL));
+    } else {
+        out[0] = (char)(0xE0UL | code >> 12U);
+        out[1] = (char)(0x80UL | (code >> 6U & 0x3FUL));
+        out[2] = (char)(0x80UL | (code & 0x3FUL));
+    }
+}
+
+static bool refused_text(bool loaded, const char *path)
+{
+    return (bool)(!loaded && strcmp(g_error.reason, "invalid_value") == 0
+                  && strcmp(g_error.path, path) == 0);
+}
+
+/* Each character of U+0001 to U+2100 as an escape, and in the three positions
+ * of a text. The next test changes the field. */
+static void test_characters(TestState *state)
+{
+    bool same = true;
+    for (unsigned long code = 1UL; code <= 0x2100UL; ++code) {
+        char value[16];
+        switch (code % 3UL) {
+        case 0UL:
+            (void)snprintf(value, sizeof value, "\\u%04lxP", code);
+            break;
+        case 1UL:
+            (void)snprintf(value, sizeof value, "P\\u%04lxP", code);
+            break;
+        default:
+            (void)snprintf(value, sizeof value, "P\\u%04lx", code);
+            break;
+        }
+        (void)snprintf(g_other, sizeof g_other,
+            REQUEST("1", "{\"manufacturer\":\"M\",\"orderable_id\":\"%s\",\"package\":\"K\",\"quantity_per_board\":1}"),
+            value);
+        bool loaded = load_request(g_other);
+        if (loaded != shown(code)
+            || (!loaded && !refused_text(loaded, "items[0].orderable_id"))) {
+            same = false;
+            (void)fprintf(stderr, "  character U+%04lX\n", code);
+        }
+    }
+    check_cond(state, same, "each character of U+0001 to U+2100");
+}
+
+/* The edges of each range, as bytes, in each text of both files. */
+static void test_text_fields(TestState *state)
+{
+    static const unsigned long codes[] = {0x7EUL, 0x7FUL, 0x80UL, 0x85UL,
+        0x9FUL, 0xA0UL, 0xB5UL, 0x61BUL, 0x61CUL, 0x61DUL, 0x200DUL, 0x200EUL,
+        0x200FUL, 0x2010UL, 0x2027UL, 0x2028UL, 0x2029UL, 0x202AUL, 0x202EUL,
+        0x202FUL, 0x2065UL, 0x2066UL, 0x2069UL, 0x206AUL, 0x20ACUL, 0x3BCUL,
+        0xFF21UL};
+    static const char request[] = REQUEST("1", "{\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\",\"quantity_per_board\":1,\"provider_part_id\":\"C%s\",\"references\":[\"R%s\"]}");
+    static const char response[] = RESPONSE("{\"query\":{\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\"},\"status\":\"ok\",\"parts\":[{\"provider_part_id\":\"C%s\",\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\",\"stock\":1,\"assembly_type\":\"b%s\"}]}");
+    static const char *const request_paths[] = {"items[0].manufacturer",
+        "items[0].orderable_id", "items[0].package",
+        "items[0].provider_part_id", "items[0].references[0]"};
+    static const char *const response_paths[] = {
+        "results[0].query.manufacturer", "results[0].query.orderable_id",
+        "results[0].query.package", "results[0].parts[0].provider_part_id",
+        "results[0].parts[0].manufacturer", "results[0].parts[0].orderable_id",
+        "results[0].parts[0].package", "results[0].parts[0].assembly_type"};
+    for (size_t i = 0U; i < sizeof codes / sizeof codes[0]; ++i) {
+        char text[4];
+        encode(text, codes[i]);
+        bool same = true;
+        for (size_t at = 0U; at < 5U; ++at) {
+            const char *f[5] = {"", "", "", "", ""};
+            f[at] = text;
+            (void)snprintf(g_other, sizeof g_other, request, f[0], f[1], f[2],
+                           f[3], f[4]);
+            bool loaded = load_request(g_other);
+            same = (bool)(same && (shown(codes[i]) ? loaded
+                              : refused_text(loaded, request_paths[at])));
+        }
+        for (size_t at = 0U; at < 8U; ++at) {
+            const char *f[8] = {"", "", "", "", "", "", "", ""};
+            f[at] = text;
+            (void)snprintf(g_other, sizeof g_other, response, f[0], f[1], f[2],
+                           f[3], f[4], f[5], f[6], f[7]);
+            bool loaded = load_response(g_other);
+            same = (bool)(same && (shown(codes[i]) ? loaded
+                              : refused_text(loaded, response_paths[at])));
+        }
+        char label[48];
+        (void)snprintf(label, sizeof label, "U+%04lX in each text", codes[i]);
+        check_cond(state, same, label);
     }
 }
 
@@ -423,13 +578,14 @@ static bool request_with(unsigned items, unsigned references)
     say(&b, "{\"schema\":\"copperline.stock-request.v1\",\"build_quantity\":1,\"items\":[");
     for (unsigned i = 0U; i < items; ++i) {
         say(&b, i == 0U ? "" : ",");
-        add(&b, "{\"manufacturer\":\"M\",\"package\":\"K\",\"quantity_per_board\":1,\"orderable_id\":\"P", i);
-        say(&b, "\",\"references\":[");
+        add(&b, "{\"manufacturer\":\"M\",\"package\":\"K\",\"orderable_id\":\"P", i);
+        add(&b, "\",\"quantity_per_board\":",
+            i == 0U && references > 0U ? references : 1U);
         for (unsigned k = 0U; i == 0U && k < references; ++k) {
-            add(&b, k == 0U ? "\"R" : ",\"R", k);
-            say(&b, "\"");
+            add(&b, k == 0U ? ",\"references\":[\"R" : ",\"R", k);
+            say(&b, k + 1U == references ? "\"]" : "\"");
         }
-        say(&b, "]}");
+        say(&b, "}");
     }
     say(&b, "]}");
     return (bool)(!b.failed && load_request(g_text));
@@ -842,6 +998,9 @@ int main(void)
     test_time_calendar(&state);
     test_clock(&state);
     test_bad_requests(&state);
+    test_references(&state);
+    test_characters(&state);
+    test_text_fields(&state);
     test_bad_responses(&state);
     test_prices(&state);
     test_limits(&state);

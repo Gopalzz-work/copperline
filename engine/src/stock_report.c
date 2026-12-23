@@ -210,7 +210,7 @@ static void write_not_checked(CpJsonWriter *w, const CpStockCheck *check)
     write_limit(w, "attrition",
         "The requested quantity does not include assembly attrition or spare parts.");
     write_limit(w, "references",
-        "The number of references was not compared with quantity_per_board.");
+        "The references and the quantities were not compared with a design.");
     if (check->has_response) {
         write_limit(w, "response_source",
             "The response file states its provider, origin and time. Copperline did not verify them.");
