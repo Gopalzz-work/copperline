@@ -1,0 +1,198 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPB500D",
+  "source": {
+    "title": "CPB500D synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "SOIC-10",
+    "terminal_count": 10,
+    "pitch_mm": 1.27,
+    "body_mm": [
+      6.2,
+      3.9
+    ],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.9",
+    "footprints": "10.0.9"
+  },
+  "symbols": {
+    "names": [],
+    "generic": []
+  },
+  "footprint": "Copperline_Packages:SOIC10",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "OUT1",
+      "symbol_names": [
+        ""
+      ],
+      "type": "open_collector",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "IN1+",
+      "symbol_names": [
+        "+"
+      ],
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    },
+    {
+      "number": "3",
+      "function": "IN1-",
+      "symbol_names": [
+        "-"
+      ],
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "3"
+      ]
+    },
+    {
+      "number": "4",
+      "function": "V-",
+      "type": "power_in",
+      "unit": 3,
+      "polarity": "negative",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "4"
+      ]
+    },
+    {
+      "number": "5",
+      "function": "IN2+",
+      "symbol_names": [
+        "+"
+      ],
+      "type": "input",
+      "unit": 2,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "5"
+      ]
+    },
+    {
+      "number": "6",
+      "function": "IN2-",
+      "symbol_names": [
+        "-"
+      ],
+      "type": "input",
+      "unit": 2,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "6"
+      ]
+    },
+    {
+      "number": "7",
+      "function": "OUT2",
+      "symbol_names": [
+        ""
+      ],
+      "type": "open_collector",
+      "unit": 2,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "7"
+      ]
+    },
+    {
+      "number": "8",
+      "function": "V+",
+      "type": "power_in",
+      "unit": 3,
+      "polarity": "positive",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "8"
+      ]
+    },
+    {
+      "number": "9",
+      "function": "EN2",
+      "type": "input",
+      "unit": 2,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "9"
+      ]
+    },
+    {
+      "number": "10",
+      "function": "EN1",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "10"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "min": 3,
+        "max": 30,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "max": 32,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

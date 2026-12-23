@@ -10,6 +10,7 @@ typedef enum {
     CP_STATUS_OK = 0,
     CP_STATUS_INTERNAL = 1,
     CP_STATUS_INPUT = 2,
+    CP_STATUS_GATE = 3,
     CP_STATUS_SCOPE = 4,
     CP_STATUS_TOOL = 5,
     CP_STATUS_TIMEOUT = 6,
@@ -21,7 +22,7 @@ typedef struct {
     char category[24];
     char reason[40];
     char message[CP_ERROR_CAP];
-    char recovery[CP_ERROR_CAP];
+    char recovery[CP_RECOVERY_CAP];
 } CpError;
 
 /* Append-only text builder with an explicit full-buffer state. */

@@ -1,4 +1,5 @@
 #include "sexpr.h"
+#include "status.h"
 #include "text.h"
 
 typedef enum {
@@ -22,7 +23,7 @@ typedef enum {
 } SpPowerKind;
 
 typedef struct {
-    char name[CP_LIB_ID_CAP];
+    char name[CP_SHEET_ID_CAP];
     unsigned char kind;
 } SpPowerDef;
 
@@ -33,6 +34,7 @@ typedef struct {
     size_t len;
     size_t pos;
     size_t tokens;
+    size_t max_tokens;
     unsigned depth;
     CpSexprStatus error;
     SpPowerDef *power_defs;
@@ -45,6 +47,7 @@ typedef struct {
     const char *name;
     char *out;
     size_t cap;
+    CpTextRule rule;
 } PropTarget;
 
 enum {
@@ -70,7 +73,7 @@ typedef struct {
 
 typedef struct {
     ParsedPart part;
-    char instance_ref[CP_NAME_CAP];
+    char instance_ref[CP_TEXT_CAP];
     unsigned instance_unit;
     bool bound;
 } SymbolBuild;
@@ -116,7 +119,8 @@ static bool sp_string_end(Sp *p, SpToken *token, size_t pos)
 static bool sp_string_step_ok(const Sp *p, size_t *pos)
 {
     char c = p->text[*pos];
-    if ((unsigned char)c < 32U) {
+    /* KiCad writes a tab in a text without an escape. */
+    if ((unsigned char)c < 32U && c != '\t') {
         return false;
     }
     if (c == '\\') {
@@ -211,7 +215,7 @@ static bool sp_next(Sp *p, SpToken *token)
         token->len = 0U;
         return true;
     }
-    if (p->tokens >= CP_MAX_TOKENS) {
+    if (p->tokens >= p->max_tokens) {
         p->error = CP_SEXPR_TOKENS;
         return false;
     }
@@ -246,11 +250,6 @@ static bool sp_atom_is(const Sp *p, const SpToken *token, const char *word)
     return (bool)(word[i] == '\0' && i == token->len);
 }
 
-static bool sp_char_ok(char c)
-{
-    return (bool)((unsigned char)c >= 32U && (unsigned char)c <= 126U && c != '"');
-}
-
 static bool sp_escape_value(char e, char *out)
 {
     if (e == '"') {
@@ -276,54 +275,73 @@ static bool sp_escape_value(char e, char *out)
     return false;
 }
 
-static bool sp_text_char(Sp *p, const SpToken *token, size_t *index, char *out)
+/* Decode one character. Return false for an escape that KiCad does not use. */
+static bool sp_text_char(const char *text, size_t *index, size_t end, char *out)
 {
-    size_t i = *index;
-    size_t end = token->start + token->len;
-    char c = p->text[i];
-    if (c == '\\') {
-        if (i + 1U >= end) {
-            p->error = CP_SEXPR_FIELD;
-            return false;
-        }
-        i++;
-        if (!sp_escape_value(p->text[i], &c)) {
-            p->error = CP_SEXPR_FIELD;
-            return false;
-        }
+    *out = text[*index];
+    if (*out != '\\') {
+        return true;
     }
-    *index = i;
-    *out = c;
-    return true;
+    (*index)++;
+    return (bool)(*index < end && sp_escape_value(text[*index], out));
 }
 
-static bool sp_token_text(Sp *p, const SpToken *token, char *out, size_t cap)
+static CpSexprStatus sp_decode(const char *text, const SpToken *token, char *out,
+                               size_t cap)
+{
+    size_t used = 0U;
+    size_t end = token->start + token->len;
+    for (size_t i = token->start; i < end; ++i) {
+        if (used + 1U >= cap) {
+            out[0] = '\0';
+            return CP_SEXPR_LIMIT;
+        }
+        if (!sp_text_char(text, &i, end, &out[used])) {
+            out[0] = '\0';
+            return CP_SEXPR_FIELD;
+        }
+        used++;
+    }
+    out[used] = '\0';
+    return CP_SEXPR_OK;
+}
+
+static bool sp_token_read(Sp *p, const SpToken *token, char *out, size_t cap,
+                          CpTextRule rule)
 {
     if (token->kind != SP_STRING || out == NULL || cap == 0U) {
         p->error = CP_SEXPR_FIELD;
         return false;
     }
-    size_t used = 0U;
-    size_t end = token->start + token->len;
-    out[0] = '\0';
-    for (size_t i = token->start; i < end; ++i) {
-        char c = 0;
-        if (!sp_text_char(p, token, &i, &c)) {
-            return false;
-        }
-        if (!sp_char_ok(c)) {
-            p->error = CP_SEXPR_FIELD;
-            return false;
-        }
-        if (used + 1U >= cap) {
-            p->error = CP_SEXPR_LIMIT;
-            return false;
-        }
-        out[used] = c;
-        used++;
-        out[used] = '\0';
+    CpSexprStatus status = sp_decode(p->text, token, out, cap);
+    if (status == CP_SEXPR_OK && !cp_text_clean(out, cap, rule)) {
+        status = CP_SEXPR_FIELD;
+    }
+    if (status != CP_SEXPR_OK) {
+        p->error = status;
+        return false;
     }
     return true;
+}
+
+static bool sp_token_text(Sp *p, const SpToken *token, char *out, size_t cap)
+{
+    return sp_token_read(p, token, out, cap, CP_TEXT_NAME);
+}
+
+/* Compare the decoded text. A property name can have any length. */
+static bool sp_token_equals(const Sp *p, const SpToken *token, const char *word)
+{
+    size_t used = 0U;
+    size_t end = token->start + token->len;
+    for (size_t i = token->start; i < end; ++i) {
+        char c = '\0';
+        if (!sp_text_char(p->text, &i, end, &c) || c == '\0' || c != word[used]) {
+            return false;
+        }
+        used++;
+    }
+    return (bool)(word[used] == '\0');
 }
 
 static bool sp_token_uint(Sp *p, const SpToken *token, unsigned *value)
@@ -396,7 +414,7 @@ static int skip_step(Sp *p, unsigned *nested, const SpToken *token)
 static bool skip_to_group_end(Sp *p)
 {
     unsigned nested = 0U;
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -414,11 +432,12 @@ static bool skip_to_group_end(Sp *p)
 }
 
 static bool property_value(Sp *p, PropTarget *targets, size_t count,
-                           const char *name, const SpToken *value)
+                           const SpToken *name, const SpToken *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < count; ++i) {
-        if (cp_text_is(name, targets[i].name)) {
-            return sp_token_text(p, value, targets[i].out, targets[i].cap);
+        if (sp_token_equals(p, name, targets[i].name)) {
+            return sp_token_read(p, value, targets[i].out, targets[i].cap,
+                                 targets[i].rule);
         }
     }
     return true;
@@ -426,20 +445,14 @@ static bool property_value(Sp *p, PropTarget *targets, size_t count,
 
 static bool parse_property(Sp *p, PropTarget *targets, size_t count)
 {
-    char name[CP_NAME_CAP];
+    SpToken name;
     SpToken token;
-    if (!sp_next(p, &token) || token.kind != SP_STRING) {
+    if (!sp_next(p, &name) || name.kind != SP_STRING
+        || !sp_next(p, &token) || token.kind != SP_STRING) {
         p->error = CP_SEXPR_MALFORMED;
         return false;
     }
-    if (!sp_token_text(p, &token, name, sizeof name)) {
-        return false;
-    }
-    if (!sp_next(p, &token) || token.kind != SP_STRING) {
-        p->error = CP_SEXPR_MALFORMED;
-        return false;
-    }
-    if (!property_value(p, targets, count, name, &token)) {
+    if (!property_value(p, targets, count, &name, &token)) {
         return false;
     }
     return skip_to_group_end(p);
@@ -607,7 +620,7 @@ static bool parse_sheet_instances(Sp *p, const char *parent_prefix, char page[16
 {
     InstState state = {0};
     inst_init(&state);
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -718,7 +731,7 @@ static bool parse_symbol_instances(Sp *p, const char *prefix, SymbolBuild *build
 {
     InstState state = {0};
     inst_init(&state);
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -744,7 +757,7 @@ static bool add_child_result(Sp *p, SheetParseResult *out, const ParsedChildShee
         p->error = CP_SEXPR_LIMIT;
         return false;
     }
-    if (!cp_copy(out->children[out->child_count].name, CP_NAME_CAP, child->name)
+    if (!cp_copy(out->children[out->child_count].name, CP_TEXT_CAP, child->name)
         || !cp_copy(out->children[out->child_count].file, CP_SHEET_FILE_CAP, child->file)
         || !cp_copy(out->children[out->child_count].uuid, CP_UUID_CAP, child->uuid)
         || !cp_copy(out->children[out->child_count].page, 16U, child->page)) {
@@ -762,9 +775,9 @@ static bool add_part_result(Sp *p, SheetParseResult *out, const ParsedPart *part
         return false;
     }
     ParsedPart *dst = &out->parts[out->part_count];
-    if (!cp_copy(dst->reference, CP_NAME_CAP, part->reference)
-        || !cp_copy(dst->value, CP_NAME_CAP, part->value)
-        || !cp_copy(dst->library_id, CP_LIB_ID_CAP, part->library_id)
+    if (!cp_copy(dst->reference, CP_TEXT_CAP, part->reference)
+        || !cp_copy(dst->value, CP_TEXT_CAP, part->value)
+        || !cp_copy(dst->library_id, CP_SHEET_ID_CAP, part->library_id)
         || !cp_copy(dst->footprint, CP_FOOTPRINT_CAP, part->footprint)
         || !cp_copy(dst->uuid, CP_UUID_CAP, part->uuid)) {
         p->error = CP_SEXPR_FIELD;
@@ -782,8 +795,8 @@ static bool add_label_result(Sp *p, SheetParseResult *out, CpLabelKind kind,
         p->error = CP_SEXPR_LIMIT;
         return false;
     }
-    if (!cp_printable(name) || !cp_copy(out->labels[out->label_count].name,
-                                        CP_NAME_CAP, name)) {
+    if (!cp_text_is_name(name) || !cp_copy(out->labels[out->label_count].name,
+                                        CP_TEXT_CAP, name)) {
         p->error = CP_SEXPR_FIELD;
         return false;
     }
@@ -810,8 +823,8 @@ static bool handle_sheet_child(Sp *p, const char *parent_prefix, ParsedChildShee
     }
     if (cp_text_is(keyword, "property")) {
         PropTarget targets[2] = {
-            {"Sheetname", child->name, CP_NAME_CAP},
-            {"Sheetfile", child->file, CP_SHEET_FILE_CAP}
+            {"Sheetname", child->name, CP_TEXT_CAP, CP_TEXT_NAME},
+            {"Sheetfile", child->file, CP_SHEET_FILE_CAP, CP_TEXT_NAME}
         };
         return parse_property(p, targets, 2U);
     }
@@ -827,7 +840,7 @@ static bool handle_sheet_child(Sp *p, const char *parent_prefix, ParsedChildShee
 static bool parse_sheet_block(Sp *p, const char *parent_prefix, SheetParseResult *out)
 {
     ParsedChildSheet child = {.name = {0}, .file = {0}, .uuid = {0}, .page = {0}};
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -950,7 +963,7 @@ static bool def_step(Sp *p, DefState *st, const SpToken *token)
 static bool parse_lib_symbol_def(Sp *p, const char *name)
 {
     DefState st = {1U, false, false, false, false};
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -981,7 +994,7 @@ static bool parse_lib_symbol_group(Sp *p, const SpToken *head)
         p->error = CP_SEXPR_MALFORMED;
         return false;
     }
-    char name[CP_LIB_ID_CAP];
+    char name[CP_SHEET_ID_CAP];
     if (!sp_token_text(p, &name_tok, name, sizeof name)) {
         return false;
     }
@@ -990,7 +1003,7 @@ static bool parse_lib_symbol_group(Sp *p, const SpToken *head)
 
 static bool parse_lib_symbols(Sp *p)
 {
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -1020,7 +1033,7 @@ static bool finish_symbol(Sp *p, SymbolBuild *build, SheetParseResult *out)
 {
     ParsedPart *part = &build->part;
     if (build->bound && build->instance_ref[0] != '\0'
-        && !cp_copy(part->reference, CP_NAME_CAP, build->instance_ref)) {
+        && !cp_copy(part->reference, CP_TEXT_CAP, build->instance_ref)) {
         p->error = CP_SEXPR_FIELD;
         return false;
     }
@@ -1057,14 +1070,14 @@ static bool handle_symbol_child(Sp *p, const char *prefix, SymbolBuild *build)
     ParsedPart *part = &build->part;
     if (cp_text_is(keyword, "property")) {
         PropTarget targets[3] = {
-            {"Reference", part->reference, CP_NAME_CAP},
-            {"Value", part->value, CP_NAME_CAP},
-            {"Footprint", part->footprint, CP_FOOTPRINT_CAP}
+            {"Reference", part->reference, CP_TEXT_CAP, CP_TEXT_NAME},
+            {"Value", part->value, CP_TEXT_CAP, CP_TEXT_FIELD},
+            {"Footprint", part->footprint, CP_FOOTPRINT_CAP, CP_TEXT_NAME}
         };
         return parse_property(p, targets, 3U);
     }
     if (cp_text_is(keyword, "lib_id")) {
-        return parse_string_group(p, part->library_id, CP_LIB_ID_CAP);
+        return parse_string_group(p, part->library_id, CP_SHEET_ID_CAP);
     }
     if (cp_text_is(keyword, "uuid")) {
         return parse_string_group(p, part->uuid, CP_UUID_CAP);
@@ -1083,7 +1096,7 @@ static bool parse_symbol_block(Sp *p, const char *prefix, SheetParseResult *out)
     SymbolBuild build = {.part = {.reference = {0}, .value = {0}, .library_id = {0}, .footprint = {0}, .uuid = {0}, .unit = 0U}, .instance_ref = {0}, .instance_unit = 0U, .bound = false};
     build.instance_unit = 0U;
     build.bound = false;
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -1110,7 +1123,7 @@ static bool parse_symbol_block(Sp *p, const char *prefix, SheetParseResult *out)
 static bool parse_label_block(Sp *p, CpLabelKind kind, SheetParseResult *out)
 {
     SpToken token;
-    char name[CP_NAME_CAP];
+    char name[CP_TEXT_CAP];
     if (!sp_next(p, &token) || token.kind != SP_STRING) {
         p->error = CP_SEXPR_MALFORMED;
         return false;
@@ -1122,6 +1135,137 @@ static bool parse_label_block(Sp *p, CpLabelKind kind, SheetParseResult *out)
         return false;
     }
     return skip_to_group_end(p);
+}
+
+static bool is_connection_item(const char *keyword)
+{
+    static const char *const items[5] = {
+        "wire", "junction", "no_connect", "bus", "bus_entry"
+    };
+    for (size_t i = 0U; i < 5U; ++i) {
+        if (cp_text_is(keyword, items[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_connection_field(const Sp *p, const SpToken *token)
+{
+    return (bool)(sp_atom_is(p, token, "pts") || sp_atom_is(p, token, "at")
+                  || sp_atom_is(p, token, "size")
+                  || sp_atom_is(p, token, "uuid"));
+}
+
+/* Read a decimal number in units of 0.0001 mm, the resolution of KiCad. Return
+ * false for other text and for a number that is out of range. */
+static bool token_position(const Sp *p, const SpToken *token, int64_t *value)
+{
+    enum { MAX_POSITION_LEN = 13, POSITION_DECIMALS = 4 };
+    const char *text = &p->text[token->start];
+    size_t i = token->len > 0U && text[0] == '-' ? 1U : 0U;
+    bool negative = (bool)(i == 1U);
+    bool point = false;
+    unsigned decimals = 0U;
+    size_t digits = 0U;
+    int64_t total = 0;
+    if (token->len > (size_t)MAX_POSITION_LEN) {
+        return false;
+    }
+    for (; i < token->len; ++i) {
+        if (text[i] == '.' && !point) {
+            point = true;
+            continue;
+        }
+        if (text[i] < '0' || text[i] > '9') {
+            return false;
+        }
+        digits++;
+        int64_t digit = (int64_t)(text[i] - '0');
+        if (decimals < (unsigned)POSITION_DECIMALS) {
+            total = total * 10 + digit;
+        } else if (decimals == (unsigned)POSITION_DECIMALS && digit >= 5) {
+            total++;
+        }
+        decimals += point ? 1U : 0U;
+    }
+    for (; decimals < (unsigned)POSITION_DECIMALS; ++decimals) {
+        total *= 10;
+    }
+    *value = negative ? -total : total;
+    return (bool)(digits > 0U);
+}
+
+static void hash_connection_token(const Sp *p, const SpToken *token,
+                                  uint64_t *hash)
+{
+    static const unsigned char separator = 0U;
+    int64_t position = 0;
+    if (token->kind == SP_LPAREN || token->kind == SP_RPAREN) {
+        cp_hash_fnv1a_text(hash, token->kind == SP_LPAREN ? "(" : ")");
+    } else if (token->kind == SP_ATOM && token_position(p, token, &position)) {
+        cp_hash_fnv1a_update(hash, (const unsigned char *)&position,
+                             sizeof position);
+    } else {
+        cp_hash_fnv1a_update(hash,
+            (const unsigned char *)&p->text[token->start], token->len);
+    }
+    cp_hash_fnv1a_update(hash, &separator, 1U);
+}
+
+typedef struct {
+    unsigned depth;
+    bool expect_head;
+    bool collect;
+    uint64_t hash;
+} ConnectionState;
+
+static void connection_step(const Sp *p, ConnectionState *st,
+                            const SpToken *token)
+{
+    if (token->kind == SP_LPAREN) {
+        st->depth++;
+        st->expect_head = true;
+    } else if (st->expect_head) {
+        st->expect_head = false;
+        if (st->depth == 2U) {
+            st->collect = is_connection_field(p, token);
+        }
+    }
+    if (st->collect) {
+        hash_connection_token(p, token, &st->hash);
+    }
+    if (token->kind == SP_RPAREN) {
+        st->depth--;
+        st->collect = (bool)(st->collect && st->depth >= 2U);
+    }
+}
+
+/* Add the position and the identity of one item. Line style and size of a dot
+ * are not a part of the connection. */
+static bool parse_connection_item(Sp *p, const char *keyword,
+                                  SheetParseResult *out)
+{
+    ConnectionState st = {1U, false, false, 14695981039346656037ULL};
+    cp_hash_fnv1a_text(&st.hash, keyword);
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        connection_step(p, &st, &token);
+        if (st.depth == 0U) {
+            out->connection_hash += st.hash;
+            out->connection_count++;
+            return true;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
 }
 
 static bool handle_top_version(Sp *p, SheetParseResult *out)
@@ -1170,6 +1314,9 @@ static bool handle_top_group(Sp *p, const char *prefix, SheetParseResult *out)
     if (cp_text_is(keyword, "hierarchical_label")) {
         return parse_label_block(p, CP_LABEL_HIERARCHICAL, out);
     }
+    if (is_connection_item(keyword)) {
+        return parse_connection_item(p, keyword, out);
+    }
     return skip_to_group_end(p);
 }
 
@@ -1197,7 +1344,8 @@ static bool collect_power_group(Sp *scan, const SpToken *token)
 static CpSexprStatus collect_power_defs(const char *text, size_t len,
                                         SpPowerDef *defs, size_t *def_count)
 {
-    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_SHEET_TOKENS, .depth = 0U,
                .error = CP_SEXPR_OK, .power_defs = defs, .power_def_count = 0U,
                .power_def_cap = SP_MAX_POWER_DEFS, .collect_defs = true};
     char keyword[64];
@@ -1207,7 +1355,7 @@ static CpSexprStatus collect_power_defs(const char *text, size_t len,
         return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
     }
     bool closed = false;
-    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS && !closed; ++step) {
         if (!sp_next(&scan, &token)) {
             return scan.error;
         }
@@ -1239,15 +1387,20 @@ static CpSexprStatus collect_power_defs(const char *text, size_t len,
 CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,
     SheetParseResult *result)
 {
-    SpPowerDef power_defs[SP_MAX_POWER_DEFS];
+    /* Too large for the stack. The engine has one thread, this function does not
+     * call itself, and power_def_count limits each read to this sheet. */
+    static SpPowerDef power_defs[SP_MAX_POWER_DEFS];
     if (text == NULL || len == 0U || symbol_prefix == NULL || result == NULL
         || result->children == NULL || result->parts == NULL || result->labels == NULL) {
         return CP_SEXPR_FIELD;
     }
+    result->connection_hash = 0U;
+    result->connection_count = 0U;
     size_t power_def_count = 0U;
     CpSexprStatus defs_status = collect_power_defs(text, len, power_defs,
                                                    &power_def_count);
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_SHEET_TOKENS, .depth = 0U,
             .error = CP_SEXPR_OK, .power_defs = power_defs,
             .power_def_count = power_def_count, .power_def_cap = SP_MAX_POWER_DEFS,
             .collect_defs = false};
@@ -1258,7 +1411,7 @@ CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_pr
         return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
     }
     bool closed = false;
-    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS && !closed; ++step) {
         if (!sp_next(&p, &token)) {
             return p.error;
         }
@@ -1319,7 +1472,8 @@ static bool header_group(Sp *p, HeaderState *state)
 CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     char uuid[CP_UUID_CAP])
 {
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_SHEET_TOKENS, .depth = 0U,
             .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
             .power_def_cap = 0U, .collect_defs = false};
     HeaderState state = {0U, {0}, false, false};
@@ -1332,7 +1486,7 @@ CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
         || !cp_text_is(keyword, "kicad_sch")) {
         return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
     }
-    for (size_t step = 0U; step < CP_MAX_TOKENS
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS
          && !(state.got_version && state.got_uuid); ++step) {
         if (!sp_next(&p, &token)) {
             return p.error;
@@ -1356,37 +1510,32 @@ CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
 
 typedef struct {
     SymbolBuild build;
-    char property_ref[CP_NAME_CAP];
+    char property_ref[CP_TEXT_CAP];
     bool has_property_ref;
     size_t value_start;
     size_t value_end;
     unsigned value_count;
-    char value_text[CP_NAME_CAP];
+    char value_text[CP_TEXT_CAP];
 } EditScan;
 
 static bool scan_edit_property(Sp *p, EditScan *scan)
 {
-    char name[CP_NAME_CAP];
     SpToken name_tok;
     SpToken value_tok;
     if (!sp_next(p, &name_tok) || name_tok.kind != SP_STRING
-        || !sp_token_text(p, &name_tok, name, sizeof name)) {
+        || !sp_next(p, &value_tok) || value_tok.kind != SP_STRING) {
         p->error = CP_SEXPR_MALFORMED;
         return false;
     }
-    if (!sp_next(p, &value_tok) || value_tok.kind != SP_STRING) {
-        p->error = CP_SEXPR_MALFORMED;
-        return false;
-    }
-    if (cp_text_is(name, "Reference")) {
+    if (sp_token_equals(p, &name_tok, "Reference")) {
         if (!sp_token_text(p, &value_tok, scan->property_ref,
                            sizeof scan->property_ref)) {
             return false;
         }
         scan->has_property_ref = true;
-    } else if (cp_text_is(name, "Value")) {
-        if (!sp_token_text(p, &value_tok, scan->value_text,
-                           sizeof scan->value_text)) {
+    } else if (sp_token_equals(p, &name_tok, "Value")) {
+        if (!sp_token_read(p, &value_tok, scan->value_text,
+                           sizeof scan->value_text, CP_TEXT_FIELD)) {
             return false;
         }
         scan->value_start = value_tok.start;
@@ -1413,7 +1562,7 @@ static bool scan_edit_child(Sp *p, const char *sheet_path, EditScan *scan)
 
 static bool scan_edit_symbol_block(Sp *p, const char *sheet_path, EditScan *scan)
 {
-    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -1437,30 +1586,48 @@ static bool scan_edit_symbol_block(Sp *p, const char *sheet_path, EditScan *scan
     return false;
 }
 
-static bool edit_resolved_reference(const EditScan *scan, char out[CP_NAME_CAP])
+static bool edit_resolved_reference(const EditScan *scan, char out[CP_TEXT_CAP])
 {
-    if (scan->build.bound) {
-        return cp_copy(out, CP_NAME_CAP, scan->build.instance_ref);
+    if (scan->build.bound && scan->build.instance_ref[0] != '\0') {
+        return cp_copy(out, CP_TEXT_CAP, scan->build.instance_ref);
     }
     if (!scan->has_property_ref) {
         out[0] = '\0';
         return true;
     }
-    return cp_copy(out, CP_NAME_CAP, scan->property_ref);
+    return cp_copy(out, CP_TEXT_CAP, scan->property_ref);
 }
+
+/* Select one symbol by its reference, or by the position of its Value when
+ * reference is NULL. */
+typedef struct {
+    const char *reference;
+    size_t value_start;
+} EditQuery;
 
 typedef struct {
     size_t matches;
     CpEditSpan candidate;
+    char reference[CP_TEXT_CAP];
     CpEditStatus status;
 } EditAccum;
 
-static void edit_record_match(const EditScan *scan, const char *reference,
+static bool edit_query_matches(const EditScan *scan, const EditQuery *query,
+                               const char *resolved)
+{
+    if (query->reference != NULL) {
+        return cp_text_is(resolved, query->reference);
+    }
+    return (bool)(scan->value_count > 0U
+                  && scan->value_start == query->value_start);
+}
+
+static void edit_record_match(const EditScan *scan, const EditQuery *query,
                               EditAccum *acc)
 {
-    char resolved[CP_NAME_CAP] = {0};
+    char resolved[CP_TEXT_CAP] = {0};
     if (!edit_resolved_reference(scan, resolved)
-        || !cp_text_is(resolved, reference)) {
+        || !edit_query_matches(scan, query, resolved)) {
         return;
     }
     acc->matches++;
@@ -1477,7 +1644,8 @@ static void edit_record_match(const EditScan *scan, const char *reference,
     }
     acc->candidate.content_start = scan->value_start;
     acc->candidate.content_end = scan->value_end;
-    if (!cp_copy(acc->candidate.old_value, CP_NAME_CAP, scan->value_text)) {
+    if (!cp_copy(acc->candidate.old_value, CP_TEXT_CAP, scan->value_text)
+        || !cp_copy(acc->reference, CP_TEXT_CAP, resolved)) {
         acc->status = CP_EDIT_ERROR;
         return;
     }
@@ -1499,9 +1667,8 @@ static bool edit_top_head(Sp *p)
     return true;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool edit_process_group(Sp *p, const char *sheet_path,
-                               const char *reference, EditAccum *acc)
+                               const EditQuery *query, EditAccum *acc)
 {
     char keyword[64];
     if (!sp_read_keyword(p, keyword)) {
@@ -1514,7 +1681,7 @@ static bool edit_process_group(Sp *p, const char *sheet_path,
     if (!scan_edit_symbol_block(p, sheet_path, &scan)) {
         return false;
     }
-    edit_record_match(&scan, reference, acc);
+    edit_record_match(&scan, query, acc);
     return true;
 }
 
@@ -1531,11 +1698,11 @@ static bool edit_top_trailing_ok(Sp *p)
     return true;
 }
 
-static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
+static bool edit_top_body(Sp *p, const char *sheet_path, const EditQuery *query,
                           EditAccum *acc)
 {
     bool closed = false;
-    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+    for (size_t step = 0U; step < CP_MAX_SHEET_TOKENS && !closed; ++step) {
         SpToken token;
         if (!sp_next(p, &token)) {
             return false;
@@ -1552,7 +1719,7 @@ static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
             p->error = CP_SEXPR_MALFORMED;
             return false;
         }
-        if (!edit_process_group(p, sheet_path, reference, acc)) {
+        if (!edit_process_group(p, sheet_path, query, acc)) {
             return false;
         }
     }
@@ -1563,24 +1730,35 @@ static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
     return edit_top_trailing_ok(p);
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static CpEditStatus scan_edit_top(Sp *p, const char *sheet_path,
-                                  const char *reference, CpEditSpan *span)
+                                  const EditQuery *query, EditAccum *acc)
 {
-    EditAccum acc = {0U, {0U, 0U, {0}}, CP_EDIT_NOT_FOUND};
-    if (!edit_top_head(p) || !edit_top_body(p, sheet_path, reference, &acc)) {
+    if (!edit_top_head(p) || !edit_top_body(p, sheet_path, query, acc)) {
         return CP_EDIT_ERROR;
     }
-    if (acc.matches > 1U) {
+    if (acc->matches > 1U) {
         return CP_EDIT_AMBIGUOUS;
     }
-    if (acc.matches == 0U) {
+    if (acc->matches == 0U) {
         return CP_EDIT_NOT_FOUND;
     }
-    if (acc.status == CP_EDIT_FOUND) {
-        *span = acc.candidate;
+    return acc->status;
+}
+
+static CpEditStatus scan_edit_text(const char *text, size_t len,
+    const char *sheet_path, const EditQuery *query, EditAccum *acc,
+    CpSexprStatus *sexpr_status)
+{
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_SHEET_TOKENS, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
+            .power_def_cap = 0U, .collect_defs = false};
+    CpEditStatus status = scan_edit_top(&p, sheet_path, query, acc);
+    if (p.error != CP_SEXPR_OK || status == CP_EDIT_ERROR) {
+        *sexpr_status = p.error != CP_SEXPR_OK ? p.error : CP_SEXPR_MALFORMED;
+        return CP_EDIT_ERROR;
     }
-    return acc.status;
+    return status;
 }
 
 CpEditStatus cp_sheet_find_value(const char *text, size_t len,
@@ -1599,48 +1777,89 @@ CpEditStatus cp_sheet_find_value(const char *text, size_t len,
     span->content_start = 0U;
     span->content_end = 0U;
     span->old_value[0] = '\0';
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
-            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
-            .power_def_cap = 0U, .collect_defs = false};
-    CpEditStatus status = scan_edit_top(&p, sheet_path, reference, span);
-    if (p.error != CP_SEXPR_OK || status == CP_EDIT_ERROR) {
-        *sexpr_status = p.error != CP_SEXPR_OK ? p.error : CP_SEXPR_MALFORMED;
+    EditQuery query = {.reference = reference, .value_start = 0U};
+    EditAccum acc = {0U, {0U, 0U, {0}}, {0}, CP_EDIT_NOT_FOUND};
+    CpEditStatus status = scan_edit_text(text, len, sheet_path, &query, &acc,
+                                         sexpr_status);
+    if (status == CP_EDIT_FOUND) {
+        *span = acc.candidate;
+    }
+    return status;
+}
+
+CpEditStatus cp_sheet_value_reference(const char *text, size_t len,
+    const char *sheet_path, size_t value_start, char reference[CP_TEXT_CAP],
+    CpSexprStatus *sexpr_status)
+{
+    if (sexpr_status == NULL) {
+        return CP_EDIT_ERROR;
+    }
+    *sexpr_status = CP_SEXPR_OK;
+    if (text == NULL || len == 0U || sheet_path == NULL || reference == NULL) {
+        *sexpr_status = CP_SEXPR_FIELD;
+        return CP_EDIT_ERROR;
+    }
+    reference[0] = '\0';
+    EditQuery query = {.reference = NULL, .value_start = value_start};
+    EditAccum acc = {0U, {0U, 0U, {0}}, {0}, CP_EDIT_NOT_FOUND};
+    CpEditStatus status = scan_edit_text(text, len, sheet_path, &query, &acc,
+                                         sexpr_status);
+    if (status == CP_EDIT_FOUND
+        && !cp_copy(reference, CP_TEXT_CAP, acc.reference)) {
         return CP_EDIT_ERROR;
     }
     return status;
 }
 
+bool cp_sheet_escape_char(char value, char out[3])
+{
+    static const char from[4] = {'"', '\\', '\n', '\r'};
+    static const char to[4] = {'"', '\\', 'n', 'r'};
+    for (size_t i = 0U; i < sizeof from; ++i) {
+        if (value == from[i]) {
+            out[0] = '\\';
+            out[1] = to[i];
+            out[2] = '\0';
+            return true;
+        }
+    }
+    out[0] = value;
+    out[1] = '\0';
+    return false;
+}
+
 static bool encode_edit_value(const char *value, char *out, size_t cap,
                               size_t *out_len)
 {
-    size_t len = 0U;
-    while (len < CP_NAME_CAP && value[len] != '\0') {
-        len++;
-    }
-    if (len == 0U || len >= CP_NAME_CAP || !cp_printable(value)) {
+    if (value[0] == '\0' || !cp_text_clean(value, CP_TEXT_CAP, CP_TEXT_FIELD)) {
         return false;
     }
-    size_t used = 0U;
-    for (size_t i = 0U; i < len; ++i) {
-        if (used + 2U >= cap) {
-            return false;
-        }
-        if (value[i] == '\\') {
-            out[used] = '\\';
-            used++;
-        }
-        out[used] = value[i];
-        used++;
+    CpText text;
+    cp_text_init(&text, out, cap);
+    for (size_t i = 0U; value[i] != '\0'; ++i) {
+        char escaped[3];
+        (void)cp_sheet_escape_char(value[i], escaped);
+        cp_text_add(&text, escaped);
     }
-    out[used] = '\0';
-    *out_len = used;
-    return true;
+    *out_len = text.len;
+    return (bool)!text.failed;
+}
+
+/* Move the bytes after the value. The ranges overlap, so a shorter value
+ * needs the first byte first and a longer value needs the last byte first. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void move_tail(char *buffer, size_t from, size_t to, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        size_t at = to < from ? i : count - 1U - i;
+        buffer[to + at] = buffer[from + at];
+    }
 }
 
 CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     const CpEditSpan *span, const char *new_value, size_t *new_len)
 {
-    char encoded[CP_NAME_CAP * 2U] = {0};
+    char encoded[CP_TEXT_CAP * 2U] = {0};
     size_t encoded_len = 0U;
     if (buffer == NULL || span == NULL || new_value == NULL || new_len == NULL
         || cap == 0U || span->content_start > span->content_end
@@ -1655,14 +1874,87 @@ CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     if (total >= cap) {
         return CP_EDIT_LIMIT;
     }
-    for (size_t i = tail; i > 0U; --i) {
-        buffer[span->content_start + encoded_len + i - 1U]
-            = buffer[span->content_end + i - 1U];
-    }
+    move_tail(buffer, span->content_end, span->content_start + encoded_len, tail);
     for (size_t i = 0U; i < encoded_len; ++i) {
         buffer[span->content_start + i] = encoded[i];
     }
     buffer[total] = '\0';
     *new_len = total;
     return CP_EDIT_FOUND;
+}
+
+_Static_assert((int)CP_SEXPR_TOKEN_EOF == (int)SP_EOF
+                   && (int)CP_SEXPR_TOKEN_OPEN == (int)SP_LPAREN
+                   && (int)CP_SEXPR_TOKEN_CLOSE == (int)SP_RPAREN
+                   && (int)CP_SEXPR_TOKEN_ATOM == (int)SP_ATOM
+                   && (int)CP_SEXPR_TOKEN_STRING == (int)SP_STRING,
+               "Public token kinds match the internal token kinds.");
+
+bool cp_sexpr_reader_init(CpSexprReader *reader, const char *text, size_t len, // NOLINT(bugprone-easily-swappable-parameters)
+                          size_t max_tokens)
+{
+    if (reader == NULL || text == NULL) {
+        return false;
+    }
+    reader->text = text;
+    reader->len = len;
+    reader->pos = 0U;
+    reader->tokens = 0U;
+    reader->max_tokens = max_tokens;
+    reader->depth = 0U;
+    reader->error = CP_SEXPR_OK;
+    return true;
+}
+
+bool cp_sexpr_reader_next(CpSexprReader *reader, CpSexprToken *token)
+{
+    if (reader == NULL || token == NULL) {
+        return false;
+    }
+    Sp p = {.text = reader->text, .len = reader->len, .pos = reader->pos,
+        .tokens = reader->tokens, .max_tokens = reader->max_tokens,
+        .depth = reader->depth, .error = reader->error, .power_defs = NULL,
+        .power_def_count = 0U, .power_def_cap = 0U, .collect_defs = false};
+    SpToken raw = {SP_EOF, 0U, 0U};
+    size_t before = reader->pos;
+    bool ok = sp_next(&p, &raw);
+    reader->pos = p.pos;
+    reader->tokens = p.tokens;
+    reader->depth = p.depth;
+    reader->error = p.error;
+    token->kind = (CpSexprTokenKind)raw.kind;
+    token->start = raw.start;
+    token->len = raw.len;
+    if (raw.kind == SP_LPAREN || raw.kind == SP_RPAREN) {
+        token->start = p.pos > before ? p.pos - 1U : before;
+        token->len = 1U;
+    }
+    return ok;
+}
+
+bool cp_sexpr_token_is(const CpSexprReader *reader, const CpSexprToken *token,
+                       const char *word)
+{
+    if (reader == NULL || token == NULL || word == NULL
+        || token->kind != CP_SEXPR_TOKEN_ATOM) {
+        return false;
+    }
+    size_t i = 0U;
+    while (i < token->len && word[i] != '\0'
+           && reader->text[token->start + i] == word[i]) {
+        i++;
+    }
+    return (bool)(i == token->len && word[i] == '\0');
+}
+
+CpSexprStatus cp_sexpr_token_text(const CpSexprReader *reader,
+                                  const CpSexprToken *token, char *out,
+                                  size_t cap)
+{
+    if (reader == NULL || token == NULL || out == NULL || cap == 0U
+        || token->kind != CP_SEXPR_TOKEN_STRING) {
+        return CP_SEXPR_FIELD;
+    }
+    const SpToken raw = {SP_STRING, token->start, token->len};
+    return sp_decode(reader->text, &raw, out, cap);
 }

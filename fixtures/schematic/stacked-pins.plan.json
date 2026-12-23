@@ -1,0 +1,61 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "stacked-pins",
+  "circuit": "stacked-pins.json",
+  "parts": [
+    {
+      "id": "memory",
+      "record": "memory.json"
+    },
+    {
+      "id": "reference",
+      "record": "reference.json"
+    },
+    {
+      "id": "controller",
+      "record": "controller.json"
+    },
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "u1",
+      "part": "memory",
+      "fitted": true
+    },
+    {
+      "component": "u2",
+      "part": "reference",
+      "fitted": true
+    },
+    {
+      "component": "u3",
+      "part": "controller",
+      "fitted": true
+    },
+    {
+      "component": "r1",
+      "part": "resistor",
+      "fitted": true
+    },
+    {
+      "component": "r2",
+      "part": "resistor",
+      "fitted": true
+    }
+  ],
+  "no_connects": [
+    "p_u3_1",
+    "p_u3_2",
+    "p_u3_6",
+    "p_u3_7",
+    "p_u3_8"
+  ],
+  "power_flags": [
+    "VDD",
+    "GND"
+  ]
+}

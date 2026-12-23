@@ -201,7 +201,7 @@ cp_assert_unchanged("${bad_newer_before}" "${bad_newer_after}"
   "newer source preservation")
 
 cp_prepare_roundtrip_project("${base}/bad-oversized-sheet")
-string(REPEAT " " 131073 pad_sheet)
+string(REPEAT " " 16777217 pad_sheet)
 file(APPEND "${base}/bad-oversized-sheet/power.kicad_sch" "${pad_sheet}")
 cp_snapshot("${base}/bad-oversized-sheet" big_sheet_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_bad4 err_bad4 res_bad4
@@ -230,7 +230,7 @@ cp_assert_unchanged("${big_pro_before}" "${big_pro_after}"
 
 cp_prepare_roundtrip_project("${base}/bad-oversized-file")
 string(REPEAT "A" 1048576 big_chunk)
-foreach(i RANGE 1 9)
+foreach(i RANGE 1 17)
   file(APPEND "${base}/bad-oversized-file/oversized.bin" "${big_chunk}")
 endforeach()
 cp_snapshot("${base}/bad-oversized-file" big_file_before)
@@ -265,6 +265,34 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_inside err_inside r
   roundtrip "${base}/project-dest" --copy "${base}/project-dest/inside-copy")
 cp_expect_error("${res_inside}" "${out_inside}" "2" "invalid_input"
   "invalid_destination" "destination inside project")
+
+# The copy must not get into the installed libraries, also when the path of the
+# installation or the path of the copy has a link.
+cp_snapshot("${base}/stub/share" libraries_before)
+set(guard_installs "${base}/stub")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "${base}/stub" "${base}/stub-link" SYMBOLIC)
+  list(APPEND guard_installs "${base}/stub-link")
+endif()
+foreach(install IN LISTS guard_installs)
+  foreach(output IN LISTS guard_installs)
+    cp_run_stub("${install}" "${base}/empty" "${base}/cwd" out err res
+      roundtrip "${base}/project-noop" --copy
+      "${output}/share/kicad/symbols/copy")
+    cp_expect_error("${res}" "${out}" "2" "invalid_input"
+      "invalid_destination" "destination in the libraries")
+  endforeach()
+endforeach()
+cp_snapshot("${base}/stub/share" libraries_after)
+cp_assert_unchanged("${libraries_before}" "${libraries_after}"
+  "destination in the libraries")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "${base}/project-noop" "${base}/project-link" SYMBOLIC)
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+    roundtrip "${base}/project-noop" --copy "${base}/project-link/copy")
+  cp_expect_error("${res}" "${out}" "2" "invalid_input"
+    "invalid_destination" "destination in the linked project")
+endif()
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
 cp_snapshot("${base}/project-dest" inside_after)
@@ -588,20 +616,20 @@ cp_assert_unchanged("${f257_before}" "${f257_after}"
 
 cp_prepare_roundtrip_project("${base}/budget-file-size")
 string(REPEAT "A" 1048576 size_chunk)
-foreach(i RANGE 1 8)
-  file(APPEND "${base}/budget-file-size/exact-8m.bin" "${size_chunk}")
+foreach(i RANGE 1 16)
+  file(APPEND "${base}/budget-file-size/exact-16m.bin" "${size_chunk}")
 endforeach()
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f8m err_f8m res_f8m
-  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-8m")
-cp_assert_eq("${res_f8m}" "0" "8 MiB file accepted (${err_f8m})")
-cp_json_assert_eq("${out_f8m}" "8" "8 MiB file count" "copy" "file_count")
-cp_assert_published("${base}/copy-file-8m" "8 MiB file")
-file(APPEND "${base}/budget-file-size/exact-8m.bin" "X")
+  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-16m")
+cp_assert_eq("${res_f8m}" "0" "16 MiB file accepted (${err_f8m})")
+cp_json_assert_eq("${out_f8m}" "8" "16 MiB file count" "copy" "file_count")
+cp_assert_published("${base}/copy-file-16m" "16 MiB file")
+file(APPEND "${base}/budget-file-size/exact-16m.bin" "X")
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f8m1 err_f8m1 res_f8m1
-  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-8m-over")
+  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-16m-over")
 cp_expect_error("${res_f8m1}" "${out_f8m1}" "2" "invalid_input" "limit_exceeded"
-  "8 MiB plus one byte refused")
-cp_assert_no_partial_output("${base}/copy-file-8m-over" "8 MiB plus one byte")
+  "16 MiB plus one byte refused")
+cp_assert_no_partial_output("${base}/copy-file-16m-over" "16 MiB plus one byte")
 
 function(cp_write_repeat_bytes path total)
   string(REPEAT "B" 1048576 unit)
@@ -621,7 +649,7 @@ endfunction()
 
 cp_prepare_roundtrip_project("${base}/budget-total")
 foreach(name big-1.bin big-2.bin big-3.bin)
-  cp_write_repeat_bytes("${base}/budget-total/${name}" 8388608)
+  cp_write_repeat_bytes("${base}/budget-total/${name}" 16777216)
 endforeach()
 file(GLOB_RECURSE total_entries LIST_DIRECTORIES false RELATIVE
   "${base}/budget-total" "${base}/budget-total/*")
@@ -630,26 +658,26 @@ foreach(rel IN LISTS total_entries)
   file(SIZE "${base}/budget-total/${rel}" entry_size)
   math(EXPR total_used "${total_used}+${entry_size}")
 endforeach()
-math(EXPR total_remaining "33554432-${total_used}")
-if(total_remaining LESS_EQUAL 0 OR total_remaining GREATER 8388608)
-  message(FATAL_ERROR "32 MiB fixture remainder is out of range: ${total_remaining}")
+math(EXPR total_remaining "67108864-${total_used}")
+if(total_remaining LESS_EQUAL 0 OR total_remaining GREATER 16777216)
+  message(FATAL_ERROR "64 MiB fixture remainder is out of range: ${total_remaining}")
 endif()
 cp_write_repeat_bytes("${base}/budget-total/adjust.bin" "${total_remaining}")
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f32m err_f32m res_f32m
-  roundtrip "${base}/budget-total" --copy "${base}/copy-total-32m")
-cp_assert_eq("${res_f32m}" "0" "32 MiB total accepted (${err_f32m})")
-cp_json_assert_eq("${out_f32m}" "11" "32 MiB total file count" "copy" "file_count")
-cp_assert_published("${base}/copy-total-32m" "32 MiB total")
+  roundtrip "${base}/budget-total" --copy "${base}/copy-total-64m")
+cp_assert_eq("${res_f32m}" "0" "64 MiB total accepted (${err_f32m})")
+cp_json_assert_eq("${out_f32m}" "11" "64 MiB total file count" "copy" "file_count")
+cp_assert_published("${base}/copy-total-64m" "64 MiB total")
 file(APPEND "${base}/budget-total/adjust.bin" "X")
 cp_snapshot("${base}/budget-total" total_over_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f32m1 err_f32m1 res_f32m1
-  roundtrip "${base}/budget-total" --copy "${base}/copy-total-32m-over")
+  roundtrip "${base}/budget-total" --copy "${base}/copy-total-64m-over")
 cp_expect_error("${res_f32m1}" "${out_f32m1}" "2" "invalid_input" "limit_exceeded"
-  "32 MiB plus one byte refused")
-cp_assert_no_partial_output("${base}/copy-total-32m-over" "32 MiB plus one byte")
+  "64 MiB plus one byte refused")
+cp_assert_no_partial_output("${base}/copy-total-64m-over" "64 MiB plus one byte")
 cp_snapshot("${base}/budget-total" total_over_after)
 cp_assert_unchanged("${total_over_before}" "${total_over_after}"
-  "32 MiB plus one byte source preservation")
+  "64 MiB plus one byte source preservation")
 
 # Cover CLI usage errors and POSIX platform error paths through the installed
 # CLI so the hosted coverage gate observes the branches users can reach.

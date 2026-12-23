@@ -1,0 +1,1 @@
+(kicad_sch (version 20260306) (generator "t") (uuid "00000000-0000-4000-8000-000000000001") (paper "A4") (hierarchical_label "P" (shape input) (at 0 0 0)) (sheet (at 1 1) (size 1 1) (uuid "00000000-0000-4000-8000-000000000002") (property "Sheetname" "A") (property "Sheetfile" "a.kicad_sch") (pin "P" input (at 0 0 0))))
