@@ -18,3 +18,4 @@
 /prototype/build*/
 /prototype/node_modules/
 /prototype/.cache/
+/adapters/tscircuit/node_modules/

@@ -715,7 +715,7 @@ static void test_space(TestState *state)
     check_cond(state, settled(), "space: device, second change");
 }
 
-/* The area of a label, as KiCad 10.0.8 draws it: the justification gives the
+/* The area of a label, as KiCad 10.0.9 draws it: the justification gives the
  * direction, and the angle gives only the axis. */
 static void test_labels(TestState *state)
 {

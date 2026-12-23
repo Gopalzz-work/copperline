@@ -128,5 +128,5 @@ The report has the schema `copperline.relayout.v1`. It gives the sheet, its inst
 | --- | --- |
 | `unit_relayout` | Blocks, groups with headings, equal distances, the order of ports, free texts, crossings, added space, label directions, locks and refusals. Defects in the copy are found. Random sheets, random groups with blocks of different heights and generated projects stay equal. Each text stays above its block, and a second change moves nothing. |
 | `installed_relayout` | The command without KiCad: each sheet of a project, other files, locks, refusals and equal output for equal input |
-| `installed_relayout_real_kicad` | KiCad 10.0.8 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
+| `installed_relayout_real_kicad` | KiCad 10.0.9 gives the same netlist and the same findings of the electrical rules check before the change, after it, and after a re-save, with open pins and an unfitted part |
 | `fuzz_replay` | The mode `relayout-sheet` changes damaged sheets and compares the connections |

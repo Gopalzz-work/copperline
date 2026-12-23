@@ -269,6 +269,20 @@ file(COPY "${base}/switch" DESTINATION "${base}/cwd")
 generate("relative" 0 switch/plan.json --output out)
 cp_schem_same_files("${base}/switch-1" "${base}/cwd/out" "relative output")
 
+# The staging directory has the name of the output and a suffix of 17 bytes, and
+# a name has at most 127 bytes. The path limit of Windows can stop a shorter one.
+if(NOT CMAKE_HOST_WIN32)
+  string(REPEAT "n" 110 name)
+  generate("name of 110 bytes" 0 "${plan}" --output "${base}/${name}")
+  cp_schem_same_files("${base}/switch-1" "${base}/${name}" "name of 110 bytes")
+  foreach(bytes IN ITEMS 111 127)
+    string(REPEAT "n" ${bytes} name)
+    refuse("name of ${bytes} bytes" 2 limit_exceeded "${base}/${name}"
+      "${plan}")
+    cp_assert_absent("${base}/${name}" "name of ${bytes} bytes")
+  endforeach()
+endif()
+
 # Inputs that cannot be joined.
 macro(changed_input name)
   file(COPY "${base}/switch/" DESTINATION "${base}/${name}")

@@ -10,3 +10,4 @@ fixtures/** -text
 fixtures/line-endings/** whitespace=cr-at-eol,-trailing-space
 # Keep saved parser inputs byte-identical, so a replay tests the same input on all hosts.
 engine/fuzz/corpus/** -text
+reference-circuits/** -text
