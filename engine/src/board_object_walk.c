@@ -13,7 +13,7 @@ static const char *const names[CP_NAME_COUNT] = {
     "generator_version", "gr_arc", "gr_bbox", "gr_circle", "gr_curve", "gr_line", "gr_poly",
     "gr_rect", "gr_text", "gr_text_box", "group", "hatch", "height", "hide", "image",
     "island_area_min", "island_removal_mode", "justify", "keep_end_layers", "keepout", "layer",
-    "layers", "leader_length", "locked", "margins", "members", "mid", "mode", "model", "module", "name",
+    "layers", "leader_length", "locked", "members", "mid", "mode", "model", "module", "name",
     "net", "net_name", "offset", "orientation", "pad", "pad_to_mask_clearance",
     "pad_to_paste_clearance", "padstack", "paper", "path", "pinfunction", "pintype", "placed",
     "placement", "plugging", "point", "polygon", "primitives", "property", "pts", "radius",

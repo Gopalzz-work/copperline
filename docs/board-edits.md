@@ -93,7 +93,7 @@ These objects have more limits:
 
 A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If a group has the UUID of another group or of a footprint, an edit of its members is refused.
 
-Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each graphic, text, track and inner group of a locked group when it saves. After such a save, unlock these members too.
+Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each member of a locked group, except a footprint, when it saves. After such a save, unlock these members too.
 
 A footprint with a locked text, graphic, zone or group cannot be replaced or deleted, because this would remove the locked part. A locked field prevents only the deletion, because it stays in a replaced footprint.
 
@@ -135,7 +135,8 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm. This is also true when only a part of such a footprint moves. A text box is a larger exception: if its letters are parallel to an axis of the board, but its footprint is not, KiCad changes the size of the box at each save. KiCad does the same with its own boards.
 - **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
 - **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
-- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, when a text box turns by an angle between two axes, when a text box with different margins on opposite sides flips, and when a text flips on a layer without a side, for example `Dwgs.User`. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
+- **Letters of an outline font.** KiCad stores their shapes in a cache. Copperline keeps the cache only when a text moves without a turn. All other edits of the text or of its footprint that can change the letters remove it: a turn, a flip, a new text, layer or line width, and the texts of a library. KiCad makes the cache again when it saves. It can also start the outline of a letter at another point then, with corners that differ by a few nanometres.
+- **Text variables.** Copperline does not calculate a variable such as `${REFERENCE}`. If an edit of a field changes the value that another text shows, KiCad draws the letters of that text again when it saves.
 - **Middle of an arc.** KiCad moves a graphic arc to the wrong side when its middle point is near an end. Copperline writes the real middle of such an arc. The arc is the same. A track arc keeps its point.
 - **Zone connections of a via.** A flip exchanges the layers in `zone_layer_connections`. KiCad keeps the old names until the next fill.
 - **Flat arcs.** An arc with a radius of 2000 mm or more is refused. KiCad would change it to a line.

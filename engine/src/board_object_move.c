@@ -18,25 +18,12 @@ typedef enum {
     TURN_PART = 1
 } Turn;
 
-/* The text around a render cache. old_draw is the angle of the letters, which
- * is not the angle of the text when KiCad keeps the text upright. half is true
- * when the letters turn by 180 degrees around the anchor. */
+/* The text that the walk is in. */
 typedef struct {
     size_t depth;
-    CpBoardPoint anchor;
-    int64_t old_draw;
-    int64_t new_draw;
-    bool half;
     /* KiCad turns an upright text of a footprint by 180 degrees when its new
      * angle is 180 degrees or more, and exchanges the sides of its anchor. */
     bool exchange;
-    bool centered;
-    /* The letters of a text box. KiCad calculates their place from the box. */
-    bool box;
-    /* The new letters are not the mirrored old ones. KiCad does not mirror the
-     * letters on a layer without a side, and does not exchange the margins of a
-     * text box, which can be different. */
-    bool redrawn;
     /* The angle of a text box that had none. */
     int64_t missing_angle;
 } TextState;
@@ -197,20 +184,6 @@ static void put_angle(Mover *mover, const PointList *list, int64_t after, Turn t
     }
 }
 
-static bool board_point(const Mover *mover, CpBoardPoint point, CpBoardPoint *out)
-{
-    if (!cp_object_motion_point(mover->motion, point, out)) {
-        return false;
-    }
-    if (mover->text.depth > 0U && mover->text.half) {
-        CpBoardPoint anchor;
-        return (bool)(cp_object_motion_point(mover->motion, mover->text.anchor, &anchor)
-            && cp_object_add_nm(anchor.x, (int64_t)anchor.x - (int64_t)out->x, &out->x)
-            && cp_object_add_nm(anchor.y, (int64_t)anchor.y - (int64_t)out->y, &out->y));
-    }
-    return true;
-}
-
 /* KiCad starts a rectangle at its top left corner. */
 static bool corner_point(const Mover *mover, bool start, CpBoardPoint *after)
 {
@@ -220,8 +193,8 @@ static bool corner_point(const Mover *mover, bool start, CpBoardPoint *after)
         /* A shape of a pad is relative to the pad. */
         first.y = -first.y;
         second.y = -second.y;
-    } else if (!board_point(mover, mover->arc_start, &first)
-               || !board_point(mover, mover->arc_end, &second)) {
+    } else if (!cp_object_motion_point(mover->motion, mover->arc_start, &first)
+               || !cp_object_motion_point(mover->motion, mover->arc_end, &second)) {
         return false;
     }
     after->x = (first.x < second.x) == start ? first.x : second.x;
@@ -263,7 +236,7 @@ static bool move_point(Mover *mover)
         }
     } else if (space == SPACE_BOARD
                || (depth == 2U && mover->footprint && name == CP_NAME_AT)) {
-        if (!board_point(mover, source, &after)) {
+        if (!cp_object_motion_point(mover->motion, source, &after)) {
             return outside(mover->error);
         }
     } else if (mover->child) {
@@ -480,12 +453,6 @@ static Justify read_justify(CpObjectText effects)
     return result;
 }
 
-static bool is_centered(CpObjectText effects)
-{
-    Justify justify = read_justify(effects);
-    return (bool)(justify.across == 0U && justify.along == 0U);
-}
-
 static size_t other_side(size_t side)
 {
     return side == 0U ? 0U : 3U - side;
@@ -549,13 +516,6 @@ static bool is_text(CpObjectName name)
                   || name == CP_NAME_GR_TEXT_BOX);
 }
 
-/* The angle of the letters. KiCad keeps the text of a footprint readable from
- * the bottom or the right side, unless it is unlocked. */
-static int64_t draw_angle(int64_t angle, bool upright)
-{
-    return upright ? center_angle(angle, CP_OBJECT_TURN / 4) : cp_object_angle_turn(angle);
-}
-
 /* The angle of a text box after the movement. In a footprint it is the angle of
  * the letters without the angle of the footprint. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -587,26 +547,9 @@ static bool text_changes_side(const Mover *mover, size_t text_start)
             || !cp_object_is(part, value, other)));
 }
 
-/* The left and right margins, or the top and bottom margins, are different. */
-static bool is_uneven(CpObjectText box)
-{
-    CpObjectSpan span;
-    CpObjectSpan values[4];
-    if (!cp_object_child(box, CP_NAME_MARGINS, 0U, &span)) {
-        return false;
-    }
-    CpObjectText margins = cp_object_part(box, span);
-    for (size_t i = 0U; i < 4U; ++i) {
-        if (!cp_object_value(margins, i, &values[i])) {
-            return true;
-        }
-    }
-    return (bool)(!cp_object_same(cp_object_part(margins, values[0]), cp_object_part(margins, values[2]))
-        || !cp_object_same(cp_object_part(margins, values[1]), cp_object_part(margins, values[3])));
-}
-
-/* Find how the letters of a text turn. The walk is after the opening of the
- * text. A text without a position has no render cache. */
+/* Find how a text turns. The walk is after the opening of the text. KiCad keeps a
+ * text of a footprint readable from the bottom or the right side, unless it is
+ * unlocked. */
 static bool enter_text(Mover *mover)
 {
     TextState *state = &mover->text;
@@ -615,8 +558,9 @@ static bool enter_text(Mover *mover)
     CpObjectSpan span = {mover->walk.token.start, 0U};
     CpObjectSpan value;
     PointList at = {{0, 0}, 0, 0U, {{0U, 0U}, {0U, 0U}, {0U, 0U}}};
-    bool upright = false;
+    state->depth = mover->walk.depth;
     state->exchange = false;
+    state->missing_angle = 0;
     if (!turned(mover->motion)) {
         return true;
     }
@@ -625,79 +569,32 @@ static bool enter_text(Mover *mover)
     }
     span.end = ahead.token.start + 1U;
     CpObjectText part = cp_object_part(mover->in, span);
-    state->missing_angle = 0;
-    state->box = (bool)(name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX);
-    state->redrawn = (bool)(mover->motion->mirror
-        && ((state->box && is_uneven(part)) || !text_changes_side(mover, span.start)));
-    if (state->box) {
-        bool angled = cp_object_child_value(part, CP_NAME_ANGLE, 0U, &value);
-        if (angled && !cp_object_angle_parse(part.data + value.start,
-                                             value.end - value.start, &at.angle)) {
-            return damaged(mover->error);
-        }
-        state->missing_angle = angled ? 0 : box_angle(mover, name, 0);
-        at.angle += name == CP_NAME_FP_TEXT_BOX ? mover->old_angle : 0;
-    } else {
-        if (!child_point(part, CP_NAME_AT, &at)) {
-            return true;
-        }
-        upright = (bool)((mover->footprint || mover->child)
-            && !(cp_object_child_value(part, CP_NAME_UNLOCKED, 0U, &value)
-                 && cp_object_is(part, value, "yes")));
+    if (name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX) {
+        state->missing_angle = cp_object_child(part, CP_NAME_ANGLE, 0U, &value)
+            ? 0 : box_angle(mover, name, 0);
+    } else if (mover->footprint && child_point(part, CP_NAME_AT, &at)) {
+        bool unlocked = (bool)(cp_object_child_value(part, CP_NAME_UNLOCKED, 0U, &value)
+                               && cp_object_is(part, value, "yes"));
+        state->exchange = (bool)(!unlocked
+            && turn_angle(mover->motion, at.angle, TURN_TEXT) >= CP_OBJECT_TURN / 2);
     }
-    state->anchor = at.point;
-    if (mover->footprint || mover->child) {
-        CpObjectMotion place = {false, mover->old_angle, {0, 0}, mover->origin.x,
-                                mover->origin.y};
-        if (!cp_object_motion_point(&place, at.point, &state->anchor)) {
-            return outside(mover->error);
-        }
-    }
-    state->depth = mover->walk.depth;
-    state->old_draw = draw_angle(at.angle, upright);
-    int64_t angle = turn_angle(mover->motion, at.angle, TURN_TEXT);
-    state->new_draw = draw_angle(angle, upright);
-    state->exchange = (bool)(upright && !mover->child && angle >= CP_OBJECT_TURN / 2);
-    state->centered = cp_object_child(part, CP_NAME_EFFECTS, 0U, &value)
-        && is_centered(cp_object_part(part, value));
-    state->half = (bool)(cp_object_angle_turn(state->new_draw
-        - turn_angle(mover->motion, state->old_draw, TURN_TEXT)) != 0);
     return true;
 }
 
-/* Turn the cached outlines of the letters. A cache for another angle is out of
- * date. Only KiCad knows the width of a text that goes to the other side of its
- * anchor, and the place of the letters in a box at an angle between two axes.
- * Such a cache is removed: KiCad then draws the text again. */
+/* The stored outlines of the letters stay only in a move. After a turn or a flip
+ * they can have other places, other line breaks or another text, for example the
+ * name of the layer. Without them, KiCad draws the letters again. */
 static bool enter_cache(Mover *mover)
 {
-    CpObjectSpan list = {mover->walk.token.start, 0U};
-    CpObjectWalk ahead = mover->walk;
-    CpObjectSpan span;
-    int64_t angle = 0;
+    CpObjectSpan list = {mover->walk.token.start, mover->walk.token.start};
     if (!turned(mover->motion)) {
         return true;
     }
-    if (!cp_object_skip(&ahead)) {
+    if (!cp_object_skip(&mover->walk)) {
         return damaged(mover->error);
     }
-    list.end = ahead.token.start + 1U;
-    CpObjectText part = cp_object_part(mover->in, list);
-    bool known = (bool)((!mover->text.exchange || mover->text.centered)
-        && (!mover->text.box || mover->motion->angle % (CP_OBJECT_TURN / 4) == 0)
-        && !mover->text.redrawn);
-    bool valid = (bool)(known && mover->text.depth > 0U && cp_object_value(part, 1U, &span)
-        && cp_object_angle_parse(part.data + span.start, span.end - span.start, &angle)
-        && cp_object_angle_turn(angle - mover->text.old_draw) == 0);
-    if (!valid) {
-        copy_to(mover, cp_object_with_space(mover->in.data, list).start);
-        skip_to(mover, list.end);
-        mover->walk = ahead;
-        return true;
-    }
-    copy_to(mover, list.start + span.start);
-    cp_object_angle_add(mover->out, mover->text.new_draw);
-    skip_to(mover, list.start + span.end);
+    copy_to(mover, cp_object_with_space(mover->in.data, list).start);
+    skip_to(mover, mover->walk.token.start + 1U);
     return true;
 }
 
@@ -1147,7 +1044,7 @@ static bool use_box_ends(const CpObjectMotion *motion, size_t start, int64_t ang
 static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion *motion,
                         const CpObjectLayers *layers, CpText *out)
 {
-    static const TextState no_text = {0U, {0, 0}, 0, 0, false, false, false, false, false, 0};
+    static const TextState no_text = {0U, false, 0};
     static const CpBoardPoint zero = {0, 0};
     mover->in = object;
     mover->out = out;

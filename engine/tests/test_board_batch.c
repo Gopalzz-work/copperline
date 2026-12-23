@@ -416,6 +416,28 @@ static void test_every_object(const char *boards)
     }
 }
 
+/* The batch gives the first text again. A text with an outline font loses the
+ * stored outlines of its letters in a turn or flip, and nothing else. */
+static bool returns(const CpBoardOp *edits, size_t count, const char *uuid)
+{
+    if (!plan(edits, count)) {
+        return false;
+    }
+    if (strcmp(uuid, FIX "58") != 0 && strcmp(uuid, FIX "5a") != 0) {
+        return batch.result == batch.base;
+    }
+    const CpBatchPatch *patch = &batch.patches[0];
+    const char *old = board.data + patch->old_start;
+    const char *cache = strstr(old, "\n\t\t(render_cache");
+    size_t head = cache == NULL ? 0U : (size_t)(cache - old);
+    const char *new = batch.memory.data + patch->new_text;
+    return batch.count == 1U && head > 0U && head < patch->new_len && patch->new_len < patch->old_len
+        && memcmp(new, old, head) == 0
+        && memcmp(new + head, old + patch->old_len - (patch->new_len - head),
+                  patch->new_len - head) == 0
+        && strncmp(new + head, "\n\t\t(render_cache", 16U) != 0;
+}
+
 /* A quarter turn four times, two flips, and a move there and back give the first
  * text again, except for the forms that KiCad normalizes. */
 static void test_return(const char *boards)
@@ -438,11 +460,11 @@ static void test_return(const char *boards)
             compared++;
         }
         if (refusal_of(&objects[i], CP_EDIT_ROTATE) == NULL) {
-            check(plan(turns, 4U) && batch.result == batch.base, uuid);
+            check(returns(turns, 4U, uuid), uuid);
             compared++;
         }
         if (refusal_of(&objects[i], CP_EDIT_FLIP) == NULL) {
-            check(plan(flips, 2U) && batch.result == batch.base, uuid);
+            check(returns(flips, 2U, uuid), uuid);
             compared++;
         }
     }

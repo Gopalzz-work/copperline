@@ -454,10 +454,29 @@ static const Row rows[] = {
      "(gr_text_box \"A\" (start 0 0) (end 9 9) (stroke (width 0.1) (type solid)) (render_cache \"A\" 0 (polygon)) (knockout no))",
      "(gr_text_box \"A\" (start 0 0) (end 9 9) (stroke (width 0.6) (type solid)) (knockout no))", NULL,
      NO_MOTION, .width = 600000},
-    /* The outlines of a text box turn only by quarter turns. */
+    /* The outlines of letters stay only in a move. */
+    {"text box with outlines after a move", MOVE,
+     "(gr_text_box \"A\" (start 0 0) (end 2 1) (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text_box \"A\" (start 3 4) (end 5 5) (render_cache \"A\" 0 (polygon (pts (xy 4 4)))))",
+     NULL, STEP(3, 4)},
+    {"text of a footprint with outlines after a move", MOVE,
+     PART("F.Cu", "1 1", "(fp_text user \"A\" (at 1 2 0) (layer \"F.SilkS\") (render_cache \"A\" 0 (polygon (pts (xy 2 3)))))"),
+     PART("F.Cu", "4 5", "(fp_text user \"A\" (at 1 2 0) (layer \"F.SilkS\") (render_cache \"A\" 0 (polygon (pts (xy 5 7)))))"),
+     NULL, STEP(3, 4)},
+    {"text with outlines after a half turn", MOVE,
+     "(gr_text \"A\" (at 1 0 0) (layer \"F.SilkS\") (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text \"A\" (at -1 0 180) (layer \"F.SilkS\"))", NULL, TURN(180)},
+    {"new layer of a text with outlines", LAYER,
+     "(gr_text \"${LAYER}\" (at 0 0) (layer \"F.SilkS\") (render_cache \"F.Silkscreen\" 0 (polygon)))",
+     "(gr_text \"${LAYER}\" (at 0 0) (layer \"F.Mask\"))", NULL, NO_MOTION, .value = "F.Mask"},
+    {"library texts with outlines", LIBRARY,
+     KEEP(" (property \"A\" \"1\" (render_cache \"1\" 0 (polygon))) (fp_text user \"${REFERENCE}\" (at 0 0 0)"
+          " (layer \"F.Fab\") (render_cache \"REF**\" 0 (polygon)))"),
+     KEEP(" (property \"A\" \"1\") (fp_text user \"${REFERENCE}\" (at 0 0 0) (layer \"F.Fab\"))"),
+     NULL, NO_MOTION},
     {"text box with outlines after a quarter turn", MOVE,
      "(gr_text_box \"A\" (start 0 0) (end 2 1) (angle 90) (render_cache \"A\" 90 (polygon (pts (xy 1 0)))))",
-     "(gr_text_box \"A\" (start 0 0) (end 1 -2) (angle 180) (render_cache \"A\" 180 (polygon (pts (xy 0 -1)))))",
+     "(gr_text_box \"A\" (start 0 0) (end 1 -2) (angle 180))",
      NULL, TURN(90)},
     {"text box with outlines at another angle", MOVE,
      "(gr_text_box \"A\" (pts (xy 0 0) (xy 2 0)) (angle 0) (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
@@ -1150,21 +1169,6 @@ static const Row rows[] = {
      KEEP(" (duplicate_pad_numbers_are_jumpers no)"
           " (jumper_pad_groups (\"1\" \"2\") ()) (embedded_fonts no)"),
      "", NULL, NO_MOTION},
-    /* The letters of a box with different margins are not at the mirrored place. */
-    {"flip a text box with outlines and margins even", MOVE,
-     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 0.5 1 0.5 1) (layer \"F.SilkS\")"
-         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
-     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 0.5 1 0.5 1) (layer \"B.SilkS"
-         "\") (render_cache \"A\" 0 (polygon (pts (xy -1 0)))))", NULL, FLIP},
-    {"flip a text box with outlines and margins left", MOVE,
-     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 0 0.5 2 0.5) (layer \"F.SilkS\")"
-         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
-     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 0 0.5 2 0.5) (layer \"B.SilkS"
-         "\"))", NULL, FLIP},
-    {"flip a text box with outlines and margins top", MOVE,
-     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 1 0 1 2) (layer \"F.SilkS\") (re"
-         "nder_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
-     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 1 0 1 2) (layer \"B.SilkS\"))", NULL, FLIP},
     {"library text box with corners and an angle of 90", CHECK,
      WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 0 0 0 0) (angle 90) (layer \"F."
          "Fab\") (effects (font (size 1 1) (thickness 0.1))) (border yes) (stroke (width "
@@ -1227,19 +1231,20 @@ static const Row rows[] = {
      WHOLE("(property \"A\" \"B\" (locked yes) (at 0 0 0) (layer \"F.Fab\") (effects (font (size"
          " 1 1) (thickness 0.1))))"),
      "", NULL, NO_MOTION},
-    {"flip a text box with outlines on a layer without a side", MOVE,
-     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 1 1 1 1) (layer \"Dwgs.User\")"
+    {"flip a text box with outlines", MOVE,
+     "(gr_text_box \"A\" (start 1 0) (end 3 1) (layer \"Dwgs.User\")"
          " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
-     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 1 1 1 1) (layer \"Dwgs.User\"))", NULL, FLIP},
-    {"flip a text with outlines on a layer without a side", MOVE,
-     "(gr_text \"A\" (at 1 0 0) (layer \"Dwgs.User\")"
-         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
-     "(gr_text \"A\" (at -1 0 0) (layer \"Dwgs.User\"))", NULL, FLIP},
+     "(gr_text_box \"A\" (start -1 0) (end -3 1) (layer \"Dwgs.User\"))", NULL, FLIP},
     {"library hole with an offset on a missing layer", LIBRARY,
      KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
           " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"In5.Cu\" (shape rect) (size 1 1) (offset 0.1 0)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"),
      KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers \"*.Cu\")"
           " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"), NULL, NO_MOTION},
+    {"library surface pad with an offset on a missing layer", LIBRARY,
+     KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (drill (offset 0 0)) (layers \"F.Cu\")"
+          " (padstack (mode custom) (layer \"In5.Cu\" (shape rect) (size 1 1) (offset 0.1 0))))"),
+     KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\") (padstack (mode custom)))"),
+     NULL, NO_MOTION},
     {"library hole with an offset on a layer", LIBRARY,
      KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
           " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape rect) (size 1 1) (offset 0.1 0))" "))"),

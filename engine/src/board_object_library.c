@@ -437,24 +437,36 @@ static bool has_offset(const Reader *reader)
     return false;
 }
 
-/* KiCad writes an offset of 0 for a hole only if a layer of the pad stack has
- * another offset. */
-static bool read_offset(Reader *reader)
+/* KiCad writes an offset of 0 only if a layer of the pad stack has another
+ * offset, and a drill list only if it has a size or an offset. */
+static bool read_drill(Reader *reader)
 {
     CpObjectSpan span;
+    CpObjectSpan list;
+    CpObjectSpan values[2];
     CpBoardPoint offset;
-    CpObjectSpan x;
-    CpObjectSpan y;
     if (!ahead_part(reader, &span)) {
         return incomplete(reader->error);
     }
-    CpObjectText list = cp_object_part(reader->in, span);
-    if (!cp_object_value(list, 0U, &x) || !cp_object_value(list, 1U, &y)
-        || !cp_object_length_parse(cp_object_part(list, x), &offset.x)
-        || !cp_object_length_parse(cp_object_part(list, y), &offset.y)) {
+    CpObjectText drill = cp_object_part(reader->in, span);
+    if (!cp_object_child(drill, CP_NAME_OFFSET, 0U, &list)) {
+        return true;
+    }
+    if (!cp_object_child_value(drill, CP_NAME_OFFSET, 0U, &values[0])
+        || !cp_object_child_value(drill, CP_NAME_OFFSET, 1U, &values[1])
+        || !cp_object_length_parse(cp_object_part(drill, values[0]), &offset.x)
+        || !cp_object_length_parse(cp_object_part(drill, values[1]), &offset.y)) {
         return refuse(reader->error, "An offset of the library footprint is not a number.");
     }
-    return offset.x != 0 || offset.y != 0 || has_offset(reader) || drop_list(reader);
+    if (offset.x != 0 || offset.y != 0 || has_offset(reader)) {
+        return true;
+    }
+    if (!cp_object_value(drill, 0U, &values[0])) {
+        return drop_list(reader);
+    }
+    copy_to(reader, span.start + cp_object_with_space(drill.data, list).start);
+    reader->copied = span.start + list.end;
+    return cp_object_skip(&reader->walk) || incomplete(reader->error);
 }
 
 static bool read_zone_list(Reader *reader, CpObjectName name)
@@ -500,8 +512,10 @@ static bool read_list(Reader *reader)
     if (depth == 1U) {
         return name != CP_NAME_PAD || write_number(reader);
     }
-    /* KiCad writes no lock and no net in a library. */
-    if (name == CP_NAME_LOCKED || (depth == 2U && name == CP_NAME_NET)) {
+    /* KiCad writes no lock and no net in a library. The stored letters can be for
+     * another text, for example "REF**". */
+    if (name == CP_NAME_LOCKED || name == CP_NAME_RENDER_CACHE
+        || (depth == 2U && name == CP_NAME_NET)) {
         return drop_list(reader);
     }
     if (depth == 2U && parent == CP_NAME_ZONE) {
@@ -512,8 +526,8 @@ static bool read_list(Reader *reader)
         return parent != CP_NAME_PAD || depth != 2U || write_pad_layers(reader);
     case CP_NAME_ANGLE:
         return parent != CP_NAME_FP_TEXT_BOX || drop_zero(reader);
-    case CP_NAME_OFFSET:
-        return parent != CP_NAME_DRILL || read_offset(reader);
+    case CP_NAME_DRILL:
+        return depth != 2U || read_drill(reader);
     case CP_NAME_KEEP_END_LAYERS:
         return parent != CP_NAME_PAD || depth != 2U || add_connections(reader);
     case CP_NAME_AT:

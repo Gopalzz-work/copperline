@@ -248,26 +248,33 @@ static bool is_graphic(CpObjectName type)
     }
 }
 
-/* The new text has no render cache: KiCad draws the letters again. */
+/* Copy from start to end - 1 without the stored outlines of the letters. KiCad
+ * then draws the letters again. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void add_redrawn(CpObjectText object, size_t start, size_t end, CpText *out)
+{
+    CpObjectSpan cache;
+    if (!cp_object_child(object, CP_NAME_RENDER_CACHE, 0U, &cache) || cache.start < start
+        || cache.end > end) {
+        cp_object_add(out, object.data, start, end);
+        return;
+    }
+    cp_object_add(out, object.data, start, cp_object_with_space(object.data, cache).start);
+    cp_object_add(out, object.data, cache.end, end);
+}
+
 bool cp_object_set_text(CpObjectText object, const char *value, CpText *out,
                         CpError *error)
 {
     CpObjectName type = cp_object_type(object);
     CpObjectSpan span;
-    CpObjectSpan cache;
     size_t index = type == CP_NAME_PROPERTY || type == CP_NAME_FP_TEXT ? 1U : 0U;
     if (!is_text(type) || !cp_object_value(object, index, &span)) {
         return no_property(error, "The object is not a text.");
     }
-    cp_object_add(out, object.data, 0U, span.start);
+    add_redrawn(object, 0U, span.start, out);
     cp_object_quoted_add(out, value);
-    if (!cp_object_child(object, CP_NAME_RENDER_CACHE, 0U, &cache)) {
-        cp_object_add(out, object.data, span.end, object.len);
-        return true;
-    }
-    cache = cp_object_with_space(object.data, cache);
-    cp_object_add(out, object.data, span.end, cache.start);
-    cp_object_add(out, object.data, cache.end, object.len);
+    add_redrawn(object, span.end, object.len, out);
     return true;
 }
 
@@ -475,10 +482,10 @@ bool cp_object_set_layer(CpObjectText object, const char *layer, CpText *out,
     if (changes_side(object, span, layer)) {
         return no_property(error, "A text goes to the other side with a flip, not with a new layer.");
     }
-    /* Keep the word "knockout". */
-    cp_object_add(out, object.data, 0U, span.start);
+    /* Keep the word "knockout". The text can show the name of the layer. */
+    add_redrawn(object, 0U, span.start, out);
     cp_object_quoted_add(out, layer);
-    cp_object_add(out, object.data, span.end, object.len);
+    add_redrawn(object, span.end, object.len, out);
     return true;
 }
 
@@ -551,19 +558,12 @@ bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
     return true;
 }
 
-/* The width of the line moves the letters in a text box. KiCad draws them again. */
+/* The width of the line moves the letters in a text box. */
 static void set_stroke(CpObjectText object, CpObjectSpan width, const char *text, CpText *out)
 {
-    CpObjectSpan cache = {object.len, object.len};
-    if (cp_object_child(object, CP_NAME_RENDER_CACHE, 0U, &cache)) {
-        cache = cp_object_with_space(object.data, cache);
-    }
-    bool before = (bool)(cache.start < width.start);
-    cp_object_add(out, object.data, 0U, before ? cache.start : width.start);
-    cp_object_add(out, object.data, before ? cache.end : width.start, width.start);
+    add_redrawn(object, 0U, width.start, out);
     cp_text_add(out, text);
-    cp_object_add(out, object.data, width.end, before ? object.len : cache.start);
-    cp_object_add(out, object.data, before ? object.len : cache.end, object.len);
+    add_redrawn(object, width.end, object.len, out);
 }
 
 bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,

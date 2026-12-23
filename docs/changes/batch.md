@@ -30,6 +30,6 @@ Reviewed files: `board_batch*.c`, `board_object*.c`, `board_copy.c` and their he
 
 ### Exceptions
 
-`bugprone-easily-swappable-parameters` has a `NOLINTNEXTLINE` comment at 15 functions, for example a heap `sift(items, root, count)`. They are internal, except `cp_object_child`, whose object type and number are different kinds of values. The tests use each function with values that would fail after an exchange.
+`bugprone-easily-swappable-parameters` has a `NOLINTNEXTLINE` comment at 16 functions, for example a heap `sift(items, root, count)`. They are internal, except `cp_object_child`, whose object type and number are different kinds of values. The tests use each function with values that would fail after an exchange.
 
 **Status:** pending human review.
