@@ -4,6 +4,16 @@ else()
   set(CP_PATH_SEP ":")
 endif()
 
+# KiCad programs with one temporary directory share a lock file in it. A program
+# that starts while another one makes that file writes a warning on stderr. So
+# each test gets its own temporary directory, and tests can run in parallel.
+# KiCad for Windows does not use a lock file.
+if(NOT WIN32 AND DEFINED WORK AND NOT "${WORK}" STREQUAL "")
+  get_filename_component(cp_test_name "${CMAKE_SCRIPT_MODE_FILE}" NAME_WE)
+  file(MAKE_DIRECTORY "${WORK}/tmp-${cp_test_name}")
+  set(ENV{TMPDIR} "${WORK}/tmp-${cp_test_name}")
+endif()
+
 function(cp_fail message)
   message(FATAL_ERROR "${message}")
 endfunction()
@@ -87,22 +97,71 @@ function(cp_return_file path)
   file(COPY_FILE "${WORK}/held-file" "${path}")
 endfunction()
 
-# The limit of one command in seconds. A case can set a longer one.
-if(NOT DEFINED CP_RUN_TIMEOUT)
-  set(CP_RUN_TIMEOUT 30)
-endif()
-
+# A command has 30 seconds. A case sets CP_RUN_TIMEOUT for a command that does
+# much more work than the others, so that a busy machine does not stop it.
 function(cp_run workdir out_var err_var res_var)
+  set(limit 30)
+  if(DEFINED CP_RUN_TIMEOUT)
+    set(limit "${CP_RUN_TIMEOUT}")
+  endif()
   execute_process(COMMAND ${ARGN}
     WORKING_DIRECTORY "${workdir}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error
-    TIMEOUT ${CP_RUN_TIMEOUT})
+    TIMEOUT "${limit}")
   set(${out_var} "${output}" PARENT_SCOPE)
   set(${err_var} "${error}" PARENT_SCOPE)
   set(${res_var} "${result}" PARENT_SCOPE)
 endfunction()
+
+# --- The KiCad of the host -------------------------------------------------
+# On POSIX, discovery also reads fixed paths such as /usr/bin/kicad-cli. If
+# KiCad is installed, each command of a synthetic case then starts it two times,
+# although the case uses a stub. This needs most of the time of the suite and
+# makes the result depend on the host.
+#
+# The default for each case that copperline_add_installed_case registers: the
+# commands do not see the KiCad of the host. A new case needs no code for this.
+# A case that tests discovery calls cp_show_host_kicad(), so that the installed
+# KiCad stays one of the candidates. A case that is registered with add_test and
+# without HOST_KICAD_HIDER, such as a real KiCad case, always sees it.
+#
+# On Windows the ProgramFiles setting of each command has the same effect. On
+# macOS, and in sanitizer and coverage builds, the host stays visible: each case
+# must give the same result with and without an installed KiCad.
+if(NOT DEFINED CP_HOST_PRELOAD)
+  set(CP_HOST_PRELOAD "$ENV{LD_PRELOAD}")
+endif()
+
+function(cp_hide_host_kicad)
+  if("${HOST_KICAD_HIDER}" STREQUAL "")
+    return()
+  endif()
+  if(NOT EXISTS "${HOST_KICAD_HIDER}")
+    message(FATAL_ERROR "the test library is missing: ${HOST_KICAD_HIDER}")
+  endif()
+  # The loader divides the list at spaces and colons and has no escape.
+  if("${HOST_KICAD_HIDER}" MATCHES "[ :]")
+    message(STATUS "The KiCad of the host stays visible: ${HOST_KICAD_HIDER}")
+    return()
+  endif()
+  if(CP_HOST_PRELOAD STREQUAL "")
+    set(ENV{LD_PRELOAD} "${HOST_KICAD_HIDER}")
+  else()
+    set(ENV{LD_PRELOAD} "${HOST_KICAD_HIDER}:${CP_HOST_PRELOAD}")
+  endif()
+endfunction()
+
+function(cp_show_host_kicad)
+  if(CP_HOST_PRELOAD STREQUAL "")
+    unset(ENV{LD_PRELOAD})
+  else()
+    set(ENV{LD_PRELOAD} "${CP_HOST_PRELOAD}")
+  endif()
+endfunction()
+
+cp_hide_host_kicad()
 
 function(cp_make_empty directory)
   file(REMOVE_RECURSE "${directory}")
@@ -322,14 +381,4 @@ function(cp_json_find_cli out_var json substring)
     endforeach()
   endif()
   set(${out_var} "${index}" PARENT_SCOPE)
-endfunction()
-
-# KiCad has a lock file in the directory for temporary files, and two programs
-# of KiCad at one time can fail because of it. Each case with the installed
-# KiCad needs its own directory. The programs of the case inherit it.
-function(cp_private_temp directory)
-  file(MAKE_DIRECTORY "${directory}/tmp")
-  foreach(name IN ITEMS TMPDIR TMP TEMP)
-    set(ENV{${name}} "${directory}/tmp")
-  endforeach()
 endfunction()

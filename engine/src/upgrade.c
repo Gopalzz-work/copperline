@@ -51,6 +51,7 @@ bool cp_upgrade_locate(CpUpgrade *u, const char *project)
     CpContext *context = u->context;
     cp_context_init(context);
     if (!cp_project_locate(context, project, &u->error)
+        || !cp_check_temporary(context->root_dir, &u->error)
         || !cp_project_load_profile(context, &u->error)
         || !cp_copy(u->directory, sizeof u->directory, context->root_dir)
         || !cp_copy(u->project, sizeof u->project, context->project_name)) {

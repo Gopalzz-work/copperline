@@ -40,7 +40,12 @@ An exit of 0 from `kicad-cli` alone never gives a pass.
 
 This command only compares. To upgrade a project, use [`copperline upgrade`](upgrade.md). It makes the evidence and the copy, runs this comparison, and adopts the result after a confirmation.
 
-**KiCad saves the private copy of the target one time before the comparison.** `resave_differences` has each difference between the files that you gave and the files after that save, so a change by the save is never hidden. The netlist, the rules report and the drawings are those after the save.
+**KiCad saves the private copy of the target one time before the comparison.** `resave_differences` compares the files that you gave with the files after that save. It has these items only:
+
+- The UUIDs of the files.
+- The symbols, labels, directive labels, child sheets and their pins, junctions, no-connect marks, bus entries, wires, buses, texts and rule areas: text, position, fields and the five statements `dnp`, `in_bom`, `on_board`, `exclude_from_sim` and `in_pos_files`. For a wire, a bus and a rule area, the position is the first two points.
+
+It does not have a change of another object, for example an image, a text box, a table, a graphic line, a group or a definition in `lib_symbols`. It also does not have the font or the color of an object. The netlist, the rules report and the drawings are those after the save.
 
 ### Which source results are accepted
 
@@ -92,7 +97,7 @@ An expectation is one JSON file with the schema `copperline.expectation.v1`. It 
 | `hierarchy` | Each sheet by its path of UUIDs, with its file |
 | `components` | Each part by the paths of its symbols: units, value, footprint, library symbol |
 | `fields` | The other fields. An upgrade also compares the fields of each symbol, label and sheet in the files |
-| `fitted` | Do not populate, in the bill of materials, on the board. Each unit of a part must say the same. An upgrade also compares each symbol in the files, with `exclude_from_sim` and `in_pos_files` |
+| `fitted` | Do not populate, in the bill of materials, on the board. Each unit of a part must have the same [effective state](#parts-with-more-units). An upgrade also compares each symbol in the files, with `exclude_from_sim` and `in_pos_files` |
 | `connectivity` | Each net as a set of physical pins |
 | `electrical_rules` | Each finding of KiCad by identity, and each setting of the rules check |
 | `drawings` | One SVG file for each sheet |
@@ -125,9 +130,13 @@ The netlist of KiCad has the statements of one unit only, and it joins the field
 
 | `kind` | Meaning | Design | Upgrade |
 | --- | --- | --- | --- |
-| `unit_attributes_differ` | Units of one part have other values for do not populate, in the bill of materials or on the board | blocks | not used |
+| `unit_attributes_differ` | Units of one part have other effective states for do not populate, in the bill of materials or on the board | blocks | not used |
 | `object_field_changed` | A field of one symbol, label or sheet | blocks after a save | blocks |
 | `object_attribute_changed` | A statement of one symbol, sheet or area, for example do not populate | blocks after a save | blocks |
+
+The effective state of a unit in KiCad has three sources: the symbol, each sheet symbol above it, and each rule area around the symbol. One source is sufficient, for example for do not populate. A rule area around a sheet symbol has no effect on the parts in that sheet. The check uses the symbol and the sheets, for each use of a sheet file.
+
+**A rule area can stop the check.** KiCad finds with the drawn body of a symbol if it is in an area, and Copperline does not have that shape. If an area sets one of the three statements, and its sheet has a unit of a part with more units that does not have that state already, the check is not complete. The reason is `rule_area_units`. Set the attributes on the symbols and not on the area.
 
 Each other difference of a part, field, fitted state, sheet or file blocks. In an upgrade, a changed drawing, a removed finding and a rule that became active need a review. `file_format_only` is a note: the file has another format and the same content. `file_not_confirmed` needs a review: KiCad gave a random UUID to an object without one, so two saves of the source are not equal.
 
@@ -172,6 +181,10 @@ These errors are about the input or the computer:
 | `unreadable_project`, `unreadable_sheet`, `malformed_sheet` | A file of the project cannot be read |
 | `rule_settings_malformed` | A setting of the rules check that Copperline cannot compare |
 | `duplicate_reference`, `unannotated_reference` | Two parts have one reference, or a part has none. Annotate the schematic in KiCad. |
+| `rule_area_units` | The check cannot find [which units a rule area contains](#parts-with-more-units) |
+| `unit_not_found` | The files do not have the symbol of a unit, or a sheet above it, with its UUID |
+| `temporary_in_project` | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. Copperline makes no directory there. |
+| `invalid_destination` | That directory is in the libraries of an installed KiCad, for example through a link, or a library directory or table cannot be read. If it is below the share directory of the selected KiCad, the reason is `probe_failed`. Use a directory outside the KiCad libraries. |
 | `pin_on_two_nets` | KiCad gives one pin on two nets |
 | `limit_exceeded` | More than a [limit](#limits) |
 | `destination_exists`, `write_failed` | The output file exists or cannot be written |
@@ -182,7 +195,9 @@ Each of these gives `complete: false` and the verdict `incomplete`.
 
 If SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the command while KiCad runs, Copperline stops KiCad and removes its private directory. SIGKILL, a signal between two runs of KiCad, and the end of the process on Windows can leave a directory `copperline-check-*` in the directory for temporary files. It has a copy of the project. Remove it after you check who owns it.
 
-## Notes about KiCad 10.0.8
+## Notes about KiCad 10
+
+These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
 - KiCad gives a random UUID to each object without one, at each read. Then a finding can name another pin of the same part. The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
@@ -212,8 +227,8 @@ If SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the command while KiCad runs, Copperl
 | `unit_snapshot_compare` | Each kind of difference, and a new annotation without one |
 | `unit_expectation` | The file, its digest and its limits |
 | `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |
-| `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ, and a signal |
+| `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ by a symbol, a sheet or a rule area, a directory for temporary files in the project, and a signal |
 | `installed_upgrade_check` | The verdicts of an upgrade and the rules for evidence |
-| `installed_schematic_real_check` | KiCad 10.0.8: labels on wrong nets that KiCad accepts, a new annotation, parts that are not fitted, an absent sheet, a project of ten sheets, settings that hide a finding, a change of a second unit, and an upgrade from an older format |
-| `installed_schematic_real_kicad`, `_local`, `_numbers` | KiCad 10.0.8 reads from a generated project what the plan says |
+| `installed_schematic_real_check` | KiCad 10.0.9: labels on wrong nets that KiCad accepts, a new annotation, parts that are not fitted, an absent sheet, a project of ten sheets, settings that hide a finding, a change of a second unit, units that differ by a sheet or a rule area, and an upgrade from an older format |
+| `installed_schematic_real_kicad`, `_local`, `_numbers`, `_detail` | KiCad 10.0.9 reads from a generated project what the plan says |
 | `fuzz_replay` | The four new readers |

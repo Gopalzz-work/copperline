@@ -1,4 +1,5 @@
 #include "check.h"
+#include "library_guard.h"
 #include "text.h"
 
 static bool refuse(CpCheck *c, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
@@ -102,6 +103,42 @@ static bool save_files(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
+bool cp_check_temporary(const char *root, CpError *error)
+{
+    char temporary[CP_PATH_CAP];
+    if (cp_platform_temp_directory(temporary)
+        && cp_guard_is_inside(root, temporary)) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "temporary_in_project",
+            "The directory for temporary files is in the project directory.",
+            "Set TMPDIR, or TEMP and TMP on Windows, to a directory outside the project.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_check_open_kicad(CpCheck *c, const char *const projects[],
+                         size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (projects[i] == NULL) {
+            continue;
+        }
+        cp_context_init(c->context);
+        if (!cp_project_locate(c->context, projects[i], &c->error)
+            || !cp_check_temporary(c->context->root_dir, &c->error)) {
+            return false;
+        }
+    }
+    return cp_kicad_open(&c->kicad, &c->error);
+}
+
+static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
+{
+    const char *const projects[2] = {request->project, request->second};
+    return cp_check_open_kicad(c, projects, 2U);
+}
+
 /* Check of a design */
 
 static size_t last_step(const char *path)
@@ -113,39 +150,160 @@ static size_t last_step(const char *path)
     return at;
 }
 
-/* The path of a unit is the path of its sheet and the UUID of its symbol. */
-static void find_unit_sheet(CpCheck *c, size_t unit)
+/* The state of a unit in KiCad is that of its symbol, of each sheet symbol above
+ * it, and of each rule area around it. */
+enum {
+    UNIT_STATES = CP_STATE_NOT_FITTED | CP_STATE_NOT_IN_BOM
+        | CP_STATE_NOT_ON_BOARD
+};
+
+static bool unit_error(CpCheck *c, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *subject)
 {
-    const CpSnapshot *s = &c->sides[0].snapshot;
-    char sheet[CP_INSTANCE_CAP];
-    c->unit_sheet[unit] = s->sheet_count;
-    if (!cp_copy(sheet, sizeof sheet, cp_snap_text(s, s->units[unit].path))) {
-        return;
+    char text[CP_ERROR_CAP];
+    CpText out;
+    cp_text_init(&out, text, sizeof text);
+    cp_text_add(&out, message);
+    cp_text_add(&out, subject);
+    cp_error_set(&c->error, CP_STATUS_GATE, "incomplete_check", reason,
+        out.failed ? message : text,
+        "Correct the project in KiCad, and run the check again. For a rule area, set the attributes on the symbols and not on the area.");
+    return false;
+}
+
+static bool unit_absent(CpCheck *c, const char *path)
+{
+    return unit_error(c, "unit_not_found",
+        "The sheet files do not have a symbol or a sheet with this path: ",
+        path);
+}
+
+/* The sheet that has the object with this path, or the number of sheets. */
+static size_t find_sheet(const CpSnapshot *s, const char *path)
+{
+    char sheet[CP_INSTANCE_CAP + CP_UUID_CAP];
+    if (!cp_copy(sheet, sizeof sheet, path)) {
+        return s->sheet_count;
     }
     sheet[last_step(sheet)] = '\0';
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         if (cp_text_is(cp_snap_text(s, s->sheets[i].path), sheet)) {
-            c->unit_sheet[unit] = i;
-            return;
+            return i;
         }
     }
+    return s->sheet_count;
 }
 
-static void read_unit_states(CpCheck *c, const char *file)
+/* Only the root sheet has a path of one step and no sheet above it. */
+static bool find_parents(CpCheck *c)
 {
-    const unsigned mask = CP_STATE_NOT_FITTED | CP_STATE_NOT_IN_BOM
-        | CP_STATE_NOT_ON_BOARD;
     const CpSnapshot *s = &c->sides[0].snapshot;
-    for (size_t i = 0U; i < s->unit_count; ++i) {
-        const size_t sheet = c->unit_sheet[i];
-        const char *path = cp_snap_text(s, s->units[i].path);
-        if (sheet < s->sheet_count
-            && cp_text_is(cp_snap_text(s, s->sheets[sheet].file), file)) {
-            const CpMark *mark = cp_marks_find(&c->marks[0],
-                                               &path[last_step(path) + 1U]);
-            c->unit_state[i] = mark == NULL ? 0U : mark->state & mask;
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        const char *path = cp_snap_text(s, s->sheets[i].path);
+        c->sheet_parent[i] = find_sheet(s, path);
+        c->sheet_state[i] = 0U;
+        c->area_state[i] = 0U;
+        if (c->sheet_parent[i] >= s->sheet_count && last_step(path) > 0U) {
+            return unit_absent(c, path);
         }
     }
+    for (size_t i = 0U; i < s->unit_count; ++i) {
+        c->unit_sheet[i] = find_sheet(s, cp_snap_text(s, s->units[i].path));
+        c->unit_state[i] = 0U;
+    }
+    return true;
+}
+
+static bool is_in_file(const CpSnapshot *s, size_t sheet, const char *file)
+{
+    return (bool)(sheet < s->sheet_count
+                  && cp_text_is(cp_snap_text(s, s->sheets[sheet].file), file));
+}
+
+/* An absent object has no known state, and that is not the usual state. */
+static bool read_state(CpCheck *c, const char *path, CpMarkKind kind,
+                       unsigned *out)
+{
+    const CpMark *mark = cp_marks_find(&c->marks[0],
+                                       &path[last_step(path) + 1U], kind);
+    if (mark == NULL) {
+        return unit_absent(c, path);
+    }
+    *out = mark->state & (unsigned)UNIT_STATES;
+    return true;
+}
+
+static bool read_sheet_states(CpCheck *c, const char *file)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    unsigned areas = 0U;
+    for (size_t i = 0U; i < c->marks[0].count; ++i) {
+        const CpMark *mark = &c->marks[0].marks[i];
+        areas |= mark->kind == CP_MARK_RULE_AREA
+            ? mark->state & (unsigned)UNIT_STATES : 0U;
+    }
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        if (is_in_file(s, i, file)) {
+            c->area_state[i] = areas;
+        }
+        if (is_in_file(s, c->sheet_parent[i], file)
+            && !read_state(c, cp_snap_text(s, s->sheets[i].path),
+                           CP_MARK_SHEET, &c->sheet_state[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool read_unit_states(CpCheck *c, const CpSnapComponent *part,
+                             const char *file)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    for (size_t k = 0U; k < part->units.count; ++k) {
+        const size_t unit = part->units.start + k;
+        const char *path = cp_snap_text(s, s->units[unit].path);
+        if (c->unit_sheet[unit] >= s->sheet_count) {
+            return unit_absent(c, path);
+        }
+        if (is_in_file(s, c->unit_sheet[unit], file)
+            && !read_state(c, path, CP_MARK_SYMBOL, &c->unit_state[unit])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A part with one unit has nothing to compare, and KiCad states it. */
+static bool read_part_states(CpCheck *c, const char *file)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    for (size_t i = 0U; i < s->component_count; ++i) {
+        if (s->components[i].units.count > 1U
+            && !read_unit_states(c, &s->components[i], file)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Add the states of the sheets above the unit. KiCad finds with the drawn body
+ * of a symbol if it is in an area. Copperline does not have that shape, so an
+ * area that can change the result gives no result. */
+static bool settle_unit(CpCheck *c, const CpSnapComponent *part, size_t unit)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    const size_t own = c->unit_sheet[unit];
+    size_t sheet = own;
+    for (size_t i = 0U; i < s->sheet_count && sheet < s->sheet_count; ++i) {
+        c->unit_state[unit] |= c->sheet_state[sheet];
+        sheet = c->sheet_parent[sheet];
+    }
+    if ((c->area_state[own] & ~c->unit_state[unit]) != 0U) {
+        return unit_error(c, "rule_area_units",
+            "A sheet has a rule area with attributes and a unit of a part with more units, and the check cannot find which units are in the area: ",
+            cp_snap_text(s, part->reference));
+    }
+    return true;
 }
 
 static void compare_unit(CpCheck *c, const CpSnapComponent *part, size_t unit)
@@ -165,25 +323,38 @@ static void compare_unit(CpCheck *c, const CpSnapComponent *part, size_t unit)
                   cp_snap_text(s, s->units[unit].path));
 }
 
+static bool compare_part(CpCheck *c, const CpSnapComponent *part)
+{
+    for (size_t k = 0U; k < part->units.count; ++k) {
+        if (!settle_unit(c, part, part->units.start + k)) {
+            return false;
+        }
+    }
+    for (size_t k = 1U; k < part->units.count; ++k) {
+        compare_unit(c, part, part->units.start + k);
+    }
+    return true;
+}
+
 /* The netlist of KiCad has the statements of one unit only. If another unit
  * has others, it depends on KiCad which part is fitted. */
 static bool compare_units(CpCheck *c)
 {
     const CpSnapshot *s = &c->sides[0].snapshot;
-    for (size_t i = 0U; i < s->unit_count; ++i) {
-        find_unit_sheet(c, i);
-        c->unit_state[i] = 0U;
+    if (!find_parents(c)) {
+        return false;
     }
     for (size_t i = 0U; i < c->file_count; ++i) {
-        if (!cp_side_marks(c, &c->sides[0], c->files[i], &c->marks[0])) {
+        if (!cp_side_marks(c, &c->sides[0], c->files[i], &c->marks[0])
+            || !read_sheet_states(c, c->files[i])
+            || !read_part_states(c, c->files[i])) {
             return false;
         }
-        read_unit_states(c, c->files[i]);
     }
     for (size_t i = 0U; i < s->component_count; ++i) {
-        const CpSnapComponent *part = &s->components[i];
-        for (size_t k = 1U; k < part->units.count; ++k) {
-            compare_unit(c, part, part->units.start + k);
+        if (s->components[i].units.count > 1U
+            && !compare_part(c, &s->components[i])) {
+            return false;
         }
     }
     return true;
@@ -221,7 +392,7 @@ static bool check_design(CpCheck *c, const CpCheckRequest *request)
 {
     CpCheckSide *side = &c->sides[0];
     if (!load_expectation(c, request->expectation)
-        || !cp_kicad_open(&c->kicad, &c->error)
+        || !open_kicad(c, request)
         || !cp_side_copy(c, side, request->project, CP_RT_MODE_ROUND_TRIP,
                          false)
         || !cp_side_open(c, side) || !cp_kicad_configure(&c->kicad, &c->error)
@@ -357,7 +528,7 @@ static void find_basis(CpCheck *c)
 
 static bool open_sides(CpCheck *c, const CpCheckRequest *request)
 {
-    if (!cp_kicad_open(&c->kicad, &c->error)
+    if (!open_kicad(c, request)
         || !cp_side_copy(c, &c->sides[0], request->project,
                          CP_RT_MODE_ROUND_TRIP, true)
         || !make_target(c, request) || !cp_side_open(c, &c->sides[0])) {
@@ -472,7 +643,7 @@ static bool describe_origin(CpCheck *c)
 static bool read_baseline(CpCheck *c, const CpCheckRequest *request)
 {
     CpCheckSide *side = &c->sides[0];
-    if (!cp_kicad_open(&c->kicad, &c->error)
+    if (!open_kicad(c, request)
         || !cp_side_copy(c, side, request->project, CP_RT_MODE_ROUND_TRIP,
                          false)
         || !cp_side_open(c, side) || !cp_kicad_configure(&c->kicad, &c->error)

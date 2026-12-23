@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Only the two runs of the local verifier use a part of the tests.
+unset COPPERLINE_TEST_PART
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
   exit 1
@@ -58,8 +60,11 @@ show_ctest_state() {
   } | head -c 7000 || true
 }
 
+# The arguments after the reason are more CTest logs. The results of their tests
+# are in the output, because evidence/local.json is the report of one part only.
 show_local_failure() {
   local reason="$1"
+  shift
   local out="evidence/local-diagnostics.log"
   {
     echo "c-cpp local failure: ${reason}"
@@ -112,6 +117,11 @@ show_local_failure() {
       echo "--- c-cpp local stderr ---"
       head -c 8192 evidence/local.err || true
     fi
+    local part_log
+    for part_log in "$@"; do
+      echo "--- test results: ${part_log} ---"
+      { grep -E 'Test +#[0-9]+: ' -- "$part_log" | cut -c1-120 | head -c 16384; } || true
+    done
   } > "$out" 2>&1 || true
   cat "$out" >&2 || true
 }
@@ -131,6 +141,15 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
   sha256.c project_files.c preview_binding.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
@@ -139,10 +158,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -176,6 +196,8 @@ test -f engine/tests/part_helpers.cmake
 test -f engine/tests/case_part_evidence.cmake
 test -f engine/tests/case_part_review.cmake
 test -f engine/tests/case_real_part_evidence.cmake
+test -f engine/tests/test_part_import.c
+test -f engine/tests/case_part_import.cmake
 test -f engine/tests/test_mcp.c
 test -f engine/tests/test_mcp_server.c
 test -f engine/tests/mcp_helpers.cmake
@@ -183,6 +205,17 @@ test -f engine/tests/mcp_feeder.cmake
 test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_stock.c
+test -f engine/tests/case_stock.cmake
+test -f fixtures/stock/request.json
+test -f engine/tests/test_reference.c
+test -f engine/tests/fuzz_reference.c
+test -f engine/tests/reference_helpers.cmake
+test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_parts.cmake
+test -f engine/tests/case_reference_review.cmake
+test -f reference-circuits/adjustable-linear-regulator/circuit.json
+test -f fixtures/reference-circuits/buffered-divider.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -217,36 +250,45 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-rm -f -- evidence/local.err evidence/local-diagnostics.log
-# One after the other, the tests need more than the 300 second limit of the
-# checker when KiCad is installed. Each test has its own work directory,
-# and a hosted Linux runner has four processors.
+rm -f -- evidence/local.err evidence/local-diagnostics.log \
+  evidence/local-other.json evidence/local-real-kicad.json
+# The checker stops CTest after 300 seconds. So it runs two times, each time
+# with one part of the tests, and four tests run at the same time: a hosted Linux
+# runner has four processors. Each test has its own work directory.
 parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
-local_start=$SECONDS
-set +e
-CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
-local_status=$?
-set -e
-echo "c-cpp local: $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
-if [[ $local_status -ne 0 ]]; then
-  show_local_failure "c-cpp local exited with status ${local_status}"
-  exit 1
-fi
-if ! jq -e '.ok and .pipeline == "test" and
-  any(.results[]; .name == "normal" and .status == "PASS" and
-    (.detail | test("^[1-9][0-9]* source entries$"))) and
-  any(.results[]; .name == "TEST" and .status == "PASS") and
-  any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
-  evidence/local.json >/dev/null; then
-  show_local_failure "c-cpp local report assertions failed"
-  exit 1
-fi
-normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
-test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
-if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
-  show_local_failure "c-cpp local did not produce normal or TEST logs"
-  exit 1
-fi
+run_local_part() {
+  local part="$1" local_start=$SECONDS local_status
+  set +e
+  COPPERLINE_TEST_PART="$part" CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
+  local_status=$?
+  set -e
+  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
+  if [[ $local_status -ne 0 ]]; then
+    show_local_failure "c-cpp local exited with status ${local_status} (tests '${part}')"
+    exit 1
+  fi
+  if ! jq -e '.ok and .pipeline == "test" and
+    any(.results[]; .name == "normal" and .status == "PASS" and
+      (.detail | test("^[1-9][0-9]* source entries$"))) and
+    any(.results[]; .name == "TEST" and .status == "PASS") and
+    any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
+    evidence/local.json >/dev/null; then
+    show_local_failure "c-cpp local report assertions failed"
+    exit 1
+  fi
+  normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
+  test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
+  if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
+    show_local_failure "c-cpp local did not produce normal or TEST logs"
+    exit 1
+  fi
+  cp evidence/local.json "evidence/local-${part}.json"
+}
+test_logs=()
+for test_part in other real-kicad; do
+  run_local_part "$test_part"
+  test_logs+=("$test_log")
+done
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
@@ -257,6 +299,15 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
   sha256.c project_files.c preview_binding.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
@@ -265,10 +316,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
-  schem_cli.c sexpr_walk.c; do
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -277,6 +329,7 @@ done
 required_cases=(production_install production_cleanup unit_path_join \
   unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
   unit_qualification_gate unit_workflow_policy unit_script_policy \
+  unit_test_parts \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract \
   installed_qualification installed_inspect_synthetic installed_circuit_json \
@@ -300,9 +353,14 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic_layout unit_schematic_path unit_schematic_overview \
   installed_schematic installed_schematic_review \
+  unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
   unit_snapshot_compare \
@@ -312,7 +370,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_kicad_readers unit_sheet_merge \
   unit_upgrade installed_upgrade \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_check
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check
   installed_eval_real_kicad installed_upgrade_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
@@ -320,8 +380,8 @@ esac
 for case in "${required_cases[@]}"; do
   pattern="Test[[:space:]]+#[0-9]+:"
   pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
-  if ! grep -Eq "$pattern" "$test_log"; then
-    show_local_failure "TEST log is missing passed mandatory case: ${case}"
+  if ! grep -Eq "$pattern" "${test_logs[@]}"; then
+    show_local_failure "TEST logs are missing passed mandatory case: ${case}" "${test_logs[@]}"
     exit 1
   fi
 done
@@ -344,6 +404,15 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+  rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
   sha256.c project_files.c preview_binding.c \
   preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
   eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
@@ -352,10 +421,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
-  schem_cli.c sexpr_walk.c; do
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -390,7 +460,7 @@ cp "$work/installed-inspect.json" evidence/production/installed-inspect.json
 jq -e '.schema == "copperline.inspect.v1" and .ok and
   .project.sheet_count == 2 and .project.parts_count == 2 and
   .selection.reference == "R1" and .selection.value == "10k" and
-  .toolchain.selected.version == "10.0.8" and
+  .toolchain.selected.version == "10.0.9" and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
@@ -517,7 +587,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 13 and
+jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -525,6 +595,9 @@ jq -e '.ok and (.cases | length) == 13 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_reference_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_import_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

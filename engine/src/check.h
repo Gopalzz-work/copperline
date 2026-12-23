@@ -99,6 +99,11 @@ typedef struct {
     bool file_differs[CP_MAX_SHEETS];
     /* True for a sheet file with an identifier that only the target has. */
     bool ids_added[CP_MAX_SHEETS];
+    /* For each sheet of the first side: the sheet above it, the statements of
+     * its sheet symbol, and those of the rule areas on it. */
+    size_t sheet_parent[CP_MAX_SHEETS];
+    unsigned sheet_state[CP_MAX_SHEETS];
+    unsigned area_state[CP_MAX_SHEETS];
     /* For each unit of the first side: its sheet, and its statements. */
     size_t unit_sheet[CP_SNAP_MAX_UNITS];
     unsigned unit_state[CP_SNAP_MAX_UNITS];
@@ -136,6 +141,12 @@ bool cp_side_marks(CpCheck *check, const CpCheckSide *side, const char *file,
 /* Save one sheet file again with KiCad. */
 bool cp_side_resave(CpCheck *check, const CpCheckSide *side, const char *file);
 /* True when the project has a file with this name. */
+/* False with an error if the directory for temporary files is in this project. */
+bool cp_check_temporary(const char *root, CpError *error);
+/* Start the run of KiCad with a private directory. It must not be in one of the
+ * projects, so this is before the directory exists. A project can be NULL. */
+bool cp_check_open_kicad(CpCheck *check, const char *const projects[],
+                         size_t count);
 bool cp_side_has_file(const CpCheckSide *side, const char *file);
 /* True for the file with the local state of the KiCad window. It is not part of
  * the design. */

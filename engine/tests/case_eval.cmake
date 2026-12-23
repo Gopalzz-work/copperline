@@ -1,5 +1,5 @@
 # Ticket #17 without KiCad: a preview of a change, and its apply. The stub gives
-# recorded answers of KiCad 10.0.8 for each revision of the project.
+# recorded answers of KiCad for each revision of the project.
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/eval")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
@@ -116,6 +116,17 @@ foreach(options IN ITEMS
 endforeach()
 copperline("help" 0 eval --help)
 cp_assert_match("${out}" "^Usage: copperline eval" "help")
+
+# The directory for temporary files is in one of the projects.
+file(COPY "${source}/project/" DESTINATION "${base}/before")
+file(COPY "${source}/project/" DESTINATION "${base}/new")
+foreach(directory IN ITEMS project before new)
+  refused_temporary("temporary files in ${directory}" "${base}/${directory}"
+    eval "${project}" --baseline "${base}/before" --proposed "${base}/new"
+    --scope all)
+endforeach()
+refused_temporary("temporary files at an apply" "${project}" eval "${project}"
+  --apply "${digest}")
 
 # The value of one part. Only its sheet changes.
 start()

@@ -7,7 +7,6 @@ endif()
 
 set(base "${WORK}/roundtrip-real-kicad")
 cp_make_empty("${base}")
-cp_private_temp("${base}")
 cp_make_empty("${base}/empty")
 cp_make_empty("${base}/cwd")
 
@@ -100,9 +99,9 @@ cp_assert_eq("${real_changed_len}" "1" "real edit changed files length")
 cp_json_assert_eq("${edit_out}" "power.kicad_sch" "real edit changed file"
   "changed_files" 0)
 cp_json_assert_eq("${edit_out}" "7" "real edit file count" "copy" "file_count")
-cp_json_assert_eq("${edit_out}" "10.0.8+${REAL_KICAD_COMMIT}"
+cp_json_assert_eq("${edit_out}" "10.0.9+${REAL_KICAD_COMMIT}"
   "real edit selected build" "compatibility" "selected_build")
-cp_json_assert_eq("${edit_out}" "10.0.8+${REAL_KICAD_COMMIT}"
+cp_json_assert_eq("${edit_out}" "10.0.9+${REAL_KICAD_COMMIT}"
   "real edit toolchain build" "toolchain" "selected" "exact_build")
 cp_json_assert_eq("${edit_out}" "supported" "real edit compatibility"
   "toolchain" "selected" "compatibility")
@@ -165,7 +164,7 @@ cp_json_assert_eq("${insp_r2}" "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
   "re-saved R2 uuid" "selection" "uuid")
 cp_json_assert_eq("${insp_r2}" "power.kicad_sch" "re-saved R2 sheet"
   "selection" "sheet_file")
-cp_json_assert_eq("${insp_r2}" "10.0.8+${REAL_KICAD_COMMIT}"
+cp_json_assert_eq("${insp_r2}" "10.0.9+${REAL_KICAD_COMMIT}"
   "re-saved selected build" "toolchain" "selected" "exact_build")
 
 cp_run_real("${base}/cwd" insp_tp1 err_tp1 res_tp1
@@ -223,7 +222,7 @@ cp_json_assert_eq("${conv_out}" "20260206" "real conversion footprint format"
   "formats" "footprint")
 cp_json_assert_eq("${conv_out}" "7" "real conversion table format"
   "formats" "library_table")
-cp_json_assert_eq("${conv_out}" "10.0.8+${REAL_KICAD_COMMIT}"
+cp_json_assert_eq("${conv_out}" "10.0.9+${REAL_KICAD_COMMIT}"
   "real conversion selected build" "compatibility" "selected_build")
 cp_json_assert_on("${conv_out}" "real conversion format change"
   "compatibility" "format_change")

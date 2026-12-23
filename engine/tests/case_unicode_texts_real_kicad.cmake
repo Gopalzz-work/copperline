@@ -15,7 +15,6 @@ if(NOT WIN32)
 endif()
 set(base "${WORK}/unicode-texts-real")
 cp_make_empty("${base}")
-cp_private_temp("${base}")
 cp_make_empty("${base}/empty")
 cp_make_empty("${base}/cwd")
 

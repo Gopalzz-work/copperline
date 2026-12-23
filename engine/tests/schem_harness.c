@@ -5,6 +5,7 @@
 
 Harness harness;
 bool harness_grid;
+bool harness_vertical;
 
 static char record_text[262144];
 static char edit_buffer[HARNESS_STORE_CAP];
@@ -102,25 +103,30 @@ static bool load_record(const char *name)
     return false;
 }
 
-/* The part with stacked pins has a stock symbol, because a generated symbol
- * has no two pins at one point. */
-static bool take_stack(size_t index)
+/* A part with stacked pins, with vertical pins or with a graphic beside its pins
+ * has a stock symbol, because a generated symbol has none of them. */
+static bool take_stock(size_t index, const char *name, const char *path) // NOLINT(bugprone-easily-swappable-parameters)
 {
     Harness *h = &harness;
     CpSchemPart *part = &h->design.parts[index];
     h->check.outcome = CP_OUTCOME_VERIFIED_MATCH;
     h->check.has_binding = true;
     static CpPartCandidate stock;
-    (void)snprintf(stock.library_id, sizeof stock.library_id, "Test:STACK");
+    (void)snprintf(stock.library_id, sizeof stock.library_id, "Test:%s", name);
     h->check.selected = &stock;
     return (bool)(cp_symbol_take_part(&h->design, index, &h->check, &h->error)
-        && harness_load("fixtures/schematic/stack.kicad_sym", h->work.text,
-                        sizeof h->work.text)
-        && cp_copy(part->symbol_name, sizeof part->symbol_name, "STACK")
-        && cp_symbol_embed(&h->design, index, "STACK", strlen(h->work.text),
+        && harness_load(path, h->work.text, sizeof h->work.text)
+        && cp_copy(part->symbol_name, sizeof part->symbol_name, name)
+        && cp_symbol_embed(&h->design, index, name, strlen(h->work.text),
                            &h->work, &h->error)
         && cp_symbol_verify(&h->design, index, &h->check, &h->work,
                             &h->error));
+}
+
+static bool is_passive(const char *record)
+{
+    return (bool)(strcmp(record, "resistor.json") == 0
+                  || strcmp(record, "capacitor.json") == 0);
 }
 
 static bool take_part(size_t index)
@@ -137,7 +143,14 @@ static bool take_part(size_t index)
     (void)snprintf(part->id, sizeof part->id, "%s", h->plan.parts[index].id);
     h->design.part_count = index + 1U;
     if (strcmp(h->plan.parts[index].record, "stack.json") == 0) {
-        return take_stack(index);
+        return take_stock(index, "STACK", "fixtures/schematic/stack.kicad_sym");
+    }
+    if (strcmp(h->plan.parts[index].record, "lamp.json") == 0) {
+        return take_stock(index, "LAMP", "fixtures/schematic/lamp.kicad_sym");
+    }
+    if (harness_vertical && is_passive(h->plan.parts[index].record)) {
+        return take_stock(index, "PASSIVE",
+                          "fixtures/schematic/passive.kicad_sym");
     }
     h->check.outcome = CP_OUTCOME_CONFIRMED_MISS;
     h->check.generation_permitted = true;

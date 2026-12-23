@@ -80,6 +80,7 @@ The digest covers the bytes of all files of the project, of the baseline, of the
 | `transaction_pending` | 3 | An earlier change is not complete. It waits for its recovery, or it still runs. |
 | `project_open` | 2 | There is a lock file of a KiCad editor. `open_file` names it. |
 | `locked_file` | 2 | A file is read-only, or another program keeps it open. |
+| `temporary_in_project` | 2 | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. This also stops a preview, for each of the three projects. |
 
 Close KiCad before the apply. KiCad keeps the earlier text in its window, and its next save would remove the change. A preview is possible while KiCad is open, but it has only the saved files.
 

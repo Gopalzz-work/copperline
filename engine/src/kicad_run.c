@@ -236,7 +236,7 @@ static bool select_tool(CpKicadRun *run, const CpContext *context,
     if (tc->selected_index < 0) {
         return set_error(error, CP_STATUS_ENV, "missing_cli",
             "No tested KiCad is selected.",
-            "Install a tested KiCad 10.0.8 build with the official libraries.");
+            "Install a tested KiCad 10 build with the official libraries.");
     }
     const CpCandidate *tool = &tc->candidates[tc->selected_index];
     if (run->tool.path[0] != '\0') {

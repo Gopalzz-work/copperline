@@ -18,10 +18,10 @@ set(stop "")
 function(install name version build)
   cp_install_stub("${base}/${name}" "${version}" "${build}")
   file(COPY "${source}/answers" DESTINATION "${base}/${name}/bin")
-  cp_schem_edit("${base}/${name}/bin/answers/netlist.xml" "Eeschema 10.0.8"
+  cp_schem_edit("${base}/${name}/bin/answers/netlist.xml" "Eeschema 10.0.9"
     "Eeschema ${version}")
   cp_schem_edit("${base}/${name}/bin/answers/rules.json"
-    "\"kicad_version\": \"10.0.8\"" "\"kicad_version\": \"${version}\"")
+    "\"kicad_version\": \"10.0.9\"" "\"kicad_version\": \"${version}\"")
   file(TOUCH "${base}/${name}/bin/stub-answers" "${base}/${name}/bin/stub-upgrade")
 endfunction()
 
@@ -621,6 +621,14 @@ refuse_upgrade("no record, not confirmed" 3 review_not_confirmed
 command("no record" 0 adopted amp --adopt "${digest}" --reviewed)
 command("no record" 0 original_ready amp-kicad-10.0.30 --back)
 
+# The directory for temporary files is in the project.
+fresh_all()
+cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/old/bin" "ProgramFiles=${base}/empty" "TMPDIR=${amp}"
+  "TMP=${amp}" "TEMP=${amp}" "KICAD_CLI=" "KICAD_SHARE=" "${cli}" upgrade amp)
+cp_assert_eq("${result}" "2" "temporary files in the project")
+cp_json_assert_eq("${out}" "temporary_in_project" "temporary files" error reason)
+
 # 14. Usage, and the command of the product with its own profile data.
 foreach(options IN ITEMS "" "amp;amp" "amp;--to" "amp;--to;1.2.3;--to;1.2.3"
     "amp;--output;x" "amp;--reviewed" "amp;--back;--reviewed" "amp;--none"
@@ -635,8 +643,15 @@ set(cli "${CLI}")
 file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
   "${amp}/copperline-toolchain.json")
 install(old 10.0.8 e432beac2668303194ba2040274f9e5efe773fc0)
-command("product" 0 up_to_date amp)
+# A KiCad of the host can also be visible, so each command names its build.
+command("product" 0 up_to_date amp --to 10.0.8+e432)
 cp_json_assert_match("${out}" "10.0.30 is also installed" "product" summary)
+install(new 10.0.9 dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3)
+command("product: next release" 0 ready_for_confirmation amp
+  --to 10.0.9+dbb3)
+string(JSON digest GET "${out}" digest)
+command("product: next release" 0 adopted amp --adopt "${digest}")
+command("product: next release" 0 original_ready amp-kicad-10.0.9 --back)
 install(new 10.0.8 0000000000000000000000000000000000000000)
 command("product: other build" 0 ready_for_confirmation amp --to 10.0.8+0000)
 string(JSON digest GET "${out}" digest)

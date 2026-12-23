@@ -132,7 +132,19 @@ jobs:
             part_resolve.c part_report.c part_cli.c \
             requirements_input.c sink.c mcp_message.c mcp_path.c \
             mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
-            mcp_cli.c \
+            mcp_cli.c stock_time.c stock_record.c stock_live.c \
+            stock_check.c stock_report.c stock_cli.c \
+            reference_math.c reference_json.c reference_pattern.c \
+            reference_design.c reference_check.c reference_binding.c \
+            reference_run.c reference_report.c reference_circuit.c \
+            reference_cli.c \
+            part_import_input.c part_import_convert.c \
+            part_import_compare.c part_import.c part_import_report.c \
+            part_import_cli.c \
+            rail_math.c rail_model.c rail_join.c rail_load.c \
+            rail_inputs.c rail_eval.c rail_figures.c rail_budget.c \
+            rail_requirements.c rail_signal.c rail_order.c rail_text.c \
+            rail_report.c rail_cli.c \
             sha256.c project_files.c preview_binding.c \
             preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
             eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
@@ -142,11 +154,13 @@ jobs:
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
-            schem_generate.c schem_layout.c schem_write.c sheet_read.c \
+            schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
             sheet_merge.c sheet_merge_class.c sheet_merge_hash.c \
             sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
-            schem_files.c schem_report.c schem_cli.c sexpr_walk.c; do
+            schem_files.c schem_report.c schem_cli.c sexpr_walk.c \
+            relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c \
+            relayout_report.c relayout_run.c relayout_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -156,7 +170,7 @@ jobs:
           for case in production_install production_cleanup unit_path_join \
             unit_profile_data fuzz_replay unit_coverage_gate \
             unit_junit_check unit_qualification_gate unit_workflow_policy \
-            unit_script_policy json_scan_unit circuit_json_focused \
+            unit_script_policy unit_test_parts json_scan_unit circuit_json_focused \
             circuit_json_inspect circuit_builder_contract \
             installed_qualification installed_inspect_synthetic \
             installed_circuit_json installed_tested_builds \
@@ -183,9 +197,17 @@ jobs:
             unit_part_record unit_part_library installed_part_evidence \
             installed_part_review \
             unit_mcp unit_mcp_server installed_mcp \
-            installed_mcp_session \
+            installed_mcp_session unit_stock installed_stock \
+            unit_reference installed_reference installed_reference_parts \
+            installed_reference_review \
+            unit_part_import \
+            installed_part_import \
             unit_schematic unit_schematic_read unit_schematic_random \
+            unit_schematic_layout \
+            unit_schematic_path unit_schematic_overview \
             installed_schematic installed_schematic_review \
+            unit_relayout installed_relayout \
+            unit_rail installed_rail_check \
             installed_upgrade_check \
             installed_schematic_check \
             unit_snapshot_compare \
@@ -359,7 +381,7 @@ jobs:
           sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
-      - name: Install exact KiCad 10.0.8 for production verification
+      - name: Install exact KiCad 10.0.9 for production verification
         if: matrix.check == 'verify'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
@@ -478,7 +500,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install exact KiCad 10.0.8 and official libraries
+      - name: Install exact KiCad 10.0.9 and official libraries
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
         run: |
@@ -500,14 +522,43 @@ jobs:
           name: production-evidence
           path: |
             evidence/local.json
+            evidence/local-other.json
+            evidence/local-real-kicad.json
             evidence/local.err
             evidence/local-diagnostics.log
             evidence/production/
           if-no-files-found: error
 
+  authoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Install the pinned packages without package scripts
+        run: npm ci --ignore-scripts --prefix adapters/tscircuit
+      - name: Test the optional tscircuit adapter in isolation
+        run: bash .github/checks/authoring.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authoring
+          path: evidence/authoring/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -519,9 +570,11 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
+          AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success
+          test "$AUTHORING" = success

@@ -53,6 +53,16 @@ function(cp_run_replaced stub when file replacement out_var res_var)
   set(${res_var} "${res}" PARENT_SCOPE)
 endfunction()
 
+# The uuid of a symbol is before its fields in the file.
+function(cp_symbol_uuid text reference out_var)
+  string(FIND "${text}" "\"Reference\" \"${reference}\"" at)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(REGEX MATCHALL "\\(uuid \"[0-9a-f-]+\"\\)" uuids "${head}")
+  list(GET uuids -1 last)
+  string(REGEX REPLACE "^\\(uuid \"|\"\\)$" "" last "${last}")
+  set(${out_var} "${last}" PARENT_SCOPE)
+endfunction()
+
 # Collect all failures, so that one run shows each case that is not protected.
 set(failures "")
 macro(cp_note_failure text)
@@ -60,10 +70,17 @@ macro(cp_note_failure text)
   message(STATUS "FAIL ${text}")
 endmacro()
 
+# A last argument is the complete message that the report must have.
 function(cp_expect_refused label out res code reason copy)
   cp_json_get(found_reason ignored "${out}" "error" "reason")
   if(NOT res STREQUAL "${code}" OR NOT found_reason STREQUAL reason)
     cp_note_failure("${label}: exit ${res} reason ${found_reason}, expected ${code} ${reason}")
+  endif()
+  if(ARGC GREATER 6)
+    cp_json_get(found_message ignored "${out}" "error" "message")
+    if(NOT found_message STREQUAL "${ARGV6}")
+      cp_note_failure("${label}: message '${found_message}', expected '${ARGV6}'")
+    endif()
   endif()
   if(EXISTS "${copy}" OR EXISTS "${copy}.copperline-stage")
     cp_note_failure("${label}: output was left at the destination")
@@ -165,14 +182,17 @@ cp_change_file("${good}" 1 "\"Value\" \"3k3\"" "\"Value\" \"1k\""
   "${changed}/not-edited")
 cp_change_file("${good}" 1 "(xy 63.5 50.8) (xy 63.5 63.5)"
   "(xy 63.5 50.8) (xy 63.5 63.0)" "${changed}/wire")
+# More text after the correct value, where the project reader ignores it.
+cp_change_file("${good}" 1 "\"Value\" \"3k3\"" "\"Value\" \"3k3\" \"more\""
+  "${changed}/more-text")
 file(READ "${good}" text)
 string(LENGTH "${text}" cut)
 math(EXPR cut "${cut}-2")
 string(SUBSTRING "${text}" 0 ${cut} text)
 file(WRITE "${changed}/truncated" "${text}")
 file(WRITE "${changed}/empty" "")
-foreach(name prefix suffix wrong-value short-value not-edited wire truncated
-    empty)
+foreach(name prefix suffix wrong-value short-value not-edited more-text wire
+    truncated empty)
   set(copy "${base}/copy-staged-${name}")
   cp_run_replaced(stub CHECK channel.kicad_sch "${changed}/${name}" out res
     roundtrip "${plain}" --copy "${copy}" ${edit_child})
@@ -304,6 +324,78 @@ cp_change_file("${project}/channel.kicad_sch" 1 "(reference \"TP202\")"
   "(reference \"R302\")" "${project}/channel.kicad_sch")
 cp_refuse_edit("reference in another instance of the file" "${project}"
   reference_not_unique channel.kicad_sch R102)
+# The second R302 can be in the instance in which the edited symbol is R302.
+# An edit through R302 finds the two symbols in one instance.
+set(project "${base}/same-instance")
+cp_connectivity_project("${project}")
+cp_change_file("${project}/channel.kicad_sch" 1 "(reference \"TP302\")"
+  "(reference \"R302\")" "${project}/channel.kicad_sch")
+foreach(reference R102 R202)
+  cp_refuse_edit("same instance, edit ${reference}" "${project}"
+    reference_not_unique channel.kicad_sch ${reference}
+    "another instance of the edit sheet")
+endforeach()
+cp_refuse_edit("same instance, edit R302" "${project}" invalid_target
+  channel.kicad_sch R302 "more than one symbol")
+
+# --- Symbols without annotation -------------------------------------------
+# "R?" names no part. It does not stop an edit of a part with a reference.
+# The other R? is in the same instance, another instance or another file.
+function(cp_unannotated_project project)
+  cp_connectivity_project("${project}")
+  foreach(name ${ARGN})
+    set(file channel.kicad_sch)
+    if(name STREQUAL "TP2")
+      set(file connectivity-mini.kicad_sch)
+    endif()
+    cp_change_file("${project}/${file}" 1 "(reference \"${name}\")"
+      "(reference \"R?\")" "${project}/${file}")
+  endforeach()
+endfunction()
+set(case 0)
+foreach(names "R302,TP302" "R302,TP202" "R302,TP2" "TP302,TP301"
+    "R202,R302,TP202,TP302")
+  math(EXPR case "${case}+1")
+  set(project "${base}/unannotated-${case}")
+  string(REPLACE "," ";" names "${names}")
+  cp_unannotated_project("${project}" ${names})
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+    roundtrip "${project}" --copy "${project}-copy" ${edit_child})
+  if(NOT res STREQUAL "0")
+    cp_note_failure("unannotated ${names}: exit ${res} ${out}")
+    continue()
+  endif()
+  cp_json_assert_eq("${out}" "3" "unannotated ${names} instances"
+    "edit" "instance_count")
+  cp_change_file("${project}/channel.kicad_sch" 1 "\"Value\" \"1k\""
+    "\"Value\" \"3k3\"" "${base}/wanted")
+  cp_assert_file_equal("${base}/wanted" "${project}-copy/channel.kicad_sch"
+    "unannotated ${names} bytes")
+endforeach()
+# "--edit-ref R?" selects a symbol only if no other symbol is R?.
+set(project "${base}/unannotated-target")
+cp_unannotated_project("${project}" R302)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+  roundtrip "${project}" --copy "${project}-copy" --edit-sheet channel.kicad_sch
+  --edit-ref "R?" --edit-value 3k3)
+cp_assert_eq("${res}" "0" "the only R? (${out})")
+file(REMOVE_RECURSE "${project}-copy")
+cp_unannotated_project("${project}" R302 TP302)
+cp_refuse_edit("two R? in one instance" "${project}" invalid_target
+  channel.kicad_sch "R?" "more than one symbol")
+cp_unannotated_project("${project}" R302 TP2)
+cp_refuse_edit("R? in two files" "${project}" reference_not_unique
+  channel.kicad_sch "R?" "another sheet file")
+# Two symbols with one reference and one identity cannot be told apart.
+set(project "${base}/unannotated-same-identity")
+cp_unannotated_project("${project}" R302 TP302)
+file(READ "${project}/channel.kicad_sch" text)
+cp_symbol_uuid("${text}" "R102" first)
+cp_symbol_uuid("${text}" "TP102" second)
+cp_change_file("${project}/channel.kicad_sch" 1 "(uuid \"${second}\")"
+  "(uuid \"${first}\")" "${project}/channel.kicad_sch")
+cp_refuse_edit("one identity for two symbols" "${project}" reference_not_unique
+  channel.kicad_sch R102)
 
 # --- Power symbols ---------------------------------------------------------
 set(project "${base}/power")
@@ -392,6 +484,175 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
   roundtrip "${project}" --copy "${project}-copy"
   --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k)
 cp_assert_eq("${res}" "0" "empty instance reference (${out})")
+
+# --- The length of the staging path ----------------------------------------
+# The longest file that the command reads again from the staged copy is
+# connectivity-mini.kicad_sch. Its path has 1023 bytes for a destination of 978
+# bytes, because the staging directory has the suffix .copperline-stage.
+#
+# The name of the destination has its own limit of 110 bytes, with the same
+# reason. In these cases the parent always has PARENT_BYTES bytes, so that the
+# name has at most 64 bytes and only the path can stop the command. The message
+# shows which limit stopped it.
+set(parent_bytes 930)
+set(path_message "The path of a file in the copy, with the staging suffix, exceeds the documented budget.")
+set(name_message "The copy staging path exceeds the documented budget.")
+
+# Add directories to START until the path has BYTES bytes. No name has more than
+# 40 bytes.
+function(cp_pad_path start bytes out_var)
+  set(path "${start}")
+  string(LENGTH "${path}" length)
+  math(EXPR rest "${bytes}-${length}")
+  if(rest LESS 2)
+    message(FATAL_ERROR "test setup: the test directory has ${length} bytes and must have at most ${bytes}-2. Use a shorter TMPDIR: ${start}")
+  endif()
+  while(rest GREATER 0)
+    set(part 41)
+    if(rest LESS part)
+      set(part ${rest})
+    elseif(rest EQUAL 42)
+      # One byte cannot be a directory.
+      set(part 40)
+    endif()
+    math(EXPR name_length "${part}-1")
+    string(REPEAT "d" ${name_length} name)
+    string(APPEND path "/${name}")
+    math(EXPR rest "${rest}-${part}")
+  endwhile()
+  set(${out_var} "${path}" PARENT_SCOPE)
+endfunction()
+
+# Each length of the temporary directory gives the same parent length. The
+# longest TMPDIR that macOS makes has less than 100 bytes.
+string(REPEAT "d" 41 too_long)
+foreach(start_bytes RANGE 2 928)
+  string(REPEAT "t" ${start_bytes} start)
+  cp_pad_path("${start}" ${parent_bytes} padded)
+  string(LENGTH "${padded}" padded_bytes)
+  if(NOT padded_bytes EQUAL parent_bytes OR padded MATCHES "//|/$"
+     OR padded MATCHES "/${too_long}")
+    message(FATAL_ERROR "test setup: ${start_bytes} bytes give ${padded_bytes}: ${padded}")
+  endif()
+endforeach()
+
+if(UNIX)
+  file(REAL_PATH "${base}" short_parent)
+  # Start from two lengths. Before the correction, the case added 41 bytes until
+  # the parent had at least 860 bytes. A parent of 860 to 866 bytes then needed
+  # a name of more than 110 bytes. The second start gives such a parent (864).
+  set(first_start "${short_parent}/P")
+  string(LENGTH "${short_parent}/Q" length)
+  math(EXPR more "(864-${length}%41)%41")
+  string(REPEAT "q" ${more} more_text)
+  set(second_start "${short_parent}/Q${more_text}")
+  if(more EQUAL 0)
+    string(APPEND first_start "pppppppppppppppppppp")
+  endif()
+  foreach(start "${first_start}" "${second_start}")
+    string(LENGTH "${start}" start_bytes)
+    set(old_bytes ${start_bytes})
+    while(old_bytes LESS 860)
+      math(EXPR old_bytes "${old_bytes}+41")
+    endwhile()
+    message(STATUS "staging path: start ${start_bytes} bytes, old parent ${old_bytes} bytes")
+    cp_pad_path("${start}" ${parent_bytes} parent)
+    file(MAKE_DIRECTORY "${parent}")
+    foreach(item "978|0" "979|2" "995|2")
+      string(REPLACE "|" ";" fields "${item}")
+      list(GET fields 0 total)
+      list(GET fields 1 code)
+      math(EXPR rest "${total}-${parent_bytes}-1")
+      string(REPEAT "e" ${rest} name)
+      set(copy "${parent}/${name}")
+      foreach(mode noop edit toolchain)
+        set(arguments "")
+        if(mode STREQUAL "edit")
+          set(arguments ${edit_child})
+        elseif(mode STREQUAL "toolchain")
+          set(arguments --toolchain-only)
+        endif()
+        set(label "destination ${total} ${mode} start ${start_bytes}")
+        cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+          roundtrip "${plain}" --copy "${copy}" ${arguments})
+        if(code EQUAL 0)
+          cp_assert_eq("${res}" "0" "${label} (${out})")
+          file(REMOVE_RECURSE "${copy}")
+        else()
+          cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+            "${copy}" "${path_message}")
+        endif()
+      endforeach()
+      # A conversion also stops before it starts the tool.
+      if(NOT code EQUAL 0)
+        cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out err res
+          roundtrip "${base}/old" --copy "${copy}" --convert)
+        cp_expect_refused("destination ${total} convert start ${start_bytes}"
+          "${out}" "${res}" 2 limit_exceeded "${copy}" "${path_message}")
+      endif()
+    endforeach()
+    # In a project with shorter sheet names the limit is 988 bytes, because its
+    # longest name is endings.kicad_sch.
+    foreach(item "988|0" "989|2")
+      string(REPLACE "|" ";" fields "${item}")
+      list(GET fields 0 total)
+      list(GET fields 1 code)
+      math(EXPR rest "${total}-${parent_bytes}-1")
+      string(REPEAT "e" ${rest} name)
+      set(copy "${parent}/${name}")
+      set(label "short names ${total} start ${start_bytes}")
+      cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${FIXTURES}/line-endings/lf" --copy "${copy}")
+      if(code EQUAL 0)
+        cp_assert_eq("${res}" "0" "${label} (${out})")
+        file(REMOVE_RECURSE "${copy}")
+      else()
+        cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+          "${copy}" "${path_message}")
+      endif()
+    endforeach()
+  endforeach()
+
+  # --- The length of the destination name ----------------------------------
+  # A name has at most 127 bytes, and the suffix .copperline-stage has 17. With
+  # a short parent only the name can stop the command.
+  string(LENGTH "${short_parent}" length)
+  if(length GREATER 800)
+    message(FATAL_ERROR "test setup: use a shorter TMPDIR: ${short_parent}")
+  endif()
+  foreach(item "110|0" "111|2" "127|2")
+    string(REPLACE "|" ";" fields "${item}")
+    list(GET fields 0 total)
+    list(GET fields 1 code)
+    string(REPEAT "n" ${total} name)
+    set(copy "${short_parent}/${name}")
+    foreach(mode noop edit toolchain convert)
+      set(source "${plain}")
+      set(stub stub)
+      set(arguments "")
+      if(mode STREQUAL "edit")
+        set(arguments ${edit_child})
+      elseif(mode STREQUAL "toolchain")
+        set(arguments --toolchain-only)
+      elseif(mode STREQUAL "convert")
+        set(source "${base}/old")
+        set(stub upgrade)
+        set(arguments --convert)
+      endif()
+      set(label "name of ${total} bytes ${mode}")
+      cp_run_stub("${base}/${stub}" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${source}" --copy "${copy}" ${arguments})
+      if(code EQUAL 0)
+        cp_assert_eq("${res}" "0" "${label} (${out})")
+        cp_assert_published("${copy}" "${label}")
+        file(REMOVE_RECURSE "${copy}")
+      else()
+        cp_expect_refused("${label}" "${out}" "${res}" 2 limit_exceeded
+          "${copy}" "${name_message}")
+      endif()
+    endforeach()
+  endforeach()
+endif()
 
 # --- Edits in direct succession --------------------------------------------
 # Each edit starts from the copy of the edit before it. The last one restores

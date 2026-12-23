@@ -79,6 +79,20 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/rail_math.c
+  engine/src/rail_model.c
+  engine/src/rail_join.c
+  engine/src/rail_load.c
+  engine/src/rail_inputs.c
+  engine/src/rail_eval.c
+  engine/src/rail_figures.c
+  engine/src/rail_budget.c
+  engine/src/rail_requirements.c
+  engine/src/rail_signal.c
+  engine/src/rail_order.c
+  engine/src/rail_text.c
+  engine/src/rail_report.c
+  engine/src/rail_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
@@ -94,6 +108,23 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_previous.c
   engine/src/schem_parts.c
   engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_arrange.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
+  engine/src/schem_layout_flow.c
+  engine/src/schem_layout_route.c
+  engine/src/schem_layout_side.c
+  engine/src/schem_layout_path.c
+  engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -102,6 +133,14 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_report.c
   engine/src/schem_run.c
   engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
   engine/src/index_sort.c
   engine/src/snapshot.c
   engine/src/xml_read.c
@@ -128,6 +167,28 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/sha256.c
   engine/src/project_files.c
   engine/src/preview_binding.c
@@ -210,7 +271,7 @@ target_include_directories(copperline_core PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
-  "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
+  "Run real KiCad 10.0.9 tests: AUTO, ON or OFF")
 set_property(CACHE COPPERLINE_REAL_KICAD_TESTS PROPERTY STRINGS AUTO ON OFF)
 set(COPPERLINE_KICAD_CLI "" CACHE FILEPATH "Trusted kicad-cli executable for real tests")
 set(COPPERLINE_KICAD_EARLIER_CLI "" CACHE FILEPATH
@@ -314,23 +375,24 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  # Only these sources have test faults. The other ones come from the library, so
-  # that the list of the compiled files stays below the limit of the local
-  # verifier (256).
-  set(COPPERLINE_FAULT_SOURCES
-    engine/src/roundtrip.c
-    engine/src/tx_cli.c
-    engine/src/tx_run.c
-    engine/src/upgrade.c
-    engine/src/upgrade_adopt.c
-    ${COPPERLINE_PLATFORM_SOURCE})
-  add_executable(copperline-fault-cli
-    engine/src/main.c
-    ${COPPERLINE_FAULT_SOURCES})
+  # Only the sources with a fault hook are compiled again. All other objects come
+  # from the core library. The bundled verifier reads at most 256 compile entries.
+  set(_cp_fault_sources "")
+  foreach(_cp_source IN LISTS COPPERLINE_CORE_SOURCES COPPERLINE_PLATFORM_SOURCE)
+    file(STRINGS "${_cp_source}" _cp_fault_hook
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+    if(_cp_fault_hook)
+      list(APPEND _cp_fault_sources "${_cp_source}")
+    endif()
+  endforeach()
+  # A new hook in a source starts a new configure, and the list stays correct.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${COPPERLINE_CORE_SOURCES} ${COPPERLINE_PLATFORM_SOURCE})
+  add_executable(copperline-fault-cli engine/src/main.c ${_cp_fault_sources})
+  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
-  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   if(MSVC)
     target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
@@ -355,8 +417,11 @@ if(BUILD_TESTING)
   target_compile_definitions(copperline-upgrade-cli PRIVATE
     COPPERLINE_TEST_FAULTS=1)
   target_link_libraries(copperline-upgrade-cli PRIVATE copperline_core)
+  # The core library and copperline-fault-cli have an entry for each of these
+  # sources in the compile database already, and the verifier reads at most 256.
   set_target_properties(copperline-upgrade-cli PROPERTIES
-    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
 
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
@@ -390,7 +455,9 @@ if(BUILD_TESTING)
   set_target_properties(copperline-circuit-inspect-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
+  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
+    engine/tests/fuzz_stock.c
+    engine/tests/fuzz_reference.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
   set_target_properties(copperline-fuzz-parser PROPERTIES
@@ -437,8 +504,27 @@ if(BUILD_TESTING)
     else()
       target_compile_definitions(copperline-posix-fault-tests PRIVATE ${COPPERLINE_POSIX_DEFS})
     endif()
+    # The core library has an entry for each engine source of this test in the
+    # compile database already, and the verifier reads at most 256 entries.
     set_target_properties(copperline-posix-fault-tests PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+      EXPORT_COMPILE_COMMANDS OFF)
+  endif()
+
+  # Synthetic cases do not see a KiCad of the host. See test_helpers.cmake.
+  # A sanitizer or coverage runtime does not permit an additional library, so
+  # these builds test with the KiCad of the host visible.
+  set(_cp_host_kicad_hider "")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _cp_build_type)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_cp_build_type}}" MATCHES
+       "-fsanitize|-fprofile|--coverage")
+    add_library(copperline-hide-host-kicad MODULE engine/tests/hide_host_kicad.c)
+    target_compile_definitions(copperline-hide-host-kicad PRIVATE
+      _XOPEN_SOURCE=700)
+    set_target_properties(copperline-hide-host-kicad PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    set(_cp_host_kicad_hider "$<TARGET_FILE:copperline-hide-host-kicad>")
   endif()
 
   add_executable(copperline-discovery-probe engine/tests/discovery_probe.c)
@@ -480,18 +566,51 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-record-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-rail-tests engine/tests/test_rail.c)
+  target_link_libraries(copperline-rail-tests PRIVATE copperline_core)
+  set_target_properties(copperline-rail-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/rail-scratch/parts")
+
   add_executable(copperline-part-library-tests
     engine/tests/test_part_library.c)
   target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+  add_executable(copperline-stock-tests engine/tests/test_stock.c)
+  target_link_libraries(copperline-stock-tests PRIVATE copperline_core)
+  set_target_properties(copperline-stock-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-reference-tests engine/tests/test_reference.c)
+  target_link_libraries(copperline-reference-tests PRIVATE copperline_core)
+  set_target_properties(copperline-reference-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-part-import-tests
+    engine/tests/test_part_import.c)
+  target_link_libraries(copperline-part-import-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-import-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_part_import
+    COMMAND $<TARGET_FILE:copperline-part-import-tests>)
+  set_tests_properties(unit_part_import PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+
+  add_library(copperline-schematic-harness OBJECT engine/tests/schem_harness.c)
+  target_link_libraries(copperline-schematic-harness PRIVATE copperline_core)
+  set_target_properties(copperline-schematic-harness PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
+      schematic-layout schematic-path
+      schematic-overview relayout)
     string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
     add_executable(copperline-${_schematic_test}-tests
-      engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
+      engine/tests/test_${_schematic_source}.c)
     target_link_libraries(copperline-${_schematic_test}-tests
-      PRIVATE copperline_core)
+      PRIVATE copperline-schematic-harness copperline_core)
     set_target_properties(copperline-${_schematic_test}-tests PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   endforeach()
@@ -514,7 +633,7 @@ if(BUILD_TESTING)
   # The same source with the test faults: each interruption of a transaction.
   add_executable(copperline-tx-fault-tests
     engine/tests/test_project_tx.c
-    ${COPPERLINE_FAULT_SOURCES})
+    ${_cp_fault_sources})
   target_include_directories(copperline-tx-fault-tests PRIVATE
     engine/include engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(copperline-tx-fault-tests
@@ -524,7 +643,8 @@ if(BUILD_TESTING)
     target_compile_definitions(copperline-tx-fault-tests PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
   set_target_properties(copperline-tx-fault-tests PROPERTIES
-    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
   add_test(NAME unit_tx_faults
     COMMAND $<TARGET_FILE:copperline-tx-fault-tests>)
   set_tests_properties(unit_tx_faults PROPERTIES
@@ -587,17 +707,38 @@ if(BUILD_TESTING)
   set_tests_properties(unit_part_record PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
+  add_test(NAME unit_rail
+    COMMAND $<TARGET_FILE:copperline-rail-tests>
+      "${CMAKE_BINARY_DIR}/rail-scratch")
+  # The test evaluates each rule three times. It takes about 12 s, and about
+  # 40 s with the address and undefined-behaviour sanitizers on one free core.
+  # The limit leaves a margin for a slower or shared runner.
+  set_tests_properties(unit_rail PROPERTIES
+    TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
   add_test(NAME unit_part_library
     COMMAND $<TARGET_FILE:copperline-part-library-tests>)
   set_tests_properties(unit_part_library PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
-  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+  add_test(NAME unit_stock
+    COMMAND $<TARGET_FILE:copperline-stock-tests>)
+  set_tests_properties(unit_stock PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_reference
+    COMMAND $<TARGET_FILE:copperline-reference-tests>)
+  set_tests_properties(unit_reference PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
+      schematic-layout schematic-path
+      schematic-overview relayout)
     string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
     set_tests_properties(${_schematic_case} PROPERTIES
-      TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
   add_test(NAME unit_requirements_fixtures
@@ -697,6 +838,8 @@ if(BUILD_TESTING)
   if("${CMAKE_C_FLAGS}" MATCHES "-fsanitize=")
     set(_cp_sanitizer_flags "${CMAKE_C_FLAGS}")
   endif()
+  # A case that is registered here does not see a KiCad of the host. A case that
+  # needs the real KiCad uses add_test and gets REAL_KICAD_CLI instead.
   function(copperline_add_installed_case name script)
     add_test(NAME ${name}
       COMMAND ${CMAKE_COMMAND}
@@ -710,6 +853,7 @@ if(BUILD_TESTING)
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
+        "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
         "-DSANITIZER_FLAGS=${_cp_sanitizer_flags}"
         "-DSANITIZER_COMPILER=${CMAKE_C_COMPILER}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
@@ -768,6 +912,18 @@ if(BUILD_TESTING)
   set_tests_properties(unit_workflow_policy PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
+  include(engine/cmake/CopperlineTestParts.cmake)
+  add_test(NAME unit_test_parts
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+      "-DCONFIG=$<CONFIG>"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_test_parts.cmake")
+  set_tests_properties(unit_test_parts PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
   add_test(NAME unit_script_policy
     COMMAND ${CMAKE_COMMAND}
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
@@ -812,11 +968,19 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_reference case_reference.cmake)
+  copperline_add_installed_case(installed_reference_parts case_reference_parts.cmake)
+  copperline_add_installed_case(installed_reference_review case_reference_review.cmake)
+  copperline_add_installed_case(installed_part_import case_part_import.cmake)
   copperline_add_installed_case(installed_schematic case_schematic.cmake)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
+  copperline_add_installed_case(installed_relayout case_relayout.cmake)
+  copperline_add_installed_case(installed_rail_check case_rail_check.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_tx case_tx.cmake)
   copperline_add_installed_case(installed_eval case_eval.cmake)
+  set_tests_properties(installed_schematic_check installed_eval PROPERTIES
+    TIMEOUT 300)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   add_test(NAME installed_upgrade
     COMMAND ${CMAKE_COMMAND}
@@ -827,12 +991,14 @@ if(BUILD_TESTING)
       "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
       "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+      "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_upgrade.cmake")
   set_tests_properties(installed_upgrade PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
+  copperline_add_installed_case(installed_stock case_stock.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()
@@ -899,15 +1065,16 @@ if(BUILD_TESTING)
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
         "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
         "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
         "-DSWEEP_EXE=$<TARGET_FILE:copperline-part-library-tests>"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake")
     set_tests_properties(installed_real_part_evidence PROPERTIES
-      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      FIXTURES_REQUIRED installed_cli TIMEOUT 600
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers check)
+    foreach(_real_case IN ITEMS kicad local numbers detail overview check)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
@@ -923,6 +1090,20 @@ if(BUILD_TESTING)
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
+    add_test(NAME installed_relayout_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_relayout_real_kicad.cmake")
+    set_tests_properties(installed_relayout_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+      LABELS "production;installed;mandatory;real-kicad")
     add_test(NAME installed_eval_real_kicad
       COMMAND ${CMAKE_COMMAND}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
@@ -958,6 +1139,7 @@ if(BUILD_TESTING)
   foreach(_long_case IN ITEMS installed_schematic_real_numbers
       unit_cmake_config installed_qualification installed_real_part_evidence
       installed_schematic_real_local installed_schematic_real_check
+      installed_schematic_real_detail installed_relayout_real_kicad
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
       installed_schematic_real_kicad installed_part_evidence
       installed_schematic installed_mcp installed_schematic_review)

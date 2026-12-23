@@ -1,0 +1,71 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "brief.md",
+  "requirements": [
+    {
+      "id": "HALF",
+      "sources": [
+        {
+          "reference": "brief#half",
+          "excerpt": "Half of the 10 V supply, 4.75 V to 5.25 V."
+        }
+      ],
+      "subject": "HALF",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {
+          "value": 4.75,
+          "unit": "V"
+        },
+        "max": {
+          "value": 5.25,
+          "unit": "V"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 10,
+              "max": 10,
+              "unit": "V"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "input",
+              "min": 10,
+              "max": 10,
+              "unit": "V"
+            },
+            {
+              "name": "load_mode",
+              "kind": "load_mode",
+              "mode": "continuous"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "bench:half",
+          "kind": "bench",
+          "required_at": [
+            "production"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

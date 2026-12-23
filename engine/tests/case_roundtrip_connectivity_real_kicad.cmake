@@ -12,7 +12,6 @@ foreach(name REAL_KICAD_CLI REAL_KICAD_SHARE REAL_KICAD_COMMIT)
 endforeach()
 set(base "${WORK}/roundtrip-connectivity")
 cp_make_empty("${base}")
-cp_private_temp("${base}")
 cp_make_empty("${base}/empty")
 cp_make_empty("${base}/cwd")
 set(expected_file "${FIXTURES}/expected/connectivity-mini.txt")
@@ -102,7 +101,7 @@ foreach(edit
   cp_real_copperline("edit ${reference}" out roundtrip "${current}"
     --copy "${copy}" --edit-sheet "${sheet}" --edit-ref "${reference}"
     --edit-value "${value}")
-  cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}"
+  cp_json_assert_eq("${out}" "10.0.9+${REAL_KICAD_COMMIT}"
     "edit ${reference} build" "toolchain" "selected" "exact_build")
   cp_json_length("${out}" count "edit" "instances")
   math(EXPR last "${count}-1")

@@ -428,8 +428,9 @@ static CpKlibStatus read_symbol_field(Reader *r, const char *word,
     return cp_text_is(word, "property") ? read_property(r, s) : CP_KLIB_OK;
 }
 
-/* The identifier of one pin of a placed symbol. */
-static CpKlibStatus read_pin_uuid(Reader *r)
+/* The identifier of one pin of a placed symbol, or of a text. depth is that of
+ * its members. */
+static CpKlibStatus read_own_uuid(Reader *r, unsigned depth)
 {
     char word[CP_WALK_WORD_CAP];
     CpKlibStatus status = CP_KLIB_OK;
@@ -438,7 +439,7 @@ static CpKlibStatus read_pin_uuid(Reader *r)
         if (status == CP_KLIB_OK && cp_text_is(word, "uuid")) {
             status = read_uuid(r, NULL);
         }
-        status = status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 4U) : status;
+        status = status == CP_KLIB_OK ? cp_walk_skip(&r->reader, depth) : status;
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : CP_KLIB_MALFORMED;
 }
@@ -468,7 +469,7 @@ static bool read_symbol_item(Reader *r, const char *word, CpReadSymbol *s,
         return read_uses(r, s);
     }
     if (cp_text_is(word, "pin")) {
-        return good(r, read_pin_uuid(r));
+        return good(r, read_own_uuid(r, 4U));
     }
     CpKlibStatus status = read_symbol_field(r, word, s, place);
     return good(r, status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 3U)
@@ -631,6 +632,9 @@ static bool read_element(Reader *r, const char *word)
     }
     if (cp_text_is(word, "sheet")) {
         return read_child(r);
+    }
+    if (cp_text_is(word, "text")) {
+        return good(r, read_own_uuid(r, 3U));
     }
     if (carries_connection(word)) {
         return unsupported(r, word, "The sheet has an element that Copperline does not write.");

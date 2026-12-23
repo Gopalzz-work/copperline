@@ -4,11 +4,19 @@ cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/upgrade-check")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
 
+# The project records the build of the stub, with the libraries of the fixture.
+function(record_toolchain)
+  file(READ "${FIXTURES}/toolchain-recorded.json" text)
+  string(REPLACE "10.0.8" "10.0.9" text "${text}")
+  string(REPLACE "e432beac2668303194ba2040274f9e5efe773fc0"
+    "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3" text "${text}")
+  file(WRITE "${base}/project/copperline-toolchain.json" "${text}")
+endfunction()
+
 # A project with the record of this KiCad.
 function(fresh_recorded)
   fresh()
-  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
-    "${base}/project/copperline-toolchain.json")
+  record_toolchain()
 endfunction()
 
 function(fresh_pair)
@@ -178,8 +186,8 @@ endfunction()
 if(UNIX)
   set(separator ":")
   fresh_pair()
-  cp_install_stub("${base}/other" "10.0.8"
-    "e432beac2668303194ba2040274f9e5efe773fc0")
+  cp_install_stub("${base}/other" "10.0.9"
+    "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
   file(APPEND "${base}/other/share/kicad/template/sym-lib-table" "\n")
   cp_run("${base}/cwd" text err result "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "KICAD_CLI=${base}/other/bin/kicad-cli" "KICAD_SHARE="
@@ -249,6 +257,44 @@ file(TOUCH "${base}/stub/bin/stub-upgrade-fail")
 refused("save fails" 5 kicad_exit check upgrade "${base}/project"
   --target "${base}/target")
 
+# The private directory is never made in the source or in the target.
+fresh_pair()
+cp_snapshot("${base}/project" before)
+cp_snapshot("${base}/target" target_before)
+refused_temporary("temporary files in the source" "${base}/project"
+  check upgrade "${base}/project" --target "${base}/target")
+refused_temporary("temporary files in the target" "${base}/target"
+  check upgrade "${base}/project" --target "${base}/target")
+cp_snapshot("${base}/project" after)
+cp_snapshot("${base}/target" target_after)
+cp_assert_unchanged("${before}" "${after}" "temporary files in the source")
+cp_assert_unchanged("${target_before}" "${target_after}"
+  "temporary files in the target")
+
+# The private copies must not be in the libraries of KiCad. Its probe finds a
+# directory below the share directory. The check of the copy also finds one that
+# a link of the libraries reaches.
+set(temporary "${base}/stub/share/kicad/new")
+file(MAKE_DIRECTORY "${temporary}")
+refused("temporary files in the libraries" 5 probe_failed check upgrade
+  "${base}/project")
+file(REMOVE_RECURSE "${temporary}")
+if(UNIX)
+  file(RENAME "${base}/stub/share/kicad/footprints" "${base}/linked")
+  file(CREATE_LINK "${base}/linked" "${base}/stub/share/kicad/footprints"
+    SYMBOLIC)
+  set(temporary "${base}/linked/new")
+  file(MAKE_DIRECTORY "${temporary}")
+  refused("temporary files in linked libraries" 2 invalid_destination
+    check upgrade "${base}/project")
+  file(GLOB left "${temporary}/*")
+  cp_assert_eq("${left}" "" "temporary files in linked libraries")
+  file(REMOVE_RECURSE "${temporary}")
+  file(REMOVE "${base}/stub/share/kicad/footprints")
+  file(RENAME "${base}/linked" "${base}/stub/share/kicad/footprints")
+endif()
+set(temporary "${base}/tmp")
+
 # A source of an older KiCad has no result of its own KiCad.
 fresh()
 file(TOUCH "${base}/stub/bin/stub-upgrade")
@@ -288,8 +334,7 @@ refused("older baseline" 4 format_conversion_required generate expectation
 
 # Stored evidence is only for these files, this KiCad and these libraries.
 fresh()
-file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
-  "${base}/project/copperline-toolchain.json")
+record_toolchain()
 file(REMOVE "${base}/evidence.json")
 copperline("evidence" 0 generate expectation --project "${base}/project"
   --output "${base}/evidence.json")
@@ -309,15 +354,14 @@ copperline("plain evidence" 0 generate expectation --project "${base}/project"
 upgrade("no record" 3 inspection_only blocked --evidence "${base}/plain.json")
 cp_json_assert_eq("${out}" "no_recorded_toolchain" "no record" adoption
   evidence_problem)
-foreach(item IN ITEMS "e432beac=e432beab=other_toolchain"
+foreach(item IN ITEMS "dbb37d93=dbb37d92=other_toolchain"
     "017782bc=017782bd=other_libraries")
   string(REPLACE "=" ";" item "${item}")
   list(GET item 0 from)
   list(GET item 1 to)
   list(GET item 2 problem)
   fresh()
-  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
-    "${base}/project/copperline-toolchain.json")
+  record_toolchain()
   cp_schem_edit("${base}/project/copperline-toolchain.json" "${from}" "${to}")
   file(REMOVE "${base}/plain.json")
   copperline("${problem}: evidence" 0 generate expectation

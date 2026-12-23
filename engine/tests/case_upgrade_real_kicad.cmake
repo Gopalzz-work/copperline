@@ -1,6 +1,5 @@
-# Ticket #17 with the pinned KiCad 10. With EARLIER_KICAD_CLI, the case also makes
-# a real upgrade from that build to the pinned one. The profile data of the build
-# must then list both, and the case does not run without it.
+# Ticket #17 with the pinned KiCad 10. With EARLIER_KICAD_CLI, for example a KiCad
+# 10.0.8, the case also makes a real upgrade from that build to the pinned one.
 cmake_policy(SET CMP0054 NEW)
 set(real_case "upgrade-real")
 set(NETS_EXE none)

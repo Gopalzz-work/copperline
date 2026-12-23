@@ -15,6 +15,19 @@ _Avoid_: Design brief
 **Net class**:
 A group of nets that share routing settings, such as track width and clearance.
 
+**Layout obligation**:
+One measurable statement about the finished board, with a limit, the source of that limit and a checker.
+
+**Layout profile**:
+A versioned list of default layout limits with cited sources. An engineer adopts it for a project.
+
+**Canary rule**:
+A custom rule that must report a violation on a test copy. It proves that KiCad loaded the rules file.
+
+**KiCad proof**:
+A result that the selected `kicad-cli` build confirmed on a copy of the exact board revision.
+_Avoid_: Native check
+
 **Schematic approval**:
 A person's acceptance of a specific schematic, its electrical constraints and the evidence from its checks.
 An electrical change invalidates the approval for the affected design.
@@ -68,6 +81,32 @@ _Avoid_: Approval, signature
 **Unresolved evidence**:
 Missing, conflicting or changed evidence, or an incomplete search. It permits no selection and no new symbol.
 
+**Rail**:
+A net that supplies power to parts. It has one source, one return and a voltage range for each operating case.
+_Avoid_: Power net
+
+**Rail model**:
+The input that states the sources, loads, logic levels, connector roles and power sequences of a circuit, with evidence and a review for each statement.
+_Avoid_: Netlist, simulation model
+
+**Return**:
+A net that takes the current of one or more rails back to their sources.
+
+**Margin**:
+The distance from a value to its limit in the worst case. A negative margin is a failure.
+
+**Limiting part**:
+The part and pin that set the limit of a result.
+
+**Coincident peaks**:
+Peak currents that occur at the same time. Each rail states whether its peaks can coincide.
+
+**Back power**:
+Current that a signal pin gives to a part that has no supply.
+
+**Stale review**:
+A review of a statement that changed later. It does not support a result.
+
 **Part binding**:
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
 _Avoid_: Approval
@@ -101,3 +140,14 @@ A stored expectation of the project before an upgrade. It is valid only for the 
 
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
+
+**Circuit review**:
+The recorded statement of an engineer about one exact content of a reference circuit. A changed circuit has no review.
+_Avoid_: Signature
+
+**Local edit**:
+A change of one pin in one instance of a reference circuit. The circuit review does not cover it.
+
+**Reference binding**:
+The digests of one accepted check of a design with reference circuits. A later check uses it to name the items that need a new review.
+_Avoid_: Approval

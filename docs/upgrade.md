@@ -79,6 +79,7 @@ The digest is a SHA-256 of: the source files, both toolchains with their library
 | `transaction_pending` | An earlier change of the project is not complete: it was interrupted, or it still runs. Recover it first with [`copperline tx`](transactions.md). This also stops a preview. |
 | `preview_open` | A KiCad editor has the project of the preview open. |
 | `project_open` | A KiCad editor has the project open. This also stops a preview. |
+| `temporary_in_project` | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. This also stops a preview. |
 | `upgrade_blocked` | The comparison is not complete, or it found a change of the design. |
 | `review_not_confirmed` | A `needs_review` preview without `--reviewed`. |
 | `board_incompatible` | A board has another format than the target, or the schematic needs a conversion. The preview gives this reason. |
