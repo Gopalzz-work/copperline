@@ -134,6 +134,9 @@ typedef struct {
     int32_t hole_to_hole;
     const CpDsnClass *classes;
     uint32_t class_count;
+    /* The class with the clearance of the pads without a net. In KiCad that is
+     * the class "Default". It can be a class without nets. */
+    uint32_t default_class;
     const CpDsnNet *nets;
     uint32_t net_count;
     const CpDsnViaType *via_types;

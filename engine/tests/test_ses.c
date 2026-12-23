@@ -133,7 +133,7 @@ static void test_design(void)
     check((bool)(!cp_dsn_write(&job, &space, &out, &error)
                  && cp_text_is(error.reason, "limit_exceeded")), "short links");
     /* Two kinds of areas, a class without a via, and an unlocked via. */
-    CpDsnKeepout area = job_keepouts[0];
+    CpDsnKeepout areas[2] = {job_keepouts[0], job_keepouts[0]};
     CpDsnVia via = job_vias[0];
     CpDsnClass classes[2];
     memcpy(classes, job_classes, sizeof classes);
@@ -142,20 +142,22 @@ static void test_design(void)
     via.locked = false;
     job.classes = classes;
     job.vias = &via;
-    job.keepouts = &area;
+    job.keepouts = areas;
+    job.keepout_count = 2U;
     space.capacity = 20U;
-    area.vias = false;
+    areas[1].vias = false;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
-                 && strstr(changed, "    (wire_keepout a0 (polygon l0") != NULL
+                 && strstr(changed, "    (keepout a0 (polygon l0") != NULL
+                 && strstr(changed, "    (wire_keepout a1 (polygon l0") != NULL
                  && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l2)) (rule") != NULL
                  && strstr(changed, "(via v1 13000.1 -13000.1 (net n1))") != NULL),
           "an area without tracks, and an unlocked via");
-    area.vias = true;
-    area.tracks = false;
+    areas[1].vias = true;
+    areas[1].tracks = false;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
-                 && strstr(changed, "    (via_keepout a0 (polygon l0") != NULL), "an area without vias");
+                 && strstr(changed, "    (via_keepout a1 (polygon l0") != NULL), "an area without vias");
     check((bool)(cp_dsn_grid(50) == 1 && cp_dsn_grid(-50) == -1 && cp_dsn_grid(49) == 0
                  && cp_dsn_grid(-149) == -1), "the grid rounds in the same way for both signs");
 }
@@ -209,9 +211,9 @@ static void test_locked(void)
         " (component i1 (place c1 0 0 front 0))) (routes (resolution um 10) (network_out)))");
     expect_refused("session_locked", "empty session");
     /* New copper on a locked track or via of a different net. */
-    expect_change("(net n0", "194000 -150000\n            94000 -50000",
+    expect_change("(net n0", "195000 -150000\n            95000 -50000",
                   "210000 -134000\n            110000 -134000\n            110000 -110000"
-                  "\n            94000 -50000", "session_locked");
+                  "\n            95000 -50000", "session_locked");
     expect_change("(net n2", "(via v0 58267 -150000", "(via v0 130001 -130001",
                   "session_locked");
     check((bool)(session.line > 0U && session.net == 2U), "the position of the problem");
@@ -645,6 +647,19 @@ static void test_edge_pads(void)
         pads[6].net = CP_BOARD_NONE;
         check(cp_ses_count(&job, &work, &result, &error), "an edge pad without a connection");
     }
+    /* A later pad, in a class with a different width. */
+    CpDsnClass classes[2] = {job_classes[0], job_classes[1]};
+    CpDsnPad pads[JOB_PADS];
+    CpDsnJob job = test_job();
+    memcpy(pads, job_pads, sizeof pads);
+    classes[1].routed = true;
+    job.classes = classes;
+    job.pads = pads;
+    pads[7].position.x = MM(29.79);
+    check(cp_ses_count(&job, &work, &result, &error), "a wide track to a pad near the edge");
+    pads[7].position.x = MM(29.81);
+    check((bool)(!cp_ses_count(&job, &work, &result, &error)
+                 && cp_text_is(error.reason, "invalid_route_pad")), "a wide track over the edge");
 }
 
 /* Copper must reach into other copper with an end to be a connection. */
@@ -683,8 +698,18 @@ static void test_no_net(void)
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
                  && strstr(changed, "    (net u3 (pins c0-3))\n    (net u6 (pins c1-6))\n") != NULL
                  && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
-                                    " (width 250) (clearance 300)))\n") != NULL),
+                                    " (width 250) (clearance 200)))\n") != NULL),
           "each pad without a net has its own net");
+    job.default_class = 1U;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
+                                    " (width 400.3) (clearance 300)))\n") != NULL),
+          "the class with the clearance of the pads without a net");
+    job.class_count = 0U;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "class k") == NULL), "a design without net classes");
 }
 
 /* A zone that starts to the right of vias of other nets, on their layer. */
@@ -821,8 +846,8 @@ static void test_layers(void)
 static void test_outline(void)
 {
     CpDsnJob job = test_job();
-    expect_change("(net n0", "194000 -150000", "194000 -150000\n 194000 -210000\n"
-                  " 194000 -150000", "session_outline");
+    expect_change("(net n0", "195000 -150000", "195000 -150000\n 195000 -210000\n"
+                  " 195000 -150000", "session_outline");
     /* The centre is on the board, but not the complete width. */
     expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 1000 -50000"
                   " 1000 -60000))", "session_outline");
@@ -923,13 +948,13 @@ static uint32_t line_of(const char *text, const char *part)
 static void test_values(void)
 {
     CpDsnJob job = test_job();
-    change(original, "(net n0", "194000 -150000", "194000.256 -150000.254");
+    change(original, "(net n0", "195000 -150000", "195000.256 -150000.254");
     check(accepted(&job, changed), "a session with fractions");
     bool found = false;
     for (uint32_t i = 0U; i < session.wire_count; ++i) {
         const CpBoardPoint *end = &session.wires[i].ends[1];
-        found = (bool)(found || (end->x == 19400026 && end->y == 15000025
-            && session.wires[i].line == line_of(changed, "194000.256")));
+        found = (bool)(found || (end->x == 19500026 && end->y == 15000025
+            && session.wires[i].line == line_of(changed, "195000.256")));
     }
     check(found, "a rounded point and its line");
     expect_change("(net n2", "path l2", "path l9", "session_layer");
@@ -1061,6 +1086,7 @@ static void no_array(CpDsnJob *job) { job->pads = NULL; }
 static void negative_edge(CpDsnJob *job) { job->edge_clearance = -1; }
 static void missing_pads(CpDsnJob *job) { job->component_count = 1U; }
 static void missing_class(CpDsnJob *job) { job->class_count = 1U; }
+static void wrong_default(CpDsnJob *job) { job->default_class = 2U; }
 static void missing_via(CpDsnJob *job) { job->via_type_count = 1U; }
 static void missing_point(CpDsnJob *job) { job->point_count--; }
 static void missing_net(CpDsnJob *job) { job->net_count--; }
@@ -1118,7 +1144,7 @@ static void test_jobs(void)
 {
     static const JobChange changes[] = {
         no_outline, no_layer, many_layers, unknown_layer, no_routed_layer, no_array,
-        negative_edge, missing_pads, missing_class, missing_via, missing_point,
+        negative_edge, missing_pads, missing_class, wrong_default, missing_via, missing_point,
         missing_net, unlocked_sensitive, no_width, double_copper, two_outlines, far_point,
         no_via, thin_class, thin_track, thin_via, track_layer, plane_layer, plane_net,
         moved_pad, pad_edge, oval_edge, three_points, no_use, odd_origin, far_origin, far_end, far_low, far_via, far_pad, high_layer,

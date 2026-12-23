@@ -386,7 +386,7 @@ static void test_real_classes(int32_t width)
     }
     static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true};
     CpDsnJob job = {
-        2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, nets, FINE_NETS,
+        2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
         NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
     };

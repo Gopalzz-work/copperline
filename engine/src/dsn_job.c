@@ -143,6 +143,9 @@ static bool rules_ok(const CpDsnJob *job)
             return false;
         }
     }
+    if (job->class_count > 0U && job->default_class >= job->class_count) {
+        return false;
+    }
     for (uint32_t i = 0U; i < job->net_count; ++i) {
         if (job->nets[i].net_class >= job->class_count) {
             return false;

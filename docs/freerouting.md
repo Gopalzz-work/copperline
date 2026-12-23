@@ -22,7 +22,8 @@ The caller supplies all memory. A job, a session and the result use whole nanome
 - Nets that the router must not change, in a class without routing. All their copper must be locked. Copperline refuses a job where it is not.
 - The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again.
 - The board outline, holes in the board, keepouts and copper zones. Each keepout has a name (`a0`), because Freerouting removes an area without a name when the centre of a surface pad with a net is in it. Do not add an area for the hole of a plated pad: the check then refuses a track to its centre.
-- A net of its own (`u5`) for each pad without a net, in a class without routing. If not, Freerouting gives such a pad the net of a pad that it overlaps, and connects tracks to it.
+- A net of its own (`u5`) for each pad without a net, in a class without routing. If not, Freerouting gives such a pad the net of a pad that it overlaps, and connects tracks to it. The clearance of these pads is that of `default_class` in the job. In KiCad that is the class `Default`.
+- The clearance of the net class for areas without tracks or vias, and the larger of that and the edge clearance for holes in the board. KiCad has no clearance for such an area.
 - Coordinates in steps of 0.1 micrometres. The check permits a difference of 0.2 micrometres, also for an overlap of two nets.
 - An origin near the board. Each point must be at most 600 mm from it in each direction. In our tests Freerouting lost the 0.1 micrometre step at about 700 mm.
 - Unlocked tracks and vias. Freerouting can keep, change or remove them.
@@ -32,10 +33,10 @@ Copperline refuses a job before the router starts when a width is less than 1 mi
 It also refuses these pads and areas:
 
 - The position of a pad is not inside its copper on each layer (`invalid_route_pad`). Freerouting moves the centre of such a pad, so the check does not know where a track to the pad ends. The caller can use a different point in the copper as the position.
-- The position of a pad is less than half the track width of its class from the edge of the board or a hole (`invalid_route_pad`). Freerouting ends a track in that position, and its round end would leave the board. This is usual for castellated pads. Use a position farther inside the pad, or exclude the net. Pads of nets with one pad, and of nets that are not for the router, can be anywhere.
+- The position of a pad is less than half the track width of its class from the edge of the board or a hole (`invalid_route_pad`). Freerouting ends a track in that position, and its round end would leave the board. This is usual for castellated pads. Use a position farther inside the pad, or exclude the net. Pads of nets with one pad, and of nets that are not for the router, can be anywhere. The layer of the pad makes no difference, so this can also refuse a pad on a layer without routing.
 - A wide line with more than two points. Freerouting makes one large area of it. Use a polygon, or one line for each part.
 
-Two default settings of Freerouting break the rules of the net classes, so Copperline turns them off. It also turns off the escape tracks for ball grid arrays, which come back as locked tracks. `fallback_to_board_vias` uses the via of the first class for other classes. The strategy `continue-auto-neck` uses tracks of 150 micrometres when a connection stays open. Then a connection can stay open, but the session is not refused for this reason.
+Two default settings of Freerouting break the rules of the net classes, so Copperline turns them off. `fallback_to_board_vias` uses the via of the first class for other classes. The strategy `continue-auto-neck` uses tracks of 150 micrometres when a connection stays open. Then a connection can stay open, but the session is not refused for this reason. Copperline also turns off the escape tracks for ball grid arrays, because they come back as locked tracks.
 
 ## What the check refuses
 

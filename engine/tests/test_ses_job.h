@@ -80,7 +80,7 @@ static CpDsnJob test_job(void)
 {
     CpDsnJob job = {
         3U, {{5U, 0U}}, {0, 0}, MM(0.5), MM(0.25), MM(0.25),
-        job_classes, COUNT_OF(job_classes), job_nets, COUNT_OF(job_nets),
+        job_classes, COUNT_OF(job_classes), 0U, job_nets, COUNT_OF(job_nets),
         job_via_types, COUNT_OF(job_via_types),
         job_components, COUNT_OF(job_components), job_pads, COUNT_OF(job_pads),
         job_copper, COUNT_OF(job_copper), job_wires, COUNT_OF(job_wires),

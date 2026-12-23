@@ -132,7 +132,7 @@ static void write_outline(const CpDsnJob *job, CpText *out)
         for (uint32_t k = 0U; k <= contour->point_count; ++k) {
             add_point(out, points[k % contour->point_count], job->origin);
         }
-        cp_text_add(out, "))\n");
+        cp_text_add(out, contour->hole ? ") (clearance_class edge))\n" : "))\n");
     }
 }
 
@@ -169,24 +169,34 @@ static void write_areas(const CpDsnJob *job, CpText *out)
     }
 }
 
-/* The width and clearance here are only for items without a class. Each net
- * has a class. */
-/* The rule for copper without a class: the smallest width and the largest
- * clearance of all classes. */
+static void write_rule(CpText *out, int32_t width, int32_t clearance)
+{
+    cp_text_add(out, " (rule (width");
+    add_length(out, width);
+    cp_text_add(out, ") (clearance");
+    add_length(out, clearance);
+    cp_text_char(out, ')');
+}
+
+/* Each net has a class, so this rule is only for the areas and the holes.
+ * Freerouting uses the larger clearance of the area and the net class. The
+ * largest clearance of all classes would close the space near each area.
+ * A hole has the clearance "edge", because the setting for the edge of the board
+ * is only for the outline. */
 static void write_default_rule(const CpDsnJob *job, CpText *out)
 {
     int32_t width = job->classes[0].width;
     int32_t clearance = job->classes[0].clearance;
     for (uint32_t i = 1U; i < job->class_count; ++i) {
-        width = job->classes[i].width < width ? job->classes[i].width : width;
-        clearance = job->classes[i].clearance > clearance
-            ? job->classes[i].clearance : clearance;
+        const CpDsnClass *item = &job->classes[i];
+        width = item->width < width ? item->width : width;
+        clearance = item->clearance < clearance ? item->clearance : clearance;
     }
-    cp_text_add(out, "(rule (width");
-    add_length(out, width);
-    cp_text_add(out, ") (clearance");
-    add_length(out, clearance);
-    cp_text_add(out, "))");
+    cp_text_add(out, "   ");
+    write_rule(out, width, clearance);
+    cp_text_add(out, " (clearance");
+    add_length(out, job->edge_clearance);
+    cp_text_add(out, " (type default_edge)))\n");
 }
 
 static void write_structure(const CpDsnJob *job, CpText *out)
@@ -203,9 +213,7 @@ static void write_structure(const CpDsnJob *job, CpText *out)
         cp_text_add(out, ")\n");
     }
     if (job->class_count > 0U) {
-        cp_text_add(out, "    ");
         write_default_rule(job, out);
-        cp_text_char(out, '\n');
     }
     cp_text_add(out, "  )\n");
 }
@@ -376,9 +384,10 @@ static void write_free_class(const CpDsnJob *job, CpText *out)
     if (found) {
         cp_text_add(out, " (circuit");
         write_routed_layers(job, out);
-        cp_text_add(out, ") ");
-        write_default_rule(job, out);
-        cp_text_add(out, ")\n");
+        cp_text_char(out, ')');
+        write_rule(out, job->classes[job->default_class].width,
+                   job->classes[job->default_class].clearance);
+        cp_text_add(out, "))\n");
     }
 }
 
@@ -395,11 +404,8 @@ static void write_classes(const CpDsnJob *job, CpText *out)
             cp_text_char(out, ')');
         }
         cp_text_char(out, ')');
-        cp_text_add(out, " (rule (width");
-        add_length(out, item->width);
-        cp_text_add(out, ") (clearance");
-        add_length(out, item->clearance);
-        cp_text_add(out, ")))\n");
+        write_rule(out, item->width, item->clearance);
+        cp_text_add(out, "))\n");
     }
     write_free_class(job, out);
 }
