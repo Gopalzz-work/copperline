@@ -6,7 +6,7 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 
 ## Plan
 
-`layouts` is optional. A sheet without an entry has the style `simple`.
+`layouts` is optional. A sheet without an entry has the style `simple`. If an entry of the plan has the style `overview`, a sheet without an entry has the style `detail`.
 
 ```json
 "layouts": [
@@ -24,9 +24,9 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 | Member | Content |
 | --- | --- |
 | `sheet` | The file of the sheet without the extension |
-| `style` | `simple` or `detail`. `overview` is reserved for ticket #13 and gives `unsupported_style`. |
+| `style` | `simple`, `detail` or `overview`. For `overview`, see [schematic overview](schematic-overview.md). |
 | `paper` | Optional. The only paper that the layout can use: `A4`, `A3`, `A2`, `A1` or `A0`. Without it, Copperline uses the smallest paper that fits. The style `simple` ignores it. |
-| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The style `simple` ignores the groups. |
+| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The styles `simple` and `overview` do not draw the groups. |
 
 The plan has at most 64 layouts and 256 groups. The page is the limit for the number of components on a sheet.
 
@@ -43,6 +43,8 @@ The plan has at most 64 layouts and 256 groups. The page is the limit for the nu
 - **Repeated channels.** Equal signal paths are below each other, at most four in one column. Equal banks are next to each other. All have the same drawing and the same distance. The longest text of all channels gives the distance.
 - **Devices.** Each unit outside a signal path has a short wire and a label at each connected pin.
 - **Fields.** The reference and the value of a part in a bank are at the right of its body. The space is sufficient for the longest reference of all instances of the sheet.
+
+`overview` shows the child sheets of a sheet as functional blocks with traceable paths. It has its own rules for sections and paper. See [schematic overview](schematic-overview.md).
 
 A symbol is never turned, mirrored or made larger or smaller, so the pins and the polarity stay as in the library. The first pin of a stock resistor or capacitor is above. A bypass capacitor with pin 1 on the return net thus has the return net above. All items are on the 1.27 mm grid. A line with two sides gets two T junctions at different heights, never four wires at one point.
 
@@ -70,7 +72,7 @@ Each connected piece of wire has one name, so that a reader finds the net in the
 
 **Wire search.** `schem_layout_route.c` finds the cheapest wire between two pieces of a net on the 1.27 mm grid. A step costs 1, a bend 8 and a crossing 30, so a short wire with few bends and crossings wins. The wire does not touch a body, its edge, a text or a pin of another net. The rules below then check the drawing. If they refuse it, the wire goes away and the labels stay. At the end, no wire has a loose end.
 
-**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body. A graphic can go past the end of a pin, for example the light arrows of an LED. If the end of the pin is not more than 2.54 mm inside the area of the graphics, the body stops there for all rules. A hidden pin does not change the body. A symbol with a connected pin at a greater depth gives `layout_overlap`.
+**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body. A graphic can go past the end of a pin, for example the light arrows of an LED. If the end of the pin is not more than 2.54 mm inside the area of the graphics, the body stops there for all rules. A hidden pin of the type `no_connect` does not change the body. Each other hidden pin has the same rule as a visible pin. A symbol with a connected pin at a greater depth gives `layout_overlap`.
 
 Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries smaller paths in this order: at most three stages, eight stages and then three without side parts, one stage with and without side parts, and no paths.
 
@@ -91,7 +93,7 @@ A supply net has a pin of the type `power_in` or `power_out` on any sheet, or a 
 
 ## Rules and refusals
 
-Copperline compares each detail sheet with these rules before it writes a file. No text gets smaller than 1.27 mm. A refusal has exit 2, and nothing is published.
+Copperline compares each sheet in the style `detail` or `overview` with these rules before it writes a file. No text gets smaller than 1.27 mm. A refusal has exit 2, and nothing is published.
 
 | Reason | Meaning |
 | --- | --- |
@@ -112,6 +114,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 | Test | Evidence |
 | --- | --- |
 | `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
-| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 200 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
+| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 100 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.9: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

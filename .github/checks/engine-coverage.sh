@@ -103,6 +103,7 @@ binaries=(
   "$build/copperline-schematic-read-tests"
   "$build/copperline-schematic-random-tests"
   "$build/copperline-schematic-layout-tests"
+  "$build/copperline-schematic-overview-tests"
   "$build/copperline-schematic-path-tests"
   "$build/copperline-relayout-tests"
 )

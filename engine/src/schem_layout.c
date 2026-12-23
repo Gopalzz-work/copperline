@@ -300,8 +300,8 @@ bool cp_layout_sheet(const CpSchematic *design, size_t sheet, CpLayout *layout,
         return cp_layout_simple(design, sheet, layout, error);
     case CP_STYLE_DETAIL:
         return cp_layout_detail(design, sheet, layout, error);
-    /* Ticket #13 adds the overview style. */
     case CP_STYLE_OVERVIEW:
+        return cp_layout_overview(design, sheet, layout, error);
     default:
         return cp_schem_refuse(error, "unsupported_style",
             design->sheets[sheet].file,
