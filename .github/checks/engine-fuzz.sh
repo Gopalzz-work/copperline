@@ -116,6 +116,7 @@ modes=(
   schematic-plan
   schematic-manifest
   schematic-sheet
+  relayout-sheet
 )
 : > "$out/replay.log"
 mode_json=""

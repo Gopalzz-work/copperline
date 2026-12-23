@@ -8,6 +8,7 @@
 #include "part_import_cli.h"
 #include "platform/platform.h"
 #include "reference_cli.h"
+#include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
@@ -47,6 +48,7 @@ static bool write_usage(FILE *out)
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
+        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -56,6 +58,7 @@ static bool write_usage(FILE *out)
         "Read-only check of reference circuits and their instances with check reference.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
+        "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -70,7 +73,7 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
+        "Usage: copperline inspect <project> [--part REF] [--net NAME] | "
         "copperline inspect --circuit-json <file> | "
         "copperline check requirements <file> | "
         "copperline check part <record.json> | "
@@ -78,6 +81,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check reference <file.json> | "
         "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
         "copperline generate schematic <plan.json> --output <new-directory> | "
+        "copperline relayout <project> --sheet <file> --output <new-directory> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -399,6 +403,9 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
+        return cp_relayout_cli_run(context, argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

@@ -212,6 +212,25 @@ This section records the additions of ticket #12. It does not claim approval.
 - **Accepted risk:** the hashes in the manifest find accidental changes. They do not resist a person who makes a collision on purpose.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, `fuzz_replay` with 21 modes, and with 25 modes after the join with tickets #9, #10 and #11, and a libFuzzer run of the three new modes. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #14 inventory and evidence
+
+This section records the additions of ticket #14. It does not claim approval.
+
+| Item | Inventory after ticket #14 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 112 | 93 before ticket #14 plus 19: `engine/src/schem_arrange.c`, `schem_body.c`, `schem_layout_bank.c`, `schem_layout_check.c`, `schem_layout_detail.c`, `schem_layout_flow.c`, `schem_layout_path.c`, `schem_layout_plan.c`, `schem_layout_route.c`, `schem_layout_side.c`, `schem_layout_simple.c`, `relayout_blocks.c`, `relayout_cli.c`, `relayout_files.c`, `relayout_groups.c`, `relayout_map.c`, `relayout_place.c`, `relayout_report.c` and `relayout_run.c`. |
+| Headers | 81 | 71 before ticket #14 plus 10: `schem_arrange.h`, `schem_layout_bank.h`, `schem_layout_flow.h`, `schem_layout_parts.h`, `schem_layout_path.h`, `schem_layout_route.h`, `schem_layout_side.h`, `relayout.h`, `relayout_blocks.h` and `relayout_map.h`. |
+| Owned static and coverage sources | 111 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Separate proof:** `schem_layout_check.c` compares the finished drawing with the rules and uses no rule of the placement. For a layout change, the sheet reader of ticket #12 finds the nets of the source and of the copy again. `relayout_map.c` finds the bytes of the coordinates, and each other byte must be equal.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The search for groups compares each block with each other block and with at most 256 headings. The search for a wire has at most 131,072 grid points with two directions, and each state leaves the list one time. A larger drawing keeps its labels.
+- **Stack:** the largest frame of the new sources is less than 10 KiB (`cp_relayout_publish`, GCC 13.3.0, `-O3`). The budget is less than 16384 bytes for one function.
+- **Function pointers:** `UsePin`, `UseFolder`, `CpRelayoutPut` and the `CpReadFile` of the reader are exceptions from Power of Ten rule 9. Each one has a fixed set of static functions in the same source, or the writer of the staged copy, and the caller gives it directly.
+- **Static storage:** the operation objects of the command have about 537 MB (`size`, GCC 13.3.0, `-O3`). It is zero storage, so the system gives memory only for the pages that a run uses.
+- **OS calls:** the new sources contain no OS call. The copy uses the functions of `platform/` for the staged publication.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
+- **Accepted risk:** the width of a text is an estimate from its number of characters. KiCad can draw a text with wide characters over the estimated area.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

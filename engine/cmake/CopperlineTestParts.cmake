@@ -1,0 +1,24 @@
+# The two parts of the tests, for a command with a time limit. CMake calls this
+# after it read the complete file, so the position of a new test is not
+# important. A test needs only its label.
+function(copperline_write_test_parts)
+  get_property(tests DIRECTORY PROPERTY TESTS)
+  set(_cp_part_real_kicad "")
+  set(_cp_part_other "")
+  foreach(name IN LISTS tests)
+    get_property(is_setup TEST ${name} PROPERTY FIXTURES_SETUP)
+    get_property(is_cleanup TEST ${name} PROPERTY FIXTURES_CLEANUP)
+    get_property(labels TEST ${name} PROPERTY LABELS)
+    if(is_setup OR is_cleanup)
+      continue()
+    endif()
+    if("real-kicad" IN_LIST labels)
+      list(APPEND _cp_part_real_kicad ${name})
+    else()
+      list(APPEND _cp_part_other ${name})
+    endif()
+  endforeach()
+  configure_file(engine/cmake/CTestCustom.cmake.in
+    "${CMAKE_BINARY_DIR}/CTestCustom.cmake" @ONLY)
+endfunction()
+cmake_language(DEFER CALL copperline_write_test_parts)
