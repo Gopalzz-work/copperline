@@ -218,8 +218,8 @@ static void cover_unit(const Draw *w, const CpLayoutItem *item, CpSchemBox *box)
     }
 }
 
-/* The area of all elements from the mark. Without ports, the wires and the names
- * of the ports do not count. */
+/* The area of all elements from the mark. Without ports, the last wires and
+ * the names of the ports do not count. */
 static CpSchemBox area_of(const Draw *w, const CpLayoutMark *from, bool ports)
 {
     const CpLayout *l = w->out;
@@ -230,7 +230,8 @@ static CpSchemBox area_of(const Draw *w, const CpLayoutMark *from, bool ports)
         }
     }
     for (size_t i = from->wire; i < l->wire_count; ++i) {
-        if (!ports && l->items[l->wires[i].owner.item].kind == CP_ITEM_PORT) {
+        if (!ports && l->wires[i].owner.part == 0U
+            && l->items[l->wires[i].owner.item].kind == CP_ITEM_PORT) {
             continue;
         }
         const CpSchemBox a = {l->wires[i].x1, l->wires[i].y1, l->wires[i].x1,
@@ -715,11 +716,13 @@ static void remove_second_name(const Draw *w, int net, unsigned part) // NOLINT(
 {
     CpLayout *l = w->out;
     int64_t y = INT64_MIN;
+    size_t names = 0U;
     for (size_t i = w->first.label; i < l->label_count; ++i) {
-        y = l->labels[i].port && (int)l->labels[i].net == net ? l->labels[i].y
-                                                              : y;
+        const bool own = (bool)((int)l->labels[i].net == net);
+        y = l->labels[i].port && own ? l->labels[i].y : y;
+        names += own && !l->labels[i].port ? 1U : 0U;
     }
-    for (size_t i = w->first.label; i < l->label_count; ++i) {
+    for (size_t i = w->first.label; i < l->label_count && names > 1U; ++i) {
         const CpLayoutLabel *label = &l->labels[i];
         if (!label->port && (int)label->net == net && label->y == y
             && label->owner.part == part) {
