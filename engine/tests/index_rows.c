@@ -215,6 +215,16 @@ static bool take_columns(IndexSheet *out, const SheetText *title,
     return true;
 }
 
+/* MSVC does not accept memset on an array of pointers to const. */
+static void clear_lines(void)
+{
+    for (size_t c = 0U; c < (size_t)INDEX_COLUMNS; ++c) {
+        for (size_t line = 0U; line < (size_t)MAX_LINES; ++line) {
+            column_lines[c][line] = NULL;
+        }
+    }
+}
+
 static bool take_table(IndexSheet *out, const SheetText *title)
 {
     static const char continued[] = ", continued";
@@ -229,7 +239,7 @@ static bool take_table(IndexSheet *out, const SheetText *title)
             return false;
         }
     }
-    (void)memset(column_lines, 0, sizeof column_lines);
+    clear_lines();
     if (!take_columns(out, title, found, &lines) || lines == 0U) {
         out->defect = "lines of the columns";
         return false;
