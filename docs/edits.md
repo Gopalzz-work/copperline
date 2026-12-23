@@ -1,6 +1,6 @@
 # Preview and apply a change
 
-`copperline eval` changes a KiCad project in two steps. The first step makes a preview: a complete project that KiCad can open, a report, and a digest. The project does not change. The second step applies exactly this preview, and only if nothing changed after it.
+`copperline eval` changes a KiCad project in two steps. The first step makes a preview: a complete project that KiCad can open, a report, and a digest. The project does not change. The second step applies exactly this preview, and only if the project, the preview, its report and KiCad are still the same. It does not read the baseline and the proposal again: the preview has the result of them.
 
 ```sh
 copperline eval <project> --edit-sheet <sheet-file> --edit-ref <REF> (--edit-value <VALUE> | --fitted yes|no)
@@ -62,9 +62,9 @@ The default directory is `<project>.copperline-preview`, next to the project.
 | `preview.json` | The digest and what it covers. It is written last. |
 | `README.txt` | The proof that Copperline made the directory |
 
-A new preview replaces an earlier one only at the default place, and only if Copperline made it, nobody changed it, and no KiCad editor has it open. Each other existing directory, file or link gives `preview_exists` or `preview_in_use`, and it stays as it is. The directory cannot be in the project or in the libraries of KiCad (`invalid_preview`).
+A new preview replaces an earlier one only at the default place, and only if Copperline made it, nobody changed it, and no KiCad editor has it open. Each other existing directory, file or link gives `preview_exists` or `preview_in_use`, and it stays as it is. The directory cannot be in the project or in the libraries of KiCad (`invalid_preview`). The baseline and the proposal cannot be in the directory of an earlier preview (`source_in_preview`, exit 2), because the new preview replaces it. The command removes nothing then.
 
-The digest covers the bytes of all files of the project, of the baseline, of the proposal and of the staged project, the request with its scope and decisions, the report, the state, and the version, the commit and the libraries of KiCad. The files that only the KiCad window uses are not in it: `*.kicad_prl`, `*.lck`, `fp-info-cache` and `<project>-backups/*.zip`. A sheet with such a name is refused (`unsupported_sheet_name`).
+The digest covers the bytes of all files of the project, of the baseline, of the proposal and of the staged project, the request with its scope and decisions, the report, the state, and the version, the commit and the libraries of KiCad. The files that only the KiCad window uses are not in it: `*.kicad_prl`, `*.lck`, `fp-info-cache` and `<project>-backups/*.zip`. A sheet in a directory with a similar name, for example `old-backups/`, is in it. A sheet with such a name is refused (`unsupported_sheet_name`).
 
 ## What can be refused at the apply
 
@@ -92,9 +92,9 @@ Copperline compares the baseline with the current project, and the baseline with
 - **Both changed a sheet:** Copperline merges the statements of the sheet by the UUID of their objects. The comparison is by meaning, so a new save by KiCad is not a change. The line ends of the person stay.
 - **Both changed another file, or one side removed it:** The person decides about the complete file. The texts of this item are hashes.
 
-The files that the generator makes from the plan follow the proposal and need no scope: `copperline-schematic.json`, `copperline-pins.json`, `copperline-generated.kicad_sym` and `copperline-review/`.
+The files that the generator makes from the plan follow the proposal and need no scope: `copperline-schematic.json`, `copperline-pins.json`, `copperline-generated.kicad_sym`, `copperline-toolchain.json` and `copperline-review/`. If the person edited one of them, the edit is lost, and `replaced_records` names the file. The checkpoint of the apply has the earlier file.
 
-A change of the proposal outside `--scope` gives `outside_scope` with exit 4, and `outside_scope` lists each file or part. `<file>:<REF>` permits only the statements of this part in the file. The part can have a different reference in each place of the sheet, and you can use each of them. All three projects must record the same KiCad (`toolchain_differs`). To change KiCad, upgrade the project first.
+A change of the proposal outside `--scope` gives `outside_scope` with exit 4, and `outside_scope` lists each file or part. `<file>:<REF>` permits only the statements of this part in a sheet that all three projects have. It never permits a new file, a removed file or a file that is not a sheet. The part can have a different reference in each place of the sheet, and you can use each of them. If the reference is one part in the current project and another part in the proposal, it permits neither of them. Then name the file without a reference. All three projects must record the same KiCad (`toolchain_differs`). To change KiCad, upgrade the project first.
 
 ### Items
 
@@ -105,8 +105,8 @@ A change of the proposal outside `--scope` gives `outside_scope` with exit 4, an
 | `id` | The name for `--keep` and `--take`. It is a hash of the object and its three texts, so a decision is never valid for other values. The same decision stays valid for the next change if these texts are the same. |
 | `source` | `current` (only the person), `proposed` (only the proposal), `agreed` (the same change in both) or `conflict` (different changes) |
 | `result` | What the result has: `current`, `proposed`, `same_in_both`, or `needs_decision`. An open item has the text of the person. |
-| `baseline`, `current`, `proposed` | The text of the statement in each revision, or `null` |
-| `class` | For example `geometry`, `note`, `field`, `reference`, `value`, `fitted`, `wiring` |
+| `baseline`, `current`, `proposed` | The text of the statement in each revision, or `null`. A long text has only the part around the first difference, with `...` at each place where it is cut. |
+| `class` | For example `geometry`, `note`, `field`, `reference`, `value`, `fitted`, `wiring`. A design variant has the class `use`, or `field` if it has only fields without an electrical meaning. `attribute` has its name, for example `variant LowCost`. |
 | `position_kept` | The proposal also moved the object. The position of the person stays. |
 | `overruled` | `true` for a symbol definition that a symbol of the result needs. `result` is then not what `source` or your decision says. |
 | `plan_member` | The member of the plan that can have the change of the person: `components.value`, `components.fitted`, `components.part`, `circuit` or `no_connects`. `null` means that the plan cannot state it. |
@@ -120,15 +120,20 @@ The files do not show if a wire still has a connection. Therefore KiCad reads th
 
 - If only one side changed connections, the result must have exactly the nets of this side.
 - If both sides changed connections, the result must have both changes. Two pins that a side joined must be on one net, and two pins that a side separated must not be.
-- If not, the state is `blocked`, with `merge_breaks_connections` or `connection_conflict`. `connections.first_wrong_pins` names pins. A usual cause is that the person moved a block, and the proposal has a new wire at the earlier place. Correct the wires in KiCad, and make a new preview.
+- If not, the state is `blocked`, with `merge_breaks_connections` or `connection_conflict`, also if other items are open. `connections.first_wrong_pins` names pins. A usual cause is that the person moved a block, and the proposal has a new wire at the earlier place. Correct the wires in KiCad, and make a new preview.
 
 `changed_connections` lists what the person connected differently from the baseline. Each entry needs `--keep`. It does not accept `--take` (`invalid_decision`), because old wires cannot be put into a changed drawing. To remove such a change, correct it in KiCad.
 
-If you decided about a wire, a symbol or a complete file, a pin can also have the net of the current project or of the proposal.
+Only a decision about a part, a sheet or a complete sheet file permits that a pin does not have both changes, and only for the pins of this part or of this sheet. The pin must then have the net of the side that the decision selected. An open conflict counts as the side of the person.
+
+- `connections.result` is `decided` if a change of a connection was lost because of such a decision. `decided_pins` is the number of these pins, and `first_decided_pins` names them.
+- `lost_requested_pins` is the number of the pins that do not have a change of the proposal, and no decision is the reason. The preview is then blocked.
+- A decision about a wire, a label or a symbol definition never permits another net, because the files do not show which pins it changes.
+- If a part has more than one unit, the same decision is necessary for each unit.
 
 ### Design changes and findings
 
-`design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change with `"requested": false` that nobody asked for blocks the preview (`unexpected_change`), and so does a requested change that KiCad does not read (`requested_change_missing`).
+`design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change has `"requested": true` only if the proposal has the same change, or if your decision for the proposal makes it. Copperline examines each kind of change: also the class and the name of a net, and the type of a pin. A change with `"requested": false` blocks the preview (`unexpected_change`). Only a new reference or a new name of a sheet or net does not block. A requested change that the result does not have blocks the preview too (`requested_change_missing`), except if the person changed the same item, removed its part or its sheet, or decided against it.
 
 `findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at different labels in each run. Copperline shows such a pair as one unchanged finding.
 
@@ -146,12 +151,12 @@ An edit that puts approved files back is different. These are the exact bytes th
 
 ## Limits
 
-The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 1024 items, 512 changed connections, 256 decisions, 64 scopes and 256 files. If the list of differences between the baseline and the current project is longer, the command stops (`limit_exceeded`), because a person must be able to decide about each one.
+The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 4096 items, 512 changed connections, 256 decisions, 64 scopes and 256 files. If the list of differences between the baseline and the current project is longer, the command stops (`limit_exceeded`), because a person must be able to decide about each one. A difference that is only a note, for example a new reference, does not count.
 
 ## Tests
 
 | Test | Contents |
 | --- | --- |
-| `unit_eval` | The nets that two changes together give, the pairs of findings and the next command |
+| `unit_eval` | The nets that two changes and a decision together give, the pairs of findings and the next command |
 | `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
 | `installed_eval_real_kicad` | KiCad 10: a moved channel, a note, a field, a reference and a fitted state stay after a regeneration (H3), and one value in one of two similar channels changes one sheet only (H4) |

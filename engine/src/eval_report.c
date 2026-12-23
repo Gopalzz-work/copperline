@@ -165,6 +165,16 @@ static void write_links(CpJsonWriter *w, const CpEval *e)
     cp_json_write_end(w);
 }
 
+/* "decided" says that a side lost a connection because of a decision. */
+static const char *connection_result(const CpEval *e)
+{
+    if (e->pin_result.wrong > 0U) {
+        return e->person_connections && e->proposed_connections
+            ? "connection_conflict" : "merge_breaks_connections";
+    }
+    return e->pin_result.decided > 0U ? "decided" : "correct";
+}
+
 static void write_connections(CpJsonWriter *w, const CpEval *e)
 {
     if (!e->compared) {
@@ -172,14 +182,15 @@ static void write_connections(CpJsonWriter *w, const CpEval *e)
         return;
     }
     cp_json_write_object(w, "connections");
-    cp_json_write_text(w, "result", e->broken_pins == 0U ? "correct"
-        : (e->person_connections && e->proposed_connections
-           ? "connection_conflict" : "merge_breaks_connections"));
+    cp_json_write_text(w, "result", connection_result(e));
     cp_json_write_bool(w, "changed_by_person", e->person_connections);
     cp_json_write_bool(w, "changed_by_proposal", e->proposed_connections);
     cp_json_write_uint(w, "compared_pins", e->pins[CP_REV_MERGED].count);
-    cp_json_write_uint(w, "wrong_pins", e->broken_pins);
+    cp_json_write_uint(w, "wrong_pins", e->pin_result.wrong);
     cp_json_write_optional(w, "first_wrong_pins", e->broken);
+    cp_json_write_uint(w, "lost_requested_pins", e->pin_result.lost);
+    cp_json_write_uint(w, "decided_pins", e->pin_result.decided);
+    cp_json_write_optional(w, "first_decided_pins", e->decided);
     cp_json_write_end(w);
 }
 
@@ -265,6 +276,13 @@ static void write_files(CpJsonWriter *w, const CpEval *e)
         cp_json_write_optional(w, "before", entry->before);
         cp_json_write_optional(w, "after", entry->after);
         cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_array(w, "replaced_records");
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_eval_replaces_edit(e, e->plan.entries[i].path)) {
+            cp_json_write_text(w, NULL, e->plan.entries[i].path);
+        }
     }
     cp_json_write_end(w);
     cp_json_write_uint(w, "unchanged_files",

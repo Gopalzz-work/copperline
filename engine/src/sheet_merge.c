@@ -59,6 +59,20 @@ static const CpMergeNode *first_node(const CpMergeTriple *at)
                                               : at->node[CP_SIDE_BASELINE];
 }
 
+/* A variant is electrical if it is so in one of the revisions. */
+static CpMergeClass class_of_change(const CpMergeTriple *at,
+                                    const CpMergeNode *first)
+{
+    for (size_t i = 0U; i < 3U; ++i) {
+        const CpMergeNode *node = at->node[i];
+        if (node != NULL
+            && cp_merge_is_electrical((CpMergeClass)node->class_of)) {
+            return (CpMergeClass)node->class_of;
+        }
+    }
+    return (CpMergeClass)first->class_of;
+}
+
 /* Compare one statement and say who changed it. False means that there is no
  * difference that needs an item. */
 static bool compare(const CpMergeWork *work, const CpMergeTriple *at,
@@ -75,7 +89,7 @@ static bool compare(const CpMergeWork *work, const CpMergeTriple *at,
     const bool place = (bool)(node->place
         || node->class_of == (uint8_t)CP_MERGE_GEOMETRY);
     const bool locked = (bool)(object != NULL && object->locked && place);
-    finding->class_of = (CpMergeClass)node->class_of;
+    finding->class_of = class_of_change(at, node);
     finding->position_kept = false;
     finding->action = action_of(before, current);
     if (current == proposed) {

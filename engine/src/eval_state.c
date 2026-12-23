@@ -10,21 +10,11 @@ const char *cp_eval_state_name(CpEvalState state)
                                                           : names[0];
 }
 
-/* A conflict without a decision explains a connection that is not complete. */
-static bool has_open_conflict(const CpEval *e)
-{
-    for (size_t i = 0U; i < e->items.count; ++i) {
-        if (e->items.items[i].source == CP_MERGE_CONFLICT
-            && e->items.items[i].decision == CP_MERGE_UNDECIDED) {
-            return true;
-        }
-    }
-    return false;
-}
-
+/* A wrong pin always blocks. An open conflict cannot be the reason, because the
+ * pins of its part are compared with those of the person. */
 static const char *find_block(const CpEval *e)
 {
-    if (e->broken_pins > 0U && !has_open_conflict(e)) {
+    if (e->pin_result.wrong > 0U) {
         return e->person_connections && e->proposed_connections
             ? "connection_conflict" : "merge_breaks_connections";
     }
@@ -45,7 +35,7 @@ static bool has_new_finding(const CpEval *e)
             return true;
         }
     }
-    return (bool)(c->classes[CP_FINDING_NEW] > 0U || c->count > c->stored);
+    return (bool)(c->classes[CP_FINDING_NEW] > 0U || cp_eval_omitted(c) > 0U);
 }
 
 void cp_eval_conclude(CpEval *e)

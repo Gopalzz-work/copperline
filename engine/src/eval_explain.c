@@ -1,0 +1,510 @@
+#include "eval.h"
+#include "text.h"
+
+/* What the decisions of a person explain. A decision explains a difference
+ * only if it is about the object that the difference has. A difference that
+ * nothing explains blocks the preview. */
+
+/* Objects */
+
+static size_t length_of(const char *text)
+{
+    size_t length = 0U;
+    while (text[length] != '\0') {
+        length++;
+    }
+    return length;
+}
+
+static size_t tail_start(const char *path)
+{
+    size_t start = 0U;
+    for (size_t i = 0U; path[i] != '\0'; ++i) {
+        start = path[i] == '/' ? i : start;
+    }
+    return start;
+}
+
+/* True when the path is the same or is below the other one. */
+static bool is_below(const char *path, const char *above) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (above[i] != '\0' && path[i] == above[i]) {
+        i++;
+    }
+    return (bool)(i > 0U && above[i] == '\0'
+                  && (path[i] == '\0' || path[i] == '/'));
+}
+
+/* True when the path is that of an object with this UUID in this file. Copies
+ * of a file can have equal UUIDs. */
+static bool is_object(const CpSnapshot *s, const char *path,
+                      const CpMergeItem *item)
+{
+    const size_t end = tail_start(path);
+    if (item->uuid[0] == '\0' || path[end] != '/'
+        || !cp_text_is(&path[end + 1U], item->uuid)) {
+        return false;
+    }
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        const char *sheet = cp_snap_text(s, s->sheets[i].path);
+        if (is_below(path, sheet) && length_of(sheet) == end
+            && cp_text_is(cp_snap_text(s, s->sheets[i].file), item->file)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the part or the sheet with this path is the object of the item, or
+ * is in the sheet or the file that the item is about. */
+static bool covers(const CpSnapshot *s, const CpMergeItem *item,
+                   const char *path)
+{
+    const bool file = cp_text_is(item->object, "file");
+    if (!file && !cp_text_is(item->object, "sheet")) {
+        return is_object(s, path, item);
+    }
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        const char *sheet = cp_snap_text(s, s->sheets[i].path);
+        if (is_below(path, sheet)
+            && (file ? cp_text_is(cp_snap_text(s, s->sheets[i].file),
+                                  item->file)
+                     : is_object(s, sheet, item))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The side that the result follows for this item, if it is not what both
+ * changes together give. An open conflict has the statement of the person. */
+static CpEvalPick pick_of(const CpMergeItem *item)
+{
+    const bool conflict = (bool)(item->source == CP_MERGE_CONFLICT);
+    if (item->decision == CP_MERGE_TAKE) {
+        return conflict || item->source == CP_MERGE_CURRENT ? CP_PICK_PROPOSED
+                                                            : CP_PICK_BOTH;
+    }
+    if (conflict || (item->source == CP_MERGE_PROPOSED
+                     && item->decision == CP_MERGE_KEEP)) {
+        return CP_PICK_CURRENT;
+    }
+    return CP_PICK_BOTH;
+}
+
+/* Pins */
+
+/* A wire, a label or a definition can change the net of each pin, and the
+ * files do not show of which one. Only a symbol and a sheet have their own
+ * pins. */
+static bool has_pins(const CpMergeItem *item)
+{
+    return (bool)((item->class_of == CP_MERGE_SYMBOL
+                   || item->class_of == CP_MERGE_SHEET)
+                  && pick_of(item) != CP_PICK_BOTH);
+}
+
+/* Two different decisions about one part say nothing about its pins. */
+static CpEvalPick pick_unit(const CpEval *e, const CpSnapshot *s,
+                            const char *path)
+{
+    CpEvalPick pick = CP_PICK_BOTH;
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (!has_pins(item) || !covers(s, item, path)) {
+            continue;
+        }
+        if (pick != CP_PICK_BOTH && pick != pick_of(item)) {
+            return CP_PICK_BOTH;
+        }
+        pick = pick_of(item);
+    }
+    return pick;
+}
+
+/* The netlist does not show the unit of a pin, so the decision must be the
+ * same for each unit. */
+static CpEvalPick pick_component(const CpEval *e, const CpSnapshot *s,
+                                 const CpSnapComponent *item)
+{
+    CpEvalPick pick = CP_PICK_BOTH;
+    for (size_t i = 0U; i < item->units.count; ++i) {
+        const CpEvalPick unit = pick_unit(e, s,
+            cp_snap_text(s, s->units[item->units.start + i].path));
+        if (unit == CP_PICK_BOTH || (i > 0U && unit != pick)) {
+            return CP_PICK_BOTH;
+        }
+        pick = unit;
+    }
+    return pick;
+}
+
+void cp_eval_pick(const CpEval *e, const CpSnapshot *s, CpEvalPick *picks)
+{
+    bool any = false;
+    if (e == NULL || s == NULL || picks == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        any = (bool)(any || has_pins(&e->items.items[i]));
+    }
+    for (size_t i = 0U; i < s->component_count; ++i) {
+        picks[i] = any ? pick_component(e, s, &s->components[i])
+                       : CP_PICK_BOTH;
+    }
+}
+
+/* Differences */
+
+static const CpSnapshot *snapshot_of(const CpEval *e, size_t index)
+{
+    const CpSnapshot *const all[CP_REV_COUNT] = {&e->sides[0].snapshot,
+        &e->check->sides[0].snapshot, &e->sides[1].snapshot,
+        &e->check->sides[1].snapshot};
+    return all[index];
+}
+
+/* The name of the field or the number of the pin follows the reference, which
+ * can be another one. */
+static const char *detail_of(const CpDifference *item)
+{
+    const bool pin = (bool)(item->kind == CP_DIFF_PIN_MISSING
+                            || item->kind == CP_DIFF_PIN_EXTRA
+                            || item->kind == CP_DIFF_PIN_DEFINITION
+                            || item->kind == CP_DIFF_NO_CONNECT);
+    size_t at = 0U;
+    if (cp_diff_part(item->kind) != CP_PART_FIELDS && !pin) {
+        return "";
+    }
+    while (item->subject[at] != '\0' && item->subject[at] != ' ') {
+        at++;
+    }
+    return &item->subject[at + (item->subject[at] == ' ' ? 1U : 0U)];
+}
+
+static bool has_same(const CpComparison *list, const CpDifference *item)
+{
+    for (size_t i = 0U; i < list->stored; ++i) {
+        const CpDifference *other = &list->items[i];
+        if (other->kind == item->kind && cp_text_is(other->path, item->path)
+            && cp_text_is(detail_of(other), detail_of(item))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An attribute explains only the difference that it makes. */
+static bool is_about(const CpMergeItem *item, const CpDifference *d)
+{
+    if (item->attribute[0] == '\0' || item->class_of == CP_MERGE_SHEET) {
+        return true;
+    }
+    switch (item->class_of) {
+    case CP_MERGE_VALUE:
+        return (bool)(d->kind == CP_DIFF_VALUE);
+    case CP_MERGE_FOOTPRINT:
+        return (bool)(d->kind == CP_DIFF_FOOTPRINT);
+    case CP_MERGE_FIELD:
+    case CP_MERGE_PART_NUMBER:
+        return (bool)(cp_diff_part(d->kind) == CP_PART_FIELDS
+                      && cp_text_is(detail_of(d), item->attribute));
+    case CP_MERGE_FITTED:
+        return (bool)(d->kind == CP_DIFF_FITTED);
+    case CP_MERGE_USE:
+        return cp_text_is(item->attribute, d->kind == CP_DIFF_BOM ? "in_bom"
+            : (d->kind == CP_DIFF_BOARD_USE ? "on_board" : "-"));
+    case CP_MERGE_SYMBOL:
+        return (bool)(d->kind == CP_DIFF_UNITS || d->kind == CP_DIFF_LIBRARY
+                      || d->kind == CP_DIFF_PIN_DEFINITION);
+    case CP_MERGE_GEOMETRY:
+    case CP_MERGE_NOTE:
+    case CP_MERGE_REFERENCE:
+    case CP_MERGE_DEFINITION:
+    case CP_MERGE_WIRING:
+    case CP_MERGE_SHEET:
+    case CP_MERGE_OTHER:
+    case CP_MERGE_CLASS_COUNT:
+    default:
+        return false;
+    }
+}
+
+/* True when the part with this path has this definition. */
+static bool uses_definition(const CpSnapshot *s, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *definition)
+{
+    for (size_t i = 0U; i < s->component_count; ++i) {
+        const CpSnapComponent *item = &s->components[i];
+        if (item->units.count > 0U
+            && cp_text_is(cp_snap_text(s, s->units[item->units.start].path),
+                          path)) {
+            return cp_text_is(cp_snap_text(s, item->library), definition);
+        }
+    }
+    return false;
+}
+
+static bool is_settings(const CpMergeItem *item)
+{
+    static const char end[] = ".kicad_pro";
+    const size_t length = length_of(item->file);
+    return (bool)(cp_text_is(item->object, "file") && length >= sizeof end
+                  && cp_text_is(&item->file[length - (sizeof end - 1U)],
+                                end));
+}
+
+/* The local part of the name of a net, which is the text of its label. */
+static const char *local_name(const char *name)
+{
+    const size_t at = tail_start(name);
+    return &name[at + (name[at] == '/' ? 1U : 0U)];
+}
+
+/* True when this label of the proposal has the text of the net name. */
+static bool is_label(const CpMergeItem *item, const char *name)
+{
+    const char *local = local_name(name);
+    size_t i = 0U;
+    if (item->class_of != CP_MERGE_WIRING || item->proposed[0] != '"') {
+        return false;
+    }
+    while (local[i] != '\0' && item->proposed[i + 1U] == local[i]) {
+        i++;
+    }
+    return (bool)(i > 0U && local[i] == '\0'
+                  && cp_text_is(&item->proposed[i + 1U], "\""));
+}
+
+static bool explains(const CpEval *e, const CpMergeItem *item,
+                     const CpDifference *d)
+{
+    if (d->kind == CP_DIFF_NET_CLASS) {
+        return is_settings(item);
+    }
+    if (d->kind == CP_DIFF_NET_NAME_MOVED) {
+        return is_label(item, d->actual);
+    }
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT && d->path[0] != '\0'; ++i) {
+        const CpSnapshot *s = snapshot_of(e, i);
+        if (item->class_of == CP_MERGE_DEFINITION
+            ? d->kind == CP_DIFF_PIN_DEFINITION
+                && uses_definition(s, d->path, item->reference)
+            : is_about(item, d) && covers(s, item, d->path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when a decision for this side made the difference. */
+static bool is_decided(const CpEval *e, const CpDifference *d, CpEvalPick pick)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (pick_of(item) == pick && explains(e, item, d)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Names and classes of nets */
+
+static uint64_t text_hash(const char *text)
+{
+    uint64_t hash = 14695981039346656037ULL;
+    cp_hash_fnv1a_text(&hash, text);
+    return hash;
+}
+
+/* The pin in one revision, or NULL. The pins are in the order of their
+ * identity. */
+static const CpEvalPin *find_pin(const CpEvalPins *pins, uint64_t id)
+{
+    size_t low = 0U;
+    size_t high = pins->count;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2U;
+        if (pins->pins[middle].id < id) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    return low < pins->count && pins->pins[low].id == id ? &pins->pins[low]
+                                                         : NULL;
+}
+
+/* The name or the class of the net of a pin. 0 is a missing pin. */
+static uint64_t label_of(const CpEval *e, CpEvalRevisionId id, uint64_t pin, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpDiffKind kind)
+{
+    const CpEvalPin *found = find_pin(&e->pins[id], pin);
+    if (found == NULL) {
+        return 0U;
+    }
+    return kind == CP_DIFF_NET_CLASS ? found->net_class : found->name;
+}
+
+/* The proposal changed the name or the class of the net of this pin. */
+typedef struct {
+    bool asked;
+    /* The person did not change it, and the result does not have it. */
+    bool lost;
+    uint64_t wanted;
+} NetChange;
+
+static NetChange change_of(const CpEval *e, uint64_t pin, CpDiffKind kind)
+{
+    const uint64_t before = label_of(e, CP_REV_BASELINE, pin, kind);
+    const uint64_t wanted = label_of(e, CP_REV_PROPOSED, pin, kind);
+    const uint64_t merged = label_of(e, CP_REV_MERGED, pin, kind);
+    const bool asked = (bool)(before != 0U && wanted != 0U
+                              && before != wanted);
+    const NetChange change = {asked, (bool)(asked && merged != 0U
+        && merged != wanted
+        && label_of(e, CP_REV_CURRENT, pin, kind) == before), wanted};
+    return change;
+}
+
+/* Look at the pins of the net that is the subject in the first revision.
+ * With lost, find a pin without the requested change, and else one with it. */
+static bool has_net_change(const CpEval *e, CpEvalRevisionId first,
+                           const CpDifference *d, bool lost)
+{
+    const CpSnapshot *s = snapshot_of(e, (size_t)first);
+    const uint64_t result = text_hash(d->kind == CP_DIFF_NET_CLASS
+        ? d->actual : local_name(d->actual));
+    for (size_t i = 0U; i < s->pin_count; ++i) {
+        if (!cp_text_is(cp_snap_text(s, s->nets[s->pins[i].net].name),
+                        d->subject)) {
+            continue;
+        }
+        const NetChange change = change_of(e, cp_eval_pin_id(s, i), d->kind);
+        if (lost ? change.lost : change.asked && change.wanted == result) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Requests */
+
+typedef enum {
+    /* The nets, which the comparison of the pins checks. */
+    CHECK_PINS = 0,
+    CHECK_NETS = 1,
+    CHECK_LIST = 2
+} CheckKind;
+
+static CheckKind check_of(const CpDifference *d)
+{
+    if (d->kind == CP_DIFF_NET_CLASS || d->kind == CP_DIFF_NET_NAME
+        || d->kind == CP_DIFF_NET_NAME_MOVED) {
+        return CHECK_NETS;
+    }
+    return cp_diff_part(d->kind) == CP_PART_CONNECTIVITY
+        && d->kind != CP_DIFF_PIN_DEFINITION ? CHECK_PINS : CHECK_LIST;
+}
+
+/* True when the proposal or a decision asks for this change of the current
+ * project. A direct edit asks for no other connection. */
+static bool is_asked(const CpEval *e, const CpDifference *d)
+{
+    if (e->mode == CP_EVAL_EDIT) {
+        return (bool)(cp_diff_part(d->kind) != CP_PART_CONNECTIVITY);
+    }
+    switch (check_of(d)) {
+    case CHECK_PINS:
+        return (bool)(e->pin_result.wrong == 0U);
+    case CHECK_NETS:
+        return (bool)(has_net_change(e, CP_REV_CURRENT, d, false)
+                      || is_decided(e, d, CP_PICK_PROPOSED));
+    case CHECK_LIST:
+    default:
+        return (bool)(has_same(&e->requested, d)
+                      || is_decided(e, d, CP_PICK_PROPOSED));
+    }
+}
+
+/* A part or a sheet that the person removed cannot have a change. */
+static bool is_removed(const CpEval *e, const CpDifference *d)
+{
+    for (size_t i = 0U; i < e->human.stored; ++i) {
+        const CpDifference *item = &e->human.items[i];
+        if ((item->kind == CP_DIFF_COMPONENT_MISSING
+             || item->kind == CP_DIFF_SHEET_MISSING)
+            && is_below(d->path, item->path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the result does not have this change of the proposal, and neither
+ * the person nor a decision is the reason. */
+static bool is_missing(const CpEval *e, const CpDifference *d)
+{
+    switch (check_of(d)) {
+    case CHECK_PINS:
+        return false;
+    case CHECK_NETS:
+        return (bool)(has_net_change(e, CP_REV_BASELINE, d, true)
+                      && !is_decided(e, d, CP_PICK_CURRENT));
+    case CHECK_LIST:
+    default:
+        return (bool)(!has_same(&e->effect, d) && !has_same(&e->human, d)
+                      && !is_removed(e, d)
+                      && !is_decided(e, d, CP_PICK_CURRENT));
+    }
+}
+
+size_t cp_eval_omitted(const CpComparison *c)
+{
+    size_t stored = 0U;
+    if (c == NULL) {
+        return 0U;
+    }
+    for (size_t i = 0U; i < c->stored; ++i) {
+        stored += c->items[i].level != CP_LEVEL_NOTE ? 1U : 0U;
+    }
+    return c->blocking + c->review - stored;
+}
+
+void cp_eval_judge(CpEval *e)
+{
+    if (e == NULL) {
+        return;
+    }
+    e->incidental = cp_eval_omitted(&e->effect);
+    for (size_t i = 0U; i < e->effect.stored; ++i) {
+        const CpDifference *d = &e->effect.items[i];
+        e->asked[i] = is_asked(e, d);
+        if (!e->asked[i] && d->level == CP_LEVEL_BLOCKING) {
+            e->incidental++;
+        }
+    }
+    if (e->mode == CP_EVAL_EDIT) {
+        /* KiCad must read the changed statement. */
+        e->missing = e->items.count > 0U && e->effect.count == 0U ? 1U : 0U;
+        return;
+    }
+    e->missing = cp_eval_omitted(&e->requested) + e->pin_result.lost;
+    for (size_t i = 0U; i < e->requested.stored; ++i) {
+        const CpDifference *d = &e->requested.items[i];
+        if (d->level == CP_LEVEL_BLOCKING && is_missing(e, d)) {
+            e->missing++;
+        }
+    }
+}
+
+bool cp_eval_is_requested(const CpEval *e, const CpDifference *item)
+{
+    if (e == NULL || item == NULL) {
+        return false;
+    }
+    const size_t at = (size_t)(item - e->effect.items);
+    return (bool)(at < e->effect.stored && e->asked[at]);
+}

@@ -53,6 +53,7 @@ static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
     e->edited[0] = '\0';
     e->problem_file[0] = '\0';
     e->broken[0] = '\0';
+    e->decided[0] = '\0';
     e->block_reason[0] = '\0';
     e->summary[0] = '\0';
     e->choices = request->choices;
@@ -61,7 +62,8 @@ static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
     e->plan.count = 0U;
     e->outside_count = 0U;
     e->link_count = 0U;
-    e->broken_pins = 0U;
+    cp_zero_bytes(&e->pin_result, sizeof e->pin_result);
+    cp_zero_bytes(e->asked, sizeof e->asked);
     e->person_connections = false;
     e->proposed_connections = false;
     e->incidental = 0U;
@@ -183,6 +185,14 @@ static bool open_revisions(CpEval *e)
 
 /* Preview */
 
+/* A new preview removes the earlier one at the default place. */
+static bool is_in_preview(const CpEval *e, CpEvalRevisionId id)
+{
+    return (bool)(e->mode == CP_EVAL_REGENERATE
+        && cp_platform_entry_kind(e->preview) == CP_ENTRY_DIR
+        && cp_guard_is_inside(e->preview, e->revisions[id].directory));
+}
+
 /* A preview directory must not be in the libraries of KiCad. */
 static bool make_preview(CpEval *e)
 {
@@ -193,6 +203,12 @@ static bool make_preview(CpEval *e)
     char parent[CP_PATH_CAP];
     if (!cp_preview_path(&place, e->preview, &e->error)) {
         return false;
+    }
+    if (is_in_preview(e, CP_REV_BASELINE)
+        || is_in_preview(e, CP_REV_PROPOSED)) {
+        return cp_eval_refuse(e, CP_STATUS_INPUT, "source_in_preview",
+            "The baseline or the proposal is in the directory of the preview, which a new preview replaces.",
+            "Copy it to another directory, or name another directory with --preview.");
     }
     cp_context_init(x);
     if (!cp_project_open(x, current->directory, CP_SHEET_FORMATS_EXACT,

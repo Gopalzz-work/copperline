@@ -45,6 +45,38 @@ static int by_id(const void *context, size_t left, size_t right)
     return order != 0 ? order : order_numbers(left, right);
 }
 
+uint64_t cp_eval_pin_id(const CpSnapshot *s, size_t pin)
+{
+    uint64_t hash = 14695981039346656037ULL;
+    if (s == NULL || pin >= s->pin_count) {
+        return 0U;
+    }
+    cp_hash_fnv1a_text(&hash,
+        component_key(s, &s->components[s->pins[pin].component]));
+    cp_hash_fnv1a_text(&hash, "\n");
+    cp_hash_fnv1a_text(&hash, cp_snap_text(s, s->pins[pin].number));
+    return mix(hash);
+}
+
+/* The name after the path of the sheet, which can have another name. */
+static uint64_t name_hash(const char *name)
+{
+    uint64_t hash = 14695981039346656037ULL;
+    size_t start = 0U;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        start = name[i] == '/' ? i + 1U : start;
+    }
+    cp_hash_fnv1a_text(&hash, &name[start]);
+    return hash;
+}
+
+static uint64_t class_hash(const char *name)
+{
+    uint64_t hash = 14695981039346656037ULL;
+    cp_hash_fnv1a_text(&hash, name);
+    return hash;
+}
+
 void cp_eval_pins(const CpSnapshot *s, CpEvalPinWork *w, CpEvalPins *out)
 {
     if (s == NULL || w == NULL || out == NULL) {
@@ -54,21 +86,19 @@ void cp_eval_pins(const CpSnapshot *s, CpEvalPinWork *w, CpEvalPins *out)
         w->sums[i] = 0U;
     }
     for (size_t i = 0U; i < s->pin_count; ++i) {
-        const CpSnapPin *pin = &s->pins[i];
-        uint64_t hash = 14695981039346656037ULL;
-        cp_hash_fnv1a_text(&hash,
-            component_key(s, &s->components[pin->component]));
-        cp_hash_fnv1a_text(&hash, "\n");
-        cp_hash_fnv1a_text(&hash, cp_snap_text(s, pin->number));
-        w->ids[i] = mix(hash);
-        w->sums[pin->net] += mix(w->ids[i]);
+        w->ids[i] = cp_eval_pin_id(s, i);
+        w->sums[s->pins[i].net] += mix(w->ids[i]);
     }
     cp_index_order(w->order, s->pin_count, by_id, w->ids);
     out->count = s->pin_count;
     for (size_t i = 0U; i < s->pin_count; ++i) {
         const CpSnapPin *pin = &s->pins[w->order[i]];
+        const CpSnapNet *net = &s->nets[pin->net];
         out->pins[i].id = w->ids[w->order[i]];
         out->pins[i].net = w->sums[pin->net];
+        out->pins[i].name = name_hash(cp_snap_text(s, net->name));
+        out->pins[i].net_class = class_hash(cp_snap_text(s, net->net_class));
+        out->pins[i].pick = w->picks[pin->component];
         out->pins[i].no_connect = pin->no_connect;
     }
 }
@@ -81,6 +111,10 @@ static void take(const CpEvalPins *pins, size_t *at, CpEvalRevisionId id,
 {
     while (*at < pins->count && pins->pins[*at].id == row->id) {
         row->net[id] += pins->pins[*at].net;
+        /* The decision must be the same in each revision that has the pin. */
+        row->pick = !row->known || row->pick == pins->pins[*at].pick
+            ? pins->pins[*at].pick : CP_PICK_BOTH;
+        row->known = true;
         row->present[id] = true;
         row->no_connect[id] = (bool)(row->no_connect[id]
                                      || pins->pins[*at].no_connect);
@@ -102,6 +136,26 @@ static bool smallest(const CpEvalPins pins[CP_REV_COUNT],
     return found;
 }
 
+/* True when the two revisions connect the pin differently. */
+static bool moves(const CpEvalRow *row, CpEvalRevisionId left,
+                  CpEvalRevisionId right)
+{
+    return (bool)(row->present[left] != row->present[right]
+                  || row->net[left] != row->net[right]
+                  || row->no_connect[left] != row->no_connect[right]);
+}
+
+/* The proposal cannot take back a connection of the person: each one needs the
+ * decision to keep it. */
+static void check_pick(CpEvalRow *row)
+{
+    if (row->pick == CP_PICK_PROPOSED && row->present[CP_REV_BASELINE]
+        && row->present[CP_REV_CURRENT]
+        && moves(row, CP_REV_BASELINE, CP_REV_CURRENT)) {
+        row->pick = CP_PICK_BOTH;
+    }
+}
+
 /* False when the revisions have too many different pins. */
 static bool make_rows(const CpEvalPins pins[CP_REV_COUNT], CpEvalPinWork *w)
 {
@@ -118,15 +172,20 @@ static bool make_rows(const CpEvalPins pins[CP_REV_COUNT], CpEvalPinWork *w)
         for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
             take(&pins[k], &at[k], (CpEvalRevisionId)k, row);
         }
+        check_pick(row);
         w->group[i] = i;
         w->row_count++;
     }
     return (bool)!smallest(pins, at, &id);
 }
 
-/* The state that both changes together give. */
-static bool merge_state(const bool state[CP_REV_COUNT])
+/* The state that both changes together give, or that of the chosen side. */
+static bool merge_state(const CpEvalRow *row, const bool state[CP_REV_COUNT])
 {
+    if (row->pick != CP_PICK_BOTH) {
+        return state[row->pick == CP_PICK_CURRENT ? CP_REV_CURRENT
+                                                  : CP_REV_PROPOSED];
+    }
     return state[CP_REV_CURRENT] == state[CP_REV_BASELINE]
         ? state[CP_REV_PROPOSED] : state[CP_REV_CURRENT];
 }
@@ -188,7 +247,13 @@ static void join(CpEvalPinWork *w, size_t left, size_t right)
 
 static bool stays(const CpEvalRow *row)
 {
-    return merge_state(row->present);
+    return merge_state(row, row->present);
+}
+
+/* A pin that follows both changes. */
+static bool is_free(const CpEvalRow *row)
+{
+    return (bool)(row->pick == CP_PICK_BOTH && stays(row));
 }
 
 static bool same_net(const CpEvalRow *left, const CpEvalRow *right,
@@ -210,7 +275,7 @@ static size_t join_net(CpEvalPinWork *w, CpEvalRevisionId side, size_t start)
         if (row->net[side] != w->rows[w->order[start]].net[side]) {
             break;
         }
-        if (!row->present[side] || !stays(row)) {
+        if (!row->present[side] || !is_free(row)) {
             continue;
         }
         joined = (bool)(joined || (first != NULL
@@ -219,7 +284,7 @@ static size_t join_net(CpEvalPinWork *w, CpEvalRevisionId side, size_t start)
     }
     for (size_t i = start; i < end && joined; ++i) {
         const CpEvalRow *row = &w->rows[w->order[i]];
-        if (row->present[side] && stays(row)) {
+        if (row->present[side] && is_free(row)) {
             join(w, (size_t)(first - w->rows), w->order[i]);
         }
     }
@@ -239,15 +304,57 @@ static void join_side(CpEvalPinWork *w, CpEvalRevisionId side)
  * and the proposed net puts these pins together. */
 static void join_same(CpEvalPinWork *w)
 {
+    size_t last = SIZE_MAX;
     sort_rows(w, CP_REV_CURRENT, CP_REV_PROPOSED);
-    for (size_t i = 1U; i < w->row_count; ++i) {
-        const CpEvalRow *left = &w->rows[w->order[i - 1U]];
-        const CpEvalRow *right = &w->rows[w->order[i]];
-        if (stays(left) && stays(right)
-            && same_net(left, right, CP_REV_CURRENT)
-            && same_net(left, right, CP_REV_PROPOSED)) {
-            join(w, w->order[i - 1U], w->order[i]);
+    for (size_t i = 0U; i < w->row_count; ++i) {
+        const size_t at = w->order[i];
+        if (!is_free(&w->rows[at])) {
+            continue;
         }
+        if (last != SIZE_MAX
+            && same_net(&w->rows[last], &w->rows[at], CP_REV_CURRENT)
+            && same_net(&w->rows[last], &w->rows[at], CP_REV_PROPOSED)) {
+            join(w, last, at);
+        }
+        last = at;
+    }
+}
+
+/* Put the pins with this decision on the net of their side that starts at this
+ * place. This joins no other pins. Return the place after the net. */
+static size_t join_decided_net(CpEvalPinWork *w, CpEvalPick pick, size_t start) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpEvalRevisionId side = pick == CP_PICK_CURRENT ? CP_REV_CURRENT
+                                                          : CP_REV_PROPOSED;
+    size_t anchor = SIZE_MAX;
+    size_t end = start;
+    for (; end < w->row_count; ++end) {
+        const CpEvalRow *row = &w->rows[w->order[end]];
+        if (row->net[side] != w->rows[w->order[start]].net[side]) {
+            break;
+        }
+        if (row->present[side] && (is_free(row)
+                || (anchor == SIZE_MAX && row->pick == pick))) {
+            anchor = anchor == SIZE_MAX || !is_free(&w->rows[anchor])
+                ? w->order[end] : anchor;
+        }
+    }
+    for (size_t i = start; i < end && anchor != SIZE_MAX; ++i) {
+        const CpEvalRow *row = &w->rows[w->order[i]];
+        if (row->present[side] && row->pick == pick) {
+            join(w, anchor, w->order[i]);
+        }
+    }
+    return end;
+}
+
+static void join_decided(CpEvalPinWork *w, CpEvalPick pick)
+{
+    size_t at = 0U;
+    sort_rows(w, pick == CP_PICK_CURRENT ? CP_REV_CURRENT : CP_REV_PROPOSED,
+              CP_REV_BASELINE);
+    for (size_t i = 0U; i < w->row_count && at < w->row_count; ++i) {
+        at = join_decided_net(w, pick, at);
     }
 }
 
@@ -256,6 +363,8 @@ static void make_groups(CpEvalPinWork *w)
     join_same(w);
     join_side(w, CP_REV_CURRENT);
     join_side(w, CP_REV_PROPOSED);
+    join_decided(w, CP_PICK_CURRENT);
+    join_decided(w, CP_PICK_PROPOSED);
     for (size_t i = 0U; i < w->row_count; ++i) {
         w->group[i] = find(w, i);
     }
@@ -265,17 +374,23 @@ static void make_groups(CpEvalPinWork *w)
  * net because of the other side. */
 static void find_contradictions(CpEvalPinWork *w)
 {
+    size_t last = SIZE_MAX;
     sort_rows(w, CP_REV_COUNT, CP_REV_BASELINE);
-    for (size_t i = 1U; i < w->row_count; ++i) {
-        CpEvalRow *left = &w->rows[w->order[i - 1U]];
-        CpEvalRow *right = &w->rows[w->order[i]];
-        if (w->group[w->order[i - 1U]] == w->group[w->order[i]]
+    for (size_t i = 0U; i < w->row_count; ++i) {
+        const size_t at = w->order[i];
+        CpEvalRow *right = &w->rows[at];
+        if (right->pick != CP_PICK_BOTH) {
+            continue;
+        }
+        CpEvalRow *left = last == SIZE_MAX ? right : &w->rows[last];
+        if (left != right && w->group[last] == w->group[at]
             && same_net(left, right, CP_REV_BASELINE)
             && (!same_net(left, right, CP_REV_CURRENT)
                 || !same_net(left, right, CP_REV_PROPOSED))) {
             left->wrong = true;
             right->wrong = true;
         }
+        last = at;
     }
 }
 
@@ -304,44 +419,55 @@ static void find_differences(CpEvalPinWork *w)
     compare_neighbours(w, false);
 }
 
-static bool is_wrong(const CpEvalRow *row, bool decided)
+static bool is_wrong(const CpEvalRow *row)
 {
-    const bool wrong = (bool)(row->wrong
+    return (bool)(row->wrong
         || row->present[CP_REV_MERGED] != stays(row)
         || (row->present[CP_REV_MERGED]
             && row->no_connect[CP_REV_MERGED]
-                != merge_state(row->no_connect)));
-    if (!wrong || !decided) {
-        return wrong;
-    }
-    for (size_t i = (size_t)CP_REV_CURRENT; i <= (size_t)CP_REV_PROPOSED;
-         ++i) {
-        if (row->present[i] == row->present[CP_REV_MERGED]
-            && row->net[i] == row->net[CP_REV_MERGED]
-            && row->no_connect[i] == row->no_connect[CP_REV_MERGED]) {
-            return false;
-        }
-    }
-    return true;
+                != merge_state(row, row->no_connect)));
 }
 
-size_t cp_eval_broken(const CpEvalPins pins[CP_REV_COUNT], bool decided,
-                      CpEvalPinWork *w, uint64_t ids[CP_EVAL_MAX_BROKEN])
+/* A side changed the connection of the pin, and the result is different. */
+static bool is_lost(const CpEvalRow *row, CpEvalRevisionId side)
 {
-    size_t count = 0U;
-    if (pins == NULL || w == NULL || ids == NULL) {
-        return 1U;
+    return (bool)(moves(row, CP_REV_BASELINE, side)
+                  && moves(row, side, CP_REV_MERGED));
+}
+
+static void count_pin(const CpEvalRow *row, CpEvalPinResult *r)
+{
+    if (is_wrong(row)) {
+        if (r->wrong < (size_t)CP_EVAL_MAX_BROKEN) {
+            r->wrong_ids[r->wrong] = row->id;
+        }
+        r->wrong++;
+        r->lost += is_lost(row, CP_REV_PROPOSED) ? 1U : 0U;
+        return;
     }
+    if (row->pick != CP_PICK_BOTH
+        && is_lost(row, row->pick == CP_PICK_CURRENT ? CP_REV_PROPOSED
+                                                     : CP_REV_CURRENT)) {
+        if (r->decided < (size_t)CP_EVAL_MAX_BROKEN) {
+            r->decided_ids[r->decided] = row->id;
+        }
+        r->decided++;
+    }
+}
+
+void cp_eval_check_pins(const CpEvalPins pins[CP_REV_COUNT],
+                        CpEvalPinWork *w, CpEvalPinResult *result)
+{
+    if (pins == NULL || w == NULL || result == NULL) {
+        return;
+    }
+    cp_zero_bytes(result, sizeof *result);
     const bool complete = make_rows(pins, w);
     make_groups(w);
     find_contradictions(w);
     find_differences(w);
     for (size_t i = 0U; i < w->row_count; ++i) {
-        const bool wrong = is_wrong(&w->rows[i], decided);
-        if (wrong && count < (size_t)CP_EVAL_MAX_BROKEN) {
-            ids[count] = w->rows[i].id;
-        }
-        count += wrong ? 1U : 0U;
+        count_pin(&w->rows[i], result);
     }
-    return complete ? count : count + 1U;
+    result->wrong += complete ? 0U : 1U;
 }
