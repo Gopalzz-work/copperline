@@ -42,8 +42,12 @@ $resultPath = Join-Path $repoRoot "evidence\matrix\check-$Mode.json"
 
 Add-Content -Path $logPath -Value "revision=$revision"
 Add-Content -Path $logPath -Value "tree=$tree"
+# The Release program is the one that a person gets. It contains the C runtime, so
+# it needs no other installation.
+$runtime = if ($Mode -eq "Release") { "MultiThreaded" } else { "MultiThreadedDebugDLL" }
 Invoke-Logged "configure" {
   cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Mode" `
+    "-DCMAKE_MSVC_RUNTIME_LIBRARY=$runtime" `
     -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCOPPERLINE_REAL_OMC_TESTS=OFF `
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 }
@@ -54,6 +58,12 @@ Invoke-Logged "ctest" {
 Invoke-Logged "mandatory-cases" {
   cmake "-DJUNIT=$junitPath" -DPLATFORM=windows -DSYNTHETIC_ONLY=ON `
     "-DRESULT=$resultPath" -P .github/checks/check-junit.cmake
+}
+if ($Mode -eq "Release") {
+  $program = Join-Path $repoRoot "evidence\matrix\copperline.exe"
+  Copy-Item -LiteralPath "$build\copperline.exe" -Destination $program
+  $hash = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash.ToLowerInvariant()
+  Set-Content -LiteralPath "$program.sha256" -Value "$hash  copperline.exe" -Encoding ascii
 }
 $meta = [ordered]@{
   schema = "copperline.engine-matrix.v1"

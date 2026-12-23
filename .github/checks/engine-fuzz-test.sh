@@ -190,8 +190,8 @@ grep -Fq "sysctl -w kernel.core_pattern=core" "$state_root/sudo.log" ||
   fail "hosted success did not write fuzz result evidence"
 grep -Fq '"ok":true' "$case_root/evidence/fuzz/result.json" ||
   fail "hosted fuzz result is not ok"
-grep -Fq '"modes_completed":47' "$case_root/evidence/fuzz/result.json" ||
-  fail "hosted fuzz result did not complete 47 modes"
+grep -Fq '"modes_completed":48' "$case_root/evidence/fuzz/result.json" ||
+  fail "hosted fuzz result did not complete 48 modes"
 printf 'PASS engine fuzz hosted prerequisite sets core_pattern and clears bypass\n'
 
 # 2. Pipe core_pattern outside a disposable GitHub-hosted runner must fail
@@ -292,8 +292,8 @@ grep -Fq "fuzz library-sym-table: a saved input needed more than one second" \
   "$state_root/run.log" || fail "the second start is not in the log"
 [[ -s "$case_root/evidence/fuzz/fuzz-library-sym-table-first.log" ]] ||
   fail "the log of the first start is lost"
-grep -Fq '"modes_completed":47' "$case_root/evidence/fuzz/result.json" ||
-  fail "the run with a second start did not complete 47 modes"
+grep -Fq '"modes_completed":48' "$case_root/evidence/fuzz/result.json" ||
+  fail "the run with a second start did not complete 48 modes"
 [[ "$(grep -o '"starts":2' "$case_root/evidence/fuzz/result.json" | wc -l)" -eq 1 ]] &&
   grep -Fq '"mode":"library-sym-table","starts":2,' "$case_root/evidence/fuzz/result.json" ||
   fail "the result does not name the mode with a second start"

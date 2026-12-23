@@ -1,0 +1,48 @@
+{
+  "schema": "copperline.review-facts.v1",
+  "print_paper": "A4",
+  "connectors": [
+    {
+      "reference": "J1",
+      "view": "Front view of the pins, pin 1 on the left",
+      "mate": "Synthetic socket, 3 positions, 2.54 mm",
+      "source": "brief.md of the example panel",
+      "pins": [
+        {
+          "pin": "1",
+          "net": "VIN",
+          "socket": "1",
+          "harness": "W1, red",
+          "destination": "Adapter, positive output",
+          "range": "4.75 V to 5.25 V",
+          "source": "brief.md, logic-rail"
+        },
+        {
+          "pin": "2",
+          "net": "GND",
+          "socket": "2",
+          "harness": "W1, black",
+          "destination": "Adapter and host, return",
+          "range": "0 V",
+          "test_point": "TP3",
+          "source": "brief.md, logic-rail"
+        },
+        {
+          "pin": "3",
+          "net": "HOST_TX",
+          "socket": "3",
+          "harness": "W1, white",
+          "destination": "Host, serial output",
+          "range": "0 V to 3.4 V",
+          "source": "assumptions.md, A-07"
+        }
+      ]
+    }
+  ],
+  "nets": [
+    {"net": "V5", "range": "4.7 V to 5.25 V", "source": "panel.rails.json"},
+    {"net": "V3V3", "range": "3.135 V to 3.465 V", "source": "requirements.json, PWR-01"},
+    {"net": "LEVEL_A", "range": "2.45 V to 2.55 V at 5.0 V", "source": "requirements.json, MON-01"},
+    {"net": "LEVEL_B", "range": "1.6 V to 1.7 V at 3.3 V", "source": "requirements.json, MON-02"}
+  ]
+}

@@ -1,10 +1,12 @@
 #ifndef CP_COMMAND_STORAGE_H
 #define CP_COMMAND_STORAGE_H
 
+#include "bom.h"
 #include "check.h"
 #include "circuit_inspect.h"
 #include "drawings.h"
 #include "eval.h"
+#include "handoff.h"
 #include "inspect.h"
 #include "native.h"
 #include "part_resolve.h"
@@ -112,6 +114,10 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
+    /* generate bom. */
+    CpBom bom;
+    /* generate handoff and check handoff. */
+    CpHandoff handoff;
     /* mcp. The commands lookup and preview use only mcp.native. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;

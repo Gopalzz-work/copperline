@@ -1,10 +1,12 @@
 #include <stdio.h>
+#include "bom.h"
 #include "check_cli.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
 #include "drawings_cli.h"
 #include "eval_cli.h"
+#include "handoff.h"
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
@@ -62,10 +64,13 @@ static const char usage[] =
     "       copperline check stress <model.json>\n"
     "       copperline check schematic <project> --expect <expectation.json>\n"
     "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
+    "       copperline check handoff <directory> [--require approved]\n"
     "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
     "       copperline generate schematic <plan.json> --output <new-directory>\n"
     "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
     "       copperline generate constraints <model.json> --project <directory> --output <new-directory>\n"
+    "       copperline generate bom <project> --output <new-directory>\n"
+    "       copperline generate handoff <name.review.json> --output <new-directory> [--require approved]\n"
     "       copperline generate review <project> --output <new-directory> [--facts <review-facts.json>]\n"
     "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
     "       copperline simulate system <scenario.json> --output <new-directory>\n"
@@ -108,6 +113,8 @@ static const char notes[] =
     "Read-only Model Context Protocol server for AI agents with mcp.\n"
     "Recovery of an interrupted change and undo of a finished change with tx.\n"
     "Requirements matrix, open decisions and decision records of a design with review.\n"
+    "Parts list and test points of a project with generate bom.\n"
+    "Package of one revision with generate handoff, and its examination with check handoff.\n"
     "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
     "       --toolchain-only, --convert.\n"
     "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS,\n"
@@ -128,8 +135,9 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
         "check requirements | check part | check stock | check reference | "
         "check rails | check constraints | check stress | check schematic | "
-        "check upgrade | import part | "
+        "check upgrade | check handoff | import part | "
         "generate schematic | generate expectation | generate constraints | "
+        "generate bom | generate handoff | "
         "generate review | "
         "relayout | simulate circuit | simulate system | simulate variation | lookup | "
         "preview | eval | upgrade | review | tx | mcp --root <dir>. "
@@ -441,6 +449,9 @@ static int check_cli(int argc, char **argv)
                       || cp_text_is(argv[2], "upgrade"))) {
         return cp_check_cli_run(argc, argv, &g_context, stdout);
     }
+    if (argc >= 3 && cp_text_is(argv[2], "handoff")) {
+        return cp_handoff_cli_run(argc, argv, stdout);
+    }
     return cp_requirements_cli_run(argc, argv, stdout);
 }
 
@@ -492,6 +503,12 @@ static int new_file_cli(CpContext *context, int argc, char **argv)
     }
     if (cp_text_is(argv[2], "constraints")) {
         return cp_pcb_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[2], "bom")) {
+        return cp_bom_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[2], "handoff")) {
+        return cp_handoff_cli_run(argc, argv, stdout);
     }
     if (cp_text_is(argv[2], "review")) {
         return cp_drawings_cli_run(argc, argv, context, stdout);

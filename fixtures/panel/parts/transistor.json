@@ -1,0 +1,102 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPQ203",
+  "source": {
+    "title": "Synthetic P-channel transistor, not a data sheet",
+    "locator": "fixtures/panel/README.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000002704"
+  },
+  "package": {
+    "name": "SOT-23",
+    "terminal_count": 3,
+    "pitch_mm": 1.9,
+    "body_mm": [2.9, 1.3],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": ["Transistor_FET:Q_PMOS_GSD"]},
+  "footprint": "Package_TO_SOT_SMD:SOT-23",
+  "model": {"applicable": false, "reason": "Synthetic part"},
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "G",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "S",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    },
+    {
+      "number": "3",
+      "function": "D",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["3"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "ambient temperature",
+        "conditions": "any",
+        "min": -55,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "drain-source voltage",
+        "conditions": "any",
+        "min": -20,
+        "max": 20,
+        "unit": "V",
+        "evidence": "Page 1"
+      },
+      {
+        "parameter": "gate-source voltage",
+        "conditions": "any",
+        "min": -12,
+        "max": 12,
+        "unit": "V",
+        "evidence": "Page 1"
+      },
+      {
+        "parameter": "junction temperature",
+        "conditions": "any",
+        "min": -55,
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      },
+      {
+        "parameter": "drain current",
+        "conditions": "25 degC ambient",
+        "max": 2,
+        "unit": "A",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}

@@ -339,6 +339,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -348,6 +349,18 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_names.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
@@ -528,6 +541,11 @@ if(NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "OFF")
     message(STATUS "OpenModelica real tests disabled (${_cp_omc_problem})")
   endif()
 endif()
+
+# The complete workflow of fixtures/panel needs more than one minute for each part
+# and all real programs, so a normal run does not have it.
+option(COPPERLINE_HANDOFF_TESTS
+  "Run the complete schematic workflow with KiCad, ngspice and OpenModelica" OFF)
 
 # The real simulator test needs the tested KiCad and ngspice 42: the levels of
 # the models and the texts of the log are those of this version.
@@ -871,7 +889,7 @@ if(BUILD_TESTING)
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
       snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade decision review authority
+      eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
@@ -1410,6 +1428,7 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_review case_review.cmake)
+  copperline_add_installed_case(installed_handoff case_handoff.cmake)
   copperline_add_installed_case(installed_native case_native.cmake)
   add_test(NAME installed_session
     COMMAND ${CMAKE_COMMAND}
@@ -1646,6 +1665,36 @@ if(BUILD_TESTING)
     set_tests_properties(installed_variation_real PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad;real-ngspice")
+  endif()
+
+  if(COPPERLINE_HANDOFF_TESTS)
+    if(NOT _cp_real_kicad OR NOT _cp_real_ngspice OR NOT _cp_real_omc)
+      message(FATAL_ERROR "COPPERLINE_HANDOFF_TESTS needs the tested KiCad, ngspice and OpenModelica.")
+    endif()
+    set(_handoff_parts complete blocked edited)
+    if(COPPERLINE_KICAD_EARLIER_CLI)
+      list(APPEND _handoff_parts upgrade)
+    endif()
+    foreach(_part IN LISTS _handoff_parts)
+      add_test(NAME real_handoff_${_part}
+        COMMAND ${CMAKE_COMMAND}
+          "-DPART=${_part}"
+          "-DKEEP=${CMAKE_BINARY_DIR}/test-evidence/handoff"
+          "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+          "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
+          "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+          "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+          "-DWORK=${COPPERLINE_TEST_WORK}"
+          "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+          "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+          "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+          "-DEARLIER_KICAD_CLI=${COPPERLINE_KICAD_EARLIER_CLI}"
+          "-DREAL_NGSPICE=${_cp_ngspice}"
+          "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
+          -P "${CMAKE_SOURCE_DIR}/engine/tests/case_handoff_real.cmake")
+      set_tests_properties(real_handoff_${_part} PROPERTIES
+        FIXTURES_REQUIRED installed_cli TIMEOUT 900 LABELS "handoff")
+    endforeach()
   endif()
 
   # The long cases start first, so that no processor waits for one of them at
