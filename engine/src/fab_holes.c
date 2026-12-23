@@ -143,10 +143,12 @@ size_t cp_fab_first_hole(const CpDrillList *drills, const uint32_t *order, int32
 bool cp_fab_same_hole(const CpFabPoint *point, const CpDrillHole *hole)
 {
     CpGerberPoint at = cp_fab_hole_middle(hole);
+    bool large = (bool)(point->drill >= (int32_t)CP_FAB_NETLIST_HOLE_NM
+                        && hole->diameter >= (int32_t)CP_FAB_NETLIST_HOLE_NM);
     return (bool)(hole->plated == point->plated
         && cp_fab_difference(at.x, point->at.x) <= (int64_t)CP_FAB_POSITION_NM
         && cp_fab_difference(at.y, point->at.y) <= (int64_t)CP_FAB_POSITION_NM
-        && cp_fab_difference(hole->diameter, point->drill) <= (int64_t)CP_FAB_POSITION_NM);
+        && (large || cp_fab_difference(hole->diameter, point->drill) <= (int64_t)CP_FAB_POSITION_NM));
 }
 
 /* A blind or buried via is between its two layers, and each other hole goes

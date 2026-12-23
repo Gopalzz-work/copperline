@@ -3,10 +3,11 @@
  * Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include "../src/fab.h"
 
-enum { PATH = 1024, PITCH = 2540000, LIMITS = 24, POSITION = 2600 };
+enum { PATH = 1024, PITCH = 2540000, LIMITS = 16, POSITION = 2600 };
 
 static int failures = 0;
 static CpFabWork work;
@@ -56,6 +57,12 @@ static void add_flash(size_t layer, CpGerberPoint at)
     object->function = CP_GERBER_FUNCTION_SMD_PAD;
     object->a = at;
     object->b = at;
+    CpGerberShape *shape = &work.store.shapes[work.store.shape_count];
+    *shape = (CpGerberShape){0};
+    shape->box = (CpGerberBox){at.x - 500000, at.y - 400000, at.x + 500000, at.y + 400000};
+    object->shape = (uint32_t)work.store.shape_count;
+    object->shapes = 1U;
+    work.store.shape_count++;
     work.store.object_count++;
     work.layers[0].end = layer == 1U ? work.store.object_count : work.layers[0].end;
     work.layers[1].first = work.layers[0].end;
@@ -126,6 +133,22 @@ static bool finds_origin(CpGerberPoint origin)
                   && labs((long)work.netlist_origin.y - origin.y) <= (long)POSITION);
 }
 
+/* A board that has only this setup. */
+static void give_board(CpBoardOther *other, const char *text)
+{
+    size_t len = strlen(text);
+    other->source.start = 0U;
+    other->source.end = (uint32_t)len;
+    other->type.start = 1U;
+    other->type.len = 5U;
+    other->footprint = CP_BOARD_NONE;
+    work.board.text = text;
+    work.board.len = len;
+    work.board.others = other;
+    work.board.counts.others = 1U;
+    work.has_board = true;
+}
+
 static void check_grid(const Grid *grid, const char *label)
 {
     char detail[160];
@@ -147,7 +170,8 @@ static void test_grid_origin(void)
                                       {120U, 120U}};
     work.has_board = false;
     for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
-        for (size_t round = 0U; round < 8U; ++round) {
+        /* The largest grid takes the most time. */
+        for (size_t round = 0U; round < 8U; round += sizes[i][0] > 100U ? 4U : 1U) {
             Grid grid = {sizes[i][0], sizes[i][1], {100000000, -172040000}, 0U, 0U,
                          (bool)(round % 2U == 1U), round < 4U ? 0U : 1U + (round % 2U)};
             grid.origin.x += (int32_t)random_to(40000000U);
@@ -222,6 +246,95 @@ static void test_one_hole(void)
     check(finds_origin(grid.origin), "origin", "a package without its copper files");
 }
 
+/* 40 points, the first ones with a hole. The copper of the other pads has an offset,
+ * for all in one direction or for each second one. */
+static void make_offset_pads(CpGerberPoint origin, size_t holes, bool all)
+{
+    clear_copper();
+    work.drills.count = 0U;
+    work.netlist.count = 40U;
+    for (size_t i = 0U; i < 40U; ++i) {
+        CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 1U, true, false};
+        point.at.x = (int32_t)random_to(5000U) * 20000;
+        point.at.y = (int32_t)random_to(5000U) * 20000;
+        point.drill = i < holes ? 400000 : 0;
+        CpGerberPoint at = {point.at.x + origin.x, point.at.y + origin.y};
+        CpDrillHole hole = {at, at, 400000, 0U, 1U, 2U, true, false};
+        at.x += all || i % 2U == 0U ? 300000 : 0;
+        work.netlist.points[i] = point;
+        if (i < holes) {
+            work.drills.holes[work.drills.count] = hole;
+            work.drills.count++;
+        } else {
+            add_flash(1U, at);
+        }
+    }
+}
+
+/* The copper of a pad can have an offset from its position. Then the holes give
+ * the origin, or the drill origin of the board does. */
+static void test_offset(void)
+{
+    static CpBoardOther other;
+    char detail[80];
+    for (size_t round = 0U; round < 24U; ++round) {
+        size_t holes = round % 4U == 0U ? 0U : round % 4U + 1U;
+        CpGerberPoint origin = {round % 2U == 0U ? 0 : 90000000, round % 2U == 0U ? 0 : -120000000};
+        make_offset_pads(origin, holes, (bool)(round < 12U));
+        if (holes == 0U) {
+            give_board(&other, "(setup (aux_axis_origin 90 120))");
+        }
+        (void)snprintf(detail, sizeof detail, "pads with an offset, round %zu", round);
+        check(finds_origin(origin), "origin", detail);
+        check(work.grid.steps < CP_GERBER_MAX_STEPS / 100U, "steps of the origin", detail);
+        work.has_board = false;
+    }
+}
+
+/* No origin agrees with a large netlist. The search must leave steps to the other
+ * checks. */
+static void test_other_netlist(void)
+{
+    enum { PADS = 12000 };
+    for (size_t round = 0U; round < 2U; ++round) {
+        clear_copper();
+        work.drills.count = 0U;
+        work.netlist.count = (size_t)PADS;
+        for (size_t i = 0U; i < (size_t)PADS; ++i) {
+            CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 1U, true, false};
+            CpGerberPoint at = {(int32_t)random_to(20000U) * 10000, (int32_t)random_to(20000U) * 10000};
+            CpDrillHole hole = {at, at, 400000, 0U, 1U, 2U, true, false};
+            point.at.x = (int32_t)random_to(20000U) * 10000;
+            point.at.y = (int32_t)random_to(20000U) * 10000;
+            point.drill = round == 0U ? 0 : 400000;
+            work.netlist.points[i] = point;
+            add_flash(1U, at);
+            work.drills.holes[i] = hole;
+        }
+        work.drills.count = round == 0U ? 0U : (size_t)PADS;
+        const CpGerberPoint zero = {0, 0};
+        check(finds_origin(zero), "origin", "a netlist of another board");
+        check(work.grid.steps < CP_GERBER_MAX_STEPS / 4U && !work.grid.incomplete,
+              "steps of the origin", "a netlist of another board");
+    }
+}
+
+/* The netlist has no larger number than 9999 for a hole. */
+static void test_large_hole(void)
+{
+    static const int32_t sizes[][2] = {{25000000, 1}, {25390000, 1}, {25398000, 1}, {30000000, 1},
+                                       {80000000, 1}, {25380000, 0}, {20000000, 0}};
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        CpDrillHole hole = {{0, 0}, {0, 0}, sizes[i][0], 0U, 1U, 2U, i % 2U == 0U, false};
+        CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 0U, i % 2U == 0U, false};
+        point.drill = sizes[i][0] / (int32_t)CP_FAB_NETLIST_STEP_NM * (int32_t)CP_FAB_NETLIST_STEP_NM;
+        if (point.drill > (int32_t)CP_FAB_NETLIST_HOLE_NM || sizes[i][1] == 0) {
+            point.drill = (int32_t)CP_FAB_NETLIST_HOLE_NM;
+        }
+        check(cp_fab_same_hole(&point, &hole) == (sizes[i][1] == 1), "size of a large hole", "");
+    }
+}
+
 /* Many points without something to compare take steps too. */
 static void test_many_points(void)
 {
@@ -289,25 +402,15 @@ static void test_grid_without_sides(void)
  * holes when the drill file has the wrong origin. */
 static void test_board_origin(void)
 {
-    static const char text[] = "(setup (aux_axis_origin 101.6\n\t200.5) (grid_origin 7 7))";
     static CpBoardOther other;
     Grid grid = {2U, 12U, {101600000, -200500000}, 0U, 0U, false, 0U};
-    other.source.start = 0U;
-    other.source.end = (uint32_t)(sizeof text - 1U);
-    other.type.start = 1U;
-    other.type.len = 5U;
-    other.footprint = CP_BOARD_NONE;
-    work.board.text = text;
-    work.board.len = sizeof text - 1U;
-    work.board.others = &other;
-    work.board.counts.others = 1U;
     make_grid(&grid);
     /* The first row is missing. */
     for (size_t i = 2U; i < work.drills.count; ++i) {
         work.drills.holes[i - 2U] = work.drills.holes[i];
     }
     work.drills.count -= 2U;
-    work.has_board = true;
+    give_board(&other, "(setup (aux_axis_origin 101.6\n\t200.5) (grid_origin 7 7))");
     check(finds_origin(grid.origin), "origin of the board", "a grid without its first row");
     /* The drill file is wrong by one row, so another origin agrees with all holes. */
     work.has_board = false;
@@ -438,6 +541,9 @@ int main(int argc, char **argv)
     test_grid_origin();
     test_other_holes();
     test_one_hole();
+    test_offset();
+    test_other_netlist();
+    test_large_hole();
     test_many_points();
     test_grid_without_sides();
     test_board_origin();

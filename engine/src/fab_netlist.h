@@ -8,6 +8,8 @@ enum {
     CP_FAB_MAX_ALIASES = 16384,
     /* The file has steps of 0.0001 inch. */
     CP_FAB_NETLIST_STEP_NM = 2540,
+    /* KiCad writes D9999 for each hole of this size or larger. */
+    CP_FAB_NETLIST_HOLE_NM = 25397460,
     /* KiCad writes only the last characters of a longer name. */
     CP_FAB_NETLIST_NAME = 58
 };

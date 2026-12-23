@@ -446,59 +446,87 @@ static CpBoardPoint corner_origin(const Compare *c)
     return origin;
 }
 
-/* The number of pads, vias and tracks of the board at their position in the
- * file, for one origin. */
-static size_t origin_score(const Compare *c, CpBoardPoint origin)
+/* One possible origin of the files. */
+typedef struct {
+    CpBoardPoint origin;
+    /* The objects of the board on this layer, and those at their place in the file. */
+    size_t objects;
+    size_t matched;
+} Score;
+
+static void add_score(const Compare *c, Score *score, const Key *key, bool drawn)
+{
+    size_t slot = hash_key(key);
+    score->objects += drawn ? 1U : 0U;
+    score->matched += next_object(c, key, &slot) != CP_GERBER_NO_OBJECT ? 1U : 0U;
+}
+
+static void score_pads(const Compare *c, Score *score)
 {
     const CpBoardIndex *board = &c->work->board;
     uint32_t vias = board->counts.vias;
-    size_t score = 0U;
     for (uint32_t i = 0U; i < vias + board->counts.pads; ++i) {
         CpBoardRef ref = {i < vias ? CP_BOARD_KIND_VIA : CP_BOARD_KIND_PAD, i < vias ? i : i - vias};
         const CpBoardCopper *copper = cp_board_copper_at(board, ref, c->row);
         if (copper != NULL) {
-            CpGerberPoint at = cp_fab_to_gerber(origin, copper->center);
+            CpGerberPoint at = cp_fab_to_gerber(score->origin, copper->center);
             Key key = {{at.x, at.y, 0, 0, -1}};
-            size_t slot = hash_key(&key);
-            score += next_object(c, &key, &slot) != CP_GERBER_NO_OBJECT ? 1U : 0U;
+            bool drawn = (bool)(cp_board_copper_state(board, ref, c->row) == CP_BOARD_COPPER_PRESENT
+                                && !drilled_away(c->work, ref, copper));
+            add_score(c, score, &key, drawn);
         }
     }
-    for (uint32_t i = 0U; i < board->counts.tracks; ++i) {
-        const CpBoardSegment *track = &board->tracks[i];
-        if (track->layer == c->row && !track->arc) {
-            Key key = line_key(cp_fab_to_gerber(origin, track->start),
-                               cp_fab_to_gerber(origin, track->end), track->width);
-            size_t slot = hash_key(&key);
-            score += next_object(c, &key, &slot) != CP_GERBER_NO_OBJECT ? 1U : 0U;
-        }
-    }
-    return score;
 }
 
-/* Use the origin if it agrees with more objects than the best one. */
-static void try_origin(const Compare *c, CpBoardPoint origin, size_t *best)
+static void score_lines(const Compare *c, Score *score)
 {
-    size_t score = origin_score(c, origin);
-    if (score > *best) {
-        *best = score;
-        c->work->origin = origin;
+    const CpBoardIndex *board = &c->work->board;
+    for (uint32_t i = 0U; i < board->counts.tracks; ++i) {
+        const CpBoardSegment *track = &board->tracks[i];
+        CpGerberPoint start = cp_fab_to_gerber(score->origin, track->start);
+        Key key = track->arc ? arc_key(start, track->width)
+            : line_key(start, cp_fab_to_gerber(score->origin, track->end), track->width);
+        if (track->layer == c->row) {
+            add_score(c, score, &key, true);
+        }
     }
+    for (uint32_t i = 0U; i < board->counts.polygons; ++i) {
+        const CpBoardPolygon *polygon = &board->polygons[i];
+        if (polygon->layer == c->row && polygon->point_count > 0U) {
+            CpGerberPoint at = cp_fab_to_gerber(score->origin, board->points[polygon->first_point]);
+            Key key = {{at.x, at.y, (int32_t)polygon->point_count, 0, -2}};
+            add_score(c, score, &key, true);
+        }
+    }
+}
+
+/* Use the origin if it agrees with more objects of the layer than the best one. */
+static void try_origin(const Compare *c, CpBoardPoint origin, Score *best)
+{
+    Score score = {origin, 0U, 0U};
+    score_pads(c, &score);
+    score_lines(c, &score);
+    if (score.matched > best->matched) {
+        best->matched = score.matched;
+        best->origin = origin;
+    }
+    best->objects += score.objects;
 }
 
 /* KiCad 10 writes the origin that is saved in the board in its files, also when
  * the export uses the other one. So use the origin that agrees with the most
  * objects of a layer: none, the drill origin of the board, or the one from a
- * corner when the board has another drill origin now. The comparison of all
- * objects then finds each difference. */
+ * corner, which can find a drill origin that the board does not have now. The
+ * comparison of all objects then finds each difference. */
 static void find_origin(CpFabWork *work)
 {
     Compare c = {work, NULL, 0U, false};
     const CpBoardPoint zero = {0, 0};
     CpBoardPoint saved = {0, 0};
     bool other = (bool)(cp_fab_drill_origin(work, &saved) && (saved.x != 0 || saved.y != 0));
-    size_t best = 0U;
+    Score best = {zero, 0U, 0U};
     bool filled = true;
-    for (size_t i = 0U; i < work->layer_count && best == 0U && filled; ++i) {
+    for (size_t i = 0U; i < work->layer_count && best.matched == 0U && filled; ++i) {
         c.layer = &work->layers[i];
         c.row = (CpBoardLayer)i;
         filled = fill_table(&c);
@@ -506,8 +534,11 @@ static void find_origin(CpFabWork *work)
         try_origin(&c, corner_origin(&c), &best);
         try_origin(&c, saved, &best);
     }
-    /* Without an object that agrees, both origins are possible. */
-    work->origin_known = (bool)(!work->grid.incomplete && (best > 0U || !other));
+    work->origin = best.origin;
+    /* When the board has no object to compare, both origins are possible. When it
+     * has some and no origin agrees, the copper is another one. */
+    bool compared = (bool)(best.objects > 0U || best.matched > 0U);
+    work->origin_known = (bool)(!work->grid.incomplete && (compared || !other));
 }
 
 /* A file with fewer decimals has rounded coordinates. */
@@ -576,6 +607,8 @@ void cp_fab_check_copper(CpFabWork *work)
     }
     cp_fab_count(work, CP_FAB_COPPER, 0U);
     find_origin(work);
+    /* Without an origin, the board has no pad, track or zone. All such copper of
+     * the files is then extra at each origin. */
     compare_layers(work);
     if (work->grid.incomplete) {
         cp_fab_check_search(work);
