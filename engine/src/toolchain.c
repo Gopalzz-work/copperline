@@ -546,12 +546,19 @@ static bool take_known(CpCandidate *candidate)
     return false;
 }
 
+/* The operation cannot select this installation and does not show it. */
+static bool not_used(const CpToolchain *tc, const CpCandidate *candidate)
+{
+    return (bool)((pinned[0] != '\0' && !cp_text_is(candidate->path, pinned))
+        || (cp_toolchain_cache_on() && tc->has_explicit_cli
+            && !candidate->explicit_setting));
+}
+
 static void probe_all(CpToolchain *tc, const char *project_root)
 {
     for (size_t i = 0U; i < tc->candidate_count; ++i) {
         CpCandidate *candidate = &tc->candidates[i];
-        if (pinned[0] != '\0' && !cp_text_is(candidate->path, pinned)) {
-            /* The operation does not use it, so it does not start it. */
+        if (not_used(tc, candidate)) {
             copy_text(candidate->compatibility,
                       sizeof candidate->compatibility, "not_checked");
             continue;

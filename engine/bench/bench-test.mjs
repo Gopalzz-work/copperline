@@ -53,6 +53,8 @@ const slow = { met: false, p95_ms: 2, target_ms: 1, failures: 0, timeouts: 0 };
 equal(problems({ panel: { lookup: slow } }, true).length, 1);
 equal(problems({ panel: { lookup: slow } }, false).length, 0);
 equal(problems({ tenfold: { lookup: slow } }, true).length, 0);
+equal(problems({ panel: { first_use: { outcome: 'mismatch' } } }, false).length, 1);
+equal(problems({ panel: { first_use: { outcome: 'ok' } } }, false).length, 0);
 equal(problems({ tenfold: { tool: { lookup: { failures: 1, timeouts: 0 } } } }, false).length, 1);
 const build = { p50_ms: 100, p95_ms: 200, failures: 0, timeouts: 0 };
 deepStrictEqual(regressions({ baseline: build, candidate: { ...build, p50_ms: 175, p95_ms: 300 } }), []);

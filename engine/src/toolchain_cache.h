@@ -14,7 +14,8 @@
  *
  * The executable loads other files, for example its shared libraries. Their
  * bytes are not compared. So only an operation that starts no KiCad process may
- * use these results. A script can start another program, so it has no entry. */
+ * use these results. A script can start another program, so it has no entry.
+ * An installation without an entry gets its calls each time. */
 enum {
     CP_CACHE_FILES = 5,
     CP_CACHE_EXECUTABLE_BYTES = 33554432,
@@ -25,6 +26,7 @@ enum {
 /* The cache works only between a call with true and a call with false. Outside
  * of them each installation gets its calls. */
 void cp_toolchain_cache_use(bool on);
+bool cp_toolchain_cache_on(void);
 void cp_toolchain_cache_forget(void);
 /* The installations of the last period with the cache on. */
 void cp_toolchain_cache_counts(size_t *checked, size_t *reused);

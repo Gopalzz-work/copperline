@@ -23,6 +23,8 @@ typedef struct {
     size_t count;
     char bytes[CP_CACHE_TEXT_BYTES];
     size_t used;
+    /* The value of used before the identity in progress. */
+    size_t mark;
     char step[CP_CACHE_STEP];
     bool on;
     /* The entry at count has the identity of the installation in progress. */
@@ -45,6 +47,11 @@ void cp_toolchain_cache_use(bool on)
     }
 }
 
+bool cp_toolchain_cache_on(void)
+{
+    return cache.on;
+}
+
 void cp_toolchain_cache_forget(void)
 {
     cache.count = 0U;
@@ -52,7 +59,7 @@ void cp_toolchain_cache_forget(void)
     cache.watched = false;
 }
 
-void cp_toolchain_cache_counts(size_t *checked, size_t *reused)
+void cp_toolchain_cache_counts(size_t *checked, size_t *reused) // NOLINT(bugprone-easily-swappable-parameters)
 {
     *checked = cache.checked;
     *reused = cache.reused;
@@ -82,7 +89,7 @@ static void list_paths(const CpCandidate *c,
 }
 
 /* Compare the file with the kept bytes, step by step. */
-static bool same_file(const char *path, const char *bytes, size_t length)
+static bool same_file(const char *path, const char *bytes, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpPlatformFile file;
     if (path[0] == '\0' || cp_platform_file_open(&file, NULL, path)
@@ -216,6 +223,7 @@ void cp_toolchain_cache_watch(const CpCandidate *candidate)
     }
     char paths[CP_CACHE_FILES][CP_PATH_CAP];
     Entry *entry = &cache.entries[cache.count];
+    cache.mark = cache.used;
     list_paths(candidate, paths);
     for (size_t i = 0U; i < (size_t)CP_CACHE_FILES; ++i) {
         read_kept(paths[i], i == (size_t)EXECUTABLE
@@ -223,6 +231,9 @@ void cp_toolchain_cache_watch(const CpCandidate *candidate)
             : (size_t)CP_MAX_SAMPLE_BYTES + 1U, &entry->files[i]);
     }
     cache.watched = is_program(&entry->files[EXECUTABLE]);
+    if (!cache.watched) {
+        cache.used = cache.mark;
+    }
 }
 
 /* A failed or stopped call can succeed the next time. */
@@ -243,11 +254,15 @@ static bool finished(const Entry *entry, const CpCandidate *c)
 void cp_toolchain_cache_keep(const CpCandidate *candidate)
 {
     Entry *entry = &cache.entries[cache.count % (size_t)CP_MAX_CANDIDATES];
-    const bool keep = (bool)(cache.on && cache.watched
-        && finished(entry, candidate) && same_identity(entry, candidate));
+    if (!cache.on || !cache.watched) {
+        return;
+    }
     cache.watched = false;
-    if (keep) {
+    if (finished(entry, candidate) && same_identity(entry, candidate)) {
         entry->result = *candidate;
         cache.count++;
+    } else {
+        /* Its bytes must not fill the list and remove the other entries. */
+        cache.used = cache.mark;
     }
 }

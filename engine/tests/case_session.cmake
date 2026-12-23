@@ -32,6 +32,24 @@ cp_assert_eq("${result}" "2" "unknown size")
 cp_install_stub("${base}/kicad" "10.0.8" "${part_commit}")
 cp_install_stub("${base}/other" "10.0.8"
   "0000000000000000000000000000000000000000")
+# Two installations that the session cannot keep.
+cp_install_stub("${base}/broken" "10.0.8" "${part_commit}")
+file(REMOVE "${base}/broken/share/kicad/symbols/Device.kicad_sym")
+string(REPEAT "0123456789abcdef" 196608 bytes)
+file(APPEND "${base}/broken/bin/kicad-cli${EXE_SUFFIX}" "${bytes}")
+cp_install_stub("${base}/script" "10.0.8" "${part_commit}")
+file(WRITE "${base}/script/bin/kicad-cli${EXE_SUFFIX}" "#!/bin/sh\nexit 1\n")
+# Three recorded toolchains: the two builds, and one that is not installed.
+file(READ "${FIXTURES}/toolchain-recorded.json" text)
+string(REGEX REPLACE "\"commit\": \"[0-9a-f]+\""
+  "\"commit\": \"${part_commit}\"" text "${text}")
+file(WRITE "${base}/recorded-kicad.json" "${text}")
+string(REPLACE "${part_commit}" "0000000000000000000000000000000000000000"
+  other "${text}")
+file(WRITE "${base}/recorded-other.json" "${other}")
+string(REPLACE "${part_commit}" "1111111111111111111111111111111111111111"
+  other "${text}")
+file(WRITE "${base}/recorded-absent.json" "${other}")
 file(COPY "${base}/pin/panel" DESTINATION "${base}")
 file(COPY "${base}/pin/panel/" DESTINATION "${base}/next")
 set(CP_RUN_TIMEOUT 280)

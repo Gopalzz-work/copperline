@@ -1,4 +1,3 @@
-#include <string.h>
 #include "native.h"
 #include "relayout.h"
 #include "text.h"
@@ -139,7 +138,7 @@ bool cp_native_preview_value(CpNative *n)
     const CpSessionModel *m = cp_session_model(n->session);
     const CpSessionText *item = &m->files[n->file];
     CpEditSpan span;
-    (void)memcpy(n->text, &m->texts[item->start], item->length);
+    cp_copy_bytes(n->text, &m->texts[item->start], item->length);
     n->text[item->length] = '\0';
     if (!find_value(n, n->text, item->length, &span)) {
         return false;
@@ -169,7 +168,7 @@ static bool put_text(void *context, const char *data, size_t length)
     if (length > sizeof n->text - 1U - n->length) {
         return cp_schem_limit(&n->error, n->request.sheet);
     }
-    (void)memcpy(&n->text[n->length], data, length);
+    cp_copy_bytes(&n->text[n->length], data, length);
     n->length += length;
     n->text[n->length] = '\0';
     return true;

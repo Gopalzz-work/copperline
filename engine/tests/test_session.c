@@ -2,8 +2,8 @@
  * changes the files of a project step by step and keeps the session. The second
  * pass makes the same changes and forgets the session before each request.
  * Usage: copperline-session-tests <work-directory> [executable-suffix]
- * The work directory has the projects panel and next, and the KiCad stubs kicad
- * and other. */
+ * The work directory has the projects panel and next, the KiCad stubs kicad,
+ * other, broken and script, and three recorded toolchains. */
 #ifdef COPPERLINE_TEST_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -778,6 +778,9 @@ static void test_installation(TestState *state)
                       "Synthetic");
     test_changed_file(state, "kicad/share/kicad/symbols/Device.kicad_sym",
                       "kicad_symbol_editor");
+    test_changed_file(state,
+        "kicad/share/kicad/footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod",
+        "Synthetic fixture");
     /* Another installation is another identity, also with the same project. */
     char build[CP_NAME_CAP];
     (void)snprintf(build, sizeof build, "%s", selected_build());
@@ -790,6 +793,255 @@ static void test_installation(TestState *state)
     ask(state, &request, &second);
     check_cond(state, second.status == CP_STATUS_OK
                && strcmp(first.digest, second.digest) == 0, "first KiCad");
+}
+
+/* The settings of the project, with sheets that stay the same. */
+
+/* The answer of the kept session is that of a full computation. */
+static void ask_both(TestState *state, const CpNativeRequest *request,
+                     Answer *warm, const char *label)
+{
+    Answer full;
+    CpNativeRequest again = *request;
+    ask(state, request, warm);
+    check_cond(state, warm->work.files_parsed == 0U, label);
+    again.session.full = true;
+    ask(state, &again, &full);
+    check_cond(state, warm->status == full.status
+               && strcmp(warm->reason, full.reason) == 0
+               && strcmp(warm->digest, full.digest) == 0
+               && full.work.files_reused == 0U
+               && full.work.installations_reused == 0U, label);
+}
+
+/* Copy a file of the work directory to the recorded toolchain, or remove it. */
+static void record_build(TestState *state, const char *name)
+{
+    static File text;
+    char path[1024];
+    path_of(path, project_dir, "copperline-toolchain.json");
+    if (name == NULL) {
+        check_cond(state, remove(path) == 0, "record: remove");
+        return;
+    }
+    char from[1024];
+    path_of(from, work_dir, name);
+    check_cond(state, load(from, &text)
+               && store(path, text.data, text.length), "record: write");
+}
+
+static void test_project_file(TestState *state)
+{
+    static File text;
+    char path[1024];
+    char revision[CP_SHA256_CAP];
+    CpNativeRequest request = lookup_of("GND", false);
+    Answer first;
+    Answer second;
+    path_of(path, project_dir, "panel.kicad_pro");
+    ask(state, &request, &first);
+    (void)memcpy(revision, cp_session_model(cp_session())->revision,
+                 sizeof revision);
+    check_cond(state, load(path, &text) && text.length > 1U
+               && text.data[text.length - 1U] == '\n', "project file: read");
+    /* One byte differs. The size and the time stamp stay the same. */
+    text.data[text.length - 1U] = ' ';
+    check_cond(state, store(path, text.data, text.length), "project file");
+    ask_both(state, &request, &second, "project file: changed");
+    check_cond(state, second.status == CP_STATUS_OK
+               && second.work.files_reused == (size_t)FILES
+               && strcmp(first.digest, second.digest) != 0,
+               "project file: another revision");
+    request.session.revision = revision;
+    expect(state, &request, "stale_revision", "project file: old revision");
+    text.data[text.length - 1U] = '\n';
+    check_cond(state, store(path, text.data, text.length), "project file");
+    ask_both(state, &request, &second, "project file: first bytes");
+    check_cond(state, strcmp(first.digest, second.digest) == 0,
+               "project file: first revision");
+}
+
+/* The trusted setting selects the installation. The recorded build is a part of
+ * the revision. */
+static void test_profile(TestState *state)
+{
+    static const char *const files[2] = {"recorded-kicad.json",
+                                         "recorded-other.json"};
+    CpNativeRequest request = lookup_of("GND", false);
+    Answer first;
+    Answer answers[2];
+    Answer last;
+    ask(state, &request, &first);
+    for (size_t i = 0U; i < 2U; ++i) {
+        record_build(state, files[i]);
+        ask_both(state, &request, &answers[i], files[i]);
+        check_cond(state, answers[i].status == CP_STATUS_OK
+                   && strcmp(answers[i].digest, first.digest) != 0, files[i]);
+    }
+    check_cond(state, strcmp(answers[0].digest, answers[1].digest) != 0,
+               "profile: another build");
+    record_build(state, NULL);
+    ask_both(state, &request, &last, "profile: removed");
+    check_cond(state, strcmp(last.digest, first.digest) == 0,
+               "profile: first answer");
+}
+
+static void set_path(TestState *state, const char *const *directories,
+                     size_t count)
+{
+#ifdef COPPERLINE_TEST_WINDOWS
+    const char divider = ';';
+#else
+    const char divider = ':';
+#endif
+    char path[2048];
+    size_t used = 0U;
+    path[0] = '\0';
+    for (size_t i = 0U; i < count && used < sizeof path; ++i) {
+        const int added = snprintf(&path[used], sizeof path - used, "%s/%s%c",
+                                   work_dir, directories[i], divider);
+        used += added > 0 ? (size_t)added : 0U;
+    }
+    check_cond(state, used < sizeof path, "path: length");
+    path[used > 0U ? used - 1U : 0U] = '\0';
+    check_cond(state, cp_platform_env_set("PATH", path), "path");
+}
+
+/* Without the trusted setting, the recorded build selects the installation. */
+static void test_recorded(TestState *state)
+{
+    static const char *const directories[2] = {"kicad/bin", "other/bin"};
+    CpNativeRequest request = lookup_of("GND", false);
+    char build[CP_NAME_CAP];
+    Answer first;
+    Answer second;
+    check_cond(state, cp_platform_env_set("KICAD_CLI", NULL)
+               && cp_platform_env_set("KICAD_SHARE", NULL), "recorded: setting");
+    set_path(state, directories, 2U);
+    record_build(state, "recorded-kicad.json");
+    ask_both(state, &request, &first, "recorded: first build");
+    (void)snprintf(build, sizeof build, "%s", selected_build());
+    record_build(state, "recorded-other.json");
+    ask_both(state, &request, &second, "recorded: other build");
+    check_cond(state, first.status == CP_STATUS_OK
+               && second.status == CP_STATUS_OK && second.work.processes == 0U
+               && strcmp(build, selected_build()) != 0, "recorded: selection");
+    record_build(state, "recorded-absent.json");
+    ask_both(state, &request, &second, "recorded: absent build");
+    check_cond(state, second.status != CP_STATUS_OK, "recorded: refused");
+    record_build(state, "recorded-kicad.json");
+    /* The refused full run left no project. */
+    expect(state, &request, "", "recorded: next request");
+    ask_both(state, &request, &second, "recorded: first build again");
+    check_cond(state, strcmp(first.digest, second.digest) == 0,
+               "recorded: first answer");
+}
+
+/* The installation in "broken" has no sample library, so it has no entry. Its
+ * files are 3 MB, so the bytes of 12 checks do not fit in the list. The one in
+ * "script" is not a program. */
+static void test_broken_installation(TestState *state)
+{
+    static const char *const directories[3] = {"kicad/bin", "broken/bin",
+                                               "script/bin"};
+    CpNativeRequest request = lookup_of("GND", false);
+    Answer first;
+    Answer answer;
+    set_path(state, directories, 2U);
+    ask(state, &request, &first);
+    for (int i = 0; i < 14; ++i) {
+        ask(state, &request, &answer);
+        check_cond(state, answer.status == CP_STATUS_OK
+                   && answer.work.installations_checked == 1U
+                   && answer.work.installations_reused > 0U
+                   && strcmp(first.digest, answer.digest) == 0,
+                   "broken installation: only its own calls");
+    }
+    /* The trusted setting names the first one, so the others never start. */
+    set_path(state, directories, 3U);
+    record_build(state, NULL);
+    select_kicad(state, "kicad");
+    ask_both(state, &request, &first, "broken installation: setting");
+    ask(state, &request, &answer);
+    check_cond(state, answer.status == CP_STATUS_OK
+               && answer.work.installations_checked == 0U
+               && answer.work.installations_reused == 1U
+               && answer.work.processes == 0U
+               && strcmp(first.digest, answer.digest) == 0,
+               "broken installation: no process");
+}
+
+/* The size of the pinned projects. */
+
+typedef struct {
+    size_t sheets;
+    size_t parts;
+    size_t pins;
+    size_t nets;
+} Sizes;
+
+/* Count the references, and the pins and nets that connect two pins or more. */
+static void count_project(CpReadProject *p, Sizes *sizes)
+{
+    enum { PARTS = 8192, NETS = 65536 };
+    static const char *references[PARTS];
+    static unsigned uses[NETS];
+    (void)memset(sizes, 0, sizeof *sizes);
+    (void)memset(uses, 0, sizeof uses);
+    sizes->sheets = p->instance_count;
+    for (size_t i = 0U; i < p->instance_count; ++i) {
+        const CpReadRange symbols = p->files[p->instances[i].file].symbols;
+        for (size_t k = 0U; k < symbols.count; ++k) {
+            const size_t at = symbols.start + k;
+            const CpReadDefinition *d =
+                &p->definitions[p->symbols[at].definition];
+            const CpReadUse *use = cp_native_use(p, i, at);
+            size_t same = 0U;
+            if (d->power || use == NULL || sizes->parts >= (size_t)PARTS) {
+                continue;
+            }
+            while (same < sizes->parts
+                   && strcmp(references[same], use->reference) != 0) {
+                same++;
+            }
+            references[same] = use->reference;
+            sizes->parts += same == sizes->parts ? 1U : 0U;
+            for (size_t m = 0U; m < d->pins.count; ++m) {
+                if (cp_read_pin_used(&p->pins[d->pins.start + m],
+                                     p->symbols[at].unit)) {
+                    uses[cp_read_pin_net(p, i, at, m) % (unsigned)NETS]++;
+                }
+            }
+        }
+    }
+    for (size_t i = 0U; i < (size_t)NETS; ++i) {
+        sizes->pins += uses[i] > 1U ? uses[i] : 0U;
+        sizes->nets += uses[i] > 1U ? 1U : 0U;
+    }
+}
+
+static void test_sizes(TestState *state)
+{
+    static const char *const projects[3] = {"panel", "stress", "tenfold"};
+    static const Sizes expected[3] = {{8U, 500U, 2000U, 500U},
+        {28U, 1924U, 7510U, 1894U}, {71U, 5000U, 20000U, 5000U}};
+    for (size_t i = 0U; i < 3U; ++i) {
+        char path[600];
+        Sizes sizes;
+        CpNativeRequest request = lookup_of("GND", false);
+        (void)snprintf(path, sizeof path, "%s/pin/%s", work_dir, projects[i]);
+        request.session.project = path;
+        expect(state, &request, "", projects[i]);
+        CpSession *s = cp_session();
+        count_project(&s->models[s->current].project, &sizes);
+        (void)printf("%s: %zu sheets, %zu parts, %zu pins, %zu nets\n",
+                     projects[i], sizes.sheets, sizes.parts, sizes.pins,
+                     sizes.nets);
+        check_cond(state, sizes.sheets == expected[i].sheets
+                   && sizes.parts == expected[i].parts
+                   && sizes.pins == expected[i].pins
+                   && sizes.nets == expected[i].nets, "project size");
+    }
 }
 
 static bool prepare(int argc, char **argv)
@@ -829,6 +1081,11 @@ int main(int argc, char **argv)
     test_stop(&state);
     test_two_projects(&state);
     test_installation(&state);
+    test_project_file(&state);
+    test_profile(&state);
+    test_recorded(&state);
+    test_broken_installation(&state);
+    test_sizes(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
                       state.checks);

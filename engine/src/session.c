@@ -123,12 +123,12 @@ static bool get_text(Source *source, const char *name, char *text, size_t cap,
     if (*length > cap) {
         return false;
     }
-    (void)memcpy(text, from, *length);
+    cp_copy_bytes(text, from, *length);
     text[*length] = '\0';
     return true;
 }
 
-static int find_same(const CpSessionModel *known, const char *name,
+static int find_same(const CpSessionModel *known, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *text, size_t length)
 {
     const int index = known == NULL ? CP_SCHEM_NONE
@@ -152,11 +152,9 @@ static bool keep_text(Source *source, const char *text, size_t length)
     CpSessionText *item = &m->files[m->file_count];
     item->start = m->text_bytes;
     item->length = length;
-    if (length > 0U) {
-        (void)memcpy(&m->texts[item->start], text, length);
-    }
+    cp_copy_bytes(&m->texts[item->start], text, length);
     if (source->same != CP_SCHEM_NONE) {
-        (void)memcpy(item->sha256, source->known->files[source->same].sha256,
+        cp_copy_bytes(item->sha256, source->known->files[source->same].sha256,
                      sizeof item->sha256);
     } else {
         CpSha256 hash;
@@ -341,8 +339,8 @@ static bool refresh(CpSession *s, CpSchemError *error)
     if (now->ready && changed_sheet(s, now) == NULL) {
         s->work.files_reused = now->file_count;
         if (!same_settings(now, next)) {
-            (void)memcpy(now->settings, next->settings, sizeof now->settings);
-            (void)memcpy(now->profile, next->profile, sizeof now->profile);
+            cp_copy_bytes(now->settings, next->settings, sizeof now->settings);
+            cp_copy_bytes(now->profile, next->profile, sizeof now->profile);
             now->settings_bytes = next->settings_bytes;
             now->profile_bytes = next->profile_bytes;
             set_revision(s, now);
@@ -426,8 +424,8 @@ bool cp_session_edit(CpSession *session, const CpSessionEdit *edit,
     }
     const CpSessionModel *now = cp_session_model(session);
     CpSessionModel *next = &session->models[1U - session->current];
-    (void)memcpy(next->settings, now->settings, sizeof next->settings);
-    (void)memcpy(next->profile, now->profile, sizeof next->profile);
+    cp_copy_bytes(next->settings, now->settings, sizeof next->settings);
+    cp_copy_bytes(next->profile, now->profile, sizeof next->profile);
     next->settings_bytes = now->settings_bytes;
     next->profile_bytes = now->profile_bytes;
     Source source = {session, next, now, edit, error, CP_SCHEM_NONE};

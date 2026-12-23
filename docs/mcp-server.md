@@ -57,7 +57,7 @@ The server refuses an argument that it does not know. It does not ignore it.
 
 ### Fast tools
 
-`lookup_net`, `preview_value` and `preview_block` keep the project in memory between the calls. A repeated call starts no KiCad process, and it gives the same report as a full computation. Each other tool computes everything in each call. `full` forgets the kept data first. A preview changes no file and is not a verification: `complete` is `false`, and each external check is an open item. See [fast lookups and previews](native-previews.md).
+`lookup_net`, `preview_value` and `preview_block` keep the project in memory between the calls. A repeated call starts no KiCad process if the session can [keep the installation](native-previews.md#session). It gives the same report as a full computation. Each other tool computes everything in each call. `full` forgets the kept data first. A preview changes no file and is not a verification: `complete` is `false`, and each external check is an open item. See [fast lookups and previews](native-previews.md).
 
 ### Operations that are not supported
 

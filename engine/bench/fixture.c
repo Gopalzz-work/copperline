@@ -38,7 +38,7 @@ typedef struct {
 static const Size sizes[] = {
     /* 500 parts, 2,000 connected pins and 500 nets on 8 sheets. */
     {"panel", 7, 6, 3, 2, 40, 44, "A2"},
-    /* 1,924 parts, 7,516 pins and 1,900 nets on 28 sheets. */
+    /* 1,924 parts, 7,510 connected pins and 1,894 nets on 28 sheets. */
     {"stress", 27, 6, 7, 7, 40, 40, "A0"},
     /* 5,000 parts, 20,000 pins and 5,000 nets on 71 sheets: ten times the
      * size of the first project. */

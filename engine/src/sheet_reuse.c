@@ -1,5 +1,5 @@
-#include <string.h>
 #include "sheet_read.h"
+#include "text.h"
 
 /* Copy the records of one unchanged file from an earlier read. Each index into
  * a list moves by the distance between the two starts, so the result is equal to
@@ -26,9 +26,7 @@ static bool take(CpReadRange *range, size_t *used, size_t count, size_t cap) // 
 
 static void copy_records(void *to, const void *from, size_t count, size_t size) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    if (count > 0U) {
-        (void)memcpy(to, from, count * size);
-    }
+    cp_copy_bytes(to, from, count * size);
 }
 
 static bool take_definitions(const Reuse *r)

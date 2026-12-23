@@ -170,26 +170,31 @@ static void write_name(CpJsonWriter *w, Net *net, const char *name, // NOLINT(bu
 }
 
 /* The mark for a junction has no name, so its kind names a power symbol here. */
-static void write_names(CpJsonWriter *w, Net *net)
+static void write_sheet_names(CpJsonWriter *w, Net *net, size_t instance)
 {
     CpReadProject *p = net->project;
+    const CpReadSheet *file = &p->files[p->instances[instance].file];
+    for (size_t k = 0U; k < file->points.count; ++k) {
+        const size_t at = file->points.start + k;
+        if (p->points[at].kind <= CP_POINT_GLOBAL
+            && cp_read_point_net(p, instance, at) == net->net) {
+            write_name(w, net, p->points[at].name, p->points[at].kind);
+        }
+    }
+    for (size_t k = 0U; k < file->symbols.count; ++k) {
+        const size_t at = file->symbols.start + k;
+        if (cp_read_names_net(p, &p->symbols[at])
+            && cp_read_pin_net(p, instance, at, 0U) == net->net) {
+            write_name(w, net, p->symbols[at].value, CP_POINT_JUNCTION);
+        }
+    }
+}
+
+static void write_names(CpJsonWriter *w, Net *net)
+{
     cp_json_write_array(w, "names");
-    for (size_t i = 0U; i < p->instance_count; ++i) {
-        const CpReadSheet *file = &p->files[p->instances[i].file];
-        for (size_t k = 0U; k < file->points.count; ++k) {
-            const size_t at = file->points.start + k;
-            if (p->points[at].kind <= CP_POINT_GLOBAL
-                && cp_read_point_net(p, i, at) == net->net) {
-                write_name(w, net, p->points[at].name, p->points[at].kind);
-            }
-        }
-        for (size_t k = 0U; k < file->symbols.count; ++k) {
-            const size_t at = file->symbols.start + k;
-            if (cp_read_names_net(p, &p->symbols[at])
-                && cp_read_pin_net(p, i, at, 0U) == net->net) {
-                write_name(w, net, p->symbols[at].value, CP_POINT_JUNCTION);
-            }
-        }
+    for (size_t i = 0U; i < net->project->instance_count; ++i) {
+        write_sheet_names(w, net, i);
     }
     cp_json_write_end(w);
     cp_json_write_bool(w, "names_truncated", net->more);

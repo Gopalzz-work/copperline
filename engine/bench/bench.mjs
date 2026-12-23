@@ -168,6 +168,8 @@ async function measure(context, project, size) {
   };
   const toolchain = (await full(requests.lookup_gnd())).report.toolchain;
 
+  equal((await full(requests.block(0))).report.block.symbols, 25, 'the block has another size');
+
   raw.open = [];
   const [, { name }] = requests.lookup(0);
   const expected = hash(run(context, [context.cli, 'lookup', project, '--net', name], limits.cold).text);
@@ -218,12 +220,15 @@ async function measure(context, project, size) {
   const path = join(project, sheet);
   const source = readFileSync(path, 'utf8');
   for (let i = 0; i < samples.edited; ++i) {
-    writeFileSync(path, source.replace('"Value" "100n"', `"Value" "${i + 1}n"`));
+    const edited = source.replace('"Value" "100n"', `"Value" "${i + 1}n"`);
+    ok(edited !== source, 'the edit changes nothing');
+    writeFileSync(path, edited);
     const answer = await warm.call('lookup_net', input({ name: 'GND' }));
     const check = await reference.call('lookup_net', input({ name: 'GND', full: true }), limits.cold);
     raw.after_edit.push(record(answer, check.digest, true));
   }
   writeFileSync(path, source);
+  ok(raw.after_edit.every(row => row.outcome !== 'ok' || row.work.files_parsed === 1), 'a request did not read the edited sheet');
   summary.after_edit = { ...stats(raw.after_edit, samples.edited), cache: hits(raw.after_edit) };
   summary.server_peak_rss_kib = warm.peak();
   warm.stop();
@@ -279,6 +284,7 @@ export function problems(projects, enforce) {
   const found = [];
   const visit = (value, path) => {
     if (value === null || typeof value !== 'object') return;
+    if (value.outcome !== undefined && value.outcome !== 'ok') found.push(`${path}: ${value.outcome}`);
     if (value.failures > 0 || value.timeouts > 0) found.push(`${path}: ${value.failures} failures, ${value.timeouts} timeouts`);
     if (enforce && value.met === false && path.startsWith('/panel/')) found.push(`${path}: p95 ${value.p95_ms} ms, target ${value.target_ms} ms`);
     for (const [key, item] of Object.entries(value)) visit(item, `${path}/${key}`);
