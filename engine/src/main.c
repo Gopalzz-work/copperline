@@ -8,6 +8,7 @@
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "platform/platform.h"
+#include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
@@ -50,6 +51,7 @@ static bool write_usage(FILE *out)
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
         "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
+        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
@@ -61,6 +63,7 @@ static bool write_usage(FILE *out)
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Preview of a design change and apply of exactly this preview with eval.\n"
         "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
+        "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Recovery of an interrupted change and undo of a finished change with tx.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
@@ -367,6 +370,9 @@ static int later_cli(CpContext *context, int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
+        return cp_relayout_cli_run(context, argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "eval")) {
         return cp_eval_cli_run(argc, argv, context, stdout);

@@ -1,7 +1,7 @@
 /* Generated designs. A design with random parts, nets, groups and reused sheets
  * must give the same connections after the files are read back, and the order of
- * the input must not change a byte. The working directory is the repository
- * root. */
+ * the input must not change a byte. Each design has the detail style and then
+ * the simple style. The working directory is the repository root. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +10,7 @@
 #include "schem_harness.h"
 #include "../src/schem_expect.h"
 #include "../src/snapshot_compare.h"
+#include "../src/schem_layout_parts.h"
 #include "../src/text.h"
 
 enum {
@@ -44,9 +45,11 @@ static Lines circuit;
 static Lines components;
 static Lines sheets;
 static Lines marks;
+static Lines layouts;
 static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
+static size_t links;
 static char first_store[HARNESS_STORE_CAP];
 /* What the design says that KiCad must read, for both orders of the input. */
 static CpSnapshot expected;
@@ -264,6 +267,8 @@ static void add_template(int index, int *number)
     if (t.reused) {
         LINE(&sheets, "{\"file\":\"template-%d\",\"instances\":[%s]}", index,
              list);
+        LINE(&layouts, "{\"sheet\":\"template-%d\",\"style\":\"detail\"}",
+             index);
     }
 }
 
@@ -300,6 +305,10 @@ static void write_texts(void)
     join(plan, &components);
     append(plan, "],\"sheets\":[");
     join(plan, &sheets);
+    if (harness_vertical) {
+        append(plan, "],\"layouts\":[");
+        join(plan, &layouts);
+    }
     append(plan, "],\"no_connects\":[");
     join(plan, &marks);
     append(plan, "],\"power_flags\":[\"ROOT0\"]}");
@@ -311,6 +320,7 @@ static void make_design(void)
     components.count = 0U;
     sheets.count = 0U;
     marks.count = 0U;
+    layouts.count = 0U;
     net_count = 0;
     LINE(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
          "\"name\":\"board\"}");
@@ -321,12 +331,19 @@ static void make_design(void)
     for (int i = 0; i < templates; ++i) {
         add_template(i, &number);
     }
-    int count = 1 + (int)pick(6U);
+    /* Some designs have many parts with two pins and a few nets, so that they
+     * have long chains, wide sets and rings. */
+    bool chains = (bool)(pick(3U) == 0U);
+    int count = 1 + (int)pick(chains ? 24U : 6U);
+    unsigned nets = chains ? 2U + pick(20U) : (unsigned)ROOT_NETS;
+    LINE(&layouts, "{\"sheet\":\"random\",\"style\":\"detail\"%s}",
+         pick(2U) == 0U ? "" : ",\"groups\":[{\"heading\":\"First part\",\"components\":[\"X1\"]}]");
     for (int i = 0; i < count; ++i) {
         Item item;
         char id[24];
         char name[16];
-        make_item(&item, (unsigned)ROOT_NETS);
+        make_item(&item, nets);
+        item.kind = chains && i > 0 ? 0 : item.kind;
         item.nets[0] = i == 0 ? 0 : item.nets[0];
         item.marked[0] = (bool)(item.marked[0] && i > 0);
         (void)snprintf(id, sizeof id, "root_%d", i);
@@ -340,6 +357,34 @@ static void make_design(void)
             }
         }
     }
+}
+
+/* Wires of a bank from one part to the next one. */
+static size_t linked_parts(void)
+{
+    size_t count = 0U;
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        count += l->wires[i].owner.part == 11U
+            && l->wires[i].x2 - l->wires[i].x1 > CP_LAYOUT_PITCH ? 1U : 0U;
+    }
+    return count;
+}
+
+/* Each sheet obeys the rules of the layout. They come from another file than the
+ * placement. */
+static bool rules_obeyed(void)
+{
+    for (size_t i = 0U; i < harness.design.sheet_count; ++i) {
+        if (!cp_layout_sheet(&harness.design, i, &harness.layout,
+                             &harness.error)
+            || !cp_layout_check(&harness.design, i, &harness.layout,
+                                &harness.error)) {
+            return false;
+        }
+        links += linked_parts();
+    }
+    return true;
 }
 
 /* No drawn object of the last sheet touches another one, and all are on the
@@ -448,8 +493,10 @@ static bool run_once(uint32_t start)
     make_design();
     write_texts();
     const char *reason = harness_run();
-    if (reason[0] != '\0' || !layout_clean()) {
-        (void)fprintf(stderr, "FAIL seed %u: %s %s: %s\n", start, reason,
+    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()) {
+        (void)fprintf(stderr, "FAIL seed %u%s: %s%s %s: %s\n", start,
+                      harness_vertical ? " detail" : "", reason,
+                      harness.error.error.reason,
                       harness.error.subject, harness.error.error.message);
         return false;
     }
@@ -463,6 +510,7 @@ static bool run_once(uint32_t start)
     shuffle(&components);
     shuffle(&sheets);
     shuffle(&marks);
+    shuffle(&layouts);
     write_texts();
     reason = harness_run();
     if (reason[0] != '\0' || harness.store_used != used
@@ -489,10 +537,14 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[6] = {0U};
+    size_t totals[7] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
-        if (!run_once((first + i) * 2654435761U)) {
-            return 1;
+        /* The same design in the detail style and in the simple style. */
+        for (int style = 0; style < 2; ++style) {
+            harness_vertical = (bool)(style == 0);
+            if (!run_once((first + i) * 2654435761U)) {
+                return 1;
+            }
         }
         totals[0] += harness.proof.components;
         totals[1] += harness.proof.nets;
@@ -501,15 +553,16 @@ int main(int argc, char **argv)
         totals[4] += harness.design.instance_count - harness.design.sheet_count;
         totals[5] += stacked_groups();
     }
+    totals[6] = links;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 6U; ++i) {
+    for (size_t i = 0U; i < 7U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
         }
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
-                 totals[5]);
+                 totals[5], totals[6]);
     return 0;
 }

@@ -1134,6 +1134,29 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   file(REMOVE_RECURSE "${base}/copy-r1-after-dir.copperline-stage")
   file(REMOVE_RECURSE "${r1_after_dir_aside}")
 
+  # The parent directory changes between its check and its use.
+  cp_make_old_project("${base}/parent-swap-src")
+  file(MAKE_DIRECTORY "${base}/parent-swap")
+  cp_run("${base}/cwd" out_swap err_swap res_swap
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_PARENT_SWAP=${base}/parent-swap-aside"
+    "${FAULT_CLI}" roundtrip "${base}/parent-swap-src"
+    --copy "${base}/parent-swap/copy" --convert)
+  cp_expect_error("${res_swap}" "${out_swap}" "1" "io_error" "write_failed"
+    "parent directory replacement")
+  foreach(directory IN ITEMS parent-swap parent-swap-aside)
+    if(NOT IS_DIRECTORY "${base}/${directory}")
+      message(FATAL_ERROR "parent directory replacement: ${directory} is missing")
+    endif()
+    file(GLOB swap_names "${base}/${directory}/*")
+    cp_assert_eq("${swap_names}" "" "parent directory replacement: ${directory}")
+  endforeach()
+
   cp_make_old_project("${base}/r1-after-link-src")
   cp_make_empty("${base}/r1-after-link-target")
   file(WRITE "${base}/r1-after-link-target/keep.txt" "keep\n")

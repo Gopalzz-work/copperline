@@ -92,7 +92,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session \
-  unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic unit_schematic_read unit_schematic_random unit_schematic_layout \
   installed_schematic installed_schematic_review \
   installed_upgrade_check \
   installed_schematic_check \
@@ -103,8 +103,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_kicad_readers unit_sheet_merge \
   unit_upgrade installed_upgrade \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_check
-  installed_eval_real_kicad installed_upgrade_real_kicad)
+  installed_schematic_real_check \
+  installed_eval_real_kicad installed_upgrade_real_kicad \
+  installed_schematic_real_numbers installed_schematic_real_detail \
+  unit_relayout installed_relayout installed_relayout_real_kicad)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -149,10 +151,11 @@ write_pass_logs() {
     project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
     upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-    schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
     sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
     schem_cli.c sexpr_walk.c \
+    relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \

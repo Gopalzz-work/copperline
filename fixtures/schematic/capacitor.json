@@ -1,0 +1,91 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPT-C0603-100N",
+  "source": {
+    "title": "CPT-C0603-100N synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "0603",
+    "terminal_count": 2,
+    "pitch_mm": null,
+    "body_mm": [
+      1.6,
+      0.8
+    ],
+    "numbering": "two_terminal",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [],
+    "generic": [
+      "Device:C"
+    ]
+  },
+  "footprint": "Capacitor_SMD:C_0603_1608Metric",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "1",
+      "symbol_names": [
+        ""
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "2",
+      "symbol_names": [
+        ""
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "voltage",
+        "conditions": "25 degC ambient",
+        "max": 16,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "voltage",
+        "conditions": "25 degC ambient",
+        "max": 25,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

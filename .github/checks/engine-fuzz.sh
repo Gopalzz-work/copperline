@@ -117,6 +117,7 @@ modes=(
   expectation
   sheet-marks
   sheet-merge
+  relayout-sheet
 )
 : > "$out/replay.log"
 mode_json=""
