@@ -727,8 +727,14 @@ static void test_arguments(void)
     check(refused_with("3", "invalid_path", "board", "an empty path"), "arguments", "empty path");
     check(refused_with("4", "invalid_argument", "an empty name",
                        "an argument that this tool does not have"), "arguments", "no name");
-    check(refused_with("5", "invalid_argument", "objects", "more than 16 entries"), "arguments",
-          "a long list");
+    check(refused_with("5", "invalid_argument", "objects", "more than 16 entries")
+          && answer_has("5", "\"limit\":\"16 entries\""), "arguments", "a long list");
+    begin();
+    idle(CALL("1", "inspect_run", "{\"run_id\":\"\"}") CALL("2", "cancel_run", "{\"run_id\":\"\"}"));
+    run("arguments");
+    check(refused_with("1", "run_not_found", "an empty text", "0 found")
+          && refused_with("2", "run_not_found", "an empty text", "0 found"), "arguments",
+          "an empty run ID");
 }
 
 /* Each error has all its texts (L6). A command replaces measured only if the

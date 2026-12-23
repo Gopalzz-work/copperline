@@ -196,12 +196,13 @@ static void put_given(CpBoardJson *json, const char *name, const char *value) //
     put_text(json, name, shown);
 }
 
-/* A path of a file stays complete. */
+/* A path of a file stays complete. Without a file, an empty name is the object. */
 static void put_object(CpBoardJson *json, CpRefusalObject object, const CpRefusalFacts *facts)
 {
     const char *name = object_name(object, facts);
-    if (name != NULL && (object == CP_REFUSAL_QUERY || object == CP_REFUSAL_ARGUMENT)) {
-        put_given(json, "object", name);
+    bool given = (bool)(object == CP_REFUSAL_QUERY || object == CP_REFUSAL_ARGUMENT);
+    if (given && (name == NULL || name != facts->file)) {
+        put_given(json, "object", name == NULL ? "" : name);
     } else {
         put_text(json, "object", name);
     }

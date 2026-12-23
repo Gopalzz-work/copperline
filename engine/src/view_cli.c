@@ -108,9 +108,10 @@ static int parse_option(int left, char **argv, ViewArgs *args)
     }
     const char **slot = option_slot(args, argv[0]);
     if (slot == NULL) {
-        set_problem(args, "An option is unknown, or more than 16 objects are selected.", argv[0],
-                    cp_text_is(argv[0], "--object") ? "more than 16 objects"
-                        : "an option that this command does not have");
+        bool object = cp_text_is(argv[0], "--object");
+        set_problem(args, object ? "A picture can have at most 16 selected objects."
+                                 : "The command does not have this option.", argv[0],
+                    object ? "17 or more objects" : "an option that this command does not have");
         return 0;
     }
     if (left < 2 || *slot != NULL || (slot != &args->output && !value_valid(argv[1]))) {

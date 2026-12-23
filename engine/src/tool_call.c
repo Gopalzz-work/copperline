@@ -14,6 +14,8 @@ typedef struct {
 static const CpRefusalRule rules[] = {
     {"invalid_argument", "no such argument", "arguments", CP_REFUSAL_ARGUMENT,
      "an argument that this tool does not have", "the arguments in the input schema"},
+    {"invalid_argument", "at most 16 entries", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "16 entries"},
     {"invalid_argument", NULL, "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "the type in the input schema"},
     {"missing_argument", NULL, "arguments", CP_REFUSAL_ARGUMENT, "no value", "1 value"},
