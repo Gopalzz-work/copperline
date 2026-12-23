@@ -12,7 +12,7 @@
 #include "../src/rail_math.h"
 #include "../src/text.h"
 
-enum { FILE_CAP = 65536, REPORT_CAP = 2097152, FILE_COUNT = 11, MAX_EDITS = 6 };
+enum { FILE_CAP = 65536, REPORT_CAP = 2097152, FILE_COUNT = 11, MAX_EDITS = 8 };
 
 typedef enum {
     MODEL = 0,
@@ -693,28 +693,6 @@ static const Rule g_rules[] = {
     {"capacity of the recommended rating", {{REGULATOR, "\"absolute_maximum\"", "[", "[{\"parameter\": \"output current\", \"conditions\": \"any\", \"max\": 300, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
      {"rail:V3V3/nominal/continuous", PASS, "", "0.098 A", "0.202 A", "c_u1", NULL}}};
 
-static void test_rules(TestState *state)
-{
-    for (size_t i = 0U; i < sizeof g_rules / sizeof g_rules[0]; ++i) {
-        const Rule *rule = &g_rules[i];
-        bool loaded = load_edited(state, rule->label, rule->edits);
-        check_cond(state, loaded, rule->label, g_run.error.error.reason);
-        if (!loaded) {
-            continue;
-        }
-        accept_reviews();
-        cp_rail_evaluate(&g_run.facts, NULL, &g_run.check);
-        expect_result(state, rule->label, &g_run.check, &rule->expected);
-        check_cond(state, (bool)(rule->expected.state == PASS
-                                 || rule->expected.state == SKIP
-                                 || !g_run.check.ok),
-                   rule->label, "the check passes");
-        check_cond(state, (bool)(rule->expected.state != OPEN
-                                 || !g_run.check.complete),
-                   rule->label, "the check is complete");
-    }
-}
-
 /* Refusals */
 
 typedef struct {
@@ -1033,29 +1011,208 @@ static void test_dependencies(TestState *state)
                "changed level", "the reports differ");
 }
 
-/* Each rule is a change of the originals, so all of them must give the same
- * report from a partial evaluation. */
-static void test_partial_rules(TestState *state)
+/* Each rule is a change of the originals, so a partial evaluation must give the
+ * results of a full one in both directions: a fact that comes back can be new
+ * to the check. One full evaluation of each rule serves the expected result
+ * and both comparisons. */
+static void test_rules(TestState *state)
 {
     evaluate_originals(state);
-    for (size_t i = 0U; i < sizeof g_rules / sizeof g_rules[0]; ++i) {
-        (void)evaluate_change(state, g_rules[i].label, g_rules[i].edits);
-    }
-    /* The other direction: a fact that comes back can be new to the check. The
-     * originals do not change, so one full evaluation of them is sufficient. */
-    evaluate_originals(state);
     (void)memcpy(&g_facts, &g_run.facts, sizeof g_facts);
-    (void)memcpy(&g_full, &g_old, sizeof g_full);
     for (size_t i = 0U; i < sizeof g_rules / sizeof g_rules[0]; ++i) {
-        const char *label = g_rules[i].label;
-        if (!load_edited(state, label, g_rules[i].edits)) {
+        const Rule *rule = &g_rules[i];
+        bool loaded = evaluate_change(state, rule->label, rule->edits);
+        check_cond(state, loaded, rule->label, g_run.error.error.reason);
+        if (!loaded) {
             continue;
         }
-        accept_reviews();
-        cp_rail_evaluate(&g_run.facts, NULL, &g_old);
-        cp_rail_evaluate(&g_facts, &g_old, &g_partial);
-        check_cond(state, same_check(&g_full, &g_partial), label,
+        expect_result(state, rule->label, &g_full, &rule->expected);
+        check_cond(state, (bool)(rule->expected.state == PASS
+                                 || rule->expected.state == SKIP
+                                 || !g_full.ok),
+                   rule->label, "the check passes");
+        check_cond(state, (bool)(rule->expected.state != OPEN
+                                 || !g_full.complete),
+                   rule->label, "the check is complete");
+        cp_rail_evaluate(&g_facts, &g_full, &g_partial);
+        check_cond(state, same_check(&g_old, &g_partial), rule->label,
                    "the partial evaluation of the originals differs");
+    }
+}
+
+/* Pins and contacts that have a load and no port */
+
+static bool blocks_pin(const char *id, const char *pin)
+{
+    const CpRailResult *r = find_result(&g_full, id);
+    for (size_t i = 0U; r != NULL && i < r->trace.blocker_count
+                        && i < (size_t)CP_RAIL_MAX_BLOCKERS; ++i) {
+        if (strcmp(cp_rail_code_name(r->trace.blockers[i].code),
+                   "undeclared_port") == 0
+            && strcmp(r->trace.blockers[i].subject, pin) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    const char *label;
+    FileId part;
+    const char *number;
+    Edit load[2]; /* The load that has the pin. */
+    const char *port;
+    const char *id;
+    const char *component;
+    const char *pin;
+} TiedPin;
+
+/* The result of a pin without a port. A record with an unspecified type is not
+ * complete, so its component is named in place of its pins. */
+static bool names_pin(const char *id, const char *component, const char *pin,
+                      bool unspecified)
+{
+    const CpRailResult *r = find_result(&g_full, component);
+    return unspecified
+        ? (bool)(r != NULL && has_blocker(r, "incomplete_part_record"))
+        : blocks_pin(id, pin);
+}
+
+/* The type of the pin is the only difference between a check that passes and
+ * one that is not complete. */
+static void check_tied_pin(TestState *state, const TiedPin *item,
+                           const char *type, bool port)
+{
+    Edit edits[MAX_EDITS] = {{MODEL, NULL, NULL, NULL}};
+    size_t count = 0U;
+    for (size_t i = 0U; i < 2U && item->load[i].anchor != NULL; ++i) {
+        edits[count] = item->load[i];
+        count++;
+    }
+    if (type != NULL) {
+        edits[count] = (Edit){item->part, item->number, "\"power_in\"", type};
+        count++;
+    }
+    if (port) {
+        edits[count] = (Edit){MODEL, "\"ports\": [", "[", item->port};
+    }
+    bool loaded = evaluate_change(state, item->label, edits);
+    check_cond(state, loaded, item->label, g_run.error.error.reason);
+    if (type == NULL) {
+        check_cond(state, g_full.ok, item->label, "the control does not pass");
+    } else if (port) {
+        check_cond(state, (bool)(find_result(&g_full, item->id) == NULL),
+                   item->label, "a pin with a port is not declared");
+    } else {
+        check_cond(state, (bool)(!g_full.ok && !g_full.complete), item->label,
+                   "the check is complete");
+        check_cond(state, names_pin(item->id, item->component, item->pin,
+                                    strstr(type, "unspecified") != NULL),
+                   item->label, "the pin is not named");
+    }
+}
+
+#define PORT_OF(components, pin) "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"role\": \"input\", \"evidence\": \"x\"}, "
+#define LOAD_OF(components, pin) {MODEL, "\"loads\": [", "[", "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"no_load\": \"x\"}, "}
+#define ONE_SUPPLY_PIN {MODEL, "\"id\": \"controller\"", "[\"1\", \"2\"]", "[\"1\"]"}
+
+static void test_tied_pins(TestState *state)
+{
+    static const char *const types[] = {"\"input\"", "\"unspecified\""};
+    static const TiedPin pins[] = {
+        {"input in the load of a part", CONTROLLER, "\"number\": \"2\"",
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u2\"", "2"),
+         "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
+        {"input with no load on a rail", CONTROLLER, "\"number\": \"2\"",
+         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\"", "2")}, PORT_OF("\"c_u2\"", "2"),
+         "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
+        /* The pins 2 of the sensors are on the return. */
+        {"input in a load on a rail and on a return", SENSOR,
+         "\"number\": \"2\"",
+         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\", \"c_u3\", \"c_u4\"", "2")},
+         PORT_OF("\"c_u3\", \"c_u4\"", "2"), "scope:net/GND",
+         "scope:component/c_u4", "component:c_u4/2"},
+        {"input of a source", REGULATOR, "\"number\": \"1\"",
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u1\"", "1"),
+         "scope:net/V5", "scope:component/c_u1", "component:c_u1/1"}};
+    static const Edit alone[] = {LOAD_OF("\"c_u2\"", "3"),
+        {CONTROLLER, "\"number\": \"3\"", "\"power_in\"", "\"input\""},
+        {MODEL, NULL, NULL, NULL}};
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof pins / sizeof pins[0]; ++i) {
+        check_tied_pin(state, &pins[i], NULL, false);
+        for (size_t k = 0U; k < sizeof types / sizeof types[0]; ++k) {
+            check_tied_pin(state, &pins[i], types[k], false);
+            check_tied_pin(state, &pins[i], types[k], true);
+        }
+    }
+    /* A load that is only on a return has no result of its own. */
+    for (size_t k = 0U; k < sizeof types / sizeof types[0]; ++k) {
+        Edit edits[3] = {alone[0], alone[1], alone[2]};
+        edits[1].with = types[k];
+        check_cond(state, evaluate_change(state, "input on a return", edits),
+                   "input on a return", g_run.error.error.reason);
+        check_cond(state, (bool)(!g_full.complete
+            && names_pin("scope:net/GND", "scope:component/c_u2",
+                         "component:c_u2/3", (bool)(k == 1U))),
+                   "input on a return", "the pin is not named");
+    }
+}
+
+/* A contact that something outside the board drives or receives. The pin of
+ * the header is passive, and it has a reason for no load. */
+static void test_signal_contacts(TestState *state)
+{
+    static const char *const roles[][2] = {
+        {"\"signal_in\"", "\"signal_out\""},
+        {"\"signal_out\"", "\"signal_in\""},
+        {"\"bidirectional\"", "\"bidirectional\""}};
+    static const char id[] = "connector:c_j1/3";
+    static const char label[] = "contact without a port";
+#define PIN_OF_SDA {CIRCUIT, "\"t_j1_3\"", "n_host_tx", "n_sda"}, \
+        {CIRCUIT, "\"t_u2_4\"", "n_host_tx", "n_sda"}
+#define NO_HOST {MODEL, "\"net\": \"HOST_TX\"", "", NULL}, \
+        {MODEL, "\"id\": \"host-tx\"", "", NULL}
+#define OLD_CONTACT "\"net\": \"HOST_TX\",\n          \"role\": \"signal_in\""
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof roles / sizeof roles[0]; ++i) {
+        const Expected pass = {id, PASS, "", NULL, NULL, "c_j1", NULL};
+        char contact[64] = {0};
+        (void)snprintf(contact, sizeof contact, "\"net\": \"SDA\", \"role\": %s",
+                       roles[i][0]);
+        /* All pins of HOST_TX go to SDA, so nothing else is open. */
+        Edit edits[MAX_EDITS] = {PIN_OF_SDA, NO_HOST,
+            {MODEL, "\"mating_part\"", "\"signal_out\"", roles[i][1]},
+            {MODEL, "\"mating_part\"", OLD_CONTACT, contact},
+            {MODEL, "\"loads\": [", "{", NEW_LOAD "{"}};
+        check_cond(state, evaluate_change(state, label, edits), label,
+                   g_run.error.error.reason);
+        check_cond(state, (bool)(!g_full.ok && !g_full.complete
+                                 && g_full.counts.not_checked > 0U), label,
+                   roles[i][0]);
+        check_cond(state, blocks_pin(id, "component:c_j1/3"), label,
+                   "the contact is not named");
+        check_cond(state, blocks_pin("drive:SDA", "component:c_j1/3"), label,
+                   "the levels do not name the contact");
+        /* The controls are a port, and a net that is out of the scope. */
+        edits[6] = (Edit){MODEL, "\"ports\": [", "[",
+            "[{\"id\": \"cable\", \"components\": [\"c_j1\"], \"pins\": [\"3\"],"
+            " \"role\": \"bidirectional\", \"evidence\": \"x\"}, "};
+        check_cond(state, evaluate_change(state, label, edits), label,
+                   g_run.error.error.reason);
+        expect_result(state, "contact with a port", &g_full, &pass);
+        (void)snprintf(contact, sizeof contact,
+                       "\"net\": \"HOST_TX\", \"role\": %s", roles[i][0]);
+        const Edit excluded[MAX_EDITS] = {NO_HOST,
+            {MODEL, "\"id\": \"controller-rx\"", "", NULL},
+            {MODEL, "\"mating_part\"", "\"signal_out\"", roles[i][1]},
+            {MODEL, "\"mating_part\"", OLD_CONTACT, contact},
+            EXCLUDE("\"net\": \"HOST_TX\"")};
+        check_cond(state, evaluate_change(state, label, excluded), label,
+                   g_run.error.error.reason);
+        expect_result(state, "contact out of scope", &g_full, &pass);
+        check_cond(state, g_full.ok, "contact out of scope",
+                   "it does not pass");
     }
 }
 
@@ -1239,6 +1396,9 @@ static void test_assumptions(TestState *state)
         PARTS_R9("\"no_load\": \"x\"")};
     static const char *const signals[] = {"drive:SDA", "logic_low:SDA/nominal",
         "input_limit:SDA/worst_case"};
+    static const char *const ambient[] = {"requirement:PWR-01/worst_case",
+        "requirement:PWR-02/worst_case",
+        "requirement_load:PWR-01/load/worst_case"};
     size_t startups = 0U;
     evaluate_originals(state);
     for (size_t i = 0U; i < g_old.result_count; ++i) {
@@ -1249,6 +1409,13 @@ static void test_assumptions(TestState *state)
                                  == startup), "inrush", r->id);
     }
     check_cond(state, (bool)(startups == 8U), "inrush", "count");
+    /* No result compares the ambient temperature of these requirements. */
+    for (size_t i = 0U; i < sizeof ambient / sizeof ambient[0]; ++i) {
+        const CpRailResult *r = find_result(&g_old, ambient[i]);
+        check_cond(state, (bool)(r != NULL
+            && has_assumption(r, "conditions_not_compared")), "conditions",
+            ambient[i]);
+    }
     /* The type bidirectional or passive does not verify the role. */
     check_cond(state, (bool)(has_assumption(find_result(&g_old, "drive:SDA"),
                                             "pin_role_stated")
@@ -1565,7 +1732,8 @@ int main(int argc, char **argv)
         test_refusals(&state);
         test_reviews(&state);
         test_dependencies(&state);
-        test_partial_rules(&state);
+        test_tied_pins(&state);
+        test_signal_contacts(&state);
         test_partial_sets(&state);
         test_partial_random(&state);
         test_repeated_results(&state);

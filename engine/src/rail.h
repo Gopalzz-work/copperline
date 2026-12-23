@@ -237,13 +237,15 @@ typedef enum {
 
 /* The indexes of the pins are those of the graph. Each owner is a declaration
  * or CP_RAIL_NONE. first is true for the first pin of a component in one
- * declaration, so that each load is counted one time. */
+ * declaration, so that each load is counted one time. signal_contact is true for
+ * a connector contact that has a signal from or to the mating part. */
 typedef struct {
     int supply_owner;
     CpRailUse use;
     bool first;
     int port;
     CpPinType type;
+    bool signal_contact;
 } CpRailPin;
 
 /* Each item is a declaration or CP_RAIL_NONE. */

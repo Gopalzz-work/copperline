@@ -220,15 +220,20 @@ static bool own_pins(const PinJob *job, const CpRailSpan *pins)
     return true;
 }
 
-static bool bind_contacts(const CpRailFacts *f, const CpRailDeclaration *d,
+static bool bind_contacts(CpRailFacts *f, const CpRailDeclaration *d,
                           CpRailError *error)
 {
     for (size_t i = 0U; i < d->contacts.count; ++i) {
-        const char *pin = f->model.contacts[d->contacts.start + i].pin;
-        if (cp_rail_pin(f, cp_rail_component(f, d->id), pin) < 0) {
-            return refuse_name(error, "unknown_pin", d, pin,
+        const CpRailContact *c = &f->model.contacts[d->contacts.start + i];
+        int pin = cp_rail_pin(f, cp_rail_component(f, d->id), c->pin);
+        if (pin < 0) {
+            return refuse_name(error, "unknown_pin", d, c->pin,
                                "The connector does not have this pin.");
         }
+        f->pins[pin].signal_contact =
+            (bool)(c->role == CP_RAIL_CONTACT_SIGNAL_IN
+                   || c->role == CP_RAIL_CONTACT_SIGNAL_OUT
+                   || c->role == CP_RAIL_CONTACT_BIDIRECTIONAL);
     }
     return true;
 }

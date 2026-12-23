@@ -503,6 +503,9 @@ if(BUILD_TESTING)
   add_test(NAME unit_rail
     COMMAND $<TARGET_FILE:copperline-rail-tests>
       "${CMAKE_BINARY_DIR}/rail-scratch")
+  # The test evaluates each rule three times. It takes about 12 s, and about
+  # 40 s with the address and undefined-behaviour sanitizers on one free core.
+  # The limit leaves a margin for a slower or shared runner.
   set_tests_properties(unit_rail PROPERTIES
     TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")

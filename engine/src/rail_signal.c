@@ -150,7 +150,8 @@ static void add_contact(Signal *s, int pin)
 }
 
 /* A pin of a signal without a port. A passive part can load the net as much as
- * another one, so only a reviewed reason for no load replaces the port. */
+ * another one, so only a reviewed reason for no load replaces the port. It does
+ * not replace the port of a contact that has a signal of the mating part. */
 static void add_other_pin(Signal *s, int pin)
 {
     const CpRailFacts *f = s->eval->facts;
@@ -162,7 +163,9 @@ static void add_other_pin(Signal *s, int pin)
         && f->model.items[role->supply_owner].reason[0] != '\0') {
         (void)cp_rail_read(s->eval, &s->base, role->supply_owner);
         s->base.assumptions |= (unsigned)CP_RAIL_ASSUME_NO_LOAD_ON_SIGNAL;
-        return;
+        if (!role->signal_contact) {
+            return;
+        }
     }
     cp_rail_block_pin(f, &s->base, CP_RAIL_CODE_UNDECLARED_PORT, pin);
 }

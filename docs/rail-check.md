@@ -129,7 +129,7 @@ A driver states `voh` (`min`, optional `max`) and `vol` (`max`). A receiver stat
 
 - Each fitted pin of a signal needs a port, also a passive pin. Without a port, its effect on the levels is not known, and the result is `undeclared_port`. For a part that does not change the levels, for example a test point, state a load for the pin with the reason `no_load`. The results then have the assumption `no_load_on_signal`.
 - There is no role for a pull-down or a divider. Such a net is not checked.
-- An input that is connected to a rail or to a return needs a port too.
+- An input that is connected to a rail or to a return needs a port too, also if a load or the input of a source has the pin. Those declarations state a current, and the port states the limits of the pin. Without a port, `scope:net/<net>` names the pin with `undeclared_port`. The same applies to each other pin with a logic level. A part record with the type `unspecified` is not complete, so `scope:component/<id>` names the part.
 - An output, a pull-up or the output of a source on a return is a failure, also without a port. A pin with the type `power_out` on a return, for example the negative output of an isolated converter, is not checked.
 
 The type of the pin in the part record must agree with the role:
@@ -147,6 +147,8 @@ The types `power_in`, `free` and `no_connect` are a conflict with each role. A p
 ### Contacts
 
 A contact has `pin`, `net`, `role`, `mate_pin` and `mate_role`. The roles are `power_in`, `power_out`, `return`, `signal_in`, `signal_out`, `bidirectional` and `no_connect`. The direction is that of the board: `power_in` supplies the board.
+
+A contact with the role `signal_in`, `signal_out` or `bidirectional` needs a port, because the mating part can drive or load the net. A load with `no_load` does not replace this port, and the result is `undeclared_port`. If a reviewed statement takes the net out of the scope, no port is necessary.
 
 ### Time
 
@@ -321,7 +323,7 @@ All values are 64-bit integers with 10^12 steps for 1 V, 1 A or 1 ms. The input 
 
 ## Limits of the check
 
-The check does not examine these items. `not_checked` lists them in each report.
+The check does not examine these items. `not_checked` lists them in each report, except the groups of stated numbers.
 
 - Temperature, power loss and derating.
 - Voltage dips, overshoot, inrush waveforms and the duration of a peak.
@@ -331,6 +333,7 @@ The check does not examine these items. `not_checked` lists them in each report.
 - The order at power-down.
 - Tolerances that the model does not state, and faults.
 - The voltage rating of a part with `no_load` and without `supply`.
+- Three groups of stated numbers that no other fact of the model reaches: `input_max` and `unpowered_max` of the only driver of a net, `vih`, `input_max` and `unpowered_max` of an input on a return, and `ready` of a rail if `out_of_scope` excludes the sequences and no requirement uses the time.
 - The documents of the evidence, the mating part, and the identity of a reviewer.
 
 These limits need a person:

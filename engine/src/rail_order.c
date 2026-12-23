@@ -130,7 +130,8 @@ static bool receives(CpRailRole role)
                   || role == CP_RAIL_OPEN_DRAIN_IO);
 }
 
-/* True when the port of the pin has the direction of a signal contact. */
+/* True when the port of the pin has the direction of a signal contact. A
+ * contact without a port has no direction, and check_contact blocks it. */
 static bool direction_agrees(const CpRailFacts *f, int pin, // NOLINT(bugprone-easily-swappable-parameters)
                              CpRailContactRole role)
 {
@@ -221,6 +222,19 @@ static CpRailCode contact_code(const CpRailFacts *f, const CpRailDeclaration *d,
     return mate_code(contact->role, contact->mate_role);
 }
 
+/* A signal of the mating part without a port was compared with nothing. Only a
+ * reviewed statement that excludes its net replaces the port. */
+static void block_contact(const CpRailEval *e, CpRailTrace *trace, int pin)
+{
+    const CpRailFacts *f = e->facts;
+    int exclusion = f->nets[f->graph.pins[pin].net_index].exclusion;
+    if (exclusion >= 0) {
+        (void)cp_rail_read(e, trace, exclusion);
+    } else {
+        cp_rail_block_pin(f, trace, CP_RAIL_CODE_UNDECLARED_PORT, pin);
+    }
+}
+
 static void check_contact(const CpRailEval *e, int index, int pin) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailFacts *f = e->facts;
@@ -254,7 +268,12 @@ static void check_contact(const CpRailEval *e, int index, int pin) // NOLINT(bug
                   "mating part");
     (void)cp_copy(r->counterpart.pin, sizeof r->counterpart.pin,
                   contact->mate_pin);
-    cp_rail_finish(r, contact_code(f, d, contact, pin));
+    CpRailCode code = contact_code(f, d, contact, pin);
+    if (code == CP_RAIL_CODE_NONE && f->pins[pin].signal_contact
+        && f->pins[pin].port < 0) {
+        block_contact(e, &r->trace, pin);
+    }
+    cp_rail_finish(r, code);
 }
 
 static void check_connector(const CpRailEval *e, int index)
@@ -312,30 +331,36 @@ static bool is_connected(CpPinType type)
     return (bool)(type != CP_PIN_FREE && type != CP_PIN_NO_CONNECT);
 }
 
-/* True for a pin that must not be on a return without a declaration. An output
- * on a return is a failure of the result drive. */
+/* True for a pin that must not be on a rail or on a return without a port. A
+ * load or the input of a source states a current, but not the limits of the
+ * pin. An output on such a net is a failure of the result drive, and so is the
+ * output of a source on a return. */
 static bool needs_port(const CpRailFacts *f, int pin)
 {
     const CpRailPin *p = &f->pins[pin];
-    return (bool)(p->port < 0 && p->supply_owner < 0
-        && (p->type == CP_PIN_POWER_OUT
-            || (p->type != CP_PIN_OUTPUT && cp_rail_signal_type(p->type))));
+    bool ret = (bool)(f->nets[f->graph.pins[pin].net_index].ret >= 0);
+    if (p->port >= 0 || p->use == CP_RAIL_USE_OUTPUT) {
+        return false;
+    }
+    return (bool)((ret && p->type == CP_PIN_POWER_OUT)
+                  || (p->type != CP_PIN_OUTPUT
+                      && cp_rail_signal_type(p->type)));
 }
 
 /* The code for a net that needs a declaration and has none. */
 static CpRailCode net_code(const CpRailFacts *f, size_t index)
 {
     const CpRailNet *net = &f->nets[index];
+    bool tied = (bool)(net->rail >= 0 || net->ret >= 0);
     bool connected = false;
     bool port = false;
-    for (size_t i = 0U; net->rail < 0
-                        && i < (size_t)f->graph.nets[index].pin_count; ++i) {
+    for (size_t i = 0U; i < (size_t)f->graph.nets[index].pin_count; ++i) {
         int pin = cp_circuit_net_pin(&f->graph, index, i);
         if (pin < 0
             || !f->components[f->graph.pins[pin].component_index].fitted) {
             continue;
         }
-        if (net->ret >= 0) {
+        if (tied) {
             port = (bool)(port || needs_port(f, pin));
             continue;
         }
@@ -345,14 +370,14 @@ static CpRailCode net_code(const CpRailFacts *f, size_t index)
         connected = (bool)(connected || is_connected(f->pins[pin].type));
         port = (bool)(port || f->pins[pin].port >= 0);
     }
-    if (net->ret >= 0) {
+    if (tied) {
         return port ? CP_RAIL_CODE_UNDECLARED_PORT : CP_RAIL_CODE_NONE;
     }
     return connected && !port && net->interface < 0
         ? CP_RAIL_CODE_UNDECLARED_INTERFACE : CP_RAIL_CODE_NONE;
 }
 
-/* Name each pin of a return that needs a port. */
+/* Name each pin of a rail or a return that needs a port. */
 static void block_pins(const CpRailFacts *f, CpRailTrace *trace, size_t index)
 {
     for (size_t i = 0U; i < (size_t)f->graph.nets[index].pin_count; ++i) {

@@ -112,6 +112,28 @@ static bool rail_capacity(const Job *job, CpRailResult *r, int point, int mode, 
     return good;
 }
 
+/* Conditions */
+
+static bool is_current(const CpCondition *condition)
+{
+    CpDimension dimension = CP_DIM_NONE;
+    return (bool)(condition->kind == CP_CONDITION_QUANTITY
+                  && cp_unit_dimension(condition->max.unit, &dimension)
+                  && dimension == CP_DIM_CURRENT);
+}
+
+/* Set the assumption for the conditions that no result compares. */
+static unsigned other_conditions(const CpOperatingCase *c)
+{
+    for (size_t i = 0U; i < c->condition_count; ++i) {
+        if (c->conditions[i].kind == CP_CONDITION_QUANTITY
+            && !is_current(&c->conditions[i])) {
+            return (unsigned)CP_RAIL_ASSUME_CONDITIONS;
+        }
+    }
+    return 0U;
+}
+
 /* Voltage and current of a rail */
 
 static void check_voltage(const Job *job, CpRailResult *r, int point)
@@ -141,6 +163,7 @@ static void check_current(const Job *job, const CpOperatingCase *c)
             cp_rail_read(job->eval, &r->trace, job->owner);
         cp_rail_place_net(rail->id, &r->limiting);
         r->requirements = job->owner;
+        r->trace.assumptions |= other_conditions(c);
         if (!known) {
             block(job, r, CP_RAIL_CODE_AMBIGUOUS_LOAD);
             continue;
@@ -165,14 +188,6 @@ static void check_current(const Job *job, const CpOperatingCase *c)
 
 /* Load conditions */
 
-static bool is_current(const CpCondition *condition)
-{
-    CpDimension dimension = CP_DIM_NONE;
-    return (bool)(condition->kind == CP_CONDITION_QUANTITY
-                  && cp_unit_dimension(condition->max.unit, &dimension)
-                  && dimension == CP_DIM_CURRENT);
-}
-
 /* The source must supply the load for which the requirement applies. A larger
  * stated load of the rail contradicts the requirement. */
 static void check_load(const Job *job, const CpOperatingCase *c,
@@ -186,6 +201,7 @@ static void check_load(const Job *job, const CpOperatingCase *c,
     const CpRailDeclaration *rail =
         cp_rail_read(job->eval, &r->trace, job->owner);
     r->requirements = job->owner;
+    r->trace.assumptions |= other_conditions(c);
     cp_rail_place_net(rail->id, &r->limiting);
     int mode = 0;
     if (!case_mode(c, &mode)) {
@@ -209,18 +225,6 @@ static void check_load(const Job *job, const CpOperatingCase *c,
     const int64_t pair[2] = {capacity, load};
     cp_rail_compare(r, pair, true, CP_DIM_CURRENT,
                     CP_RAIL_CODE_CAPACITY_BELOW_REQUIREMENT);
-}
-
-/* Set the assumption for the conditions that no result compares. */
-static unsigned other_conditions(const CpOperatingCase *c)
-{
-    for (size_t i = 0U; i < c->condition_count; ++i) {
-        if (c->conditions[i].kind == CP_CONDITION_QUANTITY
-            && !is_current(&c->conditions[i])) {
-            return (unsigned)CP_RAIL_ASSUME_CONDITIONS;
-        }
-    }
-    return 0U;
 }
 
 /* Cases */

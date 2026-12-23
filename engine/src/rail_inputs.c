@@ -174,6 +174,7 @@ static uint64_t net_digest(const CpRailFacts *f, size_t index)
         add_number(&hash, role->first ? 1 : 0);
         add_owner(&hash, f, role->supply_owner);
         add_owner(&hash, f, role->port);
+        add_number(&hash, role->signal_contact ? 1 : 0);
     }
     return hash;
 }
