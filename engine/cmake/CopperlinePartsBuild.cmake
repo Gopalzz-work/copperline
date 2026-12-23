@@ -19,6 +19,7 @@ set(_cp_functions "")
 set(_cp_next cp_parts_run_none)
 set(_cp_usage "")
 set(_cp_recovery "")
+set(_cp_named "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
@@ -26,9 +27,13 @@ foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
     # The usage error of main.c names its own commands. It must also name each
-    # new one, without the options.
-    if(NOT CP_SHARED_MAIN MATCHES "\"${_cp_name}\"")
-      string(REGEX REPLACE " \\[.*" "" _cp_line "${_cp_line}")
+    # new one, one time and without the options. All leading words are the
+    # command, so "inspect view" is new when main.c has only "inspect".
+    string(REGEX MATCH "^[a-z][a-z0-9_-]*( [a-z][a-z0-9_-]*)*" _cp_words "${_cp_line}")
+    if(NOT _cp_words IN_LIST _cp_named
+       AND NOT CP_SHARED_MAIN MATCHES "copperline ${_cp_words}[^a-z0-9_-]")
+      list(APPEND _cp_named "${_cp_words}")
+      string(REGEX REPLACE " [[|-].*" "" _cp_line "${_cp_line}")
       string(APPEND _cp_recovery " \\\n    \" | copperline ${_cp_line}\"")
     endif()
   endforeach()
@@ -103,15 +108,21 @@ static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
 ")
 target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
 
-set(_cp_part_targets copperline_core)
-if(BUILD_TESTING)
-  list(APPEND _cp_part_targets copperline-fault-cli)
-endif()
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
-foreach(_cp_target IN LISTS _cp_part_targets)
-  target_sources(${_cp_target} PRIVATE ${_cp_absolute})
-endforeach()
+target_sources(copperline_core PRIVATE ${_cp_absolute})
+# As in CMakeLists.txt, the fault program compiles only the sources with a fault
+# hook again. The bundled verifier reads at most 256 compile entries.
+if(BUILD_TESTING)
+  foreach(_cp_source IN LISTS _cp_absolute)
+    file(STRINGS "${_cp_source}" _cp_fault_hook
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+    if(_cp_fault_hook)
+      target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
+    endif()
+  endforeach()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cp_absolute})
+endif()
 
 # Engine sources can call functions of the math library. Some test programs
 # compile engine sources and do not use copperline_core.

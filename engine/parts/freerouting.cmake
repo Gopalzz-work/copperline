@@ -1,0 +1,42 @@
+# Adapter for the external router Freerouting 2.6.0 (#68).
+copperline_part(freerouting
+  SOURCES
+    engine/src/dsn_job.c
+    engine/src/dsn_write.c
+    engine/src/ses_geom.c
+    engine/src/ses_read.c
+    engine/src/ses_check.c
+    engine/src/freerouting_result.c
+    engine/src/freerouting_run.c
+
+  FUZZ router-session
+    FILES engine/tests/fuzz_ses.c
+    FUNCTION cp_fuzz_router_session
+  FUZZ router-result
+    FILES engine/tests/fuzz_freerouting.c
+    FUNCTION cp_fuzz_router_result
+
+  PROGRAM copperline-ses-tests
+    FILES engine/tests/test_ses.c
+  PROGRAM copperline-ses-changes
+    FILES engine/tests/test_ses_changes.c engine/tests/fuzz_ses.c engine/tests/fuzz_freerouting.c
+  PROGRAM copperline-router-stub
+    FILES engine/tests/test_freerouting_stub.c
+  PROGRAM copperline-router-tests
+    FILES engine/tests/test_freerouting.c
+
+  CASE unit_ses
+    RUN copperline-ses-tests
+    ARGS "@SOURCE_DIR@/fixtures/router"
+    TIMEOUT 60
+  CASE unit_ses_changes
+    RUN copperline-ses-changes
+    ARGS "@SOURCE_DIR@/engine/fuzz/corpus" 20000
+    TIMEOUT 120
+  CASE unit_freerouting
+    SCRIPT engine/tests/case_freerouting.cmake
+    DEFINES
+      "ROUTER_TESTS=$<TARGET_FILE:copperline-router-tests>"
+      "ROUTER_STUB=$<TARGET_FILE:copperline-router-stub>"
+    TIMEOUT 120
+)

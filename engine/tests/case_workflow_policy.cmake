@@ -137,7 +137,9 @@ cp_check_policy("job_permissions" "${mutated}" FALSE "forbidden_pattern")
 include("${SOURCE_DIR}/engine/tests/required_cases.cmake")
 function(cp_hosted_list_gaps text list_count case_list out_var)
   set(gaps "")
-  string(REGEX REPLACE "[ \t\r\n\\\\]+" " " flat "${text}")
+  # A command in a comment does not run.
+  string(REGEX REPLACE "(^|[ \t\n])#[^\n]*" "\\1" flat "${text}")
+  string(REGEX REPLACE "[ \t\r\n\\\\]+" " " flat "${flat}")
   string(REGEX MATCHALL "for src in main.c inspect.c [^;]*" source_lists "${flat}")
   list(LENGTH source_lists found)
   if(NOT found EQUAL list_count)
@@ -192,7 +194,9 @@ endif()
 foreach(proof "roundtrip.c|removed.c|roundtrip.c"
     "installed_roundtrip_integrity |removed |installed_roundtrip_integrity"
     "CTEST_PARALLEL_LEVEL=3 ||parallel_level"
-    "parts.sh not-run|parts.sh list|parts_not_run")
+    "parts.sh not-run|parts.sh list|parts_not_run"
+    "if ! bash .github/checks/parts.sh not-run|# if ! bash .github/checks/parts.sh not-run|parts_not_run"
+    "bash .github/checks/parts.sh not-run|true # bash .github/checks/parts.sh not-run|parts_not_run")
   string(REGEX MATCH "^([^|]*)[|]([^|]*)[|]([^|]*)$" ignored "${proof}")
   string(REPLACE "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" mutated "${original}")
   set(expected_gap "${CMAKE_MATCH_3}")

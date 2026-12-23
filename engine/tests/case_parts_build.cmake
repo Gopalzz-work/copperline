@@ -41,7 +41,7 @@ function(cp_step label out_var)
 endfunction()
 
 set(options "-DCMAKE_C_COMPILER=${C_COMPILER}" -DCMAKE_BUILD_TYPE=Debug
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
 # The first build has no command from a part, and main.c has all calls.
 file(READ "${root}/engine/parts/board.cmake" board_text)
 string(REGEX REPLACE "  COMMAND .*(  FUZZ board)" "\\1" changed "${board_text}")
@@ -89,15 +89,18 @@ foreach(name unit_zz_sample installed_zz_sample)
   endif()
 endforeach()
 cp_step("the help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
-if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\nRead-only")
+if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\n       copperline inspect zz-more <file> --part REF [|] --net NAME\r?\n       copperline inspect zz-more <file> \\[--all\\]\r?\nRead-only")
   message(FATAL_ERROR "The help text does not have the new command:\n${out}")
 endif()
 # The usage error of main.c names each new command one time, without the options.
+# "inspect" is not new, but its new subcommands are.
 execute_process(COMMAND "${base}/build/copperline${EXE_SUFFIX}" zz-unknown
   RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 string(JSON recovery ERROR_VARIABLE err GET "${out}" error recovery)
 if(NOT result EQUAL 2
-   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] copperline zz-sample <number>$")
+   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] (copperline .* [|] )?copperline zz-sample <number> [|] copperline inspect zz-sample [|] copperline inspect zz-more <file>$"
+   OR recovery MATCHES "copperline inspect <board"
+   OR recovery MATCHES "copperline inspect zz-more.*copperline inspect zz-more")
   message(FATAL_ERROR "The usage error (exit ${result}) is not complete:\n${out}")
 endif()
 
@@ -207,6 +210,25 @@ cp_step("the local preset" out "${CMAKE_COMMAND}" -E chdir "${root}"
 if(NOT out MATCHES "NOT RUN: ${count} board tests [^\n]*unit_zz_sample")
   message(FATAL_ERROR "The local preset does not report ${count} board tests:\n${out}")
 endif()
+# The verifier reads at most 256 compile entries and gives no reason for more. The
+# sample part adds two. Only a source with a fault hook has two entries.
+file(READ "${base}/local/compile_commands.json" commands)
+string(REGEX MATCHALL "\"file\": \"[^\"]*\"" commands "${commands}")
+list(LENGTH commands count)
+if(count LESS 100 OR count GREATER 256)
+  message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most 256.")
+endif()
+message(STATUS "The local preset has ${count} of 256 compile entries.")
+foreach(expected "zz_sample=1" "board_workspace=2")
+  string(REGEX MATCH "^(.*)=(.*)$" expected "${expected}")
+  set(times "${CMAKE_MATCH_2}")
+  set(entries "${commands}")
+  list(FILTER entries INCLUDE REGEX "/engine/src/${CMAKE_MATCH_1}[.]c\"$")
+  list(LENGTH entries count)
+  if(NOT count EQUAL times)
+    message(FATAL_ERROR "The build compiles ${CMAKE_MATCH_1}.c ${count} times, expected ${times}: ${entries}")
+  endif()
+endforeach()
 cp_step("the local test list" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/local" -N)
 foreach(name IN LISTS cases)
   if(out MATCHES ": ${name}[\r\n]")

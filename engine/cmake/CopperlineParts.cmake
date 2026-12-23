@@ -244,6 +244,10 @@ function(cp_part_check_record part kind name)
       if(NOT line MATCHES "^${name}( [][A-Za-z0-9 <>|=._-]*)?$")
         cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} must start with '${name}' and must have plain text.")
       endif()
+      # The usage error names each command, so "check board|sheet" is two lines.
+      if(NOT line MATCHES "^${name}( [a-z][a-z0-9_-]*)*( [^a-z].*)?$")
+        cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} needs one command with a space after it. Write one line for each command.")
+      endif()
     endforeach()
     # Parts and main.c can share a command name if each part states which
     # arguments it accepts. The calls that no part accepts go to main.c.
@@ -426,7 +430,9 @@ endforeach()
 # analysed or run. Test programs can also be named in the script that builds them.
 # CMakeLists.txt can make a file name from a variable. So a test file is also in
 # use if its case is mandatory: installed_x or unit_x for case_x.cmake, and
-# unit_x for test_x.c. The check of the test results fails without that case.
+# unit_x for test_x.c. The check of the test results fails without that case. A
+# case has one file, and a case with its complete name in CMakeLists.txt has the
+# complete name of its file there too.
 file(GLOB _cp_sources ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
   "${CP_PARTS_ROOT}/engine/src/*.c" "${CP_PARTS_ROOT}/engine/src/platform/*.c")
 file(GLOB _cp_scripts ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
@@ -438,12 +444,16 @@ string(REGEX MATCHALL "engine/src/[A-Za-z0-9_/-]+[.]c" _cp_known_sources "${CP_S
 string(REGEX MATCHALL "[A-Za-z0-9_-]+[.](cmake|c)" _cp_known_scripts "${CP_SHARED_CHECKS}")
 set(_cp_known_programs "${_cp_known_scripts}")
 string(REGEX MATCHALL "[A-Za-z0-9_-]+" _cp_words "${CP_SHARED_CASES}")
+string(REGEX MATCHALL "(installed|unit)_[A-Za-z0-9_-]+" _cp_literal "${CP_SHARED_BUILD}")
 foreach(_cp_word IN LISTS _cp_words)
-  if(_cp_word MATCHES "^(installed|unit)_(.+)$")
-    list(APPEND _cp_known_scripts "case_${CMAKE_MATCH_2}.cmake")
+  if(_cp_word IN_LIST _cp_literal OR NOT _cp_word MATCHES "^(installed|unit)_(.+)$")
+    continue()
   endif()
-  if(_cp_word MATCHES "^unit_(.+)$")
-    list(APPEND _cp_known_programs "test_${CMAKE_MATCH_1}.c")
+  set(_cp_name "${CMAKE_MATCH_2}")
+  if(_cp_word MATCHES "^unit_" AND EXISTS "${CP_PARTS_ROOT}/engine/tests/test_${_cp_name}.c")
+    list(APPEND _cp_known_programs "test_${_cp_name}.c")
+  else()
+    list(APPEND _cp_known_scripts "case_${_cp_name}.cmake")
   endif()
 endforeach()
 set(_cp_unregistered "")

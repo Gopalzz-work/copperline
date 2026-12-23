@@ -70,8 +70,9 @@ foreach(reader "engine-static.sh:LIST=sources" "engine-coverage.sh:LIST=programs
 endforeach()
 file(READ "${SOURCE_DIR}/.github/workflows/verify.yml" workflow)
 foreach(text "parts.sh not-run" "parts.sh hosted" "evidence/parts/")
-  if(NOT workflow MATCHES "${text}")
-    message(FATAL_ERROR "verify.yml does not have '${text}'.")
+  string(REPLACE "${text}" "# ${text}" comment "${workflow}")
+  if(NOT workflow MATCHES "\n[^#\n]*${text}" OR comment MATCHES "\n[^#\n]*${text}")
+    message(FATAL_ERROR "verify.yml does not have '${text}' outside a comment.")
   endif()
 endforeach()
 
@@ -166,6 +167,8 @@ cp_change(invalid_value "\"zz-sample <number>\"" "\"other <number>\"")
 cp_change(invalid_value "    RUN copperline" "    PLATFORM linux\n    RUN copperline")
 cp_change(invalid_name "CASE unit_zz_sample" "CASE zz_sample")
 cp_change(invalid_name "COMMAND zz-sample" "COMMAND --version")
+cp_change(invalid_value "inspect zz-more <file> [--all]" "inspect zz-more|zz-less <file>")
+cp_change(invalid_value "inspect zz-more <file> [--all]" "inspect zz-more<file>")
 cp_change(invalid_name "copperline_part(zz_sample" "copperline_part(zz_other")
 cp_change(invalid_path "engine/src/zz_sample.c" "engine/tests/test_zz_sample.c")
 cp_change(missing_file "engine/tests/case_zz_sample.cmake" "engine/tests/case_zz_other.cmake")
@@ -302,7 +305,9 @@ foreach(proof "installed_zz_x case_zz_x.cmake" "unit_zz_x case_zz_x.cmake"
     "unit_zz_x test_zz_x.c" "installed_zz_x test_zz_x.c error"
     "unit_zz_x fuzz_zz_x.c error" "unit_zz_x case_zz_x_y.cmake error"
     "unit_zz_x_y case_zz_x.cmake error" "zz_x case_zz_x.cmake error"
-    "#unit_zz_x test_zz_x.c error" "no-such-case test_zz_x.c error")
+    "#unit_zz_x test_zz_x.c error" "no-such-case test_zz_x.c error"
+    "unit_path_join test_path_join.c error" "unit_path_join case_path_join.cmake error"
+    "unit_schematic_layout case_schematic_layout.cmake error")
   string(REPLACE " " ";" proof "${proof}")
   list(GET proof 0 case)
   list(GET proof 1 file)

@@ -21,7 +21,10 @@ copperline_part(zz_sample
     HEADER engine/src/zz_sample.h
     HANDLER cp_zz_inspect_run
     ACCEPTS cp_zz_inspect_accepts
-    USAGE "inspect zz-sample [--one [--two]]"
+    USAGE
+      "inspect zz-sample [--one [--two]]"
+      "inspect zz-more <file> --part REF | --net NAME"
+      "inspect zz-more <file> [--all]"
   FUZZ zz-sample
     FILES engine/tests/fuzz_zz_sample.c
     FUNCTION cp_fuzz_zz_sample
