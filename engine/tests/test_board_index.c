@@ -415,6 +415,84 @@ static uint32_t search(const char *layer, CpBoardBox area)
     return count;
 }
 
+static void test_line_widths(void)
+{
+    static const char body[] =
+        "(gr_line (start 0 0) (end 5 0) (stroke (width 0) (type solid)) (layer F.Cu))\n"
+        "(gr_line (start 0 0) (end 5 0) (width -1) (layer Edge.Cuts))\n"
+        "(gr_arc (start 0 0) (mid 2 1) (end 5 0) (layer F.Cu))\n"
+        "(gr_circle (center 0 0) (end 5 0) (width 0) (fill none) (layer F.Cu))\n"
+        "(gr_poly (pts (xy 0 0) (xy 5 0) (xy 5 5)) (width 0) (layer Edge.Cuts))\n"
+        "(gr_poly (pts (xy 0 0) (xy 5 0) (xy 5 5)) (width 0) (layer F.Cu))\n"
+        "(footprint a (layer F.Cu) (at 0 0) (fp_line (start 0 0) (end 5 0) (layer F.Cu))\n"
+        "(pad 1 smd custom (at 0 0) (size 1 1) (layers F.Cu) (primitives (gr_line (start 0 0) (end 5 0) (width 0)))))\n";
+    static const int32_t widths[] = {100000, 100000, 100000, 100000, 100000, 0, 100000, 100000};
+    if (!open_body(body)) {
+        check(false, "open the board for the widths");
+        return;
+    }
+    bool same = (bool)(board_index.counts.shapes == sizeof widths / sizeof widths[0]);
+    for (size_t i = 0U; same && i < sizeof widths / sizeof widths[0]; ++i) {
+        same = (bool)(board_index.shapes[i].width == widths[i]);
+    }
+    check(same, "KiCad gives a line without a width 0.1 mm");
+    cp_board_workspace_release(&board);
+}
+
+static bool copper_sizes_are(const int32_t *sizes, size_t count)
+{
+    bool same = (bool)(board_index.counts.copper == count);
+    for (size_t i = 0U; same && i < count; ++i) {
+        same = (bool)(board_index.copper[i].size.x == sizes[i]
+                      && board_index.copper[i].size.y == sizes[i]);
+    }
+    return same;
+}
+
+/* The values of KiCad for a size that is not in the file. */
+static void test_missing_sizes(void)
+{
+    static const char body[] =
+        "(segment (start 0 0) (end 5 0) (layer F.Cu)) (segment (start 0 0) (end 5 0) (width 0) (layer F.Cu))\n"
+        "(arc (start 0 0) (mid 2 1) (end 5 0) (layer F.Cu))\n"
+        "(via (at 1 1) (size 0.6) (layers F.Cu B.Cu)) (via micro (at 1 1) (size 0.6) (drill 0) (layers F.Cu B.Cu))\n"
+        "(via (at 1 1) (size -1) (drill -1) (layers F.Cu B.Cu))\n"
+        "(via (at 1 1) (drill 0.4) (layers F.Cu B.Cu) (padstack (mode front_inner_back) (layer Inner) (layer B.Cu (size -1))) (size 0.6))\n"
+        "(footprint a (layer F.Cu) (at 0 0) (pad 1 smd rect (at 0 0) (drill 1) (layers F.Cu))\n"
+        "(pad 2 smd rect (at 0 0) (size 0 0) (layers F.Cu)) (pad 3 np_thru_hole circle (at 0 0) (size 1 1) (layers F.Cu))\n"
+        "(pad 4 np_thru_hole circle (at 0 0) (size 1 1) (drill 0) (layers F.Cu))\n"
+        "(pad 5 thru_hole circle (at 0 0) (size 1 1) (drill (offset 2 0)) (layers F.Cu)) (pad 6 thru_hole circle (at 0 0) (size 1 1) (drill 0) (layers F.Cu)))\n"
+        "(zone (net A) (layer F.Cu) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "(zone (net A) (layer F.Cu) (connect_pads (clearance 0)) (min_thickness 0) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "(zone (layer F.Cu) (keepout (tracks not_allowed)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n";
+    static const int32_t sizes[] = {
+        600000, 600000, 0, 600000, 600000, 0, 1524000, 1000, 1000000, 1000000,
+        1000000, 1000000
+    };
+    if (!open_body(body)) {
+        check(false, "open the board for the missing sizes");
+        return;
+    }
+    const CpBoardSegment *tracks = board_index.tracks;
+    const CpBoardVia *vias = board_index.vias;
+    const CpBoardPad *pads = board_index.pads;
+    const CpBoardZone *zones = board_index.zones;
+    check((bool)(tracks[0].width == 200000 && tracks[1].width == 0
+                 && tracks[2].width == 200000), "a track without a width");
+    check((bool)(vias[0].drill == 300000 && vias[1].drill == 100000
+                 && vias[2].drill == 300000 && vias[2].size == 0
+                 && vias[3].drill == 400000), "a via without a drill");
+    check((bool)(pads[0].drill.x == 0 && pads[2].drill.x == 762000
+                 && pads[2].drill.y == 762000 && pads[3].drill.x == 0
+                 && pads[4].drill.x == 1 && pads[4].box.min.x == -1
+                 && pads[5].drill.x == 0), "a hole without a size");
+    check(copper_sizes_are(sizes, sizeof sizes / sizeof sizes[0]), "an outline without a size");
+    check((bool)(zones[0].clearance == 500000 && zones[0].min_thickness == 250000
+                 && zones[1].clearance == 0 && zones[1].min_thickness == 0
+                 && zones[2].clearance == 0), "a zone without a clearance");
+    cp_board_workspace_release(&board);
+}
+
 static void test_search(void)
 {
     static const char body[] =
@@ -1026,6 +1104,8 @@ int main(int argc, char **argv)
     test_texts();
     test_names();
     test_nets();
+    test_line_widths();
+    test_missing_sizes();
     test_search();
     test_updates();
     test_rotation();
