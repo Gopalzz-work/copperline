@@ -76,8 +76,9 @@ enum {
  * by the angle of the pad. A custom outline is the anchor (a circle or a
  * rectangle of this size) together with its primitives, which are records of
  * the shapes array. chamfer names the corners of a round rectangle that are
- * cut by chamfer_ratio. As in KiCad, a pad with one of these two fields is a
- * round rectangle, for each form in the file. delta is only for a trapezoid.
+ * cut by chamfer_ratio. As in KiCad, a pad that has a cut corner or a
+ * chamfer_ratio above 0 in the file is a round rectangle, for each form in the
+ * file. delta is only for a trapezoid.
  * box contains the rotated outline. */
 typedef struct {
     CpBoardLayerSet layers;

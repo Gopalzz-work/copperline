@@ -89,8 +89,8 @@ static void test_pad_outlines(void)
     gt_close();
 }
 
-/* KiCad 10.0.9 reads each of these pads as a rectangle with round corners, and all but the last
- * three with one cut corner. The custom pad then has no other shapes. */
+/* KiCad 10.0.9 reads each of these pads as a rectangle with round corners. Those with a "2" have
+ * no cut corner. The custom pad has no other shapes. The last pad stays a rectangle. */
 static void test_cut_forms(void)
 {
 #define ROUND(form, y, more, name) \
@@ -104,7 +104,9 @@ static void test_cut_forms(void)
         ROUND("custom", "25", "(chamfer top_left) (options (clearance outline) (anchor rect))"
               " (primitives (gr_line (start 0 0) (end 3 0) (width 0.2))) ", "custom")
         ROUND("rect", "30", "", "rect2") ROUND("circle", "35", "(chamfer) ", "circle2")
-        ROUND("oval", "40", "", "oval2") ")\n";
+        ROUND("oval", "40", "", "oval2")
+        "(pad 1 smd rect (at 0 45) (size 2 1.2) (layers F.Cu) (chamfer_ratio 0) (chamfer)\n"
+        "  (uuid no_cut)))\n";
 #undef CUT
 #undef ROUND
     static const OutlineCase cases[] = {
@@ -116,7 +118,8 @@ static void test_cut_forms(void)
         {"custom", 2162057.0, 1.5, {880000, 25450000}, {1100000, 25000000}},
         {"rect2", 2322743.0, 1.9, {880000, 30450000}, {-950000, 29450000}},
         {"circle2", 2322743.0, 1.9, {880000, 35450000}, {-950000, 34450000}},
-        {"oval2", 2322743.0, 1.9, {880000, 40450000}, {-950000, 39450000}}
+        {"oval2", 2322743.0, 1.9, {880000, 40450000}, {-950000, 39450000}},
+        {"no_cut", 2400000.0, 0.0, {990000, 45590000}, {1010000, 45000000}}
     };
     if (!gt_open(body)) {
         gt_check(false, "open the board with cut pads");
@@ -401,10 +404,11 @@ static void test_unused_tertiary(void)
  * KiCad 10.0.9 keeps the copper on the same layers. */
 static void test_unused_corners(void)
 {
-#define SHIFTED(y, form, offset, name) \
-        "(footprint a (layer F.Cu) (at 0 " y " 45)\n" \
-        "(pad 1 thru_hole " form " (at 0 0 45) (size 1.2 1.2) (drill 0.5" offset ")\n" \
+#define PAD(y, turn, form, offset, name) \
+        "(footprint a (layer F.Cu) (at 0 " y " " turn ")\n" \
+        "(pad 1 thru_hole " form " (at 0 0 " turn ") (size 1.2 1.2) (drill 0.5" offset ")\n" \
         " (layers *.Cu) " ALL " (uuid " name ")))\n"
+#define SHIFTED(y, form, offset, name) PAD(y, "45", form, offset, name)
 #define TURNED(y, form, name) SHIFTED(y, form, "", name)
 #define CUT(name, corners) name ") (chamfer_ratio 0.5) (chamfer " corners
 #define SHARP(name, corners) CUT(name ") (roundrect_rratio 0", corners)
@@ -418,10 +422,12 @@ static void test_unused_corners(void)
         TURNED("25", "roundrect", SHARP("cut1", ALL_CORNERS)) BESIDE("0.7", "25")
         TURNED("30", "roundrect", SHARP("cut2", ALL_CORNERS)) BESIDE("0.75", "30")
         TURNED("35", "rect", CUT("cut3", ALL_CORNERS)) BESIDE("0.7", "35")
-        TURNED("40", "rect", CUT("cut4", ALL_CORNERS)) BESIDE("0.75", "40");
+        TURNED("40", "rect", CUT("cut4", ALL_CORNERS)) BESIDE("0.75", "40")
+        PAD("45", "90", "rect", "", CUT("cut5", ALL_CORNERS)) BESIDE("0.85", "45.85");
     static const Kept kept[] = {
         {"rect1", "++++"}, {"rect2", "----"}, {"round1", "++++"}, {"round2", "----"},
-        {"cut1", "++++"}, {"cut2", "----"}, {"cut3", "++++"}, {"cut4", "----"}
+        {"cut1", "++++"}, {"cut2", "----"}, {"cut3", "++++"}, {"cut4", "----"},
+        {"cut5", "++++"}
     };
     check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with turned pads");
 }
@@ -447,6 +453,7 @@ static void test_unused_one_corner(void)
 #undef CUT
 #undef TURNED
 #undef SHIFTED
+#undef PAD
 #undef BESIDE
     static const Kept kept[] = {
         {"one1", "----"}, {"one2", "++++"}, {"one3", "++++"}, {"one4", "----"},
