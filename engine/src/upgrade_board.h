@@ -5,8 +5,8 @@
 #include "board_proof_run.h"
 #include "upgrade.h"
 
-/* Compare two proofs of one board, the first one with the old KiCad. source is
- * NULL if there is no old KiCad. The proofs must have ended without an error. */
+/* Compare two proofs of one board, the first one with the old KiCad. source or
+ * target is NULL if there is no KiCad for it or if its proof did not end. */
 void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
                               CpUpgradeBoard *board);
 

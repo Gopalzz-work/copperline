@@ -180,7 +180,9 @@ static void add_differences(const CpUpgradeBoard *b, CpText *out)
         cp_text_add(out, " The new KiCad cannot prove a part of the board that the old one proved.");
     }
     if (!b->complete) {
-        cp_text_add(out, " This comparison has a gap: one KiCad list is not complete.");
+        cp_text_add(out, b->rules_wrong
+            ? " No KiCad applies the custom rules of the board. Correct the rules file."
+            : " KiCad did not compare a part of the board: a check is off or did not run, or its list is cut.");
     }
     cp_text_add(out, " Look at 'board' in the report.");
 }
@@ -191,15 +193,15 @@ static void add_board(const CpUpgrade *u, CpText *out)
     if (u->board_name[0] == '\0') {
         return;
     }
-    if (b->after == NULL) {
+    if (b->rules_lost) {
+        cp_text_add(out, " The upgrade stays blocked, because the new KiCad does not apply the custom rules of the board and would not find their violations.");
+    } else if (b->after == NULL) {
         cp_text_add(out, cp_text_is(u->state, "blocked")
             ? " The upgrade stays blocked, because the new KiCad did not examine the board: "
             : " The new KiCad did not examine the board: ");
         cp_text_add(out, b->error.message);
     } else if (!b->compared) {
         cp_text_add(out, " Only the new KiCad examined the board, so its findings are not compared. Look at 'board' in the report.");
-    } else if (b->rules_lost) {
-        cp_text_add(out, " The upgrade stays blocked, because the new KiCad does not apply the custom rules of the board and would not find their violations.");
     } else if (!b->complete || b->problems + b->added + b->resolved
                                        + b->changed + b->unknown > 0U) {
         add_differences(b, out);
@@ -546,7 +548,10 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
         }
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "code", limits[i].kind);
-        cp_json_write_text(w, "message", limits[i].message);
+        cp_json_write_text(w, "message", i == 0U
+            && u->request->mode == CP_UPGRADE_ADOPT
+            ? "This command does not examine the board again. The result of the preview is in 'board' of its report.json."
+            : limits[i].message);
         cp_json_write_end(w);
     }
     cp_json_write_end(w);

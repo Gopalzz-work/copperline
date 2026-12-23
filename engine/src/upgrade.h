@@ -41,7 +41,9 @@ typedef struct {
     const char *target_tool;
 } CpUpgradeBoardJob;
 
-/* One difference: a finding of KiCad, or a new reason against a proof. */
+/* One difference: a finding of KiCad, or a reason against a proof. change is
+ * "same" for a reason of both builds that leaves a gap in the comparison, and
+ * "not_compared" if only the new KiCad examined the board. */
 typedef struct {
     const char *kind;
     const char *change;
@@ -59,11 +61,14 @@ typedef struct {
     /* The verdicts of the proof, or NULL if it did not run or did not end. */
     const char *before;
     const char *after;
-    /* Both proofs ended, and then no list of a mandatory check has a gap. */
+    /* Both proofs ended, and then no list and no check has a gap. */
     bool compared;
     bool complete;
-    /* The old KiCad applies the custom rules, and the new one does not. */
+    /* The new KiCad does not apply the custom rules, and nothing shows that the
+     * old one also does not. */
     bool rules_lost;
+    /* No KiCad applies the custom rules. */
+    bool rules_wrong;
     size_t same;
     size_t changed;
     size_t added;

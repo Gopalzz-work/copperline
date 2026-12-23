@@ -359,22 +359,30 @@ static bool prove_board(CpUpgrade *u)
     return true;
 }
 
-/* A person must look at each difference of the board. Only a board that the new
- * KiCad cannot examine, or without its rules, stops the upgrade. */
+/* The new KiCad must examine the board with its rules, also if a person must
+ * look at the schematic. Without a verdict of the old KiCad, a board that
+ * Copperline itself refuses is no failure of the new one. */
+static bool board_stops(const CpUpgradeBoard *b)
+{
+    const bool refused = (bool)(b->error.status == CP_STATUS_INPUT
+                                || b->error.status == CP_STATUS_SCOPE);
+    return (bool)(b->rules_lost
+                  || (b->after == NULL && (b->before != NULL || !refused)));
+}
+
+/* A person must look at each difference of the board. */
 static const char *board_state(const CpUpgrade *u, const char *state)
 {
     const CpUpgradeBoard *b = &u->board;
-    if (u->board_name[0] == '\0' || !cp_text_is(state, "ready_for_confirmation")) {
-        return b->rules_lost ? "blocked" : state;
+    if (u->board_name[0] == '\0') {
+        return state;
     }
-    const bool refused = (bool)(b->error.status == CP_STATUS_OK
-                                || b->error.status == CP_STATUS_INPUT
-                                || b->error.status == CP_STATUS_SCOPE);
-    if (b->rules_lost || (b->after == NULL && !refused)) {
+    if (board_stops(b)) {
         return "blocked";
     }
-    return b->compared && b->complete && b->problems == 0U
-        && b->changed + b->added + b->resolved + b->unknown == 0U
+    const bool same = (bool)(b->compared && b->complete && b->problems == 0U
+        && b->changed + b->added + b->resolved + b->unknown == 0U);
+    return same || !cp_text_is(state, "ready_for_confirmation")
         ? state : "needs_review";
 }
 

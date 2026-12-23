@@ -138,43 +138,70 @@ static bool has_problem(const CpProofResult *result, CpProofCode code,
     return false;
 }
 
-/* A reason against the proof of the new KiCad that the old one did not have. The
- * findings themselves are in the other list. */
+static void add_problem(const CpProofProblem *problem, const char *change,
+                        CpUpgradeBoard *board)
+{
+    CpUpgradeBoardItem *item = next_item(board);
+    if (item != NULL) {
+        item->kind = cp_proof_code_name(problem->code);
+        item->change = change;
+        item->blocking = (bool)(problem->verdict == CP_PROOF_FAIL);
+        (void)cp_copy(item->check, sizeof item->check, problem->subject);
+    }
+}
+
+/* A part of the board that KiCad did not examine, or a list that it cut. Nobody
+ * knows if the two builds agree there, also when both have the reason. */
+static bool is_gap(const CpProofProblem *problem)
+{
+    return (bool)(problem->code == CP_PROOF_RULES_NOT_LOADED
+                  || problem->code == CP_PROOF_MANDATORY_IGNORED
+                  || problem->code == CP_PROOF_LIST_CUT
+                  || problem->code == CP_PROOF_PARITY_NOT_RUN
+                  || problem->code == CP_PROOF_STRICTER_NOT_RUN
+                  || problem->code == CP_PROOF_STRICTER_NOT_LOADED);
+}
+
+/* Each gap of one proof. The other proof has it too, or it does not. */
+static void add_gaps(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
+                     bool shared, const char *change, CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < from->problem_count; ++i) {
+        const CpProofProblem *problem = &from->problems[i];
+        if (!is_gap(problem)) {
+            continue;
+        }
+        board->complete = false;
+        if (has_problem(other, problem->code, problem->subject) == shared) {
+            add_problem(problem, change, board);
+        }
+    }
+}
+
+/* The reasons against the proof of the new KiCad that the old one did not have,
+ * and the gaps of both. The findings themselves are in the other list. */
 static void add_problems(const CpProofResult *before, const CpProofResult *after, // NOLINT(bugprone-easily-swappable-parameters)
                          CpUpgradeBoard *board)
 {
     for (size_t i = 0U; i < after->problem_count; ++i) {
         const CpProofProblem *problem = &after->problems[i];
-        if (has_problem(before, problem->code, problem->subject)) {
-            continue;
-        }
-        board->problems++;
-        CpUpgradeBoardItem *item = next_item(board);
-        if (item != NULL) {
-            item->kind = cp_proof_code_name(problem->code);
-            item->change = "new";
-            item->blocking = (bool)(problem->verdict == CP_PROOF_FAIL);
-            (void)cp_copy(item->check, sizeof item->check, problem->subject);
+        if (!has_problem(before, problem->code, problem->subject)) {
+            board->problems++;
+            add_problem(problem, "new", board);
         }
     }
+    add_gaps(after, before, true, "same", board);
+    add_gaps(before, after, false, "resolved", board);
 }
 
-void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
-                              CpUpgradeBoard *board)
+static void compare_findings(const CpProofRun *source, CpProofRun *target,
+                             CpUpgradeBoard *board)
 {
     CpProofResult *result = &target->result;
-    board->after = verdict_name(result->verdict);
-    if (source == NULL) {
-        return;
-    }
-    board->before = verdict_name(source->result.verdict);
     target->input.baseline = source->input.reports;
     cp_proof_compare(&target->input, result);
     board->compared = true;
     board->complete = result->comparison_complete;
-    board->rules_lost = (bool)(
-        has_problem(result, CP_PROOF_RULES_NOT_LOADED, NULL)
-        && !has_problem(&source->result, CP_PROOF_RULES_NOT_LOADED, NULL));
     board->same = result->changes[CP_PROOF_SAME];
     board->changed = result->changes[CP_PROOF_CHANGED];
     board->added = result->changes[CP_PROOF_NEW];
@@ -187,6 +214,31 @@ void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
     add_findings(&result->earlier, CP_PROOF_UNKNOWN, "unknown", board);
     add_levels(result, board);
     add_findings(&result->findings, CP_PROOF_CHANGED, "changed", board);
+}
+
+void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
+                              CpUpgradeBoard *board)
+{
+    const CpProofResult *after = target == NULL ? NULL : &target->result;
+    if (source != NULL) {
+        board->before = verdict_name(source->result.verdict);
+        board->rules_wrong = has_problem(&source->result,
+                                         CP_PROOF_RULES_NOT_LOADED, NULL);
+    }
+    if (after == NULL) {
+        return;
+    }
+    const bool loaded = !has_problem(after, CP_PROOF_RULES_NOT_LOADED, NULL);
+    board->after = verdict_name(after->verdict);
+    board->rules_lost = (bool)(!loaded && !board->rules_wrong);
+    board->rules_wrong = (bool)(!loaded && board->rules_wrong);
+    if (source != NULL) {
+        compare_findings(source, target, board);
+        return;
+    }
+    for (size_t i = 0U; i < after->problem_count; ++i) {
+        add_problem(&after->problems[i], "not_compared", board);
+    }
 }
 
 /* Prove one board with one KiCad. The verdict does not matter here. */
@@ -212,9 +264,10 @@ static void prove_both(const CpUpgradeBoardJob *job, CpUpgradeBoard *board)
     *board = empty;
     const bool source = (bool)(job->source_tool != NULL
         && prove(job->source_board, job->source_tool, &runs[0], board));
-    if (prove(job->target_board, job->target_tool, &runs[1], board)) {
-        cp_upgrade_board_compare(source ? &runs[0] : NULL, &runs[1], board);
-    }
+    const bool target = prove(job->target_board, job->target_tool, &runs[1],
+                              board);
+    cp_upgrade_board_compare(source ? &runs[0] : NULL,
+                             target ? &runs[1] : NULL, board);
     /* The check uses this space next, and it expects no value of a proof. */
     cp_zero_bytes(&cp_command_storage.upgrade.work.check,
                   sizeof cp_command_storage.upgrade.work.check);

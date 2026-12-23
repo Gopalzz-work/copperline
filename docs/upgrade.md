@@ -82,23 +82,24 @@ If the project has a board with its own name, the old KiCad does the [board chec
 | --- | --- |
 | `before`, `after` | The verdict of the board check with each KiCad, or `null` if there is none. A `fail` in both does not stop the upgrade, because it is not from the upgrade. |
 | `compared` | Both KiCad builds examined the board. |
-| `complete` | `false`: KiCad cut a list of findings, so a difference can be missing. |
+| `complete` | `false`: at least one KiCad cut a list, did not do a check, or did not apply the custom rules. A difference can then be missing. `differences` has the reason. |
 | `findings` | The numbers of `same`, `changed`, `new`, `resolved` and `unknown` findings. A finding is the same if its check, its objects, its text and its severity are equal. |
 | `new_problems` | The reasons against a proof that only the new KiCad has, for example a check that did not run. |
-| `differences` | The first 16 differences: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. |
+| `differences` | The first 16 reasons and findings: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. `change` is `same` for a reason that makes the comparison incomplete in both builds, and `not_compared` if only the new KiCad examined the board. |
 | `error` | Why one KiCad did not examine the board. |
 
 | Result | `state` |
 | --- | --- |
 | The same findings, and no new problem | Has no effect on the state |
-| Any difference, also a finding that is gone, or an incomplete list | `needs_review` |
+| Any difference, also a finding that is gone, or an incomplete comparison | `needs_review` |
 | Only the new KiCad examined the board, because the old one is not known or its check failed | `needs_review` |
-| The new KiCad did not examine the board because of a failure or a time limit | `blocked` |
-| The old KiCad applied the custom rules and the new one does not | `blocked` |
+| Copperline refuses the project or its rules for the board check, for example because of a drawing sheet outside the project | `needs_review` |
+| The new KiCad did not examine the board because of a failure or a time limit, or only the old one examined it | `blocked` |
+| The new KiCad does not apply the custom rules. If the old one also does not, the rules file has an error, and the state is `needs_review` | `blocked` |
 
 A finding that is gone also needs a look, because a rule can have no effect in the new KiCad.
 
-A board with another name has no project settings, so it is only copied, and `not_checked` has the code `board`. The board check with two builds needs more time. For a large board, set `COPPERLINE_KICAD_TIMEOUT_MS`.
+A board with another name has no project settings, so it is only copied, and `not_checked` has the code `board`. The report of `--adopt` also has this code, because the adoption does not examine the board again. The board check with two builds needs more time. For a large board, set `COPPERLINE_KICAD_TIMEOUT_MS`.
 
 The copy has the same obligations, custom rules and locks, because no design file changes. A waiver of a [layout obligation](layout-obligations.md) is for one board and one KiCad, so it does not apply to the copy.
 
