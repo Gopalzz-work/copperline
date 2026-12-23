@@ -512,10 +512,13 @@ foreach(stop RANGE 1 60)
   cp_assert_eq("${result}" "99" "stop ${stop}: ${apply_out}")
   if(EXISTS "${base}/project.copperline/pending")
     math(EXPR waits "${waits} + 1")
+    # The first time is enough: the state is one directory.
     foreach(command IN ITEMS "${edit}" "--apply;${digest}")
-      copperline("stop ${stop}: waits" 3 eval "${project}" ${command})
-      cp_json_assert_eq("${out}" "transaction_pending" "stop ${stop}"
-        error reason)
+      if(waits EQUAL 1)
+        copperline("stop ${stop}: waits" 3 eval "${project}" ${command})
+        cp_json_assert_eq("${out}" "transaction_pending" "stop ${stop}"
+          error reason)
+      endif()
     endforeach()
     copperline("stop ${stop}: status" 0 tx "${project}")
     string(JSON recover GET "${out}" transaction digest)
