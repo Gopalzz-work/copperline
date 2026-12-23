@@ -165,6 +165,7 @@ sources=(
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
+  engine/src/review_affected.c
   engine/src/review_report.c
   engine/src/review_cli.c
   engine/src/platform/posix.c
