@@ -1,16 +1,18 @@
 #!/bin/sh
 # Send signals to a command while one of its programs waits:
 #   variation_signal.sh FILE SIGNALS PROGRAM COMMAND...
-# The program makes FILE when it waits. SIGNALS is a list such as "INT" or
-# "INT INT", "burst INT TERM" for each signal many times without a pause, or
-# "ignored INT" for a command that starts with this signal ignored. PROGRAM is the path of the program, or the end of it. The exit status is that
-# of the command, or 128 and the number of the signal. It is 99 if PROGRAM did
-# not run at the signal, or if it runs after the end of the command.
+# The program makes FILE when it waits, and this script makes FILE-continue
+# after the last signal. SIGNALS is a list such as "INT" or "INT INT", "burst
+# INT TERM" for each signal many times without a pause, or "ignored INT" for a
+# command that starts with this signal ignored. PROGRAM is the path of the
+# program, or the end of it. The exit status is that of the command, or 128 and
+# the number of the signal. It is 99 if PROGRAM did not run at the signal, or if
+# it runs after the end of the command.
 file=$1
 signals=$2
 program=$3
 shift 3
-rm -f "$file" "$file-command" "$file-absent"
+rm -f "$file" "$file-command" "$file-absent" "$file-continue"
 
 # A zombie is not a live process.
 alive() {
@@ -19,7 +21,7 @@ alive() {
     END { exit !live }'
 }
 
-pause=0.2
+pause=0.1
 repeat=1
 case $signals in
   "burst "*)
@@ -32,8 +34,8 @@ case $signals in
 esac
 (
   tries=0
-  while [ ! -s "$file" ] && [ "$tries" -lt 200 ]; do
-    sleep 0.1
+  while [ ! -s "$file" ] && [ "$tries" -lt 1000 ]; do
+    sleep 0.02
     tries=$((tries + 1))
   done
   alive || echo absent > "$file-absent"
@@ -45,6 +47,7 @@ esac
     done
     repeat=$((repeat - 1))
   done
+  echo continue > "$file-continue"
 ) &
 sender=$!
 # The command is not in the background, because a shell without a terminal

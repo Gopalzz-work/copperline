@@ -553,7 +553,7 @@ file(COPY_FILE "${variation}/requirements.json" "${base}/bench/requirements.json
 # The time of all simulations ends in sample 8.
 only_sample(8 range)
 solver(sleep "${range}")
-fault_program("COPPERLINE_TEST_SIM_TOTAL_MS=9000")
+fault_program("COPPERLINE_TEST_SIM_TOTAL_MS=5000")
 study("time limit" 3 incomplete time_limit)
 count_is("time limit" run 7)
 count_is("time limit" passed 7)

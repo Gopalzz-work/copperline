@@ -14,7 +14,9 @@
  *   stub-fail LOW HIGH    no result if R201 is between these two values in ohm
  *   stub-sleep LOW HIGH   no end if R201 is between these two values. The file
  *                         stub-asleep then exists.
- *   stub-slow LOW HIGH    the same, but the program continues after 1.5 s
+ *   stub-slow LOW HIGH    the same, but the program continues when the file
+ *                         stub-asleep-continue exists. Without it, the program
+ *                         fails after 20 s.
  *   stub-offset VOLT      the output is this much higher
  * The two values are not in the range, so a run at a bound does not have it. */
 enum { DECK_CAP = 262144, LINE_CAP = 256 };
@@ -159,7 +161,7 @@ static bool write_raw(const char *path, const Deck *d, double value)
     return fclose(file) == 0 && good;
 }
 
-static bool sleep_for(const char *directory, unsigned milliseconds)
+static bool tell_asleep(const char *directory)
 {
     char path[CP_PATH_CAP];
     FILE *file = cp_path_join(path, directory, "stub-asleep")
@@ -168,11 +170,25 @@ static bool sleep_for(const char *directory, unsigned milliseconds)
         return false;
     }
     const bool good = fputs("asleep\n", file) != EOF;
-    if (fclose(file) != 0 || !good) {
+    return fclose(file) == 0 && good;
+}
+
+/* The sender of the signals makes the file after the last signal, so each one
+ * comes while this program runs, also on a slow computer. */
+static bool wait_for_sender(const char *directory)
+{
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(path, directory, "stub-asleep-continue")
+        || !tell_asleep(directory)) {
         return false;
     }
-    cp_platform_sleep_ms(milliseconds);
-    return true;
+    for (unsigned i = 0U; i < 2000U; ++i) {
+        if (cp_platform_path_kind(path) == CP_FS_FILE) {
+            return true;
+        }
+        cp_platform_sleep_ms(10U);
+    }
+    return false;
 }
 
 static int run(const char *directory, char **argv)
@@ -185,10 +201,14 @@ static int run(const char *directory, char **argv)
         return 9;
     }
     if (in_range(directory, "stub-sleep", d.upper)) {
-        return sleep_for(directory, 30000U) ? 1 : 9;
+        if (!tell_asleep(directory)) {
+            return 9;
+        }
+        cp_platform_sleep_ms(30000U);
+        return 1;
     }
     if (in_range(directory, "stub-slow", d.upper)
-        && !sleep_for(directory, 1500U)) {
+        && !wait_for_sender(directory)) {
         return 9;
     }
     const bool failed = in_range(directory, "stub-fail", d.upper);
