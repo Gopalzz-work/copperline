@@ -20,7 +20,7 @@ copperline inspect view <board.kicad_pcb> [--output <NEW.png>]
     [--size <PIXELS>] [--line <NUMBER>]
 ```
 
-The command does not need a KiCad installation. It writes one JSON document with the schema `copperline.board-view.v1`. It never changes the board and never replaces an existing file. Without `--output` it writes no picture, only the text.
+The command does not need a KiCad installation. It writes one JSON document with the schema `copperline.board-view.v1`. It never changes the board and never replaces an existing file. Without `--output` it writes only the text, and `picture` is `null` in the reply. The picture file is the last step, so there is no file after an error. If the computer stops during that step, a part of the new file can remain: delete it.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of te
 | Board | none | The complete board |
 | Part | `--part U3` | The part and the space around it, with a yellow frame |
 | Net | `--net /Power/VDD` | All objects of the net. Other objects are dim |
-| Area | `--area 100,80,20,15` | This area, in millimetres. The first two numbers are its left and top position |
+| Area | `--area 100,80,20,15` | This area, in millimetres. The first two numbers are its left and top position. Each number must be less than 2147 |
 | Finding | `--object <UUID>`, up to 16 times, and `--note` | The objects of the finding, with frames. Other objects are dim. The note is on the picture and in the text |
 
 A finding from KiCad or Copperline names its objects by UUID. Use its message as the note.
@@ -50,21 +50,33 @@ A finding from KiCad or Copperline names its objects by UUID. Use its message as
 - The bottom side is seen through the board from the top. Nothing is mirrored, so a position is the same on both sides.
 - A white name is a part or a pin. A green name is a net. A line connects a name to its object when there is no space near it.
 - When a name has no space, it is not on the picture. The text gives the number of missing names. Select a smaller area to see them.
+- A yellow frame shows a selected object. A selected line on a layer that is not copper is also yellow.
 - The legend at the bottom gives the colour of each copper layer.
 
 The letters always have the same size in pixels, also on a full board, and two names never cover each other. That is why a picture of a full board does not show each pin.
 
 ## Text
 
-The text describes the area of the picture: the position of a pixel, the subject, the numbers of objects, the parts with their pins, the nets, tracks, vias, zones and texts. The subject comes first. Positions are in millimetres.
+The text describes the area of the picture. All positions and sizes are exact and in millimetres.
+
+- The position of a pixel, the side, the copper layers and the subject.
+- The numbers of objects, and the numbers of names that have no space on the picture.
+- The corners of the board outline.
+- Each part with its box, its pins and their nets. For the subject, also the form and size of each pad.
+- Each net with its number of objects on the picture, and its pins in other places.
+- Each track, via, zone, copper shape and text. A via names the layers where KiCad removed its ring.
+
+The subject comes before the other objects. For a finding, each selected object has its own line.
 
 One reply contains one page. `next_line` is the number for `--line` to get the next page, or `null` on the last page. `total_lines` is the number of lines on all pages.
 
-The text names what the picture does not show, for example a zone that KiCad has not filled, or a board without an outline.
+The text names what the picture does not show, for example a zone that KiCad has not filled, a part outside the board outline, or a layer that the board does not define.
+
+Names and notes from a board can contain any bytes. Bytes that are not valid text, control characters and marks that change the direction of a text become `?`, so a name cannot look like another line.
 
 ## The same picture each time
 
-The same board and request give the same bytes on each operating system and processor. The drawing uses whole numbers. The few steps with floating-point numbers have one operation in each statement, so that a compiler cannot join two of them. The letters are part of Copperline, so the picture does not depend on an installed font.
+The same board and request give the same bytes each time. The tests compare them on each supported operating system. The drawing uses whole numbers. Arcs, curves and turned objects need floating-point numbers. These steps have one multiplication or division in each statement, so that a compiler cannot join two of them. The position of a pad on a part with an angle that is not a multiple of 90 degrees comes from the sine and cosine of the C library. Libraries can differ in the last digit, so there a position could differ by 1 nanometre. That is much less than a pixel, but it can change the edge of a shape by one level of colour. The letters are part of Copperline, so the picture does not depend on an installed font.
 
 `installed_view` compares the hash of its pictures with recorded values. If a change in the drawing is intentional, look at the new pictures and then record the new hashes.
 
@@ -75,3 +87,5 @@ The same board and request give the same bytes on each operating system and proc
 - Fill the zones in KiCad first. Without that, only the outline of a zone is visible.
 - A picture is not a check. A rule check decides if a board is correct.
 - A PNG file is at most 3 MiB.
+- A picture has a limit for its drawing work. The KiCad 10 demonstration boards need less than 1% of it. After that limit the command gives `limit_exceeded`: select a smaller area or fewer layers.
+- KiCad draws the hole of an unplated pad as filled copper in some exports. Copperline shows the hole.

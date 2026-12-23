@@ -87,16 +87,15 @@ static void add_parts(Names *names, bool subject, uint32_t low, uint32_t high)
     }
 }
 
-/* Name the pins of the subject around their pads, and other pins only when the
- * number fits in the pad. */
+/* Name the pins of the subject in or around their pads, and other pins only
+ * when the number fits in the pad. */
 static void add_pins(Names *names, bool subject)
 {
     const CpViewScene *scene = &names->view->scene;
     for (uint32_t i = 0U; i < names->index->counts.pads; ++i) {
         const CpBoardPad *pad = &names->index->pads[i];
         const CpBoardRef ref = {CP_BOARD_KIND_PAD, i};
-        if (!cp_view_touches(&scene->frame, pad->box)
-            || !cp_board_layer_overlap(pad->layers, scene->copper)
+        if (!cp_view_shows(scene, names->index, ref)
             || cp_view_is_subject(scene, names->index, ref) != subject) {
             continue;
         }
@@ -112,85 +111,193 @@ static int32_t absolute(int32_t value)
     return value < 0 ? -value : value;
 }
 
-/* The middle of a track, if it is on the map. */
+static bool on_map(const CpViewFrame *frame, CpCanvasPoint point)
+{
+    return (bool)(point.x >= frame->map.left * CP_CANVAS_UNIT
+                  && point.x < frame->map.right * CP_CANVAS_UNIT
+                  && point.y >= frame->map.top * CP_CANVAS_UNIT
+                  && point.y < frame->map.bottom * CP_CANVAS_UNIT);
+}
+
+/* The pixel at a point, or an empty box when it is not on the map. */
+static CpCanvasRect pixel_at(const CpViewFrame *frame, CpCanvasPoint point)
+{
+    CpCanvasRect result = {0, 0, 0, 0};
+    if (on_map(frame, point)) {
+        result.left = point.x / CP_CANVAS_UNIT;
+        result.top = point.y / CP_CANVAS_UNIT;
+        result.right = result.left + 1;
+        result.bottom = result.top + 1;
+    }
+    return result;
+}
+
+/* Move the first point along the line to a limit in one direction, if it is
+ * below the limit. Return false when the complete line is below it. down
+ * selects the direction. */
+static bool cut_low(CpCanvasPoint *from, CpCanvasPoint to, int32_t limit, bool down)
+{
+    int64_t start = down ? from->y : from->x;
+    int64_t end = down ? to.y : to.x;
+    if (start >= limit) {
+        return true;
+    }
+    if (end < limit) {
+        return false;
+    }
+    int64_t dx = (int64_t)to.x - from->x;
+    int64_t dy = (int64_t)to.y - from->y;
+    int64_t part = (int64_t)limit - start;
+    int64_t whole = end - start;
+    from->x = down ? (int32_t)(from->x + ((dx * part) / whole)) : limit;
+    from->y = down ? limit : (int32_t)(from->y + ((dy * part) / whole));
+    return true;
+}
+
+static CpCanvasPoint opposite(CpCanvasPoint point)
+{
+    CpCanvasPoint result = {-point.x, -point.y};
+    return result;
+}
+
+/* Keep the part of a straight line that is on the map. */
+static bool cut_line(const CpViewFrame *frame, CpCanvasPoint ends[2])
+{
+    const CpCanvasPoint low = {frame->map.left * CP_CANVAS_UNIT, frame->map.top * CP_CANVAS_UNIT};
+    const CpCanvasPoint high = {(frame->map.right * CP_CANVAS_UNIT) - 1,
+                                (frame->map.bottom * CP_CANVAS_UNIT) - 1};
+    bool kept = true;
+    for (size_t i = 0U; i < 4U && kept; ++i) {
+        kept = (bool)(cut_low(&ends[i % 2U], ends[1U - (i % 2U)],
+                              i < 2U ? low.x : low.y, (bool)(i >= 2U)));
+    }
+    ends[0] = opposite(ends[0]);
+    ends[1] = opposite(ends[1]);
+    for (size_t i = 0U; i < 4U && kept; ++i) {
+        kept = (bool)(cut_low(&ends[i % 2U], ends[1U - (i % 2U)],
+                              i < 2U ? -high.x : -high.y, (bool)(i >= 2U)));
+    }
+    ends[0] = opposite(ends[0]);
+    ends[1] = opposite(ends[1]);
+    return kept;
+}
+
+static int32_t distance(CpCanvasPoint a, CpCanvasPoint b)
+{
+    return (absolute(b.x - a.x) / CP_CANVAS_UNIT) + (absolute(b.y - a.y) / CP_CANVAS_UNIT);
+}
+
+/* The middle of the part of a track that is on the map. For an arc, one of its
+ * three points. */
 static Anchor track_anchor(const CpViewFrame *frame, const CpBoardSegment *track)
 {
     Anchor anchor = {{0, 0, 0, 0}, 0};
-    CpBoardPoint middle = track->mid;
-    if (!track->arc) {
-        middle.x = (int32_t)(((int64_t)track->start.x + track->end.x) / 2);
-        middle.y = (int32_t)(((int64_t)track->start.y + track->end.y) / 2);
+    CpCanvasPoint ends[2] = {cp_view_point(frame, track->start), cp_view_point(frame, track->end)};
+    if (track->arc) {
+        CpCanvasPoint middle = cp_view_point(frame, track->mid);
+        middle = on_map(frame, middle) ? middle : ends[on_map(frame, ends[0]) ? 0U : 1U];
+        anchor.target = pixel_at(frame, middle);
+        anchor.length = is_empty(anchor.target) ? 0 : distance(ends[0], ends[1]);
+    } else if (cut_line(frame, ends)) {
+        const CpCanvasPoint middle = {ends[0].x + ((ends[1].x - ends[0].x) / 2),
+                                      ends[0].y + ((ends[1].y - ends[0].y) / 2)};
+        anchor.target = pixel_at(frame, middle);
+        anchor.length = distance(ends[0], ends[1]);
     }
-    CpBoardBox point = {middle, middle};
-    CpCanvasPoint from = cp_view_point(frame, track->start);
-    CpCanvasPoint to = cp_view_point(frame, track->end);
-    anchor.target = cp_view_pixels(frame, point);
-    anchor.length = (absolute(to.x - from.x) / CP_CANVAS_UNIT)
-        + (absolute(to.y - from.y) / CP_CANVAS_UNIT);
     return anchor;
 }
 
-static Anchor pad_anchor(const CpViewFrame *frame, const CpBoardPad *pad)
+/* The first corner of the filled copper of a zone that is on the map. */
+static Anchor zone_anchor(const Names *names, const CpBoardZone *zone)
 {
-    Anchor anchor = {cp_view_pixels(frame, pad->box), 0};
+    const CpBoardIndex *index = names->index;
+    const CpViewScene *scene = &names->view->scene;
+    Anchor anchor = {{0, 0, 0, 0}, 0};
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        const CpBoardPolygon *fill
+            = &index->polygons[zone->first_polygon + zone->outline_count + i];
+        if (!cp_board_layer_has(scene->copper, fill->layer)) {
+            continue;
+        }
+        for (uint32_t k = 0U; k < fill->point_count && is_empty(anchor.target); ++k) {
+            anchor.target = pixel_at(&scene->frame, cp_view_point(&scene->frame,
+                index->points[fill->first_point + k]));
+        }
+    }
+    return anchor;
+}
+
+static Anchor box_anchor(const CpViewFrame *frame, CpBoardBox box)
+{
+    Anchor anchor = {cp_view_pixels(frame, box), 0};
     anchor.length = anchor.target.right - anchor.target.left;
     return anchor;
 }
 
 /* The place for a name at one item of a net. It is empty for an item that is
- * not on the picture and for other kinds of items. */
+ * not on the picture. */
 static Anchor item_anchor(const Names *names, CpBoardRef ref)
 {
     const CpViewScene *scene = &names->view->scene;
+    const CpBoardIndex *index = names->index;
     Anchor nothing = {{0, 0, 0, 0}, 0};
-    Anchor anchor = nothing;
-    CpBoardFacts facts;
-    if (!cp_board_facts(names->index, ref, &facts)
-        || !cp_view_touches(&scene->frame, facts.box)
-        || !cp_board_layer_overlap(scene->copper, facts.layers)) {
+    if (!cp_view_shows(scene, index, ref)) {
         return nothing;
     }
     if (ref.kind == CP_BOARD_KIND_TRACK) {
-        anchor = track_anchor(&scene->frame, &names->index->tracks[ref.index]);
-    } else if (ref.kind == CP_BOARD_KIND_PAD) {
-        anchor = pad_anchor(&scene->frame, &names->index->pads[ref.index]);
+        return track_anchor(&scene->frame, &index->tracks[ref.index]);
     }
-    return is_empty(anchor.target) ? nothing : anchor;
+    if (ref.kind == CP_BOARD_KIND_PAD) {
+        return box_anchor(&scene->frame, index->pads[ref.index].box);
+    }
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        return box_anchor(&scene->frame, index->vias[ref.index].box);
+    }
+    return ref.kind == CP_BOARD_KIND_ZONE
+        ? zone_anchor(names, &index->zones[ref.index]) : nothing;
 }
 
 /* The best place on the picture for the name of a net: its longest track, or
- * else its largest pad. */
-static Anchor net_anchor(const Names *names, const CpBoardNet *net)
+ * else its largest pad or via, or else a corner of a zone. shown is true when
+ * the net has an object on the picture. */
+static Anchor net_anchor(const Names *names, const CpBoardNet *net, bool *shown)
 {
     Anchor track = {{0, 0, 0, 0}, 0};
-    Anchor pad = track;
+    Anchor other = track;
+    *shown = false;
     for (uint32_t i = 0U; i < net->item_count; ++i) {
         CpBoardRef ref = names->index->net_items[net->first_item + i];
         Anchor next = item_anchor(names, ref);
-        Anchor *best = ref.kind == CP_BOARD_KIND_TRACK ? &track : &pad;
-        if (next.length > best->length) {
+        Anchor *best = ref.kind == CP_BOARD_KIND_TRACK ? &track : &other;
+        *shown = (bool)(*shown || cp_view_shows(&names->view->scene, names->index, ref));
+        if (next.length > best->length
+            || (is_empty(best->target) && !is_empty(next.target))) {
             *best = next;
         }
     }
-    return track.length >= NET_PIXELS || track.length >= pad.length ? track : pad;
+    return track.length >= NET_PIXELS || track.length >= other.length ? track : other;
 }
 
-/* Name each net one time. A net with one pad and no track has no connection to
- * show, so its name is only in the text. */
+/* Name each net one time. A net with one object has no connection to show, so
+ * its name is only in the text. */
 static void add_nets(Names *names, bool subject)
 {
     const CpViewScene *scene = &names->view->scene;
     for (uint32_t i = 0U; i < names->index->net_count; ++i) {
         const CpBoardNet *net = &names->index->nets[i];
+        bool shown = false;
         if ((scene->net == i) != subject || net->item_count < 2U) {
             continue;
         }
-        Anchor anchor = net_anchor(names, net);
-        if (!is_empty(anchor.target) && (subject || anchor.length >= NET_PIXELS)) {
+        Anchor anchor = net_anchor(names, net, &shown);
+        if (!is_empty(anchor.target)
+            && (subject || anchor.length >= NET_PIXELS || net->track_count + net->pad_count == 0U)) {
             CpViewLabelRequest request = {CP_VIEW_LABEL_NET,
                                           subject ? CP_VIEW_PLACE_FAR : CP_VIEW_PLACE_NEAR,
                                           anchor.target, NULL, 0U};
             add_label(names, &request, net->name);
+        } else if (shown) {
+            cp_view_labels_miss(&names->view->labels, CP_VIEW_LABEL_NET);
         }
     }
 }

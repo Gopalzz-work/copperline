@@ -396,17 +396,15 @@ void cp_view_draw_pad_hole(CpCanvas *canvas, const CpViewSource *source,
                            const CpBoardPad *pad, int32_t grow)
 {
     const Placement placement = {pad->position, pad->angle};
-    int32_t small = short_side(pad->drill);
-    if (pad->drill.x <= 0) {
+    CpBoardPoint size = pad->drill;
+    if (size.x <= 0) {
         return;
     }
-    if (!pad->drill_oval || small <= 0) {
-        small = pad->drill.x;
+    if (!pad->drill_oval || size.y <= 0) {
+        size.y = size.x;
     }
-    CpBoardPoint from = {(pad->drill.x - small) / 2, 0};
-    if (pad->drill_oval) {
-        from.y = (pad->drill.y - small) / 2;
-    }
+    int32_t small = short_side(size);
+    CpBoardPoint from = {(size.x - small) / 2, (size.y - small) / 2};
     CpBoardPoint to = {-from.x, -from.y};
     (void)cp_canvas_line(canvas, placed(source, &placement, from),
                          placed(source, &placement, to),

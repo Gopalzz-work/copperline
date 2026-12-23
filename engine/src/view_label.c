@@ -198,8 +198,9 @@ static Choice find_place(const CpViewLabels *labels, const CpViewLabelRequest *r
     next.box.bottom = next.box.top + size.height;
     next.inside = true;
     if (contains(target, next.box)) {
-        next.cost = request->place == CP_VIEW_PLACE_INSIDE ? 0
-            : busy_cost(labels, next.box);
+        /* A pin number that fits in its pad belongs there. */
+        next.cost = request->place == CP_VIEW_PLACE_INSIDE
+            || request->kind == CP_VIEW_LABEL_PIN ? 0 : busy_cost(labels, next.box);
         consider(labels, &next, &best);
     }
     next.inside = false;
@@ -271,6 +272,13 @@ static bool is_full(const CpViewLabels *labels)
     return (bool)(labels->covered * 100 >= whole * CP_VIEW_LABEL_COVER);
 }
 
+void cp_view_labels_miss(CpViewLabels *labels, CpViewLabelKind kind)
+{
+    if ((size_t)kind < (size_t)CP_VIEW_LABEL_KINDS) {
+        labels->missing[(size_t)kind]++;
+    }
+}
+
 bool cp_view_labels_add(CpViewLabels *labels, const CpViewLabelRequest *request)
 {
     size_t kind = (size_t)request->kind;
@@ -279,7 +287,8 @@ bool cp_view_labels_add(CpViewLabels *labels, const CpViewLabelRequest *request)
     }
     labels->missing[kind]++;
     if (labels->count >= (size_t)CP_VIEW_MAX_LABELS || is_empty(request->target)
-        || (request->place != CP_VIEW_PLACE_FAR && is_full(labels))) {
+        || (request->place != CP_VIEW_PLACE_FAR && is_full(labels))
+        || !cp_canvas_text_known(request->text, request->len)) {
         return false;
     }
     CpViewLabel *label = &labels->items[labels->count];

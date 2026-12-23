@@ -6,7 +6,12 @@ enum {
     SAMPLE_HALF = SAMPLE_STEP / 2,
     ALL_SAMPLES = 16,
     ARC_STEPS = 256,
-    PATH_POINTS = (2 * ARC_STEPS) + 1
+    PATH_POINTS = (2 * ARC_STEPS) + 1,
+    /* The work for one sample line without its pixels. */
+    LINE_WORK = 16,
+    /* A shorter line needs a finer unit for an exact direction. */
+    SHORT_LINE = 1048576,
+    FINER = 1024
 };
 
 /* One horizontal line of samples and the part of it that a shape covers, in
@@ -61,6 +66,17 @@ static bool radius_ok(int32_t radius)
     return (bool)(radius >= 0 && radius <= CP_CANVAS_MAX_COORD);
 }
 
+void cp_canvas_add_work(CpCanvas *canvas, uint64_t work)
+{
+    uint64_t free_work = UINT64_MAX - canvas->work;
+    canvas->work += work < free_work ? work : free_work;
+}
+
+bool cp_canvas_too_much_work(const CpCanvas *canvas)
+{
+    return (bool)(canvas->work > CP_CANVAS_MAX_WORK);
+}
+
 static int64_t smaller(int64_t a, int64_t b)
 {
     return a < b ? a : b;
@@ -108,9 +124,8 @@ static void grow(CpCanvasRect *rect, const CpCanvasRect *add)
     rect->bottom = add->bottom > rect->bottom ? add->bottom : rect->bottom;
 }
 
-/* Set or clear the samples of one line from first to last - 1. */
-static void set_samples(CpCanvas *canvas, int64_t line, int64_t first, int64_t last,
-                        bool value)
+/* Set the samples of one line from first to last - 1. */
+static void set_samples(CpCanvas *canvas, int64_t line, int64_t first, int64_t last)
 {
     int64_t from = larger(first, 0);
     int64_t to = smaller(last, (int64_t)canvas->width * SAMPLES);
@@ -130,18 +145,19 @@ static void set_samples(CpCanvas *canvas, int64_t line, int64_t first, int64_t l
         }
         bits = (bits & 0x0FU) << shift;
         uint16_t *cell = &canvas->mask[row + (size_t)pixel];
-        *cell = (uint16_t)(value ? (*cell | bits) : (*cell & ~bits & 0xFFFFU));
+        *cell = (uint16_t)(*cell | bits);
     }
     CpCanvasRect touched = {(int32_t)(from / SAMPLES), (int32_t)(line / SAMPLES),
                             (int32_t)last_pixel + 1, (int32_t)(line / SAMPLES) + 1};
     grow(&canvas->used, &touched);
+    cp_canvas_add_work(canvas, (uint64_t)(last_pixel + 1 - (from / SAMPLES)));
 }
 
-static void draw_span(CpCanvas *canvas, int64_t line, const Span *span, bool value)
+static void draw_span(CpCanvas *canvas, int64_t line, const Span *span)
 {
+    cp_canvas_add_work(canvas, LINE_WORK);
     if (span->left <= span->right) {
-        set_samples(canvas, line, sample_from(span->left),
-                    sample_from(span->right + 1), value);
+        set_samples(canvas, line, sample_from(span->left), sample_from(span->right + 1));
     }
 }
 
@@ -204,6 +220,7 @@ bool cp_canvas_start(CpCanvas *canvas, int32_t width, int32_t height,
     }
     canvas->width = width;
     canvas->height = height;
+    canvas->work = 0U;
     canvas->used = no_pixels;
     canvas->polygon = no_pixels;
     size_t pixels = (size_t)width * (size_t)height;
@@ -225,35 +242,25 @@ bool cp_canvas_start(CpCanvas *canvas, int32_t width, int32_t height,
     return true;
 }
 
-static bool draw_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius,
-                        bool value)
+bool cp_canvas_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius)
 {
-    if (!point_ok(centre) || !radius_ok(radius)) {
+    if (!point_ok(centre) || !radius_ok(radius) || cp_canvas_too_much_work(canvas)) {
         return false;
     }
     Lines lines = line_range(canvas, centre, centre, radius);
     for (int64_t line = lines.first; line < lines.last; ++line) {
         Span span = empty_span(line);
         add_circle(&span, centre, radius);
-        draw_span(canvas, line, &span, value);
+        draw_span(canvas, line, &span);
     }
     return true;
-}
-
-bool cp_canvas_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius)
-{
-    return draw_circle(canvas, centre, radius, true);
-}
-
-bool cp_canvas_erase_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius)
-{
-    return draw_circle(canvas, centre, radius, false);
 }
 
 bool cp_canvas_ring(CpCanvas *canvas, CpCanvasPoint centre, int32_t inner,
                     int32_t outer)
 {
-    if (!point_ok(centre) || !radius_ok(inner) || !radius_ok(outer) || inner > outer) {
+    if (!point_ok(centre) || !radius_ok(inner) || !radius_ok(outer) || inner > outer
+        || cp_canvas_too_much_work(canvas)) {
         return false;
     }
     Lines lines = line_range(canvas, centre, centre, outer);
@@ -265,27 +272,40 @@ bool cp_canvas_ring(CpCanvas *canvas, CpCanvasPoint centre, int32_t inner,
         if (hole.left < hole.right) {
             Span left = {whole.y, whole.left, hole.left};
             whole.left = hole.right;
-            draw_span(canvas, line, &left, true);
+            draw_span(canvas, line, &left);
         }
-        draw_span(canvas, line, &whole, true);
+        draw_span(canvas, line, &whole);
     }
     return true;
+}
+
+/* The vector from the middle of a line to its left side. */
+static CpCanvasPoint line_side(CpCanvasPoint from, CpCanvasPoint to, int32_t radius)
+{
+    int64_t dx = (int64_t)to.x - from.x;
+    int64_t dy = (int64_t)to.y - from.y;
+    CpCanvasPoint side = {0, 0};
+    for (unsigned int i = 0U; i < 2U && dx > -SHORT_LINE && dx < SHORT_LINE
+             && dy > -SHORT_LINE && dy < SHORT_LINE; ++i) {
+        dx *= FINER;
+        dy *= FINER;
+    }
+    int64_t length = root((uint64_t)(dx * dx) + (uint64_t)(dy * dy));
+    if (length > 0) {
+        side.x = (int32_t)((-dy * radius) / length);
+        side.y = (int32_t)((dx * radius) / length);
+    }
+    return side;
 }
 
 bool cp_canvas_line(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to,
                     int32_t radius)
 {
-    if (!point_ok(from) || !point_ok(to) || !radius_ok(radius)) {
+    if (!point_ok(from) || !point_ok(to) || !radius_ok(radius)
+        || cp_canvas_too_much_work(canvas)) {
         return false;
     }
-    int64_t dx = (int64_t)to.x - from.x;
-    int64_t dy = (int64_t)to.y - from.y;
-    int64_t length = root((uint64_t)(dx * dx) + (uint64_t)(dy * dy));
-    CpCanvasPoint side = {0, 0};
-    if (length > 0) {
-        side.x = (int32_t)((-dy * radius) / length);
-        side.y = (int32_t)((dx * radius) / length);
-    }
+    CpCanvasPoint side = line_side(from, to, radius);
     const CpCanvasPoint corners[4] = {
         {from.x + side.x, from.y + side.y}, {to.x + side.x, to.y + side.y},
         {to.x - side.x, to.y - side.y}, {from.x - side.x, from.y - side.y}
@@ -298,7 +318,7 @@ bool cp_canvas_line(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to,
         for (size_t i = 0U; i < 4U; ++i) {
             add_edge(&span, corners[i], corners[(i + 1U) % 4U]);
         }
-        draw_span(canvas, line, &span, true);
+        draw_span(canvas, line, &span);
     }
     return true;
 }
@@ -312,20 +332,21 @@ bool cp_canvas_box(CpCanvas *canvas, CpCanvasPoint top_left, CpCanvasPoint botto
     int64_t first = larger(sample_from(top_left.y), 0);
     int64_t last = smaller(sample_from(bottom_right.y), (int64_t)canvas->height * SAMPLES);
     for (int64_t line = first; line < last; ++line) {
-        set_samples(canvas, line, sample_from(top_left.x), sample_from(bottom_right.x), true);
+        set_samples(canvas, line, sample_from(top_left.x), sample_from(bottom_right.x));
     }
     return true;
 }
 
 bool cp_canvas_edge(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to)
 {
-    if (!point_ok(from) || !point_ok(to)) {
+    if (!point_ok(from) || !point_ok(to) || cp_canvas_too_much_work(canvas)) {
         return false;
     }
     CpCanvasPoint upper = from.y <= to.y ? from : to;
     CpCanvasPoint lower = from.y <= to.y ? to : from;
     int64_t first = larger(sample_from(upper.y), 0);
     int64_t last = smaller(sample_from(lower.y), (int64_t)canvas->height * SAMPLES);
+    cp_canvas_add_work(canvas, last > first ? (uint64_t)(last - first) : 1U);
     for (int64_t line = first; line < last; ++line) {
         int64_t sample = larger(sample_from(edge_at(upper, lower, sample_centre(line))), 0);
         CpCanvasRect touched = {canvas->width, (int32_t)(line / SAMPLES), 0,
@@ -364,6 +385,7 @@ void cp_canvas_polygon_close(CpCanvas *canvas)
         }
         CpCanvasRect touched = {area.left, y, right, y + 1};
         grow(&canvas->used, &touched);
+        cp_canvas_add_work(canvas, right > area.left ? (uint64_t)(right - area.left) : 1U);
     }
     canvas->polygon = no_pixels;
 }
@@ -554,10 +576,11 @@ bool cp_canvas_arc(CpCanvas *canvas, const CpCanvasPoint points[3], int32_t radi
     if (!find_path(&path, points)) {
         return false;
     }
-    for (size_t i = 1U; i < path.count; ++i) {
-        (void)cp_canvas_line(canvas, path.points[i - 1U], path.points[i], radius);
+    bool ok = true;
+    for (size_t i = 1U; i < path.count && ok; ++i) {
+        ok = cp_canvas_line(canvas, path.points[i - 1U], path.points[i], radius);
     }
-    return true;
+    return ok;
 }
 
 bool cp_canvas_edge_arc(CpCanvas *canvas, const CpCanvasPoint points[3])
@@ -566,10 +589,11 @@ bool cp_canvas_edge_arc(CpCanvas *canvas, const CpCanvasPoint points[3])
     if (!find_path(&path, points)) {
         return false;
     }
-    for (size_t i = 1U; i < path.count; ++i) {
-        (void)cp_canvas_edge(canvas, path.points[i - 1U], path.points[i]);
+    bool ok = true;
+    for (size_t i = 1U; i < path.count && ok; ++i) {
+        ok = cp_canvas_edge(canvas, path.points[i - 1U], path.points[i]);
     }
-    return true;
+    return ok;
 }
 
 /* The number of samples in a pixel that are set. */

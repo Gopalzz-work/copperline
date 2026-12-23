@@ -22,6 +22,10 @@ enum {
     CP_CANVAS_MAX_COORD = 1000000000
 };
 
+/* The largest amount of work for one picture, in pixels and sample lines. The
+ * KiCad 10 demonstration boards need less than a hundredth of it. */
+#define CP_CANVAS_MAX_WORK 4000000000ULL
+
 /* A point in units, from the top left corner of the picture. y goes down. */
 typedef struct {
     int32_t x;
@@ -49,6 +53,7 @@ typedef struct {
 typedef struct {
     int32_t width;
     int32_t height;
+    uint64_t work;
     CpCanvasRect used;
     CpCanvasRect polygon;
     uint16_t mask[CP_CANVAS_MAX_PIXELS];
@@ -62,9 +67,15 @@ typedef struct {
 bool cp_canvas_start(CpCanvas *canvas, int32_t width, int32_t height,
                      CpCanvasColour background);
 
+/* Count work of the caller. After CP_CANVAS_MAX_WORK nothing more is drawn, so
+ * that a board with too many large objects cannot stop the program. The caller
+ * must then refuse the picture. */
+void cp_canvas_add_work(CpCanvas *canvas, uint64_t work);
+bool cp_canvas_too_much_work(const CpCanvas *canvas);
+
 /* Shapes. Each function returns false and draws nothing when a value is
- * negative or outside CP_CANVAS_MAX_COORD. Parts outside the picture are not
- * drawn. */
+ * negative or outside CP_CANVAS_MAX_COORD, or after too much work. Parts
+ * outside the picture are not drawn. */
 bool cp_canvas_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius);
 /* A ring between two radii. inner must not be larger than outer. */
 bool cp_canvas_ring(CpCanvas *canvas, CpCanvasPoint centre, int32_t inner,
@@ -84,9 +95,6 @@ bool cp_canvas_edge(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to);
 /* An edge that is an arc from start through middle to end. */
 bool cp_canvas_edge_arc(CpCanvas *canvas, const CpCanvasPoint points[3]);
 void cp_canvas_polygon_close(CpCanvas *canvas);
-
-/* Remove a circle from the mask, for example a hole in a pad. */
-bool cp_canvas_erase_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius);
 
 /* Add the mask to the picture and clear the mask. */
 void cp_canvas_paint(CpCanvas *canvas, CpCanvasColour colour);

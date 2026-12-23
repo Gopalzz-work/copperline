@@ -78,8 +78,11 @@ void cp_view_labels_start(CpViewLabels *labels, CpCanvasRect area);
 void cp_view_labels_avoid(CpViewLabels *labels, CpCanvasRect object);
 
 /* Find a place for a label. Return false and count it as missing when there is
- * none. */
+ * none, or when the text has a letter without a drawing. */
 bool cp_view_labels_add(CpViewLabels *labels, const CpViewLabelRequest *request);
+
+/* Count an object that has no good place for a name. */
+void cp_view_labels_miss(CpViewLabels *labels, CpViewLabelKind kind);
 
 /* Draw all labels on the picture. */
 void cp_view_labels_draw(const CpViewLabels *labels, CpCanvas *canvas);

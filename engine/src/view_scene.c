@@ -116,13 +116,31 @@ static bool find_net(CpViewScene *scene, const CpBoardIndex *index,
     return true;
 }
 
-/* True when an object has copper on the bottom layer and none on the top. */
+static bool is_bottom_layer(const CpBoardIndex *index, uint32_t layer)
+{
+    char name[4];
+    (void)cp_board_text_copy(index, index->layers[layer].name, name, sizeof name);
+    return (bool)(name[0] == 'B' && name[1] == '.');
+}
+
+/* True when an object is on layers of the bottom side only. The names of these
+ * layers start with "B.". */
 static bool only_bottom(const CpBoardIndex *index, CpBoardRef ref)
 {
     CpBoardFacts facts;
-    return (bool)(index->copper_count > 1U && cp_board_facts(index, ref, &facts)
-                  && !cp_board_layer_has(facts.layers, 0U)
-                  && cp_board_layer_has(facts.layers, (CpBoardLayer)(index->copper_count - 1U)));
+    uint32_t bottom = 0U;
+    uint32_t other = 0U;
+    if (!cp_board_facts(index, ref, &facts)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < index->layer_count; ++i) {
+        if (cp_board_layer_has(facts.layers, (CpBoardLayer)i)) {
+            bool is_bottom = is_bottom_layer(index, i);
+            bottom += is_bottom ? 1U : 0U;
+            other += is_bottom ? 0U : 1U;
+        }
+    }
+    return (bool)(bottom > 0U && other == 0U);
 }
 
 static bool find_objects(CpViewScene *scene, const CpBoardIndex *index,
@@ -239,6 +257,50 @@ bool cp_view_scene_find(CpViewScene *scene, const CpBoardIndex *index,
                     "Use a size from 400 to 1280 pixels and an area on the board.");
     }
     return true;
+}
+
+static bool on_copper(const CpViewScene *scene, CpBoardLayerSet layers)
+{
+    return cp_board_layer_overlap(layers, scene->copper);
+}
+
+static bool shows_shape(const CpViewScene *scene, const CpBoardShape *shape)
+{
+    CpBoardLayer layer = shape->layer;
+    return (bool)(layer != CP_BOARD_NO_LAYER
+                  && (layer == scene->silk || layer == scene->edge
+                      || cp_board_layer_has(scene->copper, layer)));
+}
+
+bool cp_view_shows(const CpViewScene *scene, const CpBoardIndex *index, CpBoardRef ref)
+{
+    CpBoardFacts facts;
+    if (!cp_board_facts(index, ref, &facts) || !cp_view_touches(&scene->frame, facts.box)) {
+        return false;
+    }
+    if (ref.kind == CP_BOARD_KIND_FOOTPRINT) {
+        return true;
+    }
+    if (ref.kind == CP_BOARD_KIND_SHAPE) {
+        return shows_shape(scene, &index->shapes[ref.index]);
+    }
+    return (bool)(ref.kind != CP_BOARD_KIND_LABEL && ref.kind != CP_BOARD_KIND_OTHER
+                  && on_copper(scene, facts.layers));
+}
+
+CpBoardLayerSet cp_view_unfilled(const CpViewScene *scene, const CpBoardIndex *index,
+                                 const CpBoardZone *zone)
+{
+    const CpBoardPolygon *fills = index->polygons + zone->first_polygon + zone->outline_count;
+    CpBoardLayerSet filled = {{0U, 0U}};
+    CpBoardLayerSet result = {{0U, 0U}};
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        set_layer(&filled, fills[i].layer);
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        result.bits[i] = zone->layers.bits[i] & scene->copper.bits[i] & ~filled.bits[i];
+    }
+    return result;
 }
 
 bool cp_view_is_subject(const CpViewScene *scene, const CpBoardIndex *index,

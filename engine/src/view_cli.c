@@ -131,19 +131,24 @@ static bool number_text(const char *text, size_t len)
     return (bool)(digits > 0U && points < 2U);
 }
 
-/* Read the left and top position, the width and the height in millimetres. */
+/* Read the left and top position, the width and the height in millimetres. A
+ * length outside the range of a board is not valid. */
 static bool parse_area(const char *text, CpViewArea *area)
 {
     int32_t values[4] = {0, 0, 0, 0};
     size_t start = 0U;
     size_t len = text_length(text, (size_t)CP_NAME_CAP);
     size_t count = 0U;
+    if (len >= (size_t)CP_NAME_CAP) {
+        return false;
+    }
     for (size_t i = 0U; i <= len; ++i) {
         if (i < len && text[i] != ',') {
             continue;
         }
         if (count >= 4U || !number_text(text + start, i - start)
-            || !cp_board_length_nm(text + start, i - start, &values[count])) {
+            || !cp_board_length_nm(text + start, i - start, &values[count])
+            || values[count] == CP_BOARD_MAX_NM || values[count] == -CP_BOARD_MAX_NM) {
             return false;
         }
         count++;
@@ -177,7 +182,7 @@ static bool make_request(const ViewArgs *args, CpViewRequest *request, size_t *l
         return fail_value(error, "The line must be a whole number from 1.");
     }
     if (args->area != NULL && !parse_area(args->area, &request->area)) {
-        return fail_value(error, "The area must have four numbers in millimetres: left, top, width and height.");
+        return fail_value(error, "The area must have four numbers in millimetres: left, top, width and height, each less than 2147 mm.");
     }
     if (args->side != NULL && !cp_text_is(args->side, "top") && !cp_text_is(args->side, "bottom")) {
         return fail_value(error, "The side must be top or bottom.");
@@ -202,23 +207,32 @@ static bool make_request(const ViewArgs *args, CpViewRequest *request, size_t *l
     return true;
 }
 
-/* Write a new file and read it back. Remove it again after an error, because a
- * part of a picture has no use. */
+static bool fail_destination(CpError *error)
+{
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
+        "The picture file cannot be created.",
+        "Name a new .png file in an existing directory that you can write to. Use only ASCII letters.");
+    return false;
+}
+
+/* Write a new file and check its size. Remove it again after an error, because
+ * a part of a picture has no use. */
 static bool write_picture(const char *path, const CpView *view, CpError *error)
 {
     CpPlatformFile file = {-1, NULL, false, {0}};
     unsigned long long size = 0U;
-    if (cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
+    CpEntryKind kind = cp_platform_entry_kind(path);
+    if (kind == CP_ENTRY_ERROR) {
+        return fail_destination(error);
+    }
+    if (kind != CP_ENTRY_NONE) {
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "destination_exists",
             "The picture file already exists. Copperline never overwrites it.",
             "Name a new .png file in an existing directory.");
         return false;
     }
     if (cp_platform_file_create(&file, NULL, path) != CP_FILE_OK) {
-        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
-            "The picture file cannot be created.",
-            "Name a new .png file in an existing directory that you can write to.");
-        return false;
+        return fail_destination(error);
     }
     /* The bytes of a PNG file are not text, but the writer only copies them. */
     CpFileResult wrote = cp_platform_file_write(&file, (const char *)view->file, view->file_size);
@@ -235,12 +249,36 @@ static bool write_picture(const char *path, const CpView *view, CpError *error)
     return false;
 }
 
-static void run_view(const ViewArgs *args, const CpViewRequest *request,
-                     CpViewResult *result, size_t line)
+/* Draw the picture, write the text and then the file. The file is the last
+ * step, so there is no file after an error. */
+static bool make_view(const ViewArgs *args, const CpViewRequest *request,
+                      const CpBoardIndex *index, CpViewResult *result)
 {
     static CpView view;
-    static CpBoardIndex index;
     static CpViewFacts facts;
+    if (!cp_view_render(&view, index, request, &result->error)) {
+        return false;
+    }
+    cp_view_facts_write(&facts, &view, index, result->first_line);
+    if (result->first_line > facts.total) {
+        return fail_value(&result->error, "The text has fewer lines than the value of --line.");
+    }
+    if (args->output != NULL) {
+        if (!cp_view_encode(&view, &result->error)
+            || !write_picture(args->output, &view, &result->error)) {
+            return false;
+        }
+        result->output = args->output;
+    }
+    result->view = &view;
+    result->facts = &facts;
+    return true;
+}
+
+static void run_view(const ViewArgs *args, const CpViewRequest *request,
+                     CpViewResult *result)
+{
+    static CpBoardIndex index;
     CpBoardWorkspace board;
     CpBoardInfo info;
     cp_board_info_init(&info);
@@ -250,14 +288,8 @@ static void run_view(const ViewArgs *args, const CpViewRequest *request,
     result->hash = board.hash;
     result->opened = true;
     if (cp_board_read(board.data, board.len, NULL, &info, &result->error)
-        && cp_board_index_build(&index, &board, &result->error)
-        && cp_view_render(&view, &index, request, &result->error)) {
-        cp_view_facts_write(&facts, &view, &index, line);
-        result->view = &view;
-        result->facts = &facts;
-        if (args->output != NULL && write_picture(args->output, &view, &result->error)) {
-            result->output = args->output;
-        }
+        && cp_board_index_build(&index, &board, &result->error)) {
+        (void)make_view(args, request, &index, result);
     }
     result->line = info.line;
     result->column = info.column;
@@ -272,11 +304,11 @@ int cp_view_cli_run(int argc, char **argv, FILE *out)
     CpViewResult result = nothing;
     ViewArgs args = no_args;
     CpViewRequest request = no_request;
-    size_t line = 1U;
+    result.first_line = 1U;
     parse_args(argc, argv, &args);
     result.path = args.path;
-    if (make_request(&args, &request, &line, &result.error)) {
-        run_view(&args, &request, &result, line);
+    if (make_request(&args, &request, &result.first_line, &result.error)) {
+        run_view(&args, &request, &result);
     }
     return cp_view_report(&result, out) ? (int)result.error.status : (int)CP_STATUS_INTERNAL;
 }

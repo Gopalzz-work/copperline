@@ -1,6 +1,7 @@
 /* Unit tests for the parts of the board pictures that need no board: the PNG
  * writer, the shapes, the letters, the labels and the scale.
  * Usage: copperline-view-tests */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/png_write.h"
@@ -439,8 +440,18 @@ static void test_seams_and_clips(void)
 
 /* An arc stays on its circle for many sizes, positions and angles. The test
  * compares each painted pixel with the distance from the centre. */
+static double arc_angle(const int32_t *a, const int32_t *b, const int32_t *c)
+{
+    const double turn = 6.28318530717959;
+    double start = atan2(a[1], a[0]);
+    double middle = fmod(atan2(b[1], b[0]) - start + turn, turn);
+    double end = fmod(atan2(c[1], c[0]) - start + turn, turn);
+    return middle < end ? end : turn - end;
+}
+
 static void test_random_arcs(void)
 {
+    int count = 0;
     static const int32_t offsets[8][2] = {{5, 0}, {4, 3}, {3, 4}, {0, 5}, {-3, 4},
                                           {-5, 0}, {-4, -3}, {3, -4}};
     for (int32_t i = 0; i < 336; ++i) {
@@ -458,7 +469,9 @@ static void test_random_arcs(void)
         };
         fresh();
         check(cp_canvas_arc(&canvas, points, 2 * U), "arc");
-        cp_canvas_paint(&canvas, white);
+        check_area((5.0 * scale * arc_angle(a, b, c) * 4.0) + (3.14159265 * 4.0),
+                   4.0 + (0.1 * scale), "length of the arc");
+        count++;
         for (size_t k = 0U; k < 3U; ++k) {
             check(cp_canvas_pixel(&canvas, points[k].x / U, points[k].y / U).red > 100U,
                   "arc through its points");
@@ -477,6 +490,38 @@ static void test_random_arcs(void)
             }
         }
     }
+    check(count > 200, "number of arcs");
+}
+
+/* A line that is shorter than a pixel keeps its direction and its width. */
+static void test_short_lines(void)
+{
+    static const int32_t ends[8][2] = {{1, 1}, {2, 2}, {1, 0}, {0, 1}, {-1, 2}, {3, -1}, {-5, -5}, {40, 9}};
+    const double pi = 3.14159265358979;
+    for (size_t i = 0U; i < 8U; ++i) {
+        const CpCanvasPoint from = at(100, 75);
+        const CpCanvasPoint to = {from.x + ends[i][0], from.y + ends[i][1]};
+        double x = (double)ends[i][0] / U;
+        double y = (double)ends[i][1] / U;
+        fresh();
+        check(cp_canvas_line(&canvas, from, to, 20 * U), "short line");
+        check_area((pi * 400.0) + (40.0 * sqrt((x * x) + (y * y))), 4.0, "short line");
+    }
+}
+
+/* After too much work nothing more is drawn. */
+static void test_work_limit(void)
+{
+    fresh();
+    check(!cp_canvas_too_much_work(&canvas), "no work at the start");
+    cp_canvas_add_work(&canvas, CP_CANVAS_MAX_WORK);
+    cp_canvas_add_work(&canvas, UINT64_MAX);
+    check(cp_canvas_too_much_work(&canvas), "too much work");
+    const CpCanvasPoint points[3] = {at(20, 20), at(60, 40), at(100, 20)};
+    check(!cp_canvas_circle(&canvas, at(50, 50), 9 * U)
+          && !cp_canvas_line(&canvas, at(5, 5), at(90, 90), 9 * U)
+          && !cp_canvas_arc(&canvas, points, 9 * U), "shape after too much work");
+    check_area(0.0, 0.01, "nothing is drawn after too much work");
 }
 
 static void test_paint(void)
@@ -492,11 +537,6 @@ static void test_paint(void)
     check(one.red == two.red && one.green == two.green, "overlap has one colour");
     cp_canvas_paint(&canvas, white);
     check(cp_canvas_pixel(&canvas, 12, 12).red == 100U, "mask is empty after a paint");
-    (void)cp_canvas_box(&canvas, at(40, 40), at(60, 60));
-    (void)cp_canvas_erase_circle(&canvas, at(50, 50), 5 * U);
-    cp_canvas_paint(&canvas, white);
-    check(cp_canvas_pixel(&canvas, 50, 50).red == 0U
-          && cp_canvas_pixel(&canvas, 42, 42).red == 255U, "erase");
     check(cp_canvas_pixel(&canvas, -1, 0).opacity == 0U
           && cp_canvas_pixel(&canvas, 200, 0).opacity == 0U, "pixel outside");
 }
@@ -553,6 +593,19 @@ static void test_text(void)
     line.height = 10 * U;
     line.at.x = CP_CANVAS_MAX_COORD;
     check(!cp_canvas_text(&canvas, &line, 0), "text outside the limit");
+    /* The line above a name is above the letter and as wide as it. */
+    fresh();
+    const CpCanvasText plain = {"E", 1U, at(20, 20), 20 * U};
+    check(cp_canvas_text(&canvas, &plain, 0), "letter");
+    double without = area();
+    fresh();
+    const CpCanvasText inverted = {"~{E}", 4U, at(20, 20), 20 * U};
+    check(cp_canvas_text(&canvas, &inverted, 0), "letter with a line above");
+    check(area() > without + 5.0, "a line above adds pixels");
+    /* A letter without a drawing is a box: its edge is drawn, its middle is not. */
+    fresh();
+    const CpCanvasText unknown = {"\xE4\xB8\xAD", 3U, at(20, 20), 40 * U};
+    check(cp_canvas_text(&canvas, &unknown, U) && area() > 50.0, "box");
     char cut[8] = "ab\xE4\xB8";
     check(cp_canvas_text_trim(cut, 4U) == 2U && strcmp(cut, "ab") == 0, "incomplete letter");
     char whole[8] = "a\xE4\xB8\xAD";
@@ -632,6 +685,73 @@ static void test_label_rules(void)
           "missing labels");
 }
 
+/* Around an object without free places the label is farther away, with a line
+ * to the object, and both are on the picture. */
+static void test_far_label(void)
+{
+    const CpCanvasRect map = {0, 0, 600, 400};
+    const CpCanvasRect small = {300, 200, 306, 206};
+    const CpCanvasRect around = {262, 182, 344, 224};
+    cp_view_labels_start(&labels, map);
+    for (int i = 0; i < 40; ++i) {
+        cp_view_labels_avoid(&labels, around);
+    }
+    check(add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, small, "U1"), "far label");
+    const CpViewLabel *label = &labels.items[0];
+    check(label->leader && !boxes_overlap(label->box, small), "line to the object");
+    check(!add_label(CP_VIEW_LABEL_NET, CP_VIEW_PLACE_FAR, small, "\xE4\xB8\xAD")
+          && labels.missing[CP_VIEW_LABEL_NET] == 1U, "name with unknown letters");
+    cp_view_labels_miss(&labels, CP_VIEW_LABEL_NET);
+    check(labels.missing[CP_VIEW_LABEL_NET] == 2U, "object without a place");
+    check(cp_canvas_start(&canvas, 600, 400, black), "picture for labels");
+    cp_view_labels_draw(&labels, &canvas);
+    size_t inside = 0U;
+    size_t outside = 0U;
+    for (int32_t i = 0; i < 240000; ++i) {
+        int32_t x = i % 600;
+        int32_t y = i / 600;
+        if (cp_canvas_pixel(&canvas, x, y).red > 100U) {
+            bool in = (bool)(x >= label->box.left && x < label->box.right
+                             && y >= label->box.top && y < label->box.bottom);
+            inside += in ? 1U : 0U;
+            outside += in ? 0U : 1U;
+        }
+    }
+    check(inside > 10U && outside > 5U, "letters and the line to the object");
+}
+
+/* Each platform and compiler makes the same pixels. */
+static void test_same_pixels(void)
+{
+    const CpCanvasRect map = {0, 0, 200, 150};
+    const CpCanvasRect part = {60, 60, 90, 80};
+    const CpCanvasPoint arc[3] = {at(20.3, 110.7), at(70.1, 140.2), at(131.9, 101.4)};
+    const CpCanvasColour copper = {200U, 60U, 40U, 180U};
+    uint64_t hash = 14695981039346656037ULL;
+    fresh();
+    (void)cp_canvas_circle(&canvas, at(40.7, 33.1), 1213);
+    (void)cp_canvas_line(&canvas, at(12.4, 9.9), at(171.3, 88.6), 143);
+    (void)cp_canvas_arc(&canvas, arc, 177);
+    cp_canvas_paint(&canvas, copper);
+    (void)cp_canvas_ring(&canvas, at(150.5, 40.25), 611, 899);
+    cp_canvas_paint(&canvas, white);
+    cp_view_labels_start(&labels, map);
+    (void)add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, part, "R12 10k\xCE\xA9");
+    (void)add_label(CP_VIEW_LABEL_NET, CP_VIEW_PLACE_NEAR, part, "~{RST}_3V3");
+    cp_view_labels_draw(&labels, &canvas);
+    for (int32_t i = 0; i < 30000; ++i) {
+        CpCanvasColour colour = cp_canvas_pixel(&canvas, i % 200, i / 200);
+        const uint8_t bytes[3] = {colour.red, colour.green, colour.blue};
+        for (size_t k = 0U; k < 3U; ++k) {
+            hash = (hash ^ bytes[k]) * 1099511628211ULL;
+        }
+    }
+    if (hash != 0x473CB188CC7502C2ULL) {
+        failures++;
+        printf("FAIL the pixels have the hash 0x%016llX\n", (unsigned long long)hash);
+    }
+}
+
 /* ---- Scale --------------------------------------------------------------- */
 
 static void check_frame(CpViewArea wanted, int32_t size)
@@ -656,6 +776,22 @@ static void check_frame(CpViewArea wanted, int32_t size)
     int64_t error = across > down ? across - down : down - across;
     int64_t side = (wanted.right - wanted.left) + (wanted.bottom - wanted.top);
     check(error <= 2 * side, "same scale in both directions");
+}
+
+/* Known positions, calculated from the text of a picture: x = left + (px - 52)
+ * times the size of a pixel. */
+static void test_known_place(void)
+{
+    const CpViewArea wanted = {0, 0, 97200000, 48600000};
+    CpViewFrame frame;
+    check(cp_view_frame_fit(&frame, &wanted, 1024), "frame of a known size");
+    const CpBoardPoint corner = {0, 0};
+    const CpBoardPoint middle = {48600000, 24300000};
+    CpCanvasPoint a = cp_view_point(&frame, corner);
+    CpCanvasPoint b = cp_view_point(&frame, middle);
+    check(cp_view_pixel_pm(&frame) == 100000000 && a.x == 52 * U && a.y == 0
+          && b.x == (52 + 486) * U && b.y == 243 * U && cp_view_length(&frame, 1000000) == 10 * U,
+          "known positions");
 }
 
 static void test_frames(void)
@@ -693,11 +829,16 @@ int main(void)
     test_polygon_holes();
     test_seams_and_clips();
     test_random_arcs();
+    test_short_lines();
+    test_work_limit();
     test_paint();
     test_letters();
     test_text();
     test_label_places();
     test_label_rules();
+    test_far_label();
+    test_same_pixels();
+    test_known_place();
     test_frames();
     if (failures > 0) {
         printf("%d checks failed\n", failures);

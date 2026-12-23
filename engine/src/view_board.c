@@ -2,12 +2,14 @@
 #include "text.h"
 #include "view_draw.h"
 #include "view_names.h"
+#include "view_ring.h"
 
 enum {
     OPACITY_ZONE = 110,
     OPACITY_NEAR = 235,
     OPACITY_FAR = 165,
-    INNER_COLOURS = 6
+    INNER_COLOURS = 6,
+    INNER_SHADES = 5
 };
 
 /* The current step of the drawing. subject is true while the subject of the
@@ -16,6 +18,7 @@ typedef struct {
     CpCanvas *canvas;
     const CpViewScene *scene;
     const CpBoardIndex *index;
+    const CpViewMarks *marks;
     CpViewSource source;
     bool subject;
     bool dim;
@@ -30,6 +33,13 @@ static const CpCanvasColour colour_silk = {200U, 214U, 214U, 110U};
 static const CpCanvasColour colour_rule = {226U, 70U, 214U, 200U};
 static const CpCanvasColour colour_subject = {255U, 220U, 60U, 255U};
 
+/* Mix a colour with white (light) and black, in percent. */
+static uint8_t shaded(uint8_t value, unsigned int dark, unsigned int light)
+{
+    unsigned int part = ((unsigned int)value * (100U - dark - light)) + (255U * light);
+    return (uint8_t)(part / 100U);
+}
+
 CpCanvasColour cp_view_layer_colour(const CpBoardIndex *index, CpBoardLayer layer)
 {
     static const CpCanvasColour top = {206U, 58U, 58U, 255U};
@@ -38,13 +48,22 @@ CpCanvasColour cp_view_layer_colour(const CpBoardIndex *index, CpBoardLayer laye
         {112U, 190U, 112U, 255U}, {212U, 128U, 40U, 255U}, {64U, 190U, 190U, 255U},
         {214U, 96U, 144U, 255U}, {160U, 142U, 214U, 255U}, {176U, 176U, 84U, 255U}
     };
+    /* After six inner layers, the same colours in another shade. */
+    static const uint8_t dark[INNER_SHADES] = {0U, 45U, 0U, 30U, 65U};
+    static const uint8_t light[INNER_SHADES] = {0U, 0U, 55U, 30U, 0U};
     if (layer == 0U) {
         return top;
     }
     if ((uint32_t)layer + 1U == index->copper_count) {
         return bottom;
     }
-    return inner[(size_t)(layer - 1U) % (size_t)INNER_COLOURS];
+    size_t row = (size_t)layer - 1U;
+    size_t shade = (row / (size_t)INNER_COLOURS) % (size_t)INNER_SHADES;
+    CpCanvasColour colour = inner[row % (size_t)INNER_COLOURS];
+    colour.red = shaded(colour.red, dark[shade], light[shade]);
+    colour.green = shaded(colour.green, dark[shade], light[shade]);
+    colour.blue = shaded(colour.blue, dark[shade], light[shade]);
+    return colour;
 }
 
 /* Paint the mask. Objects that are not the subject are dim. */
@@ -87,13 +106,20 @@ static void draw_zones(const Painter *painter, CpBoardLayer layer)
     paint(painter, cp_view_layer_colour(index, layer), (unsigned int)OPACITY_ZONE);
 }
 
-/* Rule areas, and zones that KiCad did not fill, have only an outline. */
+/* A rule area, or a zone without filled copper on a shown layer, has an
+ * outline. */
+static bool needs_outline(const Painter *painter, const CpBoardZone *zone)
+{
+    CpBoardLayerSet unfilled = cp_view_unfilled(painter->scene, painter->index, zone);
+    return (bool)(zone->rule_area || cp_board_layer_overlap(unfilled, painter->scene->copper));
+}
+
 static void draw_zone_outlines(const Painter *painter, bool rule_areas)
 {
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.zones; ++i) {
         const CpBoardZone *zone = &index->zones[i];
-        if (zone->rule_area != rule_areas || (!rule_areas && zone->fill_count > 0U)
+        if (zone->rule_area != rule_areas || !needs_outline(painter, zone)
             || !cp_board_layer_overlap(zone->layers, painter->scene->copper)
             || !belongs(painter, CP_BOARD_KIND_ZONE, i, zone->box)) {
             continue;
@@ -135,52 +161,26 @@ static void draw_tracks(const Painter *painter, CpBoardLayer layer)
     }
 }
 
-/* True when a track, via or other pad of the net touches a box on a layer. */
-static bool net_touches(const CpBoardIndex *index, uint32_t net, CpBoardRef self,
-                        const CpBoardCopper *copper, CpBoardLayer layer)
-{
-    if (net == CP_BOARD_NONE) {
-        return false;
-    }
-    const CpBoardNet *record = &index->nets[net];
-    for (uint32_t i = 0U; i < record->item_count; ++i) {
-        CpBoardRef ref = index->net_items[record->first_item + i];
-        CpBoardFacts facts;
-        bool other = (bool)(ref.kind != self.kind || ref.index != self.index);
-        if (other && ref.kind != CP_BOARD_KIND_ZONE && cp_board_facts(index, ref, &facts)
-            && cp_board_layer_has(facts.layers, layer)
-            && facts.box.min.x <= copper->box.max.x && facts.box.max.x >= copper->box.min.x
-            && facts.box.min.y <= copper->box.max.y && facts.box.max.y >= copper->box.min.y) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* The copper that a pad or via has on a layer, or NULL. */
-static const CpBoardCopper *real_copper(const CpBoardIndex *index, CpBoardRef ref,
-                                        uint32_t net, CpBoardLayer layer)
+static const CpBoardCopper *real_copper(const Painter *painter, CpBoardRef ref,
+                                        CpBoardLayer layer)
 {
-    CpBoardCopperState state = cp_board_copper_state(index, ref, layer);
-    const CpBoardCopper *copper = cp_board_copper_at(index, ref, layer);
-    if (state == CP_BOARD_COPPER_NONE || copper == NULL
-        || (state == CP_BOARD_COPPER_IF_CONNECTED
-            && !net_touches(index, net, ref, copper, layer))) {
-        return NULL;
-    }
+    uint64_t steps = 0U;
+    const CpBoardCopper *copper = cp_canvas_too_much_work(painter->canvas) ? NULL
+        : cp_view_ring(painter->index, painter->marks, ref, layer, &steps);
+    cp_canvas_add_work(painter->canvas, steps);
     return copper;
 }
 
 /* The nearest shown layer where a pad or via has copper. */
-static const CpBoardCopper *nearest_copper(const Painter *painter, CpBoardRef ref,
-                                           uint32_t net)
+static const CpBoardCopper *nearest_copper(const Painter *painter, CpBoardRef ref)
 {
     uint32_t count = painter->index->copper_count;
     const CpBoardCopper *copper = NULL;
     for (uint32_t i = 0U; i < count && copper == NULL; ++i) {
         CpBoardLayer layer = (CpBoardLayer)(painter->scene->bottom_first ? count - 1U - i : i);
         if (cp_board_layer_has(painter->scene->copper, layer)) {
-            copper = real_copper(painter->index, ref, net, layer);
+            copper = real_copper(painter, ref, layer);
         }
     }
     return copper;
@@ -195,17 +195,17 @@ static void draw_flat_pads(const Painter *painter, CpBoardLayer layer)
         if (pad->drill.x > 0 || !belongs(painter, CP_BOARD_KIND_PAD, i, pad->box)) {
             continue;
         }
-        const CpBoardCopper *copper = real_copper(index, ref, pad->net, layer);
+        const CpBoardCopper *copper = real_copper(painter, ref, layer);
         if (copper != NULL) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, pad->angle);
         }
     }
 }
 
-static void draw_copper_layer(const Painter *painter, CpBoardLayer layer, bool near)
+static void draw_copper_layer(const Painter *painter, CpBoardLayer layer, bool front)
 {
     CpCanvasColour colour = cp_view_layer_colour(painter->index, layer);
-    unsigned int opacity = near || painter->subject ? (unsigned int)OPACITY_NEAR
+    unsigned int opacity = front || painter->subject ? (unsigned int)OPACITY_NEAR
         : (unsigned int)OPACITY_FAR;
     draw_zones(painter, layer);
     draw_tracks(painter, layer);
@@ -214,9 +214,9 @@ static void draw_copper_layer(const Painter *painter, CpBoardLayer layer, bool n
     paint(painter, colour, opacity);
 }
 
-/* Draw the copper of each pad with a hole, or of each via, and then its hole.
- * The hole of a pad without copper gets a ring, so that it is visible. */
-static void draw_drilled_pads(const Painter *painter, bool holes)
+/* Draw the copper of each pad with a hole. The hole of a pad without copper
+ * gets a ring, so that it is visible. */
+static void draw_drilled_pads(const Painter *painter)
 {
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.pads; ++i) {
@@ -225,10 +225,8 @@ static void draw_drilled_pads(const Painter *painter, bool holes)
         if (pad->drill.x <= 0 || !belongs(painter, CP_BOARD_KIND_PAD, i, pad->box)) {
             continue;
         }
-        const CpBoardCopper *copper = nearest_copper(painter, ref, pad->net);
-        if (holes) {
-            cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, 0);
-        } else if (copper != NULL) {
+        const CpBoardCopper *copper = nearest_copper(painter, ref);
+        if (copper != NULL) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, pad->angle);
         } else {
             cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, CP_CANVAS_UNIT);
@@ -236,21 +234,38 @@ static void draw_drilled_pads(const Painter *painter, bool holes)
     }
 }
 
-static void draw_vias(const Painter *painter, bool holes)
+static bool via_belongs(const Painter *painter, uint32_t at)
+{
+    const CpBoardVia *via = &painter->index->vias[at];
+    return (bool)(cp_board_layer_overlap(via->layers, painter->scene->copper)
+                  && belongs(painter, CP_BOARD_KIND_VIA, at, via->box));
+}
+
+static void draw_vias(const Painter *painter)
 {
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.vias; ++i) {
-        const CpBoardVia *via = &index->vias[i];
         const CpBoardRef ref = {CP_BOARD_KIND_VIA, i};
-        if (!cp_board_layer_overlap(via->layers, painter->scene->copper)
-            || !belongs(painter, CP_BOARD_KIND_VIA, i, via->box)) {
-            continue;
-        }
-        const CpBoardCopper *copper = nearest_copper(painter, ref, via->net);
-        if (holes) {
-            cp_view_draw_via_hole(painter->canvas, &painter->source, via);
-        } else if (copper != NULL) {
+        const CpBoardCopper *copper = via_belongs(painter, i)
+            ? nearest_copper(painter, ref) : NULL;
+        if (copper != NULL) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, 0.0);
+        }
+    }
+}
+
+static void draw_holes(const Painter *painter)
+{
+    const CpBoardIndex *index = painter->index;
+    for (uint32_t i = 0U; i < index->counts.vias; ++i) {
+        if (via_belongs(painter, i)) {
+            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i]);
+        }
+    }
+    for (uint32_t i = 0U; i < index->counts.pads; ++i) {
+        const CpBoardPad *pad = &index->pads[i];
+        if (pad->drill.x > 0 && belongs(painter, CP_BOARD_KIND_PAD, i, pad->box)) {
+            cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, 0);
         }
     }
 }
@@ -264,12 +279,11 @@ static void draw_copper(const Painter *painter)
             draw_copper_layer(painter, (CpBoardLayer)row, (bool)(i == 1U));
         }
     }
-    draw_vias(painter, false);
+    draw_vias(painter);
     paint(painter, colour_via, 255U);
-    draw_drilled_pads(painter, false);
+    draw_drilled_pads(painter);
     paint(painter, colour_plated, 255U);
-    draw_vias(painter, true);
-    draw_drilled_pads(painter, true);
+    draw_holes(painter);
     paint(painter, colour_hole, 255U);
     draw_zone_outlines(painter, false);
     draw_zone_outlines(painter, true);
@@ -284,9 +298,13 @@ static void draw_line_layer(Painter *painter, CpBoardLayer layer, CpCanvasColour
     paint(painter, colour, colour.opacity);
 }
 
-/* A frame around a box of the board, for the subject of the picture. */
+/* A frame around a box of the board, for the subject of the picture. An object
+ * without a position has no frame. */
 static void draw_frame(CpCanvas *canvas, CpCanvasRect box)
 {
+    if (box.left >= box.right || box.top >= box.bottom) {
+        return;
+    }
     const int32_t space = 3 * CP_CANVAS_UNIT;
     int32_t left = (box.left * CP_CANVAS_UNIT) - space;
     int32_t top = (box.top * CP_CANVAS_UNIT) - space;
@@ -297,6 +315,21 @@ static void draw_frame(CpCanvas *canvas, CpCanvasRect box)
         (void)cp_canvas_line(canvas, corners[i], corners[(i + 1U) % 4U], CP_CANVAS_UNIT);
     }
     cp_canvas_paint(canvas, colour_subject);
+}
+
+/* Selected shapes on layers that a picture normally does not have, for example
+ * a courtyard. */
+static void draw_selected_shapes(const Painter *painter)
+{
+    const CpViewScene *scene = painter->scene;
+    for (size_t i = 0U; i < scene->object_count; ++i) {
+        if (scene->objects[i].kind == CP_BOARD_KIND_SHAPE
+            && !cp_view_shows(scene, painter->index, scene->objects[i])) {
+            cp_view_draw_shape(painter->canvas, &painter->source,
+                               &painter->index->shapes[scene->objects[i].index]);
+        }
+    }
+    cp_canvas_paint(painter->canvas, colour_subject);
 }
 
 static void draw_subject_frames(const Painter *painter)
@@ -330,7 +363,10 @@ bool cp_view_render(CpView *view, const CpBoardIndex *index,
             "The picture has an invalid size.", "Report this problem.");
         return false;
     }
-    Painter painter = {&view->canvas, scene, index, {index, frame}, false,
+    uint64_t steps = 0U;
+    cp_view_marks_make(&view->marks, index, &steps);
+    cp_canvas_add_work(&view->canvas, steps);
+    Painter painter = {&view->canvas, scene, index, &view->marks, {index, frame}, false,
                        (bool)(scene->crop == CP_VIEW_NET || scene->crop == CP_VIEW_OBJECTS)};
     draw_copper(&painter);
     painter.subject = true;
@@ -343,8 +379,21 @@ bool cp_view_render(CpView *view, const CpBoardIndex *index,
     if (scene->edge != CP_BOARD_NO_LAYER) {
         draw_line_layer(&painter, scene->edge, colour_edge);
     }
+    draw_selected_shapes(&painter);
     draw_subject_frames(&painter);
     cp_view_names_draw(view, index);
+    if (cp_canvas_too_much_work(&view->canvas)) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "The area has too many large objects for one picture.",
+            "Use a smaller area, fewer layers or a smaller size.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_view_encode(CpView *view, CpError *error)
+{
+    const CpViewFrame *frame = &view->scene.frame;
     CpPngPixels pixels = {view->canvas.rows, sizeof view->canvas.rows,
                           (uint32_t)frame->width, (uint32_t)frame->height};
     if (!cp_png_write(&pixels, &view->compressor, view->file, sizeof view->file,

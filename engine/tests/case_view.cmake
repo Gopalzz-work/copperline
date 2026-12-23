@@ -73,24 +73,26 @@ function(cp_picture name width height hash)
 endfunction()
 
 # The complete board. The text has every object of the board file.
-cp_picture(board 1024 790 "fnv1a64:42ca13a5a5295e8e")
+cp_picture(board 1024 790 "fnv1a64:fc4128046f6c1777")
 cp_json_assert_eq("${out}" "inspect view" "operation" "operation")
 cp_json_assert_match("${out}" "^fnv1a64:[0-9a-f]+$" "board hash" "board" "hash")
 cp_json_assert_type("${out}" "NULL" "the only page" "text" "next_line")
 foreach(fact
-    "Names on the picture: 3 parts, 8 pins, 3 nets.\n"
-    "In the area: 3 parts, 8 pins, 4 tracks, 1 via, 2 zones.\n"
-    "Board outline: 1 shape, box (99.95, 99.95) to (140.05, 130.05)"
-    "Part R1 10k: top, at (108, 110), angle 0, 2 pins. Pins: 1 VIN (106.5, 110); 2 ~{OUT} (109.5, 110)"
-    "Part U1 LDO: bottom, at (128, 112), angle 90, 4 pins. Pins: 1 ~{OUT} (126, 114); 2 GND (126, 112); 3 VIN (126, 110); 4 GND (130, 112)"
-    "Part J1 CONN: top, at (106, 122), angle 0, 2 pins. Pins: 1 VIN (106, 122); 2 GND (108.54, 122)"
-    "Net GND: 3 pins, 0 tracks, 0 vias, 2 zones in the area; 0 pins outside."
-    "Track ~{OUT} F.Cu width 0.4: (109.5, 110) to (118, 110)"
-    "Track ~{OUT} B.Cu width 0.4: (118, 110) to (122, 114)"
-    "Track VIN F.Cu width 0.4: (106.5, 110) to (106, 122)"
-    "Via ~{OUT} at (118, 110) size 1 hole 0.5 F.Cu to B.Cu"
-    "Zone GND on B.Cu, box (107, 117) to (136, 128), filled\n"
-    "Zone GND on F.Cu, box (112, 117) to (136, 128), not filled: only its outline is drawn\n")
+    "Names on the picture: 4 parts, 10 pins, 3 nets.\n"
+    "In the area: 4 parts, 10 pins, 4 tracks, 1 via, 2 zones, 0 copper shapes.\n"
+    "Board outline: rectangle (100, 100) to (140, 130)\n"
+    "Part R1 10k: top, at (108, 110), angle 0, box (105.8, 109.1) to (110.2, 110.9), 2 pins. Pins: 1 VIN (106.5, 110); 2 ~{OUT} (109.5, 110)\n"
+    "Part U1 LDO: bottom, at (128, 112), angle 90, box (125.2, 109.5) to (130.8, 114.5), 4 pins. Pins: 1 ~{OUT} (126, 114); 2 GND (126, 112); 3 VIN (126, 110); 4 GND (130, 112)\n"
+    "Part J1 CONN: top, at (106, 122), angle 0, box (105, 121) to (109.54, 123), 2 pins. Pins: 1 VIN (106, 122); 2 GND (108.54, 122)\n"
+    "Part R2 0R: top, at (134, 122), angle 30, box "
+    "Net GND: 4 pins, 0 tracks, 0 vias, 2 zones on the picture; 0 other pins.\n"
+    "Track ~{OUT} F.Cu width 0.4: (109.5, 110) to (118, 110)\n"
+    "Track ~{OUT} B.Cu width 0.4: (118, 110) to (122, 114)\n"
+    "Track ~{OUT} B.Cu width 0.4: (122, 114) to (126, 114)\n"
+    "Track VIN F.Cu width 0.4: (106.5, 110) to (106, 122)\n"
+    "Via ~{OUT} at (118, 110) size 1 hole 0.5 F.Cu to B.Cu\n"
+    "Zone GND on B.Cu; filled; outline rectangle (107, 117) to (136, 128)\n"
+    "Zone GND on F.Cu; no filled copper on F.Cu, so the picture has its outline; outline rectangle (112, 117) to (136, 128)\n")
   cp_view_has("${fact}" "board")
 endforeach()
 
@@ -103,14 +105,20 @@ cp_expect_error("${res}" "${out}" 2 invalid_input destination_exists "an existin
 cp_assert_file_equal("${base}/out/board.png" "${base}/out/again.png" "the existing picture")
 
 # A part on the bottom side is drawn from the bottom side.
-cp_picture(part 1024 945 "fnv1a64:5c115a72cbedd8c7" --part U1)
+cp_picture(part 1024 945 "fnv1a64:00f809d063f1a1a1" --part U1)
 cp_view_has("Bottom side over the other layers" "part")
 cp_view_has("Subject: part U1." "part")
 cp_view_has("In the area: 1 part, 4 pins" "part")
+cp_view_has("Pads of U1, 1 to 3: rectangle 1 x 1.6, angle 90, on B.Cu\n" "part")
+cp_view_has("Pads of U1, 4: oval 3.6 x 1.6, angle 90, on B.Cu\n" "part")
 cp_view_has_not("Part R1" "part")
 
+# A part with an angle. Each platform must make the same picture.
+cp_picture(turned 1024 849 "fnv1a64:6b4d1aca758aa69b" --part R2)
+cp_view_has("Pads of R2, 1: round rectangle 1.4 x 1.8, angle 52.5, on F.Cu\n" "turned")
+
 # A net shows all its objects. The subject is before the other objects.
-cp_picture(net 1024 561 "fnv1a64:50d931ba8841b241" --net "~{OUT}")
+cp_picture(net 1024 561 "fnv1a64:32d5f06fd6e3577d" --net "~{OUT}")
 cp_view_has("Subject: net ~{OUT}. Other objects are dim." "net")
 cp_view_has("All pins of this net: R1.2 U1.1" "net")
 string(FIND "${text}" "Net ~{OUT}:" subject)
@@ -120,34 +128,34 @@ if(NOT subject LESS other)
 endif()
 
 # An area shows only its objects.
-cp_picture(area 1024 528 "fnv1a64:e244aae475fd4229" --area "104,107,12,6")
+cp_picture(area 1024 528 "fnv1a64:a60c6b5bf9a987d7" --area "104,107,12,6")
 cp_view_has("Board area: x 104 to 116 mm, y 107 to 113 mm." "area")
-cp_view_has("In the area: 1 part, 2 pins, 2 tracks, 0 vias, 0 zones." "area")
-cp_view_has("Net VIN: 1 pin, 1 track, 0 vias, 0 zones in the area; 2 pins outside." "area")
+cp_view_has("In the area: 1 part, 2 pins, 2 tracks, 0 vias, 0 zones, 0 copper shapes." "area")
+cp_view_has("Net VIN: 1 pin, 1 track, 0 vias, 0 zones on the picture; 3 other pins." "area")
 cp_view_has_not("Part U1" "area")
 
 # A finding: its objects by UUID, with its message.
-cp_picture(finding 1024 1014 "fnv1a64:32285493a0eec7e6" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
+cp_picture(finding 1024 1014 "fnv1a64:480e8b390ce35bc5" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
   --note "Tracks are too near")
 cp_view_has("Subject: Tracks are too near. Other objects are dim." "finding")
 cp_view_has("Via ~{OUT} at (118, 110)" "finding")
 
 # Select layers, a side and a size.
-cp_picture(layer 640 495 "fnv1a64:e7c2aabfd2284875" --layers B.Cu --side bottom --size 640)
+cp_picture(layer 640 495 "fnv1a64:ac108a057803ba33" --layers B.Cu --side bottom --size 640)
 cp_view_has("Copper layers: B.Cu." "layer")
 cp_view_has_not(" F.Cu width" "layer")
 
 # Without an output there is a text but no picture file.
 cp_view("${board}")
 cp_assert_eq("${res}" "0" "only the text (${out})")
-cp_json_assert_type("${out}" "NULL" "no picture file" "picture" "file")
+cp_json_assert_type("${out}" "NULL" "no picture file" "picture")
 
 # All pages together have each line one time.
 file(READ "${board}" long)
 string(FIND "${long}" "\t(embedded_fonts no)\n)" end REVERSE)
 string(SUBSTRING "${long}" 0 ${end} long)
 foreach(row RANGE 100 299)
-  string(APPEND long "\t(segment\n\t\t(start 112 ${row}.5)\n\t\t(end 113 ${row}.5)\n\t\t(width 0.2)\n"
+  string(APPEND long "\t(segment\n\t\t(start 112 101.${row}5)\n\t\t(end 113 101.${row}5)\n\t\t(width 0.2)\n"
     "\t\t(layer \"F.Cu\")\n\t\t(net \"VIN\")\n\t\t(uuid \"59000000-0000-4000-9000-000000000${row}\")\n\t)\n")
 endforeach()
 file(WRITE "${base}/long.kicad_pcb" "${long}\t(embedded_fonts no)\n)\n")
@@ -181,7 +189,7 @@ if(NOT next STREQUAL "" OR pages LESS 3)
   cp_fail("${pages} pages, next line '${next}'")
 endif()
 foreach(row RANGE 100 299)
-  string(REGEX MATCHALL "Track VIN F.Cu width 0.2: \\(112, ${row}.5\\) to \\(113, ${row}.5\\)\n" found "${all}")
+  string(REGEX MATCHALL "Track VIN F.Cu width 0.2: \\(112, 101.${row}5\\) to \\(113, 101.${row}5\\)\n" found "${all}")
   list(LENGTH found count)
   cp_assert_eq("${count}" "1" "track ${row} in the pages")
 endforeach()
@@ -210,8 +218,17 @@ cp_refused(usage "an area with three numbers" --area 1,2,3)
 cp_refused(usage "an area without a width" --area 1,2,0,4)
 cp_refused(usage "a wrong side" --side left)
 cp_refused(usage "line 0" --line 0)
+cp_refused(usage "a line after the last line" --line 21)
+cp_refused(usage "an area at the limit" --area 2147.483637,0,1,1)
+cp_refused(usage "an area with a length outside the limit" --area 0,0,99999,1)
+string(REPEAT "1" 40 digits)
+cp_refused(usage "an area with a long text" --area "1.${digits},1.${digits},1.${digits},1.${digits}")
 cp_view("${board}" --output "${base}/missing/new.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a missing directory")
+# A path that is not possible is not an existing file.
+string(ASCII 195 169 letter)
+cp_view("${board}" --output "${base}/out/${letter}.png")
+cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a path with other letters")
 cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
 cp_json_assert_off("${out}" "a missing board" "ok")

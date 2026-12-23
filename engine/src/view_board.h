@@ -10,6 +10,7 @@
 #include "view_canvas.h"
 #include "view_frame.h"
 #include "view_label.h"
+#include "view_ring.h"
 
 /* A picture of one area of a board, with names. The same board and the same
  * request always give the same bytes. view_facts.h writes the same facts as
@@ -71,10 +72,12 @@ typedef struct {
     CpViewFrame frame;
 } CpViewScene;
 
-/* All storage for one picture. It is too large for the stack. */
+/* All storage for one picture. It is too large for the stack. file is only
+ * valid after cp_view_encode. */
 typedef struct {
     CpViewScene scene;
     CpViewLabels labels;
+    CpViewMarks marks;
     CpCanvas canvas;
     CpPngWork compressor;
     size_t file_size;
@@ -85,15 +88,28 @@ typedef struct {
 bool cp_view_scene_find(CpViewScene *scene, const CpBoardIndex *index,
                         const CpViewRequest *request, CpError *error);
 
-/* Find the area, draw it and write the PNG file to view->file. */
+/* Find the area and draw it. After this, cp_view_facts_write can write the
+ * text. */
 bool cp_view_render(CpView *view, const CpBoardIndex *index,
                     const CpViewRequest *request, CpError *error);
+/* Write the picture as a PNG file to view->file. Call it one time after
+ * cp_view_render, because it changes the pixels. */
+bool cp_view_encode(CpView *view, CpError *error);
+
+/* True when an object is in the area and on a layer of the picture. A pad or
+ * via must have one of the copper layers. The picture can have no copper for it,
+ * when KiCad removed the copper from the layer. */
+bool cp_view_shows(const CpViewScene *scene, const CpBoardIndex *index, CpBoardRef ref);
+
+/* The shown copper layers where a zone has no filled copper. */
+CpBoardLayerSet cp_view_unfilled(const CpViewScene *scene, const CpBoardIndex *index,
+                                 const CpBoardZone *zone);
 
 /* True when an object is the subject of the picture. */
 bool cp_view_is_subject(const CpViewScene *scene, const CpBoardIndex *index,
                         CpBoardRef ref);
 
-/* The colour of a copper layer. */
+/* The colour of a copper layer. Each layer of a board has a different one. */
 CpCanvasColour cp_view_layer_colour(const CpBoardIndex *index, CpBoardLayer layer);
 
 #endif
