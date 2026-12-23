@@ -95,6 +95,10 @@ sources=(
   engine/src/schem_source.c
   engine/src/schem_generate.c
   engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_check.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c

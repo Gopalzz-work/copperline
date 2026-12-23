@@ -94,6 +94,10 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_previous.c
   engine/src/schem_parts.c
   engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_check.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -400,7 +404,8 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
+      schematic-layout)
     string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
     add_executable(copperline-${_schematic_test}-tests
       engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
@@ -485,7 +490,8 @@ if(BUILD_TESTING)
   set_tests_properties(unit_part_library PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
-  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
+      schematic-layout)
     string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
