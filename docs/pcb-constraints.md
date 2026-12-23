@@ -33,7 +33,7 @@ copperline generate constraints fixtures/constraints/nominal.constraints.json \
 | `<project>.kicad_dru` | The custom rules. |
 | `copperline-constraints.json` | The report. |
 
-Copy the first two files into the project directory, and then open the project in KiCad 10. Do this before you change the project settings. Draw the outline of a new board before the first design rule check. KiCad 10.0.8 stops without a report if a board has creepage rules and no outline. The command refuses a project file that changed after its generation, because the new file would remove those changes. It also refuses a project that has a custom rule file.
+Copy the first two files into the project directory, and then open the project in KiCad 10. Do this before you change the project settings. Draw the outline of a new board before the first design rule check. KiCad 10.0.8 and 10.0.9 can stop without a report if a board has creepage rules and no outline. The command refuses a project file that changed after its generation, because the new file would remove those changes. It also refuses a project that has a custom rule file.
 
 Copperline does not merge the result with settings or rules that a person wrote.
 
@@ -217,12 +217,12 @@ Each result has `verification`, which gives the name of its KiCad rule. The desi
 
 A track below the minimum is an error. A track between the minimum and the default is not an error, because the default is only for the router.
 
-These properties of KiCad 10.0.8 give the form of the files:
+These properties of KiCad 10 give the form of the files:
 
 - The last rule that applies to an object has priority. Thus a general rule is before a specific one, and of two length limits for one net the smaller one is last. Rules that you add later can hide these rules.
 - A custom rule hides the clearance of the net class. The net classes give only defaults. All limits are rules.
 - A pad or a footprint can have its own clearance. KiCad then uses that value in place of the clearance rule, and it shows no violation. The creepage rule still applies. Some footprints of the KiCad libraries have such a value. Examine the clearance of each selected footprint.
-- One error in the file disables all rules without a message. Do a design rule check on a board with a known violation after each manual change.
+- One error in the file disables rules without a message. An error of the form disables all of them, and an incorrect condition can disable a part of them. Do a design rule check on a board with a known violation after each manual change.
 - The class of a net comes from a pattern of its name. The pattern has an escape for each special character, so it applies to one name.
 - A rule for one net (`track_length`, `skew`, `via_count`) compares names without the case of the letters, and `*` and `?` are wildcards. The command refuses names that are not clear there.
 

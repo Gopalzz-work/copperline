@@ -344,7 +344,7 @@ bool cp_pcb_write_rules(const CpPcbRun *run, CpText *out)
         "# Copperline made these rules from a constraint model. The file\n"
         "# copperline-constraints.json has the source of each value.\n"
         "# The last rule that applies has priority. After one error in this file\n"
-        "# KiCad ignores all of its rules without a message.\n");
+        "# KiCad ignores all or some of its rules without a message.\n");
     process_rules(run, out);
     cp_text_add(out,
         "(rule \"copperline no net class\"\n  (severity error)\n"

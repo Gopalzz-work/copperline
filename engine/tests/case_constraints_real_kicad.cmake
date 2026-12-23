@@ -224,6 +224,21 @@ check_board(without-rules found kicad_dru)
 string(FIND "${found}" "0.609729" at)
 cp_assert_eq("${at}" "-1" "the net class alone has no minimum width")
 
+# One error in the file disables the width of the class without a message.
+file(COPY_FILE "${base}/rules/${name}.kicad_dru" "${base}/correct.kicad_dru")
+file(READ "${base}/correct.kicad_dru" text)
+function(damaged label rule)
+  file(WRITE "${base}/rules/${name}.kicad_dru" "${text}(rule \"added\" ${rule}\n")
+  check_board(damaged-${label} found)
+  if("${found}" MATCHES "copperline width POWER")
+    cp_fail("The rules stay active after an error: ${label}")
+  endif()
+endfunction()
+damaged(name "(constraint unknown (min 1mm)))")
+damaged(bracket "(constraint clearance (min 1mm))")
+damaged(condition "(condition \"A.Unknown == 1\") (constraint clearance (min 1mm)))")
+file(COPY_FILE "${base}/correct.kicad_dru" "${base}/rules/${name}.kicad_dru")
+
 # Each pair of classes. The gap is 0.15 mm next to POWER and 0.11 mm for the
 # others. The second value is above the clearance of the process and below the
 # creepage distance. Widths and gaps are in micrometres.
