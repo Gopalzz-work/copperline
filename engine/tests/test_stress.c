@@ -743,6 +743,8 @@ static const Rule g_path_rules[] = {
       {CIRCUIT, "\"p_c1_2\"]", "n_gnd", "n_fb"},
       {RAILS, "\"id\": \"host-tx\"", "\"max\": 3.4", "\"max\": 5.8"}},
      {{"fault:feedback-open/c_u1.4/worst_case", PASS, "", "5.8 V", "0.2 V"},
+      {"fault:feedback-open/c_u2.3/worst_case", PASS, "", "5.8 V", "0.2 V"},
+      {"short_circuit:feedback-open/c_j1.3/worst_case", OPEN, "no_current_limit", NULL, NULL},
       {"fault:feedback-open/c_u2.1/worst_case", PASS, "", "5.8 V", "0.2 V"}}},
     {"a pull-up without its supply",
      {{RAILS, "\"id\": \"irq-pull-up\"", "\"supply_pin\": \"1\", ", ""}},
@@ -825,11 +827,11 @@ static const Rule g_gap_rules[] = {
     {"a short behind a series part",
      {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_u3\""}},
      {{"short_circuit:logic-rail-short/c_u3/worst_case", PASS, "", "0.45 A", "0.15 A"},
-      {"short_circuit:logic-rail-short/c_fb1/worst_case", FAIL, "short_circuit_current", "0.45 A", "-0.25 A"}}},
+      {"short_circuit:logic-rail-short/c_fb1.2/worst_case", FAIL, "short_circuit_current", "0.45 A", "-0.25 A"}}},
     {"a series part without a current limit",
      {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_u3\""},
       {MODEL, "\"id\": \"filter\", \"components\": [\"c_fb1\"], \"voltage\"", "\"limit\": {\"cases\": [\"nominal\", \"worst_case\"], \"rating\": {\"list\": \"recommended\", \"parameter\": \"rated current\", \"conditions\": \"85 degC\"}}, ", ""}},
-     {{"short_circuit:logic-rail-short/c_fb1/worst_case", OPEN, "missing_limit", NULL, NULL}}},
+     {{"short_circuit:logic-rail-short/c_fb1.2/worst_case", OPEN, "missing_limit", NULL, NULL}}},
     {"a discharge on a series resistor",
      {{MODEL, "\"id\": \"host-esd\", \"kind\"", "\"c_j1\", \"pins\": [\"3\"]", "\"c_r1\", \"pins\": [\"2\"]"}},
      {{"fault:host-esd/c_u2.1/worst_case", FAIL, "exposed", "-8000 V", NULL}}},
@@ -842,6 +844,47 @@ static const Rule g_gap_rules[] = {
      {{"protection:host-esd/reverse-input/worst_case", OPEN, NULL, NULL, NULL},
       {"protection:host-esd/input-esd/worst_case", PASS, "", "8000 V", "7000 V"},
       {"fault:host-esd/c_u4.1/worst_case", FAIL, "exposed", "-8000 V", NULL}}}};
+
+/* Points of the third review. */
+static const Rule g_rare_rules[] = {
+    {"a value of one of two sources",
+     {{RAILS, "\"id\": \"ldo\"", "\"id\": \"ldo\"", "\"id\": \"second\", \"component\": \"c_u1\", \"kind\": \"external\", \"pins\": [\"4\"], \"evidence\": \"x\"}, {\"id\": \"ldo\""}},
+     {{"current:regulator/c_u1/worst_case", OPEN, "other_source", NULL, NULL},
+      {"temperature:regulator/c_u1/worst_case", OPEN, "other_source", NULL, NULL}}},
+    {"a value of the source of another part",
+     {{MODEL, "\"id\": \"polarity\", \"components\"", "\"source\": \"polarity\"", "\"source\": \"filter\""}},
+     {{"current:polarity/c_q1/worst_case", OPEN, "other_source", NULL, NULL}}},
+    {"a barrier without a stated input",
+     {{MODEL, "\"id\": \"reverse-input\"", "\"c_q1\"", "\"c_r1\""},
+      {MODEL, "\"id\": \"host-esd\", \"kind\"", "\"c_j1\", \"pins\": [\"3\"]", "\"c_r2\", \"pins\": [\"1\"]"}},
+     {{"fault:host-esd/c_u2.1/worst_case", OPEN, "barrier_without_input", NULL, NULL},
+      {"protection:host-esd/reverse-input/worst_case", OPEN, "barrier_without_input", NULL, NULL}}},
+    {"a barrier for both signs without a stated input",
+     {{MODEL, "\"id\": \"reverse-input\"", "\"c_q1\"", "\"c_r1\""},
+      {MODEL, "\"id\": \"host-esd\", \"kind\"", "\"c_j1\", \"pins\": [\"3\"]", "\"c_r2\", \"pins\": [\"1\"]"},
+      {MODEL, "\"id\": \"reverse-input\"", "\"min\": -20, \"max\": 0", "\"min\": -9000, \"max\": 9000"}},
+     {{"fault:host-esd/c_u2.1/worst_case", PASS, "", "-0.1 V", "0.2 V"}}},
+    {"a lost supply after a voltage",
+     {{CIRCUIT, "\"p_r4_1\"]", "n_v5", "n_vin"},
+      {CIRCUIT, "\"p_r4_2\"]", "n_gnd", "n_v3v3a"},
+      {CIRCUIT, "\"p_u3_3\"]", "n_irq", "n_host_tx"},
+      {RAILS, "\"id\": \"polarity\"", "\"c_q1\", \"kind\": \"pass\", \"pins\": [\"3\"]", "\"c_fb1\", \"kind\": \"pass\", \"pins\": [\"2\"]"},
+      {RAILS, "\"id\": \"filter\"", "\"c_fb1\", \"kind\": \"pass\", \"pins\": [\"2\"]", "\"c_q1\", \"kind\": \"pass\", \"pins\": [\"3\"]"}},
+     {{"fault:input-reversed/c_u3.1/worst_case", FAIL, "exposed", "-5.25 V", NULL},
+      {"back_power:input-reversed/c_u3.3/worst_case", PASS, "", "3.4 V", "0.2 V"}}},
+    {"a shorted resistor of the feedback",
+     {{MODEL, "\"id\": \"feedback-open\"", "\"kind\": \"open\", \"component\": \"c_r1\", \"pins\": [\"1\"]", "\"kind\": \"short\", \"component\": \"c_r1\", \"pins\": [\"1\", \"2\"]"}},
+     {{"fault:feedback-open/c_u1.4/worst_case", PASS, "", "5.25 V", "0.75 V"}}},
+    {"a supply below the rated range",
+     {{(FileId)(PARTS + 8), "\"supply voltage\"", "\"min\": 4.5", "\"min\": 5"}},
+     {{"voltage:driver/c_u4/worst_case", FAIL, "below_rating", "4.7 V", "-0.3 V"}}},
+    {"a stated range with two signs",
+     {{MODEL, "\"id\": \"polarity\"", "{\"cases\": [\"nominal\", \"worst_case\"], \"rating\": {\"list\": \"absolute_maximum\", \"parameter\": \"gate-source voltage\", \"conditions\": \"any\"}}", "{\"cases\": [\"nominal\", \"worst_case\"], \"min\": -9, \"max\": 9, \"unit\": \"V\", \"evidence\": \"x\"}"}},
+     {{"voltage:polarity/c_q1/worst_case", PASS, "", "5.25 V", "1.05 V"}}},
+    {"a negative current rating",
+     {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_u3\""},
+      {(FileId)(PARTS + 5), "\"rated current\"", "\"max\": 200", "\"max\": -200"}},
+     {{"short_circuit:logic-rail-short/c_fb1.2/worst_case", OPEN, "negative_limit", NULL, NULL}}}};
 
 static const Rule g_scope_rules[] = {
     {"a short that is not through the regulator",
@@ -1215,6 +1258,8 @@ int main(int argc, char **argv)
                    sizeof g_driver_rules / sizeof g_driver_rules[0]);
         test_rules(&state, g_gap_rules,
                    sizeof g_gap_rules / sizeof g_gap_rules[0]);
+        test_rules(&state, g_rare_rules,
+                   sizeof g_rare_rules / sizeof g_rare_rules[0]);
         test_rules(&state, g_scope_rules,
                    sizeof g_scope_rules / sizeof g_scope_rules[0]);
         test_refusals(&state);

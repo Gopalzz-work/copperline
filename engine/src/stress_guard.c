@@ -111,6 +111,36 @@ CpStressGuard cp_stress_clamp_state(const CpStressFault *f, int protection,
         ? settle(load) : CP_STRESS_GUARD_UNKNOWN;
 }
 
+/* The first source of the rail model in the component from an index, or
+ * CP_STRESS_NONE. */
+static int source_from(const CpStressFault *f, int component, size_t first) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    for (size_t i = first; i < r->model.count; ++i) {
+        const CpRailDeclaration *d = &r->model.items[i];
+        if (d->kind == CP_RAIL_DECL_SOURCE
+            && cp_rail_component(r, cp_rail_name(r, &d->components, 0U))
+                == component) {
+            return (int)i;
+        }
+    }
+    return CP_STRESS_NONE;
+}
+
+/* A source blocks only what arrives at its input. */
+static bool behind_source(const CpStressFault *f, int component, int net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    for (int i = source_from(f, component, 0U); i >= 0;
+         i = source_from(f, component, (size_t)i + 1U)) {
+        int pin = cp_rail_first_pin(r, i, &r->model.items[i].pins, 0U);
+        if (pin >= 0 && r->graph.pins[pin].net_index == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A barrier that blocks only negative voltages passes the others, and one that
  * blocks only voltages above a level passes those below it. Then only the outer
  * end of its range is a limit. A range on both sides of zero passes nothing. */
@@ -129,6 +159,14 @@ CpStressGuard cp_stress_barrier_state(const CpStressFault *f, int protection,
     if (good && (!cp_rail_subtract(range->low, blocks.low, &low)
                  || !cp_rail_subtract(blocks.high, range->high, &high))) {
         cp_stress_block(trace, CP_STRESS_CODE_OVERFLOW, f->fault->id);
+    }
+    /* Only a source of the rail model has a stated input. A part that blocks
+     * both signs does not need one. */
+    if (good && (blocks.low >= 0 || blocks.high <= 0)
+        && source_from(f, cp_stress_component(f->eval,
+               &f->eval->facts->model.items[protection], 0U), 0U) < 0) {
+        cp_stress_block(trace, CP_STRESS_CODE_BARRIER_INPUT,
+                        f->eval->facts->model.items[protection].id);
     }
     if (!good || trace->blocker_count != before) {
         return CP_STRESS_GUARD_UNKNOWN;
@@ -303,23 +341,6 @@ static void guard_result(const CpStressFault *f, int protection, int net, // NOL
                             : CP_STRESS_CODE_NOT_BLOCKED);
 }
 
-/* A source blocks only what arrives at its input. */
-static bool behind_source(const CpStressFault *f, int component, int net) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    const CpRailFacts *r = f->eval->rails.facts;
-    for (size_t i = 0U; i < r->model.count; ++i) {
-        const CpRailDeclaration *d = &r->model.items[i];
-        int pin = d->kind == CP_RAIL_DECL_SOURCE
-                && cp_rail_component(r, cp_rail_name(r, &d->components, 0U))
-                    == component
-            ? cp_rail_first_pin(r, (int)i, &d->pins, 0U) : CP_STRESS_NONE;
-        if (pin >= 0 && r->graph.pins[pin].net_index == net) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* True when the fault reaches the part from this net. */
 static bool guards_net(const CpStressFault *f, int component, int net, // NOLINT(bugprone-easily-swappable-parameters)
                        bool clamp)
@@ -377,7 +398,8 @@ static void series_result(const CpStressFault *f, int source, int net, // NOLINT
     int component = cp_rail_component(rails, cp_rail_name(
         rails, &rails->model.items[source].components, 0U));
     const CpStressKey key = {"short_circuit", f->fault->id,
-        cp_stress_component_id(e, component), "", f->point};
+        cp_stress_component_id(e, component),
+        cp_rail_name(rails, &rails->model.items[source].pins, 0U), f->point};
     CpStressRange current = {0, 0};
     int64_t limit = 0;
     CpStressResult *r = component == f->component

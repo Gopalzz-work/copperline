@@ -80,8 +80,9 @@ A number is as in the rail model: `cases`, then `value` or `min` and `max`, `uni
 | `thermal_resistance`, in K/W to the ambient | | | | yes |
 | `not_relevant`: the reason, and no other member | yes | yes | yes | yes |
 
-- `between` is the voltage of the first pin less that of the second. A signal has 0 V to its highest level. If the limit has a lowest value of zero or less, both ends are compared with their sign, so give the pins in the order of the rating. Without a lowest value, the check compares the larger distance from zero with the highest value. A limit with a negative highest value is `negative_limit`.
+- `between` is the voltage of the first pin less that of the second. A signal has 0 V to its highest level. If the limit has a lowest value, both ends are compared with their sign, so give the pins in the order of the rating. A lowest value above zero, such as that of a supply, gives `below_rating`, and the policy does not change it. With `applied`, the check compares only the highest value. Without a lowest value, the check compares the larger distance from zero with the highest value. A limit with a negative highest value is `negative_limit`.
 - Each part has one voltage comparison. For a second voltage, such as drain to source beside gate to source, use `withstands` or examine it separately.
+- `source` is for a part with one source. If the part has another source of the rail model, the result is `other_source`: state the current and the loss for all its sources with `applied`.
 - `source` takes the demand of the rail behind the source. The loss of a linear regulator is (highest input - lowest output) x current. The loss of a switching regulator is the output power x (1 - efficiency) / efficiency. The loss of a switch or a series part is its drop x current. The current of the regulator itself is added.
 - `from: voltage` is V x V / R with the lowest resistance. `from: current` is I x I x R with the highest one.
 - `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. `4k7` and `4700` are the same value. A value that the plan overrides is not compared.
@@ -143,7 +144,7 @@ A part can have a clamp rating for each test standard. Two protections of the sa
 The check follows the fault from net to net:
 
 1. A clamp on a net limits the voltage.
-2. A series part of the rail model, such as a transistor, a ferrite or a fuse, takes the voltage to its other side in both directions. A barrier changes only what goes from its input to its output. In the other direction, the full voltage stays.
+2. A series part of the rail model, such as a transistor, a ferrite or a fuse, takes the voltage to its other side in both directions. A barrier changes only what goes from its input to its output. In the other direction, the full voltage stays. Only a source of the rail model has a stated input. For another part, a barrier that does not block both signs is `barrier_without_input`.
 3. A regulator keeps the fault from its output only if its own input survives the voltage. If not, its output can have the full input voltage.
 4. A regulator can conduct from its output to its input. If its output has more than the normal input voltage, or if its output pin does not survive, the voltage goes to its input.
 5. A regulator without its feedback or its return can give its input voltage. This also applies to an open or shorted resistor of its `feedback` network. A short from the tap to another net also puts the voltage of that net on the tap.
@@ -155,7 +156,7 @@ The check follows the fault from net to net:
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 
-In a short of a rail to a return, `path_current` is for the path from the external source through the part with the `current_limit`. Each switch or series part between this part and the short has its own result: the fault current with the nominal rating and the curve in its `current` member, without the policy.
+In a short of a rail to a return, `path_current` is for the path from the external source through the part with the `current_limit`. Each source of the rail model between this part and the short has its own result: the fault current with the nominal rating and the curve in its `current` member, without the policy.
 
 ### Necessary faults
 
@@ -208,7 +209,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `protection:<fault>/<protection>/<case>` and `protection:<fault>/<protection>.<net>/<case>` for each other net of the part | The pulse with the rating of the clamp, or the voltage with the range of the barrier |
 | `fault:<fault>/<component>.<pin>/<case>` | The voltage during the fault with the voltage that the pin survives |
 | `back_power:<fault>/<component>.<pin>/<case>` | The level of the signal with the limit of a pin without a supply |
-| `short_circuit:<fault>/<component>/<case>`, also for each series part, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
+| `short_circuit:<fault>/<component>/<case>`, `<component>.<output pin>` for a source between the limit and the short, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
 | `scope:component/<id>`, `scope:<fault>/<component>.<pin>`, `scope:network/<component>.<pin>` | An item that the model does not have or excludes |
 
 | Member | Content |
@@ -227,6 +228,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | --- | --- |
 | `above_rating` | The value is above the nominal rating of the part. |
 | `above_derated_limit` | The value is below the nominal rating, but above the limit after the temperature curve and the project policy. |
+| `below_rating` | The lowest value is below the rated range of the part. |
 | `above_temperature_limit` | The highest calculated temperature is above the limit of the part and of the policy. |
 | `below_temperature_limit` | The lowest ambient temperature is below the limit of the part. |
 | `output_below_range` | The network can give less than the permitted voltage. |
@@ -276,6 +278,8 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `network_load` | Another part is on the tap of this network, and its current can change the output. |
 | `clamp_below_supply` | The clamp voltage is inside the normal voltage range of the net, so the clamp also conducts without a fault. |
 | `negative_limit` | The highest permitted value is negative. State the limit as a range with the sign of the applied value. |
+| `other_source` | The part has a source of the rail model that this value does not include. State the value for all sources of the part. |
+| `barrier_without_input` | This barrier blocks one direction, and the rail model does not say which pin is its input. |
 | `no_ambient_requirement` | No requirement states the ambient temperature of this operating case, so the range of the model has no comparison. |
 | `missing_supply_pin` | The rail model does not say which supply this signal pin has, and the fault changes a supply of its part. |
 
@@ -324,6 +328,7 @@ The check does not examine these items. `not_checked` lists them in each report.
 - `combined_faults`: Two faults at the same time, and an open or shorted protection part.
 - `heat_of_neighbors`: Heat from other parts, self-heating of a network, and changes of the thermal resistance.
 - `transient_stress`: Pulse power, ripple current, inrush, and safe operating areas.
+- `fault_heating`: The loss and the temperature of a part during a fault that continues, for example of a regulator at its current limit.
 - `lifetime`: Wear and lifetime, except for a stated aging of a resistor.
 - `source_documents`: Copperline did not read the documents that the evidence names.
 - `reviewers`: Copperline did not verify who wrote a review. A digest is not a signature or an approval.
@@ -332,6 +337,7 @@ These limits need a person:
 
 - An open capacitor, clamp or other part without a load current gives `no_effect_model`. Exclude the fault with a reason, or test it.
 - If one contact of a connector opens, the check treats the full supply as lost, also if other contacts are in parallel.
+- In a short, only the sources of the rail model between the limit and the short have a result. An inductor, a resistor or a contact in this path needs a source in the rail model, or a person must examine it.
 - A `barrier` or a `clamp` works as stated. Copperline does not calculate a transistor or a diode from its curves.
 
 | Limit | Value |

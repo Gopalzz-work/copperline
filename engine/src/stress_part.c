@@ -174,6 +174,38 @@ static bool source_loss(const CpStressItem *item, CpStressTrace *trace,
     return (bool)(good && cp_rail_add(main_loss, own, out));
 }
 
+/* A part with more than one source has one value for each quantity, so a value
+ * of one source is not complete. */
+static bool only_source(const CpStressItem *item, CpStressTrace *trace,
+                        const CpStressQuantity *q)
+{
+    const CpRailFacts *f = item->eval->rails.facts;
+    int used = source_index(item, q);
+    bool good = true;
+    for (size_t i = 0U; i < f->model.count; ++i) {
+        const CpRailDeclaration *d = &f->model.items[i];
+        if (d->kind == CP_RAIL_DECL_SOURCE && (int)i != used
+            && cp_rail_component(f, cp_rail_name(f, &d->components, 0U))
+                == item->component) {
+            cp_stress_block(trace, CP_STRESS_CODE_OTHER_SOURCE, d->id);
+            good = false;
+        }
+    }
+    return good;
+}
+
+static bool source_value(const CpStressItem *item, CpStressTrace *trace,
+                         CpStressQuantityKind quantity, int64_t *out)
+{
+    const CpStressQuantity *q = &declaration(item)->quantities[quantity];
+    bool good = only_source(item, trace, q);
+    bool read = quantity == CP_STRESS_CURRENT
+        ? cp_stress_demand(item->eval, trace, source_index(item, q),
+                           item->point, q->mode, out)
+        : source_loss(item, trace, q, out);
+    return (bool)(read && good);
+}
+
 static bool simple_value(const CpStressItem *item, CpStressTrace *trace,
                          CpStressQuantityKind quantity, int64_t *out)
 {
@@ -189,10 +221,7 @@ static bool simple_value(const CpStressItem *item, CpStressTrace *trace,
     case CP_STRESS_FROM_PINS:
         return pin_voltage(item, trace, out);
     case CP_STRESS_FROM_SOURCE:
-        return quantity == CP_STRESS_CURRENT
-            ? cp_stress_demand(item->eval, trace, source_index(item, q),
-                               item->point, q->mode, out)
-            : source_loss(item, trace, q, out);
+        return source_value(item, trace, quantity, out);
     case CP_STRESS_FROM_NOTHING:
     case CP_STRESS_FROM_VOLTAGE:
     case CP_STRESS_FROM_CURRENT:
@@ -402,6 +431,10 @@ bool cp_stress_part_current(const CpStressItem *item, CpStressResult *r,
         good = (bool)(curve_limit(item, r, curve, &least) && good);
     }
     *out = rated.high < least ? rated.high : least;
+    if (good && *out < 0) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_NEGATIVE_LIMIT, r->id);
+        return false;
+    }
     return good;
 }
 
@@ -457,8 +490,7 @@ static bool has_direction(const CpStressItem *item, const CpStressResult *r)
     const CpStressModel *m = &item->eval->facts->model;
     return (bool)(declaration(item)->quantities[CP_STRESS_VOLTAGE].method
                       == CP_STRESS_FROM_PINS
-                  && r->number >= 0 && m->numbers[r->number].has_low
-                  && m->numbers[r->number].low <= 0);
+                  && r->number >= 0 && m->numbers[r->number].has_low);
 }
 
 static void compare_direction(const CpStressItem *item, CpStressResult *r,
@@ -469,6 +501,20 @@ static void compare_direction(const CpStressItem *item, CpStressResult *r,
     int64_t low = item->eval->facts->model.numbers[r->number].low;
     cp_zero_bytes(&unused, sizeof unused);
     (void)pin_range(item, &unused, &value);
+    /* A range above zero, such as that of a supply, has its own lowest value.
+     * The policy does not change it. */
+    if (low > 0) {
+        bool under = (bool)(value.low < low);
+        const int64_t pair[2] = {under ? value.low : value.high,
+                                 under ? low : limit->high};
+        cp_stress_compare(r, pair, under, CP_DIM_VOLTAGE,
+                          under ? CP_STRESS_CODE_BELOW_RATING
+                          : value.high > r->nominal
+                              ? CP_STRESS_CODE_ABOVE_RATING
+                              : CP_STRESS_CODE_ABOVE_DERATED);
+        r->nominal = under ? low : r->nominal;
+        return;
+    }
     const CpStressCode reasons[2] = {
         value.low < low ? CP_STRESS_CODE_ABOVE_RATING
                         : CP_STRESS_CODE_ABOVE_DERATED,

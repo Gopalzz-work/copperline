@@ -17,7 +17,7 @@ static const SlotInfo slots[CP_STRESS_SLOT_COUNT] = {
     {"voltage.applied", CP_DIM_VOLTAGE, false},
     {"current.applied", CP_DIM_CURRENT, false},
     {"power.applied", CP_DIM_POWER, false},
-    {"voltage.limit", CP_DIM_VOLTAGE, false},
+    {"voltage.limit", CP_DIM_VOLTAGE, true},
     {"current.limit", CP_DIM_CURRENT, false},
     {"power.limit", CP_DIM_POWER, false},
     {"temperature.limit", CP_DIM_TEMPERATURE, true},

@@ -562,6 +562,8 @@ static void write_not_checked(CpJsonWriter *w)
          "Heat from other parts, self-heating of a network, and changes of the thermal resistance."},
         {"transient_stress",
          "Pulse power, ripple current, inrush, and safe operating areas."},
+        {"fault_heating",
+         "The loss and the temperature of a part during a fault that continues, for example of a regulator at its current limit."},
         {"lifetime", "Wear and lifetime, except for a stated aging of a resistor."},
         {"source_documents",
          "Copperline did not read the documents that the evidence names."},

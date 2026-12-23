@@ -339,6 +339,7 @@ static void raise_tap(const CpStressFault *f, const int nets[2])
                                   &wave.range);
         wave.stressed = true;
         strike(f, nets[i], &wave);
+        f->nets[other].struck = true;
     }
 }
 
@@ -478,6 +479,7 @@ static bool sends(const CpStressFault *f, int from, int to) // NOLINT(bugprone-e
     int64_t low = b->stressed && b->low < 0 ? b->low : 0;
     int64_t high = b->stressed && b->high > 0 ? b->high : 0;
     return (bool)(a->affected && (a->from != to
+        || (a->lost && !b->lost) || (a->shorted && !b->shorted)
         || (a->stressed && (a->low < low || a->high > high))));
 }
 
@@ -659,10 +661,33 @@ static bool raise_signal(const CpStressFault *f, int net)
     return cp_stress_admit(f, net, &wave);
 }
 
+/* A short between two nets gives both of them each voltage. */
+static bool through_short(const CpStressFault *f)
+{
+    bool changed = false;
+    if (f->fault->choice != (unsigned)CP_STRESS_SHORT) {
+        return false;
+    }
+    const int nets[2] = {pin_net(f, 0U), pin_net(f, 1U)};
+    if (nets[0] < 0 || nets[1] < 0) {
+        return false;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpStressWave wave;
+        if (f->nets[nets[i]].stressed && sends(f, nets[i], nets[1U - i])) {
+            leave(f, nets[i], f->component, &wave);
+            wave.lost = false;
+            changed = (bool)(cp_stress_admit(f, nets[1U - i], &wave)
+                             || changed);
+        }
+    }
+    return changed;
+}
+
 static bool spread_once(const CpStressFault *f)
 {
     const CpRailFacts *r = f->eval->rails.facts;
-    bool changed = false;
+    bool changed = through_short(f);
     for (size_t i = 0U; i < r->model.count; ++i) {
         if (r->model.items[i].kind == CP_RAIL_DECL_SOURCE) {
             changed = (bool)(through_source(f, (int)i) || changed);
