@@ -53,7 +53,7 @@ static void mix_drills(const CpBoardDrills *drills)
 {
     mix(&drills->layers, sizeof drills->layers);
     mix(&drills->size, sizeof drills->size);
-    mix_flags(drills->machined, false, false);
+    mix_flags(drills->machined, drills->tertiary, false);
 }
 
 static void mix_ref(CpBoardRef ref)
