@@ -8,9 +8,9 @@ Copperline finds common circuits on a KiCad board and proposes their layout obli
 
 | Kind | Necessary evidence | Obligations |
 | --- | --- | --- |
-| `converter` | An inductor from a switch node to an output with a capacitor to ground. The switch node has a pin with the name of a switch pin, or transistors and diodes to a supply and ground. A pin with the name of an output or of a transistor, such as `OUT`, `S` or `SwE`, also counts if a diode shows that it switches. A half bridge without an inductor also counts, for example for a motor. | Length and layers of the loop with the switched current, area of the switch node, distance of the feedback net, copper width and vias of the power path |
-| `gate_driver` | An output with the pin name of a gate drive that goes to the gate of a transistor, directly or through a resistor | Length and layers of the gate loop, copper width of the gate net |
-| `sense_resistor` | At most 1 ohm, and an amplifier or controller that measures at both ends, or at one end if the other end is ground | Start of the sense lines at the pads, side-by-side sense lines, parts between them, copper width of the measured path |
+| `converter` | An inductor from a switch node to an output with a capacitor to ground. The switch node has a pin with the name of a switch pin, or transistors and diodes to a supply and ground. A pin with the name of an output or of a transistor, such as `OUT`, `S` or `SwE`, also counts if a diode shows that it switches. A half bridge without an inductor also counts, for example for a motor. | Length and layers of the loop with the switched current, area of the switch node, distance of the feedback net, copper width, current density and vias of the power path |
+| `gate_driver` | An output with the pin name of a gate drive that goes to the gate of a transistor, directly or through a resistor | Length and layers of the gate loop, copper width and current density of the gate net |
+| `sense_resistor` | At most 1 ohm, and an amplifier or controller that measures at both ends, or at one end if the other end is ground | Start of the sense lines at the pads, side-by-side sense lines, parts between them, copper width, current density and vias of the measured path |
 | `thermal_pad` | A pad with at least four times the area of each other pad, between them or named in the footprint. For a footprint with a tab, such as SOT-223: two times the area | Vias in the pad, contact with a plane, copper area. A pad on the switch net of a converter has only the copper area, because this net must be small |
 | `crystal` | The name or value of a crystal or oscillator, and signal pins that go to one IC | Distance to the chip, side, board edge, plane edge, connectors, ground beneath it, signals beneath it and near it. For an oscillator module, also those of a clock for its output |
 | `memory_lane` | Eight data lines from one memory to one other IC, with a strobe. The text before `DQ`, `DQS` or `DM` separates two memories, such as `DDR0_` and `DDR1_` | Impedance, equal length, vias and layers, plane crossings, ground vias and their distance |
@@ -57,7 +57,7 @@ A check that measures an obligation gets its objects by role:
 | Obligations | Objects |
 | --- | --- |
 | Loop of a converter | Subjects: pads in the order of the loop. An IC with several channels gives the pins of this channel, and a power pin such as PGND comes before AGND. Capacitor, high element, switch node, low element, shunt if there is one, ground of the capacitor. Serves: the switch net. A buck-boost converter has two loops: one at its input for the first switch node, and one at its output for the second. If two or more supply pins of the IC can be the input of the switches, the feedback divider, the pin name or the output decides. If nothing decides, no loop is proposed and the match says so. |
-| Feedback net of a converter | Subject: the feedback net. Away from: the switch nets and the inductor. A pin that senses directly at the output, such as `VOS`, does not count. If the IC has no feedback pin with a known name, the match says so. |
+| Feedback net of a converter | Subject: the feedback net. Away from: the switch nets and the inductor. A pin that senses directly at the output, such as `VOS`, has the output net, so this distance does not apply. If the IC has only such a pin, a person checks its trace (`general.person_check`). If the IC has no feedback pin with a known name, the match says so. |
 | Loop of a gate driver | Subjects: pads in the order of the loop. Driver output, both pads of the resistor, gate, source, return pin of the driver. |
 | Pair | Subjects: positive net, negative net, then the next two nets after series parts, and so on. With more than two nets, the rank of a net is its line: line 1 has the net name that is first in byte order. If the names do not show the lines after a choke, the match says so and nothing compares the two lines. |
 | Common-mode choke | Subjects: the pins of one side. Serves: the pins of the other side. |
@@ -89,7 +89,7 @@ A check that measures an obligation gets its objects by role:
 - **Relays:** if no diode or transistor shows the coil, the match is only possible.
 - **Memory lanes:** at most 64 lanes of one IC. If two nets have the name of the same line, the lane is only possible.
 - **Transistors back to back** between two supplies are a switch, so they get no gate loop.
-- **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 6,144 matches and 16,384 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,668 obligations.
+- **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 6,144 matches and 16,384 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,684 obligations.
 
 ## False matches
 

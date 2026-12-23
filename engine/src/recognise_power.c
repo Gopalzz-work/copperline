@@ -470,6 +470,8 @@ static void propose_current(CpRcCircuit *c, const uint32_t *nets, size_t count)
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(nets[i]));
         cp_rc_draft_propose(c, CP_OBL_CURRENT_COPPER_WIDTH,
                             "The copper of the power path is wide enough for its current.");
+        cp_rc_draft_propose(c, CP_OBL_CURRENT_DENSITY,
+                            "No branch of the power path has too much current for its copper.");
         cp_rc_draft_propose(c, CP_OBL_CURRENT_VIA_COUNT,
                             "Each layer change of the power path has enough vias.");
     }
@@ -486,11 +488,12 @@ static bool is_power_net(const SwitchNode *nodes, size_t count, uint32_t net)
     return power;
 }
 
-/* The net of the feedback pin, or CP_BOARD_NONE. The pin of another channel is
- * not correct, unless one inductor has two switch nodes. A pin that senses
- * directly at the output, such as "VOS" or "FB" for a fixed output, does not
- * count: its net is a pad of the inductor and cannot stay away from it. */
-static uint32_t feedback_net(const CpRcCircuit *c, const SwitchNode *nodes, size_t count)
+/* The feedback pin, or CP_BOARD_NONE. The pin of another channel is not
+ * correct, unless one inductor has two switch nodes. A pin that senses directly
+ * at the output, such as "VOS" or "FB" for a fixed output, counts only with
+ * at_output: its net is a pad of the inductor and cannot stay away from it. */
+static uint32_t feedback_pin(const CpRcCircuit *c, const SwitchNode *nodes, size_t count,
+                             bool at_output)
 {
     if (nodes[0].chip == CP_BOARD_NONE) {
         return CP_BOARD_NONE;
@@ -505,13 +508,21 @@ static uint32_t feedback_net(const CpRcCircuit *c, const SwitchNode *nodes, size
         unsigned score = cp_rc_pin_score(c, pad, &query);
         bool other = (bool)(score > best_score && count == 1U
                             && cp_rc_pin_other_channel(c, pad, &query));
-        if (score > best_score && !other && cp_rc_net_real(c, net) && !is_power_net(nodes, count, net)
-            && cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
-            best = net;
+        bool fits = at_output ? (bool)(net == nodes[0].out || net == nodes[0].far)
+            : (bool)(!is_power_net(nodes, count, net) && cp_rc_net_class(c, net) != CP_RC_NET_GROUND);
+        if (score > best_score && !other && fits && cp_rc_net_real(c, net)) {
+            best = pad;
             best_score = score;
         }
     }
     return best;
+}
+
+/* The net of the feedback pin, or CP_BOARD_NONE. It is not the output net. */
+static uint32_t feedback_net(const CpRcCircuit *c, const SwitchNode *nodes, size_t count)
+{
+    uint32_t pin = feedback_pin(c, nodes, count, false);
+    return pin == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, pin)->net;
 }
 
 /* True if the IC gives this supply itself: "VCC" can be an output for the logic. */
@@ -643,7 +654,8 @@ static void propose_feedback(CpRcCircuit *c, const SwitchNode *nodes, size_t cou
 {
     uint32_t net = feedback_net(c, nodes, count);
     uint32_t chip = nodes[0].chip;
-    if (net == CP_BOARD_NONE) {
+    uint32_t sense = net == CP_BOARD_NONE ? feedback_pin(c, nodes, count, true) : CP_BOARD_NONE;
+    if (net == CP_BOARD_NONE && sense == CP_BOARD_NONE) {
         if (chip != CP_BOARD_NONE && c->match->missing[0] == '\0'
             && cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) == CP_BOARD_NONE) {
             cp_rc_match_missing(c, "No pin of $1 has the name of a feedback pin.",
@@ -652,11 +664,17 @@ static void propose_feedback(CpRcCircuit *c, const SwitchNode *nodes, size_t cou
         return;
     }
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(net));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT,
+                    sense == CP_BOARD_NONE ? cp_rc_item_net(net) : cp_rc_item_pad(sense));
     for (size_t i = 0U; i < count; ++i) {
         cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_net(nodes[i].sw));
     }
     cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(nodes[0].inductor));
+    if (sense != CP_BOARD_NONE) {
+        cp_rc_draft_propose(c, CP_OBL_GENERAL_PERSON_CHECK,
+                            "The sense trace starts at the output capacitor and stays away from the switch node.");
+        return;
+    }
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
                         "The feedback net stays away from the switch node and the inductor.");
 }
@@ -975,6 +993,8 @@ static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(cp_rc_pad_of(c, drive->gate)->net));
     cp_rc_draft_propose(c, CP_OBL_CURRENT_COPPER_WIDTH,
                         "The gate trace is wide enough for the gate current.");
+    cp_rc_draft_propose(c, CP_OBL_CURRENT_DENSITY,
+                        "No branch of the gate trace has too much current for its copper.");
 }
 
 static void check_gate(CpRcCircuit *c, uint32_t gate)

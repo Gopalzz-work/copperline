@@ -2,7 +2,7 @@ CM5_MINIMA_3 clock 1 0
 CM5_MINIMA_3 converter 1 0
 CM5_MINIMA_3 crystal 0 1
 CM5_MINIMA_3 decoupling 6 1
-CM5_MINIMA_3 obligations 349 0
+CM5_MINIMA_3 obligations 352 0
 CM5_MINIMA_3 pair 18 0
 CM5_MINIMA_3 protection 8 0
 CM5_MINIMA_3 reset 2 0
@@ -10,7 +10,7 @@ CM5_MINIMA_3 thermal_pad 1 0
 One-Air-Max converter 3 0
 One-Air-Max crystal 1 0
 One-Air-Max decoupling 11 1
-One-Air-Max obligations 116 0
+One-Air-Max obligations 127 0
 One-Air-Max pair 1 0
 One-Air-Max protection 1 0
 One-Air-Max reset 3 0
@@ -20,7 +20,7 @@ RoyalBlue54L-Feather clock 1 0
 RoyalBlue54L-Feather converter 1 0
 RoyalBlue54L-Feather crystal 2 0
 RoyalBlue54L-Feather decoupling 11 0
-RoyalBlue54L-Feather obligations 133 0
+RoyalBlue54L-Feather obligations 136 0
 RoyalBlue54L-Feather pair 1 0
 RoyalBlue54L-Feather protection 1 0
 RoyalBlue54L-Feather reset 3 0
@@ -44,7 +44,7 @@ jetson-agx-thor-baseboard clock 10 0
 jetson-agx-thor-baseboard converter 8 0
 jetson-agx-thor-baseboard crystal 1 3
 jetson-agx-thor-baseboard decoupling 73 1
-jetson-agx-thor-baseboard obligations 1950 0
+jetson-agx-thor-baseboard obligations 1973 0
 jetson-agx-thor-baseboard pair 93 4
 jetson-agx-thor-baseboard protection 31 7
 jetson-agx-thor-baseboard reset 15 0
@@ -62,7 +62,7 @@ multichannel_mixer-unrouted decoupling 5 0
 multichannel_mixer-unrouted obligations 20 0
 pic_programmer converter 1 0
 pic_programmer decoupling 5 0
-pic_programmer obligations 23 0
+pic_programmer obligations 26 0
 sonde_xilinx clock 2 0
 sonde_xilinx decoupling 2 0
 sonde_xilinx obligations 18 0
@@ -84,7 +84,7 @@ vme-wren converter 8 0
 vme-wren crystal 2 1
 vme-wren decoupling 214 0
 vme-wren memory_lane 4 0
-vme-wren obligations 2668 0
+vme-wren obligations 2684 0
 vme-wren pair 22 2
 vme-wren protection 67 7
 vme-wren reset 7 0
