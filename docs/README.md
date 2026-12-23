@@ -15,7 +15,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I generate an editable KiCad project from a circuit and part records? | [Schematic generation](schematic-generation.md) |
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
-| How do I change KiCad versions without risking a project? | [Upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
+| How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |
