@@ -34,6 +34,36 @@ static void part_finding(CpFabWork *work, CpFabCheckId check, CpFabCode code,
     cp_fab_fail(&work->results, &finding);
 }
 
+/* KiCad writes some letters of a value as a word in the board, for example
+ * "{slash}", but not in the other files. */
+static bool same_text(const char *board, const char *file)
+{
+    static const char *const words[] = {
+        "{slash}", "{backslash}", "{dblquote}", "{quote}", "{lt}", "{gt}", "{bar}", "{comma}",
+        "{colon}", "{space}", "{dollar}", "{tab}", "{return}", "{brace}"};
+    static const char letters[] = "/\\\"'<>|,: $\t\n{";
+    size_t i = 0U;
+    size_t j = 0U;
+    while (board[i] != '\0' && file[j] != '\0') {
+        char letter = board[i];
+        size_t len = 1U;
+        for (size_t k = 0U; letter == '{' && len == 1U && k < sizeof words / sizeof words[0]; ++k) {
+            size_t same = 0U;
+            while (words[k][same] != '\0' && words[k][same] == board[i + same]) {
+                same++;
+            }
+            letter = words[k][same] == '\0' ? letters[k] : letter;
+            len = words[k][same] == '\0' ? same : len;
+        }
+        if (letter != file[j]) {
+            return false;
+        }
+        i += len;
+        j++;
+    }
+    return (bool)(board[i] == file[j]);
+}
+
 /* The placement file has the footprint without its library. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool same_values(CpFabWork *work, const CpBoardFootprint *part, uint32_t value,
@@ -41,7 +71,8 @@ static bool same_values(CpFabWork *work, const CpBoardFootprint *part, uint32_t 
 {
     char board[CP_FAB_OBJECT_CAP];
     cp_fab_board_name(work, part->value, board);
-    bool same = cp_text_is(board, &work->store.names[value]);
+    const char *file = &work->store.names[value];
+    bool same = (bool)(cp_text_is(board, file) || same_text(board, file));
     cp_fab_board_name(work, part->library_id, board);
     const char *name = &work->store.names[footprint];
     return (bool)(same && (cp_text_is(board, name) || cp_fab_same_footprint(board, name)));

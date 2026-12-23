@@ -16,7 +16,7 @@ enum {
     CP_FAB_MAX_PLACED = 16384,
     CP_FAB_MAX_ROTATIONS = 1024,
     CP_FAB_SLOTS = 1048576,
-    CP_FAB_MAX_TIES = 256,
+    CP_FAB_MAX_TIES = 1024,
     CP_FAB_MAX_OUTLINE = 8192,
     /* The error of a measured distance. A drill file has steps of 0.001 mm. */
     CP_FAB_MEASURE_NM = 1000,
@@ -73,12 +73,33 @@ typedef struct {
     char digest[32];
 } CpFabRotation;
 
-/* Two nets that a net tie of the board connects. */
+/* A net that a net tie of the board connects. */
 typedef struct {
-    uint32_t left;
-    uint32_t right;
-    bool reached;
+    uint32_t part;
+    uint32_t net;
 } CpFabTie;
+
+/* What the contact of two objects of one layer means. */
+typedef enum {
+    /* They are one piece of copper. */
+    CP_FAB_TOUCH_JOIN = 0,
+    /* The copper of a net tie, which connects two nets on purpose. */
+    CP_FAB_TOUCH_TIE,
+    /* The copper of a net tie, but the net is not one of its nets. */
+    CP_FAB_TOUCH_FOREIGN
+} CpFabTouch;
+
+/* The margins of the mask and the paste and the ratio of the paste, in nm and
+ * 10^-6: the values of the board, and of the last footprint. joined is true when
+ * KiCad joins openings that are near each other. */
+enum { CP_FAB_SETTINGS = 3 };
+typedef struct {
+    const CpBoardSource *setup;
+    uint32_t footprint;
+    int64_t board[CP_FAB_SETTINGS];
+    int64_t part[CP_FAB_SETTINGS];
+    bool joined;
+} CpFabMargins;
 
 typedef struct {
     CpFabFiles files;
@@ -135,11 +156,13 @@ typedef struct {
     CpFabLayer masks[2];
     CpFabLayer silks[2];
     CpFabLayer pastes[2];
+    CpFabMargins margins;
     CpFabTie ties[CP_FAB_MAX_TIES];
     size_t tie_count;
-    /* The names of the net ties of the board. */
+    /* The names of the net ties of the board, and the objects of these parts. */
     uint32_t tie_parts[CP_FAB_MAX_TIES];
     size_t tie_part_count;
+    bool tied[CP_GERBER_MAX_OBJECTS];
     CpFabPlaced placed[CP_FAB_MAX_PLACED];
     size_t placed_count;
     bool placed_ready;
@@ -245,8 +268,35 @@ bool cp_fab_short_net(const char *netlist, const char *board);
 /* The net of an object in a Gerber file is this net of the board. */
 bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net);
 /* Compare the outline of a pad with a flash of a Gerber file. */
-bool cp_fab_same_pad(const CpFabWork *work, const CpBoardCopper *copper, double angle,
+bool cp_fab_same_pad(CpFabWork *work, const CpBoardCopper *copper, double angle,
                      uint32_t object);
+/* A position relative to the middle of a pad, before the rotation of the pad. */
+typedef struct {
+    double x;
+    double y;
+} CpFabLocal;
+/* The gap between the edge of a pad and a point. It is negative inside. */
+double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
+/* The box of a pad on the board. */
+CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
+/* The edge of the flash is on the edge of the shapes of a custom pad. */
+bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
+                             uint32_t object);
+/* The change of the size on each side of an opening of the mask or the paste. */
+typedef struct {
+    int32_t x;
+    int32_t y;
+} CpFabMargin;
+/* Read the settings of the board. Do it before the next two functions. */
+void cp_fab_read_margins(CpFabWork *work);
+CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste);
+/* The mask at a via, as far as the board says it. */
+typedef enum {
+    CP_FAB_VIA_UNKNOWN = 0,
+    CP_FAB_VIA_COVERED,
+    CP_FAB_VIA_OPEN
+} CpFabViaMask;
+CpFabViaMask cp_fab_via_mask(const CpFabWork *work, uint32_t via, bool top);
 /* Compare the mask and paste openings with the pads and vias of the board. */
 void cp_fab_check_openings(CpFabWork *work);
 /* Compare the holes of the pads and vias with the drill files. */
@@ -301,8 +351,13 @@ void cp_fab_point_name(const CpFabWork *work, const CpFabPoint *point,
                        char out[CP_FAB_OBJECT_CAP]);
 uint32_t cp_fab_root(CpFabWork *work, uint32_t object);
 void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right);
+/* The drawing of a net tie, not one of its pads. */
+bool cp_fab_tie_drawing(const CpFabWork *work, uint32_t object);
+CpFabTouch cp_fab_touch(const CpFabWork *work, uint32_t left, uint32_t right);
+/* Report a net that touches the drawing of a net tie of other nets. */
+void cp_fab_tie_short(CpFabWork *work, uint32_t left, uint32_t right);
 /* Two objects of one layer that need no clearance: they are connected and have
- * one net, or one of them belongs to a net tie. */
+ * one net, or a net tie connects them. */
 bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right);
 /* The search for near objects reached its limit. No check of the copper is
  * then complete. */

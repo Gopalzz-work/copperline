@@ -21,6 +21,10 @@ typedef struct {
     uint32_t part;
     uint32_t pin;
     int32_t drill;
+    /* The first and the last copper layer of a hole that does not go through
+     * all layers, or 0. */
+    uint16_t from;
+    uint16_t to;
     uint16_t side;
     bool plated;
     bool via;

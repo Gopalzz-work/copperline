@@ -73,7 +73,7 @@ Copperline finds the function of a file from its type and its content. The first
 | 3D model, assembly drawing and picture | `.step`, `.stp`, `.pdf`, `.png`, `.jpg`, `.jpeg` or `.svg` |
 | Record of the package | `copperline-package.json` |
 
-A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
+A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. KiCad can also write drawings that a fabricator does not make, for example `AssemblyDrawing` and `Drillmap`. The package can have them. A Gerber file with any other function, or without one, is an unknown file. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
 
 ## Checks
 
@@ -81,16 +81,16 @@ A missing file, a second file with the same function and an unknown file are fai
 | --- | --- |
 | `files` | All necessary files are there one time and can be read. |
 | `record` | The files and the board have the SHA-256 values of the record. |
-| `layers` | The copper layers are complete. The job file has the same files, number of layers and thickness as the package and the board. The drill files go through all layers. |
+| `layers` | The copper layers are complete. The job file has the same files, number of layers and thickness as the package and the board. Each drill file goes from the first to the last layer, or it has the blind or buried vias between two layers. |
 | `export` | The attributes of all files name one project, revision and origin. A line of the legend is at its place. |
-| `drill` | The holes of the drill files, the netlist and the board are equal in both directions. |
+| `drill` | The holes of the drill files, the netlist and the board are equal in both directions, also in their layers. |
 | `connections` | The copper of the Gerber files and the holes connect the pads of each net, and no two nets. |
 | `copper` | Each track, via, pad and filled zone of the board is in the Gerber files, with the same net, and the files have no other copper. This finds a changed fill or teardrop. |
 | `outline` | The board and the outline file have the same lines. |
-| `openings` | Each pad of the board with mask or paste has its opening in the mask and paste files, and these files have no other opening. |
+| `openings` | Each pad with mask or paste, and each via that the mask does not cover, has its opening in the mask and paste files. The box of the opening is the box of the pad with the margins of the pad, the footprint or the board. The files have no other opening. |
 | `placement` | Each part has the position, side, rotation, value and footprint of the board. A part that is not fitted is not in the file. |
 | `rotation` | Pin 1 of the part and of the model of the assembler are at the same place. |
-| `bom` | The BOM, the placement and the board have the same parts, values and footprints, and the necessary fields have a value. A part that is not fitted is not in the BOM. |
+| `bom` | The BOM, the placement and the board have the same parts, values and footprints, and the necessary fields have a value. The quantity of a row is the number of its references. A part that is not fitted is not in the BOM. |
 | `test_access` | A probe can touch each net of the plan. |
 | `kicad_proof` | Always NOT CHECKED until Copperline can export the package. |
 
@@ -226,8 +226,8 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `net_differs` | The net of this copper is not the net on the board or in the netlist. | Export the complete package again from the approved board. |
 | `outline_missing` | The outline file does not have this line of the board outline. | Export the complete package again from the approved board. |
 | `outline_extra` | The outline file has a line that is not on the board. | Export the complete package again from the approved board. |
-| `opening_missing` | The mask or paste file has no opening at this pad of the board. | Export the complete package again from the approved board. |
-| `opening_extra` | The mask or paste file has an opening that is at no pad or via of the board. | Export the complete package again from the approved board. |
+| `opening_missing` | The mask or paste file has no opening at this pad or via of the board. | Export the complete package again from the approved board. |
+| `opening_extra` | The mask or paste file has an opening that the board does not have. | Export the complete package again from the approved board. |
 | `part_missing` | The placement file does not have this part of the board. | Export the complete package again from the approved board. |
 | `part_extra` | The board does not have this part of the placement file. | Export the complete package again from the approved board. |
 | `part_position` | The part has another position on the board. | Export the complete package again from the approved board. |
@@ -240,6 +240,7 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `bom_part_extra` | The board does not have this part of the BOM. | Export the BOM again. |
 | `bom_field_empty` | A necessary field of the BOM is empty. | Complete the field in the schematic, then export the BOM again. |
 | `bom_footprint` | The BOM and the placement file have different footprints for this part. | Export the complete package again from the approved board. |
+| `bom_quantity` | The quantity of the BOM row is not the number of its references. | Export the BOM again. |
 | `no_test_access` | No open test pad, plated pad or via of this net is large enough for a probe. | Add a test point, or record another method that finds the fault. |
 | `below_limit` | The value is below the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
 | `above_limit` | The value is above the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
@@ -255,6 +256,8 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `clear_image` | A Gerber file removes material from its image. Copperline does not calculate such an image. | Examine the named file in a Gerber viewer. |
 | `rounded_coordinates` | The Gerber file has fewer than 6 decimals, so it cannot be equal to the board. | Export the Gerber files with a precision of 6. |
 | `copper_graphics` | The board has drawings on a copper layer. Copperline does not compare them. | Examine the drawings in a Gerber viewer. |
+| `opening_graphics` | The board has drawings on a mask or paste layer, or a least width of the mask. Copperline does not compare them. | Examine the openings in a Gerber viewer. |
+| `opening_size` | The opening does not have the size that the margins of the board give. | Look for a design rule with another margin, and examine the opening in a Gerber viewer. |
 | `legend_position` | No line of the legend on the board is at its place in the file. | Compare the legend with the copper in a Gerber viewer. |
 | `unknown_rotation` | No rotation record covers this part. | Compare the part with the model of the assembler, then add a reviewed record. |
 | `rotation_not_reviewed` | The rotation record of this part has no valid review. | Compare the record with the part model of the assembler, then review it. |
@@ -282,18 +285,24 @@ Many objects at one place need very many steps. The limit of the steps ends such
 
 The check does not find these faults:
 
-- **Size of openings:** the check compares the place of each mask and paste opening, not its size or shape. A pad with a very small or negative margin has no special check.
+- **Shape of openings:** the check compares the place and the box of each mask and paste opening, not its complete shape. An opening of another size gives `opening_size`, because a design rule of KiCad can also change it, and Copperline does not read these rules.
+- **Joined openings:** with a least width of the mask on the board, or with drawings on a mask or paste layer, KiCad writes areas that Copperline does not compare. The check gives `opening_graphics`.
+- **Contents of the 3D model, the assembly drawing and the picture:** the check looks only at the first bytes of the format.
 - **Contents of the legend:** only the place of the legend is compared. A wrong text is not found.
 - **Order numbers:** the number of the part at the supplier is only checked for an empty field.
-- **Custom pads:** a pad with a free shape is compared by its box and by the corners of its shapes.
-- **Without the board:** a wrong slot length, and a pad that is missing on only one layer, are found only with `--board`.
+- **Custom pads with separate parts:** KiCad writes a pad whose shapes do not touch as two pads, and its DRC refuses such a pad. The check gives `pad_differs`.
+- **Unused layers:** when the board removes the copper of a via or pad from layers without a connection, the check does not know which layers have one. Missing copper on such a layer is found only when the connection is open.
+- **Without the board:** a wrong slot length, and a pad that is missing on only one layer, are found only with `--board`. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`.
 - **Small turns:** a record and pin 1 agree when the directions differ by less than 20 degrees.
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
+- **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
 - **Special edges:** castellated holes, V-cuts, milled plated edges and panels.
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
+- **Text and filled shapes on the outline layer:** they give failures, also in a good package. A dashed line does too.
+- **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
 - **Curves and round corners of the outline:** the check compares some points and the box of the shape, not each point.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.
 

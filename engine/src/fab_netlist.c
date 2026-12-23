@@ -18,6 +18,9 @@ enum {
     Y_START = 49,
     RECORD_BYTES = 56,
     COORDINATE_BYTES = 8,
+    /* "L01L02", the layers of a blind or buried via. */
+    SPAN_START = 74,
+    SPAN_BYTES = 6,
     LINE_CAP = 1024
 };
 
@@ -161,16 +164,35 @@ static bool read_hole(const Line *line, CpFabPoint *point)
     return true;
 }
 
+/* KiCad writes the first and the last layer of a blind or buried via. */
+static bool read_span(const Line *line, CpFabPoint *point)
+{
+    int32_t from = 0;
+    int32_t to = 0;
+    if (line->len < (size_t)SPAN_START + (size_t)SPAN_BYTES || line->text[SPAN_START] != 'L'
+        || line->text[SPAN_START + 3] != 'L'
+        || !digits(line, (size_t)SPAN_START + 1U, (size_t)SPAN_START + 3U, &from)
+        || !digits(line, (size_t)SPAN_START + 4U, (size_t)SPAN_START + 6U, &to)) {
+        return false;
+    }
+    point->from = (uint16_t)from;
+    point->to = (uint16_t)to;
+    return (bool)(from > 0 && from < to);
+}
+
 static bool read_record(Reader *r, const Line *line)
 {
     CpFabNetlist *netlist = r->netlist;
-    CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0, 0U, false, false};
+    CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0, 0U, 0U, 0U, false, false};
     int32_t side = 0;
+    /* 307 is the hole of a blind or buried via, and 027 is its other end. */
+    bool end = starts(line, "027");
     if (line->len < (size_t)RECORD_BYTES
         || !coordinate(line, X_START, 'X', &point.at.x)
         || !coordinate(line, Y_START, 'Y', &point.at.y)
         || !read_hole(line, &point) || line->text[ACCESS_START] != 'A'
-        || !digits(line, (size_t)ACCESS_START + 1U, X_START, &side)) {
+        || !digits(line, (size_t)ACCESS_START + 1U, X_START, &side)
+        || (starts(line, "307") && !read_span(line, &point))) {
         return fail(r, CP_GERBER_MALFORMED, "A record of the netlist is not valid.");
     }
     if (netlist->count >= (size_t)CP_FAB_MAX_POINTS) {
@@ -183,7 +205,8 @@ static bool read_record(Reader *r, const Line *line)
     point.net = net == none ? 0U : real_net(netlist, net);
     point.part = field_name(r, line, PART_START, PART_END);
     point.pin = field_name(r, line, PIN_START, PIN_END);
-    point.via = (bool)(point.part == via && point.pin == 0U && line->text[MIDDLE] == 'M');
+    point.via = (bool)(point.part == via && point.pin == 0U
+                        && (end || line->text[MIDDLE] == 'M'));
     netlist->points[netlist->count] = point;
     netlist->count++;
     return r->store->full ? fail(r, CP_GERBER_LIMIT, "The names use too much memory.") : true;
@@ -210,7 +233,8 @@ static bool read_line(Reader *r, const Line *line)
         r->ended = true;
         return true;
     }
-    if (starts(line, "317") || starts(line, "327") || starts(line, "367")) {
+    if (starts(line, "317") || starts(line, "327") || starts(line, "367")
+        || starts(line, "307") || starts(line, "027")) {
         return r->units ? read_record(r, line)
             : fail(r, CP_GERBER_MALFORMED, "The netlist has no units.");
     }

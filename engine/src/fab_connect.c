@@ -24,24 +24,14 @@ void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right)
     }
 }
 
-static bool tie_part(const CpFabWork *work, uint32_t part)
-{
-    bool found = false;
-    for (size_t i = 0U; i < work->tie_part_count && part != 0U; ++i) {
-        found = (bool)(found || work->tie_parts[i] == part);
-    }
-    return found;
-}
-
 bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right)
 {
     const CpGerberObject *a = &work->store.objects[left];
     const CpGerberObject *b = &work->store.objects[right];
-    if (cp_fab_root(work, left) != cp_fab_root(work, right)) {
-        return false;
+    if (cp_fab_root(work, left) == cp_fab_root(work, right)) {
+        return (bool)(a->net == b->net || a->net == 0U || b->net == 0U);
     }
-    return (bool)(a->net == b->net || a->net == 0U || b->net == 0U
-                  || tie_part(work, a->part) || tie_part(work, b->part));
+    return (bool)(cp_fab_touch(work, left, right) == CP_FAB_TOUCH_TIE);
 }
 
 bool cp_fab_load_gerber(CpFabWork *work, size_t file, CpGerberFile *facts)
@@ -116,6 +106,17 @@ void cp_fab_read_copper(CpFabWork *work)
     }
 }
 
+/* Two objects touch, so they are one piece of copper, but for a net tie. */
+static void touch(CpFabWork *work, uint32_t left, uint32_t right)
+{
+    CpFabTouch kind = cp_fab_touch(work, left, right);
+    if (kind == CP_FAB_TOUCH_JOIN) {
+        cp_fab_join(work, left, right);
+    } else if (kind == CP_FAB_TOUCH_FOREIGN) {
+        cp_fab_tie_short(work, left, right);
+    }
+}
+
 /* Join the objects of one layer that touch. An object that is complete inside
  * an area has no edge near it, so also look around its first point. */
 static void join_layer(CpFabWork *work, const CpFabLayer *layer)
@@ -128,7 +129,7 @@ static void join_layer(CpFabWork *work, const CpFabLayer *layer)
         if (cp_fab_root(work, left) != cp_fab_root(work, right)
             && cp_gerber_edge_gap(&work->store, pairs.a, pairs.b)
                 <= (double)CP_GERBER_TOUCH_NM) {
-            cp_fab_join(work, left, right);
+            touch(work, left, right);
         }
     }
     for (size_t i = layer->first; i < layer->end; ++i) {
@@ -140,7 +141,7 @@ static void join_layer(CpFabWork *work, const CpFabLayer *layer)
         CpGerberProbe probe = {at, at, 0};
         cp_gerber_find(&work->grid, &probe, 0, &work->hits);
         for (size_t j = 0U; j < work->hits.count; ++j) {
-            cp_fab_join(work, (uint32_t)i, work->hits.objects[j]);
+            touch(work, (uint32_t)i, work->hits.objects[j]);
         }
     }
 }
@@ -152,8 +153,11 @@ static uint32_t join_at(CpFabWork *work, const CpGerberProbe *probe, uint32_t kn
     cp_gerber_find(&work->grid, probe, (int32_t)CP_GERBER_TOUCH_NM, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t object = work->hits.objects[i];
+        if (cp_fab_tie_drawing(work, object)) {
+            continue;
+        }
         first = first == CP_GERBER_NO_OBJECT ? object : first;
-        cp_fab_join(work, first, object);
+        touch(work, first, object);
         first = work->store.objects[first].net == 0U ? object : first;
     }
     return first;
@@ -199,6 +203,15 @@ static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t o
     cp_fab_fail(&work->results, &finding);
 }
 
+/* The other pad or the drawing of a net tie can cover a pad of the tie. */
+static bool other_side(const CpFabWork *work, const CpFabPoint *point, uint32_t object)
+{
+    const CpGerberObject *pad = &work->store.objects[object];
+    return (bool)(cp_fab_tie_drawing(work, object)
+        || (work->tied[object] && point->net != 0U
+            && !cp_fab_short_net(&work->store.names[point->net], &work->store.names[pad->net])));
+}
+
 /* Find the copper of each pad. Only a hole connects the layers of a pad, so
  * keep the first object only. Mark all of them for missing_points. */
 static void find_points(CpFabWork *work, size_t layer)
@@ -208,15 +221,19 @@ static void find_points(CpFabWork *work, size_t layer)
         if (!on_layer(work, point, layer)) {
             continue;
         }
-        CpGerberProbe probe = {point->at, point->at, (int32_t)CP_FAB_NETLIST_STEP_NM / 2};
+        /* An offset can put the position of a pad on its edge. */
+        CpGerberProbe probe = {point->at, point->at, (int32_t)CP_FAB_POSITION_NM};
         probe.radius = point->drill > 0 ? point->drill / 2 : probe.radius;
         cp_gerber_find(&work->grid, &probe, 0, &work->hits);
-        if (work->hits.count > 0U && work->point_objects[i] == CP_GERBER_NO_OBJECT) {
-            work->point_objects[i] = work->hits.objects[0];
-        }
         for (size_t j = 0U; j < work->hits.count; ++j) {
-            work->matched[work->hits.objects[j]] = true;
-            check_point_net(work, point, work->hits.objects[j]);
+            uint32_t object = work->hits.objects[j];
+            if (other_side(work, point, object)) {
+                continue;
+            }
+            work->point_objects[i] = work->point_objects[i] == CP_GERBER_NO_OBJECT
+                ? object : work->point_objects[i];
+            work->matched[object] = true;
+            check_point_net(work, point, object);
         }
     }
 }
@@ -226,50 +243,13 @@ static void name_of(const CpFabWork *work, uint32_t name, char out[CP_FAB_OBJECT
     cp_fab_text(out, name == 0U ? "no net" : &work->store.names[name]);
 }
 
-/* Mark the net ties that touch this one. Say if one of them is new. */
-static bool spread(CpFabWork *work, const CpFabTie *tie)
-{
-    bool more = false;
-    for (size_t i = 0U; i < work->tie_count; ++i) {
-        CpFabTie *next = &work->ties[i];
-        bool touch = (bool)(next->left == tie->left || next->left == tie->right
-                            || next->right == tie->left || next->right == tie->right);
-        more = (bool)(more || (touch && !next->reached));
-        next->reached = (bool)(next->reached || touch);
-    }
-    return more;
-}
-
-/* Two nets can be connected through more than one net tie. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool tied(CpFabWork *work, uint32_t left, uint32_t right)
-{
-    bool more = true;
-    for (size_t i = 0U; i < work->tie_count; ++i) {
-        work->ties[i].reached = (bool)(work->ties[i].left == left || work->ties[i].right == left);
-    }
-    while (more) {
-        more = false;
-        for (size_t i = 0U; i < work->tie_count; ++i) {
-            bool new_ties = (bool)(work->ties[i].reached && spread(work, &work->ties[i]));
-            more = (bool)(more || new_ties);
-        }
-    }
-    bool found = false;
-    for (size_t i = 0U; i < work->tie_count; ++i) {
-        const CpFabTie *tie = &work->ties[i];
-        found = (bool)(found || (tie->reached && (tie->left == right || tie->right == right)));
-    }
-    return found;
-}
-
 /* Pads of one part without a net can be connected in the part. */
-static bool conflict(CpFabWork *work, const CpFabPoint *left, const CpFabPoint *right)
+static bool conflict(const CpFabPoint *left, const CpFabPoint *right)
 {
     if (left->net == right->net) {
         return (bool)(left->net == 0U && left->part != right->part);
     }
-    return (bool)(!tied(work, left->net, right->net));
+    return true;
 }
 
 static uint64_t order_key(CpFabWork *work, uint32_t point)
@@ -317,7 +297,7 @@ static void check_short(CpFabWork *work, uint32_t index)
         return;
     }
     const CpFabPoint *first = &work->netlist.points[known];
-    if (conflict(work, first, point)) {
+    if (conflict(first, point)) {
         CpFabFinding finding;
         cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_SHORT);
         name_of(work, first->net, finding.object);
@@ -405,22 +385,45 @@ static size_t net_pieces(CpFabWork *work, size_t start)
     return pos;
 }
 
+/* KiCad can remove the copper of a plated hole from each layer without a
+ * connection. Then only the board says if the copper is missing. */
+static bool can_be_bare(const CpFabWork *work)
+{
+    const CpBoardIndex *board = &work->board;
+    bool bare = (bool)!work->has_board;
+    for (uint32_t i = 0U; work->has_board && i < board->counts.pads && !bare; ++i) {
+        bare = (bool)(board->pads[i].unused == CP_BOARD_UNUSED_REMOVE_ALL);
+    }
+    for (uint32_t i = 0U; work->has_board && i < board->counts.vias && !bare; ++i) {
+        bare = (bool)(board->vias[i].unused == CP_BOARD_UNUSED_REMOVE_ALL);
+    }
+    return bare;
+}
+
 static void missing_copper(CpFabWork *work)
 {
+    bool bare = can_be_bare(work);
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         const CpFabPoint *point = &work->netlist.points[i];
         if (point->drill > 0 && !point->plated) {
             continue;
         }
         work->results.checks[CP_FAB_CONNECTIONS].examined++;
-        if (work->point_objects[i] == CP_GERBER_NO_OBJECT) {
-            CpFabFinding finding;
-            cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_WITHOUT_COPPER);
-            cp_fab_point_name(work, point, finding.object);
-            name_of(work, point->net, finding.other);
-            cp_fab_place(&finding, point->at);
-            cp_fab_fail(&work->results, &finding);
+        if (work->point_objects[i] != CP_GERBER_NO_OBJECT) {
+            continue;
         }
+        if (bare && point->drill > 0) {
+            if (!work->has_board) {
+                cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT, "--board");
+            }
+            continue;
+        }
+        CpFabFinding finding;
+        cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_WITHOUT_COPPER);
+        cp_fab_point_name(work, point, finding.object);
+        name_of(work, point->net, finding.other);
+        cp_fab_place(&finding, point->at);
+        cp_fab_fail(&work->results, &finding);
     }
 }
 

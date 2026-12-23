@@ -277,12 +277,27 @@ typedef struct {
     CpBoardText net;
 } Pad;
 
+/* KiCad draws no copper for a round or oval pad without plating when its hole
+ * is as large as the pad. */
+static bool drilled_away(const CpFabWork *work, CpBoardRef ref, const CpBoardCopper *copper)
+{
+    if (ref.kind != CP_BOARD_KIND_PAD) {
+        return false;
+    }
+    const CpBoardPad *pad = &work->board.pads[ref.index];
+    bool round = (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE
+                        || copper->outline == CP_BOARD_OUTLINE_OVAL);
+    return (bool)(round && pad->type == CP_BOARD_PAD_NP_THRU_HOLE
+        && copper->center.x == pad->position.x && copper->center.y == pad->position.y
+        && pad->drill.x >= copper->size.x && pad->drill.y >= copper->size.y);
+}
+
 static void compare_pad(const Compare *c, const Pad *pad)
 {
     CpFabWork *work = c->work;
     CpBoardCopperState state = cp_board_copper_state(&work->board, pad->ref, c->row);
     const CpBoardCopper *copper = cp_board_copper_at(&work->board, pad->ref, c->row);
-    if (state == CP_BOARD_COPPER_NONE || copper == NULL) {
+    if (state == CP_BOARD_COPPER_NONE || copper == NULL || drilled_away(work, pad->ref, copper)) {
         return;
     }
     CpGerberPoint at = to_gerber(c, copper->center);

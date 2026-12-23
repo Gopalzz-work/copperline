@@ -137,6 +137,11 @@ static const FunctionRole functions[] = {
     {"Legend,Top", CP_FAB_ROLE_SILK_TOP}, {"Legend,Bot", CP_FAB_ROLE_SILK_BOTTOM},
     {"Profile", CP_FAB_ROLE_PROFILE}};
 
+/* The functions that KiCad gives to layers that a fabricator does not make. */
+static const char *const drawings[] = {
+    "AssemblyDrawing,Top", "AssemblyDrawing,Bot", "Glue,Top", "Glue,Bot", "Drillmap",
+    "OtherDrawing,Comment", "Other,Comment", "Other,ECO1", "Other,ECO2", "Other,User"};
+
 /* "Copper,L2,Inr" gives 2. */
 static uint16_t copper_layer(const char *function)
 {
@@ -159,11 +164,12 @@ static void gerber_role(CpFabFile *file)
         file->role = CP_FAB_ROLE_COPPER;
         return;
     }
-    /* The holes come from the Excellon files. A second set of holes that no
-     * check reads is not a drawing. */
-    bool unknown = (bool)(file->function[0] == '\0' || begins(file->function, "Copper")
-        || begins(file->function, "Plated") || begins(file->function, "NonPlated"));
-    file->role = unknown ? CP_FAB_ROLE_UNKNOWN : CP_FAB_ROLE_DRAWING;
+    /* A file with another function is not a drawing: a fabricator can use it.
+     * The holes come from the Excellon files, not from Gerber drill files. */
+    file->role = CP_FAB_ROLE_UNKNOWN;
+    for (size_t i = 0U; i < sizeof drawings / sizeof drawings[0]; ++i) {
+        file->role = cp_text_is(file->function, drawings[i]) ? CP_FAB_ROLE_DRAWING : file->role;
+    }
     for (size_t i = 0U; i < sizeof functions / sizeof functions[0]; ++i) {
         if (begins(file->function, functions[i].function)) {
             file->role = functions[i].role;

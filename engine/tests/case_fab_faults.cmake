@@ -28,6 +28,26 @@ cp_fab_draw("${p}/fab-round-F_Cu.gtl" "${text}")
 cp_fab_check(3 "net tie" "${p}" --board "${fab_fixture}/fab-round.kicad_pcb")
 cp_fab_expect_failure("${report}" "clearance" "below_limit" "" "" "net tie")
 
+# A net that the net tie does not have is a short circuit on its drawing, one
+# time for each net, in each order of the objects.
+foreach(place "M02*" "G04 APERTURE END LIST*\n")
+  cp_make_empty("${p}")
+  file(COPY "${fab_fixture}/round/" DESTINATION "${p}")
+  string(CONCAT text "D16*\n%TO.N,OTHER*%\nX12000000Y7000000D02*\nX12000000Y9000000D01*\n"
+    "X12000000Y6000000D01*\n%TD*%\n")
+  if(place STREQUAL "M02*")
+    set(text "${text}M02*")
+  else()
+    set(text "${place}${text}")
+  endif()
+  cp_fab_change("${p}/fab-round-F_Cu.gtl" "${place}" "${text}")
+  cp_fab_check(3 "net on a net tie" "${p}" --board "${fab_fixture}/fab-round.kicad_pcb")
+  cp_fab_expect_failure("${report}" "connections" "short_circuit" "NT1" "OTHER" "net on a net tie")
+  string(REGEX MATCHALL "\"object\":\"NT1\",\"other\":\"OTHER\"" found "${report}")
+  list(LENGTH found count)
+  cp_assert_eq("${count}" "1" "one finding for one net")
+endforeach()
+
 # Without a complete drill file, no check of the holes has a result.
 foreach(name PTH NPTH none)
   cp_fab_package("${p}")
@@ -38,12 +58,23 @@ foreach(name PTH NPTH none)
   endif()
   cp_fab_limits("no ${name}")
   foreach(check hole_clearance via_hole_clearance npth_hole_clearance inner_hole_clearance
-      inner_via_hole_clearance hole_to_hole via_hole_to_hole annular_width via_annular_width)
+      inner_via_hole_clearance hole_to_hole via_hole_to_hole annular_width via_annular_width
+      hole_size npth_hole_size slot_width npth_slot_width)
     cp_fab_state("${report}" "${check}" state)
     if(NOT state STREQUAL "not_checked")
       message(FATAL_ERROR "${check} is ${state} with the bad file ${name}: ${report}")
     endif()
   endforeach()
+endforeach()
+
+# An additional drill file that cannot be read can have more holes.
+cp_fab_package("${p}")
+file(READ "${p}/fab-mini-NPTH.drl" text)
+string(REPLACE "G05\nT1" "G05\nG91\nT1" text "${text}")
+file(WRITE "${p}/more.drl" "${text}")
+foreach(arguments "" "--board;${fab_board}")
+  cp_fab_limits("bad drill file" ${arguments})
+  cp_fab_expect_state("${report}" "drill" "not_checked" "bad drill file")
 endforeach()
 
 # The function of a drill file is its first and its last layer.
@@ -65,6 +96,24 @@ cp_fab_change("${p}/fab-mini-NPTH.drl" "X3.5Y-3.5" "X16.0Y-14.0")
 cp_fab_change("${p}/fab-mini.d356" "D0866UA00X+001378Y-001378" "D0236UA00X+006299Y-005512")
 cp_fab_limits("hole in a pad")
 cp_fab_expect_failure("${report}" "npth_hole_clearance" "below_limit" "" "" "hole in a pad")
+string(JSON count LENGTH "${report}" "failures")
+math(EXPR last "${count}-1")
+set(found FALSE)
+foreach(i RANGE ${last})
+  string(JSON item GET "${report}" "failures" ${i})
+  string(JSON name GET "${item}" "check")
+  if(name STREQUAL "npth_hole_clearance")
+    string(JSON measured GET "${item}" "measured")
+    string(JSON other GET "${item}" "other")
+    # The pad has a radius of 0.75 mm and the hole one of 0.3 mm.
+    if("${measured};${other}" STREQUAL "-1.05;SIG")
+      set(found TRUE)
+    endif()
+  endif()
+endforeach()
+if(NOT found)
+  message(FATAL_ERROR "The clearance of the hole in the pad is not -1.05: ${report}")
+endif()
 
 # A legend that covers an opening of the mask completely.
 cp_fab_package("${p}")
@@ -82,6 +131,13 @@ file(WRITE "${p}/fab-mini.d356" "${text}")
 cp_fab_change("${p}/fab-mini-F_Cu.gtl" "X15000000Y-7000000D02*\nX20000000Y-7000000D01*\n" "")
 cp_fab_limits("short netlist")
 cp_fab_expect_failure("${report}" "connections" "point_missing" "" "" "short netlist")
+
+cp_fab_package("${p}")
+file(READ "${p}/fab-mini.d356" text)
+string(REGEX REPLACE "327[^\n]* C1 [^\n]*\n" "" text "${text}")
+file(WRITE "${p}/fab-mini.d356" "${text}")
+cp_fab_limits("pad on the bottom")
+cp_fab_expect_failure("${report}" "connections" "point_missing" "C1 pin 1" "" "pad on the bottom")
 
 # An outline in short parts is one closed line.
 cp_fab_package("${p}")
@@ -101,6 +157,13 @@ foreach(space "\n" "")
   cp_fab_expect_state("${report}" "connections" "pass" "macro")
   cp_fab_expect_state("${report}" "clearance" "pass" "macro")
 endforeach()
+
+# A legend inside of an opening, away from all edges.
+cp_fab_package("${p}")
+cp_fab_draw("${p}/fab-mini-F_Silkscreen.gto"
+  "%ADD90C,0.15*%\nD90*\nX4900000Y-8800000D02*\nG01*\nX5100000Y-8800000D01*\n")
+cp_fab_limits("legend inside")
+cp_fab_expect_failure("${report}" "silk_clearance" "below_limit" "" "" "legend inside")
 
 # More than 512 objects near one place do not hide the nearest one.
 cp_fab_package("${p}")

@@ -10,10 +10,12 @@ copperline_part(fab
     engine/src/fab_cli.c
     engine/src/fab_connect.c
     engine/src/fab_copper.c
+    engine/src/fab_custom.c
     engine/src/fab_files.c
     engine/src/fab_holes.c
     engine/src/fab_json.c
     engine/src/fab_limits.c
+    engine/src/fab_margins.c
     engine/src/fab_netlist.c
     engine/src/fab_outline.c
     engine/src/fab_openings.c
@@ -29,6 +31,7 @@ copperline_part(fab
     engine/src/fab_same.c
     engine/src/fab_spacing.c
     engine/src/fab_table.c
+    engine/src/fab_ties.c
     engine/src/gerber_grid.c
     engine/src/gerber_macro.c
     engine/src/gerber_read.c
@@ -81,6 +84,9 @@ copperline_part(fab
     TIMEOUT 120
   CASE installed_fab_board
     SCRIPT engine/tests/case_fab_board.cmake
+    TIMEOUT 60
+  CASE installed_fab_margins
+    SCRIPT engine/tests/case_fab_margins.cmake
     TIMEOUT 60
   CASE installed_fab_pads
     SCRIPT engine/tests/case_fab_pads.cmake

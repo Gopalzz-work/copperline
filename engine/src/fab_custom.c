@@ -1,0 +1,243 @@
+#include "fab.h"
+#include <math.h>
+
+/* A custom pad is an anchor and free shapes. KiCad writes all of them as one
+ * polygon, so each corner of the flash is on the edge of one of them and in
+ * none of them. */
+
+enum {
+    /* The straight lines of KiCad for the round parts. */
+    EDGE_STEP_NM = 6000,
+    /* The straight lines for an arc and for a curve in this file. */
+    ROUND_PARTS = 64
+};
+
+typedef struct {
+    double x;
+    double y;
+} Point;
+
+/* The lines of a shape, seen from one point: the distance to the nearest one,
+ * and if the lines are around the point. */
+typedef struct {
+    Point at;
+    double nearest;
+    bool inside;
+} View;
+
+static Point point_of(const CpBoardIndex *board, const CpBoardShape *shape, uint32_t index)
+{
+    CpBoardPoint at = board->points[shape->first_point + index % shape->point_count];
+    Point point = {(double)at.x, (double)at.y};
+    return point;
+}
+
+static Point point_at(Point a, Point b, double part)
+{
+    Point point = {a.x + part * (b.x - a.x), a.y + part * (b.y - a.y)};
+    return point;
+}
+
+static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    double x = b.x - a.x;
+    double y = b.y - a.y;
+    double square = x * x + y * y;
+    double part = square > 0.0
+        ? ((view->at.x - a.x) * x + (view->at.y - a.y) * y) / square : 0.0;
+    Point near = point_at(a, b, fmin(fmax(part, 0.0), 1.0));
+    view->nearest = fmin(view->nearest, hypot(view->at.x - near.x, view->at.y - near.y));
+    if ((a.y > view->at.y) != (b.y > view->at.y)
+        && view->at.x < a.x + (view->at.y - a.y) / y * x) {
+        view->inside = (bool)!view->inside;
+    }
+}
+
+/* The arc through three points as straight lines. */
+static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    double bx = mid.x - start.x;
+    double by = mid.y - start.y;
+    double cx = end.x - start.x;
+    double cy = end.y - start.y;
+    double turn = 2.0 * (bx * cy - by * cx);
+    if (fabs(turn) < 1.0) {
+        see_line(view, start, end);
+        return;
+    }
+    double b2 = bx * bx + by * by;
+    double c2 = cx * cx + cy * cy;
+    Point center = {start.x + (cy * b2 - by * c2) / turn, start.y + (bx * c2 - cx * b2) / turn};
+    double full = 2.0 * 3.14159265358979323846;
+    double radius = hypot(start.x - center.x, start.y - center.y);
+    double from = atan2(start.y - center.y, start.x - center.x);
+    double sweep = atan2(end.y - center.y, end.x - center.x) - from;
+    sweep += turn > 0.0 && sweep < 0.0 ? full : 0.0;
+    sweep -= turn < 0.0 && sweep > 0.0 ? full : 0.0;
+    Point last = start;
+    for (int i = 1; i <= (int)ROUND_PARTS; ++i) {
+        double angle = from + sweep * (double)i / (double)ROUND_PARTS;
+        Point next = {center.x + radius * cos(angle), center.y + radius * sin(angle)};
+        next = i == (int)ROUND_PARTS ? end : next;
+        see_line(view, last, next);
+        last = next;
+    }
+}
+
+static void see_curve(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
+{
+    Point last = point_of(board, shape, 0U);
+    for (int i = 1; i <= (int)ROUND_PARTS; ++i) {
+        double t = (double)i / (double)ROUND_PARTS;
+        Point ab = point_at(point_of(board, shape, 0U), point_of(board, shape, 1U), t);
+        Point bc = point_at(point_of(board, shape, 1U), point_of(board, shape, 2U), t);
+        Point cd = point_at(point_of(board, shape, 2U), point_of(board, shape, 3U), t);
+        Point next = point_at(point_at(ab, bc, t), point_at(bc, cd, t), t);
+        see_line(view, last, next);
+        last = next;
+    }
+}
+
+/* A rectangle with round corners. The middle of each corner arc is at 1 - 1 / sqrt(2)
+ * of the radius from both sides. */
+static void see_round_rect(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
+{
+    double radius = (double)shape->corner_radius;
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        Point before = point_of(board, shape, i + 3U);
+        Point corner = point_of(board, shape, i);
+        Point after = point_of(board, shape, i + 1U);
+        double back = hypot(before.x - corner.x, before.y - corner.y);
+        double forth = hypot(after.x - corner.x, after.y - corner.y);
+        if (!(back > 0.0) || !(forth > 0.0)) {
+            continue;
+        }
+        double cut = radius * (1.0 - sqrt(0.5));
+        Point start = point_at(corner, before, radius / back);
+        Point end = point_at(corner, after, radius / forth);
+        Point side = point_at(corner, before, cut / back);
+        Point other = point_at(corner, after, cut / forth);
+        Point mid = {side.x + other.x - corner.x, side.y + other.y - corner.y};
+        see_arc(view, start, mid, end);
+        see_line(view, end, point_at(after, corner, radius / forth));
+    }
+}
+
+/* The lines of a polygon. An arc of it uses three of its points. */
+static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
+{
+    uint32_t arc = 0U;
+    uint32_t i = 0U;
+    while (i < shape->point_count) {
+        bool round = (bool)(arc < shape->arc_count
+                            && board->arcs[shape->first_arc + arc] == i);
+        if (round) {
+            see_arc(view, point_of(board, shape, i), point_of(board, shape, i + 1U),
+                    point_of(board, shape, i + 2U));
+            arc++;
+            i += 2U;
+            continue;
+        }
+        see_line(view, point_of(board, shape, i), point_of(board, shape, i + 1U));
+        i++;
+    }
+}
+
+/* The gap between one shape of the pad and a point. It is negative inside. */
+static double shape_gap(const CpBoardIndex *board, const CpBoardShape *shape, Point at)
+{
+    View view = {at, (double)CP_GERBER_MAX_NM * 4.0, false};
+    bool fill = (bool)(shape->fill != CP_BOARD_FILL_NONE);
+    uint32_t count = shape->point_count;
+    if (count == 0U) {
+        return view.nearest;
+    }
+    Point first = point_of(board, shape, 0U);
+    if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        Point edge = point_of(board, shape, 1U);
+        double gap = hypot(at.x - first.x, at.y - first.y)
+            - hypot(edge.x - first.x, edge.y - first.y);
+        return (fill ? gap : fabs(gap)) - (double)shape->width / 2.0;
+    }
+    if (shape->kind == CP_BOARD_SHAPE_ARC) {
+        see_arc(&view, first, point_of(board, shape, 1U), point_of(board, shape, 2U));
+    } else if (shape->kind == CP_BOARD_SHAPE_CURVE) {
+        see_curve(&view, board, shape);
+    } else if (shape->kind == CP_BOARD_SHAPE_LINE) {
+        see_line(&view, first, point_of(board, shape, 1U));
+    } else if (shape->kind == CP_BOARD_SHAPE_RECT && shape->corner_radius > 0) {
+        see_round_rect(&view, board, shape);
+    } else {
+        see_polygon(&view, board, shape);
+    }
+    return (fill && view.inside ? -view.nearest : view.nearest) - (double)shape->width / 2.0;
+}
+
+/* The gap between all copper of the pad and a point of the board. */
+static double copper_gap(const CpBoardIndex *board, const CpBoardCopper *copper, double angle, Point at)
+{
+    CpBoardCopper anchor = *copper;
+    CpBoardPoint moved = {(int32_t)lround(at.x) - copper->center.x,
+                          (int32_t)lround(at.y) - copper->center.y};
+    CpBoardPoint turned = cp_board_rotate(moved, angle > 0.0 ? 360.0 - angle : -angle);
+    CpFabLocal local = {(double)turned.x, (double)turned.y};
+    anchor.outline = copper->anchor;
+    double gap = cp_fab_pad_gap(&anchor, local);
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        gap = fmin(gap, shape_gap(board, &board->shapes[copper->first_primitive + i], at));
+    }
+    return gap;
+}
+
+/* The steps of the comparison of one point. */
+static uint64_t steps_of(const CpBoardIndex *board, const CpBoardCopper *copper)
+{
+    uint64_t steps = 1U;
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
+        steps += (uint64_t)shape->point_count + ((uint64_t)shape->arc_count + 1U) * (uint64_t)ROUND_PARTS;
+    }
+    return steps;
+}
+
+/* KiCad connects a hole in a polygon to its edge with a line that it writes two
+ * times, once in each direction. */
+static bool double_line(const CpGerberStore *store, const CpGerberShape *shape, uint32_t index)
+{
+    const CpGerberPoint *points = &store->points[shape->first];
+    CpGerberPoint a = points[index];
+    CpGerberPoint b = points[(index + 1U) % shape->count];
+    for (uint32_t i = 0U; i < shape->count; ++i) {
+        CpGerberPoint c = points[i];
+        CpGerberPoint d = points[(i + 1U) % shape->count];
+        if (a.x == d.x && a.y == d.y && b.x == c.x && b.y == c.y) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
+                             uint32_t object)
+{
+    const CpGerberStore *store = &work->store;
+    const CpGerberObject *flash = &store->objects[object];
+    const CpGerberShape *shape = &store->shapes[flash->shape];
+    uint64_t steps = 2U * (steps_of(&work->board, copper) + (uint64_t)shape->count);
+    bool same = (bool)(flash->shapes == 1U && shape->radius == 0);
+    for (uint32_t i = 0U; same && i < shape->count; ++i) {
+        CpGerberPoint a = store->points[shape->first + i];
+        CpGerberPoint b = store->points[shape->first + (i + 1U) % shape->count];
+        Point corner = {(double)a.x + (double)work->origin.x, (double)work->origin.y - (double)a.y};
+        Point next = {(double)b.x + (double)work->origin.x, (double)work->origin.y - (double)b.y};
+        if (!cp_gerber_step(&work->grid, steps)) {
+            return false;
+        }
+        double gap = copper_gap(&work->board, copper, angle, corner);
+        double middle = copper_gap(&work->board, copper, angle, point_at(corner, next, 0.5));
+        same = (bool)(fabs(gap) <= (double)EDGE_STEP_NM
+            && middle <= (double)EDGE_STEP_NM
+            && (middle >= -(double)EDGE_STEP_NM || double_line(store, shape, i)));
+    }
+    return same;
+}

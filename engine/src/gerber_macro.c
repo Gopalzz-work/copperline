@@ -498,6 +498,17 @@ static bool round_corners(const CpGerberStore *store, size_t first, int32_t radi
  * they are one thick line. */
 static void join_oval(CpGerberStore *store, size_t first)
 {
+    if (store->shape_count - first == 2U) {
+        /* A turned oval that is a circle has no rectangle. */
+        const CpGerberShape *a = &store->shapes[first];
+        const CpGerberShape *b = &store->shapes[first + 1U];
+        if (one_circle(a, a->radius) && one_circle(b, a->radius)
+            && !(point_gap(store->points[a->first], store->points[b->first]) > 0.0)) {
+            store->shape_count--;
+            store->point_count = b->first;
+        }
+        return;
+    }
     if (store->shape_count - first != 3U) {
         return;
     }

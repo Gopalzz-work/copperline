@@ -1,17 +1,40 @@
 #include "fab.h"
+#include <math.h>
 
 /* The mask and paste files. KiCad flashes the opening of a pad at the middle of
  * its copper, so an opening of another board or with another origin is at
- * another place. The size of an opening has a margin and is not compared. */
+ * another place. The box of the opening is the box of the pad with its margin. */
 
-enum { OPENING_STEP_NM = 1000 };
+enum {
+    OPENING_STEP_NM = 1000,
+    /* KiCad draws the round parts of a free shape as straight lines. */
+    FREE_STEP_NM = 6000
+};
 
 typedef struct {
     CpFabWork *work;
     const CpFabLayer *layer;
     CpBoardLayer row;
     const char *name;
+    bool paste;
+    bool bottom;
 } Side;
+
+enum { LEFT = 0, RIGHT, UP, DOWN, SIDES };
+
+/* The place of an opening, and the smallest and the largest distance from it to
+ * each side of its box. */
+typedef struct {
+    CpBoardPoint at;
+    double least[SIDES];
+    double most[SIDES];
+} Opening;
+
+typedef enum {
+    OPENING_NONE = 0,
+    OPENING_OTHER_SIZE,
+    OPENING_FOUND
+} Found;
 
 static void opening_finding(const Side *side, CpFabCode code, CpBoardPoint at, const char *object)
 {
@@ -36,33 +59,222 @@ static bool same_place(CpGerberPoint left, CpGerberPoint right)
                   && y >= -OPENING_STEP_NM);
 }
 
-/* Mark the flashes with this middle. KiCad can also draw an area around some
- * openings that are near each other. */
-static bool find_opening(const Side *side, CpBoardPoint at)
+static bool same_size(const Side *side, const CpGerberObject *flash, const Opening *opening)
+{
+    const CpGerberStore *store = &side->work->store;
+    double far[SIDES] = {0.0, 0.0, 0.0, 0.0};
+    CpGerberPoint at = cp_fab_to_gerber(side->work->origin, opening->at);
+    bool same = true;
+    for (uint32_t s = 0U; s < flash->shapes; ++s) {
+        const CpGerberShape *shape = &store->shapes[flash->shape + s];
+        double radius = (double)shape->radius;
+        far[LEFT] = fmax(far[LEFT], (double)at.x - (double)shape->box.left + radius);
+        far[RIGHT] = fmax(far[RIGHT], (double)shape->box.right - (double)at.x + radius);
+        far[UP] = fmax(far[UP], (double)shape->box.top - (double)at.y + radius);
+        far[DOWN] = fmax(far[DOWN], (double)at.y - (double)shape->box.bottom + radius);
+    }
+    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
+        same = (bool)(same && far[i] >= opening->least[i] && far[i] <= opening->most[i]);
+    }
+    return same;
+}
+
+/* Mark the flashes at this place with this size. If there is none, mark those of
+ * another size: they are one finding. When KiCad joined the openings of the
+ * mask, an area around the place is also an opening. */
+static Found find_opening(const Side *side, const Opening *opening)
 {
     CpFabWork *work = side->work;
-    CpGerberPoint point = cp_fab_to_gerber(work->origin, at);
+    CpGerberPoint point = cp_fab_to_gerber(work->origin, opening->at);
     CpGerberProbe probe = {point, point, 0};
-    bool found = false;
+    Found found = OPENING_NONE;
+    bool joined = (bool)(!side->paste && work->margins.joined);
     cp_gerber_find(&work->grid, &probe, (int32_t)CP_GERBER_TOUCH_NM, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t hit = work->hits.objects[i];
         const CpGerberObject *object = &work->store.objects[hit];
-        bool flash = (bool)(object->kind == CP_GERBER_FLASH);
-        if (!flash || same_place(object->a, point)) {
-            work->matched[hit] = true;
-            found = true;
+        if (object->kind == CP_GERBER_REGION && joined) {
+            found = OPENING_FOUND;
+        } else if (object->kind == CP_GERBER_FLASH && same_place(object->a, point)) {
+            bool same = same_size(side, object, opening);
+            work->matched[hit] = (bool)(work->matched[hit] || same);
+            found = same ? OPENING_FOUND : (found == OPENING_NONE ? OPENING_OTHER_SIZE : found);
         }
+    }
+    for (size_t i = 0U; i < work->hits.count && found == OPENING_OTHER_SIZE; ++i) {
+        uint32_t hit = work->hits.objects[i];
+        work->matched[hit] = (bool)(work->matched[hit]
+                                    || same_place(work->store.objects[hit].a, point));
     }
     return found;
 }
 
-static CpBoardPoint middle_of(const Side *side, uint32_t index)
+/* How much the radius of the corners of a pad can change with its margin. KiCad
+ * adds the margin to the radius, or it keeps the ratio of the radius. */
+typedef struct {
+    double least;
+    double most;
+} Change;
+
+static Change radius_change(const CpBoardCopper *copper, CpFabMargin margin)
+{
+    double before = fmin((double)copper->size.x, (double)copper->size.y);
+    double after = fmin((double)copper->size.x + 2.0 * (double)margin.x,
+                        (double)copper->size.y + 2.0 * (double)margin.y);
+    double ratio = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT ? copper->round_ratio : 0.0;
+    bool round = (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE
+                        || copper->outline == CP_BOARD_OUTLINE_OVAL);
+    double scaled = (round ? 0.5 : ratio) * (after - before);
+    double added = fmax((double)margin.x, -ratio * before);
+    Change change = {fmin(fmin(scaled, added), 0.0), fmax(fmax(scaled, added), 0.0)};
+    if (round) {
+        change.least = scaled;
+        change.most = scaled;
+    }
+    return change;
+}
+
+/* The box of the opening of a pad: the box of the pad with its margin. A round
+ * corner makes the box of a turned pad smaller. */
+static void set_box(Opening *opening, const CpBoardCopper *copper, double angle, CpFabMargin margin)
+{
+    double turn = angle * 3.14159265358979323846 / 180.0;
+    double across = fabs(cos(turn));
+    double along = fabs(sin(turn));
+    double x = (double)margin.x * across + (double)margin.y * along;
+    double y = (double)margin.x * along + (double)margin.y * across;
+    CpBoardBox box = cp_fab_pad_box(copper, angle);
+    CpBoardPoint at = copper->center;
+    const double sides[SIDES] = {
+        (double)at.x - (double)box.min.x + x, (double)box.max.x - (double)at.x + x,
+        (double)at.y - (double)box.min.y + y, (double)box.max.y - (double)at.y + y};
+    Change change = radius_change(copper, margin);
+    bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->chamfer_ratio > 0.0
+                       || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
+    double step = free ? (double)FREE_STEP_NM : 2.0 * (double)OPENING_STEP_NM;
+    /* A free shape can also have round parts. Their radius changes by the margin. */
+    change.least = free ? fmin(change.least, (double)margin.x) : change.least;
+    double less = change.most * (across + along - 1.0);
+    if (free) {
+        /* The box of a turned pad has no cut corners, and an acute corner goes
+         * back more than the margin. */
+        double cut = copper->chamfer_ratio * fmin((double)copper->size.x, (double)copper->size.y);
+        double most = fmax(cut, copper->round_ratio * fmin((double)copper->size.x, (double)copper->size.y));
+        less += copper->chamfer != 0U ? most * fmin(across, along) : 0.0;
+        less += 3.0 * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
+    }
+    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
+        opening->least[i] = sides[i] - less - step;
+        opening->most[i] = sides[i] - change.least * (across + along - 1.0) + step;
+    }
+    opening->at = at;
+}
+
+static void compare_pad(const Side *side, uint32_t pad)
+{
+    CpFabWork *work = side->work;
+    const CpBoardPad *record = &work->board.pads[pad];
+    CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    const CpBoardCopper *copper = cp_board_copper_at(&work->board, ref, side->row);
+    CpFabMargin margin = cp_fab_opening_margin(work, pad, side->paste);
+    char name[CP_FAB_OBJECT_CAP];
+    Opening opening;
+    if (copper == NULL) {
+        return;
+    }
+    set_box(&opening, copper, record->angle, margin);
+    cp_fab_count(work, CP_FAB_OPENINGS, 1U);
+    Found found = find_opening(side, &opening);
+    bool open = (bool)((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
+                       && (int64_t)copper->size.y + 2 * (int64_t)margin.y > 0);
+    cp_fab_pad_name(work, pad, name);
+    if (open && found == OPENING_NONE) {
+        opening_finding(side, CP_FAB_OPENING_MISSING, opening.at, name);
+    }
+    if (found == OPENING_OTHER_SIZE) {
+        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_OPENING_SIZE, name);
+    }
+}
+
+/* The mask covers a via, or it has an opening of the size of the via. */
+static void compare_via(const Side *side, uint32_t index)
+{
+    CpFabWork *work = side->work;
+    const CpBoardVia *via = &work->board.vias[index];
+    CpBoardLayer row = side->bottom ? (CpBoardLayer)(work->board.copper_count - 1U) : 0U;
+    CpBoardRef ref = {CP_BOARD_KIND_VIA, index};
+    const CpBoardCopper *copper = cp_board_copper_at(&work->board, ref, row);
+    CpFabViaMask mask = cp_fab_via_mask(work, index, (bool)!side->bottom);
+    int32_t value = (int32_t)work->margins.board[0];
+    CpFabMargin margin = {value, value};
+    char net[CP_FAB_OBJECT_CAP];
+    Opening opening;
+    if (copper == NULL || mask == CP_FAB_VIA_COVERED) {
+        return;
+    }
+    set_box(&opening, copper, 0.0, margin);
+    cp_fab_count(work, CP_FAB_OPENINGS, 1U);
+    Found found = find_opening(side, &opening);
+    if (found == OPENING_NONE && mask == CP_FAB_VIA_OPEN
+        && (int64_t)copper->size.x + 2 * (int64_t)value > 0) {
+        cp_fab_board_name(work, via->net_name, net);
+        opening_finding(side, CP_FAB_OPENING_MISSING, via->position, net[0] == '\0' ? "via" : net);
+    }
+}
+
+/* The tracks and the shapes of the board that also open the mask. */
+static bool open_copper(const Side *side)
 {
     const CpBoardIndex *board = &side->work->board;
-    CpBoardRef ref = {CP_BOARD_KIND_PAD, index};
-    const CpBoardCopper *copper = cp_board_copper_at(board, ref, side->row);
-    return copper == NULL ? board->pads[index].position : copper->center;
+    CpBoardLayer row = side->bottom ? (CpBoardLayer)(board->copper_count - 1U) : 0U;
+    bool found = false;
+    for (uint32_t i = 0U; i < board->counts.tracks && !found; ++i) {
+        found = (bool)(board->tracks[i].mask_open && board->tracks[i].layer == row);
+    }
+    for (uint32_t i = 0U; i < board->counts.shapes && !found; ++i) {
+        found = (bool)(board->shapes[i].mask_open && board->shapes[i].layer == row);
+    }
+    return found;
+}
+
+/* The board has something else than pads and vias that makes openings. */
+static bool has_drawings(const Side *side)
+{
+    const CpBoardIndex *board = &side->work->board;
+    bool found = (bool)(!side->paste && (side->work->margins.joined || open_copper(side)));
+    for (uint32_t i = 0U; i < board->counts.shapes && !found; ++i) {
+        found = (bool)(board->shapes[i].layer == side->row);
+    }
+    for (uint32_t i = 0U; i < board->counts.labels && !found; ++i) {
+        found = (bool)(board->labels[i].layer == side->row && !board->labels[i].hidden);
+    }
+    for (uint32_t i = 0U; i < board->counts.others && !found; ++i) {
+        found = (bool)(board->others[i].layer == side->row);
+    }
+    for (uint32_t i = 0U; i < board->counts.zones && !found; ++i) {
+        found = cp_board_layer_has(board->zones[i].layers, side->row);
+    }
+    return found;
+}
+
+/* Openings that no pad and no via of the board explains. A drawing gives no
+ * flash. */
+static void compare_rest(const Side *side)
+{
+    CpFabWork *work = side->work;
+    bool drawings = has_drawings(side);
+    if (drawings) {
+        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_OPENING_GRAPHICS,
+                     work->files.files[side->layer->file].name);
+    }
+    for (size_t i = side->layer->first; i < side->layer->end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        cp_fab_count(work, CP_FAB_OPENINGS, 1U);
+        if (!work->matched[i] && (object->kind == CP_GERBER_FLASH || !drawings)) {
+            CpBoardPoint at = {object->a.x + work->origin.x, work->origin.y - object->a.y};
+            opening_finding(side, CP_FAB_OPENING_EXTRA, at, "opening");
+        }
+    }
 }
 
 static void compare_side(const Side *side)
@@ -73,27 +285,14 @@ static void compare_side(const Side *side)
         work->matched[i] = false;
     }
     for (uint32_t i = 0U; i < board->counts.pads; ++i) {
-        if (!cp_board_layer_has(board->pads[i].layers, side->row)) {
-            continue;
-        }
-        CpBoardPoint at = middle_of(side, i);
-        cp_fab_count(work, CP_FAB_OPENINGS, 1U);
-        if (!find_opening(side, at)) {
-            char name[CP_FAB_OBJECT_CAP];
-            cp_fab_pad_name(work, i, name);
-            opening_finding(side, CP_FAB_OPENING_MISSING, at, name);
+        if (cp_board_layer_has(board->pads[i].layers, side->row)) {
+            compare_pad(side, i);
         }
     }
-    for (uint32_t i = 0U; i < board->counts.vias; ++i) {
-        (void)find_opening(side, board->vias[i].position);
+    for (uint32_t i = 0U; i < board->counts.vias && !side->paste; ++i) {
+        compare_via(side, i);
     }
-    for (size_t i = side->layer->first; i < side->layer->end; ++i) {
-        const CpGerberObject *object = &work->store.objects[i];
-        if (object->kind == CP_GERBER_FLASH && !work->matched[i]) {
-            CpBoardPoint at = {object->a.x + work->origin.x, work->origin.y - object->a.y};
-            opening_finding(side, CP_FAB_OPENING_EXTRA, at, "opening");
-        }
-    }
+    compare_rest(side);
 }
 
 static bool uses(const CpBoardIndex *board, CpBoardLayer row)
@@ -181,9 +380,11 @@ void cp_fab_check_openings(CpFabWork *work)
         return;
     }
     cp_fab_count(work, CP_FAB_OPENINGS, 0U);
+    cp_fab_read_margins(work);
     for (size_t i = 0U; i < 4U; ++i) {
         const CpFabLayer *layer = i < 2U ? &work->masks[i] : &work->pastes[i - 2U];
-        Side side = {work, layer, cp_board_layer_find(&work->board, rows[i]), names[i]};
+        Side side = {work, layer, cp_board_layer_find(&work->board, rows[i]), names[i],
+                     (bool)(i >= 2U), (bool)(i % 2U == 1U)};
         if (ready(&side)) {
             compare_side(&side);
         }

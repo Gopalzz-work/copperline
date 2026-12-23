@@ -8,24 +8,19 @@ enum {
     /* KiCad writes a custom pad and a pad with cut corners as one polygon. Its
      * round parts are straight lines. */
     POLYGON_STEP_NM = 6000,
-    /* The parts of one round corner between its measured points. */
-    CORNER_PARTS = 4
+    /* The measured points of one line of the edge. */
+    EDGE_PARTS = 4
 };
 
 #define PI 3.14159265358979323846
 
 /* One pad of the board and one flash of a Gerber file. */
 typedef struct {
-    const CpFabWork *work;
+    CpFabWork *work;
     const CpBoardCopper *copper;
     double angle;
     uint32_t object;
 } Pair;
-
-typedef struct {
-    double x;
-    double y;
-} Local;
 
 /* The gap between the copper of the flash and a point of the board. It is
  * negative inside the copper. */
@@ -37,7 +32,7 @@ static double gap_at(const Pair *pair, CpBoardPoint point)
 }
 
 /* A point of the pad before its rotation, relative to its middle. */
-static double local_gap(const Pair *pair, Local local)
+static double local_gap(const Pair *pair, CpFabLocal local)
 {
     CpBoardPoint point = {(int32_t)lround(local.x), (int32_t)lround(local.y)};
     CpBoardPoint turned = cp_board_rotate(point, pair->angle);
@@ -52,10 +47,12 @@ static double local_gap(const Pair *pair, Local local)
     return gap_at(pair, turned);
 }
 
-static bool on_edge(const Pair *pair, Local local)
+/* A pad with a cut ratio is a polygon, also when no corner is cut. */
+static double pad_step(const CpBoardCopper *copper)
 {
-    double step = pair->copper->chamfer == 0U ? (double)PAD_STEP_NM : (double)POLYGON_STEP_NM;
-    return (bool)(fabs(local_gap(pair, local)) <= step);
+    bool polygon = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->chamfer != 0U
+                          || copper->chamfer_ratio > 0.0);
+    return polygon ? (double)POLYGON_STEP_NM : (double)PAD_STEP_NM;
 }
 
 static double round_radius(const CpBoardCopper *copper)
@@ -69,9 +66,8 @@ static double round_radius(const CpBoardCopper *copper)
 
 /* The box of the pad on the board. The box in the index is larger for a turned
  * pad with round corners. */
-static CpBoardBox pad_box(const Pair *pair)
+CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle)
 {
-    const CpBoardCopper *copper = pair->copper;
     if (copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID
         || copper->chamfer != 0U) {
         return copper->box;
@@ -80,7 +76,7 @@ static CpBoardBox pad_box(const Pair *pair)
     if (llabs(copper->center.x) > most || llabs(copper->center.y) > most) {
         return copper->box;
     }
-    double turn = pair->angle * PI / 180.0;
+    double turn = angle * PI / 180.0;
     double across = fabs(cos(turn));
     double along = fabs(sin(turn));
     double radius = round_radius(copper);
@@ -95,13 +91,107 @@ static CpBoardBox pad_box(const Pair *pair)
     return box;
 }
 
+/* The gap between the edge of a pad and a point, relative to the middle of the
+ * pad before its rotation. It is negative inside the pad. The sides are lines,
+ * so the largest of the distances to them is the gap. */
+static double trapezoid_gap(const CpBoardCopper *copper, CpFabLocal at)
+{
+    double width = (double)copper->size.x / 2.0;
+    double height = (double)copper->size.y / 2.0;
+    double x = (double)copper->delta.x / 2.0;
+    double y = (double)copper->delta.y / 2.0;
+    const CpFabLocal corners[4] = {{-width - y, height + x}, {width + y, height - x},
+                              {width - y, -height + x}, {-width + y, -height - x}};
+    double gap = -(double)CP_GERBER_MAX_NM;
+    for (size_t i = 0U; i < 4U; ++i) {
+        const CpFabLocal *a = &corners[i];
+        const CpFabLocal *b = &corners[(i + 1U) % 4U];
+        double length = hypot(b->x - a->x, b->y - a->y);
+        double side = (b->x - a->x) * (at.y - a->y) - (b->y - a->y) * (at.x - a->x);
+        gap = length > 0.0 ? fmax(gap, side / length) : gap;
+    }
+    return gap;
+}
+
+double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at)
+{
+    double width = (double)copper->size.x / 2.0;
+    double height = (double)copper->size.y / 2.0;
+    double radius = round_radius(copper);
+    uint32_t left = at.y < 0.0 ? CP_BOARD_CHAMFER_TOP_LEFT : CP_BOARD_CHAMFER_BOTTOM_LEFT;
+    uint32_t right = at.y < 0.0 ? CP_BOARD_CHAMFER_TOP_RIGHT : CP_BOARD_CHAMFER_BOTTOM_RIGHT;
+    bool cut = (bool)((copper->chamfer & (at.x < 0.0 ? left : right)) != 0U);
+    double x = fabs(at.x) - width;
+    double y = fabs(at.y) - height;
+    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
+        return trapezoid_gap(copper, at);
+    }
+    if (cut) {
+        double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
+        return fmax(fmax(x, y), (x + y + chamfer) / sqrt(2.0));
+    }
+    if (x > -radius && y > -radius) {
+        return hypot(x + radius, y + radius) - radius;
+    }
+    return fmax(x, y);
+}
+
+/* A point of the file, relative to the middle of the pad before its rotation. */
+static CpFabLocal to_local(const Pair *pair, CpFabLocal at)
+{
+    double turn = pair->angle * PI / 180.0;
+    double x = at.x + (double)pair->work->origin.x - (double)pair->copper->center.x;
+    double y = (double)pair->work->origin.y - at.y - (double)pair->copper->center.y;
+    CpFabLocal local = {x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn)};
+    return local;
+}
+
+/* The gap at the middle of the pad: the largest one of its four quarters. */
+static double middle_gap(const CpBoardCopper *copper)
+{
+    static const CpFabLocal quarters[4] = {{-0.001, -0.001}, {0.001, -0.001}, {-0.001, 0.001},
+                                           {0.001, 0.001}};
+    double gap = cp_fab_pad_gap(copper, quarters[0]);
+    for (size_t i = 1U; i < 4U; ++i) {
+        gap = fmax(gap, cp_fab_pad_gap(copper, quarters[i]));
+    }
+    return gap;
+}
+
+/* Each part of the edge of the flash is on the edge of the pad, and the middle is
+ * inside, so the flash has the complete edge, no notch and no hole. A pad of
+ * KiCad is one shape. */
+static bool same_edge(const Pair *pair)
+{
+    const CpGerberStore *store = &pair->work->store;
+    const CpGerberObject *flash = &store->objects[pair->object];
+    const CpGerberShape *shape = &store->shapes[flash->shape];
+    const CpGerberPoint *points = &store->points[shape->first];
+    double step = pad_step(pair->copper);
+    const CpFabLocal middle = {0.0, 0.0};
+    bool same = (bool)(flash->shapes == 1U && shape->count > 0U
+        && fabs(local_gap(pair, middle) - middle_gap(pair->copper)) <= step);
+    for (uint32_t i = 0U; same && i < shape->count; ++i) {
+        const CpGerberPoint *a = &points[i];
+        const CpGerberPoint *b = &points[(i + 1U) % shape->count];
+        for (int k = 0; k < (int)EDGE_PARTS && same; ++k) {
+            double part = (double)k / (double)EDGE_PARTS;
+            CpFabLocal at = {(double)a->x + part * ((double)b->x - (double)a->x),
+                             (double)a->y + part * ((double)b->y - (double)a->y)};
+            double gap = cp_fab_pad_gap(pair->copper, to_local(pair, at));
+            same = (bool)(fabs(gap + (double)shape->radius) <= step);
+        }
+    }
+    return same;
+}
+
 /* The boxes of the pad and of the flash are equal. For cut corners, the box of
  * the flash can be smaller. */
 static bool same_box(const Pair *pair)
 {
     const CpGerberStore *store = &pair->work->store;
     const CpGerberObject *flash = &store->objects[pair->object];
-    const CpBoardBox box = pad_box(pair);
+    const CpBoardBox box = cp_fab_pad_box(pair->copper, pair->angle);
     CpBoardPoint origin = pair->work->origin;
     int64_t left = INT64_MAX;
     int64_t right = INT64_MIN;
@@ -121,83 +211,23 @@ static bool same_box(const Pair *pair)
     const int64_t larger[4] = {box.min.x - (left + origin.x), right + origin.x - box.max.x,
                                box.min.y - (origin.y - top), origin.y - bottom - box.max.y};
     bool same = true;
+    int64_t step = (int64_t)pad_step(pair->copper);
     for (size_t i = 0U; i < 4U; ++i) {
-        bool smaller = (bool)(pair->copper->chamfer == 0U && larger[i] < -(int64_t)PAD_STEP_NM);
-        same = (bool)(same && !smaller && larger[i] <= (int64_t)PAD_STEP_NM);
+        bool smaller = (bool)(pair->copper->chamfer == 0U && larger[i] < -step);
+        same = (bool)(same && !smaller && larger[i] <= step);
     }
     return same;
 }
 
-/* One corner. sign.x and sign.y are -1 or 1 and say which one it is. */
-static bool same_corner(const Pair *pair, Local sign, uint32_t name)
-{
-    const CpBoardCopper *copper = pair->copper;
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double radius = round_radius(copper);
-    bool cut = (bool)((copper->chamfer & name) != 0U);
-    double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
-    bool same = true;
-    for (int i = 0; i <= (int)CORNER_PARTS && same; ++i) {
-        double part = (double)i / (double)CORNER_PARTS;
-        double turn = part * PI / 2.0;
-        Local at = {width - radius + radius * cos(turn), height - radius + radius * sin(turn)};
-        if (cut) {
-            at.x = width - part * chamfer;
-            at.y = height - (1.0 - part) * chamfer;
-        }
-        at.x *= sign.x;
-        at.y *= sign.y;
-        same = on_edge(pair, at);
-    }
-    return same;
-}
-
-/* A rectangle, also with round or cut corners, an oval or a circle. A point on
- * the edge of the pad must be on the edge of the flash. The edges are closed
- * lines, so equal edges are equal pads. */
-static bool same_rectangle(const Pair *pair)
-{
-    static const Local signs[4] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
-    static const uint32_t names[4] = {CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
-                                      CP_BOARD_CHAMFER_BOTTOM_LEFT, CP_BOARD_CHAMFER_BOTTOM_RIGHT};
-    double width = (double)pair->copper->size.x / 2.0;
-    double height = (double)pair->copper->size.y / 2.0;
-    const Local middles[4] = {{width, 0.0}, {-width, 0.0}, {0.0, height}, {0.0, -height}};
-    bool same = true;
-    for (size_t i = 0U; i < 4U && same; ++i) {
-        same = (bool)(on_edge(pair, middles[i]) && same_corner(pair, signs[i], names[i]));
-    }
-    return same;
-}
-
-static bool same_trapezoid(const Pair *pair)
-{
-    const CpBoardCopper *copper = pair->copper;
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double x = (double)copper->delta.x / 2.0;
-    double y = (double)copper->delta.y / 2.0;
-    const Local corners[4] = {{-width - y, height + x}, {width + y, height - x},
-                              {width - y, -height + x}, {-width + y, -height - x}};
-    bool same = true;
-    for (size_t i = 0U; i < 4U && same; ++i) {
-        const Local *next = &corners[(i + 1U) % 4U];
-        Local middle = {(corners[i].x + next->x) / 2.0, (corners[i].y + next->y) / 2.0};
-        same = (bool)(on_edge(pair, corners[i]) && on_edge(pair, middle));
-    }
-    return same;
-}
-
-/* A custom pad: the box is the same, and each corner of the anchor and of the
- * primitives has copper. */
+/* A custom pad: the box is the same, each corner of the anchor and of the
+ * primitives has copper, and the edge of the flash is on the edge of them. */
 static bool same_custom(const Pair *pair)
 {
     const CpBoardCopper *copper = pair->copper;
     const CpBoardIndex *board = &pair->work->board;
     double width = (double)copper->size.x / 2.0;
     double height = (double)copper->size.y / 2.0;
-    const Local middles[4] = {{width, 0.0}, {-width, 0.0}, {0.0, height}, {0.0, -height}};
+    const CpFabLocal middles[4] = {{width, 0.0}, {-width, 0.0}, {0.0, height}, {0.0, -height}};
     bool same = true;
     for (size_t i = 0U; i < 4U && same; ++i) {
         same = (bool)(local_gap(pair, middles[i]) <= (double)POLYGON_STEP_NM);
@@ -213,10 +243,10 @@ static bool same_custom(const Pair *pair)
                           <= (double)POLYGON_STEP_NM);
         }
     }
-    return same;
+    return (bool)(same && cp_fab_same_custom_edge(pair->work, copper, pair->angle, pair->object));
 }
 
-bool cp_fab_same_pad(const CpFabWork *work, const CpBoardCopper *copper, double angle,
+bool cp_fab_same_pad(CpFabWork *work, const CpBoardCopper *copper, double angle,
                      uint32_t object)
 {
     Pair pair = {work, copper, angle, object};
@@ -226,6 +256,5 @@ bool cp_fab_same_pad(const CpFabWork *work, const CpBoardCopper *copper, double 
     if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
         return same_custom(&pair);
     }
-    return copper->outline == CP_BOARD_OUTLINE_TRAPEZOID ? same_trapezoid(&pair)
-        : same_rectangle(&pair);
+    return same_edge(&pair);
 }

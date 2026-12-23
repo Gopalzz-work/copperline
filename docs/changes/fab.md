@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the openings of the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
+- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the place and the size of the openings of the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
 - Added the profile `profiles/fab-jlcpcb.json` for JLCPCB FR-4 boards, and custom profiles for other fabricators. A limit without a value is NOT CHECKED. No value comes from another profile.
 - Added rotation records with a review by a person, and `copperline export placement`, which corrects only the parts with a reviewed record.
 - Added `copperline check same-package`, `check fab-profile` and `check rotations`.
@@ -25,7 +25,7 @@ The export of the package with its record, and the proof of the ERC, DRC, unrout
 
 Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the Power of Ten rules and the CERT C and MISRA C guidance of the project. It is a review by an agent and does not establish compliance.
 
-### One static object of 208 MiB
+### One static object of 209 MiB
 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
 - **Decision:** `CpFabWork` in `fab_cli.c` is one static object. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.

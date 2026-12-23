@@ -52,6 +52,23 @@ cp_fab_expect_failure("${report}" "placement" "part_value" "D1" "" "other footpr
 cp_fab_changed_file("fab-mini-bom.csv" "\"330\"" "\"10k\"" "other value in the BOM")
 cp_fab_expect_failure("${report}" "bom" "part_value" "R1" "" "other value in the BOM")
 
+# The quantity of a BOM row is the number of its parts.
+foreach(quantity "2" "0" "" "x" "1.5")
+  cp_fab_changed_file("fab-mini-bom.csv" "\"fab:R_0603\",\"1\"" "\"fab:R_0603\",\"${quantity}\"" "quantity ${quantity}")
+  cp_fab_expect_failure("${report}" "bom" "bom_quantity" "R1" "" "quantity ${quantity}")
+endforeach()
+
+# The net of a track and of a zone on the board.
+foreach(change
+    "track;(layer \"F.Cu\")\n\t\t(net \"VCC\")\n\t\t(uuid \"71000000-0000-4000-8000-000000000043\")"
+    "zone;(net \"VCC\")\n\t\t(layer \"In2.Cu\")")
+  list(GET change 0 name)
+  list(GET change 1 old)
+  string(REPLACE "VCC" "OTHER" new "${old}")
+  cp_fab_changed_board("${old}" "${new}" "net of a ${name}")
+  cp_fab_expect_failure("${report}" "copper" "net_differs" "OTHER" "" "net of a ${name}")
+endforeach()
+
 # The net of a pad: on the board, then only in the netlist.
 file(READ "${fab_board}" text)
 string(REGEX REPLACE "(\\(at -1 0\\)[^\"]*\"F.Cu\" \"F.Mask\" \"F.Paste\"\\)[^\"]*\\(net \")GND" "\\1VCC" text "${text}")
@@ -77,6 +94,14 @@ cp_fab_changed_file("fab-mini-job.gbrjob" "\"LayerNumber\": 4" "\"LayerNumber\":
 cp_fab_expect_failure("${report}" "layers" "job_mismatch" "gerber_job" "" "two layers")
 cp_fab_package("${p}")
 file(READ "${p}/fab-mini-job.gbrjob" job)
+string(JSON text REMOVE "${job}" "MaterialStackup" 3)
+file(WRITE "${p}/fab-mini-job.gbrjob" "${text}")
+cp_fab_check(3 "stack-up without a layer" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "layers" "job_mismatch" "gerber_job" "" "stack-up without a layer")
+string(JSON text SET "${text}" "GeneralSpecs" "LayerNumber" "3")
+file(WRITE "${p}/fab-mini-job.gbrjob" "${text}")
+cp_fab_check(3 "three layers" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "layers" "job_mismatch" "" "" "three layers")
 foreach(i 3 7)
   string(JSON text SET "${job}" "MaterialStackup" ${i} "Thickness" "0.07")
   file(WRITE "${p}/fab-mini-job.gbrjob" "${text}")
@@ -135,6 +160,23 @@ file(REMOVE "${p}/copperline-package.json")
 cp_fab_check(3 "Gerber drill file" "${p}" --board "${fab_board}")
 cp_fab_expect_failure("${report}" "files" "unexpected_file" "fab-mini-PTH-drl.gbr" "" "Gerber drill")
 file(REMOVE "${p}/fab-mini-PTH-drl.gbr")
+
+# Only the drawings of KiCad have another function. A file with copper, a cut or
+# nothing as its function is not a drawing.
+foreach(function "Vcut" "Other,Copper old" "Other,User" "Drillmap" "Glue,Top" "OtherDrawing,Comment" "")
+  cp_fab_package("${p}")
+  set(text "%FSLAX46Y46*%\n%MOMM*%\nG01*\n%ADD10C,0.400000*%\nD10*\nX10000000Y-14000000D03*\nM02*\n")
+  if(NOT function STREQUAL "")
+    set(text "%TF.FileFunction,${function}*%\n${text}")
+  endif()
+  file(WRITE "${p}/fab-mini-other.gbr" "${text}")
+  cp_fab_check(3 "function '${function}'" "${p}" --board "${fab_board}")
+  if(function MATCHES "User|map|Glue|Drawing")
+    cp_fab_expect_state("${report}" "files" "pass" "function '${function}'")
+  else()
+    cp_fab_expect_failure("${report}" "files" "unexpected_file" "fab-mini-other.gbr" "" "function '${function}'")
+  endif()
+endforeach()
 
 # KiCad can write the attributes as comments. They do not count as attributes.
 file(READ "${p}/fab-mini-F_Cu.gtl" text)

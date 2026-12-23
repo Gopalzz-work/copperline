@@ -290,6 +290,15 @@ void cp_fab_align_netlist(CpFabWork *work)
     }
 }
 
+/* A blind or buried via is between its two layers, and each other hole goes
+ * through all of them. */
+static bool same_layers(const CpFabWork *work, const CpFabPoint *point, const CpDrillHole *hole)
+{
+    size_t from = point->from == 0U ? 1U : (size_t)point->from;
+    size_t to = point->from == 0U ? work->layer_count : (size_t)point->to;
+    return (bool)((size_t)hole->from == from && (size_t)hole->to == to);
+}
+
 static bool find_hole(CpFabWork *work, const CpFabPoint *point)
 {
     size_t i = first_hole(work, point->at.x - (int32_t)CP_FAB_POSITION_NM);
@@ -300,19 +309,13 @@ static bool find_hole(CpFabWork *work, const CpFabPoint *point)
             || !cp_gerber_step(&work->grid, 1U)) {
             return false;
         }
-        if (!work->hole_found[index] && same_hole(point, hole)) {
+        if (!work->hole_found[index] && same_hole(point, hole) && same_layers(work, point, hole)) {
             work->hole_found[index] = true;
             return true;
         }
         i++;
     }
     return false;
-}
-
-/* A buried via does not reach an outer layer, so it is not in the netlist. */
-static bool buried(const CpFabWork *work, const CpDrillHole *hole)
-{
-    return (bool)(hole->from > 1U && (size_t)hole->to < work->layer_count);
 }
 
 static void hole_finding(CpFabWork *work, CpFabCode code, CpGerberPoint at,
@@ -352,9 +355,16 @@ void cp_fab_check_holes(CpFabWork *work)
     for (size_t i = 0U; i < work->drills.count; ++i) {
         const CpDrillHole *hole = &work->drills.holes[i];
         check->examined++;
-        if (!work->hole_found[i] && !buried(work, hole) && !work->grid.incomplete) {
+        if (work->hole_found[i] || work->grid.incomplete) {
+            continue;
+        }
+        /* KiCad leaves out the pad of an unplated hole that has only an opening
+         * of the mask. The comparison with the board finds an extra hole. */
+        if (hole->plated) {
             hole_finding(work, CP_FAB_HOLE_EXTRA, cp_fab_hole_middle(hole),
                          work->files.files[hole->file].name, hole->plated);
+        } else if (!work->has_board) {
+            cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_MISSING_INPUT, "--board");
         }
     }
     cp_fab_check_search(work);

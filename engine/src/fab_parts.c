@@ -208,6 +208,7 @@ typedef struct {
     size_t footprint;
     size_t value;
     size_t dnp;
+    size_t quantity;
 } BomColumns;
 
 static const char *add_bought(CpFabWork *work, const char *name, size_t len, const CpFabBought *row)
@@ -320,6 +321,22 @@ static bool blank(const char *text)
     return (bool)(text[i] == '\0');
 }
 
+/* The number of the parts to buy is the number of the references. */
+static void check_quantity(CpFabWork *work, const char *parts, const char *cell, size_t count)
+{
+    char number[CP_NAME_CAP];
+    CpText text;
+    cp_text_init(&text, number, sizeof number);
+    cp_text_uint(&text, count);
+    if (!cp_text_is(cell, number)) {
+        CpFabFinding finding;
+        cp_fab_finding_init(&finding, CP_FAB_BOM, CP_FAB_BOM_QUANTITY);
+        cp_fab_text(finding.object, parts);
+        cp_fab_text(finding.other, cell);
+        cp_fab_fail(&work->results, &finding);
+    }
+}
+
 static const char *bom_row(CpFabWork *work, const BomColumns *columns)
 {
     const CpFabRow *row = &work->row;
@@ -348,7 +365,12 @@ static const char *bom_row(CpFabWork *work, const BomColumns *columns)
         }
     }
     CpFabBought bought = {0U, cell_name(work, columns->value), cell_name(work, columns->footprint)};
-    return add_references(work, parts, &bought);
+    size_t before = work->bought_count;
+    const char *problem = add_references(work, parts, &bought);
+    if (problem == NULL && columns->quantity < row->count) {
+        check_quantity(work, parts, row->cells[columns->quantity], work->bought_count - before);
+    }
+    return problem;
 }
 
 void cp_fab_read_bom(CpFabWork *work)
@@ -365,7 +387,8 @@ void cp_fab_read_bom(CpFabWork *work)
     BomColumns columns = {cp_fab_column(&work->header, "Refs", "Designator"),
                           cp_fab_column(&work->header, "Footprint", "Package"),
                           cp_fab_column(&work->header, "Value", "Comment"),
-                          cp_fab_column(&work->header, "DNP", "${DNP}")};
+                          cp_fab_column(&work->header, "DNP", "${DNP}"),
+                          cp_fab_column(&work->header, "Qty", "Quantity")};
     if (columns.reference >= work->header.count) {
         columns.reference = cp_fab_column(&work->header, "Reference", "Ref");
     }

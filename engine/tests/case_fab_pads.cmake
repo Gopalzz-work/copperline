@@ -42,6 +42,52 @@ foreach(change
   cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "fab-pads-F_Cu.gtl" "${new}")
 endforeach()
 
+# Other copper in the place of a pad, with the same box: slits, a hole, a cut
+# from side to side, an edge without area, a missing body of the pad, a slit and
+# a cut in a free shape, and a free shape that is turned.
+set(gerber "${p}/fab-pads-F_Cu.gtl")
+string(CONCAT slits "%AMOther*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+  "0.701022,0.631322,0.857305,-0.255005,0.167940,-0.376558,0.011657,0.509769,-0.185305,0.475039,"
+  "-0.029022,-0.411288,-0.718387,-0.532842,-0.874670,0.353485,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
+string(CONCAT hole "%AMOther*\n4,1,12,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+  "-0.086824,0.492404,-0.052094,0.295442,0.440309,0.382266,0.544498,-0.208618,-0.440309,-0.382266,"
+  "-0.544498,0.208618,-0.052094,0.295442,-0.086824,0.492404,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
+string(CONCAT cut "%AMOther*\n4,1,7,-0.897984,-0.666052,0.086824,-0.492404,0.208404,0.544389,"
+  "0.283785,-0.457675,1.071632,-0.318756,0.897984,0.666052,-1.071632,0.318756,-0.897984,-0.666052,$1*%\n")
+string(CONCAT empty "%AMOther*\n4,1,8,-0.897984,-0.666052,1.071632,-0.318756,0.897984,0.666052,"
+  "-1.071632,0.318756,-0.897984,-0.666052,-1.071632,0.318756,0.897984,0.666052,1.071632,-0.318756,"
+  "-0.897984,-0.666052,$1*%\n")
+foreach(name slits hole cut empty)
+  cp_fab_pads()
+  cp_fab_change("${gerber}" "%AMFreePoly0*" "${${name}}%AMFreePoly0*")
+  cp_fab_change("${gerber}" "%ADD17RotRect,2.000000X1.000000X10.000000*%" "%ADD17Other,0.000000*%")
+  cp_fab_check(3 "${name}" "${p}" --board "${board}")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B4" "fab-pads-F_Cu.gtl" "${name}")
+endforeach()
+cp_fab_pads()
+cp_fab_change("${gerber}" "4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*\n" "")
+cp_fab_check(3 "no body" "${p}" --board "${board}")
+foreach(pad "U1 pin C3" "U1 pin C4")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "" "no body")
+endforeach()
+cp_fab_pads()
+cp_fab_change("${gerber}" "4,1,38," "4,1,42,")
+cp_fab_change("${gerber}" "0.294528,0.050000,1.400000,0.050000"
+  "0.294528,0.050000,0.700000,0.050000,0.700000,-0.300000,0.800000,-0.300000,0.800000,0.050000,1.400000,0.050000")
+cp_fab_check(3 "slit in a free shape" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B1" "" "slit in a free shape")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B2" "" "slit in a free shape")
+cp_fab_pads()
+cp_fab_change("${gerber}" "4,1,38," "4,1,41,")
+cp_fab_change("${gerber}" "1.450000,0.000000,1.450000,-0.600000"
+  "1.450000,0.000000,1.450000,-0.200000,0.300000,-1.150000,1.450000,-0.300000,1.450000,-0.600000")
+cp_fab_check(3 "cut in a free shape" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B1" "" "cut in a free shape")
+cp_fab_pads()
+cp_fab_change("${gerber}" "%ADD14FreePoly1,0.000000*%" "%ADD14FreePoly1,180.000000*%")
+cp_fab_check(3 "turned free shape" "${p}" --board "${board}")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "U1 pin B1" "" "turned free shape")
+
 # A teardrop is a small filled zone.
 file(COPY_FILE "${board}" "${changed}")
 cp_fab_change("${changed}" "(xy 8.125 12.9)" "(xy 8.325 12.9)")

@@ -11,7 +11,7 @@
 #include "../src/gerber_macro.h"
 #include "../src/gerber_read.h"
 
-enum { TEXT_CAP = 262144, MM = 1000000, ROUNDS = 12, RANDOM_OBJECTS = 60 };
+enum { TEXT_CAP = 524288, MM = 1000000, ROUNDS = 12, RANDOM_OBJECTS = 60 };
 
 static int failures = 0;
 static CpGerberStore store;
@@ -306,12 +306,24 @@ static void test_netlist(void)
     check(netlist.points[0].drill == 394 * 2540 && netlist.points[0].plated
           && netlist.points[0].at.x == 1969 * 2540 && netlist.points[0].at.y == -4437 * 2540
           && netlist.points[1].drill == 0 && netlist.points[1].side == 1U
-          && !netlist.points[2].plated && netlist.points[2].net == 0U, "netlist points");
+          && !netlist.points[2].plated && netlist.points[2].net == 0U
+          && netlist.points[0].from == 0U, "netlist points");
+    /* KiCad writes a blind via with its layers, and its pads as other records. */
+    static const char vias[] =
+        "307A                VIA        MD0157PA01X+003150Y-005512               S3L01L02\n"
+        "027A                VIA               A01X+003150Y-005512X0315Y0000R000 S3      \n";
+    check(netlist_lines(vias) && netlist.count == 2U && netlist.points[0].from == 1U
+          && netlist.points[0].to == 2U && netlist.points[0].drill == 157 * 2540
+          && netlist.points[1].drill == 0, "blind via");
     static const char *const bad[] = {
         "317GND              J1    -2    D0394PA00X+00196", "999 more\n",
         "317GND              J1    -2    D0394PA00Z+001969Y-004437X0669Y0669R000 S0      \n",
         "317GND              J1    -2    D039xPA00X+001969Y-004437X0669Y0669R000 S0      \n",
         "378GND              J1    -2    D0394PA00X+001969Y-004437X0669Y0669R000 S0      \n",
+        "307A                VIA        MD0157PA01X+003150Y-005512               S3L02L02\n",
+        "307A                VIA        MD0157PA01X+003150Y-005512               S3      \n",
+        "307A                VIA        MD0157PA01X+003150Y-005512               S3L00L02\n",
+        "307A                VIA        MD0157PA01X+003150Y-005512               S3L0xL02\n",
         "P  NNAME00001\n", "P  NNAME00001 A\nP  NNAME00001 B\n", "P  UNITS CUST 1\n"};
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check(!netlist_lines(bad[i]) && error.status != CP_GERBER_OK, bad[i]);
@@ -516,11 +528,44 @@ static void test_ring(void)
     }
     static const double tall[3] = {1.1, 1.6, 0.9};
     slot_in_pad(tall, 0.0, 1.0, 0.5);
+    /* The copper is narrow in the middle of the slot, not at its ends. */
+    check(gerber_body("%AMM1*4,1,6,-2,-1,0,-0.4,2,-1,2,1,0,0.4,-2,1,-2,-1,0*%\n"
+                      "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a waist");
+    CpGerberProbe waist = {{-1200000, 0}, {1200000, 0}, MM / 5};
+    check(near(cp_gerber_probe_ring(&store, &waist, 0U), 200000.0, 1000.0), "ring at a waist");
+    check(gerber_body("%AMM1*4,1,7,-2,-1,2,-1,2,1,0.3,1,0,-0.5,-0.3,1,-2,1,-2,-1,0*%\n"
+                      "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a cut");
+    check(cp_gerber_probe_ring(&store, &waist, 0U) < -200000.0, "slot across a cut");
     /* KiCad writes a turned oval as a line and two circles. */
     check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
                       "%ADD10HorizOval,2X-0.8X-0.6X0.8X0.6X0*%\nD10*\nX0Y0D03*\n"), "turned oval");
     CpGerberProbe slot = {{-MM, -750000}, {MM, 750000}, MM / 2};
     check(near(cp_gerber_probe_ring(&store, &slot, 0U), 250000.0, 1000.0), "ring of a turned oval");
+    /* An oval with two equal sides is a circle, also when it is turned. */
+    check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
+                      "%ADD10HorizOval,2X0X0X0X0X0*%\nD10*\nX0Y0D03*\n")
+          && store.objects[0].shapes == 1U, "turned oval that is a circle");
+    distance(3, 0, 2, "turned oval that is a circle");
+}
+
+/* A search with more objects than it can keep says so. */
+static void test_many_hits(void)
+{
+    static const char start[] = "%ADD10C,1*%\nD10*\nX0Y0D03*\n";
+    static const char flash[] = "D03*\n";
+    size_t used = sizeof start - 1U;
+    memcpy(input, start, used);
+    for (int i = 0; i < (int)CP_GERBER_MAX_HITS; ++i) {
+        memcpy(&input[used], flash, sizeof flash - 1U);
+        used += sizeof flash - 1U;
+    }
+    input[used] = '\0';
+    check(gerber_body(input) && store.object_count == (size_t)CP_GERBER_MAX_HITS + 1U, "many flashes");
+    cp_gerber_grid_init(&grid);
+    check(cp_gerber_grid_build(&grid, &store, 0U, store.object_count, 1000), "grid of many flashes");
+    CpGerberProbe probe = {{0, 0}, {0, 0}, 0};
+    cp_gerber_find(&grid, &probe, 0, &hits);
+    check(hits.count == (size_t)CP_GERBER_MAX_HITS && grid.incomplete, "too many hits");
 }
 
 /* Too many steps end each search, and the grid says so. */
@@ -565,6 +610,7 @@ int main(int argc, char **argv)
     test_grid();
     test_probe();
     test_ring();
+    test_many_hits();
     test_steps();
     if (failures > 0) {
         printf("%d checks failed\n", failures);
