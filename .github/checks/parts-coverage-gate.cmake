@@ -2,6 +2,9 @@
 # has the thresholds of the sources of that part. A source without a threshold,
 # a source in two files and a measured source without an owner give an error.
 # The shared gate checks all other sources and their totals.
+# llvm-cov also lists a header if a source expands one of its macros. Such a
+# header needs no threshold if it has no function, because llvm-cov counts the
+# lines and branches of the macro in the source.
 # Usage:
 #   cmake -DCOVERAGE_JSON=<llvm-cov summary export of all sources>
 #         -DRESULT=<result.json> -DFILTER=<file for the llvm-cov expression>
@@ -88,6 +91,7 @@ if(error OR NOT count GREATER 0)
   cp_fail("invalid_coverage" "The coverage measurement has no files: ${COVERAGE_JSON}")
 endif()
 set(measured "")
+set(macro_headers "")
 math(EXPR last "${count} - 1")
 foreach(index RANGE ${last})
   string(JSON entry GET "${coverage}" data 0 files ${index})
@@ -98,9 +102,17 @@ foreach(index RANGE ${last})
   endif()
   set(source "${CMAKE_MATCH_0}")
   if(NOT source IN_LIST CP_PART_SOURCES)
-    if(NOT source IN_LIST CP_OWNED_ENGINE_SOURCES)
-      cp_fail("missing_threshold" "The measured source has no coverage threshold: ${source}")
+    string(JSON type ERROR_VARIABLE error TYPE "${baseline}" thresholds files "${source}")
+    if(source IN_LIST CP_OWNED_ENGINE_SOURCES OR NOT error)
+      continue()
     endif()
+    cp_number(functions "${entry}" summary functions count)
+    if(NOT source MATCHES "^engine/src/[A-Za-z0-9_/-]+[.]h$")
+      cp_fail("missing_threshold" "The measured source has no coverage threshold: ${source}")
+    elseif(NOT functions STREQUAL "0")
+      cp_fail("missing_threshold" "The measured header has no coverage threshold: ${source} (functions: ${functions}). Move its functions to a .c file.")
+    endif()
+    list(APPEND macro_headers "${source}")
     continue()
   endif()
   list(APPEND measured "${source}")
@@ -126,10 +138,17 @@ foreach(source IN LISTS CP_PART_SOURCES)
   endif()
 endforeach()
 
-# The shared gate measures without these sources.
-string(REPLACE "." "\\." filter "${CP_PART_SOURCES}")
+# The shared gate measures without these sources, the headers without a function
+# and the generated calls, so its totals are only for the sources in the baseline.
+string(REPLACE "." "\\." filter
+  "${CP_PART_SOURCES};${macro_headers};generated/copperline_parts_commands.h")
+list(REMOVE_ITEM filter "")
 list(JOIN filter "|" filter)
 file(WRITE "${FILTER}" "(${filter})$")
 list(LENGTH CP_PART_SOURCES count)
 file(WRITE "${RESULT}" "{\"schema\":\"copperline.parts-coverage-gate.v1\",\"ok\":true,\"reason\":\"\",\"message\":\"Coverage thresholds met for ${count} sources of engine/parts.\"}\n")
+if(macro_headers)
+  list(JOIN macro_headers ", " macro_headers)
+  message(STATUS "Headers without a function, left out of the coverage: ${macro_headers}")
+endif()
 message(STATUS "PASS parts coverage gate: ${count} sources")
