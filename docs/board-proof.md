@@ -172,7 +172,7 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | Object | Check | Result of Copperline |
 | --- | --- | --- |
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
-| A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad: KiCad takes the width of the ring without its sign | `annular_width` | `not_examined` |
+| A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad, or a via with less copper on an inner layer: KiCad takes the width of the ring without its sign. For a pad with a custom shape, only the anchor counts as copper | `annular_width` | `not_examined` |
 | A line, an arc or another graphic on copper, also with a net | `track_width` | Not reported |
 | A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
 | Copper near an opening of the solder mask, if an opening is larger than its copper and the clearance from the mask to copper is more than this difference plus the minimum width of a web | `solder_mask_bridge` | `not_examined` |

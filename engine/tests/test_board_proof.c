@@ -1612,6 +1612,14 @@ static void test_open_holes(void)
          " (pad \"1\" thru_hole circle (size 2 2) (drill 1)))", false},
         {"(via (at 1 1) (size 0.6) (drill 1.4))", true},
         {"(via (at 1 1) (size 0.6) (drill 0.6))", false},
+        {"(via (at 1 1) (size 1.8) (drill 1.2) (padstack (mode front_inner_back)"
+         " (layer \"Inner\" (size 0.6)) (layer \"B.Cu\" (size 1.8))))", true},
+        {"(via (at 1 1) (size 1.8) (drill 1.2) (padstack (mode front_inner_back)"
+         " (layer \"Inner\" (size 1.8)) (layer \"B.Cu\" (size 0.6))))", true},
+        {"(via (at 1 1) (size 0.6) (drill 1.2) (padstack (mode custom)"
+         " (layer \"B.Cu\" (size 1.8))))", true},
+        {"(via (at 1 1) (size 1.8) (drill 1.2) (padstack (mode front_inner_back)"
+         " (layer \"Inner\" (size 1.4)) (layer \"B.Cu\" (size 1.8))))", false},
         {"(via (at 1 1) (size 0.6) (drill 0.3)) (gr_text \"a\" (size 9 9))", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpProofCopyFacts found;

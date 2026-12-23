@@ -251,21 +251,34 @@ typedef struct {
     bool slot;
     bool courtyard;
     bool no_copper;
+    bool sized;
     Pair size;
     Pair drill;
     Pair offset;
 } Parts;
 
+/* A via can have another size on each layer. The smallest one counts. */
+static void read_size(const Walk *w, Parts *parts)
+{
+    const Pair size = read_pair(w);
+    if (!parts->sized || size.x < parts->size.x) {
+        parts->size.x = size.x;
+    }
+    if (!parts->sized || size.y < parts->size.y) {
+        parts->size.y = size.y;
+    }
+    parts->sized = true;
+}
+
 static void read_hole_part(const Walk *w, Parts *parts)
 {
-    if (w->parent == NODE_PAD || w->parent == NODE_VIA) {
-        if (w->node == NODE_SIZE) {
-            parts->size = read_pair(w);
-        } else if (w->node == NODE_DRILL) {
-            parts->drill = read_pair(w);
-        } else {
-            /* Not a size. */
-        }
+    const bool direct = (bool)(w->parent == NODE_PAD || w->parent == NODE_VIA);
+    const bool layer = (bool)(w->level == 5U && w->parent == NODE_LAYER
+                              && w->nodes[1] == NODE_VIA);
+    if (w->node == NODE_SIZE && (direct || layer)) {
+        read_size(w, parts);
+    } else if (w->node == NODE_DRILL && direct) {
+        parts->drill = read_pair(w);
     } else if (w->parent == NODE_DRILL && w->node == NODE_OFFSET) {
         parts->offset = read_pair(w);
     } else {
@@ -276,7 +289,7 @@ static void read_hole_part(const Walk *w, Parts *parts)
 static bool is_wider(int32_t size, int32_t drill, int32_t offset) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const int64_t shift = offset < 0 ? -(int64_t)offset : (int64_t)offset;
-    return (bool)(size > 0 && (int64_t)drill + 2 * shift > (int64_t)size);
+    return (bool)((int64_t)drill + 2 * shift > (int64_t)size);
 }
 
 /* Count a pad or a via with a hole that is not in its copper. Then forget its
@@ -291,6 +304,7 @@ static void count_hole(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
             || is_wider(parts->size.y, parts->drill.y, parts->offset.y) ? 1U : 0U;
     }
     if (w->node == NODE_PAD || w->node == NODE_VIA) {
+        parts->sized = false;
         parts->size = none;
         parts->drill = none;
         parts->offset = none;

@@ -750,6 +750,18 @@ elseif(PART STREQUAL "not-examined")
       expect(slot-2.4 not_checked "not_examined|annular_width|1||")
     endif()
   endforeach()
+  # A via with less copper on the inner layers.
+  foreach(size 0.6 1.4)
+    set(via "\t(segment (start 9 10) (end 9 14) (width 0.25) (layer \"F.Cu\") (net \"IN\") (uuid \"55555555-0000-4000-8000-000000000001\"))\n\t(via (at 9 14) (size 1.8) (drill 1.2) (layers \"F.Cu\" \"B.Cu\") (padstack (mode front_inner_back) (layer \"Inner\" (size ${size})) (layer \"B.Cu\" (size 1.8))) (net \"IN\") (uuid \"88888888-0000-4000-8000-000000000003\"))\n")
+    make_project(via-${size} BOARD "${via}" RULES
+      "${rule_start}(rule \"ring\" (constraint annular_width (min 0.15mm)))\n")
+    prove(via-${size})
+    if(size EQUAL 1.4)
+      expect(via-1.4 fail "violations|annular_width|1||")
+    else()
+      expect(via-0.6 not_checked "not_examined|annular_width|1||")
+    endif()
+  endforeach()
   # A text box near a pad, and a rectangle at the same place.
   set(box "(start 5 10.65) (end 9 12.65)")
   make_project(box BOARD "\t(gr_text_box \"A\" ${box} (margins 0.5 0.5 0.5 0.5) (layer \"F.Cu\") ${id}20\") (effects (font (size 1 1) (thickness 0.2))) (border yes) (stroke (width 0.2) (type solid)))\n")
