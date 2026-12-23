@@ -27,8 +27,10 @@ typedef struct {
 
 bool cp_view_solids_touch(const CpViewSolid *a, const CpViewSolid *b);
 
-/* The hole of a pad or via. Return false when it has none. */
-bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpViewSolid *solid);
+/* The hole of a pad or via on a layer. On a layer with a back drill it is the
+ * larger hole. Return false when the pad has none. */
+bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer,
+                        CpViewSolid *solid);
 
 /* The radius of a round corner or the length of a cut corner. As in KiCad, it
  * is at most half of the short side. */
