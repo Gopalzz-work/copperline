@@ -137,7 +137,8 @@ file(WRITE \"${base}/${name}.txt\" \"\${CMAKE_MATCH_2}\")
 endif()
 
 # Regression property for a command that needs more time than the others. The
-# limit that a case sets applies to its next command and to no command after it.
+# limit that a case sets applies until the case unsets it. The usual limit is 30
+# seconds, and the sweep over all stock libraries has a longer one.
 file(WRITE "${base}/case_limit.cmake" "cmake_policy(SET CMP0054 NEW)
 include(\"${SOURCE_DIR}/engine/tests/test_helpers.cmake\")
 foreach(limit IN ITEMS 1 20)
@@ -158,6 +159,15 @@ execute_process(
   TIMEOUT 60)
 if(NOT limit_res EQUAL 0)
   message(FATAL_ERROR "time limit of one command: ${limit_err}")
+endif()
+file(READ "${SOURCE_DIR}/engine/tests/test_helpers.cmake" limit_text)
+if(NOT limit_text MATCHES "\n  set\\(limit 30\\)")
+  message(FATAL_ERROR "the usual limit of a command is not 30 seconds")
+endif()
+file(READ "${SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake" limit_text)
+string(REPLACE "\r" "" limit_text "${limit_text}")
+if(NOT limit_text MATCHES "set\\(CP_RUN_TIMEOUT 200\\)\ncp_run\\([^\n]*SWEEP_EXE[^\n]*\nunset\\(CP_RUN_TIMEOUT\\)")
+  message(FATAL_ERROR "the sweep has no time limit of its own")
 endif()
 
 file(WRITE "${base}/proofs.json"
