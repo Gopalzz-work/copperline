@@ -302,18 +302,16 @@ static bool controls_supply(const CpRcCircuit *c, uint32_t part)
     return (bool)(loop && (current || timing));
 }
 
-/* True for an IC that controls the voltage of a converter: it measures the voltage,
- * or it has a pin to compensate its loop or for the supply of a high transistor.
- * An amplifier or a switch for a load also has an output with a diode. */
-static bool is_converter_chip(const CpRcCircuit *c, uint32_t part)
+/* True for an IC with a pin to compensate its loop, to set its frequency or for the
+ * supply of a high transistor. An amplifier or a switch for a load has none. */
+static bool has_loop_pin(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     char name[CP_NAME_CAP];
-    if (cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE
-        || controls_supply(c, part)) {
+    bool found = false;
+    if (controls_supply(c, part)) {
         return true;
     }
-    bool found = false;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         cp_rc_pad_function(c, pad, name);
         found = (bool)(found || cp_rc_name_has(name, " COMP~ BOOT~ BST~ CBOOT~ "));
@@ -322,25 +320,30 @@ static bool is_converter_chip(const CpRcCircuit *c, uint32_t part)
                   && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SENSE_WEAK, 0U) == CP_BOARD_NONE);
 }
 
-/* True if the IC measures the voltage at its own output, directly or through a
- * resistor. A linear regulator does this. A converter measures behind the
- * inductor. */
-static bool measures_output(const CpRcCircuit *c, uint32_t output)
+/* True if the net is behind the inductor. */
+static bool is_output(const SwitchNode *node, uint32_t net)
 {
-    const CpBoardPad *pin = cp_rc_pad_of(c, output);
-    const CpBoardFootprint *fp = cp_rc_part_of(c, pin->footprint);
+    return (bool)(net != CP_BOARD_NONE && (net == node->out || net == node->far));
+}
+
+/* True if the IC measures the voltage at an output of the converter, directly or
+ * through a resistor. A linear regulator measures at its own pin, before the
+ * inductor. */
+static bool measures_output(const CpRcCircuit *c, const SwitchNode *node)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, node->output)->footprint);
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_FEEDBACK) == 0U
             || !cp_rc_net_real(c, net) || cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
             continue;
         }
-        bool found = (bool)(net == pin->net);
+        bool found = is_output(node, net);
         uint32_t pads = cp_rc_net_pads(c, net);
         for (uint32_t i = 0U; i < pads && !found; ++i) {
             uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
             found = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
-                           && cp_rc_part_across(c, part, net) == pin->net);
+                           && is_output(node, cp_rc_part_across(c, part, net)));
         }
         if (found) {
             return true;
@@ -350,16 +353,22 @@ static bool measures_output(const CpRcCircuit *c, uint32_t output)
 }
 
 /* Many step-down converters have the name "OUT" for the switch pin. A diode to
- * ground shows that it switches, if the IC controls a voltage. In a step-up
+ * ground shows that it switches, if the IC controls the voltage behind the
+ * inductor. The IC can also have the two pins of its transistor. In a step-up
  * converter, the diode goes from the transistor to another supply than the
  * inductor. */
 static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
 {
-    bool up = (bool)((cp_rc_pad_bits(c, node->output) & weak_switch) != 0U
-                     && node->rail != CP_BOARD_NONE && node->rail != node->out);
-    return (bool)(node->diodes > 0U && node->transistors == 0U && (node->to_ground || up)
-                  && is_converter_chip(c, cp_rc_pad_of(c, node->output)->footprint)
-                  && !measures_output(c, node->output));
+    uint32_t chip = cp_rc_pad_of(c, node->output)->footprint;
+    bool transistor = (bool)((cp_rc_pad_bits(c, node->output) & weak_switch) != 0U);
+    bool up = (bool)(transistor && node->rail != CP_BOARD_NONE && node->rail != node->out);
+    if (node->diodes == 0U || node->transistors > 0U || (!node->to_ground && !up)) {
+        return false;
+    }
+    bool feedback = transistor
+        ? (bool)(cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE)
+        : measures_output(c, node);
+    return (bool)(feedback || has_loop_pin(c, chip));
 }
 
 /* True if a gate driver has the return of its high output on the net. So the net
@@ -555,8 +564,11 @@ static bool is_controlled(const CpRcCircuit *c, const SwitchNode *node)
     if (copy.control == CP_BOARD_NONE) {
         find_controller(c, &copy);
     }
-    return (bool)(copy.control != CP_BOARD_NONE
-                  && is_converter_chip(c, cp_rc_pad_of(c, copy.control)->footprint));
+    uint32_t chip = copy.control == CP_BOARD_NONE ? CP_BOARD_NONE
+        : cp_rc_pad_of(c, copy.control)->footprint;
+    return (bool)(chip != CP_BOARD_NONE
+                  && (cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE
+                      || has_loop_pin(c, chip)));
 }
 
 /* Return 2 for a converter, 1 for a possible one and 0 for another circuit. */
