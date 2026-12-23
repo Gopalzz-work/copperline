@@ -731,6 +731,30 @@ static int run_open_pin(TestEnv *env, const char *dir)
     return 0;
 }
 
+/* Each pin of a component with stated numbers has the number, also in a net. */
+static int run_stated_numbers(TestEnv *env, const char *dir)
+{
+    static const char text[] =
+        "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+        "{\"type\":\"source_component\",\"source_component_id\":\"u2\",\"name\":\"U2\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":7},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u2\",\"pin_number\":7},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"N\"},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]},"
+        "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":7,\"number\":\"A\\\\7\"}]}]";
+    (void)dir;
+    if (inspect_text(env, text, strlen(text), "stated numbers") != 0
+        || capture_report(&env->inspect, env, "stated numbers") != 0) {
+        return 1;
+    }
+    if (count_occurrences(env->report,
+                          "\"pin_number\":7,\"number\":\"A\\\\7\"") != 2
+        || count_occurrences(env->report, "\"number\":") != 2) {
+        return fail_text("stated numbers", "unexpected members");
+    }
+    return 0;
+}
+
 static int invalid_text_cases(TestEnv *env)
 {
     static const char malformed[] = "[{\"type\":";
@@ -1350,6 +1374,7 @@ int main(int argc, char **argv)
         run_changed_pin,
         run_multi_unit,
         run_open_pin,
+        run_stated_numbers,
         run_invalid_capacity,
         run_storage_names,
         run_storage_isolation,

@@ -5,7 +5,11 @@
 #include <stddef.h>
 #include "cp_limits.h"
 #include "inspect.h"
+#include "library_convert.h"
 #include "status.h"
+
+/* Each sheet, each converted symbol library, and the recorded profile. */
+enum { CP_RT_MAX_CHANGED = CP_MAX_SHEETS + CP_CONVERT_MAX_LIBRARIES + 1 };
 
 typedef enum {
     CP_RT_MODE_ROUND_TRIP = 0,
@@ -65,11 +69,11 @@ typedef struct {
     CpRoundtripToolchain toolchain;
     bool edit_present;
     char edit_sheet[CP_SHEET_FILE_CAP];
-    char edit_reference[CP_NAME_CAP];
-    char edit_old_value[CP_NAME_CAP];
-    char edit_new_value[CP_NAME_CAP];
+    char edit_reference[CP_TEXT_CAP];
+    char edit_old_value[CP_TEXT_CAP];
+    char edit_new_value[CP_TEXT_CAP];
     size_t edit_instance_sheets[CP_MAX_SHEETS];
-    char edit_instance_references[CP_MAX_SHEETS][CP_NAME_CAP];
+    char edit_instance_references[CP_MAX_SHEETS][CP_TEXT_CAP];
     size_t edit_instance_count;
     char edit_uuid[CP_UUID_CAP];
     bool formats_unchanged;
@@ -86,7 +90,11 @@ typedef struct {
     size_t source_format_count;
     char converted_sheets[CP_MAX_SHEETS][CP_SHEET_FILE_CAP];
     size_t converted_sheet_count;
-    char changed_files[CP_MAX_SHEETS + 1U][CP_SHEET_FILE_CAP];
+    unsigned source_symbol_formats[CP_CONVERT_MAX_LIBRARIES];
+    size_t source_symbol_format_count;
+    char converted_libraries[CP_CONVERT_MAX_LIBRARIES][CP_SHEET_FILE_CAP];
+    size_t converted_library_count;
+    char changed_files[CP_RT_MAX_CHANGED][CP_SHEET_FILE_CAP];
     size_t changed_count;
     char summary[CP_SUMMARY_CAP];
 } CpRoundtripResult;

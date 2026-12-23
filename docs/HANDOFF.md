@@ -16,12 +16,13 @@
 - Read-only `copperline check reference` checks the instances of a reference circuit for ticket #11. See [reference circuits](reference-circuits.md). The shipped LM317 circuit needs the review of an engineer. Hosted checks and human review are pending.
 - The optional [tscircuit adapter](tscircuit-adapter.md) for ticket #7 builds trusted TSX in isolation on Linux. The evaluation recommends that TSX does not become the default front end. A person must decide.
 - Offline `copperline import part` converts a saved datasheets.md response to a draft part record for ticket #9. See [part evidence from datasheets.md](datasheets-md.md). The live check with an account is not done.
+- `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
 
 ## In progress
 
 - Ticket #3 candidate awaits independent review, GitHub-hosted verification on the exact revision and human review. Local results do not authorize merge.
 - The qualification foundation compares the current profile with a compatible candidate patch using redistributable synthetic toolchain fixtures. Real candidate KiCad release qualification, candidate-watch publication and the KiCad 11 API trial belong to #35; no publication automation or automatic promotion is implemented here.
-- The prototype is not a general importer, layout engine or migration tool. Native symbol fallback, production approvals, simulation adapters and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
+- The prototype is not a general importer, layout engine or migration tool. Production approvals, simulation adapters and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
 - Only the project shortcut belongs in `.pi/prompts/`. Keep `.pi/mcp.json` private and untracked.
 
 ## Next

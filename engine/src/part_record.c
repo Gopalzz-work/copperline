@@ -1,4 +1,5 @@
 #include "part_record.h"
+#include "copperline/copperline.h"
 #include "requirements_internal.h"
 #include "status.h"
 #include "text.h"
@@ -659,20 +660,6 @@ static bool load_model(Loader *l)
                   && need_sha256(l, object, model->sha256));
 }
 
-static bool number_ok(const char *number)
-{
-    size_t i = 0U;
-    for (; number[i] != '\0'; ++i) {
-        unsigned char c = (unsigned char)number[i];
-        if (c <= 32U || c > 126U || c == (unsigned char)'"'
-            || c == (unsigned char)'[' || c == (unsigned char)']'
-            || c == (unsigned char)',') {
-            return false;
-        }
-    }
-    return (bool)(i > 0U);
-}
-
 static bool load_pads(Loader *l, int object, CpPartPin *pin)
 {
     CpPartRecord *r = l->record;
@@ -700,7 +687,7 @@ static bool load_pads(Loader *l, int object, CpPartPin *pin)
         if (!copy_string(l, child, pad->number, sizeof pad->number)) {
             return false;
         }
-        if (!number_ok(pad->number)) {
+        if (!cp_text_is_pin_number(pad->number)) {
             return fail(l, child, "invalid_value");
         }
         pad->pin = r->pin_count;
@@ -738,7 +725,7 @@ static bool load_pin_number(Loader *l, int object, CpPartPin *pin)
     if (!need_text(l, object, &number)) {
         return false;
     }
-    if (pin->number[0] != '\0' && !number_ok(pin->number)) {
+    if (pin->number[0] != '\0' && !cp_text_is_pin_number(pin->number)) {
         return fail(l, cp_json_tree_member(l->tree, object, "number"),
                     "invalid_value");
     }
@@ -1149,7 +1136,7 @@ static bool load_schema(Loader *l)
     if (!need_text(l, 0, &field)) {
         return false;
     }
-    if (schema[0] != '\0' && !cp_text_is(schema, "copperline.part.v1")) {
+    if (schema[0] != '\0' && !cp_text_is(schema, COPPERLINE_PART_SCHEMA)) {
         return fail(l, cp_json_tree_member(l->tree, 0, "schema"),
                     "unsupported_schema");
     }

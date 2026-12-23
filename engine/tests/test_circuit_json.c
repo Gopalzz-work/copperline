@@ -4006,6 +4006,105 @@ static int run_permitted_field_cases(TestEnv *env)
     return 0;
 }
 
+typedef struct {
+    const char *members; /* The members of the component c1. */
+    const char *reason;  /* NULL when the document is valid. */
+    const char *expected; /* One line for each statement. */
+} StatementCase;
+
+static const StatementCase statement_cases[] = {
+    {"\"display_value\":\"10k \xCE\xA9\",\"resistance\":1.0e4,", NULL,
+     "resistance::1.0e4\ndisplay_value::10k \xCE\xA9\n"},
+    {"\"supplier_part_numbers\":{\"z\":[\"9\",\"1\"],\"a\":[],\"b\":[\"2\"]},"
+     "\"manufacturer_part_number\":\"P\\u0041\",", NULL,
+     "manufacturer_part_number::PA\nsupplier_part_numbers:b:2\n"
+     "supplier_part_numbers:z:9\nsupplier_part_numbers:z:1\n"},
+    {"\"resistance\":null,\"supplier_part_numbers\":null,", NULL, ""},
+    {"\"supplier_part_numbers\":{},", NULL, ""},
+    {"\"voltage_rating_volts\":50,\"ftype\":{\"resistance\":\"x\"},", NULL,
+     "voltage_rating_volts::50\n"},
+    {"\"resistance\":\"10k\",", "malformed_field", NULL},
+    {"\"resistance\":[1],", "malformed_field", NULL},
+    {"\"resistance\":true,", "malformed_field", NULL},
+    {"\"resistance\":1,\"resistance\":1,", "malformed_field", NULL},
+    {"\"display_value\":1,", "malformed_field", NULL},
+    {"\"display_value\":\"\",", "malformed_field", NULL},
+    {"\"display_value\":\"a\\nb\",", "malformed_field", NULL},
+    {"\"display_value\":\"a\\u0000b\",", "malformed_field", NULL},
+    {"\"manufacturer_part_number\":{},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":[\"a\"],", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":\"a\",", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":\"1\"},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[1]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[[\"1\"]]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":{\"b\":\"1\"}},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"\":[\"1\"]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[\"1\"],\"a\":[\"1\"]},",
+     "malformed_field", NULL}};
+
+static int statement_case(TestEnv *env, const StatementCase *item)
+{
+    const FieldProbe probe = {TG_COMPONENT, item->members, ""};
+    char actual[512];
+    CpText text;
+    if (item->reason != NULL) {
+        return expect_probe(env, &probe, item->reason, item->members);
+    }
+    size_t len = 0U;
+    if (build_probe_text(env, &probe, &len) != 0
+        || import_text(env, env->input, len, &env->graph_a,
+                       item->members) != 0) {
+        return 1;
+    }
+    cp_text_init(&text, actual, sizeof actual);
+    for (size_t i = 0U; i < env->graph_a.statement_count; ++i) {
+        const CpCircuitStatement *s = &env->graph_a.statements[i];
+        cp_text_add(&text, cp_circuit_field_name(s->field));
+        cp_text_add(&text, ":");
+        cp_text_add(&text, s->supplier);
+        cp_text_add(&text, ":");
+        cp_text_add(&text, s->text);
+        cp_text_add(&text, "\n");
+    }
+    return text.failed || strcmp(actual, item->expected) != 0
+        ? fail_text(item->members, actual) : 0;
+}
+
+/* More statements than one component can have, and a text at each limit. */
+static int statement_limit_case(TestEnv *env, size_t count, size_t length,
+                                const char *reason)
+{
+    static char members[16384];
+    char value[160];
+    CpText text;
+    for (size_t i = 0U; i < length; ++i) {
+        value[i] = 'x';
+    }
+    value[length] = '\0';
+    cp_text_init(&text, members, sizeof members);
+    cp_text_add(&text, "\"supplier_part_numbers\":{\"a\":[\"");
+    for (size_t i = 0U; i < count; ++i) {
+        cp_text_add(&text, value);
+        cp_text_add(&text, i + 1U < count ? "\",\"" : "\"]},");
+    }
+    const FieldProbe probe = {TG_COMPONENT, members, ""};
+    return text.failed ? fail_text("statement limit", "too large")
+        : expect_probe(env, &probe, reason, "statement limit");
+}
+
+static int run_statement_cases(TestEnv *env)
+{
+    int failures = check_probe_base(env);
+    for (size_t i = 0U;
+         i < sizeof statement_cases / sizeof statement_cases[0]; ++i) {
+        failures += statement_case(env, &statement_cases[i]);
+    }
+    failures += statement_limit_case(env, 64U, 127U, NULL);
+    failures += statement_limit_case(env, 65U, 1U, "limit_exceeded");
+    failures += statement_limit_case(env, 1U, 128U, "malformed_field");
+    return failures == 0 ? 0 : 1;
+}
+
 static int run_internal_connection_cases(TestEnv *env)
 {
     static const char name[] = "\"internally_connected_source_port_ids\"";
@@ -4312,6 +4411,175 @@ static int run_subcircuit_field_cases(TestEnv *env)
     return failures == 0 ? 0 : 1;
 }
 
+#define NUMBERS_HEAD \
+    "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"}," \
+    "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}," \
+    "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2}," \
+    "{\"type\":\"source_port\",\"source_port_id\":\"p3\",\"source_component_id\":\"u1\",\"pin_number\":3},"
+
+static const RejectCase number_cases[] = {
+    {"numbers repeated text", "ambiguous_port",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A1\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A1\"}]}]", 0U},
+    {"numbers missing pin", "missing_pin_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"}]}]", 0U},
+    {"numbers empty", "missing_pin_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[]}]", 0U},
+    {"numbers unknown pin", "ambiguous_pin_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"},{\"pin_number\":4,\"number\":\"C1\"}]}]", 0U},
+    {"numbers pin twice", "ambiguous_pin_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"},{\"pin_number\":1,\"number\":\"C1\"}]}]", 0U},
+    {"numbers second record", "duplicate_identity",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"}]},{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"}]}]", 0U},
+    {"numbers unknown component", "missing_component",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u9\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"}]}]", 0U},
+    {"numbers without component", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"}]}]", 0U},
+    {"numbers without entries", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\"}]", 0U},
+    {"numbers not an array", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":{}}]", 0U},
+    {"numbers scalar", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":1}]", 0U},
+    {"numbers entry scalar", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[\"A1\"]}]", 0U},
+    {"numbers entry array", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[[\"A1\"]]}]", 0U},
+    {"numbers entry without number", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1}]}]", 0U},
+    {"numbers entry without pin", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"number\":\"A1\"}]}]", 0U},
+    {"numbers entry repeated field", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A1\",\"number\":\"A2\"}]}]", 0U},
+    {"numbers entry unlisted field", "unsupported_construct",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A1\",\"pad\":\"A1\"}]}]", 0U},
+    {"numbers entry container", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":[\"A1\"]}]}]", 0U},
+    {"numbers entry number value", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":1}]}]", 0U},
+    {"numbers entry null", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":null}]}]", 0U},
+    {"numbers entry text pin", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":\"1\",\"number\":\"A1\"}]}]", 0U},
+    {"numbers entry pin zero", "malformed_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":0,\"number\":\"A1\"}]}]", 0U},
+    {"numbers entry pin over limit", "malformed_number",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":10000,\"number\":\"A1\"}]}]", 0U},
+    {"numbers entry empty text", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"\"}]}]", 0U},
+    {"numbers entry blank", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A 1\"}]}]", 0U},
+    {"numbers entry comma", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A,1\"}]}]", 0U},
+    {"numbers entry bracket", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"[A1]\"}]}]", 0U},
+    {"numbers entry quotation mark", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A\\\"\"}]}]", 0U},
+    {"numbers entry non-ASCII", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"\xCE\xA9""\"}]}]", 0U},
+    {"numbers entry zero byte", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A\\u0000B\"}]}]", 0U},
+    {"numbers entry over limit", "limit_exceeded",
+     NUMBERS_HEAD "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A123456789012345\"}]}]", 0U},
+    {"numbers field on a component", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"source_component\",\"source_component_id\":\"u2\",\"name\":\"U2\",\"numbers\":[]}]", 0U},
+    {"text pin_number", "malformed_field",
+     NUMBERS_HEAD "{\"type\":\"source_port\",\"source_port_id\":\"p4\",\"source_component_id\":\"u1\",\"pin_number\":\"A1\"}]", 0U}
+};
+
+static int check_numbers(const CpCircuitGraph *graph, const char *label)
+{
+    static const char *const texts[3] = {"A2", "A10", "B1"};
+    static const unsigned pins[3] = {3U, 1U, 2U};
+    if (graph->pin_count != 3U || !graph->components[0].stated_numbers) {
+        return fail_text(label, "unexpected graph");
+    }
+    for (size_t i = 0U; i < 3U; ++i) {
+        if (strcmp(graph->pins[i].number, texts[i]) != 0
+            || graph->pins[i].pin_number != pins[i]) {
+            return fail_text(label, "A2 is not before A10");
+        }
+    }
+    if (cp_circuit_find_pin(graph, "/", "u1", 1U) != 1
+        || graph->net_pins[0] != 0U || graph->net_pins[1] != 1U) {
+        return fail_text(label, "the pins of the net moved");
+    }
+    return 0;
+}
+
+/* The record names the pins, before or after the records that it needs. A
+ * component without the record has the decimal texts. */
+static int run_number_cases(TestEnv *env)
+{
+    static const char net[] =
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"N\"},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t2\",\"connected_source_port_ids\":[\"p3\"],\"connected_source_net_ids\":[\"n1\"]}";
+    static const char record[] = "{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[{\"pin_number\":1,\"number\":\"A10\"},{\"pin_number\":2,\"number\":\"B1\"},{\"pin_number\":3,\"number\":\"A2\"}]}";
+    const size_t count = sizeof number_cases / sizeof number_cases[0];
+    for (unsigned first = 0U; first < 2U; ++first) {
+        CpText text;
+        cp_text_init(&text, env->input, sizeof env->input);
+        cp_text_char(&text, '[');
+        cp_text_add(&text, first == 0U ? "" : record);
+        cp_text_add(&text, first == 0U ? "" : ",");
+        cp_text_add(&text, &NUMBERS_HEAD[1]);
+        cp_text_add(&text, net);
+        cp_text_add(&text, first == 0U ? "," : "");
+        cp_text_add(&text, first == 0U ? record : "");
+        cp_text_char(&text, ']');
+        if (text.failed
+            || expect_success_text(env, env->input, text.len, "numbers") != 0
+            || check_numbers(&env->graph_a, "numbers") != 0) {
+            return 1;
+        }
+    }
+    static const char plain[] = NUMBERS_HEAD
+        "{\"type\":\"source_board\"}]";
+    if (expect_success_text(env, plain, sizeof plain - 1U, "decimal") != 0
+        || env->graph_a.components[0].stated_numbers
+        || strcmp(env->graph_a.pins[2].number, "3") != 0) {
+        return fail_text("decimal numbers", "unexpected graph");
+    }
+    return reject_sequence(env, number_cases, count);
+}
+
+/* 2048 names of one component, and one name more. */
+static int run_number_limits(TestEnv *env)
+{
+    for (unsigned extra = 0U; extra < 2U; ++extra) {
+        const unsigned pins = (unsigned)CP_CIRCUIT_MAX_PINS;
+        CpText text;
+        cp_text_init(&text, env->input, sizeof env->input);
+        cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"}");
+        for (unsigned i = 1U; i <= pins; ++i) {
+            append_unit_port(&text, i);
+        }
+        cp_text_add(&text, ",{\"type\":\"copperline_pin_numbers\",\"source_component_id\":\"u1\",\"numbers\":[");
+        for (unsigned i = 1U; i <= pins + extra; ++i) {
+            cp_text_add(&text, i > 1U ? ",{\"pin_number\":" : "{\"pin_number\":");
+            cp_text_uint(&text, (unsigned long long)i);
+            cp_text_add(&text, ",\"number\":\"A");
+            cp_text_uint(&text, (unsigned long long)(pins + 1U - i));
+            cp_text_add(&text, "\"}");
+        }
+        cp_text_add(&text, "]}]");
+        if (text.failed) {
+            return fail_text("numbers limit", "generated input too large");
+        }
+        if (extra == 1U) {
+            const RejectCase over = {"numbers over limit", "limit_exceeded",
+                                     env->input, text.len};
+            return reject_sequence(env, &over, 1U);
+        }
+        if (expect_success_text(env, env->input, text.len, "numbers limit") != 0
+            || strcmp(env->graph_a.pins[0].number, "A1") != 0
+            || env->graph_a.pins[0].pin_number != pins) {
+            return fail_text("numbers limit", "unexpected order");
+        }
+    }
+    return 0;
+}
+
 typedef int (*EnvGroupRunner)(TestEnv *env);
 
 static int run_env_groups(TestEnv *env, int *checks)
@@ -4334,10 +4602,13 @@ static int run_env_groups(TestEnv *env, int *checks)
         run_null_storage_cases,
         run_unlisted_field_cases,
         run_permitted_field_cases,
+        run_statement_cases,
         run_internal_connection_cases,
         run_field_precedence_cases,
         run_subcircuit_owner_cases,
-        run_subcircuit_field_cases
+        run_subcircuit_field_cases,
+        run_number_cases,
+        run_number_limits
     };
     int failures = 0;
     for (size_t i = 0U; i < sizeof groups / sizeof groups[0]; ++i) {

@@ -55,7 +55,7 @@ static const char *root_read(const char *path, CpMcpConfig *config)
     if (config->root[0] != '\0') {
         return "Use --root one time.";
     }
-    if (!cp_printable(path) || !cp_platform_canonical(config->root, path)
+    if (!cp_platform_path_ok(path) || !cp_platform_canonical(config->root, path)
         || cp_platform_path_kind(config->root) != CP_FS_DIR) {
         config->root[0] = '\0';
         return "The --root value is not a readable directory.";

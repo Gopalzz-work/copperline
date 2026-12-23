@@ -240,7 +240,7 @@ static bool load_cli_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_cli, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_CLI must be a trusted absolute executable path.",
@@ -263,7 +263,7 @@ static bool load_share_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_share, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_SHARE must be a trusted absolute library directory.",

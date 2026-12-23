@@ -664,7 +664,7 @@ copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resol
 copperline check requirements --help
 ```
 
-- `<file>` is exactly one input path of 1 to 1023 bytes. The path uses printable ASCII bytes 32 to 126 except the double quote character `"`. This matches `cp_printable` and `CP_PATH_CAP` (1024 bytes including the terminating NUL).
+- `<file>` is exactly one input path of 1 to 1023 bytes. The path is valid UTF-8 without a control character or a double quote. On Windows it uses printable ASCII only. This matches `cp_platform_path_ok` and `CP_PATH_CAP` (1024 bytes including the terminating NUL).
 - `--measure` is repeatable from 0 to `CP_REQ_OP_MAX_EVIDENCE` (256) times. It takes exactly four values:
   - `ID`: requirement ID in the typed model grammar: 1 to 31 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` or `-`.
   - `POINT`: `nominal`, `worst_case` or `transient`.

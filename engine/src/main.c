@@ -11,6 +11,7 @@
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
+#include "schem_cli.h"
 #include "status.h"
 #include "stock_cli.h"
 #include "text.h"
@@ -19,6 +20,7 @@
  * process stack. */
 /* One process runs one command. The state is too large for the stack. */
 static CpContext g_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpRoundtripResult g_roundtrip; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static size_t text_len(const char *text, size_t cap)
@@ -44,6 +46,7 @@ static bool write_usage(FILE *out)
         "       copperline check stock <request.json> [--response <response.json>] [options]\n"
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
+        "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -52,6 +55,7 @@ static bool write_usage(FILE *out)
         "Read-only comparison of build quantities with one saved stock response with check stock.\n"
         "Read-only check of reference circuits and their instances with check reference.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
+        "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -73,6 +77,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check stock <request.json> | "
         "copperline check reference <file.json> | "
         "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
+        "copperline generate schematic <plan.json> --output <new-directory> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -84,9 +89,8 @@ static int roundtrip_usage_error(CpContext *context, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", "usage", message,
         "Usage: copperline roundtrip <project-dir-or-file> --copy <new-directory> [--edit-sheet SHEET --edit-ref REF --edit-value VALUE] [--toolchain-only | --convert]");
-    CpRoundtripResult result;
-    cp_roundtrip_result_init(&result);
-    if (!cp_roundtrip_report_write(context, &result, stdout) || fflush(stdout) != 0) {
+    cp_roundtrip_result_init(&g_roundtrip);
+    if (!cp_roundtrip_report_write(context, &g_roundtrip, stdout) || fflush(stdout) != 0) {
         return 1;
     }
     return (int)CP_STATUS_INPUT;
@@ -195,7 +199,7 @@ static int roundtrip_step_arg(CpContext *context, int argc, char **argv,
     if (arg[0] == '-') {
         return roundtrip_set_option(context, argc, argv, index, args);
     }
-    if (args->path != NULL || !cp_printable(arg)
+    if (args->path != NULL || !cp_platform_path_ok(arg)
         || text_len(arg, CP_PATH_CAP) >= CP_PATH_CAP) {
         return roundtrip_usage_error(context, "Provide exactly one project path.");
     }
@@ -227,14 +231,13 @@ static int roundtrip_cli(int argc, char **argv)
     if (parsed >= 0) {
         return parsed;
     }
-    CpRoundtripResult result;
-    cp_roundtrip_result_init(&result);
-    int status = cp_roundtrip_run(context, &request, &result) ? 0
+    cp_roundtrip_result_init(&g_roundtrip);
+    int status = cp_roundtrip_run(context, &request, &g_roundtrip) ? 0
         : (int)context->error.status;
     if (status < 0) {
         status = 1;
     }
-    if (!cp_roundtrip_report_write(context, &result, stdout)
+    if (!cp_roundtrip_report_write(context, &g_roundtrip, stdout)
         || fflush(stdout) != 0) {
         return 1;
     }
@@ -243,13 +246,13 @@ static int roundtrip_cli(int argc, char **argv)
 
 static bool query_valid(const char *value)
 {
-    size_t len = text_len(value, CP_NAME_CAP);
-    return (bool)(len > 0U && len < CP_NAME_CAP && cp_printable(value));
+    size_t len = text_len(value, CP_TEXT_CAP);
+    return (bool)(len > 0U && len < CP_TEXT_CAP && cp_text_is_name(value));
 }
 
 static bool path_valid(const char *value)
 {
-    return (bool)(cp_printable(value)
+    return (bool)(cp_platform_path_ok(value)
                   && text_len(value, CP_PATH_CAP) < CP_PATH_CAP);
 }
 
@@ -352,6 +355,21 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* Each check command. The requirements command also reports an unknown name. */
+static int check_cli(int argc, char **argv)
+{
+    if (argc >= 3 && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stock")) {
+        return cp_stock_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "reference")) {
+        return cp_ref_cli_run(argc, argv, stdout);
+    }
+    return cp_requirements_cli_run(argc, argv, stdout);
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -372,23 +390,15 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "part")) {
-        return cp_part_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "stock")) {
-        return cp_stock_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "reference")) {
-        return cp_ref_cli_run(argc, argv, stdout);
-    }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
-        return cp_requirements_cli_run(argc, argv, stdout);
+        return check_cli(argc, argv);
     }
     if (argc >= 2 && cp_text_is(argv[1], "import")) {
         return cp_part_import_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "generate")
+        && cp_text_is(argv[2], "schematic")) {
+        return cp_schem_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);
@@ -417,6 +427,11 @@ int main(int argc, char **argv)
 {
     if (!cp_platform_output_init()) {
         return (int)CP_STATUS_INTERNAL;
+    }
+    if (!cp_platform_arguments_ok()) {
+        cp_context_init(&g_context);
+        return usage_error(&g_context, "usage",
+            "On Windows the command line can have ASCII characters only. Use the MCP server for other text.");
     }
     return copperline_main(argc, argv);
 }

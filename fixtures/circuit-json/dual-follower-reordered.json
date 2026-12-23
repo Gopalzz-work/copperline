@@ -364,14 +364,14 @@
     "ftype": "simple_chip",
     "source_group_id": "g_root",
     "unit_count": 3,
-    "manufacturer_part_number": "LM2904P"
+    "manufacturer_part_number": "CPA201DR"
   },
   {
     "source_component_id": "c_right_r2",
     "name": "R2",
     "ftype": "simple_resistor",
     "source_group_id": "g_right",
-    "manufacturer_part_number": "RC0603FR-0710KL",
+    "manufacturer_part_number": "CPT-R0603-10K",
     "resistance": 10000,
     "type": "source_component"
   },
@@ -381,7 +381,7 @@
     "name": "R1",
     "ftype": "simple_resistor",
     "source_group_id": "g_right",
-    "manufacturer_part_number": "RC0603FR-0710KL",
+    "manufacturer_part_number": "CPT-R0603-10K",
     "resistance": 10000
   },
   {
@@ -390,7 +390,7 @@
     "name": "R2",
     "ftype": "simple_resistor",
     "source_group_id": "g_left",
-    "manufacturer_part_number": "RC0603FR-0710KL",
+    "manufacturer_part_number": "CPT-R0603-10K",
     "resistance": 10000
   },
   {
@@ -399,7 +399,7 @@
     "name": "R1",
     "ftype": "simple_resistor",
     "source_group_id": "g_left",
-    "manufacturer_part_number": "RC0603FR-0710KL",
+    "manufacturer_part_number": "CPT-R0603-10K",
     "resistance": 10000
   },
   {

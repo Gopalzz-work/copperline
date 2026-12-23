@@ -6,6 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message stock reference-design reference-binding part-import
+ *   schematic-plan schematic-manifest schematic-sheet
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -16,6 +17,9 @@
  * The reference modes call the loaders and the check of the reference circuits.
  * part-import converts one saved supplier response. A line --- starts the text
  * of the data sheet. Each draft must be a part record that the loader accepts.
+ * schematic-plan and schematic-manifest call the loaders of the generation.
+ * schematic-sheet reads a project in which each file is the input, and finds
+ * its nets.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -30,7 +34,7 @@
 #include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
 #include "../src/kicad_library.h"
-#include "fuzz_stock.h"
+#include "../src/library_convert.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
 #include "../src/part_binding.h"
@@ -39,8 +43,12 @@
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/requirements.h"
+#include "../src/schem_plan.h"
+#include "../src/schem_run.h"
 #include "../src/sexpr.h"
+#include "../src/sheet_read.h"
 #include "fuzz_reference.h"
+#include "fuzz_stock.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -58,6 +66,7 @@ static CpPartBinding fuzz_binding; // NOLINT(cppcoreguidelines-avoid-non-const-g
 static CpKlibTable fuzz_table; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibReader fuzz_reader; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibSymbol fuzz_symbol; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpConvertWork fuzz_convert; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibFootprint fuzz_footprint; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSymbolMatch fuzz_match; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -67,6 +76,10 @@ static CpPartImport fuzz_import; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 
 static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -194,12 +207,10 @@ static void fuzz_requirements(size_t len, unsigned *sink)
 
 static void fuzz_sheet(size_t len, unsigned *sink)
 {
-    ParsedChildSheet children[CP_MAX_SHEETS];
-    ParsedPart parts[CP_MAX_PARTS];
-    ParsedLabel labels[CP_MAX_LABELS];
-    clear_bytes(children, sizeof children);
-    clear_bytes(parts, sizeof parts);
-    clear_bytes(labels, sizeof labels);
+    /* Too large for the stack. The counts of the result limit each read. */
+    static ParsedChildSheet children[CP_MAX_SHEETS];
+    static ParsedPart parts[CP_MAX_PARTS];
+    static ParsedLabel labels[CP_MAX_LABELS];
     SheetParseResult result;
     clear_bytes(&result, sizeof result);
     result.children = children;
@@ -419,6 +430,9 @@ static void fuzz_klib_symbol(size_t len, unsigned *sink)
         *sink ^= (unsigned)cp_klib_symbol_at(fuzz_input, len,
                                              fuzz_symbol.start, &fuzz_symbol);
     }
+    /* The comparison of a library before and after a conversion. */
+    *sink ^= (unsigned)cp_library_same(fuzz_input, len, fuzz_input, len,
+                                       &fuzz_convert);
 }
 
 static void fuzz_klib_footprint(size_t len, unsigned *sink)
@@ -452,6 +466,49 @@ static void fuzz_stock(size_t len, unsigned *sink)
     cp_fuzz_stock(fuzz_input, len, sink);
 }
 
+static void fuzz_schematic_plan(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    *sink ^= (unsigned)cp_schem_plan_load(fuzz_input, len, &fuzz_tree,
+                                          &fuzz_plan, &error);
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(cp_schem_plan_component(&fuzz_plan, "c") & 0xFFU);
+}
+
+static void fuzz_schematic_manifest(size_t len, unsigned *sink)
+{
+    *sink ^= (unsigned)cp_schem_old_load(fuzz_input, len, &fuzz_tree,
+                                         &fuzz_old);
+    *sink ^= (unsigned)(fuzz_old.count & 0xFFU);
+}
+
+/* context is the length of the input. */
+static bool read_input(void *context, const char *name, char *text, size_t cap,
+                       size_t *length)
+{
+    const size_t *len = context;
+    if (name[0] == '\0' || *len >= cap) {
+        return false;
+    }
+    (void)memcpy(text, fuzz_input, *len);
+    text[*len] = '\0';
+    *length = *len;
+    return true;
+}
+
+static void fuzz_schematic_sheet(size_t len, unsigned *sink)
+{
+    size_t length = len;
+    const CpReadSource source = {read_input, &length};
+    CpSchemError error;
+    clear_bytes(&error, sizeof error);
+    if (cp_read_project(&fuzz_project, "fuzz", &source, &error)
+        && cp_read_connect(&fuzz_project, &error)) {
+        *sink ^= (unsigned)(fuzz_project.set_count & 0xFFU);
+    }
+    *sink ^= (unsigned)(unsigned char)error.error.reason[0];
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -468,7 +525,10 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"klib-footprint", fuzz_klib_footprint},
         {"mcp-message", fuzz_mcp_message},
         {"stock", fuzz_stock},
-        {"part-import", fuzz_part_import}};
+        {"part-import", fuzz_part_import},
+        {"schematic-plan", fuzz_schematic_plan},
+        {"schematic-manifest", fuzz_schematic_manifest},
+        {"schematic-sheet", fuzz_schematic_sheet}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

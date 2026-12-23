@@ -1,3 +1,4 @@
+#include "platform/platform.h"
 #include "part_cli.h"
 #include "part_report.h"
 #include "part_resolve.h"
@@ -17,7 +18,7 @@ static bool path_valid(const char *path)
         length++;
     }
     return (bool)(length > 0U && length < (size_t)CP_PATH_CAP
-                  && path[0] != '-' && cp_printable(path));
+                  && path[0] != '-' && cp_platform_path_ok(path));
 }
 
 static int write_help(FILE *out)

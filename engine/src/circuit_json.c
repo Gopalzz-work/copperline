@@ -33,7 +33,8 @@ typedef enum {
     TO_PORT,
     TO_NET,
     TO_TRACE,
-    TO_MAPPING
+    TO_MAPPING,
+    TO_NUMBERS
 } TypeOutcome;
 
 #define RF_TYPE 0x0001U
@@ -53,6 +54,7 @@ typedef enum {
 #define RF_ERROR_TYPE 0x4000U
 #define RF_SUBCIRCUIT_ID 0x8000U
 #define RF_PARENT_SUBCIRCUIT_ID 0x10000U
+#define RF_NUMBERS 0x20000U
 
 /* Record types that permit an ignored field. */
 #define PR_GROUP 0x01U
@@ -61,7 +63,8 @@ typedef enum {
 #define PR_NET 0x08U
 #define PR_TRACE 0x10U
 #define PR_MAPPING 0x20U
-#define PR_ALL 0x3FU
+#define PR_NUMBERS 0x40U
+#define PR_ALL 0x7FU
 
 typedef struct {
     char type[CP_CIRCUIT_TYPE_CAP];
@@ -90,6 +93,7 @@ typedef struct {
     unsigned map_unit_pin_count[CP_CIRCUIT_MAX_UNITS];
     unsigned map_pins[CP_CIRCUIT_MAX_PINS];
     unsigned map_pin_count;
+    unsigned pin_text_count; /* Staged after the entries of the workspace. */
     bool type_has_error;
     TypeOutcome type_outcome;
     unsigned type_observations;
@@ -107,7 +111,7 @@ typedef struct {
     bool has_item;
     char key[KEY_CAP];
     unsigned seen_mask;
-    int map_unit;
+    int map_unit; /* The slot of a units or numbers entry, or -1. */
 } PFrame;
 
 typedef struct {
@@ -143,6 +147,8 @@ typedef enum {
     SC_MEMBER_GROUP,
     SC_UNIT_NUMBER,
     SC_UNIT_PIN,
+    SC_TEXT_PIN,
+    SC_TEXT_NUMBER,
     SC_ERROR_TYPE,
     SC_SUBCIRCUIT_ID,
     SC_PARENT_SUBCIRCUIT_ID
@@ -172,7 +178,8 @@ typedef enum {
     RK_PORT,
     RK_NET,
     RK_TRACE,
-    RK_MAPPING
+    RK_MAPPING,
+    RK_NUMBERS
 } RecordKind;
 
 static const struct {
@@ -193,6 +200,7 @@ static const struct {
     {"connected_source_net_ids", RF_CONNECTED_NETS},
     {"member_source_group_ids", RF_MEMBER_GROUPS},
     {"units", RF_UNITS},
+    {"numbers", RF_NUMBERS},
     {"error_type", RF_ERROR_TYPE},
     {"subcircuit_id", RF_SUBCIRCUIT_ID},
     {"parent_subcircuit_id", RF_PARENT_SUBCIRCUIT_ID}
@@ -201,7 +209,8 @@ static const struct {
 /* The one permitted field with a checked value: only [] states nothing. */
 #define INTERNAL_CONNECTIONS "internally_connected_source_port_ids"
 
-/* Fields that the importer ignores by design. They cannot change the graph.
+/* Fields that this parser does not interpret. They cannot change a connection.
+   circuit_values.c reads the part numbers and values of them.
    The names come from the circuit-json 0.0.574 types. A field that is not in
    this table or in record_keys rejects the record. See docs/circuit-json.md. */
 static const struct {
@@ -637,6 +646,7 @@ static void record_reset(Record *rec)
     rec->member_group_count = 0U;
     rec->map_unit_count = 0U;
     rec->map_pin_count = 0U;
+    rec->pin_text_count = 0U;
     rec->type_has_error = false;
     rec->type_outcome = TO_NONE;
     rec->type_observations = 0U;
@@ -689,6 +699,8 @@ static unsigned allowed_mask(RecordKind kind)
                | RF_CONNECTED_NETS | RF_NAME | RF_SUBCIRCUIT_ID;
     case RK_MAPPING:
         return RF_TYPE | RF_COMPONENT_ID | RF_UNITS;
+    case RK_NUMBERS:
+        return RF_TYPE | RF_COMPONENT_ID | RF_NUMBERS;
     default:
         return 0U;
     }
@@ -709,6 +721,8 @@ static unsigned permitted_record_bit(RecordKind kind)
         return PR_TRACE;
     case RK_MAPPING:
         return PR_MAPPING;
+    case RK_NUMBERS:
+        return PR_NUMBERS;
     default:
         return 0U;
     }
@@ -737,6 +751,9 @@ static TypeOutcome classify_decoded_type(const char *text, size_t total)
     if (text_head_is(text, total, "copperline_unit_mapping")) {
         return TO_MAPPING;
     }
+    if (text_head_is(text, total, "copperline_pin_numbers")) {
+        return TO_NUMBERS;
+    }
     if (text_prefix(text, "pcb_") || text_prefix(text, "schematic_")
         || text_head_is(text, total, "source_board")) {
         return TO_IGNORED;
@@ -761,6 +778,8 @@ static RecordKind record_kind(TypeOutcome outcome)
         return RK_TRACE;
     case TO_MAPPING:
         return RK_MAPPING;
+    case TO_NUMBERS:
+        return RK_NUMBERS;
     default:
         return RK_UNKNOWN;
     }
@@ -854,12 +873,18 @@ static void note_direct_key(Parser *p, PFrame *frame)
     p->rec_mask |= bit;
 }
 
-static void note_unit_key(Parser *p, PFrame *frame)
+typedef struct {
+    const char *first;
+    const char *second;
+    const char *repeated;
+} EntryKeys;
+
+static void note_entry_key(Parser *p, PFrame *frame, const EntryKeys *keys)
 {
     unsigned bit = 0U;
-    if (frame->key_ok && cp_text_is(frame->key, "unit")) {
+    if (frame->key_ok && cp_text_is(frame->key, keys->first)) {
         bit = 1U;
-    } else if (frame->key_ok && cp_text_is(frame->key, "pins")) {
+    } else if (frame->key_ok && cp_text_is(frame->key, keys->second)) {
         bit = 2U;
     }
     if (bit == 0U) {
@@ -867,8 +892,7 @@ static void note_unit_key(Parser *p, PFrame *frame)
         return;
     }
     if ((frame->seen_mask & bit) != 0U) {
-        record_error(&p->rec, "malformed_field",
-                     "A unit mapping entry contains a duplicate field.");
+        record_error(&p->rec, "malformed_field", keys->repeated);
         return;
     }
     frame->seen_mask |= bit;
@@ -876,12 +900,19 @@ static void note_unit_key(Parser *p, PFrame *frame)
 
 static void note_record_key(Parser *p)
 {
+    static const EntryKeys unit_keys = {"unit", "pins",
+        "A unit mapping entry contains a duplicate field."};
+    static const EntryKeys number_keys = {"pin_number", "number",
+        "A numbers entry contains a duplicate field."};
     PFrame *frame = &p->frames[p->depth - 1U];
     if (p->depth == 2U) {
         note_direct_key(p, frame);
     } else if (p->depth == 4U && !p->frames[2].is_object
                && cp_text_is(p->frames[1].key, "units")) {
-        note_unit_key(p, frame);
+        note_entry_key(p, frame, &unit_keys);
+    } else if (p->depth == 4U && !p->frames[2].is_object
+               && cp_text_is(p->frames[1].key, "numbers")) {
+        note_entry_key(p, frame, &number_keys);
     }
 }
 
@@ -988,6 +1019,8 @@ static bool commit_component(Parser *p)
     copy_field(item->subcircuit_id, sizeof item->subcircuit_id,
                rec->subcircuit_id);
     item->unit_count = rec->unit_count;
+    item->statement_start = 0U;
+    item->statement_count = 0U;
     p->workspace->component_count++;
     return true;
 }
@@ -1111,11 +1144,11 @@ static bool validate_mapping_units(Parser *p)
     return true;
 }
 
-static bool mapping_owner_exists(const CpCircuitWorkspace *workspace,
-                                 const char *component_id)
+static bool owner_exists(char (*owners)[CP_CIRCUIT_ID_CAP], size_t count,
+                         const char *component_id)
 {
-    for (size_t i = 0U; i < workspace->mapping_count; ++i) {
-        if (cp_text_is(workspace->mapping_ids[i], component_id)) {
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_text_is(owners[i], component_id)) {
             return true;
         }
     }
@@ -1151,7 +1184,8 @@ static bool commit_mapping(Parser *p)
     if (!validate_mapping_units(p)) {
         return false;
     }
-    if (mapping_owner_exists(p->workspace, rec->component_id)) {
+    if (owner_exists(p->workspace->mapping_ids, p->workspace->mapping_count,
+                     rec->component_id)) {
         return parser_fail(p, "duplicate_identity",
             "More than one unit mapping references the same component.",
             RECOVERY_FIX);
@@ -1170,6 +1204,65 @@ static bool commit_mapping(Parser *p)
         }
     }
     return true;
+}
+
+/* The graph builder compares the entries with the pins of the component. */
+static bool commit_numbers(Parser *p)
+{
+    CpCircuitWorkspace *ws = p->workspace;
+    const Record *rec = &p->rec;
+    if (!required_fields(p, RF_COMPONENT_ID | RF_NUMBERS)) {
+        return false;
+    }
+    if (owner_exists(ws->numbered_ids, ws->numbered_count,
+                     rec->component_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "More than one copperline_pin_numbers record references the same component.",
+            RECOVERY_FIX);
+    }
+    if (ws->numbered_count >= (size_t)CP_CIRCUIT_MAX_COMPONENTS) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many copperline_pin_numbers records.",
+                           RECOVERY_LIMIT);
+    }
+    for (unsigned i = 0U; i < rec->pin_text_count; ++i) {
+        CpCircuitPinTextRecord *entry = &ws->pin_texts[ws->pin_text_count];
+        if (entry->pin_number == 0U || entry->number[0] == '\0') {
+            return parser_fail(p, "malformed_field",
+                "A numbers entry requires a pin_number and a number.",
+                RECOVERY_FIX);
+        }
+        copy_field(entry->component_id, sizeof entry->component_id,
+                   rec->component_id);
+        ws->pin_text_count++;
+    }
+    copy_field(ws->numbered_ids[ws->numbered_count], CP_CIRCUIT_ID_CAP,
+               rec->component_id);
+    ws->numbered_count++;
+    return true;
+}
+
+static bool commit_kind(Parser *p, RecordKind kind)
+{
+    switch (kind) {
+    case RK_GROUP:
+        return commit_group(p);
+    case RK_COMPONENT:
+        return commit_component(p);
+    case RK_PORT:
+        return commit_port(p);
+    case RK_NET:
+        return commit_net(p);
+    case RK_TRACE:
+        return commit_trace(p);
+    case RK_MAPPING:
+        return commit_mapping(p);
+    case RK_NUMBERS:
+        return commit_numbers(p);
+    default:
+        return parser_fail(p, "unsupported_construct",
+                           "Unsupported record kind.", RECOVERY_FIX);
+    }
 }
 
 static bool commit_record(Parser *p)
@@ -1215,23 +1308,7 @@ static bool commit_record(Parser *p)
         return parser_fail(p, rec->error_reason, rec->error_message,
                            rec->error_recovery);
     }
-    switch (kind) {
-    case RK_GROUP:
-        return commit_group(p);
-    case RK_COMPONENT:
-        return commit_component(p);
-    case RK_PORT:
-        return commit_port(p);
-    case RK_NET:
-        return commit_net(p);
-    case RK_TRACE:
-        return commit_trace(p);
-    case RK_MAPPING:
-        return commit_mapping(p);
-    default:
-        return parser_fail(p, "unsupported_construct",
-                           "Unsupported record kind.", RECOVERY_FIX);
-    }
+    return commit_kind(p, kind);
 }
 
 static void plan_container_plan(ContainerPlan *plan, bool is_obj)
@@ -1253,6 +1330,7 @@ static bool plan_record_field_container(Parser *p, bool is_obj,
         array_field = (bool)(cp_text_is(frame->key, "connected_source_port_ids")
             || cp_text_is(frame->key, "connected_source_net_ids")
             || cp_text_is(frame->key, "member_source_group_ids")
+            || cp_text_is(frame->key, "numbers")
             || units_field);
         known_scalar = (bool)(cp_text_is(frame->key, "type")
             || cp_text_is(frame->key, "source_component_id")
@@ -1286,10 +1364,35 @@ static bool plan_record_field_container(Parser *p, bool is_obj,
     return true;
 }
 
+/* Stage one entry. The record type and the component can follow, so the entry
+ * counts only when the record is complete. */
+static void plan_number_entry(Parser *p, bool is_obj, ContainerPlan *plan)
+{
+    if (!is_obj) {
+        record_error(&p->rec, "malformed_field",
+                     "Each numbers entry must be a JSON object.");
+        return;
+    }
+    size_t slot = p->workspace->pin_text_count + p->rec.pin_text_count;
+    if (slot >= (size_t)CP_CIRCUIT_MAX_PINS) {
+        record_limit(&p->rec, "Too many stated pin numbers.");
+        return;
+    }
+    p->workspace->pin_texts[slot].pin_number = 0U;
+    p->workspace->pin_texts[slot].number[0] = '\0';
+    p->rec.pin_text_count++;
+    plan->capture = true;
+    plan->map_unit = (int)slot;
+}
+
 static bool plan_array_element(Parser *p, bool is_obj, ContainerPlan *plan)
 {
     const PFrame *record = &p->frames[1];
     if (!record->key_ok) {
+        return true;
+    }
+    if (cp_text_is(record->key, "numbers")) {
+        plan_number_entry(p, is_obj, plan);
         return true;
     }
     if (cp_text_is(record->key, "units")) {
@@ -1326,6 +1429,11 @@ static bool plan_unit_object_field(Parser *p, bool is_obj,
                                    ContainerPlan *plan)
 {
     PFrame *frame = &p->frames[3];
+    if (cp_text_is(p->frames[1].key, "numbers")) {
+        record_error(&p->rec, "malformed_field",
+                     "A field of a numbers entry has a container value.");
+        return true;
+    }
     if (frame->key_ok && cp_text_is(frame->key, "pins")) {
         if (is_obj) {
             record_error(&p->rec, "malformed_field",
@@ -1398,6 +1506,7 @@ static void classify_direct_scalar(Parser *p, const char *path,
     } else if (cp_text_is(path, "connected_source_port_ids")
                || cp_text_is(path, "connected_source_net_ids")
                || cp_text_is(path, "member_source_group_ids")
+               || cp_text_is(path, "numbers")
                || cp_text_is(path, "units")) {
         record_error(&p->rec, "malformed_field",
                      "A Circuit JSON array field must be an array.");
@@ -1427,6 +1536,9 @@ static void classify_scalar(Parser *p, ScalarPlan *plan)
             plan->field = SC_CONN_NET;
         } else if (cp_text_is(path, "member_source_group_ids")) {
             plan->field = SC_MEMBER_GROUP;
+        } else if (cp_text_is(path, "numbers")) {
+            record_error(&p->rec, "malformed_field",
+                         "Each numbers entry must be a JSON object.");
         } else if (cp_text_is(path, "units")) {
             record_error(&p->rec, "malformed_field",
                          "Each units entry must be a JSON object.");
@@ -1436,6 +1548,12 @@ static void classify_scalar(Parser *p, ScalarPlan *plan)
     if (p->depth == 4U && parent->is_object && parent->map_unit >= 0) {
         if (cp_text_is(path, "units\037unit")) {
             plan->field = SC_UNIT_NUMBER;
+            plan->unit_index = (unsigned)parent->map_unit;
+        } else if (cp_text_is(path, "numbers\037pin_number")) {
+            plan->field = SC_TEXT_PIN;
+            plan->unit_index = (unsigned)parent->map_unit;
+        } else if (cp_text_is(path, "numbers\037number")) {
+            plan->field = SC_TEXT_NUMBER;
             plan->unit_index = (unsigned)parent->map_unit;
         } else if (cp_text_is(path, "units\037pins")) {
             record_error(&p->rec, "malformed_field",
@@ -1466,12 +1584,31 @@ static void set_token_field(Parser *p, char *dst, size_t cap,
 static bool string_field_is_number(ScalarField field)
 {
     return (bool)(field == SC_UNIT_COUNT || field == SC_PIN_NUMBER
-                  || field == SC_UNIT_NUMBER || field == SC_UNIT_PIN);
+                  || field == SC_UNIT_NUMBER || field == SC_UNIT_PIN
+                  || field == SC_TEXT_PIN);
 }
 
 static void store_list_token(Parser *p, char *first, unsigned *count,
                              const char *token, size_t len, size_t cap);
 static void store_member_token(Parser *p, const char *token, size_t len);
+
+static void store_pin_text(Parser *p, unsigned slot, const char *token,
+                           size_t len)
+{
+    char *out = p->workspace->pin_texts[slot].number;
+    if (len >= (size_t)CP_CIRCUIT_PIN_TEXT_CAP) {
+        record_limit(&p->rec, "A physical pin number has more than 15 bytes.");
+        return;
+    }
+    if (!token_chars_ok(token, len, true) || !cp_text_is_pin_number(token)) {
+        record_error(&p->rec, "malformed_field",
+            "A physical pin number needs printable ASCII without a space, a quotation mark, a comma or a square bracket.");
+        return;
+    }
+    for (size_t i = 0U; i <= len; ++i) {
+        out[i] = token[i];
+    }
+}
 
 static void store_string_scalar(Parser *p, ScalarPlan plan,
                                 const char *token, size_t len)
@@ -1582,6 +1719,10 @@ static void store_number_scalar(Parser *p, ScalarPlan plan, unsigned value)
         rec->pin_number = value;
         return;
     }
+    if (plan.field == SC_TEXT_PIN) {
+        p->workspace->pin_texts[plan.unit_index].pin_number = value;
+        return;
+    }
     if (plan.unit_index >= rec->map_unit_count
         || plan.unit_index >= (unsigned)CP_CIRCUIT_MAX_UNITS) {
         record_error(&p->rec, "malformed_field", "Invalid unit mapping slot.");
@@ -1671,6 +1812,10 @@ static void consume_string_scalar(Parser *p, ScalarPlan plan,
     if (string_field_is_number(plan.field)) {
         record_error(&p->rec, "malformed_field",
                      "A numeric Circuit JSON field has a string value.");
+        return;
+    }
+    if (plan.field == SC_TEXT_NUMBER) {
+        store_pin_text(p, plan.unit_index, bytes, len);
         return;
     }
     store_string_scalar(p, plan, bytes, len);
@@ -2139,6 +2284,11 @@ void cp_circuit_workspace_init(CpCircuitWorkspace *workspace)
     workspace->trace_count = 0U;
     workspace->unit_pin_count = 0U;
     workspace->mapping_count = 0U;
+    workspace->pin_text_count = 0U;
+    workspace->numbered_count = 0U;
+    workspace->statement_count = 0U;
+    workspace->statement_error = false;
+    workspace->statement_limit = false;
     workspace->type_text[0] = '\0';
 }
 
@@ -2185,7 +2335,8 @@ bool cp_circuit_import_json(const char *text, size_t len,
         cp_circuit_graph_init(graph);
         return false;
     }
-    if (!cp_circuit_build_graph(workspace, graph, error)) {
+    if (!cp_circuit_build_graph(workspace, graph, error)
+        || !cp_circuit_read_values(text, len, workspace, graph, error)) {
         cp_circuit_graph_init(graph);
         return false;
     }

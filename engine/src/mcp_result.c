@@ -261,7 +261,7 @@ static void write_parameter(CpJsonWriter *w, const CpMcpParameter *parameter)
         cp_json_write_text(w, "type", "string");
         cp_json_write_uint(w, "minLength", 1ULL);
         cp_json_write_uint(w, "maxLength", parameter->kind == CP_MCP_ARG_NAME
-            ? (unsigned long long)CP_NAME_CAP - 1ULL
+            ? (unsigned long long)CP_TEXT_CAP - 1ULL
             : (unsigned long long)CP_PATH_CAP - 1ULL);
         break;
     }
@@ -311,7 +311,7 @@ static const Member members[] = {
     {"schema", "string", "Always " RESULT_SCHEMA "."},
     {"tool", "string", NULL},
     {"kind", "string", "inspection or check."},
-    {"ok", "boolean", "The member ok of the report. False when there is no report."},
+    {"ok", "boolean", "The member ok of the report, also when the result omits the report. False when the operation failed."},
     {"exit_status", "integer", "Exit status of the copperline command for the same input."},
     {"complete", "boolean", "True when the operation had something to examine and each item has a result. The report never says something else."},
     {"verdict", "string", "none for an inspection. pass, fail, incomplete or error for a check."},

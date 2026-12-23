@@ -79,6 +79,13 @@ typedef enum {
  * the process. Call it once at process entry, before any output. Child
  * processes keep the disposition that the caller of this process selected. */
 bool cp_platform_output_init(void);
+/* True for path text that this platform passes to the file system unchanged:
+ * UTF-8 without control characters and double quotes on POSIX, and printable
+ * ASCII on Windows, where the adapter uses the ANSI calls. */
+bool cp_platform_path_ok(const char *path);
+/* False when a command-line argument can have other bytes than the user typed.
+ * The Windows C runtime replaces characters outside the ANSI code page. */
+bool cp_platform_arguments_ok(void);
 CpFileKind cp_platform_path_kind(const char *path);
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path);
 bool cp_platform_is_absolute(const char *path);
@@ -179,6 +186,9 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
 /* Capture the device/file identity of an existing real directory without
  * following a final link or reparse point. */
 bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity);
+/* The identity of the file or directory behind the path. This follows links and
+ * needs no right to list the directory. */
+bool cp_platform_path_identity(const char *path, CpDirIdentity *identity);
 /* Remove a directory tree bounded in depth and entry visits using pinned
  * directory handles. The root must still match the captured identity. Never
  * follows links or reparse points and never deletes an unowned replacement. */

@@ -50,6 +50,7 @@ sources=(
   engine/src/json_scan.c
   engine/src/circuit_json.c
   engine/src/circuit_graph.c
+  engine/src/circuit_values.c
   engine/src/circuit_inspect.c
   engine/src/circuit_report.c
   engine/src/report.c
@@ -104,6 +105,30 @@ sources=(
   engine/src/part_import.c
   engine/src/part_import_report.c
   engine/src/part_import_cli.c
+  engine/src/uuid.c
+  engine/src/library_guard.c
+  engine/src/library_convert.c
+  engine/src/schem_text.c
+  engine/src/schem_plan.c
+  engine/src/schem_values.c
+  engine/src/schem_model.c
+  engine/src/symbol_children.c
+  engine/src/schem_define.c
+  engine/src/schem_source.c
+  engine/src/schem_generate.c
+  engine/src/schem_layout.c
+  engine/src/schem_write.c
+  engine/src/sheet_read.c
+  engine/src/sheet_nets.c
+  engine/src/schem_verify.c
+  engine/src/schem_run.c
+  engine/src/schem_diff.c
+  engine/src/schem_previous.c
+  engine/src/schem_parts.c
+  engine/src/schem_files.c
+  engine/src/schem_report.c
+  engine/src/schem_cli.c
+  engine/src/sexpr_walk.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
