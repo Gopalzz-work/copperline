@@ -27,7 +27,9 @@ typedef enum {
 } TrackSource;
 
 enum {
-    LINE_SAMPLES = 32
+    LINE_SAMPLES = 32,
+    /* The parts of a track in the search for the place where it leaves a pad. */
+    PARTS = 65536
 };
 
 /* The design file has an oval pad as a polygon that is up to 2 % larger. */
@@ -488,12 +490,118 @@ static bool old_via(const Check *check, const CpSesVia *via, bool *same_place)
     return found;
 }
 
+/* The place at this part of the track, from 0 to PARTS. */
+static CpBoardPoint place_on(const CpBoardPoint ends[2], int64_t part)
+{
+    const int64_t x = (int64_t)ends[1].x - ends[0].x;
+    const int64_t y = (int64_t)ends[1].y - ends[0].y;
+    CpBoardPoint place = {(int32_t)(ends[0].x + x * part / PARTS),
+                          (int32_t)(ends[0].y + y * part / PARTS)};
+    return place;
+}
+
+/* The number of parts from the first end that are completely in this copper. */
+static int64_t parts_in(const CpSesShape *copper, const CpBoardPoint ends[2], double radius)
+{
+    int64_t low = -1;
+    int64_t high = (int64_t)PARTS + 1;
+    while (high - low > 1) {
+        const int64_t middle = (low + high) / 2;
+        const CpBoardPoint line[2] = {ends[0], place_on(ends, middle)};
+        const CpSesShape start = {line, 2U, radius, false, false};
+        if (cp_ses_contains(copper, &start)) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+/* The same for all copper of a pad on the layer of the track. */
+static int64_t parts_in_pad(const CpDsnJob *job, const CpDsnPad *pad, const CpSesWire *wire,
+                            const CpBoardPoint ends[2])
+{
+    int64_t most = 0;
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpDsnCopper *copper = &job->copper[pad->first_copper + i];
+        const CpSesShape shape = shape_of(job, &copper->shape);
+        /* KiCad can remove copper that only the hole connects. */
+        if (!copper->hole_only && cp_dsn_layer_has(&copper->layers, wire->layer)) {
+            int64_t parts = parts_in(&shape, ends, (double)wire->width / 2.0);
+            most = parts > most ? parts : most;
+        }
+    }
+    return most;
+}
+
+/* Go from the first end of a track to the place where it leaves the pads of its net.
+ * Return false when the complete track is in a pad. */
+static bool leave_pads(const CpDsnJob *job, const CpSesWire *wire, CpBoardPoint ends[2])
+{
+    int64_t most = 0;
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (job->pads[i].net == wire->net) {
+            int64_t parts = parts_in_pad(job, &job->pads[i], wire, ends);
+            most = parts > most ? parts : most;
+        }
+    }
+    ends[0] = place_on(ends, most);
+    return (bool)(most < PARTS);
+}
+
+/* An area for the copper of a text is larger than the text, and it can be on a pad.
+ * A track in the copper of its own pad adds no copper there. An area without a
+ * clearance is not copper, and it has no such exception. */
+static bool avoids_areas(const CpDsnJob *job, const CpSesWire *wire)
+{
+    const CpBoardLayerSet layers = cp_dsn_layer_only(wire->layer);
+    CpBoardPoint ends[2] = {wire->ends[1], wire->ends[0]};
+    const CpSesShape complete = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
+    if (!cp_ses_in_area(job, &complete, &layers, CP_SES_FOR_TRACKS)) {
+        return true;
+    }
+    if (cp_ses_in_area(job, &complete, &layers, CP_SES_FOR_RULES)) {
+        return false;
+    }
+    bool rest = leave_pads(job, wire, ends);
+    const CpBoardPoint start = ends[0];
+    ends[0] = wire->ends[0];
+    ends[1] = start;
+    rest = (bool)(rest && leave_pads(job, wire, ends));
+    const CpSesShape shape = {ends, 2U, (double)wire->width / 2.0, false, false};
+    return (bool)(!rest || !cp_ses_in_area(job, &shape, &layers, CP_SES_FOR_TRACKS));
+}
+
+/* Freerouting can draw a track in the zone of its own net on a power layer. */
+static bool in_power_zone(const CpDsnJob *job, const CpSesWire *wire)
+{
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        if (job->planes[i].layer == wire->layer && job->planes[i].net == wire->net) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A track on a layer without routing is never used. */
+static bool check_layer(const Check *check, CpSesWire *wire)
+{
+    if (!in_power_zone(check->job, wire)) {
+        return refuse_at(check, wire->line, wire->net, "session_layer",
+            "The router session has a track on a layer without routing.");
+    }
+    wire->added = false;
+    check->result->wires--;
+    check->result->zone_tracks++;
+    return true;
+}
+
 static bool check_wire(const Check *check, CpSesWire *wire)
 {
     const CpDsnJob *job = check->job;
     const CpDsnClass *rule = &job->classes[job->nets[wire->net].net_class];
     const Track track = {wire->ends, wire->net, wire->width, wire->layer};
-    CpBoardLayerSet layers = cp_dsn_layer_only(wire->layer);
     CpSesShape shape = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
     if (!rule->routed) {
         return foreign_net(check, wire->line, wire->net);
@@ -502,14 +610,13 @@ static bool check_wire(const Check *check, CpSesWire *wire)
         return true;
     }
     if (!cp_dsn_layer_has(&job->routed_layers, wire->layer)) {
-        return refuse_at(check, wire->line, wire->net, "session_layer",
-            "The router session has a track on a layer without routing.");
+        return check_layer(check, wire);
     }
     if (wire->width < rule->width - CP_DSN_TOLERANCE_NM && !old_width(check, wire)) {
         return refuse_at(check, wire->line, wire->net, "session_width",
             "The router session has a track that is narrower than its net class.");
     }
-    if (cp_ses_in_area(job, &shape, &layers, CP_SES_FOR_TRACKS)) {
+    if (!avoids_areas(job, wire)) {
         return kept_out(check, wire->line, wire->net);
     }
     if (!cp_ses_on_board(check->job, &shape)) {
@@ -873,7 +980,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);

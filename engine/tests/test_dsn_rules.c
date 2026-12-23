@@ -362,6 +362,11 @@ static void test_work(void)
     left = used + 1U;
     check((bool)(cp_dsn_rules_net(&rules, "n", &rule, &left, &error) && left == 1U),
           "sufficient work");
+    /* A list of nets has a cost too, before it is compared. */
+    left = 6U;
+    check((bool)(cp_dsn_match("A{B}", "B", &left) == UNKNOWN && left == 0U), "a list");
+    left = 7U;
+    check((bool)(cp_dsn_match("A{B}", "B", &left) == YES && left == 1U), "a list");
     /* Also in the middle of a name or an expression. */
     static const Match slow[] = {
         {"*AAB", "AAAAAAAAAAAAAAAAAAAA", NO}, {"(A|A)*B", "AAAAAAAAAAAAAAAAAAAA", NO},

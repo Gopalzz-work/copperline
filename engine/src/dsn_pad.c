@@ -55,7 +55,8 @@ static int32_t short_side(CpBoardPoint size)
 static void hole_path(CpDsnBuild *build, const Hole *hole)
 {
     int32_t small = short_side(hole->size);
-    CpBoardPoint half = {(hole->size.x - small) / 2, (hole->size.y - small) / 2};
+    CpBoardPoint half = {(int32_t)(((int64_t)hole->size.x - small) / 2),
+                         (int32_t)(((int64_t)hole->size.y - small) / 2)};
     CpBoardPoint turned = cp_board_rotate(half, hole->angle);
     CpBoardPoint from = {cp_dsn_whole((double)hole->center.x - (double)turned.x),
                          cp_dsn_whole((double)hole->center.y - (double)turned.y)};
@@ -134,16 +135,23 @@ static double smaller(double left, double right)
 static double ring_of(const CpBoardPad *pad, const CpBoardCopper *copper)
 {
     const CpBoardPoint hole = pad_hole(pad).size;
+    const bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
+    const CpBoardOutline outline = custom ? copper->anchor : copper->outline;
+    CpBoardPoint size = copper->size;
+    if (outline == CP_BOARD_OUTLINE_CIRCLE) {
+        /* A circle has one size. The file can have a second one. */
+        size.y = size.x;
+    }
     double slope_x = fabs((double)copper->delta.x);
     double slope_y = fabs((double)copper->delta.y);
     double slope = slope_x > slope_y ? slope_x : slope_y;
-    double wide = ((double)copper->size.x - slope - (double)hole.x) / 2.0;
-    double high = ((double)copper->size.y - slope - (double)hole.y) / 2.0;
+    double wide = ((double)size.x - slope - (double)hole.x) / 2.0;
+    double high = ((double)size.y - slope - (double)hole.y) / 2.0;
     double ring = smaller(wide, high);
     if (copper->chamfer != 0U) {
         /* The line of the cut corner has an angle of 45 degrees. */
-        double cut = (double)short_side(copper->size) * copper->chamfer_ratio;
-        double sides = ((double)copper->size.x + (double)copper->size.y) / 2.0 - cut;
+        double cut = (double)short_side(size) * copper->chamfer_ratio;
+        double sides = ((double)size.x + (double)size.y) / 2.0 - cut;
         double length = fabs((double)hole.x - (double)hole.y) / 2.0;
         ring = smaller(ring, (sides - length) / sqrt(2.0) - (double)short_side(hole) / 2.0);
     }
@@ -293,6 +301,7 @@ static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
         /* It is not known yet if the copper becomes a pad or an area. */
         build->lists[CP_DSN_LIST_KEEPOUTS].count += count;
         cp_dsn_put(build, CP_DSN_LIST_PADS, &record);
+        cp_dsn_put(build, CP_DSN_LIST_BOXES, &pad->box);
         return;
     }
     bool found = find_landing(build, &landing, pad, &record.position);
@@ -303,6 +312,7 @@ static void finish_pad(CpDsnBuild *build, const CpBoardPad *pad, uint32_t first,
     }
     if (found) {
         cp_dsn_put(build, CP_DSN_LIST_PADS, &record);
+        cp_dsn_put(build, CP_DSN_LIST_BOXES, &pad->box);
     } else {
         close_pad(build, first, text->clearance);
     }
@@ -463,12 +473,12 @@ static bool is_plain(const CpDsnBuild *build, const CpBoardVia *via, const Layer
 }
 
 /* Does the board or the request keep this track or via in its place? */
-static bool stays(const CpDsnBuild *build, bool locked, CpBoardText uuid)
+static bool stays(CpDsnBuild *build, bool locked, CpBoardText uuid)
 {
     return (bool)(locked || build->keep_tracks || cp_dsn_in_locked_group(build, uuid));
 }
 
-static bool via_stays(const CpDsnBuild *build, const CpBoardVia *via)
+static bool via_stays(CpDsnBuild *build, const CpBoardVia *via)
 {
     return (bool)(stays(build, via->locked, via->source.uuid) || !has_usual_type(build, via));
 }
@@ -680,5 +690,5 @@ bool cp_dsn_tracks(CpDsnBuild *build)
             return false;
         }
     }
-    return true;
+    return build->steps > 0U || cp_dsn_too_complex(build);
 }

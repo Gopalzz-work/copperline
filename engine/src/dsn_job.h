@@ -110,7 +110,9 @@ typedef struct {
 } CpDsnVia;
 
 /* An area without new tracks, vias or both. New copper has the clearance of its
- * net class to the area, or clearance if that is larger. */
+ * net class to the area, or clearance if that is larger. When clearance is not 0, the
+ * check accepts a part of a track in the area where it is completely in a pad of its
+ * own net: it adds no copper there. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;

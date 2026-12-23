@@ -563,12 +563,19 @@ static void add_choice(const CpDsnRules *rules, Choice *choice, const char *name
     }
 }
 
+/* The work to compare a name with one that starts with the same letters. */
+static uint64_t name_steps(const char *name)
+{
+    return 1U + (uint64_t)strlen(name) / 16U;
+}
+
 static bool find_classes(const CpDsnRules *rules, const char *net, Choice *choice)
 {
+    const uint64_t compare = name_steps(net);
     for (uint32_t i = 0U; i < rules->link_count; ++i) {
         const CpDsnRuleLink *link = &rules->links[i];
         const char *text = &rules->text[link->net];
-        if (!spend(choice->steps, 1U)) {
+        if (!spend(choice->steps, compare)) {
             return false;
         }
         CpDsnMatch match = strcmp(text, net) == 0 ? CP_DSN_MATCH_YES : CP_DSN_MATCH_NO;
@@ -579,8 +586,9 @@ static bool find_classes(const CpDsnRules *rules, const char *net, Choice *choic
             return false;
         }
         if (match == CP_DSN_MATCH_YES) {
-            (void)spend(choice->steps, rules->class_count);
-            add_choice(rules, choice, &rules->text[link->class_name]);
+            const char *name = &rules->text[link->class_name];
+            (void)spend(choice->steps, rules->class_count * name_steps(name));
+            add_choice(rules, choice, name);
         }
     }
     return true;

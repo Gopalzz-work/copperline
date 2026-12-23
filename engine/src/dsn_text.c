@@ -139,14 +139,20 @@ static bool same_uuid(const CpBoardIndex *index, CpBoardText left, CpBoardText r
 
 /* Find the place of a UUID in the table: its own one, or a free one. Return NULL
  * when the search is too long. */
-static CpBoardText *find_slot(const CpDsnBuild *build, CpBoardText uuid)
+static CpBoardText *find_slot(CpDsnBuild *build, CpBoardText uuid)
 {
+    if (!cp_dsn_spend(build, uuid.len)) {
+        return NULL;
+    }
     uint32_t hash = 2166136261U;
     for (uint32_t i = 0U; i < uuid.len; ++i) {
         hash = (hash ^ lower(build->index->text[uuid.start + i])) * 16777619U;
     }
     for (uint32_t i = 0U; i < (uint32_t)MAX_PROBES; ++i) {
         CpBoardText *slot = &build->locked[(hash + i) & (build->locked_slots - 1U)];
+        if (!cp_dsn_spend(build, 1U + (slot->len == uuid.len ? uuid.len : 0U))) {
+            return NULL;
+        }
         if (slot->len == 0U || same_uuid(build->index, *slot, uuid)) {
             return slot;
         }
@@ -154,7 +160,7 @@ static CpBoardText *find_slot(const CpDsnBuild *build, CpBoardText uuid)
     return NULL;
 }
 
-bool cp_dsn_in_locked_group(const CpDsnBuild *build, CpBoardText uuid)
+bool cp_dsn_in_locked_group(CpDsnBuild *build, CpBoardText uuid)
 {
     if (build->locked_slots == 0U || uuid.len == 0U) {
         return false;
@@ -219,7 +225,7 @@ uint32_t cp_dsn_locked_slots(const CpDsnBuild *build)
 }
 
 /* Put the members of a locked group into the table. */
-static bool lock_members(const CpDsnBuild *build, const CpBoardSource *source)
+static bool lock_members(CpDsnBuild *build, const CpBoardSource *source)
 {
     Words words = words_of(build, source);
     while (next_word(&words)) {
@@ -241,16 +247,21 @@ static bool lock_members(const CpDsnBuild *build, const CpBoardSource *source)
 }
 
 /* Lock the members of each group that is locked now. */
-static bool lock_groups(const CpDsnBuild *build, unsigned char *done, bool *changed)
+static bool lock_groups(CpDsnBuild *build, unsigned char *done, bool *changed)
 {
     const CpBoardIndex *index = build->index;
     *changed = false;
     for (uint32_t i = 0U; i < index->counts.others; ++i) {
         const CpBoardOther *group = &index->others[i];
         uint32_t members = 0U;
-        if (done[i] != 0U || !is_group(index, group)
-            || (!cp_dsn_in_locked_group(build, group->source.uuid)
-                && !read_group(build, &group->source, &members))) {
+        if (done[i] != 0U || !is_group(index, group)) {
+            continue;
+        }
+        if (!cp_dsn_spend(build, (uint64_t)group->source.end - group->source.start)) {
+            return false;
+        }
+        if (!cp_dsn_in_locked_group(build, group->source.uuid)
+            && !read_group(build, &group->source, &members)) {
             continue;
         }
         done[i] = 1U;

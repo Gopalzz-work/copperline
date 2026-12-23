@@ -24,7 +24,9 @@ typedef enum {
     CP_DSN_LIST_KEEPOUTS = 6,
     CP_DSN_LIST_CONTOURS = 7,
     CP_DSN_LIST_PLANES = 8,
-    CP_DSN_LIST_COUNT = 9
+    /* The box of each pad. The job does not have it. */
+    CP_DSN_LIST_BOXES = 9,
+    CP_DSN_LIST_COUNT = 10
 } CpDsnListKind;
 
 /* bytes is NULL in the first pass. */
@@ -173,8 +175,9 @@ bool cp_dsn_has_list(const CpDsnBuild *build, const CpBoardSource *source,
 uint32_t cp_dsn_locked_slots(const CpDsnBuild *build);
 /* Fill the table. done has one byte for each record in others. */
 bool cp_dsn_lock_groups(CpDsnBuild *build, unsigned char *done);
-/* KiCad locks each member of a locked group, also in a group in that group. */
-bool cp_dsn_in_locked_group(const CpDsnBuild *build, CpBoardText uuid);
+/* KiCad locks each member of a locked group, also in a group in that group. The
+ * answer has no meaning when steps is 0. */
+bool cp_dsn_in_locked_group(CpDsnBuild *build, CpBoardText uuid);
 
 /* Add one shape at the points from first. */
 void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t width);

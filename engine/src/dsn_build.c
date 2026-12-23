@@ -16,7 +16,8 @@ size_t cp_dsn_record_size(CpDsnListKind kind)
     static const size_t sizes[CP_DSN_LIST_COUNT] = {
         sizeof(CpBoardPoint), sizeof(CpDsnCopper), sizeof(CpDsnPad),
         sizeof(CpDsnComponent), sizeof(CpDsnWire), sizeof(CpDsnVia),
-        sizeof(CpDsnKeepout), sizeof(CpDsnContour), sizeof(CpDsnPlane)
+        sizeof(CpDsnKeepout), sizeof(CpDsnContour), sizeof(CpDsnPlane),
+        sizeof(CpBoardBox)
     };
     return sizes[kind];
 }

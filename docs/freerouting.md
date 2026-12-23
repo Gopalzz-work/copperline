@@ -59,7 +59,7 @@ The router does not get these nets. Their copper is locked. `uses` has the reaso
 | Reason | The net |
 | --- | --- |
 | `CP_DSN_NET_RESERVED` | Is in the request |
-| `CP_DSN_NET_DRAWN` | Has a line, area or text of copper that is not a track |
+| `CP_DSN_NET_DRAWN` | Has a line, area or text of copper that is not a track, or a pad with drawn copper without a net on it. KiCad reports such a pad as an error |
 | `CP_DSN_NET_TIED` | Is connected to another net by a footprint (net tie) |
 | `CP_DSN_NET_PAD` | Has a pad without a position for a track, or a locked track or via outside the board |
 
@@ -69,9 +69,9 @@ The router does not get these nets. Their copper is locked. `uses` has the reaso
 | --- | --- |
 | `invalid_route_outline` | Has no closed outline, or more than one |
 | `invalid_route_layers` | Has no copper layer for new tracks |
-| `unsupported_board_copper` | Has a text box, table, dimension, barcode or image on a copper layer, a copper text with a variable, a tab, a line spacing of its own or a font that is not the KiCad font, or a pad or via with a counterbore or countersink |
+| `unsupported_board_copper` | Has a text box, table, dimension, barcode or image on a copper layer, a copper text with a variable, an expression (`@{...}`), a tab, a line spacing of its own or a font that is not the KiCad font, or a pad or via with a counterbore or countersink |
 | `limit_exceeded` | Has more than 32 copper layers, is too large for the memory, or has an item wider than 1 metre |
-| `limit_exceeded` | Is too complex: an outline with very many points, very many net class patterns or kinds of vias, or more than 64 levels of locked groups |
+| `limit_exceeded` | Is too complex: an outline with very many points, very many net class patterns or kinds of vias, or locked groups that need very much work or have more than 64 levels |
 
 The work for one board has a limit (`CP_DSN_STEPS`). The largest demonstration board uses less than 1 % of it. A board that reaches the limit is refused after a few seconds.
 
@@ -81,13 +81,14 @@ KiCad must check the routed board, because the router does not know these rules:
 
 - Custom rules (`.kicad_dru`) and the layer `Margin`.
 - The clearance of a drawn shape in a footprint, and a local clearance that is smaller than the one of the net class.
-- The distance between the holes of two new vias.
+- The distance between the hole of a new via and another hole of the same net: a new via, or a pad or via that is on the board already. The router can put a via in or near a plated pad of its net. On dense random boards, KiCad reported this (`hole_to_hole`) on about one of three boards.
 - Openings in the solder mask that are not part of a pad. A new track can go through one.
 - The width of the thermal connections in a zone.
 
 The job is stricter than KiCad in these cases:
 
-- A drawn copper shape without a net is an area. It can close a pad that touches it.
+- A drawn copper shape without a net is an area. A net with a pad under it stays with KiCad.
+- The area of a copper text is larger than the text, and it can close a pad.
 - A pad without a position for a track is an area.
 - A zone with a hole in its outline is not in the job. The same applies to a zone that does not connect its pads (`connect_pads no`), also when a pad has a different rule of its own. `left_out_zones` is the number of such zones, and the router connects their pads with tracks.
 - Two pads of a footprint with the same number are not connected, also when the footprint says that they are jumpers.
@@ -100,7 +101,7 @@ Freerouting ignores a track with an end outside the box of the outline. Such a l
 - Each pad at its place on the board, with its shape on each layer. Freerouting makes an octagon with fixed directions of an oval. That is much larger than an oval at, for example, 22.5 degrees. So an oval is a polygon with 16 sides around the real copper, at most 2 % of its radius larger.
 - Locked tracks and vias with the type `protect`. Freerouting does not return copper with the type `fix`, so that type would hide a change.
 - Nets that the router must not change, in a class without routing. All their copper must be locked. Copperline refuses a job where it is not.
-- The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again.
+- The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again. A `power` layer with a zone is also in the list, and it stays without routing. Freerouting can draw a track there in the zone of its own net. When the layer is not in the list, that track has the width 0, Freerouting cannot write its result, and the outcome is `router_error`.
 - The board outline, holes in the board, keepouts and copper zones. Each keepout has a name (`a0`), because Freerouting removes an area without a name when the centre of a surface pad with a net is in it. Do not add an area for the hole of a plated pad: the check then refuses a track to its centre.
 - A net of its own (`u5`) for each pad without a net, in a class without routing. If not, Freerouting gives such a pad the net of a pad that it overlaps, and connects tracks to it. The clearance of these pads is that of `default_class` in the job. In KiCad that is the class `Default`.
 - A clearance class for each pad and area that needs more than its net class.
@@ -128,9 +129,9 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_locked` | Moves, changes, extends or removes a locked track or via, has a locked item that is not on the board, or puts copper of a different net on a locked item |
 | `session_net` | Has an unknown net, or new copper on a net that is not for the router |
 | `session_short` | Connects two nets |
-| `session_layer` | Has an unknown layer, or a track on a layer without routing |
+| `session_layer` | Has an unknown layer, or a track on a layer without routing where its net has no zone |
 | `session_via`, `session_width` | Has a via that is not from the net class, or a track that is narrower than the net class. A via type or width that an unlocked item of the same net already has is accepted |
-| `session_keepout` | Has a track or via in an area where it is not permitted |
+| `session_keepout` | Has a track or via in an area where it is not permitted. A track can go over an area with a clearance, such as the box of a copper text, while it is completely in a pad of its own net |
 | `session_outline` | Has copper outside the board, when `drop_outside` is `false` |
 | `session_placement`, `session_pins` | Moves a footprint or swaps pins |
 | `session_design`, `session_area`, `session_syntax` | Is for a different file, has a copper area, or is incomplete or not known |
@@ -143,13 +144,15 @@ Freerouting can put copper over the edge of the board, near a pad at the edge or
 
 Ticket #68 asks for the second one. The maintainer agreed to the first one on 2026-12-23.
 
+Freerouting can also draw a track on a power layer, in the zone of the net of the track. Copperline never uses such a track. The result field `zone_tracks` is their number, and the missing connections are counted without them. The zone usually makes the same connection, so the outcome can still be `CP_ROUTER_COMPLETE`.
+
 Freerouting can join two locked tracks in line, split one, or add a short track from the end of a locked track to the centre of its pad. The check accepts this, because the locked copper stays the same. It examines 33 points on the centre line of such a short track, not its width. The short track is not part of the result. Freerouting does not return a locked track that has no length on the grid. The check accepts that too: the track stays on the board, and copper of a different net on it is still refused.
 
 An unlocked track or via that stays at its place is accepted, also on a layer without routing or outside an area limit. The router did not make it.
 
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
-Two pieces of copper of one net are connected when they overlap, as in KiCad 10.0.9. The end of a track does not need to be in the other copper. On a layer where KiCad removes unused copper, only copper that touches the hole is connected to a pad or via.
+Two pieces of copper of one net are connected when they overlap, as in KiCad 10.0.9. The end of a track does not need to be in the other copper. KiCad does not see the contact of some arcs that are completely in a pad. Then it reports one more missing connection. On a layer where KiCad removes unused copper, only copper that touches the hole is connected to a pad or via.
 
 As in KiCad, each separate piece of copper of a net is a missing connection. A locked track or via that touches nothing is such a piece, also when all pads are connected. The router does not always connect it.
 

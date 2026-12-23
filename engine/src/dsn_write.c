@@ -402,13 +402,27 @@ static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *ou
     }
 }
 
+static bool has_plane(const CpDsnJob *job, uint32_t layer)
+{
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        if (job->planes[i].layer == layer) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Freerouting makes a power layer without a zone a signal layer again. So each
- * class has the list of the layers for its tracks. */
+ * class has the list of the layers for its tracks. A power layer with a zone is
+ * also in the list, and it stays without routing. But the router can draw a track
+ * in the zone of its own net there. Without the list, that track has the width 0,
+ * and the router cannot write its result. The check of the session leaves these
+ * tracks out. */
 static void write_routed_layers(const CpDsnJob *job, CpText *out)
 {
     cp_text_add(out, " (use_layer");
     for (uint32_t i = 0U; i < job->layer_count; ++i) {
-        if (cp_dsn_layer_has(&job->routed_layers, i)) {
+        if (cp_dsn_layer_has(&job->routed_layers, i) || has_plane(job, i)) {
             add_id(out, " l", i);
         }
     }

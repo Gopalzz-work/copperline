@@ -160,9 +160,17 @@ static void test_design(void)
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
                  && strstr(changed, "    (keepout a0 (polygon l0") != NULL
                  && strstr(changed, "    (wire_keepout a1 (polygon l0") != NULL
-                 && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l2)) (rule") != NULL
+                 && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l1 l2)) (rule") != NULL
                  && strstr(changed, "(via v1 13000.1 -13000.1 (net n1))") != NULL),
           "an area without tracks, and an unlocked via");
+    /* A power layer without a zone is not in the list of layers. */
+    job.plane_count = 0U;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "(use_layer l0 l1") == NULL
+                 && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l2)) (rule") != NULL),
+          "a power layer without a zone");
+    job.plane_count = test_job().plane_count;
     areas[1].vias = true;
     areas[1].tracks = false;
     cp_text_init(&out, changed, sizeof changed);
@@ -789,13 +797,13 @@ static void test_no_net(void)
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
                  && strstr(changed, "    (net u3 (pins c0-3))\n    (net u6 (pins c1-6))\n") != NULL
-                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
+                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l1 l2)) (rule"
                                     " (width 250) (clearance 200)))\n") != NULL),
           "each pad without a net has its own net");
     job.default_class = 1U;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)
-                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
+                 && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l1 l2)) (rule"
                                     " (width 400.3) (clearance 300)))\n") != NULL),
           "the class with the clearance of the pads without a net");
     /* The smallest values, also when they are not in the first class. */
@@ -943,6 +951,42 @@ static void test_layers(void)
     check((bool)(session.net == 2U && session.line > 0U), "the position of the layer");
 }
 
+/* The router can draw a track in the zone of its own net on a power layer. Such a
+ * track is not used, and the missing connections are counted without it. */
+static void test_zone_tracks(void)
+{
+    static const char wire[] =
+        "(net n1 (wire (path l1 2500 50000 -150000 90000 -151000))";
+    static const char narrow[] = "(net n1 (wire (path l1 1 50000 -150000 90000 -151000))";
+    CpDsnJob job = test_job();
+    expect_job(&job, original, NULL, "the session without a track in a zone");
+    const CpSesResult before = result;
+    check(before.zone_tracks == 0U, "no track in a zone");
+    change(original, "(net n1", "(net n1", wire);
+    expect_job(&job, changed, NULL, "a track in the zone of its net");
+    check((bool)(result.zone_tracks == 1U && result.outside == 0U
+                 && result.wires == before.wires && result.vias == before.vias
+                 && result.unrouted == before.unrouted && result.by_zones == before.by_zones),
+          "the counts are without the track in the zone");
+    uint32_t used = 0U;
+    for (uint32_t i = 0U; i < session.wire_count; ++i) {
+        used += session.wires[i].added ? 1U : 0U;
+        check((bool)!(session.wires[i].added && session.wires[i].layer == 1U),
+              "the track in the zone is not used");
+    }
+    check(used == result.wires, "the number of used tracks");
+    change(original, "(net n1", "(net n1", narrow);
+    expect_job(&job, changed, NULL, "a narrow track in the zone of its net");
+    /* The zone is not of this net, or not on this layer. */
+    expect_change("(net n0", "(net n0",
+                  "(net n0 (wire (path l1 2500 50000 -150000 90000 -151000))", "session_layer");
+    CpDsnPlane plane = job_planes[0];
+    plane.layer = 2U;
+    job.planes = &plane;
+    change(original, "(net n1", "(net n1", wire);
+    expect_job(&job, changed, "session_layer", "a power layer without a zone of the net");
+}
+
 /* Copper over the edge refuses the session, or only that copper is not used. */
 static void expect_outside(const char *replacement, uint32_t outside, const char *label)
 {
@@ -1042,6 +1086,58 @@ static void test_keepouts(void)
 }
 
 /* The zero point of the design file can be far from the zero point of the board. */
+/* A track can go over an area where it is completely in a pad of its net. */
+static void test_area_on_pad(void)
+{
+    static const struct {
+        const char *net;
+        CpBoardPoint line[2];
+        int32_t clearance;
+        const char *reason;
+    } cases[] = {
+        /* The round pad has a radius of 0.75 mm, and the track is 0.25 mm wide. */
+        {"(net n0 (wire (path l0 2500 250000 -150000 280000 -150000))",
+         {{MM(25.4), MM(14.5)}, {MM(25.4), MM(15.5)}}, MM(0.2), NULL},
+        {"(net n0 (wire (path l0 2500 280000 -150000 250000 -150000))",
+         {{MM(25.4), MM(14.5)}, {MM(25.4), MM(15.5)}}, MM(0.2), NULL},
+        {"(net n0 (wire (path l0 2500 250000 -150000 254000 -150000))",
+         {{MM(25.4), MM(14.5)}, {MM(25.4), MM(15.5)}}, MM(0.2), NULL},
+        /* The area leaves the pad at a different place than the track. */
+        {"(net n0 (wire (path l0 2500 250000 -150000 280000 -150000))",
+         {{MM(25), MM(14.9)}, {MM(20), MM(12)}}, MM(0.2), NULL},
+        {"(net n0 (wire (path l0 2500 250000 -150000 280000 -150000))",
+         {{MM(25.4), MM(14.5)}, {MM(25.4), MM(15.5)}}, 0, "session_keepout"},
+        {"(net n0 (wire (path l0 2500 250000 -150000 280000 -150000))",
+         {{MM(25.7), MM(14.5)}, {MM(25.7), MM(15.5)}}, MM(0.2), "session_keepout"},
+        {"(net n0 (wire (path l0 2500 250000 -150000 280000 -150000))",
+         {{MM(26.5), MM(14.5)}, {MM(26.5), MM(15.5)}}, MM(0.2), "session_keepout"},
+        {"(net n0 (via v0 250000 -150000)",
+         {{MM(25.1), MM(14.5)}, {MM(25.1), MM(15.5)}}, MM(0.2), "session_keepout"},
+        /* A pad with four corners, and from pad to pad. */
+        {"(net n0 (wire (path l0 2500 50000 -50000 80000 -50000))",
+         {{MM(5.2), MM(4.7)}, {MM(5.2), MM(5.3)}}, MM(0.2), NULL},
+        {"(net n0 (wire (path l0 2500 50000 -50000 80000 -50000))",
+         {{MM(5.45), MM(4.7)}, {MM(5.45), MM(5.3)}}, MM(0.2), "session_keepout"},
+        /* The pad has a different net. */
+        {"(net n2 (wire (path l0 2500 50000 -50000 80000 -50000))",
+         {{MM(5.2), MM(4.7)}, {MM(5.2), MM(5.3)}}, MM(0.2), "session_keepout"}
+    };
+    memcpy(more_points, job_points, sizeof job_points);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpDsnKeepout area = {{{1U, 0U}}, {COUNT_OF(job_points), 2U, MM(0.1), false},
+                                   true, true, cases[i].clearance};
+        CpDsnJob job = test_job();
+        more_points[COUNT_OF(job_points)] = cases[i].line[0];
+        more_points[COUNT_OF(job_points) + 1U] = cases[i].line[1];
+        job.points = more_points;
+        job.point_count += 2U;
+        job.keepouts = &area;
+        const char from[] = {'(', 'n', 'e', 't', ' ', 'n', cases[i].net[6], '\0'};
+        change(original, from, from, cases[i].net);
+        expect_job(&job, changed, cases[i].reason, cases[i].net);
+    }
+}
+
 static void test_origin(void)
 {
     static CpBoardPoint points[COUNT_OF(job_points)];
@@ -1388,9 +1484,11 @@ int main(int argc, char **argv)
     test_joined_centre();
     test_nets();
     test_layers();
+    test_zone_tracks();
     test_outline();
     test_far_tracks();
     test_keepouts();
+    test_area_on_pad();
     test_values();
     test_rules();
     test_partial();

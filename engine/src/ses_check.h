@@ -55,8 +55,10 @@ typedef struct {
  * must confirm these connections after it fills the zones again.
  *
  * outside is the number of tracks and vias that are not used, because they leave
- * the board outline or enter a hole. It is always 0 without drop_outside. They have added = false, and the counts are
- * without them. */
+ * the board outline or enter a hole. It is always 0 without drop_outside.
+ * zone_tracks is the number of tracks that are not used, because they are on a
+ * layer without routing where their net has a zone. These tracks and vias have
+ * added = false, and the counts are without them. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -66,6 +68,7 @@ typedef struct {
     uint32_t nets;
     uint32_t skipped_nets;
     uint32_t outside;
+    uint32_t zone_tracks;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused
@@ -75,7 +78,7 @@ typedef struct {
  *   - puts copper on a locked track or via of a different net (session_locked),
  *   - connects two nets (session_short),
  *   - adds copper to a net that is not for the router (session_net),
- *   - uses a layer without routing (session_layer),
+ *   - uses a layer without routing where its net has no zone (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
  *     session_width), and the net has no unlocked via or track like it,
  *   - goes through an area without tracks or vias (session_keepout).
@@ -87,8 +90,8 @@ typedef struct {
  * After success the tracks and vias with added = true replace all unlocked
  * tracks and vias of the job. Remove those from the board first: the check looked
  * at the board without them. CpDsnBoard.kept_tracks and kept_vias name the
- * tracks and vias that stay on a KiCad board. An unlocked track that the router kept also has added =
- * true. work->open has the missing connections of each net. session->line and
+ * tracks and vias that stay on a KiCad board. An unlocked track that the router
+ * kept also has added = true. work->open has the missing connections of each net. session->line and
  * session->net say where a refused item is. */
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error);

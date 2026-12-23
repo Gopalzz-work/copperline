@@ -10,6 +10,7 @@
 
 - Copper of one net is connected when it overlaps, as in KiCad. Before, the end of a track had to be in the other copper.
 - For a job from a KiCad board, Copperline does not use a track or via of the router that leaves the board, and counts it. Such a result is never complete. `drop_outside = false` refuses the complete session, as before.
+- Copperline does not use a track that Freerouting draws in the zone of its own net on a power layer, and counts it. Before, Freerouting could stop with an error on a board with such a zone.
 - Freerouting starts again with the memory limit for child processes. Without this change, Java could not reserve its memory on Linux.
 - A pad or area can have a clearance of its own, and a pad can say that zones do not connect it.
 

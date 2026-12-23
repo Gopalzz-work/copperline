@@ -1,4 +1,5 @@
 #include "dsn_build.h"
+#include "ses_geom.h"
 
 #include <string.h>
 
@@ -85,6 +86,75 @@ static void add_zone(CpDsnBuild *build, const CpBoardZone *zone)
 
 /* ---- Drawings ---------------------------------------------------------- */
 
+static CpSesShape shape_of(const CpDsnBuild *build, const CpDsnShape *shape)
+{
+    CpSesShape result = {&cp_dsn_points(build)[shape->first_point], shape->point_count,
+                         (double)shape->width / 2.0, shape->filled, shape->filled};
+    return result;
+}
+
+/* Is the area near this box? */
+static bool is_near(const CpSesShape *area, const CpBoardBox *box)
+{
+    bool left = true;
+    bool right = true;
+    bool above = true;
+    bool below = true;
+    for (uint32_t i = 0U; i < area->count; ++i) {
+        double x = (double)area->points[i].x;
+        double y = (double)area->points[i].y;
+        left = (bool)(left && x + area->radius < (double)box->min.x);
+        right = (bool)(right && x - area->radius > (double)box->max.x);
+        above = (bool)(above && y + area->radius < (double)box->min.y);
+        below = (bool)(below && y - area->radius > (double)box->max.y);
+    }
+    return (bool)(!left && !right && !above && !below);
+}
+
+static bool overlaps_pad(CpDsnBuild *build, const CpDsnPad *pad, const CpDsnKeepout *area)
+{
+    const CpDsnCopper *copper = build->lists[CP_DSN_LIST_COPPER].bytes;
+    const CpSesShape shape = shape_of(build, &area->shape);
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpDsnCopper *part = &copper[pad->first_copper + i];
+        const CpSesShape other = shape_of(build, &part->shape);
+        if (cp_board_layer_overlap(area->layers, part->layers)
+            && cp_dsn_spend(build, (uint64_t)shape.count * other.count)
+            && cp_ses_closer(&other, &shape, -(double)CP_DSN_TOLERANCE_NM)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void close_pads_at(CpDsnBuild *build, const CpDsnKeepout *area)
+{
+    const CpDsnPad *pads = build->lists[CP_DSN_LIST_PADS].bytes;
+    const CpBoardBox *boxes = build->lists[CP_DSN_LIST_BOXES].bytes;
+    const CpSesShape shape = shape_of(build, &area->shape);
+    const uint32_t count = build->lists[CP_DSN_LIST_PADS].count;
+    bool enough = cp_dsn_spend(build, (uint64_t)count * shape.count);
+    for (uint32_t i = 0U; enough && i < count; ++i) {
+        uint32_t net = pads[i].net;
+        if (net != CP_BOARD_NONE && build->uses[net] == CP_DSN_NET_ROUTED
+            && is_near(&shape, &boxes[i]) && overlaps_pad(build, &pads[i], area)) {
+            build->uses[net] = CP_DSN_NET_DRAWN;
+        }
+    }
+}
+
+/* Copper without a net on a pad is an error in KiCad. The router can go over it from
+ * the middle of the pad, and then the check refuses the complete session. So keep the
+ * net of the pad from the router. first is the first new area. */
+static void close_pads(CpDsnBuild *build, uint32_t first)
+{
+    const CpDsnList *areas = &build->lists[CP_DSN_LIST_KEEPOUTS];
+    const CpDsnKeepout *area = areas->bytes;
+    for (uint32_t i = first; cp_dsn_points(build) != NULL && i < areas->count; ++i) {
+        close_pads_at(build, &area[i]);
+    }
+}
+
 static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
 {
     CpBoardShape solid = *shape;
@@ -98,7 +168,11 @@ static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
     build->target = CP_DSN_TARGET_KEEPOUT;
     build->area_clearance = cp_dsn_net_clearance(build, shape->net);
     build->layers = cp_dsn_layer_only(shape->layer);
+    const uint32_t first = build->lists[CP_DSN_LIST_KEEPOUTS].count;
     cp_dsn_graphic(build, &solid);
+    if (shape->net == CP_BOARD_NONE) {
+        close_pads(build, first);
+    }
 }
 
 /* The size of a text. A letter that is not ASCII has the width of two letters. */
@@ -130,9 +204,9 @@ static TextSize measure_text(const char *text)
 static bool read_text(const CpDsnBuild *build, const CpBoardLabel *label, char text[TEXT_CAP])
 {
     if (!cp_board_text_copy(build->index, label->text, text, (size_t)TEXT_CAP)
-        || strstr(text, "${") != NULL) {
+        || strstr(text, "${") != NULL || strstr(text, "@{") != NULL) {
         return cp_dsn_refuse(build, "unsupported_board_copper",
-            "A text on a copper layer is too long, or it has a variable.");
+            "A text on a copper layer is too long, or it has a variable or expression.");
     }
     /* A tab is wider than a letter. */
     if (strchr(text, '\t') != NULL || cp_dsn_has_list(build, &label->source, "line_spacing")) {

@@ -173,6 +173,27 @@ bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape)
     return true;
 }
 
+bool cp_ses_contains(const CpSesShape *other, const CpSesShape *shape)
+{
+    if (other->solid) {
+        const CpDsnContour line = {0U, other->count, false};
+        CpDsnJob board = {0};
+        board.points = other->points;
+        board.contours = &line;
+        board.contour_count = 1U;
+        return cp_ses_on_board(&board, shape);
+    }
+    /* A disc or a line has no inner corner, so look only at the points. */
+    CpSesShape core = *other;
+    core.radius -= shape->radius;
+    bool inside = (bool)(core.radius >= 0.0);
+    for (uint32_t i = 0U; inside && i < shape->count; ++i) {
+        const CpSesShape point = {&shape->points[i], 1U, 0.0, false, false};
+        inside = cp_ses_closer(&core, &point, 0.0);
+    }
+    return inside;
+}
+
 static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
 {
     CpSesShape result = {&job->points[shape->first_point], shape->point_count,
@@ -186,7 +207,8 @@ bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         CpSesShape other = shape_of(job, &area->shape);
-        if ((use == CP_SES_FOR_TRACKS ? area->tracks : area->vias)
+        bool wanted = use == CP_SES_FOR_VIAS ? area->vias : area->tracks;
+        if (wanted && (use != CP_SES_FOR_RULES || area->clearance == 0)
             && cp_dsn_layers_overlap(&area->layers, layers)
             && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
             return true;

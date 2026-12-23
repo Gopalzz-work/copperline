@@ -255,6 +255,9 @@ static void test_clearances(void)
          MM(0.25)},
         {PAD("np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers \"*.Cu\")"
              " (clearance 1.7)"), -1, MM(1.7)},
+        /* The clearance of the hole is larger than that of an edge. */
+        {PAD("np_thru_hole oval (at 0 0) (size 3 1) (drill oval 3 1) (layers \"*.Cu\")"
+             " (clearance 0.8)"), -1, MM(0.8)},
         /* A slot without plating is an edge of the board. */
         {PAD("np_thru_hole oval (at 0 0) (size 3 1) (drill oval 3 1) (layers \"*.Cu\")"), -1,
          MM(0.5)},
@@ -295,6 +298,13 @@ static void test_clearances(void)
              " (chamfer_ratio 0.5) (chamfer top_left) (layers \"*.Cu\")"), 242893, -1},
         {PAD("thru_hole roundrect (at 0 0) (size 2 2) (roundrect_rratio 0) (drill 1.4)"
              " (layers \"*.Cu\")"), 0, -1},
+        /* A circle has the size of the first number. */
+        {PAD("thru_hole circle (at 0 0) (size 0.8 2.6) (drill oval 0.5 2.2)"
+             " (layers \"*.Cu\")"), MM(0.95), -1},
+        {PAD("thru_hole custom (at 0 0) (size 0.8 2.6) (drill oval 0.5 2.2)"
+             " (layers \"*.Cu\") (options (anchor circle)) (primitives)"), MM(0.95), -1},
+        {PAD("thru_hole custom (at 0 0) (size 0.8 2.6) (drill oval 0.5 2.2)"
+             " (layers \"*.Cu\") (options (anchor rect)) (primitives)"), 0, -1},
         /* A clearance with other white space, or with more than one value. */
         {PAD("smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (clearance  0.9)"), MM(0.9), -1},
         {PAD("smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (clearance\n0.9\t)"), MM(0.9), -1},
@@ -818,6 +828,8 @@ static void test_texts(void)
                   "unsupported_board_copper", "a text with an outline font");
     expect_reason(OUTLINE COPPER_TEXT("${REV}", "20 10", ""), "unsupported_board_copper",
                   "a text with a variable");
+    expect_reason(OUTLINE COPPER_TEXT("@{1/3}", "20 10", ""), "unsupported_board_copper",
+                  "a text with an expression");
     expect_reason(OUTLINE COPPER_TEXT("A\tB", "20 10", ""), "unsupported_board_copper",
                   "a text with a tab");
     expect_reason(OUTLINE "(gr_text \"A\\nB\" (at 20 10) (layer \"F.Cu\") (effects (font"
@@ -827,6 +839,54 @@ static void test_texts(void)
                   " (effects (font (size 1 1) (thickness 0.2))) (border no)"
                   " (stroke (width 0) (type solid)))", "unsupported_board_copper",
                   "a text box");
+}
+
+/* Copper without a net on a pad is an error in KiCad. The net of the pad stays with
+ * KiCad, and the copper is an area. */
+static void test_copper_on_pads(void)
+{
+#define ROUND PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\")" \
+                  " (net \"A\")")
+#define SLOT PAD("smd oval (at 0 0) (size 4 2) (layers \"F.Cu\") (net \"A\")")
+#define BLOCK PAD("smd rect (at 0 0) (size 2 2) (layers \"F.Cu\") (net \"A\")")
+#define STROKE(from, to, layer) "(gr_line (start " from ") (end " to ") (stroke (width 0.2)" \
+    " (type solid)) (layer \"" layer "\"))"
+    static const struct {
+        const char *body;
+        CpDsnNetUse use;
+        uint32_t areas;
+    } cases[] = {
+        {ROUND STROKE("20.7 9.5", "20.7 10.5", "F.Cu"), CP_DSN_NET_DRAWN, 1U},
+        {ROUND STROKE("20.7 9.5", "20.7 10.5", "In1.Cu"), CP_DSN_NET_DRAWN, 1U},
+        {ROUND STROKE("20.7 10", "25 10", "B.Cu"), CP_DSN_NET_DRAWN, 1U},
+        {ROUND STROKE("21.09 5", "21.09 15", "F.Cu"), CP_DSN_NET_DRAWN, 1U},
+        {ROUND STROKE("21.11 5", "21.11 15", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {ROUND STROKE("20.8 9.2", "20.9 9.1", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {ROUND STROKE("18.89 5", "18.89 15", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {ROUND STROKE("15 11.11", "25 11.11", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {ROUND STROKE("15 8.89", "25 8.89", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {SLOT STROKE("22 9", "22 11", "F.Cu"), CP_DSN_NET_DRAWN, 1U},
+        {SLOT STROKE("22.2 9", "22.2 11", "F.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {BLOCK STROKE("20 10", "30 10", "B.Cu"), CP_DSN_NET_ROUTED, 1U},
+        {BLOCK "(gr_poly (pts (xy 10 5) (xy 30 5) (xy 30 15) (xy 10 15)) (stroke (width 0)"
+               " (type solid)) (fill yes) (layer \"F.Cu\"))", CP_DSN_NET_DRAWN, 1U},
+        /* The area of a text is larger than the text, and an area without tracks is
+         * not copper. */
+        {BLOCK COPPER_TEXT("ABC", "20 10", ""), CP_DSN_NET_ROUTED, 1U},
+        {BLOCK "(zone (net 0) (net_name \"\") (layer \"F.Cu\") (hatch edge 0.5) (keepout"
+               " (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour allowed)"
+               " (footprints allowed)) (polygon (pts (xy 19.5 9.5) (xy 20.5 9.5)"
+               " (xy 20 10.5))))", CP_DSN_NET_ROUTED, 1U}
+    };
+    char body[TEXT_CAP / 8];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(body, sizeof body, "%s%s", OUTLINE, cases[i].body);
+        check((bool)(make(body) && board.job.pad_count == 1U && board.uses[0] == cases[i].use
+                     && board.job.keepout_count == cases[i].areas), cases[i].body);
+    }
+    check((bool)(make(OUTLINE PAD("smd rect (at 0 0) (size 2 2) (layers \"F.Cu\")") PAIR
+                      STROKE("19 10", "21 10", "F.Cu"))
+                 && board.uses[0] == CP_DSN_NET_ROUTED), "a pad without a net");
 }
 
 /* A zone that does not connect its pads, and a pad that no zone connects. */
@@ -854,7 +914,10 @@ static void test_no_connection(void)
         {OUTLINE PADS("(zone_connect 2)", "(zone_connect 0)") POUR(""), 0U, 1U},
         {OUTLINE PADS("(zone_connect 0)", "(zone_connect 2)") POUR(""), 0U, 1U},
         {OUTLINE PADS("(zone_connect 0) (zone_connect 1)", "") POUR(""), 0U, 0U},
-        {OUTLINE PADS("", "(zone_connect 2)") POUR(""), 0U, 0U}
+        {OUTLINE PADS("", "(zone_connect 2)") POUR(""), 0U, 0U},
+        /* The value -1 is the one of the footprint. */
+        {OUTLINE PADS("(zone_connect -1)", "") POUR(""), 0U, 0U},
+        {OUTLINE PADS("(zone_connect -1)", "(zone_connect 0)") POUR(""), 0U, 1U}
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpSesResult result;
@@ -1330,6 +1393,9 @@ static void test_limits(void)
     expect_reason(OUTLINE PAD("np_thru_hole circle (at 0 0) (size 1 1) (drill 1)"
                               " (layers \"*.Cu\") (clearance 1000.1)"), "limit_exceeded",
                   "a large clearance of a hole");
+    expect_reason(OUTLINE PAD("thru_hole circle (at 0 0) (size 1 1) (drill oval 1.5"
+                              " -2147.483637) (layers \"*.Cu\") (remove_unused_layers yes)"),
+                  "limit_exceeded", "a very large negative slot");
     /* A drill that is not possible has no hole. */
     check((bool)(make(OUTLINE PAD("np_thru_hole oval (at 0 0) (size 1 1) (drill oval"
                                   " -2147.483648 1.427) (layers \"*.Cu\")"))
@@ -1359,6 +1425,30 @@ static void test_limits(void)
                      && build.via_type_count == (i < 4 ? (uint32_t)i : 3U)), "a new via type");
     }
     check(build.steps == 0U, "too much work for the via types");
+    /* Hostile UUIDs can have the same place in the table of the locked groups. */
+    CpBoardText slots[4];
+    unsigned char done[8];
+    check(open_board(OUTLINE GROUP_TRACK GROUP("g1", "(locked yes)", TRACK_ID)), "a group");
+    build.locked = slots;
+    build.locked_slots = 4U;
+    build.steps = CP_DSN_STEPS;
+    check(cp_dsn_lock_groups(&build, done), "sufficient work for a group");
+    const uint64_t used = CP_DSN_STEPS - build.steps;
+    check((bool)(used > 3U * strlen(TRACK_ID)), "the work for a group");
+    for (uint64_t steps = 1U; steps <= used; ++steps) {
+        error = (CpError){0};
+        build.steps = steps;
+        check((bool)(!cp_dsn_lock_groups(&build, done)
+                     && cp_text_is(error.reason, "limit_exceeded")), "too much work for a group");
+    }
+    build.steps = used + 1U;
+    check((bool)(cp_dsn_lock_groups(&build, done) && build.steps == 1U), "the work is known");
+    const CpBoardText uuid = board_index.tracks[0].source.uuid;
+    build.steps = 4U * uuid.len;
+    check((bool)(cp_dsn_in_locked_group(&build, uuid) && build.steps < 2U * uuid.len
+                 && build.steps > 0U), "the work for a track");
+    check((bool)(!cp_dsn_in_locked_group(&build, uuid) && build.steps == 0U),
+          "too much work for a track");
     test_nested_groups(63U, true);
     test_nested_groups(70U, false);
 }
@@ -1484,6 +1574,7 @@ int main(void)
     test_zones();
     test_drawings();
     test_texts();
+    test_copper_on_pads();
     test_no_connection();
     test_tracks();
     test_groups();

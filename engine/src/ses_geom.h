@@ -30,13 +30,19 @@ bool cp_ses_inside(const CpBoardPoint *points, uint32_t count, CpBoardPoint poin
 
 typedef enum {
     CP_SES_FOR_TRACKS = 0,
-    CP_SES_FOR_VIAS = 1
+    CP_SES_FOR_VIAS = 1,
+    /* Only the areas without tracks that have no clearance of their own. */
+    CP_SES_FOR_RULES = 2
 } CpSesAreaUse;
 
 /* Does the shape overlap an area without tracks, or without vias, on one of these
  * layers? */
 bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
                     const CpBoardLayerSet *layers, CpSesAreaUse use);
+
+/* Is the complete shape in the other one? The other one is a disc, one straight line
+ * or a polygon. */
+bool cp_ses_contains(const CpSesShape *other, const CpSesShape *shape);
 
 /* Is the shape on the board, and not in a hole of the board? */
 bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape);
