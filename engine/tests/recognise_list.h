@@ -13,7 +13,8 @@ enum {
 };
 
 /* Write the objects of an obligation, such as "S:C1.1 S:U1.3 V:/SW". The roles
- * are S for a subject, V for serves, R for a reference and A for away from.
+ * are S for a subject, V for serves, R for a reference and A for away from. The
+ * rank of an object comes after its role, such as "S1:/USB_DP".
  * Return the number of characters. */
 size_t test_list_objects(const CpOblSet *set, const CpObligation *item, char *out, size_t cap);
 /* Write one line for each obligation: its rule and its objects. Rules with the

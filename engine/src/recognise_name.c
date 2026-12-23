@@ -45,7 +45,7 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_SOURCE, " S~ SN SP SOURCE~ "},
     {CP_RC_PIN_DRAIN, " D~ DN DP DRAIN~ "},
     {CP_RC_PIN_SWITCH_WEAK, " SWE SWC E E1 C C1 EMITOUT COLOUT "},
-    {CP_RC_PIN_SWITCH_SUPPLY, " PMID~ PMIDI PMIDU BVIN VINSW SWVIN "}
+    {CP_RC_PIN_SWITCH_SUPPLY, " PVDD* PMID~ PMIDI PMIDU BVIN VINSW SWVIN "}
 };
 
 static bool is_digit(char c)

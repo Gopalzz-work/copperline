@@ -323,24 +323,32 @@ static uint32_t main_ground(const CpRcCircuit *c, uint32_t part, uint32_t *count
     return best;
 }
 
-uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net)
+/* The ground net with the most pads of one part of this class on the net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t ground_of_parts(const CpRcCircuit *c, uint32_t net, CpRcPartClass type)
 {
-    static const CpRcPartClass classes[] = {CP_RC_PART_IC, CP_RC_PART_CONNECTOR};
     uint32_t best = CP_BOARD_NONE;
     uint32_t most = 0U;
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (size_t k = 0U; k < sizeof classes / sizeof classes[0] && best == CP_BOARD_NONE; ++k) {
-        for (uint32_t i = 0U; i < pads; ++i) {
-            uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-            uint32_t count = 0U;
-            uint32_t ground = cp_rc_class_of(c, part) == classes[k]
-                ? main_ground(c, part, &count) : CP_BOARD_NONE;
-            if (count > most || (count == most && ground != CP_BOARD_NONE
-                                 && cp_rc_net_before(c, ground, best))) {
-                best = ground;
-                most = count;
-            }
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        uint32_t count = 0U;
+        uint32_t ground = cp_rc_class_of(c, part) == type ? main_ground(c, part, &count)
+            : CP_BOARD_NONE;
+        if (count > most || (count == most && ground != CP_BOARD_NONE
+                             && cp_rc_net_before(c, ground, best))) {
+            best = ground;
+            most = count;
         }
+    }
+    return best;
+}
+
+uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net)
+{
+    uint32_t best = ground_of_parts(c, net, CP_RC_PART_IC);
+    if (best == CP_BOARD_NONE) {
+        best = ground_of_parts(c, net, CP_RC_PART_CONNECTOR);
     }
     return best == CP_BOARD_NONE ? c->r->main_ground : best;
 }
@@ -729,6 +737,14 @@ static bool has_roles(CpRcCircuit *c, CpOblRuleId id)
                             cp_rc_item_none());
     }
     return false;
+}
+
+void cp_rc_draft_rank(CpRcCircuit *c, uint16_t rank)
+{
+    CpRecogDraft *draft = &c->r->draft;
+    if (draft->count > 0U) {
+        draft->objects[draft->count - 1U].rank = rank;
+    }
 }
 
 void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)

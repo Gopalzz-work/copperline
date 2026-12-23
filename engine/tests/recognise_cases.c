@@ -699,7 +699,20 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|VBAT\n.2||passive|GND\nC2|Capacitor_SMD:C_0805|10u|s1|3000|5000|0\n"
      ".1||passive|VSUPPLY\n.2||passive|GND\nC3|Capacitor_SMD:C_0805|22u|s1|6000|5000|0\n"
      ".1||passive|VMID\n.2||passive|GND\n",
-     "converter U1;decoupling U1;"}
+     "converter U1;decoupling U1;"},
+    {"supply choke with a capacitor on each side",
+     "L1|Inductor_SMD:L_CommonMode_Wuerth_WE-SL2|CHOKE|s1|0|0|0\n.1|1|passive|VIN_A\n"
+     ".2|2|passive|VIN_B\n.3|3|passive|GND\n.4|4|passive|GND_A\n"
+     "J1|Connector:Conn_01x02|X|s1|-9000|0|0\n.1|1|passive|VIN_A\n.2|2|passive|GND_A\n"
+     "C1|Capacitor_SMD:C_1206|10u|s1|9000|0|0\n.1||passive|VIN_B\n.2||passive|GND\n",
+     "protection L1;"},
+    {"pair with crossed names behind its resistors",
+     "U1|Package_QFP:LQFP-48|MCU|s1|0|0|0\n.1|USB_DP|bidirectional|/A_P\n"
+     ".2|USB_DM|bidirectional|/A_N\n.3|VSS|power_in|GND\nR1|Resistor_SMD:R_0402|22R|s1|3000|0|0\n"
+     ".1||passive|/A_P\n.2||passive|/B_N\nR2|Resistor_SMD:R_0402|22R|s1|3000|2000|0\n"
+     ".1||passive|/A_N\n.2||passive|/B_P\nJ1|Connector_USB:USB_A|USB_A|s1|10000|0|0\n"
+     ".2|D-|bidirectional|/B_N\n.3|D+|bidirectional|/B_P\n.4|GND|passive|GND\n",
+     "pair /A_P;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -897,7 +910,13 @@ const RecogniseCase recognise_decoys[] = {
      ".5|DQ4|bidirectional|/D4\n.6|DQ5|bidirectional|/D5\n.7|DQ6|bidirectional|/D6\n"
      ".8|DQ7|bidirectional|/D7\n.9|X1|bidirectional|/SA\n.10|X2|bidirectional|/SB\n"
      ".11|X3|bidirectional|/SC\n.12|VSS|power_in|GND\n",
-     "?memory_lane U1;"}
+     "?memory_lane U1;"},
+    {"a choke that nothing else connects does not show its sides",
+     "L1|Inductor_SMD:L_CommonMode_Wuerth_WE-SL2|CHOKE|s1|0|0|0\n.1|1|passive|N1\n"
+     ".2|2|passive|N2\n.3|3|passive|N3\n.4|4|passive|N4\nR1|Resistor_SMD:R_0402|10k|s1|0|3000|0\n"
+     ".1||passive|N1\n.2||passive|N2\nR2|Resistor_SMD:R_0402|10k|s1|0|3000|0\n.1||passive|N1\n"
+     ".2||passive|N3\nR3|Resistor_SMD:R_0402|10k|s1|0|3000|0\n.1||passive|N4\n",
+     "?protection L1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
@@ -948,9 +967,9 @@ const RecogniseObjects recognise_objects[] = {
     {"oscillator module", CP_OBL_OSCILLATOR_CHIP_DISTANCE,
      "S:X1.3 V:U1.5"},
     {"USB pair with series resistors and protection", CP_OBL_PAIR_GAP,
-     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN"},
+     "S2:MCU_DP S1:MCU_DM S2:USB_DP S1:USB_DN"},
     {"USB pair with series resistors and protection", CP_OBL_MATCHING_PAIR_SKEW,
-     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN"},
+     "S2:MCU_DP S1:MCU_DM S2:USB_DP S1:USB_DN"},
     {"USB pair with series resistors and protection", CP_OBL_PROTECTION_PATH_ORDER,
      "S:U2.1 V:J1.A6"},
     {"USB pair with series resistors and protection", CP_OBL_PROTECTION_PATH_ORDER,
@@ -958,9 +977,9 @@ const RecogniseObjects recognise_objects[] = {
     {"USB pair with series resistors and protection", CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
      "S:U2.2 R:GND"},
     {"CAN pair with a choke", CP_OBL_PAIR_GAP,
-     "S:CANH S:CANL S:CAN_H_IC S:CAN_L_IC"},
+     "S1:CANH S2:CANL S1:CAN_H_IC S2:CAN_L_IC"},
     {"CAN pair with a choke", CP_OBL_PROTECTION_FILTER_COUPLING,
-     "S:L1"},
+     "S:L1.1 V:L1.2 S:L1.3 V:L1.4"},
     {"thermal pad", CP_OBL_HEAT_PAD_VIAS,
      "S:U1.9"},
     {"clock and reset", CP_OBL_CRITICAL_LAYERS,
@@ -1126,7 +1145,7 @@ const RecogniseObjects recognise_objects[] = {
     {"clock between two parts with an analog and a digital ground", CP_OBL_RETURN_PLANE_CROSSINGS,
      "S:BCLK"},
     {"USB pair with series resistors and protection", CP_OBL_PAIR_SPACING,
-     "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN R:GND"},
+     "S2:MCU_DP S1:MCU_DM S2:USB_DP S1:USB_DN R:GND"},
     {"USB pair with series resistors and protection", CP_OBL_RETURN_MISSING_GROUND_VIA,
      "S:MCU_DP S:MCU_DM S:USB_DP S:USB_DN R:GND"},
     {"crystal with load capacitors", CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,

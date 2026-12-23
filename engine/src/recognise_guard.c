@@ -5,6 +5,7 @@
 
 enum {
     CONNECTOR_PINS = 8,
+    CHOKE_NETS = 4, /* Two windings. */
     SIDE_PADS_MIN = 4,
     SIDE_PADS_MAX = 64,
     COIL_NET_PADS = 64, /* A net with more pads is not only for a coil. */
@@ -144,16 +145,119 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
                         "The ground pad of the protection part is close to its via.");
 }
 
+/* The nets of a choke with two windings. */
+typedef struct {
+    uint32_t nets[CHOKE_NETS];
+    size_t count;
+    size_t other; /* The net on the side of the first one. */
+} ChokeNets;
+
+/* Collect the nets of the choke. A choke can also have a pin to ground, but in a
+ * supply the ground can be one of its four nets. */
+static size_t choke_nets(const CpRcCircuit *c, uint32_t part, bool grounds, ChokeNets *n)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    n->count = 0U;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        bool known = (bool)(!cp_rc_net_real(c, net)
+                            || (!grounds && cp_rc_net_class(c, net) == CP_RC_NET_GROUND));
+        for (size_t i = 0U; i < n->count && i < (size_t)CHOKE_NETS && !known; ++i) {
+            known = (bool)(n->nets[i] == net);
+        }
+        if (known) {
+            continue;
+        }
+        if (n->count == (size_t)CHOKE_NETS) {
+            return n->count + 1U;
+        }
+        n->nets[n->count] = net;
+        n->count++;
+    }
+    return n->count;
+}
+
+/* True if the names say that the nets are a pair. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool pair_names(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    char a[CP_NAME_CAP];
+    char b[CP_NAME_CAP];
+    char name[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, c->board->nets[left].name, name);
+    bool read = cp_rc_name_net(a, sizeof a, name);
+    cp_rc_circuit_upper(c, c->board->nets[right].name, name);
+    return (bool)(read && cp_rc_name_net(b, sizeof b, name)
+                  && (cp_rc_name_pair(a, b) || cp_rc_name_pair(b, a)));
+}
+
+/* True if the two nets are on one side of the choke: their names are a pair, or
+ * another part has pads on both of them. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool same_side(const CpRcCircuit *c, uint32_t choke, uint32_t left, uint32_t right)
+{
+    bool swap = (bool)(cp_rc_net_pads(c, left) > cp_rc_net_pads(c, right));
+    uint32_t from = swap ? right : left;
+    uint32_t to = swap ? left : right;
+    uint32_t pads = cp_rc_net_pads(c, from);
+    bool found = pair_names(c, left, right);
+    for (uint32_t i = 0U; i < pads && !found; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, from, i))->footprint;
+        found = (bool)(part != choke && part != CP_BOARD_NONE
+                       && cp_rc_part_pad_on(c, part, to) != CP_BOARD_NONE);
+    }
+    return found;
+}
+
+/* Find the two sides of a choke. Return false if nothing shows them, or if two
+ * answers are possible. */
+static bool find_choke_sides(const CpRcCircuit *c, uint32_t part, ChokeNets *n)
+{
+    size_t found = 0U;
+    if (choke_nets(c, part, true, n) != (size_t)CHOKE_NETS
+        && choke_nets(c, part, false, n) != (size_t)CHOKE_NETS) {
+        return false;
+    }
+    for (size_t k = 1U; k < (size_t)CHOKE_NETS; ++k) {
+        size_t a = k == 1U ? 2U : 1U;
+        size_t b = k == 3U ? 2U : 3U;
+        if (same_side(c, part, n->nets[0], n->nets[k]) || same_side(c, part, n->nets[a], n->nets[b])) {
+            n->other = k;
+            found++;
+        }
+    }
+    return (bool)(found == 1U);
+}
+
 static void check_choke(CpRcCircuit *c, uint32_t part)
 {
+    ChokeNets n = {{CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U, 0U};
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     CpRcItem item = cp_rc_item_part(part);
     if (!cp_rc_match_begin(c, CP_RECOG_PROTECTION, part, CP_BOARD_NONE)) {
         return;
     }
     cp_rc_match_fact(c, "$1 has the name of a common-mode choke and at least four pads.", item,
                      item, item);
+    if (!find_choke_sides(c, part, &n)) {
+        cp_rc_match_possible(c);
+        cp_rc_match_missing(c, "The nets of $1 do not show which pins are on one side.", item);
+        return;
+    }
+    cp_rc_match_fact(c, "$1 and $2 are on one side.", cp_rc_item_net(n.nets[0]),
+                     cp_rc_item_net(n.nets[n.other]), item);
     cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, item);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        bool first = (bool)(net == n.nets[0] || net == n.nets[n.other]);
+        bool any = first;
+        for (size_t i = 0U; i < (size_t)CHOKE_NETS && !any; ++i) {
+            any = (bool)(net == n.nets[i]);
+        }
+        if (any) {
+            cp_rc_draft_add(c, first ? CP_OBL_ROLE_SUBJECT : CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
+        }
+    }
     cp_rc_draft_propose(c, CP_OBL_PROTECTION_FILTER_COUPLING,
                         "No copper beneath the choke couples its two sides.");
 }
@@ -306,6 +410,7 @@ static bool has_driver(const CpRcCircuit *c, uint32_t net)
 }
 
 /* The other pad of the relay behind the diode of a coil, or CP_BOARD_NONE. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t across_diode(const CpRcCircuit *c, uint32_t relay, uint32_t net)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
@@ -330,6 +435,17 @@ typedef struct {
     size_t pair_count;
 } CoilNets;
 
+/* Two driven nets with a diode between them are one pair. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void add_diode_pair(CoilNets *nets, uint32_t net, uint32_t other)
+{
+    if (other != CP_BOARD_NONE && (nets->pair_count == 0U || other != nets->pair[0])) {
+        nets->pair[0] = net;
+        nets->pair[1] = other;
+        nets->pair_count++;
+    }
+}
+
 static void look_at_relay(const CpRcCircuit *c, uint32_t part, CoilNets *nets)
 {
     static const CoilNets empty = {CP_BOARD_NONE, CP_BOARD_NONE, {CP_BOARD_NONE, CP_BOARD_NONE},
@@ -348,11 +464,7 @@ static void look_at_relay(const CpRcCircuit *c, uint32_t part, CoilNets *nets)
             uint32_t other = across_diode(c, part, net);
             nets->driven = net;
             nets->driven_count++;
-            if (other != CP_BOARD_NONE && (nets->pair_count == 0U || other != nets->pair[0])) {
-                nets->pair[0] = net;
-                nets->pair[1] = other;
-                nets->pair_count++;
-            }
+            add_diode_pair(nets, net, other);
         }
     }
 }
@@ -804,6 +916,20 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     propose_isolation(c, &b);
 }
 
+/* Join all nets of a connector. */
+static void join_all(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t first = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (cp_rc_net_real(c, net)) {
+            first = first == CP_BOARD_NONE ? net : first;
+            join(c, c->r->wide, first, net);
+        }
+    }
+}
+
 /* The table wide is the table more, with the nets of each connector joined. */
 static void join_connectors(CpRcCircuit *c)
 {
@@ -811,15 +937,8 @@ static void join_connectors(CpRcCircuit *c)
         c->r->wide[net] = c->r->more[net];
     }
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
-        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-        uint32_t first = CP_BOARD_NONE;
-        for (uint32_t i = 0U; i < fp->pad_count
-                              && cp_rc_class_of(c, part) == CP_RC_PART_CONNECTOR; ++i) {
-            uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
-            if (cp_rc_net_real(c, net)) {
-                first = first == CP_BOARD_NONE ? net : first;
-                join(c, c->r->wide, first, net);
-            }
+        if (cp_rc_class_of(c, part) == CP_RC_PART_CONNECTOR) {
+            join_all(c, part);
         }
     }
 }

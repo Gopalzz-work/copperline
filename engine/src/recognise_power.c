@@ -178,7 +178,13 @@ static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t par
     if (node->part_count >= (size_t)SWITCH_PARTS) {
         return;
     }
-    node->parts[node->part_count] = part;
+    /* In the order of the references, not in the order of the file. */
+    size_t at = node->part_count;
+    while (at > 0U && cp_rc_part_before(c, part, node->parts[at - 1U])) {
+        node->parts[at] = node->parts[at - 1U];
+        at--;
+    }
+    node->parts[at] = part;
     node->part_count++;
     if (cp_rc_class_of(c, part) == CP_RC_PART_DIODE) {
         node->diodes++;
@@ -470,6 +476,7 @@ static void propose_current(CpRcCircuit *c, const uint32_t *nets, size_t count)
 }
 
 /* True if the net is a power net of the converter. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool is_power_net(const SwitchNode *nodes, size_t count, uint32_t net)
 {
     bool power = (bool)(net == nodes[0].out || net == nodes[0].far);
@@ -744,24 +751,29 @@ static void check_inductor(CpRcCircuit *c, uint32_t part)
     propose_converter(c, nodes, count);
 }
 
+/* True if a match has this net as its main net. */
+static bool has_match(const CpRcCircuit *c, uint32_t net)
+{
+    for (size_t i = 0U; i < c->r->match_count && net != CP_BOARD_NONE; ++i) {
+        if (c->r->matches[i].net == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* True if a converter of this run has the switch net, also at the other end of
  * its inductor. */
 static bool has_converter(const CpRcCircuit *c, uint32_t net)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (size_t i = 0U; i < c->r->match_count; ++i) {
-        if (c->r->matches[i].net == net) {
-            return true;
-        }
-        for (uint32_t k = 0U; k < pads; ++k) {
-            uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, k))->footprint;
-            if (cp_rc_class_of(c, part) == CP_RC_PART_INDUCTOR
-                && c->r->matches[i].net == cp_rc_part_across(c, part, net)) {
-                return true;
-            }
-        }
+    bool found = has_match(c, net);
+    for (uint32_t k = 0U; k < pads && !found; ++k) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, k))->footprint;
+        found = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_INDUCTOR
+                       && has_match(c, cp_rc_part_across(c, part, net)));
     }
-    return false;
+    return found;
 }
 
 /* A half bridge without an inductor drives a motor or another load through a

@@ -11,7 +11,8 @@ enum {
     LANE_BITS = 8,
     LANE_EXTRA = 3, /* Two strobe nets and one mask net. */
     LINE_PARTS = 2,
-    OTHER_CONNECTORS = 40, /* Of the 64 objects of an obligation. */
+    OTHER_NETS = 8,        /* Of one oscillator. */
+    OTHER_CONNECTORS = 32, /* Of the 64 objects of an obligation. */
     MARK_USED = 1,
     MARK_MODULE = 2 /* The output of an oscillator module. */
 };
@@ -68,6 +69,7 @@ typedef struct {
     uint32_t supply;   /* The supply net of an oscillator module. */
     size_t net_count;
     bool named;
+    bool module;       /* An oscillator with a supply. */
     bool two_outputs;  /* An oscillator module with a differential output. */
 } Crystal;
 
@@ -159,7 +161,37 @@ static void crystal_facts(CpRcCircuit *c, const Crystal *x, bool oscillator_pins
     }
 }
 
-/* The parts and nets with the oscillator copper. */
+/* Name the nets that belong to the oscillator but are not its copper: the output
+ * and the control pins of a module, each other net of a crystal, and the net
+ * between the chip and a resistor in series. */
+static void add_other_nets(CpRcCircuit *c, const Crystal *x)
+{
+    uint32_t nets[OTHER_NETS];
+    size_t count = 0U;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, x->part);
+    for (uint32_t i = 0U; i < fp->pad_count + 2U && count < (size_t)OTHER_NETS; ++i) {
+        uint32_t pin = i < 2U ? x->pins[i] : CP_BOARD_NONE;
+        uint32_t net = CP_BOARD_NONE;
+        if (i >= 2U) {
+            net = cp_rc_pad_of(c, fp->first_pad + i - 2U)->net;
+        } else if (pin != CP_BOARD_NONE && i < x->net_count) {
+            net = cp_rc_pad_of(c, pin)->net;
+        }
+        bool known = (bool)(net == CP_BOARD_NONE || cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL
+                            || (!x->module && (net == x->nets[0] || net == x->nets[1])));
+        for (size_t k = 0U; k < count && !known; ++k) {
+            known = (bool)(nets[k] == net);
+        }
+        if (!known) {
+            nets[count] = net;
+            count++;
+            cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_net(net));
+        }
+    }
+}
+
+/* The parts and nets with the oscillator copper. The output of a module is
+ * another trace, with the obligations of a clock or of a pair. */
 static void add_oscillator(CpRcCircuit *c, const Crystal *x)
 {
     cp_rc_draft_begin(c);
@@ -169,9 +201,10 @@ static void add_oscillator(CpRcCircuit *c, const Crystal *x)
             cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->loads[i]));
         }
     }
-    for (size_t i = 0U; i < 2U && x->net_count == 2U; ++i) {
+    for (size_t i = 0U; i < 2U && !x->module; ++i) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(x->nets[i]));
     }
+    add_other_nets(c, x);
 }
 
 /* Name the connectors that a check cannot find by their reference, in the order
@@ -300,12 +333,13 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
 {
     Crystal x = {part, {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE},
                  {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE}, CP_BOARD_NONE,
-                 CP_BOARD_NONE, 0U, false, false};
+                 CP_BOARD_NONE, 0U, false, false, false};
     char value[CP_NAME_CAP];
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
     x.named = (bool)(cp_rc_name_contains(value, "HZ")
                      || cp_rc_part_has(c, part, " CRYSTAL* XTAL* RESONATOR* OSCILLATOR* OSC HC49* HC18 "));
     bool module = find_supply_nets(c, &x);
+    x.module = module;
     collect_nets(c, &x);
     bool usable = module ? pick_output(c, &x) : (bool)(x.net_count == 2U);
     bool pins_named = (bool)(usable && find_chip_pins(c, &x));
@@ -473,9 +507,11 @@ static void join_strobe(LaneTable *table, Lane *lane)
     lane->crowded = (bool)(lane->crowded || found->crowded);
 }
 
-/* Another IC or connector with a pad on each data net of the lane. */
+/* Another IC or connector with a pad on each data net of the lane: the one with
+ * the first reference. */
 static uint32_t lane_partner(const CpRcCircuit *c, uint32_t part, const Lane *lane)
 {
+    uint32_t best = CP_BOARD_NONE;
     uint32_t pads = cp_rc_net_pads(c, lane->data[0]);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t other = cp_rc_pad_of(c, cp_rc_net_pad(c, lane->data[0], i))->footprint;
@@ -485,11 +521,11 @@ static uint32_t lane_partner(const CpRcCircuit *c, uint32_t part, const Lane *la
         for (size_t bit = 1U; bit < (size_t)LANE_BITS && all; ++bit) {
             all = (bool)(cp_rc_part_pad_on(c, other, lane->data[bit]) != CP_BOARD_NONE);
         }
-        if (all) {
-            return other;
+        if (all && (best == CP_BOARD_NONE || cp_rc_part_before(c, other, best))) {
+            best = other;
         }
     }
-    return CP_BOARD_NONE;
+    return best;
 }
 
 static void propose_lane(CpRcCircuit *c, const Lane *lane)
@@ -581,9 +617,22 @@ static bool larger_part(const CpRcCircuit *c, uint32_t left, uint32_t right)
     return (bool)(a > b || (a == b && cp_rc_part_before(c, left, right)));
 }
 
+/* Put one part in its place among the parts with this gap before it. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void move_part(const CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS], size_t from, size_t gap)
+{
+    uint32_t part = list[from];
+    size_t at = from;
+    while (at >= gap && larger_part(c, part, list[at - gap])) {
+        list[at] = list[at - gap];
+        at -= gap;
+    }
+    list[at] = part;
+}
+
 /* Collect the ICs that can have a lane, in an order that does not depend on the
  * file. */
-static size_t sort_parts(CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS])
+static size_t sort_parts(const CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS])
 {
     size_t count = 0U;
     size_t gap = 1U;
@@ -599,13 +648,7 @@ static size_t sort_parts(CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS])
     }
     for (; gap > 0U; gap /= (size_t)SORT_GAP) {
         for (size_t i = gap; i < count; ++i) {
-            uint32_t part = list[i];
-            size_t at = i;
-            while (at >= gap && larger_part(c, part, list[at - gap])) {
-                list[at] = list[at - gap];
-                at -= gap;
-            }
-            list[at] = part;
+            move_part(c, list, i, gap);
         }
     }
     return count;
@@ -640,13 +683,14 @@ static bool line_name(const char *net, CpRecogKind kind)
     return cp_rc_name_clock(net);
 }
 
-/* True for a pin with several functions, such as "P1.7/SCK". Its name does not
- * say which of them the board uses. */
+/* True for a pin with several functions, such as "P1.7/SCK" or the FPGA pin
+ * "IO_L23P_I2C_SCLK_65". Its name does not say which of them the board uses. */
 static bool has_functions(const CpRcCircuit *c, uint32_t pad)
 {
     char name[CP_NAME_CAP];
     cp_rc_pad_function(c, pad, name);
-    return (bool)(cp_rc_name_contains(name, "/") || cp_rc_name_contains(name, "{SLASH}"));
+    return (bool)(cp_rc_name_contains(name, "/") || cp_rc_name_contains(name, "{SLASH}")
+                  || cp_rc_name_starts(name, "IO_"));
 }
 
 /* A pin only for the clock of an I2C, SMBus or PMBus bus. */
@@ -696,7 +740,7 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
         && cp_rc_name_net(name, sizeof name, full)) {
         const char *member = cp_rc_name_member(name);
         line->net_name = line_name(member, line->kind);
-        line->slow = cp_rc_name_slow_clock(member);
+        line->slow = (bool)(line->kind == CP_RECOG_CLOCK && cp_rc_name_slow_clock(member));
     }
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);

@@ -185,12 +185,35 @@ static void check_golden(const char *name)
     }
 }
 
+/* Write one line for each match, with its facts. */
+static bool list_facts(const CpRecognition *found, char out[LINES_CAP])
+{
+    size_t used = 0U;
+    out[0] = '\0';
+    for (size_t i = 0U; i < found->match_count; ++i) {
+        const CpRecogMatch *match = &found->matches[i];
+        if (used + ((size_t)CP_RECOG_FACTS + 3U) * (size_t)CP_RECOG_FACT_CAP >= (size_t)LINES_CAP) {
+            return false;
+        }
+        used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, "%s%s %s",
+                                 match->possible ? "?" : "", cp_recog_kind_name(match->kind),
+                                 match->name);
+        for (size_t k = 0U; k < match->fact_count; ++k) {
+            used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, " | %s", match->facts[k]);
+        }
+        used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, " | %s\n", match->missing);
+    }
+    return true;
+}
+
 /* The order of the parts in the file must have no effect. */
 static void check_orders(const RecogniseCase *item)
 {
     static char source[LINES_CAP];
     static char found[LINES_CAP];
     static char expected[LINES_CAP];
+    static char expected_facts[LINES_CAP];
+    static char found_facts[LINES_CAP];
     check(test_list_obligations(&set, false, expected), item->name, "the list is too long");
     for (unsigned order = 0U; order < (unsigned)ORDERS; ++order) {
         cp_obl_init(&second_set);
@@ -202,7 +225,12 @@ static void check_orders(const RecogniseCase *item)
             printf("order %u, expected\n%sfound\n%s", order, expected, found);
             check(false, item->name, "another order of the parts gives other obligations");
         }
-        check(again.match_count == result.match_count, item->name, "another order gives other matches");
+        check(list_facts(&result, expected_facts) && list_facts(&again, found_facts), item->name,
+              "the facts are too long");
+        if (made && !test_same_lines(expected_facts, found_facts)) {
+            printf("order %u, expected\n%sfound\n%s", order, expected_facts, found_facts);
+            check(false, item->name, "another order of the parts gives other matches");
+        }
     }
 }
 
@@ -319,7 +347,7 @@ static void test_removed(void)
          "?pair USB_DP;protection U2;"},
         {"USB pair with series resistors and protection", "J1",
          "?pair MCU_DP;?protection U2;decoupling U1;"},
-        {"CAN pair with a choke", "J1", "?pair CAN_H_IC;protection L1;decoupling U1;"},
+        {"CAN pair with a choke", "J1", "?pair CAN_H_IC;?protection L1;decoupling U1;"},
         {"clock and reset", "J1", "decoupling U1;"}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {

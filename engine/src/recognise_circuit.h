@@ -183,6 +183,8 @@ void cp_rc_hash_text(const CpRcCircuit *c, uint64_t *hash, CpBoardText text);
 
 void cp_rc_draft_begin(CpRcCircuit *c);
 void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item);
+/* Set the rank of the last object: the line of a pair that the net belongs to. */
+void cp_rc_draft_rank(CpRcCircuit *c, uint16_t rank);
 /* Add the obligation of the draft with this rule. The text is a sentence
  * after the name of the match. If two circuits need the same obligation, the
  * first one gives its texts, thus each run gives the same texts. */

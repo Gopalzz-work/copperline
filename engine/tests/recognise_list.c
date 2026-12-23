@@ -21,7 +21,12 @@ size_t test_list_objects(const CpOblSet *set, const CpObligation *item, char *ou
         } else if (object->role == CP_OBL_ROLE_REFERENCE) {
             role = 'R';
         }
-        int written = snprintf(out + used, cap - used, "%s%c:%s", i == 0U ? "" : " ", role, object->name);
+        char rank[8] = "";
+        if (object->rank > 0U) {
+            (void)snprintf(rank, sizeof rank, "%u", (unsigned)object->rank);
+        }
+        int written = snprintf(out + used, cap - used, "%s%c%s:%s", i == 0U ? "" : " ", role, rank,
+                               object->name);
         used += written > 0 ? (size_t)written : 0U;
     }
     return used;

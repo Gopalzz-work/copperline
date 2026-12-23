@@ -42,7 +42,10 @@ static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
         /* "3V3" is a voltage. */
         bool voltage = (bool)(len > 2U && word[len - 2U] == 'V' && word[len - 3U] >= '0'
                               && word[len - 3U] <= '9');
-        return voltage ? '\0' : last;
+        if (voltage) {
+            last = '\0';
+        }
+        return last;
     }
     if ((last < 'A' || last > 'D') && last != 'N' && last != 'P') {
         return '\0';
@@ -246,12 +249,10 @@ static bool are_pair(const char *a, const char *b)
     size_t signs = 0U;
     size_t i = 0U;
     while (a[i] != '\0' && b[i] != '\0') {
-        if (a[i] != b[i]) {
-            if (!opposite(a[i], b[i])) {
-                return false;
-            }
-            signs++;
+        if (a[i] != b[i] && !opposite(a[i], b[i])) {
+            return false;
         }
+        signs += a[i] != b[i] ? 1U : 0U;
         i++;
     }
     return (bool)(a[i] == b[i] && signs == 1U);

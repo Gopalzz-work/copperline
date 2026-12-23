@@ -12,6 +12,7 @@ enum {
 
 typedef struct {
     uint32_t nets[CHAIN_CAP][2]; /* Positive and negative net. */
+    bool crossed[CHAIN_CAP];     /* The first net is on the second line. */
     size_t count;
     uint32_t ends[CHAIN_ENDS];   /* ICs and connectors with both nets. */
     size_t end_count;
@@ -19,6 +20,7 @@ typedef struct {
     uint32_t pins[2];            /* One such pair of pins. */
     bool interface;              /* A name of a fast interface. */
     bool too_long;
+    bool unclear; /* Nothing shows which nets on a choke are one line. */
 } Chain;
 
 static bool free_signal(const CpRcCircuit *c, uint32_t net)
@@ -158,7 +160,10 @@ static bool reversed(const CpRcCircuit *c, uint32_t first, uint32_t second)
     return (bool)(partner_by_pins(c, second) == first || partner_by_name(c, second) == first);
 }
 
-static void append(const CpRcCircuit *c, Chain *chain, uint32_t first, uint32_t second)
+/* Add the next step. crossed is true if its first net goes on from the second
+ * line. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void append(const CpRcCircuit *c, Chain *chain, uint32_t first, uint32_t second, bool crossed)
 {
     if (first == second || in_chain(chain, first) || in_chain(chain, second)
         || !free_signal(c, first) || !free_signal(c, second)) {
@@ -171,6 +176,7 @@ static void append(const CpRcCircuit *c, Chain *chain, uint32_t first, uint32_t 
     bool swap = reversed(c, first, second);
     chain->nets[chain->count][0] = swap ? second : first;
     chain->nets[chain->count][1] = swap ? first : second;
+    chain->crossed[chain->count] = (bool)(crossed != swap);
     chain->count++;
 }
 
@@ -214,9 +220,12 @@ static uint32_t matching_net(const CpRcCircuit *c, uint32_t part, uint32_t from,
     return count == 1U ? found : CP_BOARD_NONE;
 }
 
-/* The other two nets of a choke with both nets of the pair. */
-static void follow_choke(const CpRcCircuit *c, Chain *chain, uint32_t part, const uint32_t pair[2])
+/* The other two nets of a choke with both nets of the pair. The nets with the
+ * same polarity are one line. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void follow_choke(const CpRcCircuit *c, Chain *chain, uint32_t part, size_t at)
 {
+    const uint32_t pair[2] = {chain->nets[at][0], chain->nets[at][1]};
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     uint32_t nets[2] = {CP_BOARD_NONE, CP_BOARD_NONE};
     size_t count = 0U;
@@ -234,9 +243,16 @@ static void follow_choke(const CpRcCircuit *c, Chain *chain, uint32_t part, cons
         }
         count++;
     }
-    if (count == 2U) {
-        append(c, chain, nets[0], nets[1]);
+    if (count != 2U) {
+        return;
     }
+    bool swap = reversed(c, nets[0], nets[1]);
+    size_t before = chain->count;
+    append(c, chain, nets[0], nets[1], (bool)(chain->crossed[at] != swap));
+    chain->unclear = (bool)(chain->unclear
+                            || (chain->count > before
+                                && ((!swap && !reversed(c, nets[1], nets[0]))
+                                    || !reversed(c, pair[1], pair[0]))));
 }
 
 /* Follow two equal parts in series, or one choke, from one pair of nets. */
@@ -250,12 +266,12 @@ static void follow(const CpRcCircuit *c, Chain *chain, size_t at)
         if (part == CP_BOARD_NONE) {
             continue;
         }
-        follow_choke(c, chain, part, pair);
+        follow_choke(c, chain, part, at);
         uint32_t first = across_series(c, left, pair[0]);
         uint32_t second = first == CP_BOARD_NONE ? CP_BOARD_NONE
             : matching_net(c, part, pair[1], first);
         if (second != CP_BOARD_NONE) {
-            append(c, chain, first, second);
+            append(c, chain, first, second, chain->crossed[at]);
         }
     }
 }
@@ -271,7 +287,13 @@ static void add_end(const CpRcCircuit *c, Chain *chain, uint32_t pad)
     if (chain->end_count >= (size_t)CHAIN_ENDS) {
         return;
     }
-    chain->ends[chain->end_count] = part;
+    /* In the order of the references, not in the order of the file. */
+    size_t at = chain->end_count;
+    while (at > 0U && cp_rc_part_before(c, part, chain->ends[at - 1U])) {
+        chain->ends[at] = chain->ends[at - 1U];
+        at--;
+    }
+    chain->ends[at] = part;
     chain->end_count++;
     uint32_t other = partner_pad(c, pad);
     if (other != CP_BOARD_NONE && in_chain(chain, cp_rc_pad_of(c, other)->net)) {
@@ -279,8 +301,11 @@ static void add_end(const CpRcCircuit *c, Chain *chain, uint32_t pad)
         cp_rc_pad_function(c, pad, name);
         chain->named_ends++;
         chain->interface = (bool)(chain->interface || fast_name(name));
-        chain->pins[0] = pad;
-        chain->pins[1] = other;
+        if (chain->named_ends == 1U
+            || cp_rc_part_before(c, part, cp_rc_pad_of(c, chain->pins[0])->footprint)) {
+            chain->pins[0] = pad;
+            chain->pins[1] = other;
+        }
     }
 }
 
@@ -337,25 +362,69 @@ static void sort_chain(const CpRcCircuit *c, Chain *chain)
             chain->nets[i][side] = chain->nets[first][side];
             chain->nets[first][side] = net;
         }
+        bool crossed = chain->crossed[i];
+        chain->crossed[i] = chain->crossed[first];
+        chain->crossed[first] = crossed;
+    }
+}
+
+/* True if this net is on the second line. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool on_second_line(const Chain *chain, size_t at, size_t side)
+{
+    return (bool)((side == 1U) != chain->crossed[at]);
+}
+
+/* True if the net with the first name of all is on the second line. */
+static bool second_line_first(const CpRcCircuit *c, const Chain *chain)
+{
+    uint32_t best = chain->nets[0][0];
+    bool second = on_second_line(chain, 0U, 0U);
+    for (size_t i = 0U; i < chain->count * 2U; ++i) {
+        uint32_t net = chain->nets[i / 2U][i % 2U];
+        if (cp_rc_net_before(c, net, best)) {
+            best = net;
+            second = on_second_line(chain, i / 2U, i % 2U);
+        }
+    }
+    return second;
+}
+
+/* Name the nets of the pair. With parts in series, a net has the rank of its
+ * line if the rule compares the two lines. */
+static void add_pair(CpRcCircuit *c, const Chain *chain, bool ranks)
+{
+    bool second_first = second_line_first(c, chain);
+    cp_rc_draft_begin(c);
+    for (size_t i = 0U; i < chain->count * 2U; ++i) {
+        bool first = (bool)(on_second_line(chain, i / 2U, i % 2U) == second_first);
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(chain->nets[i / 2U][i % 2U]));
+        if (ranks && chain->count > 1U) {
+            cp_rc_draft_rank(c, first ? 1U : 2U);
+        }
     }
 }
 
 static void propose_pair(CpRcCircuit *c, const Chain *chain)
 {
-    cp_rc_draft_begin(c);
-    for (size_t i = 0U; i < chain->count; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(chain->nets[i][0]));
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(chain->nets[i][1]));
+    CpRcItem ground = cp_rc_item_net(cp_rc_return_net(c, chain->nets[0][0]));
+    if (chain->unclear) {
+        cp_rc_match_missing(c, "The names do not show which nets after the choke belong to $1, so nothing compares the two lines.",
+                            cp_rc_item_net(chain->nets[0][0]));
+    } else {
+        add_pair(c, chain, true);
+        cp_rc_draft_propose(c, CP_OBL_PAIR_WIDTH, "The traces of the pair have the correct width.");
+        cp_rc_draft_propose(c, CP_OBL_PAIR_GAP, "The traces of the pair have the correct gap.");
+        cp_rc_draft_propose(c, CP_OBL_PAIR_UNCOUPLED_LENGTH, "The traces of the pair run side by side.");
+        cp_rc_draft_propose(c, CP_OBL_PAIR_UNPAIRED_VIAS, "The vias of the pair are in pairs.");
+        cp_rc_draft_propose(c, CP_OBL_MATCHING_PAIR_SKEW, "The two nets of the pair have equal lengths.");
+        cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_DIFFERENTIAL, "The pair has the correct differential impedance.");
+        cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, ground);
+        cp_rc_draft_propose(c, CP_OBL_PAIR_SPACING, "The pair is away from other signals.");
     }
-    cp_rc_draft_propose(c, CP_OBL_PAIR_WIDTH, "The traces of the pair have the correct width.");
-    cp_rc_draft_propose(c, CP_OBL_PAIR_GAP, "The traces of the pair have the correct gap.");
-    cp_rc_draft_propose(c, CP_OBL_PAIR_UNCOUPLED_LENGTH, "The traces of the pair run side by side.");
-    cp_rc_draft_propose(c, CP_OBL_PAIR_UNPAIRED_VIAS, "The vias of the pair are in pairs.");
-    cp_rc_draft_propose(c, CP_OBL_MATCHING_PAIR_SKEW, "The two nets of the pair have equal lengths.");
-    cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_DIFFERENTIAL, "The pair has the correct differential impedance.");
+    add_pair(c, chain, false);
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The pair does not cross a split of its plane.");
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(cp_rc_return_net(c, chain->nets[0][0])));
-    cp_rc_draft_propose(c, CP_OBL_PAIR_SPACING, "The pair is away from other signals.");
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, ground);
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the pair has a ground via.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
                         "Each ground via is close to the layer change of the pair.");
