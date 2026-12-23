@@ -342,10 +342,10 @@ static void test_real(void)
 static void test_real_classes(int32_t width)
 {
     static const uint32_t pad_nets[FINE_PADS] = {
-        2U, 10U, 5U, 2U, 13U, 10U, 12U, 12U, 13U, 3U,
-        12U, 3U, 9U, 7U, 0U, 13U, 8U, 13U, 3U, 13U,
-        4U, 5U, 13U, 2U, 0U, 8U, 10U, 4U, 0U, 7U,
-        10U, 2U, 1U, 15U, 5U, 14U, 9U, 1U, 10U, 7U
+        8U, 0U, 15U, 7U, 8U, 1U, 2U, 1U, 10U, 10U,
+        8U, 1U, 3U, 1U, 11U, 4U, 10U, 4U, 8U, 10U,
+        0U, 1U, 1U, 12U, 13U, 9U, 2U, 3U, 1U, 3U,
+        14U, 9U, 3U, 13U, 0U, 11U, 14U, 2U, 12U, 8U
     };
     const CpDsnClass classes[] = {
         {width, MM(0.15), 0U, true}, {width + MM(0.05), MM(0.2), 1U, true}
