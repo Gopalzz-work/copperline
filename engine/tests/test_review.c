@@ -1259,10 +1259,18 @@ static void test_find(void)
     write_file("b.review.json", "{\"project\":\"other\"}");
     write_file("c.review.json", "{\"project\":7}");
     write_file("d.review.json", "{\"project\":\"amp\"}");
-    check((bool)(cp_review_find(project, files, &count, &error) && count == 2U
+    check((bool)(cp_review_find(project, files, &count, &error) && count == 3U
                  && cp_text_is(files[0].path, file)
-                 && files[0].problem[0] == '\0' && files[1].problem[0] == '\0'),
-          "find", "two");
+                 && files[0].problem[0] == '\0' && files[1].problem[0] == '\0'
+                 && cp_text_is(files[2].problem, "invalid_review")
+                 && !files[2].can_return),
+          "find", "two, and a file without a project");
+    /* Such a file can come back as a review when it has a history. */
+    make_directory("c.decisions");
+    check((bool)(cp_review_find(project, files, &count, &error) && count == 3U
+                 && files[2].can_return), "find", "a history");
+    remove_tree("c.decisions");
+    remove_file("c.review.json");
     /* A file that can name each project is last, and it hides no other one. */
     write_file("a.review.json", "{\"project\":");
     check((bool)(cp_review_find(project, files, &count, &error) && count == 3U
@@ -1283,7 +1291,6 @@ static void test_find(void)
     }
     remove_file("a.review.json");
     remove_file("b.review.json");
-    remove_file("c.review.json");
     remove_file("d.review.json");
     cp_error_clear(&error);
     /* Without a decision, there is no record. */
@@ -2400,15 +2407,23 @@ static void undo_cleanup(void)
     remove_tree("amp.copperline");
 }
 
-/* What stops a write or a search, also for the user root. */
+/* What stops a write, a read or a search, also for the user root. */
 typedef enum {
     BLOCK_WRITE = 0,
     BLOCK_FULL,
-    BLOCK_LONG_NAME,
-    BLOCK_MANY_NAMES,
-    BLOCK_DAMAGED,
     BLOCK_FULL_BUT_OPEN,
-    BLOCK_COUNT
+    BLOCK_LONG_NAME,
+    BLOCK_LONG_REVIEW,
+    BLOCK_MANY_NAMES,
+    BLOCK_MANY_REVIEWS,
+    BLOCK_OTHER_FILE,
+    BLOCK_CHANGED_RECORD,
+    BLOCK_LARGE_REVIEW,
+    BLOCK_BROKEN_REVIEW,
+    BLOCK_NO_PROJECT,
+    BLOCK_BAD_PROJECT,
+    BLOCK_LARGE_FILE,
+    BLOCK_BROKEN_FILE
 } Block;
 
 /* Fill the history: records with a rejection, and the last one with the action
@@ -2453,43 +2468,86 @@ static void fill_history(CpDecisionAction action)
     }
 }
 
-static const char *long_name(void)
+static const char *long_name(const char *end)
 {
     static char name[160];
+    cp_zero_bytes(name, sizeof name);
     for (size_t i = 0U; i < 130U; ++i) {
         name[i] = 'n';
     }
+    (void)cp_append(name, sizeof name, end);
     return name;
 }
 
-static void set_block(Block block, bool on)
+/* Many files in the directory of the project. */
+static void set_many(size_t count, const char *end, bool on)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        const char *name = numbered("many", i, end);
+        if (on) {
+            write_file(name, "{\"project\":\"other\"}");
+        } else {
+            remove_file(name);
+        }
+    }
+}
+
+/* Write another text to the file, or put its first text back. */
+static void set_text(const char *name, const char *from, const char *to, // NOLINT(bugprone-easily-swappable-parameters)
+                     bool on)
+{
+    static char kept[MAX_TEXT];
+    static char other[MAX_TEXT + CP_REVIEW_MAX_BYTES];
+    char path[CP_PATH_CAP];
+    CpText out;
+    if (!on) {
+        write_file(name, kept);
+        return;
+    }
+    path_of(name, path);
+    FILE *file = fopen(path, "rb");
+    size_t length = 0U;
+    if (file != NULL) {
+        length = fread(kept, 1U, sizeof kept - 1U, file);
+        check((bool)(fclose(file) == 0), "set text", name);
+    }
+    kept[length] = '\0';
+    const char *place = strstr(kept, from);
+    check((bool)(place != NULL), "set text", from);
+    cp_text_init(&out, other, sizeof other);
+    for (size_t i = 0U; place != NULL && &kept[i] != place; ++i) {
+        cp_text_char(&out, kept[i]);
+    }
+    cp_text_add(&out, to);
+    /* Spaces after the text make a good file too large. */
+    for (size_t i = 0U; to == from && i < (size_t)CP_REVIEW_MAX_BYTES; ++i) {
+        cp_text_char(&out, ' ');
+    }
+    cp_text_add(&out, place == NULL ? "" : &place[strlen(from)]);
+    check((bool)!out.failed, "set text", name);
+    write_file(name, other);
+}
+
+static void set_file(const char *name, const char *text, bool on) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (on) {
+        write_file(name, text);
+    } else {
+        remove_file(name);
+    }
+}
+
+static void block_history(Block block, bool on)
 {
     if (block == BLOCK_WRITE) {
         /* Each temporary name for the next record is in use. */
         for (size_t i = 0U; i < 10U; ++i) {
-            const char *name = numbered("amp.decisions/0002.new-", i, "");
-            if (on) {
-                write_file(name, "x");
-            } else {
-                remove_file(name);
-            }
+            set_file(numbered("amp.decisions/0002.new-", i, ""), "x", on);
         }
-    } else if (block == BLOCK_LONG_NAME) {
-        if (on) {
-            write_file(long_name(), "x");
-        } else {
-            remove_file(long_name());
-        }
-    } else if (block == BLOCK_MANY_NAMES) {
-        for (size_t i = 0U; i < 1024U; ++i) {
-            if (on) {
-                write_file(numbered("many", i, ""), "x");
-            } else {
-                remove_file(numbered("many", i, ""));
-            }
-        }
-    } else if (block == BLOCK_DAMAGED && on) {
-        write_file("amp.decisions/0009.json", "{}");
+    } else if (block == BLOCK_OTHER_FILE) {
+        set_file("amp.decisions/notes.txt", "x", on);
+    } else if (block == BLOCK_CHANGED_RECORD) {
+        set_text("amp.decisions/0001.json", "amp.review", "bmp.review", on);
     } else if (block == BLOCK_FULL || block == BLOCK_FULL_BUT_OPEN) {
         clear_history();
         if (on) {
@@ -2499,75 +2557,170 @@ static void set_block(Block block, bool on)
     }
 }
 
-/* Property: an undo of a finished change never gives an approval back. It does
- * not start when it cannot reopen a review, and it works after the next step. A
- * review that is a draft in any case does not stop it. */
-static void test_blocked_undo(void)
+static void block_directory(Block block, bool on)
 {
-    static const struct {
-        Block block;
-        const char *cause;
-        const char *step;
-    } items[] = {
-        {BLOCK_WRITE, "(write_failed). Name: amp.review.json", "*.new-*"},
-        {BLOCK_FULL, "(limit_exceeded). Name: amp.review.json",
-         "Continue with a new review file"},
-        {BLOCK_LONG_NAME, "(unreadable_directory)", "1024 names"},
-        {BLOCK_MANY_NAMES, "(unreadable_directory)", "1024 names"},
-        {BLOCK_DAMAGED, NULL, NULL}, {BLOCK_FULL_BUT_OPEN, NULL, NULL}};
+    static const char project[] = "\"project\":\"amp\"";
+    static const char review_file[] = "amp.review.json";
+    if (block == BLOCK_LONG_NAME) {
+        set_file(long_name(""), "x", on);
+    } else if (block == BLOCK_LONG_REVIEW) {
+        set_file(long_name(".review.json"), "x", on);
+    } else if (block == BLOCK_MANY_NAMES) {
+        set_many(1500U, ".json", on);
+    } else if (block == BLOCK_MANY_REVIEWS) {
+        set_many(1024U, ".review.json", on);
+    } else if (block == BLOCK_LARGE_REVIEW) {
+        set_text(review_file, project, project, on);
+    } else if (block == BLOCK_BROKEN_REVIEW) {
+        set_text(review_file, project, "\"project\" \"amp\"", on);
+    } else if (block == BLOCK_NO_PROJECT) {
+        set_text(review_file, project, "\"project\":7", on);
+    } else if (block == BLOCK_BAD_PROJECT) {
+        set_text(review_file, project, "\"project\":\"./amp\"", on);
+    } else if (block == BLOCK_LARGE_FILE) {
+        write_file("z.review.json", project);
+        set_text("z.review.json", project, project, on);
+        if (!on) {
+            remove_file("z.review.json");
+        }
+    } else if (block == BLOCK_BROKEN_FILE) {
+        set_file("z.review.json", "{", on);
+    }
+}
+
+static void set_block(Block block, bool on)
+{
+    block_history(block, on);
+    block_directory(block, on);
+}
+
+typedef struct {
+    Block block;
+    /* NULL when the undo can start. */
+    const char *cause;
+    const char *step;
+} BlockCase;
+
+/* The undo does not start. It starts after the step in the message: a repair, or
+ * the review and its history at another place. */
+static void expect_blocked(char *project, char *name, char *digest,
+                           const BlockCase *item, bool away)
+{
+    static CpTxView view;
+    const char *label = item->cause;
+    char from[CP_PATH_CAP];
+    char to[CP_PATH_CAP];
+    CpError error;
+    cp_error_clear(&error);
+    check((bool)(strstr(text_buffer, "\"reason\":\"approval_not_reopened\"") != NULL
+                 && strstr(text_buffer, item->cause) != NULL
+                 && strstr(text_buffer, item->step) != NULL
+                 && strstr(text_buffer, "\"new_records\":0") != NULL),
+          label, text_buffer);
+    check((bool)(cp_tx_view(project, name, &view, &error)
+                 && cp_text_is(view.state, "applied")
+                 && cp_text_is(view.digest, digest)), label, "checkpoint");
+    if (!away) {
+        set_block(item->block, false);
+        undo_command(project, name, digest, 0);
+        read_good(label);
+        check((bool)!review.approved, label, "after the next step");
+        return;
+    }
+    check((bool)(strstr(text_buffer, "together to another place") != NULL),
+          label, "the other way");
+    make_directory("away");
+    path_of("amp.review.json", from);
+    path_of("away/amp.review.json", to);
+    check(cp_platform_rename(from, to), label, "move the review");
+    path_of("amp.decisions", from);
+    path_of("away/amp.decisions", to);
+    check(cp_platform_rename(from, to), label, "move the history");
+    undo_command(project, name, digest, 0);
+    remove_tree("away");
+}
+
+static void try_block(const BlockCase *item, bool away)
+{
     static CpTxView view;
     static CpProjectFiles files;
+    const char *label = item->cause == NULL ? numbered("block ",
+        (size_t)item->block, "") : item->cause;
+    const bool full = (bool)(item->block == BLOCK_FULL
+                             || item->block == BLOCK_FULL_BUT_OPEN);
     char project[CP_PATH_CAP];
     char name[CP_TX_NAME_CAP];
     char digest[CP_SHA256_CAP];
     char changed[CP_SHA256_CAP];
     CpError error;
     path_of("amp", project);
-    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
-        const char *label = numbered("blocked undo ", i, "");
-        const bool full = (bool)(items[i].block == BLOCK_FULL
-                                 || items[i].block == BLOCK_FULL_BUT_OPEN);
-        cp_error_clear(&error);
-        start();
-        if (full) {
-            /* The digests of the old files, before the change. */
-            set_block(items[i].block, true);
-            read_good(label);
-            check((bool)(review.approved == (items[i].block == BLOCK_FULL)),
-                  label, "approved");
-        } else {
-            decide(CP_DECISION_APPROVE, NULL, NULL);
-        }
-        apply_files(project, name, &view);
-        (void)cp_copy(digest, sizeof digest, view.digest);
+    cp_error_clear(&error);
+    start();
+    if (full) {
+        /* The digests of the old files, before the change. */
+        set_block(item->block, true);
+        read_good(label);
+        check((bool)(review.approved == (item->block == BLOCK_FULL)), label,
+              "approved");
+    } else {
+        decide(CP_DECISION_APPROVE, NULL, NULL);
+    }
+    apply_files(project, name, &view);
+    (void)cp_copy(digest, sizeof digest, view.digest);
+    if (!full) {
+        set_block(item->block, true);
+    }
+    check(cp_project_files_read(project, &files, &error), label, "files");
+    (void)cp_copy(changed, sizeof changed, files.digest);
+    undo_command(project, name, digest, item->cause == NULL ? 0 : 3);
+    check((bool)(cp_project_files_read(project, &files, &error)
+                 && cp_text_is(changed, files.digest) == (item->cause != NULL)
+                 && !cp_tx_is_pending(project)), label, "files");
+    if (item->cause != NULL) {
+        expect_blocked(project, name, digest, item, away);
+    } else {
         if (!full) {
-            set_block(items[i].block, true);
+            set_block(item->block, false);
         }
-        check(cp_project_files_read(project, &files, &error), label, "files");
-        (void)cp_copy(changed, sizeof changed, files.digest);
-        undo_command(project, name, digest, items[i].cause == NULL ? 0 : 3);
-        check((bool)(cp_project_files_read(project, &files, &error)
-                     && cp_text_is(changed, files.digest)
-                        == (items[i].cause != NULL)
-                     && !cp_tx_is_pending(project)), label, "files");
-        (void)read_as(true);
+        read_good(label);
         check((bool)!review.approved, label, "the undo gave an approval back");
-        if (items[i].cause != NULL) {
-            check((bool)(strstr(text_buffer, "\"reason\":\"approval_not_reopened\"") != NULL
-                         && strstr(text_buffer, items[i].cause) != NULL
-                         && strstr(text_buffer, items[i].step) != NULL
-                         && strstr(text_buffer, "\"new_records\":0") != NULL),
-                  label, text_buffer);
-            check((bool)(cp_tx_view(project, name, &view, &error)
-                         && cp_text_is(view.state, "applied")
-                         && cp_text_is(view.digest, digest)), label,
-                  "checkpoint");
-            set_block(items[i].block, false);
-            undo_command(project, name, digest, 0);
-            read_good(label);
-            check((bool)!review.approved, label, "after the next step");
+    }
+    undo_cleanup();
+}
+
+/* Property: an undo of a finished change never gives an approval back, also after
+ * a repair of the review or of its history. It does not start when it cannot
+ * reopen a review, and it works after the next step. */
+static void test_blocked_undo(void)
+{
+    static const BlockCase items[] = {
+        {BLOCK_WRITE, "(write_failed). Name: amp.review.json", "*.new-*"},
+        {BLOCK_FULL, "(limit_exceeded). Name: amp.review.json",
+         "no place for another record"},
+        {BLOCK_OTHER_FILE, "(history_damaged). Name: amp.review.json",
+         "move each other file out of it"},
+        {BLOCK_CHANGED_RECORD, "(history_damaged). Name: amp.review.json",
+         "put missing or changed records back"},
+        {BLOCK_LARGE_REVIEW, "(unreadable_review). Name: amp.review.json",
+         "256 KiB"},
+        {BLOCK_BROKEN_REVIEW, "(invalid_review). Name: amp.review.json",
+         "Correct the review file"},
+        {BLOCK_NO_PROJECT, "(invalid_review). Name: amp.review.json",
+         "Correct the review file"},
+        {BLOCK_BAD_PROJECT, "(invalid_review). Name: amp.review.json",
+         "Correct the review file"},
+        {BLOCK_LARGE_FILE, "(unreadable_review). Name: z.review.json",
+         "256 KiB"},
+        {BLOCK_LONG_REVIEW, "(unreadable_directory)", "1024 files"},
+        {BLOCK_MANY_REVIEWS, "(unreadable_directory)", "1024 files"},
+        {BLOCK_FULL_BUT_OPEN, NULL, NULL}, {BLOCK_LONG_NAME, NULL, NULL},
+        {BLOCK_MANY_NAMES, NULL, NULL}, {BLOCK_BROKEN_FILE, NULL, NULL}};
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        try_block(&items[i], false);
+        if (items[i].cause != NULL
+            && strstr(items[i].cause, "amp.review.json") != NULL) {
+            try_block(&items[i], true);
         }
-        undo_cleanup();
     }
 }
 

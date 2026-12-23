@@ -31,6 +31,8 @@ bool cp_review_refuse(CpError *error, const char *reason, const char *message,
 /* Read the text of a review file. This opens no other file. */
 bool cp_review_parse(const char *text, size_t length, CpReview *review,
                      CpReviewFile *file, CpError *error);
+/* True for the name of a directory next to the review file. */
+bool cp_review_project_name_ok(const char *name);
 /* Read only the name of the project, or an empty text when there is none. The
  * other members are not checked. False for text that is not valid JSON. */
 bool cp_review_parse_project(const char *text, size_t length,

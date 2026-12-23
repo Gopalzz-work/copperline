@@ -28,19 +28,27 @@ The old files have the digests of their old approval. Therefore, before the firs
 | Member | Content |
 | --- | --- |
 | `approvals_reopened` | Each review with decisions that are now open: `file`, `reason` (the text of the record) and `new_records` |
-| `approvals_not_reopened` | Each review that Copperline cannot reopen: `file` and `reason`, for example `invalid_review`, `history_damaged` or `write_failed`. `file` is `null` when the directory cannot be searched (`unreadable_directory`) or has more than 16 reviews (`limit_exceeded`). |
+| `approvals_not_reopened` | Each review that Copperline cannot reopen: `file` and `reason`, for example `invalid_review`, `unreadable_review`, `history_damaged` or `write_failed`. `file` is `null` when the directory cannot be searched (`unreadable_directory`) or has more than 16 reviews (`limit_exceeded`). |
 
 The recovery of an **interrupted** change always continues, because the project needs a way back. The exit code stays the same. `summary` says that an old approval can apply again and that a person must examine the reviews. It says this also after `recovery_required`.
 
-The undo of a **finished** change does not start if a review with decisions cannot be reopened, because its old approval would then apply again. The exit code is 3, the reason is `approval_not_reopened`, and no file of the project moves. `summary` has the cause and the name of the review, and `error.recovery` has the next step:
+The undo of a **finished** change does not start if a review with decisions cannot be reopened, because its old approval could then apply again. A repair of the review or of its history could also bring the approval back, with no trace of the undo. The exit code is 3, the reason is `approval_not_reopened`, and no file of the project moves. `summary` has the cause and the name of the review, and `error.recovery` has the next step:
 
 | Cause | Next step |
 | --- | --- |
-| `write_failed`, `unreadable_history` | Make the `.decisions` directory readable and writable, and run the command again. |
-| `limit_exceeded` with a name: the history has 999 records | Keep the review file and its history together in another place, and continue with a new review file. |
-| `limit_exceeded` or `unreadable_directory` without a name | The directory of the project has more than 1024 names, more than 16 reviews of the project, or a name of 128 bytes or more. Move other files out of it. |
+| `history_damaged` | Repair the `.decisions` directory: put missing or changed records back, and move each other file out of it. `copperline review` names the first file with a problem. |
+| `invalid_review`: the file is not JSON, or it names no project next to it, and it has a `.decisions` directory | Correct the review file. |
+| `unreadable_review` | Make the review file readable. It can have 256 KiB. |
+| `write_failed`, `unreadable_history` | Make the `.decisions` directory readable and writable. |
+| `limit_exceeded` with a name: the history has 999 records | Use the way out below, and continue with a new review file. |
+| `limit_exceeded` or `unreadable_directory` without a name | The directory of the project has more than 16 reviews of this project, more than 1024 files `*.review.json`, or such a file with a name of 128 bytes or more. Move such files out of it. |
 
-- A review with a damaged history (`history_damaged`) or a review file that is not valid (`invalid_review`) does not stop an undo: it cannot be approved. The report lists it, and a person must examine it.
+Then run the undo again. It reopens each decision, and this stays in the history.
+
+**The way out:** if a repair is not possible, move the review file and its `.decisions` directory together to another place, and keep them. The undo then starts. Copperline does not reopen a review that is not next to the project. If you put it back later, an old approval can apply again, so examine it first.
+
+- Other files in the directory of the project have no effect on the undo. Their number and the length of their names have no limit, but one search reads 1 048 576 names at most.
+- A file `*.review.json` that is not a review and has no `.decisions` directory does not stop an undo. The report lists it (`invalid_review`), and a person must examine it.
 - A review without decisions, or with a reopening of each one, does not stop an undo.
 - A refused recovery adds no record. There is one exception: if a write fails after another review was reopened, that review stays open.
 - When a recovery runs again after a stop, it adds no second record if nobody decided in between. `new_records` is then 0.
@@ -107,5 +115,5 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 | --- | --- |
 | `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo, and the work before the first move |
 | `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, and 400 random projects with random interruptions and work of a person |
-| `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and an unreadable review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name stops an undo and not a recovery |
+| `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and a broken review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name, a damaged history and a broken review with a history stop an undo and not a recovery. After the repair, the undo works |
 | `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

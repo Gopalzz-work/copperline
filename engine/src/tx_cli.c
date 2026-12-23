@@ -251,12 +251,25 @@ static void note_review(const char *path, bool open, size_t records, // NOLINT(b
     report.review_count++;
 }
 
-/* A file that is not JSON and a damaged history give a draft, also for the old
- * files. Each other review can get its old approval back. */
-static bool stays_draft(const char *reason)
+/* What a person can do first. The last step is always possible. */
+static void add_repair(const CpError *cause, CpText *text)
 {
-    return (bool)(cp_text_is(reason, "invalid_review")
-                  || cp_text_is(reason, "history_damaged"));
+    static const struct {
+        const char *reason;
+        const char *step;
+    } steps[] = {
+        {"history_damaged", "Repair the '.decisions' directory: put missing or changed records back, and move each other file out of it. 'copperline review' names the first file with a problem."},
+        {"invalid_review", "Correct the review file. 'copperline review' shows the problem."},
+        {"unreadable_review", "Make the review file readable. It can have 256 KiB."},
+        {"limit_exceeded", "The history has no place for another record."}};
+    const char *step = cause->recovery;
+    for (size_t i = 0U; i < sizeof steps / sizeof steps[0]; ++i) {
+        if (cp_text_is(cause->reason, steps[i].reason)) {
+            step = steps[i].step;
+        }
+    }
+    cp_text_add(text, step);
+    cp_text_add(text, " If this is not possible, move the review file and its '.decisions' directory together to another place, and keep them. Then run the undo again.");
 }
 
 /* The undo of a finished change can wait. path is NULL when the directory cannot
@@ -264,25 +277,29 @@ static bool stays_draft(const char *reason)
 static bool refuse_undo(const char *path, const CpError *cause, CpError *error)
 {
     char message[CP_ERROR_CAP];
+    char recovery[CP_ERROR_CAP];
     char name[CP_NAME_CAP];
     CpText text;
-    const char *recovery = cause->recovery;
+    CpText next;
     cp_text_init(&text, message, sizeof message);
-    cp_text_add(&text, "The undo did not start, because an old approval would then apply again. No file of the project changed. The decisions of a review cannot be reopened (");
+    cp_text_init(&next, recovery, sizeof recovery);
+    cp_text_add(&text, "The undo did not start, because an old approval could then apply again. No file of the project changed. The decisions of a review cannot be reopened (");
     cp_text_add(&text, cause->reason);
     cp_text_add(&text, "). ");
     if (path == NULL) {
-        recovery = "Move other files out of the directory of the project. It can have 1024 names, each shorter than 128 bytes, and 16 reviews of the project. Then run the command again.";
-    } else if (cp_path_basename(name, path) == CP_PATH_NAME_OK) {
-        cp_text_add(&text, "Name: ");
-        cp_text_add(&text, name);
-    }
-    if (path != NULL && cp_text_is(cause->reason, "limit_exceeded")) {
-        recovery = "Move the review file and its '.decisions' directory together to another place, and keep them. Continue with a new review file. Then run the command again.";
+        cp_text_add(&next, "Move reviews of other projects and files that are not reviews out of the directory of the project. It can have 1024 files '*.review.json', each with a name shorter than 128 bytes, and 16 of them for this project. Then run the undo again.");
+    } else {
+        add_repair(cause, &next);
+        if (cp_path_basename(name, path) == CP_PATH_NAME_OK) {
+            cp_text_add(&text, "Name: ");
+            cp_text_add(&text, name);
+        }
     }
     cp_error_set(error, CP_STATUS_GATE, "gate", "approval_not_reopened",
         text.failed ? "The undo did not start, because the decisions of a review cannot be reopened."
-                    : message, recovery);
+                    : message,
+        next.failed ? "Move the review file and its '.decisions' directory together to another place, and keep them. Then run the undo again."
+                    : recovery);
     return false;
 }
 
@@ -298,9 +315,10 @@ static bool check_undo(const CpReviewFound *files, size_t count,
     for (size_t i = 0U; i < count; ++i) {
         CpError problem;
         cp_error_clear(&problem);
+        (void)cp_copy(problem.reason, sizeof problem.reason, files[i].problem);
         if (files[i].problem[0] == '\0'
-            && !cp_review_can_reopen(files[i].path, &problem)
-            && !stays_draft(problem.reason)) {
+                ? !cp_review_can_reopen(files[i].path, &problem)
+                : files[i].can_return) {
             note_review(files[i].path, false, 0U, problem.reason);
             return refuse_undo(files[i].path, &problem, error);
         }
@@ -328,7 +346,7 @@ static bool reopen_review(const CpReviewFound *found, const char *reason,
         note_review(found->path, open, result.added,
                     open ? reason : error->reason);
     }
-    return (bool)(open || stays_draft(error->reason));
+    return open;
 }
 
 /* An interrupted change must always have a way back, so there the report names

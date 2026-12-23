@@ -508,6 +508,8 @@ foreach(target IN ITEMS part-u1 schematic all none "${sim}" "${polarity}")
 endforeach()
 refuse_decision("date" 2 date_not_permitted --waive
   "PWR-1/nominal/bench:dc-load" ${waiver} --expires 2999-12-31)
+cp_json_assert_match("${out}" "no result, two or more results, or evidence for"
+  "date" error message)
 refuse_decision("past" 2 waiver_expired --waive "${worst}" ${waiver}
   --expires 2000-01-01)
 refuse_decision("no date" 2 invalid_expiry --waive "${worst}" ${waiver}

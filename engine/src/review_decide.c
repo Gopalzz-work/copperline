@@ -130,7 +130,7 @@ static bool end_ok(CpReview *review, const CpDecision *d,
     }
     if (!cp_review_waiver_date_ok(row, d->expires)) {
         return refuse(review, CP_STATUS_INPUT, "date_not_permitted",
-            "This row has no evidence for its conditions, so no change can make a waiver obsolete. It can have a waiver for this revision only: --expires revision.",
+            "This row can have a waiver for this revision only: --expires revision. The row has no result, two or more results, or evidence for other conditions. Thus a later change could leave a waiver with a date valid.",
             row->key);
     }
     if (cp_decision_expired(d, review->manifest, review->today)) {

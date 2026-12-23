@@ -145,14 +145,18 @@ size_t cp_review_find_row(const CpReview *review, const char *key);
 enum { CP_REVIEW_MAX_FILES = 16 };
 
 /* A review file next to a project. problem is empty when the file names this
- * project. Else the file cannot be read, so it can be for each project. */
+ * project. Else it is "unreadable_review" or "invalid_review", so the file can be
+ * for each project. */
 typedef struct {
     char path[CP_PATH_CAP];
     char problem[40];
+    /* The file has a problem, and after its repair an old approval could apply. It
+     * is false for a complete file that is not a review and has no history. */
+    bool can_return;
 } CpReviewFound;
 
 /* Find each review file next to the canonical project directory that names this
- * project, and then each one that cannot be read. After a failure the list has
+ * project, and then each one with a problem. After a failure the list has
  * the files that were found, and it is not complete. */
 bool cp_review_find(const char *project,
                     CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,

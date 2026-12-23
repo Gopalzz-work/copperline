@@ -364,59 +364,110 @@ cp_json_assert_eq("${json}" "write_failed" "blocked recovery"
 cp_json_assert_match("${json}" "A person must examine.*Reviews: 1\\.$"
   "blocked recovery" summary)
 
-# A step of the undo fails. The summary of the failure also names the review with
-# a damaged history.
+# A step of the recovery fails. The summary of the failure also names the review
+# with a damaged history.
+function(tx_damage)
+  file(RENAME "${base}/second.decisions/0001.json"
+    "${base}/second.decisions/0002.json")
+endfunction()
 set(at 1)
 set(reason "")
 while(NOT "${reason}" STREQUAL "recovery_required" AND at LESS 60)
   tx_reset()
-  file(RENAME "${base}/second.decisions/0001.json"
-    "${base}/second.decisions/0002.json")
-  tx_apply(result 0)
-  tx_show(json --checkpoint 0001)
+  tx_apply(result ${late})
+  tx_damage()
+  tx_show(json)
   string(JSON digest GET "${json}" transaction digest)
   cp_run("${base}" json err result "${CMAKE_COMMAND}" -E env
-    "COPPERLINE_TEST_TX_FAIL=${at}" "${FAULT_CLI}" tx "my project" --checkpoint
-    0001 --recover ${digest})
+    "COPPERLINE_TEST_TX_FAIL=${at}" "${FAULT_CLI}" tx "my project"
+    --recover ${digest})
   string(JSON reason ERROR_VARIABLE none GET "${json}" error reason)
   math(EXPR at "${at} + 1")
 endwhile()
 cp_expect_error("${result}" "${json}" 1 "io_error" "recovery_required"
-  "failed undo")
+  "failed recovery")
 cp_json_assert_match("${json}"
   "Not all files could go back.*A person must examine.*Reviews: 1\\.$"
-  "failed undo" summary)
-cp_json_assert_eq("${json}" "history_damaged" "failed undo"
+  "failed recovery" summary)
+cp_json_assert_eq("${json}" "history_damaged" "failed recovery"
   approvals_not_reopened 0 reason)
 
-# A damaged history and an unreadable review do not stop the recovery. The report
-# and the summary name them.
+# A damaged history and a broken review with a history stop the undo of a finished
+# change, because a repair would give the old approval back with no trace of the
+# undo. After the repair, the undo works and each decision is open. The recovery
+# of an interrupted change continues.
+function(tx_break kind)
+  if(kind STREQUAL "history_damaged")
+    tx_damage()
+  else()
+    file(READ "${second}" text)
+    file(WRITE "${base}/second.kept" "${text}")
+    file(WRITE "${second}" "{${text}")
+  endif()
+endfunction()
+function(tx_repair kind)
+  if(kind STREQUAL "history_damaged")
+    file(RENAME "${base}/second.decisions/0002.json"
+      "${base}/second.decisions/0001.json")
+  else()
+    file(RENAME "${base}/second.kept" "${second}")
+  endif()
+endfunction()
+foreach(kind IN ITEMS history_damaged invalid_review)
+  tx_reset()
+  tx_apply(result 0)
+  tx_break(${kind})
+  tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+  cp_expect_error("${result}" "${json}" 3 "gate" "approval_not_reopened"
+    "undo: ${kind}")
+  cp_json_assert_match("${json}" "\\(${kind}\\)\\. Name: second.review.json$"
+    "undo: ${kind}" summary)
+  cp_json_assert_match("${json}" "move the review file and its" "undo: ${kind}"
+    error recovery)
+  cp_snapshot("${project}" found)
+  cp_assert_unchanged("${new_files}" "${found}" "undo: ${kind}")
+  tx_repair(${kind})
+  expect_records("undo: ${kind}" 2 1 1)
+  tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+  cp_assert_eq("${result}" "0" "undo after a repair: ${json}")
+  cp_snapshot("${project}" found)
+  cp_assert_unchanged("${old_files}" "${found}" "undo after a repair")
+  expect_records("undo after a repair: ${kind}" 3 2 1)
+  expect_open("undo after a repair: ${kind}" "${second}" 0)
+  tx_reset()
+  tx_apply(result ${late})
+  tx_break(${kind})
+  tx_recover(json result "${CLI}" 0)
+  cp_assert_eq("${result}" "0" "recovery: ${kind}: ${json}")
+  cp_snapshot("${project}" found)
+  cp_assert_unchanged("${old_files}" "${found}" "recovery: ${kind}")
+  cp_json_assert_eq("${json}" "${kind}" "recovery" approvals_not_reopened 0
+    reason)
+  cp_json_assert_match("${json}" "A person must examine.*Reviews: 1\\.$"
+    "recovery: ${kind}" summary)
+  tx_repair(${kind})
+endforeach()
+
+# A file that is not a review and has no history does not stop an undo. The report
+# and the summary name it.
 tx_reviews()
-file(RENAME "${base}/second.decisions/0001.json"
-  "${base}/second.decisions/0002.json")
 file(WRITE "${base}/bad.review.json" "{\"project\":")
 tx_apply(result 0)
 tx_recover(json result "${CLI}" 0 --checkpoint 0001)
-cp_assert_eq("${result}" "0" "bad reviews: ${json}")
+cp_assert_eq("${result}" "0" "bad review: ${json}")
 cp_snapshot("${project}" found)
-cp_assert_unchanged("${old_files}" "${found}" "bad reviews")
+cp_assert_unchanged("${old_files}" "${found}" "bad review")
 cp_json_length("${json}" count approvals_reopened)
-cp_assert_eq("${count}" "1" "bad reviews: ${json}")
-cp_json_assert_eq("${json}" "amp.review.json" "bad reviews" approvals_reopened 0
-  file)
+cp_assert_eq("${count}" "2" "bad review: ${json}")
 cp_json_length("${json}" count approvals_not_reopened)
-cp_assert_eq("${count}" "2" "bad reviews: ${json}")
-cp_json_assert_eq("${json}" "second.review.json" "bad reviews"
+cp_assert_eq("${count}" "1" "bad review: ${json}")
+cp_json_assert_eq("${json}" "bad.review.json" "bad review"
   approvals_not_reopened 0 file)
-cp_json_assert_eq("${json}" "history_damaged" "bad reviews"
+cp_json_assert_eq("${json}" "invalid_review" "bad review"
   approvals_not_reopened 0 reason)
-cp_json_assert_eq("${json}" "bad.review.json" "bad reviews"
-  approvals_not_reopened 1 file)
-cp_json_assert_eq("${json}" "invalid_review" "bad reviews"
-  approvals_not_reopened 1 reason)
-cp_json_assert_match("${json}" "A person must examine.*Reviews: 2\\.$"
-  "bad reviews" summary)
-expect_records("bad reviews" 3 1 1)
+cp_json_assert_match("${json}" "A person must examine.*Reviews: 1\\.$"
+  "bad review" summary)
+expect_records("bad review" 3 2 1)
 
 # A person changes a file after the interruption. It stays and is reported, and
 # the other files go back. The last stop before the marker has all new files.

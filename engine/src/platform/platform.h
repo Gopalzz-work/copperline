@@ -63,6 +63,9 @@ typedef struct {
 } CpDiscoveredCli;
 
 typedef struct {
+    /* NULL for each name. Names with another ending do not count in seen. */
+    const char *suffix;
+    size_t visited;
     size_t count;
     size_t seen;
     bool truncated;
@@ -106,6 +109,12 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
 CpScanStatus cp_platform_list_names(const char *directory,
                                     char names[][CP_NAME_CAP], size_t max,
                                     size_t *count);
+
+/* The same for the names with this ending. Other names have no limit for their
+ * length, and the directory can have CP_MAX_MATCH_ENTRIES names. */
+CpScanStatus cp_platform_list_matching(const char *directory, const char *suffix,
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count);
 
 void cp_name_scan_init(CpNameScan *scan);
 bool cp_name_scan_add(CpNameScan *scan, const char *name,

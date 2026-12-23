@@ -950,9 +950,9 @@ static void collect_find_names(HANDLE find, WIN32_FIND_DATAA *entry,
     }
 }
 
-CpScanStatus cp_platform_list_names(const char *directory,
-                                    char names[][CP_NAME_CAP], size_t max,
-                                    size_t *count)
+CpScanStatus cp_platform_list_matching(const char *directory, const char *suffix, // NOLINT(bugprone-easily-swappable-parameters)
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count)
 {
     char pattern[CP_PATH_CAP];
     if (count != NULL) {
@@ -971,6 +971,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
     }
     CpNameScan scan;
     cp_name_scan_init(&scan);
+    scan.suffix = suffix;
     collect_find_names(find, &entry, names, max, &scan);
     if (!FindClose(find)) {
         cp_name_scan_fail(&scan);
@@ -983,6 +984,13 @@ CpScanStatus cp_platform_list_names(const char *directory,
         }
     }
     return status;
+}
+
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count)
+{
+    return cp_platform_list_matching(directory, NULL, names, max, count);
 }
 
 static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,

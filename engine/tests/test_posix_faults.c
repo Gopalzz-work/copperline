@@ -646,6 +646,20 @@ static int run_collector_fault_test(void)
         || cp_name_scan_status(&scan) != CP_SCAN_TRUNCATED) {
         return fail_text(label, "truncation was not distinct");
     }
+    /* Names with another ending do not count, but the search has an end. */
+    cp_name_scan_init(&scan);
+    scan.suffix = ".b";
+    size_t visited = 0U;
+    while (visited < (size_t)CP_MAX_MATCH_ENTRIES
+           && cp_name_scan_add(&scan, visited == 7U ? "x.b" : "x.c", names, 1U)) {
+        visited++;
+    }
+    if (visited != (size_t)CP_MAX_MATCH_ENTRIES || scan.count != 1U
+        || cp_name_scan_status(&scan) != CP_SCAN_OK
+        || cp_name_scan_add(&scan, "x.c", names, 1U)
+        || cp_name_scan_status(&scan) != CP_SCAN_TRUNCATED) {
+        return fail_text(label, "an ending with a limit");
+    }
     return 0;
 }
 

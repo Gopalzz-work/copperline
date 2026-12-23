@@ -715,9 +715,9 @@ static bool dir_step(DIR *dir, char names[][CP_NAME_CAP], size_t max,
     return cp_name_scan_add(scan, entry->d_name, names, max);
 }
 
-CpScanStatus cp_platform_list_names(const char *directory,
-                                    char names[][CP_NAME_CAP], size_t max,
-                                    size_t *count)
+CpScanStatus cp_platform_list_matching(const char *directory, const char *suffix, // NOLINT(bugprone-easily-swappable-parameters)
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count)
 {
     if (count != NULL) {
         *count = 0U;
@@ -736,6 +736,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
     }
     CpNameScan scan;
     cp_name_scan_init(&scan);
+    scan.suffix = suffix;
     while (dir_step(dir, names, max, &scan)) {
         continue;
     }
@@ -750,6 +751,13 @@ CpScanStatus cp_platform_list_names(const char *directory,
         }
     }
     return status;
+}
+
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count)
+{
+    return cp_platform_list_matching(directory, NULL, names, max, count);
 }
 
 static bool fd_path_within(int fd, const char *root)
@@ -2811,6 +2819,15 @@ static bool same_content(int fd, const char *bytes, size_t length)
     return same;
 }
 
+/* The kernel can have more seals on the file, for example F_SEAL_EXEC with the
+ * setting vm.memfd_noexec=1. */
+static bool has_seals(int fd, int seals) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int got = fcntl(fd, F_GET_SEALS);
+    return (bool)(got >= 0 && ((unsigned)got & (unsigned)seals)
+                              == (unsigned)seals);
+}
+
 /* A file in memory that has the bytes, at its start. Each program of this user
  * can open it below /proc, also while this function runs. So nobody can change
  * the file after the seal, and the function reads it again after the seal. */
@@ -2829,7 +2846,7 @@ static int create_sealed_fd(const char *input, size_t length)
     run_fs_hook(CP_TEST_FS_INPUT_SEAL);
 #endif
     good = (bool)(good && fcntl(file.fd, F_ADD_SEALS, seals) == 0
-                  && fcntl(file.fd, F_GET_SEALS) == seals
+                  && has_seals(file.fd, seals)
                   && same_content(file.fd, input, length));
     if (!good) {
         close_quiet(file.fd);

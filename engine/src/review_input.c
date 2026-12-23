@@ -586,8 +586,7 @@ static bool read_document(const Loader *l)
     }
     /* cp_review_find looks only next to the project. A project at another
      * place would keep its approvals after a recovery. */
-    if (!cp_is_relative_name(l->file->project)
-        || has_slash(l->file->project)) {
+    if (!cp_review_project_name_ok(l->file->project)) {
         return cp_review_refuse(l->error, "path_escape",
             "The project must be a directory next to the review file.",
             l->file->project);
@@ -623,6 +622,11 @@ bool cp_review_parse(const char *text, size_t length, CpReview *review,
                                 "The review file is not valid JSON.", NULL);
     }
     return read_document(&loader);
+}
+
+bool cp_review_project_name_ok(const char *name)
+{
+    return (bool)(cp_is_relative_name(name) && !has_slash(name));
 }
 
 bool cp_review_parse_project(const char *text, size_t length,

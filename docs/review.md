@@ -221,7 +221,7 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 - An interrupted command can leave `0003.new-0`. The history ignores it, and the next record removes it.
 - Git can change the line ends of a record on Windows, and the history is then damaged. Put `*.decisions/** -text` in `.gitattributes`.
 - `copperline tx --recover` and the undo of a checkpoint first add a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
-- If a review with decisions cannot be reopened, the undo of a finished change does not start. The recovery of an interrupted change continues, because the project needs a way back. See [Reviews](transactions.md#reviews) for the reasons and the next step.
+- If a review with decisions cannot be reopened, the undo of a finished change does not start. This includes a damaged history, and a review file that is damaged or cannot be read, because a repair could bring the old approval back. The recovery of an interrupted change continues, because the project needs a way back. See [Reviews](transactions.md#reviews) for the reasons and the next step.
 
 ## Affected decisions
 
@@ -232,7 +232,7 @@ The previews of [`copperline upgrade`](upgrade.md) and [`copperline eval`](edits
 | `kind` | `review` |
 | `result` | `decisions_obsolete`, `no_decision_obsolete`, or `not_known` |
 | `review` | The name of the file next to the project, or `null` when the directory cannot be searched or has too many reviews |
-| `problem` | Why the decisions are not known, for example `invalid_review` or `history_damaged`, or `null`. A person must then examine the review. |
+| `problem` | Why the decisions are not known, for example `invalid_review`, `unreadable_review` or `history_damaged`, or `null`. A person must then examine the review. |
 | `changed_inputs` | `design`, `toolchain`, both or none |
 | `decisions` | Each item and waiver with a decision: `id`, `effect`, `action`, `record` (its number) and `proved` |
 | `results` | Each result: `id` and `effect` |

@@ -5,6 +5,9 @@
 #else
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+#elif defined(__linux__)
+/* For the seals of a file in memory. */
+#define _GNU_SOURCE // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #else
 #define _XOPEN_SOURCE 700 // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #endif
@@ -936,6 +939,55 @@ static void test_early_change(void)
     check(cp_platform_env_set(FAKE, NULL), "fake", "none");
 }
 
+/* The seals that the kernel or another program can add before ours. */
+static int more_seals; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static int sealed; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void seal_early(int event)
+{
+    char path[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    for (int i = 0; event == CP_TEST_FS_INPUT_SEAL && i < 64; ++i) {
+        if (snprintf(path, sizeof path, "/proc/self/fd/%d", i) < 0) {
+            return;
+        }
+        const ssize_t length = readlink(path, target, sizeof target - 1U);
+        target[length > 0 ? length : 0] = '\0';
+        if (strstr(target, "copperline-input") != NULL
+            && fcntl(i, F_ADD_SEALS, more_seals) == 0) {
+            sealed = fcntl(i, F_GET_SEALS);
+        }
+    }
+}
+
+/* One more seal does not stop the child, and it gets the exact bytes. An old
+ * kernel does not know each seal, but one of them must be there. */
+static void test_more_seals(void)
+{
+    enum { SEAL_FUTURE_WRITE = 0x0010, SEAL_EXEC = 0x0020 };
+    static const int seals[] = {SEAL_FUTURE_WRITE, SEAL_EXEC,
+                                SEAL_FUTURE_WRITE | SEAL_EXEC, F_SEAL_GROW};
+    const char *const argv[] = {self, NULL};
+    size_t known = 0U;
+    check(cp_platform_env_set(FAKE, "copy"), "fake", "copy");
+    for (size_t i = 0U; i < sizeof seals / sizeof seals[0]; ++i) {
+        size_t got = 0U;
+        int code = -1;
+        more_seals = seals[i];
+        sealed = 0;
+        cp_test_set_fs_hook(seal_early);
+        const CpSpawnResult result = cp_platform_spawn_input(argv, 30000U,
+            sent, 100U, came, sizeof came, &got, &code);
+        cp_test_set_fs_hook(NULL);
+        known += i < 3U && (sealed & seals[i]) == seals[i] ? 1U : 0U;
+        check((bool)(result == CP_SPAWN_OK && code == 0 && got == 100U
+                     && memcmp(came, sent, got) == 0), "more seals",
+              i == 3U ? "a seal of the engine" : "a seal of the kernel");
+    }
+    check(known > 0U, "more seals", "no kernel support");
+    check(cp_platform_env_set(FAKE, NULL), "fake", "none");
+}
+
 /* The other program: it finds the child by its open files, as each program of
  * this user can. Return 0 if it found the child and could not change it. */
 static int intrude(pid_t parent)
@@ -996,6 +1048,7 @@ static void test_input(void)
     copy_cases("bytes");
 #ifdef __linux__
     test_early_change();
+    test_more_seals();
     test_intruder();
     /* The method of the other POSIX systems. */
     cp_test_use_input_pipe(true);
@@ -1640,6 +1693,10 @@ static bool make_review(void)
         "\"e432beac2668303194ba2040274f9e5efe773fc0\"},\"libraries\":{\"symbols\":"
         "{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
         "\"fnv1a64:ac4e8c6b11d70a54\"}}}";
+    /* The digest of the design must cover each sheet, so Copperline reads them. */
+    static const char project[] = "{\"meta\":{\"version\":3}}";
+    static const char sheet[] = "(kicad_sch (version 20260306) (generator \"a\")"
+        " (uuid \"11111111-1111-4111-8111-111111111111\"))";
     static const char file[] =
         "{\"schema\":\"copperline.review.v1\",\"project\":\"amp\",\"requirements\":"
         "\"req.json\",\"inputs\":[{\"id\":\"in0\",\"kind\":\"part\",\"path\":\"in0.json\"}],"
@@ -1650,8 +1707,8 @@ static bool make_review(void)
     char path[CP_PATH_CAP];
     char manifest[CP_SHA256_CAP];
     check((bool)(cp_platform_mkdir(at("amp")) == CP_DIR_OK), "review", "make");
-    put("amp/amp.kicad_pro", "{}", 2U);
-    put("amp/amp.kicad_sch", "(kicad_sch 1)", 13U);
+    put("amp/amp.kicad_pro", project, sizeof project - 1U);
+    put("amp/amp.kicad_sch", sheet, sizeof sheet - 1U);
     put("amp/copperline-toolchain.json", tool, sizeof tool - 1U);
     put("req.json", requirements, sizeof requirements - 1U);
     put("in0.json", "part", 4U);
