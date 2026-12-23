@@ -241,6 +241,15 @@ typedef struct {
     int32_t side;
 } CpGeomStep;
 
+/* A circle in the copper, with its diameter. triangle has its center. next is the
+ * next circle in the list of this triangle. */
+typedef struct {
+    double width;
+    CpBoardPoint center;
+    int32_t triangle;
+    int32_t next;
+} CpGeomCircle;
+
 /* The arrays of the caller. Start with a zeroed structure and set the arrays
  * and their capacities. The functions set the other fields. All meshes of a net
  * use one memory: a finished mesh keeps its part, and the next one starts after
@@ -257,7 +266,10 @@ typedef struct {
  *              corners of its edge, and up to about two more for each of them.
  *   triangles  2 for each vertex
  *   lines      2 for each vertex of the largest mesh
- *   steps      for the search: 4 for each triangle of the net */
+ *   steps      for the search: 4 for each triangle of the net
+ *
+ * circles is for the ports of the two ends in cp_geom_neck. The structure has 25 KB, so
+ * do not put it on the stack. */
 typedef struct {
     CpGeomVertex *vertices;
     uint32_t vertex_capacity;
@@ -270,6 +282,7 @@ typedef struct {
     uint32_t lines_used;
     CpGeomStep *steps;
     uint32_t step_capacity;
+    CpGeomCircle circles[2][CP_GEOM_MAX_PORTS];
     uint32_t stamp;
     bool building;
 } CpGeomMemory;
@@ -390,15 +403,6 @@ typedef struct {
     uint32_t layers;
     int32_t width;
 } CpGeomLink;
-
-/* A circle in the copper, with its diameter. triangle has its center. next is the
- * next circle in the list of this triangle. */
-typedef struct {
-    double width;
-    CpBoardPoint center;
-    int32_t triangle;
-    int32_t next;
-} CpGeomCircle;
 
 /* The search uses one entry for each link and layer. The circle covers the link. */
 typedef struct {
