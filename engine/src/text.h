@@ -29,5 +29,6 @@ bool cp_hash_format(char out[32], uint64_t hash);
 bool cp_is_hex(const char *text, size_t min_len, size_t max_len);
 bool cp_hex_equals_ci(const char *left, const char *right);
 int cp_string_compare(const char *left, const char *right);
+void cp_zero_bytes(void *object, size_t size);
 
 #endif

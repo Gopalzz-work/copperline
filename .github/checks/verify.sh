@@ -15,6 +15,43 @@ native_path() {
   printf '%s/%s\n' "$(native_dir "$dir")" "$base"
 }
 
+# Name the tests that failed, or the test that ran when the log stopped. The
+# checker stops the complete CTest command after 300 seconds, and CTest then
+# writes no summary. The output has at most 7000 bytes.
+show_ctest_state() {
+  local log="$1"
+  grep -qE '^ *Start +[0-9]+: ' -- "$log" || return 0
+  {
+    echo "--- CTest state ---"
+    awk '
+      /^ *Start +[0-9]+: / { running = $0; sub(/^ */, "", running) }
+      /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+        running = ""; done++
+        if (match($0, /[0-9.]+ sec/)) {
+          seconds += substr($0, RSTART, RLENGTH - 4)
+        }
+        if ($0 !~ / Passed /) { failed[++bad] = $0 }
+      }
+      /tests? failed out of/ { summary = $0 }
+      END {
+        printf "completed tests: %d in %.1f seconds\n", done, seconds
+        for (i = 1; i <= bad && i <= 20; i++) print "failed: " failed[i]
+        if (summary != "") print summary
+        else print "CTest stopped without a summary (time limit or crash)."
+        if (running != "") print "running at the end: " running
+      }' "$log" | cut -c1-200
+    echo "slowest tests (seconds):"
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: +([A-Za-z0-9_]+).* ([0-9.]+) sec.*/\2 \1/p' \
+      "$log" | sort -rn | sed -n '1,8p'
+    local number
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#([0-9]+): .*(Failed|Timeout|Exception|Not Run).*/\1/p' \
+      "$log" | sed -n '1,3p' | while IFS= read -r number; do
+      echo "last output of test #${number}:"
+      grep -E "^${number}: " -- "$log" | tail -n 8 | cut -c1-160
+    done
+  } | head -c 7000 || true
+}
+
 show_local_failure() {
   local reason="$1"
   local out="evidence/local-diagnostics.log"
@@ -42,6 +79,7 @@ show_local_failure() {
           [[ -n "$log_path" ]] || continue
           echo "--- log: ${log_path} ---"
           if [[ -f "$log_path" ]]; then
+            show_ctest_state "$log_path" || true
             size=$(wc -c < "$log_path" || echo 0)
             if (( size <= 32768 )); then
               cat -- "$log_path" || true
@@ -83,6 +121,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
   requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c \
   platform/list_common.c platform/win32.c platform/posix.c; do
   test -f "engine/src/$src"
 done
@@ -109,6 +150,15 @@ test -f engine/tests/test_requirements_operation.c
 test -f engine/tests/test_requirements_cli.c
 test -f engine/tests/case_requirements_cli.cmake
 test -f engine/tests/test_requirements_fixtures.cmake
+test -f engine/tests/test_part_record.c
+test -f engine/tests/test_part_library.c
+test -f engine/tests/part_helpers.cmake
+test -f engine/tests/case_part_evidence.cmake
+test -f engine/tests/case_part_review.cmake
+test -f engine/tests/case_real_part_evidence.cmake
+test -f fixtures/part-evidence/records/dual-amplifier.json
+test -f fixtures/part-evidence/stock/lm358-soic8.json
+test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
 test -f engine/tests/test_requirements_operation_fixtures.cmake
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
@@ -141,10 +191,12 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log
+local_start=$SECONDS
 set +e
 ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
 local_status=$?
 set -e
+echo "c-cpp local: $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
 if [[ $local_status -ne 0 ]]; then
   show_local_failure "c-cpp local exited with status ${local_status}"
   exit 1
@@ -169,7 +221,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   circuit_report.c report.c text.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
-  requirements_report.c requirements_cli.c; do
+  requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -193,7 +248,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_roundtrip_real_kicad unit_cmake_config \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation unit_requirements_cli \
-  unit_requirements_fixtures unit_requirements_operation_fixtures)
+  unit_requirements_fixtures unit_requirements_operation_fixtures \
+  unit_part_record unit_part_library installed_part_evidence \
+  installed_part_review installed_real_part_evidence)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -219,7 +276,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
-  requirements_report.c requirements_cli.c; do
+  requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -373,12 +433,13 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 11 and
+jq -e '.ok and (.cases | length) == 12 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mandatory_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

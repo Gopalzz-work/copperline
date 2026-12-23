@@ -23,6 +23,17 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/requirements_operation.c
   engine/src/requirements_report.c
   engine/src/requirements_cli.c
+  engine/src/json_tree.c
+  engine/src/json_write.c
+  engine/src/part_record.c
+  engine/src/part_check.c
+  engine/src/kicad_library.c
+  engine/src/part_match.c
+  engine/src/part_binding.c
+  engine/src/part_search.c
+  engine/src/part_resolve.c
+  engine/src/part_report.c
+  engine/src/part_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
 )

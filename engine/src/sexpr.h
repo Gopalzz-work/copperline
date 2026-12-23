@@ -71,6 +71,45 @@ typedef struct {
     size_t label_cap;
 } SheetParseResult;
 
+typedef enum {
+    CP_SEXPR_TOKEN_EOF = 0,
+    CP_SEXPR_TOKEN_OPEN = 1,
+    CP_SEXPR_TOKEN_CLOSE = 2,
+    CP_SEXPR_TOKEN_ATOM = 3,
+    CP_SEXPR_TOKEN_STRING = 4
+} CpSexprTokenKind;
+
+typedef struct {
+    CpSexprTokenKind kind;
+    size_t start;
+    size_t len;
+} CpSexprToken;
+
+/* Token reader for library files. It uses the same tokenizer as the sheet
+ * parser. The caller sets the token budget, because a stock symbol library
+ * has more tokens than a sheet. depth is the depth after the last token. */
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    size_t tokens;
+    size_t max_tokens;
+    unsigned depth;
+    CpSexprStatus error;
+} CpSexprReader;
+
+bool cp_sexpr_reader_init(CpSexprReader *reader, const char *text, size_t len,
+                          size_t max_tokens);
+/* Return false and keep reader->error on malformed text or a spent budget.
+ * The end of the text gives CP_SEXPR_TOKEN_EOF; the caller checks depth. */
+bool cp_sexpr_reader_next(CpSexprReader *reader, CpSexprToken *token);
+bool cp_sexpr_token_is(const CpSexprReader *reader, const CpSexprToken *token,
+                       const char *word);
+/* Decode a string token to UTF-8. CP_SEXPR_LIMIT leaves out empty. */
+CpSexprStatus cp_sexpr_token_text(const CpSexprReader *reader,
+                                  const CpSexprToken *token, char *out,
+                                  size_t cap);
+
 /* Append new child sheets, parts and net labels to the caller-owned arrays.
  * The caller checks child_count limits when appending sheets to the inventory. */
 CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,

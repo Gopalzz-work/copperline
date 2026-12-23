@@ -1,0 +1,11 @@
+#ifndef COPPERLINE_PART_REPORT_H
+#define COPPERLINE_PART_REPORT_H
+
+#include <stdbool.h>
+#include <stdio.h>
+#include "part_resolve.h"
+
+/* Write one copperline.part-check.v1 report. */
+bool cp_part_report_write(const CpPartCheck *check, FILE *out);
+
+#endif

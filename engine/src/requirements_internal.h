@@ -9,6 +9,9 @@ bool cp_requirement_source_matches_condition(const char *reference,
 size_t cp_requirement_source_match_count(const CpRequirement *requirement,
                                          const char *condition_name);
 size_t cp_requirement_case_mode_count(const CpOperatingCase *operating_case);
+/* Convert one JSON number to an exact count of millionths. Return false for bad
+ * syntax, overflow or more than six decimal places. */
+bool cp_json_number_micro(const char *lexeme, size_t len, int64_t *out);
 /* Store one diagnostic, or mark the report as truncated when it is full. The
  * class flags of the report are always updated. */
 void cp_requirement_report_add(CpRequirementReport *report,

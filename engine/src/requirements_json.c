@@ -466,6 +466,11 @@ static ReqNumberResult req_number_micro(const char *lexeme, size_t len,
     return req_scale_digits(magnitude, scale, parts.negative, out);
 }
 
+bool cp_json_number_micro(const char *lexeme, size_t len, int64_t *out)
+{
+    return (bool)(req_number_micro(lexeme, len, out) == REQ_NUMBER_OK);
+}
+
 static bool req_convert_number(ReqReader *reader, int64_t *value)
 {
     ReqNumberResult result = req_number_micro(reader->token.lexeme,
