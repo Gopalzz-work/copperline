@@ -277,8 +277,8 @@ grep -Fq "fuzz library-sym-table: a saved input needed more than one second" \
   "$state_root/run.log" || fail "the second start is not in the log"
 [[ -s "$case_root/evidence/fuzz/fuzz-library-sym-table-first.log" ]] ||
   fail "the log of the first start is lost"
-grep -Fq '"modes_completed":34' "$case_root/evidence/fuzz/result.json" ||
-  fail "the run with a second start did not complete 34 modes"
+grep -Fq '"modes_completed":45' "$case_root/evidence/fuzz/result.json" ||
+  fail "the run with a second start did not complete 45 modes"
 printf 'PASS engine fuzz starts again after one slow saved input\n'
 
 echo "PASS engine fuzz properties: ${tmp_root}"
