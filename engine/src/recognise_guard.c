@@ -711,14 +711,19 @@ static bool find_many(const CpRcCircuit *c, Barrier *b)
     return b->many;
 }
 
-/* True if a pin of the part on the net has the name of a ground or a negative pin. */
+/* True if a pin of the part on the net has the name of a ground, or a negative name
+ * such as "-VIN" or "VOUT-". */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool names_ground(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
-    static const uint32_t names = (uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SENSE_WEAK;
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        if (cp_rc_pad_of(c, pad)->net == net && (cp_rc_pad_bits(c, pad) & names) != 0U) {
+        cp_rc_pad_function(c, pad, name);
+        size_t len = cp_rc_name_length(name);
+        bool negative = (bool)(len > 1U && (name[0] == '-' || name[len - 1U] == '-'));
+        if (cp_rc_pad_of(c, pad)->net == net
+            && (negative || (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) != 0U)) {
             return true;
         }
     }

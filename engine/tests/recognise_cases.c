@@ -2032,7 +2032,12 @@ const RecogniseCase recognise_circuits[] = {
     {"supply module with an unknown name, four pins in one line and no capacitors",
      "U1|SMD_Module|B0505T\n.1|GND|power_in|GND|0|0\n.2|VIN|power_in|+5V|2540|0\n"
      ".3|0V|power_in|GND_ISO|5090|0\n.4|+VO|power_out|+5V_ISO|7620|0\n",
-     "?isolation U1;?decoupling U1;"}
+     "?isolation U1;?decoupling U1;"},
+    {"supply module with an unknown name and the pins -VIN and VOUT-",
+     "U1|MODULE_SIP|N0505SC\n.1|-VIN|power_in|GND|0|0\n.2|+VIN|power_in|+5V|2540|0\n"
+     ".3|VOUT-|power_in|GND_ISO|5080|0\n.4|VOUT+|power_out|+5V_ISO|7620|0\nC1|C_0805|1u\n"
+     ".1||passive|+5V\n.2||passive|GND\n",
+     "?isolation U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 

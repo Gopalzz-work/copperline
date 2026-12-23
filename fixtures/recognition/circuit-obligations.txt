@@ -2014,6 +2014,10 @@ decoupling.pin_distance decoupling.loop_inductance | S:C3.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C3.2 R:GND
 decoupling.thin_connection | S:C3.1 S:C3.2
 ## supply module with an unknown name, four pins in one line and no capacitors
+## supply module with an unknown name and the pins -VIN and VOUT-
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.2 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
