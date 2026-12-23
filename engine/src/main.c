@@ -73,7 +73,7 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
+        "Usage: copperline inspect <project> [--part REF] [--net NAME] | "
         "copperline inspect --circuit-json <file> | "
         "copperline check requirements <file> | "
         "copperline check part <record.json> | "
@@ -81,7 +81,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check reference <file.json> | "
         "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
         "copperline generate schematic <plan.json> --output <new-directory> | "
-        "copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory> | "
+        "copperline relayout <project> --sheet <file> --output <new-directory> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
