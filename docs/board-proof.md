@@ -181,6 +181,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
 | Two objects of the same net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
+| Two parts of the filled area of one zone, with a rule that has a condition on `B` | `clearance`, for a rule for `physical_clearance` | Not reported |
+| A narrow part of copper that is shorter than the limit. On our board KiCad found a neck of 0.4 mm x 4 mm with a limit of 3 mm, not of 5 mm | `connection_width` | `unproven` |
 | Two microvias | `hole_to_hole` | Not reported |
 | A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
 | A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
@@ -207,7 +209,7 @@ KiCad 10 keeps at most 199 findings of each check, and 499 for `clearance` and `
 
 ## Comparison with an earlier state
 
-A comparison uses the check and the UUIDs of the objects, not the number of findings.
+A comparison uses the check and the UUIDs of the objects, not the number of findings. A zone and the copy of its filled area count as one object.
 
 | `change` | Meaning |
 | --- | --- |

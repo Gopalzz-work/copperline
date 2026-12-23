@@ -152,6 +152,23 @@ static void one_level(Sample *s, const char *type, const char *severity, // NOLI
     check(read(s), type);
 }
 
+/* One narrow connection near three objects. */
+static void three_items(Sample *s, unsigned a, unsigned b, unsigned c) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const unsigned ids[] = {a, b, c};
+    begin(s);
+    add_rule_canary(s);
+    add(s, ",{\"type\":\"connection_width\",\"severity\":\"error\",\"description\":\"\","
+           "\"items\":[");
+    for (size_t i = 0U; i < 3U; ++i) {
+        add(s, "%s{\"description\":\"A\",\"pos\":{\"x\":0,\"y\":0},"
+               "\"uuid\":\"11111111-0000-4000-8000-%012u\"}", i == 0U ? "" : ",", ids[i]);
+    }
+    add(s, "]}");
+    finish(s, "", true);
+    check(read(s), "three objects");
+}
+
 /* Two findings of one check for the same objects. */
 static void two_pairs(Sample *s, const char *type)
 {
@@ -638,8 +655,19 @@ static void test_hidden(void)
     one_pair(&saved, "clearance", "", 1U, 2U);
     expect(CP_PROOF_FAIL, CP_PROOF_VIOLATIONS, "clearance", "a visible violation");
     check(problem(CP_PROOF_HIDDEN, NULL) == NULL, "a violation is counted once");
-    /* A severity hides a finding of a rule that has no limit. */
     clean(&saved);
+    /* A narrow neck of a zone. KiCad names the zone and its copy. */
+    one_pair(&limits, "connection_width", "", 7U, 7U);
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "connection_width", "a hidden narrow neck");
+    three_items(&limits, 7U, 7U, 9U);
+    one_pair(&saved, "connection_width", "", 9U, 7U);
+    expect(CP_PROOF_FAIL, CP_PROOF_VIOLATIONS, "connection_width", "a visible narrow neck");
+    check(problem(CP_PROOF_HIDDEN, NULL) == NULL && result.findings.count == 1U,
+          "a zone and its copy are one object");
+    three_items(&limits, 7U, 9U, 8U);
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "connection_width", "a neck with another object");
+    clean(&saved);
+    /* A severity hides a finding of a rule that has no limit. */
     one_pair(&strictest, "items_not_allowed", "", 1U, 2U);
     clean(&limits);
     expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "items_not_allowed", "a hidden rule");
@@ -654,6 +682,25 @@ static void test_hidden(void)
     one_pair(&limits, "assertion_failure", "", 1U, 2U);
     two_pairs(&strictest, "assertion_failure");
     expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "assertion_failure", "a hidden assertion");
+    /* The same object breaks a rule that Copperline adds. */
+    begin(&limits);
+    add_rule_canary(&limits);
+    add(&limits, ",{\"type\":\"assertion_failure\",\"severity\":\"error\",\"description\":"
+        "\"Assertion failure (rule '" CP_DRC_CLASSES_NAME "')\",\"items\":["
+        "{\"description\":\"A\",\"pos\":{\"x\":0,\"y\":0},"
+        "\"uuid\":\"11111111-0000-4000-8000-000000000001\"}]}");
+    finish(&limits, "", true);
+    check(read(&limits), "a finding of the class test");
+    begin(&strictest);
+    add_rule_canary(&strictest);
+    add(&strictest, ",{\"type\":\"assertion_failure\",\"severity\":\"error\",\"description\":"
+        "\"Assertion failure (rule 'a')\",\"items\":["
+        "{\"description\":\"A\",\"pos\":{\"x\":0,\"y\":0},"
+        "\"uuid\":\"11111111-0000-4000-8000-000000000001\"}]}");
+    finish(&strictest, "", true);
+    check(read(&strictest), "a finding of the assertion");
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "assertion_failure",
+           "a hidden assertion and the class test");
     clean(&strictest);
     begin(&limits);
     finish(&limits, "", true);

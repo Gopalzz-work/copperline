@@ -486,6 +486,17 @@ elseif(PART STREQUAL "changed-board")
     prove(${name})
     expect(${name} fail "hidden|items_not_allowed|1||")
   endforeach()
+  # A zone with a neck of 0.4 mm. KiCad names the zone and its copy for it.
+  zone(neck 1 IN "\"F.Cu\"" "2,6;9.8,6;9.8,14;6.2,14;6.2,18;12,18;12,30;2,30;2,18;5.8,18;5.8,14;2,14")
+  string(REPLACE "(connect_pads (" "(connect_pads yes (" neck "${neck}")
+  set(limit "(severity error) (constraint connection_width (min")
+  make_project(neck BOARD "${neck}" RULES "${rule_start}(rule \"power\" ${limit} 1mm)))\n")
+  prove(neck)
+  expect(neck fail "violations|connection_width|1||")
+  make_project(neck-hidden BOARD "${neck}" RULES
+    "${rule_start}(rule \"power\" ${limit} 1mm)))\n(rule \"weak\" ${limit} 0.2mm)))\n")
+  prove(neck-hidden)
+  expect(neck-hidden fail "hidden|connection_width|1||")
 elseif(PART STREQUAL "hidden-shorts")
   # L1: two tracks of different nets cross, and a clearance rule hides it.
   # KiCad reports no violation of the saved board.

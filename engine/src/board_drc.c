@@ -648,6 +648,20 @@ int cp_drc_text_order(const CpDrcFinding *left, const CpDrcFinding *right)
     return order_text(left->description, right->description);
 }
 
+/* The next object with another UUID, or the number of the objects. A zone and the
+ * copy of its filled area count as one object. */
+static size_t next_item(const CpDrcReport *report, const CpDrcFinding *finding,
+                        size_t at)
+{
+    const CpDrcItem *items = &report->items[finding->first_item];
+    size_t next = at + 1U;
+    while (next < finding->item_count
+           && memcmp(items[at].id, items[next].id, sizeof items[at].id) == 0) {
+        next++;
+    }
+    return next;
+}
+
 int cp_drc_order(const CpDrcReport *left_report, const CpDrcFinding *left,
                  const CpDrcReport *right_report, const CpDrcFinding *right)
 {
@@ -656,16 +670,20 @@ int cp_drc_order(const CpDrcReport *left_report, const CpDrcFinding *left,
     if (key != 0) {
         return key;
     }
-    for (size_t i = 0U; i < left->item_count && i < right->item_count; ++i) {
+    size_t i = 0U;
+    size_t k = 0U;
+    while (i < left->item_count && k < right->item_count) {
         const CpDrcItem *a = &left_report->items[left->first_item + i];
-        const CpDrcItem *b = &right_report->items[right->first_item + i];
+        const CpDrcItem *b = &right_report->items[right->first_item + k];
         const int order = memcmp(a->id, b->id, sizeof a->id);
         if (order != 0) {
             return order;
         }
+        i = next_item(left_report, left, i);
+        k = next_item(right_report, right, k);
     }
-    if (left->item_count != right->item_count) {
-        return left->item_count < right->item_count ? -1 : 1;
+    if (i < left->item_count || k < right->item_count) {
+        return k < right->item_count ? -1 : 1;
     }
     return left->item_count == 0U ? cp_drc_text_order(left, right) : 0;
 }

@@ -72,25 +72,29 @@ static bool has_finding(const CpProofList *list, size_t count,
     return found;
 }
 
-/* The copy of a filled area has the UUID of its zone. A finding between the
- * two is not a defect. */
+/* The copy of a filled area has the UUID of its zone. A distance between the two
+ * is not a defect. Other checks can name the two for one defect of the zone, for
+ * example a narrow connection. */
 static bool is_self(const CpDrcReport *report, const CpDrcFinding *finding)
 {
     const CpDrcItem *items = &report->items[finding->first_item];
-    bool same = (bool)(finding->item_count > 1U);
+    bool same = (bool)(finding->item_count > 1U
+        && cp_text_is(cp_drc_key(report, finding->check), "clearance"));
     for (size_t i = 1U; same && i < finding->item_count; ++i) {
         same = (bool)(memcmp(items[0].id, items[i].id, sizeof items[0].id) == 0);
     }
     return same;
 }
 
-/* A few checks only use this search, and each has a short list. */
+/* A few checks only use this search, and each has a short list. The findings of
+ * the rules that Copperline adds do not count. */
 static size_t count_same(const CpDrcReport *report, const CpDrcReport *other,
                          const CpDrcFinding *finding)
 {
     size_t count = 0U;
     for (size_t i = 0U; i < report->count; ++i) {
-        if (cp_drc_order(report, &report->findings[i], other, finding) == 0) {
+        if (!report->findings[i].canary
+            && cp_drc_order(report, &report->findings[i], other, finding) == 0) {
             count++;
         }
     }
