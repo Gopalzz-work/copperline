@@ -8,11 +8,15 @@ static void open_value(CpJsonWriter *w, const char *key)
     cp_json_write_checked(w, key, "", 0U);
 }
 
+enum {
+    PADDING = 64 /* The place of "=" in the digits. */
+};
+
 /* Write bytes as Base64 text with padding (RFC 4648). */
 static void write_base64(CpSink *sink, const uint8_t *data, size_t size)
 {
     static const char digits[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
     for (size_t i = 0U; i < size; i += 3U) {
         size_t left = size - i;
         uint32_t bits = (uint32_t)data[i] << 16U;
@@ -20,8 +24,8 @@ static void write_base64(CpSink *sink, const uint8_t *data, size_t size)
         bits |= left > 2U ? (uint32_t)data[i + 2U] : 0U;
         cp_sink_char(sink, digits[(bits >> 18U) & 63U]);
         cp_sink_char(sink, digits[(bits >> 12U) & 63U]);
-        cp_sink_char(sink, left > 1U ? digits[(bits >> 6U) & 63U] : '=');
-        cp_sink_char(sink, left > 2U ? digits[bits & 63U] : '=');
+        cp_sink_char(sink, digits[left > 1U ? (bits >> 6U) & 63U : PADDING]);
+        cp_sink_char(sink, digits[left > 2U ? bits & 63U : PADDING]);
     }
 }
 

@@ -45,9 +45,8 @@ typedef struct {
 } CpToolParameter;
 
 /* One member of the report. type is a type name of JSON Schema, or "object or
- * null". The members
- * schema, ok, operation and error are in each report, so a tool does not list
- * them. A member can be absent, for example after an error. */
+ * null". The members schema, ok, operation and error are in each report, so a
+ * tool does not list them. A member can be absent, for example after an error. */
 typedef struct {
     const char *name;
     const char *type;

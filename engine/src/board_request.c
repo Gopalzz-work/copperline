@@ -95,7 +95,7 @@ static bool read_hash(const CpJsonTree *tree, uint64_t *hash)
     for (size_t i = 0U; text[i] != '\0'; ++i) {
         start = text[i] == ':' ? i + 1U : start;
     }
-    for (size_t i = start; text[i] != '\0' && i < start + 16U; ++i) {
+    for (size_t i = start; i < start + 16U && text[i] != '\0'; ++i) {
         bool digit = (bool)(text[i] >= '0' && text[i] <= '9');
         unsigned nibble = digit ? (unsigned)(text[i] - '0') : (unsigned)(text[i] - 'a') + 10U;
         value = (value << 4U) | (uint64_t)(nibble & 15U);

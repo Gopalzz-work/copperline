@@ -42,10 +42,10 @@ static bool read_args(int argc, char **argv, CpOblQuestion *question, CpBoardRes
     if (!good) {
         return false;
     }
-    if (!cp_board_args_number(args.from, 0U, 0U, &question->from)) {
+    if (!cp_board_args_number(args.from, 0U, &question->from)) {
         return fail_value(result, "A page needs a number for --from.", "--from", args.from);
     }
-    if (!cp_board_args_number(args.limit, 1U, 0U, &question->limit)) {
+    if (!cp_board_args_number(args.limit, 1U, &question->limit)) {
         return fail_value(result, "A page needs a number from 1 for --limit.", "--limit",
                           args.limit);
     }

@@ -109,10 +109,10 @@ static bool check_request(Command *c)
 static bool check_list(Command *c)
 {
     const Args *args = &c->args;
-    if (!cp_board_args_number(args->from, 0U, 0U, &c->args.first)) {
+    if (!cp_board_args_number(args->from, 0U, &c->args.first)) {
         return fail_value(&c->result, "A page needs a number for --from.", "--from", args->from);
     }
-    if (!cp_board_args_number(args->limit, 1U, 0U, &c->args.most)) {
+    if (!cp_board_args_number(args->limit, 1U, &c->args.most)) {
         return fail_value(&c->result, "A page needs a number from 1 for --limit.", "--limit",
                           args->limit);
     }

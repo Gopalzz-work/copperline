@@ -21,7 +21,7 @@ static void date_text(char out[CP_RUN_TIME_CAP])
     }
 }
 
-void cp_run_start(CpRunStore *store, uint64_t now, unsigned time_limit_ms)
+void cp_run_start(CpRunStore *store, uint64_t now, unsigned time_limit_ms) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < (size_t)CP_RUN_COUNT; ++i) {
         store->runs[i].state = CP_RUN_FREE;
@@ -111,7 +111,7 @@ int cp_run_find(const CpRunStore *store, const char *id)
     return CP_TOOL_RUN_NONE;
 }
 
-void cp_run_set(CpRun *run, CpRunState state, uint64_t now)
+void cp_run_set(CpRun *run, CpRunState state, uint64_t now) // NOLINT(bugprone-easily-swappable-parameters)
 {
     run->state = state;
     date_text(run->updated);

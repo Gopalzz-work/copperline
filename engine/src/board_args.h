@@ -24,8 +24,8 @@ typedef struct {
  * the reason "usage", and the argument and its value in facts. */
 bool cp_board_args_read(int argc, char **argv, int first, const CpBoardOptions *options,
                         const char *usage, CpRefusalFacts *facts, CpError *error);
-/* Read a whole number from low to 999999999. No text gives fallback. */
-bool cp_board_args_number(const char *text, uint32_t low, uint32_t fallback, uint32_t *value);
+/* Read a whole number from low to 999999999. No text gives 0. */
+bool cp_board_args_number(const char *text, uint32_t low, uint32_t *value);
 /* True for a path that ends with .kicad_pcb. */
 bool cp_board_args_is_board(const char *path);
 /* The path of a file or a directory of Copperline beside the board: the path of

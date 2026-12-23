@@ -116,8 +116,8 @@ bool cp_board_json_finish(CpBoardJson *json)
     return (bool)(!json->failed && cp_sink_flush(json->out));
 }
 
-void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
-                             uint32_t from, uint32_t limit, size_t total)
+void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const char *name,
+                             uint32_t from, uint32_t limit, size_t total) // NOLINT(bugprone-easily-swappable-parameters)
 {
     page->from = (size_t)from;
     page->max = limit == 0U ? SIZE_MAX : (size_t)limit;

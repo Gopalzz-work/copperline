@@ -659,15 +659,15 @@ static void test_board_arguments(void)
     char path[CP_PATH_CAP];
     static char longest[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     uint32_t value = 7U;
-    check(cp_board_args_number("0", 0U, 5U, &value) && value == 0U, "numbers", "zero");
-    check(cp_board_args_number(NULL, 1U, 5U, &value) && value == 5U, "numbers", "fallback");
-    check(cp_board_args_number("999999999", 1U, 0U, &value) && value == 999999999U, "numbers",
+    check(cp_board_args_number("0", 0U, &value) && value == 0U, "numbers", "zero");
+    check(cp_board_args_number(NULL, 1U, &value) && value == 0U, "numbers", "no text");
+    check(cp_board_args_number("999999999", 1U, &value) && value == 999999999U, "numbers",
           "largest");
-    check(!cp_board_args_number("1000000000", 0U, 0U, &value)
-          && !cp_board_args_number("0", 1U, 0U, &value)
-          && !cp_board_args_number("", 0U, 0U, &value)
-          && !cp_board_args_number("-1", 0U, 0U, &value)
-          && !cp_board_args_number("1 ", 0U, 0U, &value), "numbers", "not valid");
+    check(!cp_board_args_number("1000000000", 0U, &value)
+          && !cp_board_args_number("0", 1U, &value)
+          && !cp_board_args_number("", 0U, &value)
+          && !cp_board_args_number("-1", 0U, &value)
+          && !cp_board_args_number("1 ", 0U, &value), "numbers", "not valid");
     check(cp_board_args_beside("a/B.KICAD_PCB", ".requests", path)
           && strcmp(path, "a/B.requests") == 0, "names", "beside");
     check(!cp_board_args_beside("a/b.kicad_sch", ".requests", path)

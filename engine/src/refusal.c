@@ -101,16 +101,25 @@ static bool contains(const char *text, const char *part)
     return false;
 }
 
+static const CpRefusalRule *find_in(const CpRefusalTable *table, const CpError *error)
+{
+    for (size_t i = 0U; i < table->count; ++i) {
+        const CpRefusalRule *rule = &table->rules[i];
+        if (cp_text_is(error->reason, rule->reason)
+            && (rule->message == NULL || contains(error->message, rule->message))) {
+            return rule;
+        }
+    }
+    return NULL;
+}
+
 const CpRefusalRule *cp_refusal_find(const CpRefusalTable *table, const CpError *error)
 {
     const CpRefusalTable *from = table;
     for (size_t step = 0U; step < (size_t)MAX_TABLES && from != NULL; ++step) {
-        for (size_t i = 0U; i < from->count; ++i) {
-            const CpRefusalRule *rule = &from->rules[i];
-            if (cp_text_is(error->reason, rule->reason)
-                && (rule->message == NULL || contains(error->message, rule->message))) {
-                return rule;
-            }
+        const CpRefusalRule *rule = find_in(from, error);
+        if (rule != NULL) {
+            return rule;
         }
         from = from->next;
     }

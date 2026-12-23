@@ -157,7 +157,7 @@ bool cp_obligation_load(CpOblWork *work, const char *board, CpRefusalFacts *fact
 
 /* States */
 
-static void judge_one(CpOblWork *work, const CpOblQuestion *question, size_t index,
+static void judge_one(CpOblWork *work, const CpOblQuestion *question, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
                       uint64_t board_hash)
 {
     const CpObligation *item = &work->set.items[index];
@@ -204,7 +204,7 @@ uint32_t cp_obligation_number(const char *id)
 {
     uint32_t number = 0U;
     if (id[0] != 'O' || id[1] != 'B' || id[2] != '-'
-        || !cp_board_args_number(&id[3], 1U, 0U, &number)
+        || !cp_board_args_number(&id[3], 1U, &number)
         || number > (uint32_t)CP_OBL_NUMBER_MAX) {
         return 0U;
     }
@@ -325,27 +325,44 @@ static bool put_finding(CpBoardJson *json, CpBoardJsonPage *page, const CpOblWor
     return true;
 }
 
+/* What one page needs. skip is the number of findings before the page. */
+typedef struct {
+    CpBoardJson *json;
+    CpOblWork *work;
+    const CpOblQuestion *question;
+    uint64_t board_hash;
+    size_t skip;
+} PageWork;
+
+/* Add the findings with one state. */
+static void put_state(PageWork *to, CpBoardJsonPage *page, CpOblState state)
+{
+    CpOblWork *work = to->work;
+    for (size_t i = 0U; i < work->set.count && !page->full; ++i) {
+        if (work->states[i] != (uint8_t)state) {
+            continue;
+        }
+        if (to->skip > 0U) {
+            to->skip--;
+            continue;
+        }
+        judge_one(work, to->question, i, to->board_hash);
+        (void)put_finding(to->json, page, work, write_finding(work), false);
+    }
+}
+
 static void put_findings(CpBoardJson *json, CpOblWork *work, const CpOblQuestion *question,
                          uint64_t board_hash)
 {
     CpBoardJsonPage page;
+    PageWork to = {json, work, question, board_hash, question->from};
     size_t total = 0U;
-    size_t position = 0U;
     for (int s = 0; s < (int)SHOWN; ++s) {
         total += work->counts[shown[s]];
     }
     cp_board_json_page_open(json, &page, "findings", question->from, question->limit, total);
-    for (int s = 0; s < (int)SHOWN && !page.full; ++s) {
-        for (size_t i = 0U; i < work->set.count && !page.full; ++i) {
-            if (work->states[i] != (uint8_t)shown[s]) {
-                continue;
-            }
-            if (position >= page.from) {
-                judge_one(work, question, i, board_hash);
-                (void)put_finding(json, &page, work, write_finding(work), false);
-            }
-            position++;
-        }
+    for (int s = 0; s < (int)SHOWN; ++s) {
+        put_state(&to, &page, shown[s]);
     }
     cp_board_json_page_close(json, &page, total);
 }

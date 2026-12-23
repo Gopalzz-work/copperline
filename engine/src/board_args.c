@@ -67,7 +67,7 @@ bool cp_board_args_read(int argc, char **argv, int first, const CpBoardOptions *
     return true;
 }
 
-bool cp_board_args_number(const char *text, uint32_t low, uint32_t fallback, uint32_t *value)
+bool cp_board_args_number(const char *text, uint32_t low, uint32_t *value)
 {
     uint32_t number = 0U;
     size_t len = text == NULL ? 0U : text_length(text, 10U);
@@ -80,7 +80,7 @@ bool cp_board_args_number(const char *text, uint32_t low, uint32_t fallback, uin
             return false;
         }
     }
-    *value = text == NULL ? fallback : number;
+    *value = number;
     return (bool)(text == NULL || (len > 0U && number >= low));
 }
 
@@ -100,7 +100,8 @@ bool cp_board_args_is_board(const char *path)
     return true;
 }
 
-bool cp_board_args_beside(const char *board, const char *suffix, char out[CP_PATH_CAP])
+bool cp_board_args_beside(const char *board, const char *suffix, // NOLINT(bugprone-easily-swappable-parameters)
+                          char out[CP_PATH_CAP])
 {
     CpText text;
     size_t len = text_length(board, (size_t)CP_PATH_CAP);

@@ -74,17 +74,23 @@ static bool add_words(CpToolCall *call, const char *words)
     return false;
 }
 
+static size_t length_of(const char *text, size_t cap)
+{
+    size_t len = 0U;
+    while (len < cap && text[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
 /* Copy a text for the report. A long text ends with "...", never in the middle
  * of a character. */
 static void show(char out[CP_NAME_CAP], const char *text)
 {
     static const char dots[] = "...";
     uint32_t code = 0U;
-    size_t total = 0U;
+    size_t total = length_of(text, (size_t)CP_NAME_CAP);
     size_t len = 0U;
-    while (total < (size_t)CP_NAME_CAP && text[total] != '\0') {
-        total++;
-    }
     size_t width = cp_utf8_next(text, total, &code);
     while (width > 0U && len + width + sizeof dots <= (size_t)CP_NAME_CAP) {
         for (size_t i = 0U; i < width; ++i) {
