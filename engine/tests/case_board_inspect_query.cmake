@@ -303,6 +303,10 @@ cp_json_assert_eq("${out}" "a${accents}..." "a cut name" "selection" "items" "it
 # A reference that occurs nine times, with UUIDs that KiCad does not write.
 cp_answer("${odd}" --part TWICE)
 cp_json_assert_eq("${out}" "9" "equal references" "selection" "matches")
+cp_json_length("${out}" count "selection" "uuids")
+if(count LESS 1 OR count GREATER 7)
+  cp_fail("${count} long UUIDs in a reply")
+endif()
 cp_json_get(value error "${out}" "selection" "uuids" 0)
 if(NOT value MATCHES "^[?]1.*[.][.][.]$")
   cp_fail("A UUID that is not UTF-8 is not replaced: ${value}")

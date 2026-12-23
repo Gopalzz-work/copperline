@@ -53,7 +53,7 @@ A question reads the board, builds an index in memory and writes one JSON docume
 | `--object <UUID>` | The object with this UUID |
 | `--list parts` | All parts. The other lists are `nets`, `layers` and `zones` |
 
-If the object is not on the board, the command succeeds with `"found": false`. If a UUID or a reference occurs more than one time, `matches` gives the number, and the answer describes the first object.
+If the object is not on the board, the command succeeds with `"found": false`. If a UUID or a reference occurs more than one time, `matches` gives the number, and the answer describes the first object. For a part, `uuids` has the UUIDs of the first eight parts, or of fewer parts if the UUIDs are very long. Use `--object` with one of them.
 
 A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is at most about 1,500 tokens. A byte of a character outside ASCII counts as two bytes, because such a character needs more tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes. Only a very long path of the board file can make a reply longer.
 
