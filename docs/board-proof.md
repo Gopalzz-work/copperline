@@ -138,6 +138,8 @@ The list `(layer ...)` of a rule has no effect for some layers, and KiCad gives 
 | `silk_clearance` | Uses the layer of the object near the silkscreen, not that of the silkscreen | `outer`, `"F.Cu"` |
 | `via_dangling`, `via_count` | Uses only the first layer of a via | None |
 
+KiCad does not use the list for `edge_clearance`, `hole_size` and `hole_to_hole`: such a rule counts for all layers. The result can then have a false `hidden` violation, for example with 0.5 mm for `inner` and 0.2 mm for `outer`. A violation is never missing for this reason.
+
 KiCad does not use these limits at all, so Copperline reports `rule_order` for them:
 
 - `solder_mask_sliver`.
@@ -169,6 +171,7 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
+| Two objects of the same net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`. | Not reported |
 | Two microvias | `hole_to_hole` | Not reported |
 | A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
 | A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
@@ -184,7 +187,7 @@ KiCad uses the constraints in this table to make the filled zones and the openin
 
 | Constraint | What can replace the value of a rule |
 | --- | --- |
-| `thermal_relief_gap`, `thermal_spoke_width`, `zone_connection` | The value of the pad or its footprint, or a later rule. A spoke is also not wider than its pad. |
+| `thermal_relief_gap`, `thermal_spoke_width`, `zone_connection` | The value of the pad, or a later rule. A spoke is also not wider than its pad. |
 | `solder_mask_expansion`, `solder_paste_abs_margin`, `solder_paste_rel_margin` | The value of the object or its footprint, or a later rule |
 
 KiCad checks only the number of the spokes of a pad, with `starved_thermal`. If the current needs a minimum width of a spoke, measure the filled copper.
