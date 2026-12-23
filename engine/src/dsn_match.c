@@ -618,8 +618,8 @@ static bool is_escaped(const char *text, size_t at)
 
 static CpDsnMatch match_expression(const char *pattern, const char *name, uint64_t *steps) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    /* The structure is small enough for the stack. */
-    Expression work;
+    /* The structure is too large for the stack. */
+    static Expression work;
     work.pattern = pattern;
     work.len = strlen(pattern);
     work.count = 0;

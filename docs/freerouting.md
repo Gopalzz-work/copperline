@@ -253,6 +253,17 @@ All sessions were accepted. No new track or via had a clearance, short circuit, 
 
 The limit of 60 s is too short for boards with more than about 80 connections.
 
+We also routed the 13 boards with their own tracks as the start. The router can change the unlocked ones.
+
+| Result | Boards |
+| --- | --- |
+| Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer`, `kit-dev-coldfire-xilinx_5213` |
+| Complete without the connections that a zone makes. KiCad has 2, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
+| Partial: 1 and 3 missing, in KiCad 1 and 6 | `pic_programmer`, `RoyalBlue54L-Feather` |
+| `router_timeout` after 60 s | `CM5_MINIMA_3`, `tinytapeout-demo` |
+
+The clearance errors that KiCad reports are where the unlocked tracks of the demonstration board already have them, with one exception. On `StickHub`, a track and a via have a space of 149.51 µm, and the rule is 150 µm. KiCad permits 0.5 µm less than the rule. The router has a grid of 0.1 µm, so the rounded space is 149.46 µm, and KiCad reports it. Thus an unlocked track that the router did not move can get such an error.
+
 ## What is not here
 
 | Missing | Waits for |
