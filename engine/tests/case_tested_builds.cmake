@@ -178,6 +178,15 @@ endif()
 cp_json_assert_off("${out}" "only the newer release, not selected"
   "toolchain" "available" ${only_idx} "selected")
 
+# No host can have this build: the older version with the newer release's commit.
+# So the reason is the same on each host.
+cp_prepare_project("${base}/recorded-crossed")
+string(REPLACE "${ubuntu}" "${official}" crossed "${record}")
+file(WRITE "${base}/recorded-crossed/copperline-toolchain.json" "${crossed}")
+cp_run_found("${base}/recorded-crossed" official)
+cp_expect_error("${res}" "${out}" "7" "environment" "recorded_missing"
+  "older version with the commit of the newer release")
+
 cp_snapshot("${base}/project" project_after)
 cp_assert_unchanged("${project_before}" "${project_after}"
   "tested builds project preservation")
