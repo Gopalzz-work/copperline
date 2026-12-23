@@ -1,0 +1,3 @@
+# copperline.variation-samples.v1 study=fnv1a64:0123456789abcdef bench=fnv1a64:0123456789abcdef requirements=fnv1a64:0123456789abcdef models=fnv1a64:0123456789abcdef design=fnv1a64:0123456789abcdef solver=ngspice%2042 generator=splitmix64-counter-1 engine=0.1.0 requested=1 executed=1 parameters=1
+sample,state,reason,measured,measured_unit,margin,margin_unit,C%2C1[nF]
+1,pass,none,-0.500000,mA,0.000000,mA,100.000000

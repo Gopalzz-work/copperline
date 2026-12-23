@@ -410,7 +410,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
-    engine/tests/fuzz_simulate.c)
+    engine/tests/fuzz_simulate.c engine/tests/fuzz_vary.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
   set_target_properties(copperline-fuzz-parser PROPERTIES
@@ -821,6 +821,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
   copperline_add_installed_case(installed_simulate_variation case_simulate_variation.cmake)
+  set_tests_properties(installed_simulate_variation PROPERTIES TIMEOUT 300)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -954,7 +955,8 @@ if(BUILD_TESTING)
       installed_schematic_real_local installed_schematic_real_check
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
       installed_schematic_real_kicad installed_part_evidence
-      installed_schematic installed_mcp installed_schematic_review)
+      installed_schematic installed_mcp installed_schematic_review
+      installed_simulate_variation)
     if(TEST ${_long_case})
       set_tests_properties(${_long_case} PROPERTIES COST 100)
     endif()
