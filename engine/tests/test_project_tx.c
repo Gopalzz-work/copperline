@@ -365,6 +365,13 @@ static void test_numbers(void)
           error.message);
     refused((bool)(make_plan() && apply(name)), "number", "limit_exceeded");
     project_is(&original, "number", "content");
+    /* Another checkpoint cannot get a number at the end of its undo. */
+    three_files();
+    check((bool)(make_plan() && apply(name)), "number", error.message);
+    make_dir(state, "0999");
+    refused(recover("0001"), "last number", "limit_exceeded");
+    check((bool)!cp_tx_is_pending(project), "last number", "open");
+    project_is(&wanted, "last number", "content");
 }
 
 /* What nine interrupted preparations leave. The old file in one of them stays. */

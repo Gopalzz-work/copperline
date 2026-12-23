@@ -80,18 +80,18 @@ The digest is a SHA-256 of: the source files, the reviews of the project with th
 | `preview_changed` | A file of the preview changed. |
 | `preview_incomplete`, `missing_preview` | A command stopped before the end, or there is no preview. |
 | `toolchain_changed` | A build of the preview is not installed, or has other libraries. |
-| `transaction_pending` | An earlier change of the project was interrupted. Recover it first with [`copperline tx`](transactions.md). This also stops a preview. |
+| `transaction_pending` | An earlier change of the project is not complete: it was interrupted, or it still runs. Recover it first with [`copperline tx`](transactions.md). This also stops a preview. |
 | `preview_open` | A KiCad editor has the project of the preview open. |
 | `project_open` | A KiCad editor has the project open. This also stops a preview. |
 | `upgrade_blocked` | The comparison is not complete, or it found a change of the design. |
 | `review_not_confirmed` | A `needs_review` preview without `--reviewed`. |
 | `board_incompatible` | A board has another format than the target, or the schematic needs a conversion. The preview gives this reason. |
-| `preview_exists`, `preview_in_use` | The place of the preview has other files, or somebody changed the old preview or has it open. |
-| `destination_exists`, `staging_exists` | The output exists, or a stopped adoption left its directory. |
+| `preview_exists`, `preview_in_use` | The place of the preview has other files, or the old preview was changed or is damaged, or somebody has it open. |
+| `destination_exists`, `staging_exists` | The output exists, or a stopped adoption left its directory. The report names it. |
 
 The copy gets its name in one step after all checks. A stopped command never leaves a partial project at that name. The copy has `copperline-toolchain.json` for the target, and `copperline-upgrade.json` with the relative path and the digest of the original, both toolchains and the digest of the preview.
 
-Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `<project>-backups/*.zip`) are not in the digests. A sheet with such a name is refused (`unsupported_sheet_name`).
+Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `<project>-backups/*.zip`) are not in the digests. The history of a project (`.history` of KiCad, and `.git`) is not in the digests, and the copy does not have it. It stays in the original. A sheet with such a name is refused (`unsupported_sheet_name`).
 
 ## The way back
 

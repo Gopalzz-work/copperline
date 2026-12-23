@@ -57,6 +57,7 @@ bool cp_tx_plan(const CpProjectFiles *before, const CpProjectFiles *after,
         return false;
     }
     plan->count = 0U;
+    good = cp_copy(plan->base, sizeof plan->base, before->digest);
     /* Both lists are in order, so one pass finds each difference. */
     while (good && (left < before->count || right < after->count)) {
         int order = left < before->count ? -1 : 1;
@@ -198,18 +199,41 @@ static bool check_dirs(CpTxRun *run, CpError *error)
     return true;
 }
 
-static bool open_checked(CpTxRun *run, const char *project, CpError *error)
+static bool refuse_unreadable(CpError *error)
 {
-    if (!cp_tx_run_open(run, project)) {
-        return refuse(error, CP_STATUS_INPUT, "unreadable_transaction",
-            "The project or its directory for transactions cannot be read.",
-            "Check the path and the rights. A link is not followed.");
-    }
+    return refuse(error, CP_STATUS_INPUT, "unreadable_transaction",
+        "The project or its directory for transactions cannot be read.",
+        "Check the path and the rights. A link is not followed.");
+}
+
+static bool refuse_pending(CpError *error)
+{
+    return refuse(error, CP_STATUS_GATE, "transaction_pending",
+        "A change of this project is not complete. It was interrupted, or another Copperline command still runs.",
+        "Run 'copperline tx <project>' to see the change, and follow its next step.");
+}
+
+static bool is_open(const CpTxRun *run)
+{
+    return (bool)(cp_tx_run_has_state(run)
+        && cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
+           != CP_ENTRY_NONE);
+}
+
+/* The end of each change and recovery needs a number. */
+static bool check_number(const CpTxRun *run, CpError *error)
+{
     return (bool)(!cp_tx_run_has_state(run)
         || cp_tx_next_number(run, NULL, NULL) > 0U
         || refuse(error, CP_STATUS_INPUT, "limit_exceeded",
             "The project has the maximum number of checkpoints.",
             "Move old checkpoints out of '<project>.copperline', and run the command again."));
+}
+
+static bool open_checked(CpTxRun *run, const char *project, CpError *error)
+{
+    return cp_tx_run_open(run, project) ? check_number(run, error)
+                                        : refuse_unreadable(error);
 }
 
 static bool lock_state(CpTxRun *run, CpError *error)
@@ -369,10 +393,24 @@ static bool roll_back(CpTxRun *run, CpError *error)
         "Close other programs that use the project, and run the command again.");
 }
 
-static bool apply_open(CpTxRun *run, const char *content, CpError *error)
+/* Another command can change the project before this one has the lock. */
+static bool check_again(const CpTxRun *run, const char *project, CpError *error)
+{
+    if (is_open(run)) {
+        return refuse_pending(error);
+    }
+    return (bool)(check_number(run, error) && read_current(project, error)
+        && (cp_text_is(current.digest, run->journal.plan.base)
+            || refuse(error, CP_STATUS_SCOPE, "project_changed",
+                "A file of the project changed after the preview.", renew)));
+}
+
+static bool apply_open(CpTxRun *run, const char *project, const char *content, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpError *error)
 {
     if (!check_dirs(run, error) || !check_writable(run, error)
         || !make_state(run, error) || !lock_state(run, error)
+        || !check_again(run, project, error)
         || !prepare(run, content, error)) {
         return false;
     }
@@ -389,9 +427,8 @@ bool cp_tx_apply(const char *project, const char *content,
         return false;
     }
     checkpoint[0] = '\0';
-    if (cp_tx_is_pending(project)) {
-        return refuse(error, CP_STATUS_GATE, "transaction_pending",
-            "An interrupted transaction waits for a recovery.", look);
+    if (!cp_tx_is_settled(project, error)) {
+        return false;
     }
     run->journal.plan = *plan;
     run->journal.dir_count = 0U;
@@ -406,7 +443,7 @@ bool cp_tx_apply(const char *project, const char *content,
         return false;
     }
     const bool good = (bool)(open_checked(run, project, error)
-                             && apply_open(run, content, error));
+                             && apply_open(run, project, content, error));
     if (good) {
         (void)cp_copy(checkpoint, CP_TX_NAME_CAP, run->name);
     }
@@ -422,12 +459,22 @@ bool cp_tx_is_pending(const char *project)
     if (project == NULL) {
         return false;
     }
-    const bool pending = (bool)(cp_tx_run_open(run, project)
-        && cp_tx_run_has_state(run)
-        && cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
-           != CP_ENTRY_NONE);
+    const bool pending = (bool)(cp_tx_run_open(run, project) && is_open(run));
     (void)cp_tx_run_close(run);
     return pending;
+}
+
+bool cp_tx_is_settled(const char *project, CpError *error)
+{
+    CpTxRun *run = &tx_run;
+    if (project == NULL || error == NULL) {
+        return false;
+    }
+    const bool read = cp_tx_run_open(run, project);
+    const bool pending = (bool)(read && is_open(run));
+    (void)cp_tx_run_close(run);
+    return read ? (bool)(!pending || refuse_pending(error))
+                : refuse_unreadable(error);
 }
 
 static void view_digest(const CpTxRun *run, CpTxView *view)
@@ -478,9 +525,7 @@ static bool open_named(CpTxRun *run, const char *project, const char *name, // N
             "Give a name from the list of 'copperline tx <project>', for example 0001.");
     }
     if (!cp_tx_run_open(run, project)) {
-        return refuse(error, CP_STATUS_INPUT, "unreadable_transaction",
-            "The project or its directory for transactions cannot be read.",
-            "Check the path and the rights. A link is not followed.");
+        return refuse_unreadable(error);
     }
     return (bool)(cp_tx_run_has_state(run)
         || refuse(error, CP_STATUS_INPUT, "no_transaction",
@@ -555,10 +600,7 @@ bool cp_tx_checkpoints(const char *project,
         describe(run, numbers[i], &list[i]);
     }
     (void)cp_tx_run_close(run);
-    return (bool)(good || refuse(error, CP_STATUS_INPUT,
-        "unreadable_transaction",
-        "The project or its directory for transactions cannot be read.",
-        "Check the path and the rights. A link is not followed."));
+    return (bool)(good || refuse_unreadable(error));
 }
 
 /* Recover */
@@ -572,10 +614,13 @@ static bool may_recover(const CpTxRun *run, const CpTxView *view,
             "The digest is not that of the current state of the transaction.",
             look);
     }
-    if (!open && cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
-                 != CP_ENTRY_NONE) {
-        return refuse(error, CP_STATUS_GATE, "transaction_pending",
-            "An interrupted transaction waits for a recovery.", look);
+    if (!open && is_open(run)) {
+        return refuse_pending(error);
+    }
+    /* The last checkpoint gets its own number again. */
+    if (cp_tx_number(view->name) != (unsigned)CP_TX_MAX_CHECKPOINTS
+        && !check_number(run, error)) {
+        return false;
     }
     return (bool)(open || !cp_text_is(view->state, "restored")
         || refuse(error, CP_STATUS_INPUT, "nothing_to_recover",

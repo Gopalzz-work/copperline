@@ -194,7 +194,7 @@ static bool show(const Arguments *a)
     }
     report.have_view = true;
     if (pending && !cp_text_is(view->name, "pending")) {
-        set_summary("An interrupted transaction is open. Recover it before the undo of a checkpoint. Checkpoints: ",
+        set_summary("A transaction is open. Recover it before the undo of a checkpoint. Checkpoints: ",
                     report.checkpoint_count, ".");
         set_next(a, NULL, NULL);
         return true;
@@ -205,7 +205,7 @@ static bool show(const Arguments *a)
         return true;
     }
     set_summary(pending
-        ? "A change was interrupted. A recovery puts the old files back. Files that stay for a review: "
+        ? "A change is not complete. If no other Copperline command runs, it was interrupted, and a recovery puts the old files back. Files that stay for a review: "
         : "An undo puts the old files of this checkpoint back. Files that stay for a review: ",
         view->unknown, ".");
     set_next(a, pending ? NULL : view->name, view->digest);

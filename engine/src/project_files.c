@@ -65,6 +65,12 @@ static bool is_backup(const char *name)
     return good;
 }
 
+bool cp_project_entry_is_history(const char *name)
+{
+    return (bool)(name != NULL && (cp_text_is(name, ".history")
+                                   || cp_text_is(name, ".git")));
+}
+
 bool cp_project_file_is_local(const char *name)
 {
     return (bool)(name != NULL
@@ -172,6 +178,9 @@ static bool add_entry(Walk *walk, CpProjectFiles *files, const char *root, // NO
         return refuse(error, "limit_exceeded",
                       "A path of the project is too long.");
     }
+    if (cp_project_entry_is_history(name)) {
+        return true;
+    }
     const CpEntryKind kind = cp_platform_entry_kind(path);
     if (kind == CP_ENTRY_LINK) {
         return refuse(error, "path_escape",
@@ -234,9 +243,9 @@ static void sort_files(CpProjectFiles *files)
     }
 }
 
-static char lower(char c)
+static int lower(char c)
 {
-    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 }
 
 /* A file system can ignore the case of letters. */

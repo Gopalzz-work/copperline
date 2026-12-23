@@ -10,8 +10,9 @@
 
 /* The files of a project directory with the SHA-256 of their bytes, sorted by
  * name. Files that only the KiCad window uses are not in the list: the local
- * state, the lock files, the footprint cache and the backups. They change
- * without a change of the design. */
+ * state, the lock files, the footprint cache and the backups. The history of the
+ * project (".history" of KiCad and ".git") is not in the list, and is not read.
+ * All these change without a change of the design. */
 typedef struct {
     char names[CP_MAX_TREE_FILES][CP_SHEET_FILE_CAP];
     char hashes[CP_MAX_TREE_FILES][CP_SHA256_CAP];
@@ -33,6 +34,9 @@ bool cp_project_files_have_sheets(const CpProjectFiles *files,
                                   const CpContext *context, CpError *error);
 /* The index of the file, or files->count. */
 size_t cp_project_files_find(const CpProjectFiles *files, const char *name);
+/* True for the name of the history of a project, relative to its directory. No
+ * command reads, copies or changes it. */
+bool cp_project_entry_is_history(const char *name);
 /* True for a file that only the KiCad window uses. */
 bool cp_project_file_is_local(const char *name);
 /* True for the lock file of an open KiCad editor, for example

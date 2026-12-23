@@ -44,6 +44,17 @@ function(cp_json_type out_var err_var json)
   set(${err_var} "${error}" PARENT_SCOPE)
 endfunction()
 
+# The history that KiCad and Git keep in a project. It has more directories than
+# a project can have.
+function(cp_write_history project text)
+  foreach(name IN ITEMS .history .git)
+    foreach(number RANGE 1 20)
+      file(MAKE_DIRECTORY "${project}/${name}/objects/${number}")
+      file(WRITE "${project}/${name}/objects/${number}/x.kicad_sch" "${text}\n")
+    endforeach()
+  endforeach()
+endfunction()
+
 # Change a file and give it its bytes again. On Windows, file(WRITE) changes the
 # line ends.
 function(cp_hold_file path)

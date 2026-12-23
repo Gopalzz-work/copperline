@@ -114,12 +114,7 @@ bool cp_eval_open(CpEval *e, CpEvalRevisionId id, const char *input)
 
 bool cp_eval_is_settled(CpEval *e)
 {
-    if (!cp_tx_is_pending(e->revisions[CP_REV_CURRENT].directory)) {
-        return true;
-    }
-    return cp_eval_refuse(e, CP_STATUS_GATE, "transaction_pending",
-        "An interrupted change of this project waits for a recovery.",
-        "Run 'copperline tx <project>' to see the change, and follow its next step.");
+    return cp_tx_is_settled(e->revisions[CP_REV_CURRENT].directory, &e->error);
 }
 
 bool cp_eval_read(CpEval *e, CpEvalRevisionId id, const char *name, char *text,

@@ -42,6 +42,9 @@ typedef struct {
     char kind[16];
     /* The digest of the confirmed preview. */
     char preview[CP_SHA256_CAP];
+    /* The digest of all files before the change. cp_tx_plan sets it, and only
+     * cp_tx_apply uses it. The journal does not have it. */
+    char base[CP_SHA256_CAP];
     CpTxEntry entries[CP_TX_MAX_ENTRIES];
     size_t count;
 } CpTxPlan;
@@ -85,9 +88,9 @@ bool cp_tx_plan(const CpProjectFiles *before, const CpProjectFiles *after,
                 CpTxPlan *plan, CpError *error);
 
 /* Apply the plan to the canonical project directory. content is the canonical
- * directory with the new files under the same names. Each current file must
- * have its hash of the plan, no KiCad editor can have the project open, and no
- * other transaction can be open. If a step fails, the files that this
+ * directory with the new files under the same names. All files of the project
+ * must be those of the plan, no KiCad editor can have the project open, and no
+ * other transaction can be open. This is checked again with the lock. If a step fails, the files that this
  * transaction moved go back. checkpoint gets the name of the finished
  * transaction. Two paths that differ only in the case of letters are refused,
  * because some file systems have one file for both. */
@@ -95,8 +98,11 @@ bool cp_tx_apply(const char *project, const char *content,
                  const CpTxPlan *plan, char checkpoint[CP_TX_NAME_CAP],
                  CpError *error);
 
-/* True when an interrupted transaction waits for a recovery. */
+/* True when a transaction is open. */
 bool cp_tx_is_pending(const char *project);
+/* False with an error when a transaction is open, or when the directory for the
+ * transactions cannot be read. */
+bool cp_tx_is_settled(const char *project, CpError *error);
 /* List the finished transactions by number. This writes nothing. */
 bool cp_tx_checkpoints(const char *project,
                        CpTxCheckpoint list[CP_TX_MAX_CHECKPOINTS],
