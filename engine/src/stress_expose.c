@@ -162,6 +162,21 @@ static bool pin_lost(const CpStressFault *f, int component, int net,
                   || cp_stress_opened(f, component, pin));
 }
 
+/* True when a load pin of the component has no supply. */
+static bool load_lost(const CpStressFault *f, int component)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    for (size_t i = 0U; i < r->graph.pin_count; ++i) {
+        const CpCircuitPin *pin = &r->graph.pins[i];
+        if ((int)pin->component_index == component
+            && r->pins[i].use == CP_RAIL_USE_LOAD
+            && pin_lost(f, component, pin->net_index, pin->number)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A powered driver must not feed a part that has lost its supply. */
 static void check_back_power(const Exposure *x)
 {
@@ -170,9 +185,15 @@ static void check_back_power(const Exposure *x)
     int port = rails->pins[x->pin].port;
     const CpRailDeclaration *d = port < 0 ? NULL : &rails->model.items[port];
     if (d == NULL || d->choice == (unsigned)CP_RAIL_PULL_UP
-        || d->other[0] == '\0' || f->nets[x->net].shorted
-        || !pin_lost(f, x->component, f->eval->facts->supply_net[x->pin],
-                     d->other)) {
+        || f->nets[x->net].shorted) {
+        return;
+    }
+    bool named = (bool)(d->other[0] != '\0');
+    bool lost = named
+        ? pin_lost(f, x->component, f->eval->facts->supply_net[x->pin],
+                   d->other)
+        : load_lost(f, x->component);
+    if (!lost) {
         return;
     }
     CpStressTrace trace;
@@ -189,6 +210,9 @@ static void check_back_power(const Exposure *x)
         return;
     }
     cp_stress_merge(&r->trace, &trace);
+    if (!named) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_SUPPLY_PIN, r->id);
+    }
     (void)cp_rail_read(&f->eval->rails, &used, port);
     good = (bool)(cp_rail_number(&f->eval->rails, &used, port,
                                  CP_RAIL_UNPOWERED_MAX, f->point,
@@ -217,8 +241,8 @@ static void check_lost(const Exposure *x)
     }
 }
 
-/* The part that starts the fault is not a load, and a clamp has its own
- * result. */
+/* A shorted part has failed. A part with an open pin or with a surge or a
+ * discharge on its pin must survive. A clamp has its own result. */
 static bool examined(const Exposure *x)
 {
     const CpStressFault *f = x->fault;
@@ -228,7 +252,9 @@ static bool examined(const Exposure *x)
         : CP_STRESS_NONE;
     bool clamp = (bool)(guard >= 0
                         && cp_stress_clamp_on(f, x->component, x->net));
-    return (bool)(x->component != f->component && !clamp
+    bool failed = (bool)(x->component == f->component
+                         && f->fault->choice == (unsigned)CP_STRESS_SHORT);
+    return (bool)(!failed && !clamp
                   && cp_stress_fitted(f->eval, x->component));
 }
 

@@ -54,40 +54,94 @@ static bool names_pin(const CpStressModel *m, const CpStressDeclaration *d,
     return false;
 }
 
-/* With a pin, the fault must name it. */
-static bool has_fault(const CpStressEval *e, int component, unsigned kind, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *pin)
+/* The fault names a pin of the list. */
+static bool names_one(const CpStressEval *e, const CpStressDeclaration *d,
+                      const CpRailSpan *pins)
 {
-    const CpStressModel *m = &e->facts->model;
-    for (size_t i = 0U; i < m->count; ++i) {
-        const CpStressDeclaration *d = &m->items[i];
-        if (d->kind == CP_STRESS_DECL_FAULT && d->choice == kind
-            && cp_stress_component(e, d, 0U) == component
-            && (pin == NULL || names_pin(m, d, pin))) {
+    for (size_t i = 0U; i < pins->count; ++i) {
+        if (names_pin(&e->facts->model, d,
+                      cp_rail_name(e->rails.facts, pins, i))) {
             return true;
         }
     }
     return false;
 }
 
-static void need_fault(const CpStressEval *e, int component, unsigned kind, // NOLINT(bugprone-easily-swappable-parameters)
-                       const char *pin)
+/* What a fault must have so that it covers an item. */
+typedef enum {
+    NEED_PIN = 0,     /* The pin. */
+    NEED_OUTPUT = 1,  /* An output pin of the source. */
+    NEED_THROUGH = 2, /* An input and an output pin. */
+    NEED_SERIES = 3,  /* An input or an output pin. */
+    NEED_RETURN = 4   /* A pin of the component on a return. */
+} NeedKind;
+
+typedef struct {
+    int component;
+    CpStressFaultKind fault;
+    NeedKind kind;
+    const char *pin; /* The pin, or the first output pin of the source. */
+    const CpRailDeclaration *source;
+} Need;
+
+/* With d the fault names a pin on a return. Without d the component has one. */
+static bool on_return(const CpStressEval *e, int component,
+                      const CpStressDeclaration *d)
 {
+    const CpRailFacts *f = e->rails.facts;
+    for (size_t i = 0U; i < f->graph.pin_count; ++i) {
+        const CpCircuitPin *pin = &f->graph.pins[i];
+        if ((int)pin->component_index == component && pin->net_index >= 0
+            && f->nets[pin->net_index].ret >= 0
+            && (d == NULL || names_pin(&e->facts->model, d, pin->number))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool covers(const CpStressEval *e, const Need *need,
+                   const CpStressDeclaration *d)
+{
+    const CpRailDeclaration *s = need->source;
+    switch (need->kind) {
+    case NEED_PIN: return names_pin(&e->facts->model, d, need->pin);
+    case NEED_OUTPUT: return names_one(e, d, &s->pins);
+    case NEED_THROUGH:
+        return (bool)(names_one(e, d, &s->pins)
+                      && names_one(e, d, &s->inputs));
+    case NEED_SERIES:
+        return (bool)(names_one(e, d, &s->pins)
+                      || names_one(e, d, &s->inputs));
+    case NEED_RETURN: return on_return(e, need->component, d);
+    default: return false;
+    }
+}
+
+static void need_fault(const CpStressEval *e, const Need *need)
+{
+    const CpStressModel *m = &e->facts->model;
     char subject[CP_RAIL_ID_CAP] = {0};
     CpText text;
-    const CpStressKey key = {"scope", cp_stress_fault_name(kind),
-        cp_stress_component_id(e, component), pin == NULL ? "" : pin,
+    const CpStressKey key = {"scope",
+        cp_stress_fault_name((unsigned)need->fault),
+        cp_stress_component_id(e, need->component), need->pin,
         CP_STRESS_NONE};
-    if (has_fault(e, component, kind, pin)) {
-        return;
+    for (size_t i = 0U; i < m->count; ++i) {
+        const CpStressDeclaration *d = &m->items[i];
+        if (d->kind == CP_STRESS_DECL_FAULT
+            && d->choice == (unsigned)need->fault
+            && cp_stress_component(e, d, 0U) == need->component
+            && covers(e, need, d)) {
+            return;
+        }
     }
     cp_text_init(&text, subject, sizeof subject);
     cp_text_add(&text, key.item);
-    if (pin != NULL) {
-        cp_text_char(&text, '.');
-        cp_text_add(&text, pin);
-    }
-    report_gap(e, &key, exclusion_of(e, component, kind),
+    cp_text_char(&text, '.');
+    cp_text_add(&text, need->pin);
+    report_gap(e, &key,
+               exclusion_of(e, need->component, (unsigned)need->fault),
                CP_STRESS_CODE_UNDECLARED_FAULT, subject);
 }
 
@@ -100,20 +154,97 @@ static void check_connector(const CpStressEval *e, int component)
         const CpCircuitPin *pin = &f->graph.pins[i];
         if ((int)pin->component_index == component && pin->net_index >= 0
             && f->nets[pin->net_index].ret < 0) {
-            need_fault(e, component, (unsigned)CP_STRESS_ESD, pin->number);
+            const Need need = {component, CP_STRESS_ESD, NEED_PIN,
+                               pin->number, NULL};
+            need_fault(e, &need);
         }
     }
 }
 
-static void check_source(const CpStressEval *e, int component, bool external)
+/* Networks */
+
+/* A resistor between two nets. */
+static bool resistor_between(const CpStressEval *e, int from, int to, // NOLINT(bugprone-easily-swappable-parameters)
+                             bool to_return)
 {
-    if (external) {
-        need_fault(e, component, (unsigned)CP_STRESS_REVERSE, NULL);
-        need_fault(e, component, (unsigned)CP_STRESS_SURGE, NULL);
+    const CpRailFacts *f = e->rails.facts;
+    for (size_t i = 0U; i < f->graph.component_count; ++i) {
+        int nets[2] = {CP_STRESS_NONE, CP_STRESS_NONE};
+        const CpCircuitComponent *c = &f->graph.components[i];
+        int part = e->facts->part_of[i];
+        bool resistor = (bool)(part >= 0
+            && e->facts->model.items[part].resistor.stated);
+        for (size_t k = 0U; k < c->statement_count; ++k) {
+            CpCircuitField field =
+                f->graph.statements[c->statement_start + k].field;
+            resistor = (bool)(resistor || field == CP_FIELD_RESISTANCE
+                              || field == CP_FIELD_DISPLAY_RESISTANCE);
+        }
+        if (!resistor || !cp_stress_fitted(e, (int)i)
+            || !cp_stress_two_nets(e, (int)i, nets)
+            || (nets[0] != from && nets[1] != from)) {
+            continue;
+        }
+        int other = nets[0] == from ? nets[1] : nets[0];
+        if (to_return ? (bool)(f->nets[other].ret >= 0)
+                      : (bool)(other == to)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A resistor from the output to a pin of the converter, and one from there to
+ * a return, set the output voltage. */
+static void check_feedback(const CpStressEval *e, int component, int out)
+{
+    const CpRailFacts *f = e->rails.facts;
+    for (size_t i = 0U; i < f->graph.pin_count; ++i) {
+        const CpCircuitPin *pin = &f->graph.pins[i];
+        int net = pin->net_index;
+        if ((int)pin->component_index != component || net < 0 || net == out
+            || f->nets[net].ret >= 0 || f->nets[net].rail >= 0
+            || cp_stress_feedback_of(e, CP_STRESS_NONE, net) >= 0
+            || !resistor_between(e, net, out, false)
+            || !resistor_between(e, net, CP_STRESS_NONE, true)) {
+            continue;
+        }
+        const char *id = cp_stress_component_id(e, component);
+        const CpStressKey key = {"scope", "network", id, pin->number,
+                                 CP_STRESS_NONE};
+        report_gap(e, &key, CP_STRESS_NONE,
+                   CP_STRESS_CODE_UNDECLARED_NETWORK, id);
+    }
+}
+
+/* Sources */
+
+/* Each source needs its own faults, also when one part has several. */
+static void check_source(const CpStressEval *e, int component, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *f = e->rails.facts;
+    const CpRailDeclaration *d = &f->model.items[index];
+    const char *pin = cp_rail_name(f, &d->pins, 0U);
+    if (d->choice == (unsigned)CP_RAIL_EXTERNAL) {
+        const Need reverse = {component, CP_STRESS_REVERSE, NEED_OUTPUT, pin,
+                              d};
+        const Need surge = {component, CP_STRESS_SURGE, NEED_OUTPUT, pin, d};
+        need_fault(e, &reverse);
+        need_fault(e, &surge);
         return;
     }
-    need_fault(e, component, (unsigned)CP_STRESS_OPEN, NULL);
-    need_fault(e, component, (unsigned)CP_STRESS_SHORT, NULL);
+    bool converter = (bool)(d->choice == (unsigned)CP_RAIL_LINEAR
+                            || d->choice == (unsigned)CP_RAIL_SWITCHING);
+    bool grounded = (bool)(converter && on_return(e, component, NULL));
+    const Need open = {component, CP_STRESS_OPEN,
+                       grounded ? NEED_RETURN : NEED_SERIES, pin, d};
+    const Need through = {component, CP_STRESS_SHORT, NEED_THROUGH, pin, d};
+    need_fault(e, &open);
+    need_fault(e, &through);
+    int out = cp_stress_net_of(e, component, pin);
+    if (converter && out >= 0) {
+        check_feedback(e, component, out);
+    }
 }
 
 void cp_stress_check_scope(const CpStressEval *e)
@@ -137,8 +268,7 @@ void cp_stress_check_scope(const CpStressEval *e)
         if (d->kind == CP_RAIL_DECL_CONNECTOR) {
             check_connector(e, component);
         } else {
-            check_source(e, component,
-                         (bool)(d->choice == (unsigned)CP_RAIL_EXTERNAL));
+            check_source(e, component, i);
         }
     }
 }

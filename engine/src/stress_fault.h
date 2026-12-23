@@ -36,7 +36,9 @@ typedef enum {
 
 void cp_stress_wave_init(CpStressWave *wave);
 bool cp_stress_is_return(const CpStressEval *e, int net);
-/* The level of a surge or of a discharge. */
+/* The larger distance of the two ends from zero. */
+int64_t cp_stress_magnitude(const CpStressRange *range);
+/* The level of a surge, or a discharge with both signs. */
 bool cp_stress_fault_level(const CpStressFault *f, CpStressTrace *trace,
                            CpStressRange *out);
 bool cp_stress_opened(const CpStressFault *f, int component, const char *pin);

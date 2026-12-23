@@ -336,7 +336,8 @@ static bool read_network(const CpStressReader *r, int node,
                          CpStressDeclaration *d)
 {
     static const char *const keys[] = {"id", "kind", "top", "bottom",
-        "reference", "output", "evidence", "review", NULL};
+        "reference", "output", "evidence", "review", "no_current", NULL};
+    CpRailSpan others = {0U, 0U};
     if (!cp_stress_known(r, node, keys) || !read_id(r, node, d)
         || !cp_stress_word(r, &(CpStressMember){node, keys[1],
                                                 CP_STRESS_NECESSARY},
@@ -346,9 +347,14 @@ static bool read_network(const CpStressReader *r, int node,
                                &d->components)
         || !cp_stress_add_name(r, &(CpStressMember){node, keys[3],
                                                     CP_STRESS_NECESSARY},
-                               &d->components)) {
+                               &d->components)
+        || !cp_stress_names(r, &(CpStressMember){node, "no_current",
+                                                 CP_STRESS_OPTIONAL},
+                            &others)) {
         return false;
     }
+    /* The names are directly after the two resistors. */
+    d->components.count += others.count;
     bool feedback = (bool)(d->choice == (unsigned)CP_STRESS_NETWORK_FEEDBACK);
     if (!feedback && cp_json_tree_member(r->tree, node, keys[4]) >= 0) {
         return cp_stress_fail(r, node, "conflicting_fields");
@@ -595,6 +601,25 @@ static bool duplicate(const CpStressModel *m, const CpStressDeclaration *d)
     return false;
 }
 
+/* Two protection declarations of one part must not apply to one fault. Two
+ * clamp ratings for different tests are not in conflict. */
+static bool competes(const CpStressModel *m, const CpStressDeclaration *d)
+{
+    for (size_t i = 0U; d->kind == CP_STRESS_DECL_PROTECTION && i < m->count;
+         ++i) {
+        const CpStressDeclaration *other = &m->items[i];
+        if (other->kind == d->kind && other->choice == d->choice
+            && (other->faults & d->faults) != 0U
+            && cp_text_is(cp_stress_name(m, &other->components, 0U),
+                          cp_stress_name(m, &d->components, 0U))
+            && (d->choice != (unsigned)CP_STRESS_CLAMP
+                || cp_text_is(other->standard, d->standard))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool read_declaration(const CpStressReader *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
                              CpStressDeclKind kind)
 {
@@ -611,6 +636,9 @@ static bool read_declaration(const CpStressReader *r, int node, // NOLINT(bugpro
     d->numbers.count = m->number_count - d->numbers.start;
     if (duplicate(m, d)) {
         return cp_stress_fail(r, node, "duplicate_id");
+    }
+    if (competes(m, d)) {
+        return cp_stress_fail(r, node, "duplicate_component");
     }
     d->hash = 14695981039346656037ULL;
     cp_part_digest_text(&d->hash, kind_names[kind]);

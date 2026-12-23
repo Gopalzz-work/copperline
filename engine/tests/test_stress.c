@@ -12,7 +12,7 @@
 #include "../src/stress_eval.h"
 #include "../src/text.h"
 
-enum { FILE_CAP = 65536, REPORT_CAP = 4194304, FILE_COUNT = 16, MAX_EDITS = 4,
+enum { FILE_CAP = 65536, REPORT_CAP = 4194304, FILE_COUNT = 16, MAX_EDITS = 6,
        MAX_EXPECTED = 4 };
 
 typedef enum { MODEL = 0, RAILS, PLAN, CIRCUIT, REQUIREMENTS, PARTS } FileId;
@@ -332,7 +332,9 @@ static const Expected g_nominal[] = {
     {"back_power:filter-open/c_u3.3/worst_case", PASS, "", "3.45 V", "0.15 V"},
     {"back_power:controller-supply-open/c_u2.3/worst_case", PASS, "", "3.4 V", "0.2 V"},
     {"short_circuit:logic-rail-short/c_c2/worst_case", PASS, "", "0.45 A", "0.15 A"},
-    {"scope:short/c_fb1", SKIP, "excluded", NULL, NULL}};
+    {"fault:regulator-return-open/c_u1.3/worst_case", PASS, "", "5.25 V", "0.75 V"},
+    {"fault:input-surge/c_j1.1/worst_case", SKIP, "not_exposed", NULL, NULL},
+    {"scope:short/c_fb1.2", SKIP, "excluded", NULL, NULL}};
 
 /* A path has the nets and the components by turns. */
 static void expect_path(TestState *state, const char *id, const char *expected)
@@ -372,6 +374,30 @@ static void test_nominal(TestState *state)
     expect_path(state, "fault:regulator-return-open/c_u2.4/worst_case",
                 "V5 c_u1 V3V3 c_r3 IRQ");
     expect_path(state, "fault:host-esd/c_u2.3/worst_case", "HOST_TX");
+}
+
+/* A result names each statement that it uses and does not verify. */
+static void test_assumptions(TestState *state)
+{
+    static const struct {
+        const char *id;
+        unsigned assumption;
+    } needed[] = {
+        {"fault:regulator-short/c_u2.1/worst_case", CP_STRESS_ASSUME_STATIC},
+        {"temperature:regulator/c_u1/worst_case", CP_STRESS_ASSUME_THERMAL_BOARD},
+        {"tolerance:logic-rail/worst_case", CP_STRESS_ASSUME_BIAS},
+        {"fault:input-surge/c_u4.1/worst_case", CP_STRESS_ASSUME_STATIC},
+        {"protection:input-surge/input-surge/worst_case", CP_STRESS_ASSUME_SURGE_CURRENT},
+        {"fault:regulator-return-open/c_u2.1/worst_case", CP_STRESS_ASSUME_UNREGULATED}};
+    (void)run_fixture(g_names[MODEL]);
+    for (size_t i = 0U; i < sizeof needed / sizeof needed[0]; ++i) {
+        const CpStressResult *r = find_result(needed[i].id);
+        check_cond(state, (bool)(r != NULL
+                                 && (r->trace.assumptions
+                                     & needed[i].assumption)
+                                    == needed[i].assumption),
+                   "assumption", needed[i].id);
+    }
 }
 
 static void test_variants(TestState *state)
@@ -515,7 +541,7 @@ static const Rule g_network_rules[] = {
      {{"tolerance:logic-rail/worst_case", FAIL, "network_not_connected", NULL, NULL}}},
     {"a divider",
      {{MODEL, "\"id\": \"logic-rail\"", "\"feedback\"", "\"divider\""},
-      {MODEL, "\"id\": \"logic-rail\"", "\"reference\"", "\"output\""}},
+      {MODEL, "\"id\": \"logic-rail\"", "\"reference\"", "\"no_current\": [\"c_u1\"], \"output\""}},
      {{"tolerance:logic-rail/worst_case", FAIL, "output_below_range", "0.722208963248 V", "-0.042791036752 V"}}}};
 
 static const Rule g_fault_rules[] = {
@@ -583,12 +609,12 @@ static const Rule g_effect_rules[] = {
      {{"short_circuit:logic-rail-short/c_c2/worst_case", OPEN, "no_current_limit", NULL, NULL}}},
     {"a short of a signal",
      {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_d2\""}},
-     {{"short_circuit:logic-rail-short/c_j1/worst_case", OPEN, "no_current_limit", NULL, NULL},
+     {{"short_circuit:logic-rail-short/c_j1.3/worst_case", OPEN, "no_current_limit", NULL, NULL},
       {"fault:logic-rail-short/c_u2.3/worst_case", SKIP, "signal_lost", NULL, NULL}}},
     {"a fault without a model",
      {{MODEL, "\"id\": \"polarity-open\"", "\"c_q1\", \"pins\": [\"3\"]", "\"c_d1\", \"pins\": [\"1\"]"}},
      {{"fault:polarity-open/worst_case", OPEN, "no_effect_model", NULL, NULL},
-      {"scope:open/c_q1", OPEN, "undeclared_fault", NULL, NULL}}},
+      {"scope:open/c_q1.3", OPEN, "undeclared_fault", NULL, NULL}}},
     {"a discharge on a return",
      {{MODEL, "\"id\": \"host-esd\", \"kind\"", "[\"3\"]", "[\"2\"]"}},
      {{"fault:host-esd/worst_case", SKIP, "return_net", NULL, NULL},
@@ -596,6 +622,186 @@ static const Rule g_effect_rules[] = {
     {"the bottom resistor of the feedback",
      {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_r2\""}},
      {{"fault:logic-rail-short/c_u2.1/worst_case", PASS, "", "5.25 V", "0.75 V"}}}};
+
+/* A resistor on another net for the power of a current. */
+static const Rule g_more_part_rules[] = {
+    {"the loss of a resistor from its current",
+     {{MODEL, "\"id\": \"r4\"", "\"from\": \"voltage\"", "\"from\": \"current\""},
+      {MODEL, "\"id\": \"r4\"", "\"current\": {\"not_relevant\": \"The power rating limits the current of a resistor\"}", "\"current\": {\"applied\": {\"cases\": [\"nominal\", \"worst_case\"], \"max\": 0.02, \"unit\": \"A\", \"evidence\": \"x\"}, \"limit\": {\"cases\": [\"nominal\", \"worst_case\"], \"max\": 0.03, \"unit\": \"A\", \"evidence\": \"x\"}, \"policy\": \"current\"}"}},
+     {{"power:r4/c_r4/worst_case", FAIL, "above_derated_limit", "0.122354127 W", "-0.022354127 W"},
+      {"current:r4/c_r4/worst_case", PASS, "", "0.02 A", "0.004 A"}}},
+    {"the loss from the voltage and the current",
+     {{MODEL, "\"id\": \"r4\"", "\"from\": \"voltage\"", "\"from\": \"voltage_and_current\""},
+      {MODEL, "\"id\": \"r4\"", "\"current\": {\"not_relevant\": \"The power rating limits the current of a resistor\"}", "\"current\": {\"applied\": {\"cases\": [\"nominal\", \"worst_case\"], \"max\": 0.01, \"unit\": \"A\", \"evidence\": \"x\"}, \"limit\": {\"cases\": [\"nominal\", \"worst_case\"], \"max\": 0.03, \"unit\": \"A\", \"evidence\": \"x\"}, \"policy\": \"current\"}"}},
+     {{"power:r4/c_r4/worst_case", PASS, "", "0.0525 W", "0.0475 W"}}},
+    {"no ambient temperature for the case",
+     {{MODEL, "\"environment\"", "\"cases\": [\"worst_case\"]", "\"cases\": [\"nominal\"]"},
+      {MODEL, "\"environment\"", "{\"cases\": [\"nominal\"], \"value\": 25, \"unit\": \"degC\", \"evidence\": \"Enclosure note, revision A\"},", ""}},
+     {{"temperature:driver/c_u4/worst_case", OPEN, "missing_number", NULL, NULL}}},
+    {"no reason",
+     {{MODEL, "\"id\": \"driver\"", "\"The rail check has the supply current\"", "\"\""}},
+     {{"current:driver/c_u4/worst_case", OPEN, "missing_reason", NULL, NULL}}},
+    {"no resistance",
+     {{MODEL, "\"id\": \"r2\", \"components\"", NULL, NULL}},
+     {{"tolerance:logic-rail/worst_case", OPEN, "missing_resistance", NULL, NULL}}},
+    {"a display resistance that is different",
+     {{CIRCUIT, "\"R4\"", "\"resistance\": 300", "\"resistance\": 300, \"display_resistance\": \"3k3\""}},
+     {{"power:r4/c_r4/worst_case", OPEN, "resistance_conflict", NULL, NULL}}},
+    {"a display resistance in another notation",
+     {{CIRCUIT, "\"R4\"", "\"resistance\": 300", "\"resistance\": 300, \"display_resistance\": \"0.3k\""}},
+     {{"power:r4/c_r4/worst_case", PASS, "", "0.093690986629 W", NULL}}},
+    {"a value of the plan that is different",
+     {{PLAN, "\"component\": \"c_r4\"", "\"component\": \"c_r4\"", "\"component\": \"c_r4\", \"value\": \"330\", \"overrides\": [{\"field\": \"resistance\", \"circuit\": \"300\", \"reason\": \"x\"}]"}},
+     {{"power:r4/c_r4/worst_case", OPEN, "resistance_conflict", NULL, NULL}}},
+    {"a value of the plan in place of the circuit",
+     {{PLAN, "\"component\": \"c_r4\"", "\"component\": \"c_r4\"", "\"component\": \"c_r4\", \"value\": \"300\", \"overrides\": [{\"field\": \"resistance\", \"circuit\": \"330\", \"reason\": \"x\"}]"},
+      {CIRCUIT, "\"R4\"", "\"resistance\": 300", "\"resistance\": 330"}},
+     {{"power:r4/c_r4/worst_case", PASS, "", "0.093690986629 W", NULL}}}};
+
+static const Rule g_more_network_rules[] = {
+    {"a stated output that starts above the source",
+     {{MODEL, "\"id\": \"logic-rail\"", "\"evidence\": \"Regulator page 6", "\"output\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 3.3, \"max\": 3.6, \"unit\": \"V\", \"evidence\": \"x\"}, \"evidence\": \"Regulator page 6"}},
+     {{"tolerance:logic-rail/worst_case", FAIL, "output_below_range", "3.243225864748 V", "-0.056774135252 V"}}},
+    {"another part on the tap",
+     {{CIRCUIT, "\"p_c1_1\"]", "n_v5", "n_fb"}},
+     {{"tolerance:logic-rail/worst_case", OPEN, "network_load", NULL, NULL}}},
+    {"another part on the tap without a current",
+     {{CIRCUIT, "\"p_c1_1\"]", "n_v5", "n_fb"},
+      {MODEL, "\"id\": \"logic-rail\"", "\"reference\"", "\"no_current\": [\"c_c1\"], \"reference\""}},
+     {{"tolerance:logic-rail/worst_case", PASS, "", "3.380254364358 V", NULL}}},
+    {"a divider with a part on its tap",
+     {{MODEL, "\"id\": \"logic-rail\"", "\"feedback\"", "\"divider\""},
+      {MODEL, "\"id\": \"logic-rail\"", "\"reference\"", "\"output\""}},
+     {{"tolerance:logic-rail/worst_case", OPEN, "network_load", NULL, NULL}}},
+    {"feedback resistors without a network",
+     {{MODEL, "\"id\": \"logic-rail\", \"kind\"", NULL, NULL}},
+     {{"scope:network/c_u1.4", OPEN, "undeclared_network", NULL, NULL}}}};
+
+static const Rule g_level_rules[] = {
+    {"a negative discharge",
+     {{MODEL, "\"id\": \"host-esd\", \"kind\"", "\"max\": 8", "\"min\": -8, \"max\": -8"}},
+     {{"protection:host-esd/host-esd/worst_case", PASS, "", "8000 V", "4000 V"},
+      {"fault:host-esd/c_u2.3/worst_case", PASS, "", "-0.4 V", "0.1 V"}}},
+    {"a negative discharge without a clamp",
+     {{MODEL, "\"id\": \"host-esd\", \"kind\"", "\"max\": 8", "\"min\": -8, \"max\": -8"},
+      {MODEL, "\"id\": \"host-esd\", \"component\"", NULL, NULL}},
+     {{"fault:host-esd/c_u2.3/worst_case", FAIL, "exposed", "-8000 V", "-7999.5 V"}}},
+    {"the larger side of a discharge",
+     {{MODEL, "\"id\": \"host-esd\", \"kind\"", "\"max\": 8", "\"min\": -15, \"max\": 8"}},
+     {{"protection:host-esd/host-esd/worst_case", FAIL, "protection_overloaded", "15000 V", "-3000 V"},
+      {"fault:host-esd/c_u2.3/worst_case", FAIL, "exposed", "-15000 V", "-14999.5 V"}}},
+    {"only a negative surge",
+     {{MODEL, "\"id\": \"input-surge\", \"kind\"", "\"max\": 48", "\"min\": -48, \"max\": -48"}},
+     {{"protection:input-surge/input-surge/worst_case", PASS, "", "24 A", "6 A"},
+      {"fault:input-surge/c_u1.1/worst_case", FAIL, "exposed", "-9.2 V", "-8.9 V"}}},
+    {"a clamp inside the normal voltage",
+     {{MODEL, "\"id\": \"input-surge\", \"component\"", "\"max\": 9.2", "\"max\": 5"}},
+     {{"fault:input-surge/c_u1.1/worst_case", OPEN, "clamp_below_supply", NULL, NULL}}},
+    {"a barrier that starts below zero",
+     {{MODEL, "\"id\": \"reverse-input\"", "\"min\": -20, \"max\": 0", "\"min\": -20, \"max\": -3"}},
+     {{"protection:input-reversed/reverse-input/worst_case", PASS, "", "-5.25 V", "14.75 V"},
+      {"fault:input-reversed/c_u4.1/worst_case", FAIL, "exposed", "-3 V", "-2.7 V"}}},
+    {"a barrier for a positive surge",
+     {{MODEL, "\"id\": \"input-surge\", \"component\"", NULL, NULL},
+      {MODEL, "\"id\": \"reverse-input\"", "[\"reverse_input\", \"esd\"]", "[\"surge\"]"},
+      {MODEL, "\"id\": \"reverse-input\"", "\"min\": -20, \"max\": 0", "\"min\": 11, \"max\": 60"},
+      {MODEL, "\"id\": \"reverse-input\"", "\"min\": -0.1, \"max\": 0", "\"min\": 0, \"max\": 0.1"}},
+     {{"protection:input-surge/reverse-input/worst_case", PASS, "", "48 V", "12 V"},
+      {"fault:input-surge/c_u1.1/worst_case", PASS, "", "11 V", "1 V"},
+      {"fault:input-surge/c_u4.1/worst_case", FAIL, "exposed", "11 V", "-1 V"}}},
+    {"a barrier for both signs",
+     {{MODEL, "\"id\": \"input-surge\", \"component\"", NULL, NULL},
+      {MODEL, "\"id\": \"reverse-input\"", "[\"reverse_input\", \"esd\"]", "[\"surge\"]"},
+      {MODEL, "\"id\": \"reverse-input\"", "\"min\": -20, \"max\": 0", "\"min\": -60, \"max\": 50"},
+      {MODEL, "\"id\": \"reverse-input\"", "\"min\": -0.1, \"max\": 0", "\"min\": -0.1, \"max\": 6"}},
+     {{"protection:input-surge/reverse-input/worst_case", PASS, "", "48 V", "2 V"},
+      {"fault:input-surge/c_u4.1/worst_case", PASS, "", "-0.1 V", "0.2 V"}}}};
+
+static const Rule g_path_rules[] = {
+    {"the struck part itself",
+     {{MODEL, "\"id\": \"regulator-output\"", "\"max\": 6", "\"max\": 5"}},
+     {{"fault:regulator-return-open/c_u1.3/worst_case", FAIL, "exposed", "5.25 V", "-0.25 V"}}},
+    {"a negative supply on a pulled-up signal",
+     {{MODEL, "\"id\": \"reverse-input\"", NULL, NULL}},
+     {{"fault:input-reversed/c_u2.4/worst_case", FAIL, "exposed", "-5.25 V", "-4.75 V"},
+      {"fault:input-reversed/c_u3.3/worst_case", FAIL, "exposed", "-5.25 V", NULL}}},
+    {"a discharge behind the converter",
+     {{MODEL, "\"id\": \"host-esd\", \"kind\"", "\"c_j1\", \"pins\": [\"3\"]", "\"c_u3\", \"pins\": [\"1\"]"}},
+     {{"fault:host-esd/c_u3.1/worst_case", FAIL, "exposed", "-8000 V", NULL},
+      {"fault:host-esd/c_u2.1/worst_case", FAIL, "exposed", "-8000 V", NULL},
+      {"fault:host-esd/c_u1.3/worst_case", FAIL, "exposed", "-8000 V", NULL},
+      {"fault:host-esd/c_u4.1/worst_case", FAIL, "exposed", "-8000 V", NULL}}},
+    {"the feedback pin is open",
+     {{MODEL, "\"id\": \"feedback-open\"", "\"c_r1\", \"pins\": [\"1\"]", "\"c_u1\", \"pins\": [\"4\"]"}},
+     {{"fault:feedback-open/c_u2.1/worst_case", PASS, "", "5.25 V", "0.75 V"}}},
+    {"a short from the input to the tap",
+     {{MODEL, "\"id\": \"feedback-open\"", "\"kind\": \"open\", \"component\": \"c_r1\", \"pins\": [\"1\"]", "\"kind\": \"short\", \"component\": \"c_c1\", \"pins\": [\"1\", \"2\"]"},
+      {CIRCUIT, "\"p_c1_2\"]", "n_gnd", "n_fb"}},
+     {{"fault:feedback-open/c_u1.4/worst_case", PASS, "", "5.25 V", "0.75 V"},
+      {"fault:feedback-open/c_u2.1/worst_case", PASS, "", "5.25 V", "0.75 V"}}},
+    {"a pull-up without its supply",
+     {{RAILS, "\"id\": \"irq-pull-up\"", "\"supply_pin\": \"1\", ", ""}},
+     {{"fault:regulator-return-open/c_u2.4/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"an input without its supply",
+     {{RAILS, "\"id\": \"controller-rx\"", "\"supply_pin\": \"1\", ", ""}},
+     {{"back_power:controller-supply-open/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"two outputs on one short",
+     {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\", \"pins\": [\"1\", \"2\"]", "\"c_u2\", \"pins\": [\"3\", \"4\"]"}},
+     {{"short_circuit:logic-rail-short/c_j1.3/worst_case", OPEN, "no_current_limit", NULL, NULL},
+      {"short_circuit:logic-rail-short/c_u3.3/worst_case", OPEN, "no_current_limit", NULL, NULL}}},
+    {"two supplies on one short",
+     {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_c2\""},
+      {CIRCUIT, "\"p_c2_2\"]", "n_gnd", "n_vin"}},
+     {{"short_circuit:logic-rail-short/c_c2/worst_case", OPEN, "no_effect_model", NULL, NULL}}},
+    {"a clamp for two nets",
+     {{MODEL, "\"id\": \"input-surge\", \"component\"", "\"c_d1\"", "\"c_u3\""},
+      {MODEL, "\"id\": \"input-surge\", \"component\"", "{\"cases\": [\"nominal\", \"worst_case\"], \"rating\": {\"list\": \"absolute_maximum\", \"parameter\": \"peak pulse current\", \"conditions\": \"SYN-SURGE-1 pulse\"}}", "{\"cases\": [\"nominal\", \"worst_case\"], \"max\": 30, \"unit\": \"A\", \"evidence\": \"x\"}"}},
+     {{"protection:input-surge/input-surge/worst_case", PASS, "", "24 A", "6 A"},
+      {"protection:input-surge/input-surge.V3V3A/worst_case", PASS, "", "24 A", "6 A"},
+      {"fault:input-surge/c_u4.1/worst_case", FAIL, "exposed", "48 V", "-38 V"}}}};
+
+/* The roles of the pins that give a signal. */
+static const Rule g_driver_rules[] = {
+    {"a three-state output on one short",
+     {{RAILS, "\"id\": \"host-tx\"", "\"output\"", "\"tri_state\""},
+      {MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\"", "\"c_d2\""}},
+     {{"short_circuit:logic-rail-short/c_j1.3/worst_case", OPEN, "no_current_limit", NULL, NULL}}},
+    {"a three-state output without the supply of the input",
+     {{RAILS, "\"id\": \"host-tx\"", "\"output\"", "\"tri_state\""},
+      {RAILS, "\"id\": \"host-tx\"", "\"max\": 3.4", "\"max\": 3.7"}},
+     {{"back_power:controller-supply-open/c_u2.3/worst_case", FAIL, "back_power", "3.7 V", "-0.1 V"}}},
+    {"an open drain that is shorted to a return",
+     {{MODEL, "\"id\": \"logic-rail-short\"", "\"c_c2\", \"pins\": [\"1\", \"2\"]", "\"c_u2\", \"pins\": [\"2\", \"4\"]"}},
+     {{"fault:logic-rail-short/c_u3.3/worst_case", SKIP, "signal_lost", NULL, NULL}}},
+    {"the pins of a voltage in the other order",
+     {{MODEL, "\"id\": \"polarity\"", "[\"1\", \"2\"]", "[\"2\", \"1\"]"}},
+     {{"voltage:polarity/c_q1/worst_case", PASS, "", "5.25 V", "3.15 V"}}},
+    {"the lowest voltage of the other pin",
+     {{MODEL, "\"id\": \"polarity\"", "[\"1\", \"2\"]", "[\"1\", \"3\"]"}},
+     {{"voltage:polarity/c_q1/worst_case", PASS, "", NULL, NULL}}},
+    {"the ambient range starts too high",
+     {{MODEL, "\"environment\"", "\"min\": -20", "\"min\": -10"}},
+     {{"ambient:PWR-01/worst_case", FAIL, "ambient_range_too_small", "-10 degC", "-10 degC"}}},
+    {"a negative supply on one of two pull-ups",
+     {{MODEL, "\"id\": \"reverse-input\"", NULL, NULL},
+      {RAILS, "\"id\": \"irq-pull-up\"", "\"c_r3\"", "\"c_r3\""},
+      {CIRCUIT, "\"p_r3_1\"]", "n_v3v3", "n_v5"}},
+     {{"fault:input-reversed/c_u2.4/worst_case", FAIL, "exposed", "-5.25 V", "-4.75 V"}}}};
+
+static const Rule g_scope_rules[] = {
+    {"a short that is not through the regulator",
+     {{MODEL, "\"id\": \"regulator-short\"", "[\"1\", \"3\"]", "[\"3\", \"4\"]"}},
+     {{"scope:short/c_u1.3", OPEN, "undeclared_fault", NULL, NULL}}},
+    {"a second source in one part",
+     {{RAILS, "\"id\": \"ldo\"", "\"id\": \"ldo\"", "\"id\": \"second\", \"component\": \"c_u1\", \"kind\": \"external\", \"pins\": [\"4\"], \"evidence\": \"x\"}, {\"id\": \"ldo\""}},
+     {{"scope:surge/c_u1.4", OPEN, "undeclared_fault", NULL, NULL},
+      {"scope:reverse_input/c_u1.4", OPEN, "undeclared_fault", NULL, NULL}}},
+    {"an open pin that is not the return",
+     {{MODEL, "\"id\": \"regulator-return-open\"", "[\"2\"]", "[\"3\"]"}},
+     {{"scope:open/c_u1.3", OPEN, "undeclared_fault", NULL, NULL}}},
+    {"no surge on the supply contact",
+     {{MODEL, "\"id\": \"input-surge\", \"kind\"", "[\"1\"]", "[\"3\"]"}},
+     {{"scope:surge/c_j1.1", OPEN, "undeclared_fault", NULL, NULL}}}};
 
 static void test_rules(TestState *state, const Rule *rules, size_t count)
 {
@@ -651,15 +857,15 @@ static const Refusal g_refusals[] = {
     {{MODEL, "\"id\": \"regulator\"", "\"K/W\"", "\"W\""}, NULL},
     {{MODEL, "\"id\": \"connector\", \"components\"", "\"not_relevant\"", "\"limit\": 1, \"not_relevant\""}, "unsupported_field"},
     {{MODEL, "\"schema\"", "{", "["}, "invalid_json"},
+    {{MODEL, "\"id\": \"input-esd\", \"component\"", "[\"esd\"], \"standard\": \"SYN-ESD-1, contact\"", "[\"esd\", \"surge\"], \"standard\": \"SYN-SURGE-1, level 2\""}, "duplicate_component"},
+    {{MODEL, "\"id\": \"logic-rail\"", "\"reference\"", "\"no_current\": [\"c_none\"], \"reference\""}, "unknown_component"},
     {{RAILS, "\"id\": \"ldo\"", "\"c_u1\"", "\"c_u9\""}, "unknown_component"},
     {{MODEL, "\"id\": \"filter\", \"components\": [\"c_fb1\"], \"pins\"", "\"not_exposed\": \"A ferrite has no voltage limit to a return\", ", ""}, "conflicting_fields"}};
 
 static void test_refusals(TestState *state)
 {
     for (size_t i = 0U; i < sizeof g_refusals / sizeof g_refusals[0]; ++i) {
-        const Edit edits[MAX_EDITS] = {g_refusals[i].edit,
-            {MODEL, NULL, NULL, NULL}, {MODEL, NULL, NULL, NULL},
-            {MODEL, NULL, NULL, NULL}};
+        const Edit edits[MAX_EDITS] = {g_refusals[i].edit};
         const char *label = g_refusals[i].reason == NULL
             ? "refusal" : g_refusals[i].reason;
         CpStatus status = run_edited(state, label, edits);
@@ -805,6 +1011,21 @@ static void test_math(TestState *state)
     check_cond(state, (bool)(cp_stress_power_vi(3000000000000, 7000000000000,
                                                 &out)
                              && out == 21000000000000), "power", "vi");
+    static const CpStressPoint wide[2] = {{INT64_MIN, 100}, {INT64_MAX, 0}};
+    const CpStressRange middle = {0, 0};
+    check_cond(state, (bool)!cp_stress_curve_limit(wide, 2U, &middle, &out),
+               "curve", "a temperature span outside the integer range");
+    /* An inexact loss rounds up, and an inexact limit rounds down. */
+    static const CpStressPoint rise[2] = {{0, 0}, {3, 1}};
+    static const CpStressPoint fall[2] = {{0, 1}, {3, 0}};
+    const CpStressRange third = {1, 1};
+    int64_t small[4] = {0, 0, -1, -1};
+    check_cond(state, (bool)(cp_stress_power_i2r(1, 1, &small[0])
+        && cp_stress_power_v2r(1, 3000000000000, &small[1])
+        && cp_stress_curve_limit(rise, 2U, &third, &small[2])
+        && cp_stress_curve_limit(fall, 2U, &third, &small[3])
+        && small[0] == 1 && small[1] == 1 && small[2] == 0 && small[3] == 0),
+        "rounding", "a value rounds in favor of the part");
     check_cond(state, (bool)(!cp_stress_power_vi(INT64_MAX, INT64_MAX, &out)
         && !cp_stress_power_v2r(1, 0, &out)), "power", "overflow");
     check_cond(state, (bool)(cp_stress_format(-1500000, CP_DIM_TEMPERATURE,
@@ -919,6 +1140,7 @@ int main(int argc, char **argv)
     if (prepare(&state, argv[1])) {
         test_nominal(&state);
         test_variants(&state);
+        test_assumptions(&state);
         test_rules(&state, g_part_rules,
                    sizeof g_part_rules / sizeof g_part_rules[0]);
         test_rules(&state, g_network_rules,
@@ -927,6 +1149,18 @@ int main(int argc, char **argv)
                    sizeof g_fault_rules / sizeof g_fault_rules[0]);
         test_rules(&state, g_effect_rules,
                    sizeof g_effect_rules / sizeof g_effect_rules[0]);
+        test_rules(&state, g_more_part_rules,
+                   sizeof g_more_part_rules / sizeof g_more_part_rules[0]);
+        test_rules(&state, g_more_network_rules,
+                   sizeof g_more_network_rules / sizeof g_more_network_rules[0]);
+        test_rules(&state, g_level_rules,
+                   sizeof g_level_rules / sizeof g_level_rules[0]);
+        test_rules(&state, g_path_rules,
+                   sizeof g_path_rules / sizeof g_path_rules[0]);
+        test_rules(&state, g_driver_rules,
+                   sizeof g_driver_rules / sizeof g_driver_rules[0]);
+        test_rules(&state, g_scope_rules,
+                   sizeof g_scope_rules / sizeof g_scope_rules[0]);
         test_refusals(&state);
         test_reviews(&state);
         test_empty(&state);

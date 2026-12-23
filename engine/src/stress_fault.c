@@ -27,13 +27,16 @@ bool cp_stress_fault_level(const CpStressFault *f, CpStressTrace *trace,
     const CpStressAsk ask = {f->index, CP_STRESS_SLOT_LEVEL, f->point,
                              CP_RAIL_NEED_HIGH};
     bool good = cp_stress_number(f->eval, trace, &ask, &level, &at);
-    *out = (CpStressRange){0, level.high};
-    if (f->fault->choice == (unsigned)CP_STRESS_ESD) {
-        out->low = -level.high;
-    } else if (at >= 0 && f->eval->facts->model.numbers[at].has_low
-               && level.low < 0) {
-        out->low = level.low;
+    if (at < 0 || !f->eval->facts->model.numbers[at].has_low) {
+        level.low = level.high;
     }
+    if (f->fault->choice == (unsigned)CP_STRESS_ESD) {
+        int64_t size = cp_stress_magnitude(&level);
+        *out = (CpStressRange){-size, size};
+        return good;
+    }
+    out->low = level.low < 0 ? level.low : 0;
+    out->high = level.high > 0 ? level.high : 0;
     return good;
 }
 
@@ -222,6 +225,40 @@ static bool lose_output(const CpStressFault *f, int source)
     return true;
 }
 
+/* The next source of the rail model in the component, or CP_STRESS_NONE. */
+static int source_after(const CpStressFault *f, size_t first)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    for (size_t i = first; i < r->model.count; ++i) {
+        const CpRailDeclaration *d = &r->model.items[i];
+        if (d->kind == CP_RAIL_DECL_SOURCE
+            && cp_rail_component(r, cp_rail_name(r, &d->components, 0U))
+                == f->component) {
+            return (int)i;
+        }
+    }
+    return CP_STRESS_NONE;
+}
+
+/* Each source of the component loses its return. */
+static bool lose_return(const CpStressFault *f)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    bool good = true;
+    int source = source_after(f, 0U);
+    if (source < 0) {
+        return false;
+    }
+    while (source >= 0) {
+        bool external = (bool)(r->model.items[source].choice
+                               == (unsigned)CP_RAIL_EXTERNAL);
+        good = (bool)((external ? lose_output(f, source)
+                                : unregulated(f, source)) && good);
+        source = source_after(f, (size_t)source + 1U);
+    }
+    return good;
+}
+
 /* An open signal pin leaves its net without a signal. */
 static bool seed_open_pin(const CpStressFault *f, size_t index)
 {
@@ -231,12 +268,17 @@ static bool seed_open_pin(const CpStressFault *f, size_t index)
     if (pin < 0 || net < 0) {
         return false;
     }
+    /* A resistor of a feedback network, or the feedback pin of the source. */
+    int feedback = cp_stress_feedback_of(f->eval, f->component,
+        source_after(f, 0U) >= 0 ? net : CP_STRESS_NONE);
+    if (feedback >= 0) {
+        return unregulated(f, feedback);
+    }
     if (r->pins[pin].use == CP_RAIL_USE_OUTPUT
         || r->pins[pin].use == CP_RAIL_USE_INPUT) {
         return lose_output(f, r->pins[pin].supply_owner);
     }
-    if (r->pins[pin].use == CP_RAIL_USE_LOAD
-        && cp_stress_feedback_of(f->eval, f->component, CP_STRESS_NONE) < 0) {
+    if (r->pins[pin].use == CP_RAIL_USE_LOAD) {
         /* A capacitor or a clamp takes no load current, and Copperline does
          * not know what the circuit loses without it. */
         return (bool)(r->model.items[r->pins[pin].supply_owner].reason[0]
@@ -249,18 +291,7 @@ static bool seed_open_pin(const CpStressFault *f, size_t index)
         strike(f, net, &wave);
         return true;
     }
-    int source = f->eval->facts->source_of[f->component];
-    bool ground = cp_stress_is_return(f->eval, net);
-    if (source >= 0 && ground
-        && r->model.items[source].choice == (unsigned)CP_RAIL_EXTERNAL) {
-        return lose_output(f, source);
-    }
-    int feedback = cp_stress_feedback_of(f->eval, f->component,
-                                         source >= 0 ? net : CP_STRESS_NONE);
-    if (feedback >= 0) {
-        return unregulated(f, feedback);
-    }
-    return (bool)(source >= 0 && ground && unregulated(f, source));
+    return (bool)(cp_stress_is_return(f->eval, net) && lose_return(f));
 }
 
 /* Two nets of a short have the range of both. */
@@ -283,6 +314,27 @@ static bool seed_union(const CpStressFault *f, const int nets[2])
     return true;
 }
 
+/* A tap that is connected to another net gets the voltage of that net. */
+static void raise_tap(const CpStressFault *f, const int nets[2])
+{
+    if (cp_stress_feedback_of(f->eval, f->component, CP_STRESS_NONE) >= 0) {
+        return;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        int other = nets[1U - i];
+        CpStressWave wave;
+        if (cp_stress_is_return(f->eval, other)
+            || cp_stress_feedback_of(f->eval, CP_STRESS_NONE, nets[i]) < 0) {
+            continue;
+        }
+        cp_stress_wave_init(&wave);
+        (void)cp_stress_net_range(f->eval, &wave.trace, other, f->point,
+                                  &wave.range);
+        wave.stressed = true;
+        strike(f, nets[i], &wave);
+    }
+}
+
 static bool seed_short(const CpStressFault *f)
 {
     const int nets[2] = {pin_net(f, 0U), pin_net(f, 1U)};
@@ -298,6 +350,7 @@ static bool seed_short(const CpStressFault *f)
         source = cp_stress_feedback_of(f->eval, f->component, nets[1]);
     }
     if (source >= 0) {
+        raise_tap(f, nets);
         return unregulated(f, source);
     }
     if (!ground[0] && !ground[1]) {
@@ -330,17 +383,17 @@ bool cp_stress_seed(const CpStressFault *f)
 
 /* Sources */
 
-/* A converter keeps the fault from its output only if its own input pins
- * survive the voltage. */
+/* A converter keeps the fault from its other side only if its own pins on the
+ * net survive the voltage. */
 static CpStressGuard contains(const CpStressFault *f, int source, int net, // NOLINT(bugprone-easily-swappable-parameters)
-                              CpStressTrace *trace)
+                              const CpRailSpan *pins, CpStressTrace *trace)
 {
     const CpRailFacts *r = f->eval->rails.facts;
     const CpRailDeclaration *d = &r->model.items[source];
     int component = cp_rail_component(r, cp_rail_name(r, &d->components, 0U));
     CpStressGuard state = CP_STRESS_GUARD_HOLDS;
-    for (size_t i = 0U; i < d->inputs.count; ++i) {
-        const char *name = cp_rail_name(r, &d->inputs, i);
+    for (size_t i = 0U; i < pins->count; ++i) {
+        const char *name = cp_rail_name(r, pins, i);
         int pin = cp_rail_pin(r, component, name);
         int index = pin < 0 ? CP_STRESS_NONE : f->eval->facts->withstand_of[pin];
         CpStressRange survives = {0, 0};
@@ -373,13 +426,40 @@ static void through_converter(const CpStressFault *f, int source, int net, // NO
     if (!wave->stressed) {
         return;
     }
-    if (contains(f, source, net, &wave->trace) == CP_STRESS_GUARD_HOLDS) {
+    const CpRailSpan *pins =
+        &f->eval->rails.facts->model.items[source].inputs;
+    if (contains(f, source, net, pins, &wave->trace)
+        == CP_STRESS_GUARD_HOLDS) {
         wave->stressed = false;
         return;
     }
     wave->trace.assumptions |= (unsigned)CP_STRESS_ASSUME_CONVERTER_FAILS;
     wave->range.low = wave->range.low < 0 ? wave->range.low : 0;
     wave->range.high = wave->range.high > 0 ? wave->range.high : 0;
+}
+
+/* A voltage on the output that is above the input goes to the input. A failed
+ * converter also takes a negative voltage there. */
+static void back_converter(const CpStressFault *f, int source, // NOLINT(bugprone-easily-swappable-parameters)
+                           const int nets[2], CpStressWave *wave)
+{
+    const CpRailSpan *pins = &f->eval->rails.facts->model.items[source].pins;
+    CpStressRange normal = {0, 0};
+    CpStressGuard state = contains(f, source, nets[1], pins, &wave->trace);
+    bool known = cp_stress_net_range(f->eval, &wave->trace, nets[0], f->point,
+                                     &normal);
+    wave->lost = false;
+    wave->trace.assumptions |= (unsigned)CP_STRESS_ASSUME_REVERSE_PATH;
+    if (known && wave->range.high <= normal.high
+        && (state == CP_STRESS_GUARD_HOLDS || wave->range.low >= 0)) {
+        wave->stressed = false;
+        return;
+    }
+    bool negative = (bool)(state != CP_STRESS_GUARD_HOLDS
+                           && wave->range.low < normal.low);
+    wave->range.low = negative ? wave->range.low : normal.low;
+    wave->range.high = wave->range.high > normal.high ? wave->range.high
+                                                      : normal.high;
 }
 
 /* Take what is on a net to the other side of a part. */
@@ -424,6 +504,12 @@ static bool through_source(const CpStressFault *f, int source)
             cp_stress_barrier_wave(f, component, &wave);
         }
         changed = cp_stress_admit(f, out, &wave);
+    }
+    if (converter && f->nets[out].stressed && f->nets[out].from != in) {
+        const int nets[2] = {in, out};
+        leave(f, out, component, &wave);
+        back_converter(f, source, nets, &wave);
+        changed = (bool)(cp_stress_admit(f, in, &wave) || changed);
     }
     if (!converter && f->nets[out].affected && f->nets[out].from != in) {
         leave(f, out, component, &wave);
@@ -471,48 +557,82 @@ static bool through_part(const CpStressFault *f, int component)
     return changed;
 }
 
-/* The stressed supply of a pin that drives the net, or CP_STRESS_NONE. */
-static int raised_supply(const CpStressFault *f, int net, int *component)
+/* The stressed net of a load pin of the component, or CP_STRESS_NONE. */
+static int stressed_load(const CpStressFault *f, int component)
 {
     const CpRailFacts *r = f->eval->rails.facts;
-    for (size_t i = 0U; i < (size_t)r->graph.nets[net].pin_count; ++i) {
-        int pin = cp_circuit_net_pin(&r->graph, (size_t)net, i);
-        int port = pin < 0 ? CP_STRESS_NONE : r->pins[pin].port;
-        if (port < 0 || !cp_stress_drives_high(&r->model.items[port])) {
-            continue;
-        }
-        int supply = f->eval->facts->supply_net[pin];
-        *component = (int)r->graph.pins[pin].component_index;
-        if (supply >= 0 && supply != net && f->nets[supply].stressed) {
-            return supply;
+    for (size_t i = 0U; i < r->graph.pin_count; ++i) {
+        int net = r->graph.pins[i].net_index;
+        if ((int)r->graph.pins[i].component_index == component && net >= 0
+            && r->pins[i].use == CP_RAIL_USE_LOAD && f->nets[net].stressed) {
+            return net;
         }
     }
     return CP_STRESS_NONE;
 }
 
-/* A driver or a pull-up on a raised supply raises its signal. */
+/* One pin that drives the net from a stressed supply. The first one gives the
+ * path. */
+static void raise_from(const CpStressFault *f, int pin, CpStressWave *wave)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    int component = (int)r->graph.pins[pin].component_index;
+    int supply = f->eval->facts->supply_net[pin];
+    if (!cp_stress_fitted(f->eval, component)) {
+        return;
+    }
+    if (supply < 0) {
+        supply = stressed_load(f, component);
+        if (supply < 0) {
+            return;
+        }
+        cp_stress_block(&wave->trace, CP_STRESS_CODE_SUPPLY_PIN,
+                        cp_stress_component_id(f->eval, component));
+        wave->range.high = f->nets[supply].high > wave->range.high
+            ? f->nets[supply].high : wave->range.high;
+    }
+    if (!f->nets[supply].stressed) {
+        return;
+    }
+    if (!wave->stressed) {
+        wave->from = supply;
+        wave->via = component;
+    }
+    wave->stressed = true;
+    wave->range.low = f->nets[supply].low < wave->range.low
+        ? f->nets[supply].low : wave->range.low;
+    cp_stress_merge(&wave->trace, &f->nets[supply].trace);
+}
+
+/* A driver or a pull-up takes a raised or a negative supply to its signal. */
 static bool raise_signal(const CpStressFault *f, int net)
 {
-    const CpRailNet *role = &f->eval->rails.facts->nets[net];
-    int component = CP_STRESS_NONE;
+    const CpRailFacts *r = f->eval->rails.facts;
     int driver = CP_STRESS_NONE;
+    int64_t high = 0;
     CpStressWave wave;
-    int supply = role->rail >= 0 || role->ret >= 0
-        ? CP_STRESS_NONE : raised_supply(f, net, &component);
-    if (supply < 0) {
+    if (r->nets[net].rail >= 0 || r->nets[net].ret >= 0) {
         return false;
     }
     cp_stress_wave_init(&wave);
-    const CpStressSignal signal = {net, f->point, CP_STRESS_NONE, f->nets};
-    bool good = cp_stress_signal_high(f->eval, &wave.trace, &signal,
-                                      &wave.range.high, &driver);
-    if (good && driver < 0) {
+    for (size_t i = 0U; i < (size_t)r->graph.nets[net].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(&r->graph, (size_t)net, i);
+        int port = pin < 0 ? CP_STRESS_NONE : r->pins[pin].port;
+        if (port >= 0 && cp_stress_drives_high(&r->model.items[port])
+            && f->eval->facts->supply_net[pin] != net) {
+            raise_from(f, pin, &wave);
+        }
+    }
+    if (!wave.stressed) {
         return false;
     }
-    wave.stressed = true;
-    wave.from = supply;
-    wave.via = component;
-    cp_stress_merge(&wave.trace, &f->nets[supply].trace);
+    const CpStressSignal signal = {net, f->point, CP_STRESS_NONE, f->nets};
+    bool good = cp_stress_signal_high(f->eval, &wave.trace, &signal, &high,
+                                      &driver);
+    if (good && driver < 0 && wave.range.low == 0 && wave.range.high == 0) {
+        return false;
+    }
+    wave.range.high = high > wave.range.high ? high : wave.range.high;
     return cp_stress_admit(f, net, &wave);
 }
 

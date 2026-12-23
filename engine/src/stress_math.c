@@ -29,8 +29,12 @@ static bool between(const CpStressPoint *a, const CpStressPoint *b,
                     int64_t temperature, int64_t *out)
 {
     int64_t part = 0;
-    int64_t left = temperature - a->temperature;
-    int64_t span = b->temperature - a->temperature;
+    int64_t left = 0;
+    int64_t span = 0;
+    if (!cp_rail_subtract(temperature, a->temperature, &left)
+        || !cp_rail_subtract(b->temperature, a->temperature, &span)) {
+        return false;
+    }
     bool falls = (bool)(b->limit < a->limit);
     int64_t height = falls ? a->limit - b->limit : b->limit - a->limit;
     if (!cp_rail_scale(height, left, span, falls ? CP_ROUND_UP : CP_ROUND_DOWN,

@@ -12,21 +12,34 @@ static bool ask_number(const CpStressFault *f, CpStressTrace *trace, // NOLINT(b
     return cp_stress_number(f->eval, trace, &ask, out, &at);
 }
 
+/* The protection is for this component, this kind and this fault. */
+static bool protects(const CpStressFault *f, const CpStressDeclaration *d,
+                     int component, unsigned kind) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(d->kind == CP_STRESS_DECL_PROTECTION && d->choice == kind
+                  && (d->faults & (1U << f->fault->choice)) != 0U
+                  && cp_stress_component(f->eval, d, 0U) == component
+                  && component != f->component
+                  && cp_stress_fitted(f->eval, component));
+}
+
 int cp_stress_protection_of(const CpStressFault *f, int component,
                             unsigned kind)
 {
     const CpStressModel *m = &f->eval->facts->model;
+    int found = CP_STRESS_NONE;
     for (size_t i = 0U; i < m->count; ++i) {
         const CpStressDeclaration *d = &m->items[i];
-        if (d->kind == CP_STRESS_DECL_PROTECTION && d->choice == kind
-            && (d->faults & (1U << f->fault->choice)) != 0U
-            && cp_stress_component(f->eval, d, 0U) == component
-            && component != f->component
-            && cp_stress_fitted(f->eval, component)) {
+        if (!protects(f, d, component, kind)) {
+            continue;
+        }
+        /* A clamp can have one rating for each test. */
+        if (cp_text_is(d->standard, f->fault->standard)) {
             return (int)i;
         }
+        found = found < 0 ? (int)i : found;
     }
-    return CP_STRESS_NONE;
+    return found;
 }
 
 /* A rating applies only to the test that it names. */
@@ -42,7 +55,7 @@ static bool same_standard(const CpStressFault *f, int protection,
     return false;
 }
 
-static int64_t magnitude(const CpStressRange *range)
+int64_t cp_stress_magnitude(const CpStressRange *range)
 {
     int64_t down = range->low == INT64_MIN ? INT64_MAX : -range->low;
     return range->high > down ? range->high : down;
@@ -81,12 +94,12 @@ CpStressGuard cp_stress_clamp_state(const CpStressFault *f, int protection,
     bool discharge = (bool)(f->fault->choice == (unsigned)CP_STRESS_ESD);
     CpStressRange rating = {0, 0};
     size_t before = trace->blocker_count;
-    *load = (CpStressLoad){{magnitude(range), 0}, false,
+    *load = (CpStressLoad){{cp_stress_magnitude(range), 0}, false,
                            discharge ? CP_DIM_VOLTAGE : CP_DIM_CURRENT};
     (void)cp_stress_read(f->eval, trace, protection);
     bool good = same_standard(f, protection, trace);
     if (!discharge) {
-        good = (bool)(surge_current(f, trace, magnitude(range),
+        good = (bool)(surge_current(f, trace, cp_stress_magnitude(range),
                                     &load->pair[0]) && good);
     }
     good = (bool)(ask_number(f, trace, protection,
@@ -147,8 +160,27 @@ bool cp_stress_clamp_on(const CpStressFault *f, int component, int net) // NOLIN
     return (bool)(on && down);
 }
 
+static int64_t bound(int64_t value, const CpStressRange *clamp)
+{
+    int64_t least = value < clamp->low ? clamp->low : value;
+    return least > clamp->high ? clamp->high : least;
+}
+
+/* A clamp that conducts at the normal voltage of the net is not a protection.
+ * The normal voltage of some signals is not known. */
+static bool clamp_fits(const CpStressFault *f, int net,
+                       const CpStressRange *clamp)
+{
+    CpStressTrace unused;
+    CpStressRange normal = {0, 0};
+    cp_zero_bytes(&unused, sizeof unused);
+    return (bool)(!cp_stress_net_range(f->eval, &unused, net, f->point,
+                                       &normal)
+                  || (normal.low >= clamp->low && normal.high <= clamp->high));
+}
+
 /* A clamp that is not strong enough can fail open, so the full level stays. */
-static void apply_clamp(const CpStressFault *f, int protection,
+static void apply_clamp(const CpStressFault *f, int protection, int net, // NOLINT(bugprone-easily-swappable-parameters)
                         const CpStressRange *raw, CpStressWave *wave)
 {
     CpStressLoad load;
@@ -160,10 +192,13 @@ static void apply_clamp(const CpStressFault *f, int protection,
                        CP_RAIL_NEED_BOTH, &clamp)) {
         return;
     }
-    wave->range.low = wave->range.low < clamp.low ? clamp.low
-                                                  : wave->range.low;
-    wave->range.high = wave->range.high > clamp.high ? clamp.high
-                                                     : wave->range.high;
+    if (!clamp_fits(f, net, &clamp)) {
+        cp_stress_block(&wave->trace, CP_STRESS_CODE_CLAMP_LEVEL,
+                        f->eval->facts->model.items[protection].id);
+        return;
+    }
+    wave->range.low = bound(wave->range.low, &clamp);
+    wave->range.high = bound(wave->range.high, &clamp);
     wave->protection = protection;
 }
 
@@ -181,21 +216,25 @@ void cp_stress_clamp_wave(const CpStressFault *f, int net, CpStressWave *wave)
         if (cp_stress_protection_of(f, component, (unsigned)CP_STRESS_CLAMP)
                 == (int)i
             && cp_stress_clamp_on(f, component, net)) {
-            apply_clamp(f, (int)i, &raw, wave);
+            apply_clamp(f, (int)i, net, &raw, wave);
         }
     }
 }
 
-/* The part of the range that the barrier blocks becomes its let-through. */
+/* The part of the range that the barrier blocks becomes its let-through. A
+ * voltage between zero and the start of the blocked range goes through. */
 static void replace_blocked(const CpStressRange *blocks, // NOLINT(bugprone-easily-swappable-parameters)
                             const CpStressRange *let, CpStressRange *range)
 {
     CpStressRange out = *let;
-    if (blocks->high <= 0 && range->high > blocks->high) {
+    if (blocks->high <= 0) {
+        out.low = blocks->high < out.low ? blocks->high : out.low;
         out.high = range->high > out.high ? range->high : out.high;
-    }
-    if (blocks->low >= 0 && blocks->high > 0 && range->low < blocks->low) {
+    } else if (blocks->low >= 0) {
+        out.high = blocks->low > out.high ? blocks->low : out.high;
         out.low = range->low < out.low ? range->low : out.low;
+    } else {
+        /* It blocks both signs, and only its let-through stays. */
     }
     *range = out;
 }
@@ -229,11 +268,15 @@ void cp_stress_barrier_wave(const CpStressFault *f, int component,
 /* Results */
 
 static void guard_result(const CpStressFault *f, int protection, int net, // NOLINT(bugprone-easily-swappable-parameters)
-                         const CpStressRange *range)
+                         bool first)
 {
+    const CpStressNet *n = &f->nets[net];
     const CpStressDeclaration *d = &f->eval->facts->model.items[protection];
     bool clamp = (bool)(d->choice == (unsigned)CP_STRESS_CLAMP);
-    const CpStressKey key = {"protection", f->fault->id, d->id, "", f->point};
+    const CpStressRange range = {clamp ? n->raw_low : n->low,
+                                 clamp ? n->raw_high : n->high};
+    const CpStressKey key = {"protection", f->fault->id, d->id,
+        first ? "" : cp_stress_net_name(f->eval, net), f->point};
     CpStressLoad load;
     CpStressResult *r = cp_stress_fault_result(f, &key);
     if (r == NULL) {
@@ -247,8 +290,8 @@ static void guard_result(const CpStressFault *f, int protection, int net, // NOL
                   cp_stress_net_name(f->eval, net));
     cp_stress_set_path(f, net, r);
     CpStressGuard state = clamp
-        ? cp_stress_clamp_state(f, protection, range, &r->trace, &load)
-        : cp_stress_barrier_state(f, protection, range, &r->trace, &load);
+        ? cp_stress_clamp_state(f, protection, &range, &r->trace, &load)
+        : cp_stress_barrier_state(f, protection, &range, &r->trace, &load);
     if (state == CP_STRESS_GUARD_UNKNOWN) {
         cp_stress_finish(r, CP_STRESS_CODE_NONE);
         return;
@@ -258,42 +301,48 @@ static void guard_result(const CpStressFault *f, int protection, int net, // NOL
                             : CP_STRESS_CODE_NOT_BLOCKED);
 }
 
-/* The net from which the fault reaches the part. */
-static int guarded_net(const CpStressFault *f, int component, bool clamp)
+/* True when the fault reaches the part from this net. */
+static bool guards_net(const CpStressFault *f, int component, int net, // NOLINT(bugprone-easily-swappable-parameters)
+                       bool clamp)
 {
     const CpCircuitGraph *g = &f->eval->rails.facts->graph;
-    int found = CP_STRESS_NONE;
+    if (!f->nets[net].stressed || f->nets[net].via == component) {
+        return false;
+    }
     for (size_t i = 0U; i < g->pin_count; ++i) {
-        int net = g->pins[i].net_index;
-        if ((int)g->pins[i].component_index != component || net < 0
-            || !f->nets[net].stressed || f->nets[net].via == component) {
-            continue;
-        }
-        if (!clamp || cp_stress_clamp_on(f, component, net)) {
-            found = found < 0 ? net : found;
+        if ((int)g->pins[i].component_index == component
+            && g->pins[i].net_index == net) {
+            return (bool)(!clamp || cp_stress_clamp_on(f, component, net));
         }
     }
-    return found;
+    return false;
+}
+
+/* A part can protect more than one net. */
+static void report_guard(const CpStressFault *f, int protection)
+{
+    const CpStressDeclaration *d = &f->eval->facts->model.items[protection];
+    int component = cp_stress_component(f->eval, d, 0U);
+    bool clamp = (bool)(d->choice == (unsigned)CP_STRESS_CLAMP);
+    bool first = true;
+    if (cp_stress_protection_of(f, component, d->choice) != protection) {
+        return;
+    }
+    for (size_t net = 0U; net < f->eval->rails.facts->graph.net_count; ++net) {
+        if (guards_net(f, component, (int)net, clamp)) {
+            guard_result(f, protection, (int)net, first);
+            first = false;
+        }
+    }
 }
 
 void cp_stress_report_guards(const CpStressFault *f)
 {
     const CpStressModel *m = &f->eval->facts->model;
     for (size_t i = 0U; i < m->count; ++i) {
-        const CpStressDeclaration *d = &m->items[i];
-        bool clamp = (bool)(d->choice == (unsigned)CP_STRESS_CLAMP);
-        if (d->kind != CP_STRESS_DECL_PROTECTION
-            || d->choice == (unsigned)CP_STRESS_CURRENT_LIMIT) {
-            continue;
-        }
-        int component = cp_stress_component(f->eval, d, 0U);
-        int net = cp_stress_protection_of(f, component, d->choice) == (int)i
-            ? guarded_net(f, component, clamp) : CP_STRESS_NONE;
-        if (net >= 0) {
-            const CpStressNet *n = &f->nets[net];
-            const CpStressRange range = {clamp ? n->raw_low : n->low,
-                                         clamp ? n->raw_high : n->high};
-            guard_result(f, (int)i, net, &range);
+        if (m->items[i].kind == CP_STRESS_DECL_PROTECTION
+            && m->items[i].choice != (unsigned)CP_STRESS_CURRENT_LIMIT) {
+            report_guard(f, (int)i);
         }
     }
 }
@@ -326,10 +375,11 @@ static int limiter_of(const CpStressFault *f, CpStressTrace *trace, int net)
     return CP_STRESS_NONE;
 }
 
-static void short_result(const CpStressFault *f, int net, int component)
+static void short_result(const CpStressFault *f, int net, int component, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *pin)
 {
     const CpStressKey key = {"short_circuit", f->fault->id,
-        cp_stress_component_id(f->eval, component), "", f->point};
+        cp_stress_component_id(f->eval, component), pin, f->point};
     CpStressRange current = {0, 0};
     CpStressRange path = {0, 0};
     CpStressResult *r = cp_stress_fault_result(f, &key);
@@ -367,11 +417,16 @@ static void short_result(const CpStressFault *f, int net, int component)
                       CP_STRESS_CODE_SHORT_CURRENT);
 }
 
-static bool drives(const CpRailDeclaration *port)
+/* A pin that can hold its net. An open drain only holds the low level, which
+ * matters when the other net of the short has a voltage. */
+static bool holds(const CpRailDeclaration *port, bool grounded)
 {
+    bool drain = (bool)(port->choice == (unsigned)CP_RAIL_OPEN_DRAIN
+                        || port->choice == (unsigned)CP_RAIL_OPEN_DRAIN_IO);
     return (bool)(port->choice == (unsigned)CP_RAIL_OUTPUT
                   || port->choice == (unsigned)CP_RAIL_TRI_STATE
-                  || port->choice == (unsigned)CP_RAIL_BIDIRECTIONAL);
+                  || port->choice == (unsigned)CP_RAIL_BIDIRECTIONAL
+                  || (drain && !grounded));
 }
 
 /* On a signal net each output gives its own current. */
@@ -383,25 +438,79 @@ static void report_drivers(const CpStressFault *f, size_t net)
         int port = pin < 0 ? CP_STRESS_NONE : rails->pins[pin].port;
         int component = pin < 0 ? CP_STRESS_NONE
                                 : (int)rails->graph.pins[pin].component_index;
-        if (port >= 0 && drives(&rails->model.items[port])
+        if (port >= 0
+            && holds(&rails->model.items[port], f->nets[net].shorted)
             && cp_stress_fitted(f->eval, component)) {
-            short_result(f, (int)net, component);
+            short_result(f, (int)net, component,
+                         rails->graph.pins[pin].number);
         }
     }
 }
 
-/* A rail has one current. */
+/* True when a source of the rail model has its input and its output on these
+ * two nets. Then the short adds no second source to a rail. */
+static bool same_supply(const CpRailFacts *r, const int nets[2])
+{
+    for (size_t i = 0U; i < r->model.count; ++i) {
+        const CpRailDeclaration *d = &r->model.items[i];
+        if (d->kind != CP_RAIL_DECL_SOURCE
+            || d->choice == (unsigned)CP_RAIL_EXTERNAL) {
+            continue;
+        }
+        int in = cp_rail_first_pin(r, (int)i, &d->inputs, 0U);
+        int out = cp_rail_first_pin(r, (int)i, &d->pins, 0U);
+        int a = in < 0 ? CP_STRESS_NONE : r->graph.pins[in].net_index;
+        int b = out < 0 ? CP_STRESS_NONE : r->graph.pins[out].net_index;
+        if ((a == nets[0] && b == nets[1]) || (a == nets[1] && b == nets[0])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Two rails with their own sources. The current between the sources has no
+ * model. */
+static void report_rails(const CpStressFault *f)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    const CpRailSpan *pins = &f->fault->pins;
+    int nets[2] = {CP_STRESS_NONE, CP_STRESS_NONE};
+    for (size_t i = 0U; i < 2U; ++i) {
+        nets[i] = cp_stress_net_of(f->eval, f->component,
+            cp_stress_name(&f->eval->facts->model, pins, i));
+        if (nets[i] < 0 || r->nets[nets[i]].rail < 0) {
+            return;
+        }
+    }
+    const CpStressKey key = {"short_circuit", f->fault->id,
+        cp_stress_component_id(f->eval, f->component), "", f->point};
+    CpStressResult *result = nets[0] == nets[1] || same_supply(r, nets)
+        ? NULL : cp_stress_fault_result(f, &key);
+    if (result != NULL) {
+        cp_stress_block(&result->trace, CP_STRESS_CODE_NO_EFFECT_MODEL,
+                        f->fault->id);
+        cp_stress_finish(result, CP_STRESS_CODE_NONE);
+    }
+}
+
+/* A rail that is connected to a return has one current. */
 void cp_stress_report_short(const CpStressFault *f)
 {
     const CpRailFacts *rails = f->eval->rails.facts;
+    if (f->fault->choice != (unsigned)CP_STRESS_SHORT) {
+        return;
+    }
     for (size_t i = 0U; i < rails->graph.net_count; ++i) {
-        if (!f->nets[i].struck || !f->nets[i].shorted) {
+        if (!f->nets[i].struck) {
             continue;
         }
-        if (rails->nets[i].rail >= 0) {
-            short_result(f, (int)i, f->component);
-        } else {
+        if (rails->nets[i].rail < 0) {
             report_drivers(f, i);
+        } else if (f->nets[i].shorted) {
+            short_result(f, (int)i, f->component, "");
+        } else {
+            /* The voltage results show the effect on the rail. */
         }
     }
+    report_rails(f);
 }

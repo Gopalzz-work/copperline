@@ -296,8 +296,9 @@ static void write_results(const Report *r)
 
 /* Coverage */
 
-static CpRailCounts fault_counts(const Report *r, size_t fault)
+static CpRailCounts fault_counts(const Report *r, size_t fault, bool *lost)
 {
+    *lost = false;
     CpRailCounts counts = {0U, 0U, 0U, 0U};
     for (size_t i = 0U; i < r->check->result_count; ++i) {
         const CpStressResult *item = &r->check->results[i];
@@ -309,6 +310,8 @@ static CpRailCounts fault_counts(const Report *r, size_t fault)
         counts.not_checked += item->state == CP_EVIDENCE_NOT_CHECKED ? 1U : 0U;
         counts.not_applicable +=
             item->state == CP_EVIDENCE_NOT_APPLICABLE ? 1U : 0U;
+        *lost = (bool)(*lost || item->reason == CP_STRESS_CODE_SUPPLY_LOST
+                       || item->reason == CP_STRESS_CODE_SIGNAL_LOST);
     }
     return counts;
 }
@@ -321,10 +324,12 @@ static void write_fault_list(const Report *r, const char *key, unsigned list)
         if (r->model->items[i].kind != CP_STRESS_DECL_FAULT) {
             continue;
         }
-        const CpRailCounts c = fault_counts(r, i);
-        const bool in[4] = {
+        bool lost = false;
+        const CpRailCounts c = fault_counts(r, i, &lost);
+        bool nothing = (bool)(c.pass + c.fail + c.not_checked == 0U);
+        const bool in[5] = {
             (bool)(c.pass > 0U && c.fail == 0U && c.not_checked == 0U),
-            (bool)(c.pass + c.fail + c.not_checked == 0U),
+            (bool)(nothing && lost), (bool)(nothing && !lost),
             (bool)(c.fail > 0U), (bool)(c.not_checked > 0U)};
         if (in[list]) {
             cp_json_write_text(r->w, NULL, r->model->items[i].id);
@@ -391,8 +396,9 @@ static void write_coverage(const Report *r)
     cp_json_write_object(r->w, "coverage");
     write_fault_list(r, "demonstrated_by_calculation", 0U);
     write_fault_list(r, "supply_lost_only", 1U);
-    write_fault_list(r, "failed", 2U);
-    write_fault_list(r, "incomplete", 3U);
+    write_fault_list(r, "without_comparison", 2U);
+    write_fault_list(r, "failed", 3U);
+    write_fault_list(r, "incomplete", 4U);
     write_gaps(r);
     write_tests(r);
     cp_json_write_end(r->w);
@@ -544,6 +550,8 @@ static void write_not_checked(CpJsonWriter *w)
          "The voltage rise of a return, a chassis or a cable shield."},
         {"paths_inside_parts",
          "The path of a fault through a part with more than two pins that the rail model does not state as a source. The model states only what each pin survives."},
+        {"other_voltages",
+         "A second voltage of one part, for example drain to source beside gate to source. Each part has one voltage comparison."},
         {"pull_up_backfeed",
          "The current that a fault on a signal sends into a supply through a pull-up or through a pin."},
         {"upstream_dip",

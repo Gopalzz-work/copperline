@@ -158,7 +158,8 @@ typedef struct {
 /* One declaration. The kind says which members it uses:
  *   policy: choice is the quantity, factor or margin the reduction
  *   part: quantities, resistor
- *   network: components has the top and the bottom resistor
+ *   network: components has the top and the bottom resistor, and then the
+ *            parts on the tap that take no steady current
  *   withstand: pins, reason (why the voltage does not stress the part)
  *   protection: choice is the kind, faults the kinds of faults
  *   fault: choice is the kind, components has one item

@@ -73,7 +73,7 @@ endfunction()
 
 stress_run("nominal" 0 "${stress}/nominal.stress.json")
 set(nominal "${report}")
-expect_counts("nominal" 218 0 0 117)
+expect_counts("nominal" 222 0 0 125)
 cp_json_assert_on("${report}" "nominal" ok)
 cp_json_assert_on("${report}" "nominal" complete)
 cp_json_assert_on("${report}" "nominal rails" rails ok)
@@ -110,7 +110,7 @@ cp_assert_eq("${report}" "${nominal}" "the same input gives the same report")
 stress_run("derating" 3 "${stress}/derating.stress.json")
 cp_json_assert_off("${report}" "derating" ok)
 cp_json_assert_on("${report}" "derating" complete)
-expect_counts("derating" 217 1 0 117)
+expect_counts("derating" 221 1 0 125)
 expect_stress("power:r4/c_r4/worst_case" fail above_derated_limit limit_max
   "0.093926865246 W" "0.070588235293 W" "-0.023338629953 W")
 cp_assert_match("${report}" "Resistor page 2, figure 1" "derating: the curve")
@@ -119,7 +119,7 @@ cp_assert_match("${report}" "Derating policy, line 6" "derating: the policy")
 # A part without sufficient thermal data does not pass.
 stress_run("no thermal data" 3 "${stress}/no-thermal-data.stress.json")
 cp_json_assert_off("${report}" "no thermal data" complete)
-expect_counts("no thermal data" 212 0 8 115)
+expect_counts("no thermal data" 216 0 8 123)
 expect_stress("power:r4/c_r4/worst_case" not_checked insufficient_thermal_data
   limit_max - - -)
 expect_stress("temperature:regulator/c_u1/worst_case" not_checked
@@ -128,7 +128,7 @@ expect_coverage(missing_model "power:r4/c_r4/worst_case")
 
 # The regulator survives the surge, but another load on its input does not.
 stress_run("exposed load" 3 "${stress}/exposed-load.stress.json")
-expect_counts("exposed load" 214 4 0 117)
+expect_counts("exposed load" 218 4 0 125)
 expect_stress("fault:input-surge/c_u1.1/worst_case" pass - limit_max
   "9.2 V" "12 V" "2.8 V")
 expect_stress("fault:input-surge/c_u4.1/worst_case" fail exposed limit_max
@@ -171,7 +171,7 @@ file(READ "${SOURCE_DIR}/engine/src/stress_text.c" codes)
 file(READ "${SOURCE_DIR}/docs/stress-check.md" document)
 string(REGEX MATCHALL "{\"[a-z_]+\"," codes "${codes}")
 list(LENGTH codes code_count)
-if(code_count LESS 50)
+if(code_count LESS 60)
   cp_fail("only ${code_count} codes were found")
 endif()
 foreach(code IN LISTS codes)

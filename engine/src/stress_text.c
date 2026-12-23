@@ -93,6 +93,14 @@ static const Text codes[CP_STRESS_CODE_COUNT] = {
         "The model has no stress declaration for this fitted component."},
     [CP_STRESS_CODE_UNDECLARED_FAULT] = {"undeclared_fault",
         "The model has no such fault for this component and does not exclude it."},
+    [CP_STRESS_CODE_UNDECLARED_NETWORK] = {"undeclared_network",
+        "Two resistors set the output of this regulator, and the model has no feedback network with them."},
+    [CP_STRESS_CODE_NETWORK_LOAD] = {"network_load",
+        "Another part is on the tap of this network, and its current can change the output."},
+    [CP_STRESS_CODE_CLAMP_LEVEL] = {"clamp_below_supply",
+        "The clamp voltage is inside the normal voltage range of the net, so the clamp also conducts without a fault."},
+    [CP_STRESS_CODE_SUPPLY_PIN] = {"missing_supply_pin",
+        "The rail model does not say which supply this signal pin has, and the fault changes a supply of its part."},
     [CP_STRESS_CODE_NOT_RELEVANT] = {"not_relevant",
         "The declaration says why this value is not relevant."},
     [CP_STRESS_CODE_THERMAL_ONLY] = {"covered_by_temperature",
@@ -113,7 +121,7 @@ static const Text assumptions[CP_STRESS_ASSUME_COUNT] = {
     {"conditions_not_compared",
      "The conditions in the evidence were not compared with the operating case."},
     {"short_peaks",
-     "The loss uses the continuous current. Short current peaks do not heat the part."},
+     "The value uses the continuous current. Short current peaks are not compared with the limit."},
     {"thermal_board",
      "The thermal resistance applies to this board, its copper and its airflow. Only a measurement can show this."},
     {"no_bias_current",
@@ -127,7 +135,9 @@ static const Text assumptions[CP_STRESS_ASSUME_COUNT] = {
     {"loss_of_regulation",
      "A converter without its feedback or its return can give its input voltage."},
     {"self_heating",
-     "The temperature drift of the resistance uses the ambient temperature, without the heat of the resistor."}
+     "The temperature drift of the resistance uses the ambient temperature, without the heat of the resistor."},
+    {"converter_reverse_path",
+     "A converter can conduct from its output to its input when the output has the higher voltage."}
 };
 
 const char *cp_stress_code_name(CpStressCode code)

@@ -69,6 +69,10 @@ typedef enum {
     CP_STRESS_CODE_OVERFLOW,
     CP_STRESS_CODE_UNDECLARED_PART,
     CP_STRESS_CODE_UNDECLARED_FAULT,
+    CP_STRESS_CODE_UNDECLARED_NETWORK,
+    CP_STRESS_CODE_NETWORK_LOAD,
+    CP_STRESS_CODE_CLAMP_LEVEL,
+    CP_STRESS_CODE_SUPPLY_PIN,
     /* Results that do not apply */
     CP_STRESS_CODE_NOT_RELEVANT,
     CP_STRESS_CODE_THERMAL_ONLY,
@@ -91,7 +95,8 @@ typedef enum {
     CP_STRESS_ASSUME_CONVERTER_FAILS = 64,
     CP_STRESS_ASSUME_UNREGULATED = 128,
     CP_STRESS_ASSUME_SELF_HEATING = 256,
-    CP_STRESS_ASSUME_COUNT = 9
+    CP_STRESS_ASSUME_REVERSE_PATH = 512,
+    CP_STRESS_ASSUME_COUNT = 10
 } CpStressAssumption;
 
 /* A rail blocker has the code of the rail check. */
@@ -178,7 +183,6 @@ typedef struct {
      * a voltage on one net can reach the other net. */
     int ends[CP_CIRCUIT_MAX_COMPONENTS][2];
     bool coupled[CP_CIRCUIT_MAX_COMPONENTS];
-    int source_of[CP_CIRCUIT_MAX_COMPONENTS]; /* Of the rail model. */
     int supply_net[CP_CIRCUIT_MAX_PINS]; /* Of the port on the pin. */
     char hash[32]; /* Of the model file. */
 } CpStressFacts;

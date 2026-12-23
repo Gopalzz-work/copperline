@@ -94,6 +94,41 @@ int cp_stress_feedback_of(const CpStressEval *e, int component, int tap)
     return CP_STRESS_NONE;
 }
 
+/* A part that the model names as one without a steady current. */
+static bool takes_no_current(const Network *n, int component)
+{
+    for (size_t i = 2U; i < n->declaration->components.count; ++i) {
+        if (cp_stress_component(n->eval, n->declaration, i) == component) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Each other part on the tap must be a signal input or the source. */
+static void check_tap(const Network *n, int source, CpStressTrace *trace)
+{
+    const CpRailFacts *f = n->eval->rails.facts;
+    int own = source < 0 ? CP_STRESS_NONE
+        : cp_rail_component(f, cp_rail_name(
+              f, &f->model.items[source].components, 0U));
+    for (size_t i = 0U; i < (size_t)f->graph.nets[n->tap].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(&f->graph, (size_t)n->tap, i);
+        int component = pin < 0 ? CP_STRESS_NONE
+                                : (int)f->graph.pins[pin].component_index;
+        int port = pin < 0 ? CP_STRESS_NONE : f->pins[pin].port;
+        bool input = (bool)(port >= 0 && f->model.items[port].choice
+                                         == (unsigned)CP_RAIL_INPUT);
+        if (!cp_stress_fitted(n->eval, component) || component == own || input
+            || component == n->resistors[0] || component == n->resistors[1]
+            || takes_no_current(n, component)) {
+            continue;
+        }
+        cp_stress_block(trace, CP_STRESS_CODE_NETWORK_LOAD,
+                        cp_stress_component_id(n->eval, component));
+    }
+}
+
 /* value * (top + bottom) / bottom for the feedback, and
  * value * bottom / (top + bottom) for a divider. */
 static bool ratio(bool feedback, int64_t value, int64_t top, int64_t bottom, // NOLINT(bugprone-easily-swappable-parameters)
@@ -208,6 +243,7 @@ static void check_network(Network *n)
     (void)cp_copy(r->limiting.net, sizeof r->limiting.net,
                   cp_stress_net_name(n->eval, feedback ? n->top : n->tap));
     r->trace.assumptions |= (unsigned)CP_STRESS_ASSUME_BIAS;
+    check_tap(n, source, &r->trace);
     bool good = network_input(n, &r->trace, &input);
     good = (bool)(network_limit(n, r, source, &limit) && good);
     good = (bool)(good && extremes(n, &r->trace, &input, &output));

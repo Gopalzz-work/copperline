@@ -1,5 +1,6 @@
 #include "stress.h"
 #include "requirements_internal.h"
+#include "schem_values.h"
 #include "text.h"
 
 /* Join the stress model to the circuit, the rail model and the part records. A
@@ -314,48 +315,69 @@ void cp_stress_apply_record(const CpRailFacts *rails, CpStressFacts *facts,
 
 /* Agreement with the circuit */
 
-static bool resistance_overridden(const CpRailFacts *f, const char *component)
+/* The value of the plan applies in place of an overridden statement. */
+static bool overridden(const CpRailFacts *f, const CpPlanComponent *planned, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpCircuitField field)
 {
-    size_t at = cp_schem_plan_component(&f->plan, component);
-    if (at >= f->plan.component_count) {
-        return false;
-    }
-    const CpPlanComponent *planned = &f->plan.components[at];
-    for (size_t i = 0U; i < planned->override_count; ++i) {
-        if (f->plan.overrides[planned->override_start + i].field
-            == CP_FIELD_RESISTANCE) {
+    for (size_t i = 0U; planned != NULL && i < planned->override_count; ++i) {
+        if (f->plan.overrides[planned->override_start + i].field == field) {
             return true;
         }
     }
     return false;
 }
 
-static bool same_resistance(const char *text, int64_t value)
+/* False for another number or another unit, such as a farad. */
+static bool same_amount(const CpAmount *found, const CpAmount *stated)
 {
-    size_t length = 0U;
-    CpQuantity quantity = {0, CP_UNIT_OHM};
-    int64_t found = 0;
-    while (length < (size_t)CP_CIRCUIT_NAME_CAP && text[length] != '\0') {
-        length++;
-    }
-    return (bool)(cp_json_number_micro(text, length, &quantity.value_micro)
-                  && cp_quantity_canonical(&quantity, &found)
-                  && found == value);
+    return (bool)((found->unit == CP_AMOUNT_ANY || found->unit == CP_AMOUNT_OHM)
+                  && cp_amount_same(found, stated));
 }
 
-/* The circuit states another resistance than the stress model. */
+/* True when a statement of the circuit is another resistance. A display value
+ * without a number says nothing. */
+static bool statement_differs(const CpCircuitStatement *s,
+                              const CpAmount *stated)
+{
+    CpAmount found;
+    if (s->field == CP_FIELD_RESISTANCE) {
+        return (bool)(!cp_amount_from_number(s->text, CP_AMOUNT_OHM, &found)
+                      || !same_amount(&found, stated));
+    }
+    if (s->field == CP_FIELD_DISPLAY_RESISTANCE) {
+        return (bool)(!cp_amount_from_text(s->text, &found)
+                      || !same_amount(&found, stated));
+    }
+    return (bool)(s->field == CP_FIELD_DISPLAY_VALUE
+                  && cp_amount_from_text(s->text, &found)
+                  && !same_amount(&found, stated));
+}
+
+/* The circuit or the plan states another resistance than the stress model. */
 static bool resistance_differs(const CpRailFacts *f, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
                                int64_t value)
 {
     const CpCircuitComponent *c = &f->graph.components[component];
-    if (resistance_overridden(f, c->source_component_id)) {
-        return false;
+    size_t at = cp_schem_plan_component(&f->plan, c->source_component_id);
+    const CpPlanComponent *planned = at < f->plan.component_count
+        ? &f->plan.components[at] : NULL;
+    char text[CP_RAIL_VALUE_CAP] = {0};
+    CpAmount stated;
+    CpAmount found;
+    if (!cp_stress_format(value, CP_DIM_RESISTANCE, text)
+        || !cp_amount_from_text(text, &stated)) {
+        return true;
+    }
+    if (planned != NULL && planned->value[0] != '\0'
+        && (!cp_amount_from_text(planned->value, &found)
+            || !same_amount(&found, &stated))) {
+        return true;
     }
     for (size_t i = 0U; i < c->statement_count; ++i) {
         const CpCircuitStatement *s =
             &f->graph.statements[c->statement_start + i];
-        if (s->field == CP_FIELD_RESISTANCE
-            && !same_resistance(s->text, value)) {
+        if (!overridden(f, planned, s->field)
+            && statement_differs(s, &stated)) {
             return true;
         }
     }
@@ -383,7 +405,6 @@ static void bind_ends(const CpRailFacts *f, CpStressFacts *facts)
     for (size_t i = 0U; i < (size_t)CP_CIRCUIT_MAX_COMPONENTS; ++i) {
         facts->ends[i][0] = CP_STRESS_NONE;
         facts->ends[i][1] = CP_STRESS_NONE;
-        facts->source_of[i] = CP_STRESS_NONE;
         facts->coupled[i] = true;
     }
     for (size_t i = 0U; i < f->graph.component_count; ++i) {
@@ -406,7 +427,6 @@ static void bind_roles(const CpRailFacts *f, CpStressFacts *facts)
             ? cp_rail_component(f, cp_rail_name(f, &d->components, 0U))
             : CP_STRESS_NONE;
         if (component >= 0) {
-            facts->source_of[component] = (int)i;
             facts->coupled[component] = false;
         }
     }

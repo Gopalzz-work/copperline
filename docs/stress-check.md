@@ -81,9 +81,10 @@ A number is as in the rail model: `cases`, then `value` or `min` and `max`, `uni
 | `not_relevant`: the reason, and no other member | yes | yes | yes | yes |
 
 - `between` takes the largest difference of the two nets. A signal has 0 V to its highest level.
+- Each part has one voltage comparison. For a second voltage, such as drain to source beside gate to source, use `withstands` or examine it separately.
 - `source` takes the demand of the rail behind the source. The loss of a linear regulator is (highest input - lowest output) x current. The loss of a switching regulator is the output power x (1 - efficiency) / efficiency. The loss of a switch or a series part is its drop x current. The current of the regulator itself is added.
 - `from: voltage` is V x V / R with the lowest resistance. `from: current` is I x I x R with the highest one.
-- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value, the result is `resistance_conflict`.
+- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. `4k7` and `4700` are the same value. A value that the plan overrides is not compared.
 
 A curve has a limit for each ambient temperature. The points are in rising order, and the check uses straight lines between them.
 
@@ -105,6 +106,8 @@ The highest temperature of a part is the ambient temperature plus the loss multi
 
 `top` and `bottom` are components with a `resistance` in `parts`. Copperline compares their connections with the circuit. Thus the voltage of a rail and the parts that set it cannot be different without a failure.
 
+Each other part on the tap can change the output. The regulator of a `feedback` network and a signal input of the rail model are permitted. Another part is `network_load`, unless the optional `no_current` names it. Use this list only for a part without a steady current, such as a feed-forward capacitor.
+
 ### Withstand
 
 `components`, `pins`, and one of these:
@@ -121,9 +124,11 @@ The highest temperature of a part is the ambient temperature plus the loss multi
 | `barrier` | `blocks` (the voltages that it blocks), `let_through` (what stays behind it) | `reverse_input`, `surge`, `esd`, `short`, `open` |
 | `current_limit` | `fault_current` (the highest current), `path_current` (what the path takes) | `short` |
 
-A clamp protects only if its rating has the same `standard` text as the fault, if its rating is sufficient, and if the circuit connects it between the net and a return. A clamp that is too weak can fail open, so the full level stays on the net. A barrier with only negative voltages in `blocks` lets positive voltages through.
+A clamp protects only if its rating has the same `standard` text as the fault, if its rating is sufficient, and if the circuit connects it between the net and a return. A clamp that is too weak can fail open, so the full level stays on the net. A clamp with a voltage inside the normal range of its net is `clamp_below_supply`.
 
-A part that starts the fault gives no protection.
+A barrier with only negative voltages in `blocks` lets positive voltages through. If `blocks` starts away from zero, the voltages between zero and that start also go through.
+
+A part can have a clamp rating for each test standard. Two protections of the same kind, for the same part, fault and standard, are refused. A part that starts the fault gives no protection.
 
 ### Faults
 
@@ -132,20 +137,23 @@ A part that starts the fault gives no protection.
 | `open` | `component`, `pins` | The pins have no connection. |
 | `short` | `component`, two `pins` | The nets of the pins are connected. |
 | `reverse_input` | `component`, `pins` | The voltage of the pin has the opposite sign. |
-| `surge` | `component`, `pins`, `level`, `impedance`, `standard` | The level is on the pin. |
-| `esd` | `component`, `pins`, `level`, `standard` | The level is on the pin with both signs. |
+| `surge` | `component`, `pins`, `level`, `impedance`, `standard` | The level is on the pin. The range also has 0 V. |
+| `esd` | `component`, `pins`, `level`, `standard` | The largest magnitude of the level is on the pin with both signs. |
 
 The check follows the fault from net to net:
 
 1. A clamp on a net limits the voltage.
 2. A series part of the rail model, such as a transistor, a ferrite or a fuse, takes the voltage to its other side in both directions. A barrier changes it.
 3. A regulator keeps the fault from its output only if its own input survives the voltage. If not, its output can have the full input voltage.
-4. A regulator without its feedback or its return can give its input voltage. This also applies to an open or shorted resistor of its `feedback` network.
-5. A part with two pins between two signals takes the voltage to its other side.
-6. A driver or a pull-up on a raised supply raises its signal.
-7. A net without a supply removes the supply of all rails behind it.
+4. A regulator can conduct from its output to its input. If its output has more than the normal input voltage, or if its output pin does not survive, the voltage goes to its input.
+5. A regulator without its feedback or its return can give its input voltage. This also applies to an open or shorted resistor of its `feedback` network. A short from the tap to another net also puts the voltage of that net on the tap.
+6. A part with two pins between two signals takes the voltage to its other side.
+7. A driver or a pull-up takes a raised or a negative supply to its signal.
+8. A net without a supply removes the supply of all rails behind it.
 
-**Each pin on each reached net gets a result, not only the regulator.** A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model.
+**Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model.
+
+In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 
 ### Necessary faults
 
@@ -153,11 +161,14 @@ A model that leaves out a fault must not look better than one that has it. These
 
 | Item of the rail model | Faults |
 | --- | --- |
-| External source | `reverse_input`, `surge` |
-| Regulator, switch or series part | `open`, `short` |
+| Each external source | `reverse_input` and `surge` with a pin of this source |
+| Each regulator | `open` of a return pin of the part, and `short` between an input and an output of this source |
+| Each switch or series part | `open` of an input or an output, and `short` between them |
 | Each connector pin that is not on a return | `esd` with this pin |
 
-Each fitted component needs a declaration in `parts` or an exclusion.
+If one part has several sources, each source needs its own faults. A regulator without a return pin needs any `open` of its input or output.
+
+Each fitted component needs a declaration in `parts` or an exclusion. If two resistors set the output of a regulator and no network names them, the result is `undeclared_network`.
 
 ## Report
 
@@ -178,9 +189,10 @@ Each fitted component needs a declaration in `parts` or an exclusion.
 | --- | --- |
 | `demonstrated_by_calculation` | Faults for which each reached pin is inside its limits |
 | `supply_lost_only` | Faults that only stop a function. No comparison was necessary. |
+| `without_comparison` | Faults without a comparison and without a lost function. The results say why. |
 | `failed` | Faults with a result outside its limits |
 | `incomplete` | Faults with a missing statement |
-| `missing_model` | The other results that miss a statement |
+| `missing_model` | All results that miss a statement, also those of the faults in `incomplete` |
 | `required_physical_tests` | The test, the subject and the standard. A calculation does not replace them. A pass keeps them in the list. |
 
 Each result has a stable `id`. The same input gives the same bytes.
@@ -191,11 +203,11 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `voltage:<part>/<component>/<case>`, `current:...`, `power:...` | The applied value with the derated limit |
 | `temperature:<part>/<component>/<case>` | The temperature with the limit less the margin |
 | `tolerance:<network>/<case>` | The extreme outputs with the permitted range |
-| `protection:<fault>/<protection>/<case>` | The pulse with the rating of the clamp, or the voltage with the range of the barrier |
+| `protection:<fault>/<protection>/<case>` and `protection:<fault>/<protection>.<net>/<case>` for each other net of the part | The pulse with the rating of the clamp, or the voltage with the range of the barrier |
 | `fault:<fault>/<component>.<pin>/<case>` | The voltage during the fault with the voltage that the pin survives |
 | `back_power:<fault>/<component>.<pin>/<case>` | The level of the signal with the limit of a pin without a supply |
-| `short_circuit:<fault>/<component>/<case>` | The current of the short with the current of the path |
-| `scope:component/<id>`, `scope:<fault>/<component>` | An item that the model does not have or excludes |
+| `short_circuit:<fault>/<component>/<case>`, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
+| `scope:component/<id>`, `scope:<fault>/<component>.<pin>`, `scope:network/<component>.<pin>` | An item that the model does not have or excludes |
 
 | Member | Content |
 | --- | --- |
@@ -258,6 +270,10 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `value_overflow` | The calculation is outside the range of the integer type. |
 | `undeclared_part` | The model has no stress declaration for this fitted component. |
 | `undeclared_fault` | The model has no such fault for this component and does not exclude it. |
+| `undeclared_network` | Two resistors set the output of this regulator, and the model has no feedback network with them. |
+| `network_load` | Another part is on the tap of this network, and its current can change the output. |
+| `clamp_below_supply` | The clamp voltage is inside the normal voltage range of the net, so the clamp also conducts without a fault. |
+| `missing_supply_pin` | The rail model does not say which supply this signal pin has, and the fault changes a supply of its part. |
 
 ### Results that do not apply
 
@@ -276,7 +292,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | Code | Meaning |
 | --- | --- |
 | `conditions_not_compared` | The conditions in the evidence were not compared with the operating case. |
-| `short_peaks` | The loss uses the continuous current. Short current peaks do not heat the part. |
+| `short_peaks` | The value uses the continuous current. Short current peaks are not compared with the limit. |
 | `thermal_board` | The thermal resistance applies to this board, its copper and its airflow. Only a measurement can show this. |
 | `no_bias_current` | The input current of the pin on the tap and the leakage of the board do not change the voltage of the network. |
 | `static_levels` | The fault has a constant level. Rise time, inductance and the reaction time of a protection part are not in the calculation. |
@@ -284,6 +300,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `converter_fails_through` | A converter above its input rating can connect its input to its output. |
 | `loss_of_regulation` | A converter without its feedback or its return can give its input voltage. |
 | `self_heating` | The temperature drift of the resistance uses the ambient temperature, without the heat of the resistor. |
+| `converter_reverse_path` | A converter can conduct from its output to its input when the output has the higher voltage. |
 
 ## Exact values
 
@@ -297,6 +314,7 @@ The check does not examine these items. `not_checked` lists them in each report.
 - `waveforms`: Rise time, inductance, clamp overshoot, reaction time and repeated pulses.
 - `return_voltage`: The voltage rise of a return, a chassis or a cable shield.
 - `paths_inside_parts`: The path of a fault through a part with more than two pins that the rail model does not state as a source. The model states only what each pin survives.
+- `other_voltages`: A second voltage of one part, for example drain to source beside gate to source.
 - `pull_up_backfeed`: The current that a fault on a signal sends into a supply through a pull-up or through a pin.
 - `upstream_dip`: The voltage of a shared supply while a short is downstream.
 - `combined_faults`: Two faults at the same time, and an open or shorted protection part.
