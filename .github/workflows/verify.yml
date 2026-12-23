@@ -137,7 +137,9 @@ jobs:
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_check.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
-            schem_files.c schem_report.c schem_cli.c sexpr_walk.c; do
+            schem_files.c schem_report.c schem_cli.c sexpr_walk.c \
+            relayout_map.c relayout_blocks.c relayout_place.c relayout_files.c \
+            relayout_report.c relayout_run.c relayout_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -176,7 +178,9 @@ jobs:
             unit_mcp unit_mcp_server installed_mcp \
             installed_mcp_session \
             unit_schematic unit_schematic_read unit_schematic_random \
-            installed_schematic installed_schematic_review; do
+            unit_schematic_layout \
+            installed_schematic installed_schematic_review \
+            unit_relayout installed_relayout; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

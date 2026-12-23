@@ -111,6 +111,13 @@ sources=(
   engine/src/schem_files.c
   engine/src/schem_report.c
   engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
