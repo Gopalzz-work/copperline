@@ -505,6 +505,34 @@ static void test_tool(void)
                      == CP_ENV_ABSENT), "tool", "restore");
 }
 
+/* 900 uA and 0.0011 A: the value keeps the digits of the smaller unit. */
+static void test_mixed_units(void)
+{
+    const CpQuantity small = {INT64_C(900000000), CP_UNIT_UA};
+    const CpQuantity large = {INT64_C(1100), CP_UNIT_A};
+    judge_one(3.3, CP_EVIDENCE_PASS, CP_SIM_REASON_NONE, "mixed units");
+    report.tests[0].limits.min = small;
+    report.tests[0].limits.max = large;
+    cp_sim_judge(&report, 0U, 999.894855e-6);
+    check((bool)(report.runs[0].state == CP_EVIDENCE_PASS
+                 && report.runs[0].measured.unit == CP_UNIT_UA
+                 && report.runs[0].measured.value_micro == INT64_C(999894855)
+                 && report.runs[0].margin.value_micro == INT64_C(99894855)),
+          "mixed units", "inside");
+    cp_sim_judge(&report, 0U, 1.2e-3);
+    check((bool)(report.runs[0].state == CP_EVIDENCE_FAIL
+                 && report.runs[0].measured.unit == CP_UNIT_UA
+                 && report.runs[0].measured.value_micro == INT64_C(1200000000)),
+          "mixed units", "above");
+    /* The value rounds to the limit in the larger unit. */
+    cp_sim_judge(&report, 0U, 1.1e-3 + 2e-13);
+    check((bool)(report.runs[0].reason == CP_SIM_REASON_ABOVE_MAX
+                 && report.runs[0].measured.unit == CP_UNIT_UA
+                 && report.runs[0].measured.value_micro == INT64_C(1100000001)
+                 && report.runs[0].margin.value_micro == INT64_C(-1)),
+          "mixed units", "just above");
+}
+
 /* Each change of the environment has a place, and one more is refused. */
 static void test_environment_limit(void)
 {
@@ -598,6 +626,7 @@ int main(void)
     test_corner_limit();
     test_refused();
     test_judge();
+    test_mixed_units();
     test_range();
     test_event();
     test_open_runs();

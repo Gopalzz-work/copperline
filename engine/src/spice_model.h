@@ -15,6 +15,8 @@ enum {
     CP_SPICE_MAX_DEFINITIONS = 256,
     CP_SPICE_MAX_TERMINALS = 4096,
     CP_SPICE_MAX_NAMES = 4096,
+    /* The most elements of one subcircuit with the subcircuits that it calls. */
+    CP_SPICE_MAX_ELEMENTS = 20000,
     CP_SPICE_NAME_CAP = 64,
     CP_SPICE_STATEMENT_CAP = 8192,
     CP_SPICE_NONE = -1
@@ -35,18 +37,60 @@ typedef struct {
     char name[CP_SPICE_NAME_CAP];
     CpSpiceType type;
     size_t file;
+    /* The line of the definition in its file. */
+    size_t line;
     size_t first_terminal;
     size_t terminal_count;
+    /* The elements of a subcircuit, and then also those of its calls. sum is a
+     * step to expanded. */
+    size_t elements;
+    size_t expanded;
+    size_t sum;
+    /* A model of the type vdmos. */
+    bool power;
+    /* An element of the subcircuit has an initial condition of 0. */
+    bool initial;
 } CpSpiceDefinition;
 
-/* A name of a parameter, a function, or a model in a subcircuit. */
+typedef enum {
+    /* A parameter of .param, and one of .subckt. */
+    CP_SPICE_NAME_PARAMETER = 0,
+    CP_SPICE_NAME_HEADER = 1,
+    CP_SPICE_NAME_FUNCTION = 2,
+    /* A model in a subcircuit. The other models are definitions. */
+    CP_SPICE_NAME_MODEL = 3,
+    /* A name in the default value of a parameter of .subckt, and one in the
+     * body of a global function. */
+    CP_SPICE_NAME_HEADER_USE = 4,
+    CP_SPICE_NAME_FUNCTION_USE = 5,
+    /* The subcircuit of an element x, then each parameter of this call and the
+     * names in its value. */
+    CP_SPICE_NAME_CALL = 6,
+    CP_SPICE_NAME_ARGUMENT = 7,
+    CP_SPICE_NAME_ARGUMENT_USE = 8,
+    /* The model of a transistor with a node for its bulk. */
+    CP_SPICE_NAME_BULK = 9,
+    /* The word after the nodes of an element r, c or l: a model. */
+    CP_SPICE_NAME_VALUE = 10
+} CpSpiceNameKind;
+
+/* A name in a model file. count is the number of nodes of a call, and target is
+ * its subcircuit, or CP_SPICE_NONE if no file has it yet. same is true
+ * for an argument that has only its own name as its value, as in k={k}. power is
+ * true for a model of the type vdmos. */
 typedef struct {
     char name[CP_SPICE_NAME_CAP];
-    bool model;
+    CpSpiceNameKind kind;
+    /* The index of the subcircuit, or CP_SPICE_NONE for a global name. */
+    int scope;
+    size_t file;
+    size_t line;
+    size_t count;
+    int target;
+    bool same;
+    bool power;
 } CpSpiceName;
 
-/* names has the global parameters and functions of all files, and then the
- * names of the open subcircuit. */
 typedef struct {
     CpSpiceDefinition definitions[CP_SPICE_MAX_DEFINITIONS];
     size_t definition_count;

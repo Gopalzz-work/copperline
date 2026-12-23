@@ -126,6 +126,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sim_report.c
   engine/src/sim_tool.c
   engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
   engine/src/spice_raw.c
   engine/src/spice_measure.c
   engine/src/spice_bench.c
@@ -347,23 +353,23 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  # Only these sources have test faults. The linker takes the others from the
-  # library, and compile_commands.json stays below the limit of the verifier.
-  add_executable(copperline-fault-cli
-    engine/src/main.c
+  # Only these sources have test faults. The other ones come from the library, so
+  # that the list of the compiled files stays below the limit of the local
+  # verifier (256).
+  set(COPPERLINE_FAULT_SOURCES
     engine/src/roundtrip.c
     engine/src/sim_tool.c
     engine/src/vary_cli.c
     ${COPPERLINE_PLATFORM_SOURCE})
+  add_executable(copperline-fault-cli
+    engine/src/main.c
+    ${COPPERLINE_FAULT_SOURCES})
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
-  if(WIN32)
-    target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
-    if(MSVC)
-      target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
-    endif()
+  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
+  if(MSVC)
+    target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

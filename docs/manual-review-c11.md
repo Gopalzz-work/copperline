@@ -186,9 +186,9 @@ This section records the additions of ticket #20. It does not claim approval.
 
 | Item | Inventory after ticket #20 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 103 | 89 before ticket #20 plus 14: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
-| Headers | 76 | 68 before ticket #20 plus 8: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
-| Owned static and coverage sources | 101 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 109 | 89 before ticket #20 plus 20: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_syntax.c`, `spice_expression.c`, `spice_element.c`, `spice_source.c`, `spice_names.c`, `spice_scope.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
+| Headers | 80 | 68 before ticket #20 plus 12: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_syntax.h`, `spice_expression.h`, `spice_element.h`, `spice_names.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
+| Owned static and coverage sources | 107 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the private copy and the netlist are those of the schematic check (`cp_check_netlist`). The requirements loader, the JSON tree, the spawn adapter and the publication of a directory are the existing ones. `platform/` is not changed.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static, and the command uses the storage of the schematic check. The program has about 820 MB of zero storage. The system gives memory only for the pages that a run uses.
@@ -196,6 +196,7 @@ This section records the additions of ticket #20. It does not claim approval.
 - **Floating point:** a measured value is a `double` until its comparison. It is then rounded to a millionth of the unit of the limit. A value that is not finite never has a result (CERT FLP03-C and FLP04-C). The numbers in the input of ngspice are integers with an exponent.
 - **Child process:** ngspice gets four environment variables, which are restored later. It gets no start file of the user, and no text of a model or a bench without a filter (CERT STR02-C and ENV03-C).
 - **Accepted risk:** ngspice is not isolated by the system. The time, the memory and the size of its files are limited as for `kicad-cli`. The hashes find accidental changes only.
+- Local evidence includes a build with GCC and with Clang, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, all 84 tests with KiCad 10.0.8 and ngspice 42, the 28-mode `fuzz_replay`, libFuzzer runs with more than 24 million inputs for the model reader, comparisons of the model reader with ngspice 42, and deliberate errors in the guards.
 - `platform/win32.c` and the Windows program `ngspice_con` were not tested locally. AFL++ did not run locally. Human review is pending.
 
 ## Ticket #23 inventory and evidence

@@ -870,6 +870,58 @@ static void test_notes(void)
           "no functions");
 }
 
+/* The elements of all models together have a limit, because the memory of ngspice
+ * has none. */
+static void test_circuit_size(void)
+{
+    start();
+    size_t others = 0U;
+    for (size_t i = 0U; i < bench.part_count; ++i) {
+        others += bench.parts[i].kind == CP_BENCH_SUBCIRCUIT ? 0U : 1U;
+    }
+    library.definitions[0].expanded = (size_t)CP_DECK_MAX_ELEMENTS - others;
+    check(bind(), "circuit size", error.message);
+    library.definitions[0].expanded++;
+    check((bool)(!bind() && cp_text_is(error.reason, "limit_exceeded")
+                 && strstr(error.message, "elements") != NULL), "circuit size",
+          error.message);
+}
+
+/* A model file with an initial condition of 0 has a note with its name. */
+static void test_model_notes(void)
+{
+    static const char text[] =
+        ".subckt s a b\nC1 a b 1u ic=0\nL1 a b 1u ic=0\n.ends\n"
+        ".subckt t a b\nC1 a b 1u ic=0\n.ends\n";
+    static CpSpiceLibrary models;
+    cp_error_clear(&error);
+    start();
+    check((bool)(bind() && note("initial_condition_unused")[0] == '\0'),
+          "model notes", "no condition");
+    cp_spice_library_reset(&models);
+    check(cp_spice_library_add(&models, 0U, text, sizeof text - 1U, &error),
+          "model notes", error.message);
+    report.note_count = 0U;
+    check((bool)(cp_deck_note_models(&bench, &models, &report)
+                 && report.note_count == 1U
+                 && strstr(note("initial_condition_unused"),
+                           bench.models[0].file) != NULL), "model notes",
+          note("initial_condition_unused"));
+    /* A long name keeps its end. */
+    for (size_t i = 0U; i + 1U < sizeof bench.models[0].file; ++i) {
+        bench.models[0].file[i] = 'm';
+        bench.models[0].file[i + 1U] = '\0';
+    }
+    bench.models[0].file[sizeof bench.models[0].file - 2U] = 'z';
+    report.note_count = 0U;
+    check((bool)(cp_deck_note_models(&bench, &models, &report)
+                 && strstr(note("initial_condition_unused"), ": ...mm") != NULL
+                 && strstr(note("initial_condition_unused"), "mz.") != NULL),
+          "model notes", note("initial_condition_unused"));
+    check(!cp_deck_note_models(&bench, NULL, &report), "model notes",
+          "no library");
+}
+
 static bool note_requirements(void)
 {
     cp_sim_report_reset(&report, "simulate_circuit", "ngspice");
@@ -1005,6 +1057,12 @@ static void test_ideal_source(void)
     check(bind_changed(current,
         "\"value\":{\"condition\":\"input\"}},{\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.1\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"mA\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\""),
           "ideal source", error.message);
+    /* It does not change the current of another source. */
+    check((bool)(!bind_changed(current,
+        "\"value\":{\"condition\":\"input\"}},{\"name\":\"aux\",\"kind\":\"voltage_source\",\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"V\"}},{\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"mA\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\"")
+                 && cp_text_is(error.reason, "unused_stimulus")
+                 && strstr(error.message, "aux") != NULL), "ideal source",
+          error.message);
 }
 
 /* A function that is the name of another terminal shows exchanged pins. */
@@ -1163,7 +1221,7 @@ static void check_problem(const char *value, CpSimReason reason)
 static void test_problems(void)
 {
     static const char *const bad[] = {"", "DNP", "10kF", "100nF", "10 mystery",
-                                      "NTC", "10k\302\2611%", "1 000",
+                                      "NTC", "10k\302\261\061%", "1 000",
                                       "10 1%", "10uH", "1H", "1F", "10kHz",
                                       "100n", "10u", "22p", "0.9m"};
     start();
@@ -1553,6 +1611,8 @@ int main(int argc, char **argv)
     test_left_out();
     test_unlisted();
     test_notes();
+    test_circuit_size();
+    test_model_notes();
     test_requirement_notes();
     test_long_note();
     test_connected();

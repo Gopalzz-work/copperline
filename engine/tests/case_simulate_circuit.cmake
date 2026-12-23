@@ -1,5 +1,5 @@
 # Ticket #20 without KiCad and without ngspice: the stubs give recorded answers
-# of KiCad 10.0.8 and of ngspice 42. The case changes one answer or one input at
+# of KiCad and of ngspice 42. The case changes one answer or one input at
 # a time.
 cmake_policy(SET CMP0007 NEW)
 cmake_policy(SET CMP0054 NEW)
@@ -49,8 +49,9 @@ cp_json_length("${out}" tests tests)
 cp_assert_eq("${tests}" "3" "pass: tests")
 cp_json_length("${out}" runs tests 0 runs)
 cp_assert_eq("${runs}" "17" "pass: runs")
+file(STRINGS "${base}/stub/bin/stub-version.txt" kicad_version)
 foreach(item IN ITEMS "0=bench=A" "1=requirements=" "2=model=1" "3=design="
-    "4=netlist=KiCad 10.0.8")
+    "4=netlist=KiCad ${kicad_version}")
   string(REPLACE "=" ";" item "${item}")
   list(GET item 0 index)
   list(GET item 1 role)
@@ -208,6 +209,43 @@ fresh_bench(bench.json "\"delay\": {
               \"unit\": \"ms\"")
 one_end("event before the step" 18 3 invalid_value)
 run_is("event before the step" 19 pass "")
+# The output is at 2 V after 0.92 ms, and at 2.25 V after 1.25 ms. The time
+# between them has the effect of a step at 1 ms, but not of one at 2 ms.
+foreach(item IN ITEMS "1=0=pass=pass=" "2=3=incomplete=not_checked=invalid_value")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 delay)
+  list(GET item 1 status)
+  list(GET item 2 verdict)
+  list(GET item 3 state)
+  list(GET item 4 reason)
+  fresh_bench(bench.json "\"function\": \"time_to\"," "\"function\": \"time_between\",
+        \"to_level\": {\"value\": 2.25, \"unit\": \"V\"},"
+    bench.json "\"value\": 2.25,
+          \"unit\": \"V\"
+        },
+        \"edge\"" "\"value\": 2,
+          \"unit\": \"V\"
+        },
+        \"edge\""
+    bench.json "\"rise\": {
+              \"value\": 1,
+              \"unit\": \"us\"
+            }
+          }
+        }," "\"rise\": {
+              \"value\": 1,
+              \"unit\": \"us\"
+            }
+          }
+        },
+        {\"name\": \"pull\", \"kind\": \"current_load\", \"plus\": \"U1.1\",
+          \"minus\": \"ground\", \"value\": {\"value\": 1, \"unit\": \"mA\"},
+          \"step\": {\"from\": {\"value\": 0, \"unit\": \"mA\"},
+            \"delay\": {\"value\": ${delay}, \"unit\": \"ms\"},
+            \"rise\": {\"value\": 1, \"unit\": \"us\"}}},")
+  simulate("time between, step at ${delay} ms" ${status} ${verdict})
+  run_is("time between, step at ${delay} ms" 18 ${state} "${reason}")
+endforeach()
 fresh_bench()
 
 # The whole log must be read, also if the result is complete.
@@ -302,6 +340,79 @@ endforeach()
 fresh_bench(follower.lib ".subckt" ".param g0=1\n.param g0=100000\n.subckt")
 accept_model("repeated parameter")
 refuse("repeated parameter" 2 repeated_model)
+
+# Regression: a text in one model file silently changed another model, or
+# ngspice used another number than the text shows. The follower alone passes.
+foreach(item IN ITEMS
+    "repeated_model|.param g0=1\n.func f0(x) {x}\n.param f0=2"
+    "repeated_model|.model rm r(r=1k)\n.param rm=1k"
+    "malformed_model|.param g0=1.2\n.param g0.x=1"
+    "malformed_model|.param +g0=1"
+    "malformed_model|.func max(a,b) {a/1.2}"
+    "malformed_model|.func v(a) {1}"
+    "malformed_model|.param g0=1k5"
+    "malformed_model|.param g0={2*-g1+3} g1=2"
+    "malformed_model|.model dd d(rs=5,00)"
+    "malformed_model|.subckt aa a b\nR1 a b 1k5\n.ends"
+    "malformed_model|.subckt aa a b\nR1 a b 1k 5\n.ends"
+    "malformed_model|.subckt aa a b\nC1 a b ic=0\n.ends"
+    "malformed_model|.subckt aa a b\nC1 a b 1u ic=5\n.ends"
+    "malformed_model|.subckt aa a b\nV1 a b sin(0 1 1k) td=1m\n.ends"
+    "malformed_model|.subckt aa a b\nV1 a b dc 0 ac 1\n.ends"
+    "malformed_model|.subckt aa a b\nB1 a b v={pwl(v(a),0,0,1,1)}\n.ends"
+    "malformed_model|.param g0={2**3**2}"
+    "malformed_model|.param g0={0==0>1}"
+    "malformed_model|.model qq npn(level=4 cbeo=1p cbe0=2p)"
+    "malformed_model|.subckt aa a b\nD1 a b dd 2\n.ends\n.model dd d"
+    "malformed_model|.param g0=1k\n.subckt aa a b\nR1 a b g0\n.ends"
+    "malformed_model|.subckt aa a b\nS1 a b a b sm on off\n.ends\n.model sm sw"
+    "malformed_model|.subckt aa a b\nX1 a b aa\n.ends"
+    "malformed_model|.subckt aa a b\nI1 a b\n.ends"
+    "malformed_model|.subckt aa a b\nX1 a b bb params: kk=0.5\n.ends\n.subckt bb a b params: k=1\nR1 a b {k}\n.ends")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 reason)
+  list(GET item 1 text)
+  fresh_bench(follower.lib ".subckt" "${text}\n.subckt")
+  accept_model("${text}")
+  refuse("${text}" 2 ${reason})
+endforeach()
+
+# Regression: a node with the name of a message refused a valid result. ngspice
+# prints each node at the start of a transient analysis.
+fresh_bench()
+solver()
+set(table "Initial Transient Solution\n--------------------------\n\nNode                                   Voltage\n----                                   -------\n")
+file(WRITE "${stub}/answers/log.txt"
+  "${table}n1                                           5\nx_u1.removed                            2.5\nignored                              -1e-05\nx.replaced#branch                       nan\n\nNo. of Data Rows : 59\n")
+simulate("node names" 0 pass)
+file(WRITE "${stub}/answers/log.txt"
+  "${table}ignored                                      5\nWarning: rs ignored\nremoved 5\n\n")
+one_end("message in the table" 1 3 unsupported)
+string(JSON detail GET "${out}" tests 0 runs 0 detail)
+cp_assert_eq("${detail}" "Warning: rs ignored" "message in the table")
+file(WRITE "${stub}/answers/log.txt" "${table}n1    5\n\nignored    5\n")
+one_end("row after the table" 1 3 unsupported)
+file(WRITE "${stub}/answers/log.txt" "ignored    5\n${table}n1    5\n\n")
+one_end("row before the table" 1 3 unsupported)
+
+# Regression: a message with a / had no text in the report.
+foreach(item IN ITEMS
+    "Warning: ratio w/l ignored=Warning: ratio w/l ignored"
+    "Error: v(a)/2 / 3 ignored=Error: v(a)/2 / 3 ignored"
+    "/private/ignored=(path)"
+    "ignored in \"/private/my name/a.cir\", line 5=ignored in \"(path)\", line 5"
+    "ignored: C:\\private\\name\\a.cir=ignored: (path)"
+    "ignored: d:/private/name=ignored: (path)"
+    "ignored: \\\\private\\name x=ignored: (path) x")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 text)
+  list(GET item 1 expected)
+  file(WRITE "${stub}/answers/log.txt" "${text}\n")
+  one_end("'${text}'" 1 3 unsupported)
+  string(JSON detail GET "${out}" tests 0 runs 0 detail)
+  cp_assert_eq("${detail}" "${expected}" "'${text}': detail")
+endforeach()
+solver()
 fresh_bench(bench.json "\"file\": \"follower.lib\"" "\"file\": \"../follower.lib\"")
 simulate("model outside" 2 incomplete)
 fresh_bench()
@@ -480,6 +591,10 @@ simulate("total time" 6 incomplete)
 foreach(number RANGE 1 19)
   run_is("total time" ${number} not_checked timeout)
 endforeach()
+cp_json_assert_match("${out}" "did not end" "total time: first run"
+  tests 0 runs 0 detail)
+cp_json_assert_match("${out}" "did not start" "total time: second run"
+  tests 0 runs 1 detail)
 set(CLI "${real_cli}")
 solver()
 simulate("total time of the real program" 0 pass)

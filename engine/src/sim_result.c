@@ -485,20 +485,30 @@ static Position locate(const CpLimit *limits, const Bounds *b, double value)
     return p;
 }
 
+/* The limit in the unit of the report. */
+static CpQuantity in_unit(const CpQuantity *limit, CpUnit unit)
+{
+    CpQuantity shown = *limit;
+    double value = 0.0;
+    return limit->unit != unit && cp_sim_to_si(limit, &value)
+        && cp_sim_from_si(value, unit, &shown) ? shown : *limit;
+}
+
 /* The value in the report must show the violation, so it is never rounded to
  * the limit or across it. */
 static void show_violation(CpQuantity *value, const CpLimit *limits,
                            CpSimReason reason)
 {
+    const CpUnit unit = value->unit;
     int order = 0;
     if (reason == CP_SIM_REASON_BELOW_MIN
         && cp_quantity_compare(value, &limits->min, &order) && order >= 0) {
-        *value = limits->min;
+        *value = in_unit(&limits->min, unit);
         value->value_micro--;
     } else if (reason == CP_SIM_REASON_ABOVE_MAX
                && cp_quantity_compare(value, &limits->max, &order)
                && order <= 0) {
-        *value = limits->max;
+        *value = in_unit(&limits->max, unit);
         value->value_micro++;
     }
 }
@@ -511,10 +521,14 @@ static void show_margin(CpQuantity *margin, CpSimReason reason)
     }
 }
 
-static CpUnit report_unit(const CpLimit *limits, CpSimReason reason)
+/* The smaller unit of the limits, so that the rounding loses the least. */
+static CpUnit report_unit(const CpLimit *limits)
 {
-    return limits->has_max && reason != CP_SIM_REASON_BELOW_MIN
-        ? limits->max.unit : limits->min.unit;
+    if (!limits->has_min || !limits->has_max) {
+        return limits->has_max ? limits->max.unit : limits->min.unit;
+    }
+    return micro_in_si(limits->min.unit) > micro_in_si(limits->max.unit)
+        ? limits->min.unit : limits->max.unit;
 }
 
 static CpSimRun *open_run(CpSimReport *report, size_t run)
@@ -561,7 +575,7 @@ void cp_sim_judge_range(CpSimReport *report, size_t run, double low, // NOLINT(b
     }
     const Position first = locate(limits, &bounds, low);
     const Position last = locate(limits, &bounds, high);
-    const CpUnit unit = report_unit(limits, first.reason);
+    const CpUnit unit = report_unit(limits);
     if (!cp_sim_from_si(low, unit, &item->measured)
         || !cp_sim_from_si(high, unit, &item->measured_high)
         || !cp_sim_from_si(fmin(first.room, last.room), unit, &item->margin)) {

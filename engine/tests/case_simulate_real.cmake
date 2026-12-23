@@ -149,6 +149,129 @@ foreach(item IN ITEMS
   cp_assert_match("${detail}" "${text}" "dropped '${text}'")
 endforeach()
 
+# Regression: ngspice prints the name of each node, and the name of this one is
+# also a word of its messages.
+fresh_bench(follower.lib "rsupply vdd vss 10k"
+  "rsupply vdd removed 5k\nrlower removed vss 5k")
+accept_model("node name")
+simulate("node name" 0 pass)
+
+# Forms of the models of manufacturers. ngspice reads all of them.
+set(makers ".MODEL DI_1N4148W D ( IS=5.84n RS=0.0600 BV=75.0 IBV=1.00u
++ CJO=2.00p  M=0.333 N=1.86 TT=5.76n )
+.MODEL DI_MMBT3904 NPN (IS=20.3f NF=1.00 BF=274 VAF=114
++ IKF=90.0m ISE=6.32p NE=2.00 BR=4.00 NR=1.00 VAR=24.0 IKR=0.225
++ RE=0.127 RB=0.507 RC=50.7m XTB=1.5 CJE=9.99p VJE=1.10 MJE=0.500
++ CJC=3.79p VJC=0.300 MJC=0.300 TF=531p TR=80.0n EG=1.12 )
+.SUBCKT DI_BZX84C5V1 1 2
+*        Terminals    A   K
+D1 1 2 DF
+DZ 3 1 DR
+VZ 2 3 3.60
+.MODEL DF D ( IS=88.1p RS=0.620 N=1.10
++ CJO=166p VJ=1.00 M=0.330 TT=50.1n )
+.MODEL DR D ( IS=17.6f RS=2.55 N=1.30 )
+.ENDS
+.SUBCKT 2N7002 10 20 30 // D G S
+M1 1 2 3 3 DMOS L=1U W=1U
+RD 10 1 1.159
+RS 30 3 40.0M
+RG 20 2 5
+CGS 2 3 23.5P
+EGD 12 0 2 1 1
+VFB 14 0 0
+FFB 2 1 VFB 1
+CGD 13 14 40P
+R1 13 0 1
+D1 12 13 DLIM
+DDG 15 14 DCGD
+R2 12 15 1
+D2 15 0 DLIM
+DSD 3 10 DSUB
+.MODEL DMOS NMOS (LEVEL=3 VTO=2.1 KP=0.5 THETA=0.1 VMAX=1.5E5
++ ETA=.005 TOX=100N RS=1M)
+.MODEL DCGD D (CJO=40P VJ=.6 M=.5)
+.MODEL DSUB D (IS=1N N=1.2 RS=.1 BV=60 CJO=30P VJ=.8 M=.4 TT=30N)
+.MODEL DLIM D (IS=100U)
+.ENDS
+.model IRF540N VDMOS(Rg=3 Vto=4 Rd=20m Rs=5m Rb=5m Kp=40 lambda=0.01
++ Cgdmax=1n Cgdmin=50p Cgs=1.5n Cjo=0.8n Is=10p mfg=International_Rectifier
++ Vds=100 Ron=44m Qg=71n)
+.SUBCKT LED A K PARAMS: VF=2 IF={20m} $ typical
+D1 A K DL
+.MODEL DL D(IS={IF*EXP(-VF/0.05)} N=1.9 RS=2 EG=2.2)
+.ENDS LED
+.func clip(x,lo,hi) {min(max(x,lo),hi)}
+.subckt buffer in out params: g={2*(-0.5)+2} rser=75ohm
+b1 mid 0 v=clip(v(in)*g, -10, 10)
+r1 mid out {rser}
+c1 out 0 1nF ic=0
+.ends
+.subckt")
+fresh_bench(follower.lib ".subckt" "${makers}"
+  follower.lib "rsupply vdd vss 10k" "rsupply vdd vss 10k
+dm1 vss vdd DI_1N4148W
+qm1 vdd vss vss DI_MMBT3904
+xm1 vss vdd DI_BZX84C5V1
+xm2 vdd vss vss 2N7002
+mm1 vdd vss vss IRF540N
+xm3 vss vdd LED params: VF=1.8
+xm4 vdd buffered buffer g=1
+rm4 buffered vss 10k")
+accept_model("makers")
+simulate("makers" 0 pass)
+note_is("makers" initial_condition_unused "operating point: follower.lib")
+
+# Regression: a capacitor with ic=5 is not charged at the start of a run, because
+# each run starts from the operating point. The bench gave a pass for it. The
+# value 0 is the same as no value, and the report says so.
+set(hold "rsupply vdd vss 10k\nchold hold vss 1u ic=@\nrhold hold vss 1meg")
+string(REPLACE "@" "5" text "${hold}")
+fresh_bench(follower.lib "rsupply vdd vss 10k" "${text}")
+accept_model("initial condition")
+simulate("initial condition" 2 incomplete)
+cp_json_assert_eq("${out}" "malformed_model" "initial condition" error reason)
+string(JSON text GET "${out}" error message)
+cp_assert_match("${text}" "operating point" "initial condition")
+string(REPLACE "@" "0" text "${hold}")
+fresh_bench(follower.lib "rsupply vdd vss 10k" "${text}")
+accept_model("no initial condition")
+simulate("no initial condition" 0 pass)
+values_are_right("no initial condition")
+note_is("no initial condition" initial_condition_unused "follower.lib")
+fresh_bench()
+simulate("no condition" 0 pass)
+note_is("no condition" initial_condition_unused "")
+
+# Regression: pwl() in an expression continued in a straight line past its last
+# point. The input is 2.5 V, so this output was 2.5 V and not 1 V. With a flat
+# segment at each end, the value stays at its limit.
+set(clamp "ba stage_a vss v={pwl(v(inp_a),@)}")
+string(REPLACE "@" "0,0,1,1" text "${clamp}")
+fresh_bench(follower.lib "ea stage_a vss inp_a inn_a {gain}" "${text}")
+accept_model("open pwl")
+simulate("open pwl" 2 incomplete)
+cp_json_assert_eq("${out}" "malformed_model" "open pwl" error reason)
+string(JSON text GET "${out}" error message)
+cp_assert_match("${text}" "straight line" "open pwl")
+string(REPLACE "@" "-1,0,0,0,1,1,2,1" text "${clamp}")
+fresh_bench(follower.lib "ea stage_a vss inp_a inn_a {gain}" "${text}")
+accept_model("flat pwl")
+simulate("flat pwl" 3 fail)
+foreach(number IN ITEMS 1 6 11)
+  value_is("flat pwl" ${number} 0.9999 1.0001)
+endforeach()
+
+# Regression: ngspice silently used another number or another name for each of
+# these. With the reading of a person, or a refusal, no result is wrong.
+foreach(text IN ITEMS "gain=100k5" "gain=1_00000" "gain={100k 5}"
+    "gain={2*-stage+100000} stage=0" "gain.x=1 gain=100000")
+  fresh_bench(follower.lib "gain=100000" "${text}")
+  accept_model("${text}")
+  simulate("${text}" 2 incomplete)
+  cp_json_assert_eq("${out}" "malformed_model" "${text}" error reason)
+endforeach()
+
 # A run writes no file in the project, also if the project is the working
 # directory of the command and has files with the names that ngspice uses.
 foreach(name IN ITEMS b3v33check.log bsim4.out b4soiv1check.log)

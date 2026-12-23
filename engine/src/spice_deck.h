@@ -13,6 +13,8 @@
 enum {
     CP_DECK_CAP = 2097152,
     CP_DECK_MAX_NODES = 4096,
+    /* The most elements of a circuit, with those in its models. */
+    CP_DECK_MAX_ELEMENTS = 100000,
     CP_DECK_NODE_CAP = 24,
     CP_DECK_SEVERAL = 0x7FFFFFFF
 };
@@ -75,6 +77,10 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
  * report has no room. */
 bool cp_deck_note_pins(const CpBench *bench, const CpSnapshot *snapshot,
                        CpDeckCircuit *circuit, CpSimReport *report);
+/* Add the note that follows from the model files: initial conditions that the
+ * analyses do not use. cp_deck_bind calls it. False if the report has no room. */
+bool cp_deck_note_models(const CpBench *bench, const CpSpiceLibrary *library,
+                         CpSimReport *report);
 /* Add the notes that follow from the operating points of the tests: a load
  * mode, and parts without a tolerance. False if the report has no room. */
 bool cp_deck_note_requirements(const CpBench *bench,

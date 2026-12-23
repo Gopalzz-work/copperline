@@ -56,6 +56,26 @@ static bool list_note(CpSimReport *report, const char *code, // NOLINT(bugprone-
     return (bool)(!text.failed && cp_sim_add_note(report, code, full));
 }
 
+/* A long name keeps its end, which has the name in the last sheet, or the name of
+ * the file. */
+static void put_end(CpText *text, const char *name)
+{
+    size_t length = 0U;
+    size_t start = 0U;
+    while (name[length] != '\0') {
+        length++;
+    }
+    if (length > (size_t)NET_TEXT) {
+        start = length - (size_t)NET_TEXT;
+        cp_text_add(text, "...");
+    }
+    /* Do not start in a character of UTF-8. */
+    while (((unsigned char)name[start] & 0xC0U) == 0x80U) {
+        start++;
+    }
+    cp_text_add(text, &name[start]);
+}
+
 /* Pins */
 
 typedef struct {
@@ -268,6 +288,32 @@ static void add_unfitted(const View *v, List *list)
     }
 }
 
+/* Many models have ic=0. The model reader refuses each other value. */
+bool cp_deck_note_models(const CpBench *bench, const CpSpiceLibrary *library,
+                         CpSimReport *report)
+{
+    List files = {{0}, false};
+    size_t next = 0U;
+    if (bench == NULL || library == NULL || report == NULL) {
+        return false;
+    }
+    /* The definitions have the order of the files. */
+    for (size_t i = 0U; i < library->definition_count; ++i) {
+        const CpSpiceDefinition *d = &library->definitions[i];
+        if (d->initial && d->file >= next && d->file < bench->model_count) {
+            char name[LIST_CAP];
+            CpText text;
+            cp_text_init(&text, name, sizeof name);
+            put_end(&text, bench->models[d->file].file);
+            list_add(&files, name);
+            next = d->file + 1U;
+        }
+    }
+    return list_note(report, "initial_condition_unused",
+        "These model files have initial conditions of 0. They have no effect, because each run starts from the operating point: ",
+        &files);
+}
+
 bool cp_deck_note_pins(const CpBench *bench, const CpSnapshot *snapshot,
                        CpDeckCircuit *circuit, CpSimReport *report)
 {
@@ -361,24 +407,9 @@ bool cp_deck_note_requirements(const CpBench *bench, // NOLINT(bugprone-easily-s
 
 /* Measurement */
 
-/* A long name keeps its end, which has the name in the last sheet. */
 static void put_net(CpText *text, const CpSnapshot *s, size_t net)
 {
-    const char *name = cp_snap_text(s, s->nets[net].name);
-    size_t length = 0U;
-    size_t start = 0U;
-    while (name[length] != '\0') {
-        length++;
-    }
-    if (length > (size_t)NET_TEXT) {
-        start = length - (size_t)NET_TEXT;
-        cp_text_add(text, "...");
-    }
-    /* Do not start in a character of UTF-8. */
-    while (((unsigned char)name[start] & 0xC0U) == 0x80U) {
-        start++;
-    }
-    cp_text_add(text, &name[start]);
+    put_end(text, cp_snap_text(s, s->nets[net].name));
 }
 
 bool cp_deck_measured(const CpBench *bench, const CpSnapshot *snapshot,
