@@ -1,2 +1,0 @@
-cd /home/user/copperline; ninja -C /tmp/asb copperline_core | grep -A8 "error:"
-clang -std=c11 -O1 -g -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iengine/src engine/tests/test_ses_changes.c engine/tests/fuzz_ses.c engine/tests/fuzz_freerouting.c engine/tests/fuzz_dsn.c $(find /tmp/asb -name libcopperline_core.a) -lm -lpthread -o /tmp/tc 2>&1 | grep -A4 "error\|warning" | head -30; time ASAN_OPTIONS=detect_leaks=0 /tmp/tc engine/fuzz/corpus ${1:-20000} 2>&1 | head -40
