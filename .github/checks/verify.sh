@@ -131,6 +131,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  preview_files.c command_text.c eval.c eval_apply.c eval_cli.c eval_compare.c eval_edit.c \
+  eval_finding.c eval_merge.c eval_next.c eval_pins.c eval_report.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
@@ -252,6 +254,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  preview_files.c command_text.c eval.c eval_apply.c eval_cli.c eval_compare.c eval_edit.c \
+  eval_finding.c eval_merge.c eval_next.c eval_pins.c eval_report.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
@@ -297,10 +301,12 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_upgrade_check \
   installed_schematic_check \
   unit_snapshot_compare \
+  unit_eval installed_eval \
   unit_expectation \
   unit_project_tx unit_tx_faults installed_tx \
   unit_kicad_readers unit_sheet_merge \
   installed_schematic_real_kicad installed_schematic_real_local
+  installed_eval_real_kicad
   installed_schematic_real_numbers installed_schematic_real_check)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
@@ -332,6 +338,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  preview_files.c command_text.c eval.c eval_apply.c eval_cli.c eval_compare.c eval_edit.c \
+  eval_finding.c eval_merge.c eval_next.c eval_pins.c eval_report.c eval_state.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \

@@ -83,6 +83,19 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/erc_report.c
   engine/src/json_pull.c
   engine/src/netlist_read.c
+  engine/src/preview_files.c
+  engine/src/command_text.c
+  engine/src/eval.c
+  engine/src/eval_apply.c
+  engine/src/eval_cli.c
+  engine/src/eval_compare.c
+  engine/src/eval_edit.c
+  engine/src/eval_finding.c
+  engine/src/eval_merge.c
+  engine/src/eval_next.c
+  engine/src/eval_pins.c
+  engine/src/eval_report.c
+  engine/src/eval_state.c
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c

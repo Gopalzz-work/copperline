@@ -131,6 +131,19 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sha256.c
   engine/src/project_files.c
   engine/src/preview_binding.c
+  engine/src/preview_files.c
+  engine/src/command_text.c
+  engine/src/eval.c
+  engine/src/eval_apply.c
+  engine/src/eval_cli.c
+  engine/src/eval_compare.c
+  engine/src/eval_edit.c
+  engine/src/eval_finding.c
+  engine/src/eval_merge.c
+  engine/src/eval_next.c
+  engine/src/eval_pins.c
+  engine/src/eval_report.c
+  engine/src/eval_state.c
   engine/src/tx_files.c
   engine/src/tx_journal.c
   engine/src/tx_run.c
@@ -443,7 +456,8 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation preview project_tx sheet_merge)
+      snapshot_compare expectation preview project_tx sheet_merge
+      eval)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -765,6 +779,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_tx case_tx.cmake)
+  copperline_add_installed_case(installed_eval case_eval.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
@@ -858,6 +873,20 @@ if(BUILD_TESTING)
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
+    add_test(NAME installed_eval_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_eval_real_kicad.cmake")
+    set_tests_properties(installed_eval_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+      LABELS "production;installed;mandatory;real-kicad")
   endif()
 
   # The long cases start first, so that no processor waits for one of them at
