@@ -289,7 +289,7 @@ bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer 
         placement.angle = pad->angle;
         size = pad->drill;
     }
-    if (cp_board_layer_has(drills->layers, layer)) {
+    if (cp_board_layer_has(drills->layers, layer) && !drills->tertiary) {
         size.x = drills->size;
         size.y = drills->size;
     }

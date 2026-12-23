@@ -571,6 +571,7 @@ static void test_back_drill_rings(void)
 #define KEEPS_ALL(place, size, extra, id) \
     "\t(via (at " place ") (size " size ") (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" extra \
     " (net \"A\") (uuid \"" id "\"))\n"
+#define TERTIARY(size) " (tertiary_drill (size " size ") (layers \"F.Cu\" \"F.Cu\"))"
 #define DRILL(size) " (backdrill (size " size ") (layers \"B.Cu\" \"In2.Cu\"))"
     static const char body[] =
         /* Only the larger hole reaches the other hole. */
@@ -583,7 +584,14 @@ static void test_back_drill_rings(void)
         KEEPS_ALL("4.05 8", "1.2", DRILL("1"), "2a000000-0000-4000-8000-000000000006")
         /* The larger hole is outside the box of the copper. */
         LOSES_ALL("3 13", "0.6", DRILL("1.2"), "2a000000-0000-4000-8000-000000000007")
-        KEEPS_ALL("3.8 13", "0.8", "", "2a000000-0000-4000-8000-000000000008");
+        KEEPS_ALL("3.8 13", "0.8", "", "2a000000-0000-4000-8000-000000000008")
+        /* KiCad does not use the size of a tertiary drill. */
+        LOSES_ALL("8 13", "1.2", "", "2a000000-0000-4000-8000-000000000009")
+        LOSES_ALL("8.6 13", "1.2", TERTIARY("1"), "2a000000-0000-4000-8000-000000000010")
+        LOSES_ALL("13 13", "1.2", "", "2a000000-0000-4000-8000-000000000011")
+        LOSES_ALL("13.6 13", "1.2", DRILL("1") TERTIARY("0.6"),
+                  "2a000000-0000-4000-8000-000000000012");
+#undef TERTIARY
 #undef DRILL
 #undef KEEPS_ALL
 #undef LOSES_ALL
@@ -592,6 +600,9 @@ static void test_back_drill_rings(void)
     }
     CpViewRequest all = area_request(0, 0, 20000, 20000);
     check(draw(&all), "rings near back drills");
+    expect("Via A at (8, 13) size 1.2 hole 0.4 F.Cu to B.Cu,"
+           " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    expect("Via A at (13, 13) size 1.2 hole 0.4 F.Cu to B.Cu\n");
     expect("Via A at (3, 3) size 1.2 hole 0.4 F.Cu to B.Cu\n");
     expect("Via A at (8, 3) size 1.2 hole 0.4 F.Cu to B.Cu,"
            " no ring on F.Cu, In1.Cu, In2.Cu, B.Cu\n");

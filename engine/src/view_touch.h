@@ -28,7 +28,8 @@ typedef struct {
 bool cp_view_solids_touch(const CpViewSolid *a, const CpViewSolid *b);
 
 /* The hole of a pad or via on a layer. On a layer with a back drill it is the
- * larger hole. Return false when the pad has none. */
+ * larger hole, but not for a tertiary drill, because KiCad does not use its size.
+ * Return false when the pad has none. */
 bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer,
                         CpViewSolid *solid);
 
