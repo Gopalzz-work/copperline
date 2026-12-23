@@ -669,7 +669,8 @@ static void test_odd_vias(void)
     CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
     check(draw(&whole) && view.scene.frame.span < 20000000, "vias without a net or a size");
     expect("Via no net at (5, 5) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
-    expect("Via C at (9, 9) size 1 hole 0 F.Cu to B.Cu, no ring on In2.Cu\n");
+    /* KiCad gives a via with a drill of 0 its default hole. */
+    expect("Via C at (9, 9) size 1 hole 0.3 F.Cu to B.Cu, no ring on In2.Cu\n");
     check(!is_empty_at(5203, 9000), "outline of the hole of a via without a size");
 }
 
