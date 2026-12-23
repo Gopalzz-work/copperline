@@ -30,6 +30,30 @@ int64_t cp_layout_text_width(const char *text)
     return ((int64_t)cp_schem_columns(text) + 1) * CHARACTER;
 }
 
+int64_t cp_layout_reference_width(const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
+                                  size_t component)
+{
+    const CpSchemComponent *own = &design->components[component];
+    int64_t width = cp_layout_text_width(own->reference);
+    for (size_t i = 0U; i < design->instance_count; ++i) {
+        int same = design->instances[i].sheet != sheet ? CP_SCHEM_NONE
+            : cp_schem_counterpart(design, design->instances[i].path,
+                  design->graph.components[component].display_reference);
+        int64_t other = same < 0 ? 0
+            : cp_layout_text_width(design->components[same].reference);
+        width = other > width ? other : width;
+    }
+    return design->parts[own->part].unit_count > 1U ? width + CHARACTER : width;
+}
+
+int64_t cp_layout_field_width(const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
+                              size_t component)
+{
+    int64_t reference = cp_layout_reference_width(design, sheet, component);
+    int64_t value = cp_layout_text_width(design->components[component].value);
+    return reference > value ? reference : value;
+}
+
 /* A length to the grid, not more than the value. */
 static int64_t down(int64_t value)
 {
@@ -63,7 +87,7 @@ static void set_frame(CpLayout *layout)
     f->notes = notes;
 }
 
-void cp_layout_start(CpLayout *layout, size_t paper)
+void cp_layout_set_paper(CpLayout *layout, size_t paper)
 {
     if (layout == NULL || paper >= (size_t)CP_LAYOUT_PAPERS) {
         return;
@@ -71,6 +95,14 @@ void cp_layout_start(CpLayout *layout, size_t paper)
     layout->paper = papers[paper].name;
     layout->paper_width = papers[paper].width;
     layout->paper_height = papers[paper].height;
+    set_frame(layout);
+}
+
+void cp_layout_start(CpLayout *layout, size_t paper)
+{
+    if (layout == NULL || paper >= (size_t)CP_LAYOUT_PAPERS) {
+        return;
+    }
     layout->item_count = 0U;
     layout->wire_count = 0U;
     layout->junction_count = 0U;
@@ -78,7 +110,53 @@ void cp_layout_start(CpLayout *layout, size_t paper)
     layout->label_count = 0U;
     layout->sheet_pin_count = 0U;
     layout->text_count = 0U;
-    set_frame(layout);
+    cp_layout_set_paper(layout, paper);
+}
+
+/* Parts of the drawing */
+
+CpLayoutMark cp_layout_mark(const CpLayout *layout)
+{
+    const CpLayoutMark mark = {layout->item_count, layout->wire_count,
+        layout->junction_count, layout->no_connect_count, layout->label_count,
+        layout->sheet_pin_count};
+    return mark;
+}
+
+static void shift_points(CpLayoutPoint *points, size_t from, size_t to, // NOLINT(bugprone-easily-swappable-parameters)
+                         int64_t dx, int64_t dy)
+{
+    for (size_t i = from; i < to; ++i) {
+        points[i].x += dx;
+        points[i].y += dy;
+    }
+}
+
+void cp_layout_shift(CpLayout *layout, const CpLayoutMark *from,
+                     const CpLayoutMark *to, int64_t dx, int64_t dy) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (size_t i = from->item; i < to->item; ++i) {
+        layout->items[i].x += dx;
+        layout->items[i].y += dy;
+        layout->items[i].text_x += dx;
+        layout->items[i].text_y += dy;
+    }
+    for (size_t i = from->wire; i < to->wire; ++i) {
+        layout->wires[i].x1 += dx;
+        layout->wires[i].x2 += dx;
+        layout->wires[i].y1 += dy;
+        layout->wires[i].y2 += dy;
+    }
+    shift_points(layout->junctions, from->junction, to->junction, dx, dy);
+    shift_points(layout->no_connects, from->no_connect, to->no_connect, dx, dy);
+    for (size_t i = from->label; i < to->label; ++i) {
+        layout->labels[i].x += dx;
+        layout->labels[i].y += dy;
+    }
+    for (size_t i = from->sheet_pin; i < to->sheet_pin; ++i) {
+        layout->sheet_pins[i].x += dx;
+        layout->sheet_pins[i].y += dy;
+    }
 }
 
 /* Elements */
@@ -217,10 +295,10 @@ bool cp_layout_sheet(const CpSchematic *design, size_t sheet, CpLayout *layout,
     switch (design->sheets[sheet].style) {
     case CP_STYLE_SIMPLE:
         return cp_layout_simple(design, sheet, layout, error);
+    case CP_STYLE_DETAIL:
+        return cp_layout_detail(design, sheet, layout, error);
     case CP_STYLE_OVERVIEW:
         return cp_layout_overview(design, sheet, layout, error);
-    /* Ticket #14 adds the detail style. */
-    case CP_STYLE_DETAIL:
     default:
         return cp_schem_refuse(error, "unsupported_style",
             design->sheets[sheet].file,

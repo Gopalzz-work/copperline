@@ -84,6 +84,44 @@ cp_part_find("${out}" "edited twice" parts -- id switch
   edited_after_generation ON)
 same_file(edited edited-3 "${local_file}" "edited twice")
 
+# Git or an editor on Windows changes the line ends of the files. That is not an
+# edit: no hash and no byte of the new project changes. A single carriage return
+# between two words does not join them, and one in a string is refused.
+string(ASCII 13 return)
+file(COPY "${base}/edited/" DESTINATION "${base}/lines")
+cp_schem_edit("${base}/lines/${local_file}" "(in_bom yes)" "(in_bom${return}yes)")
+foreach(source IN ITEMS first edited lines)
+  generate("${source}: line feeds" 0 "${source}" "${plan}" --output
+    "${base}/${source}-lf")
+  string(JSON wanted GET "${out}" parts)
+  file(COPY "${base}/${source}/" DESTINATION "${base}/${source}-crlf")
+  foreach(name IN ITEMS ${local_file} copperline-generated.kicad_sym
+      copperline-schematic.json sym-lib-table)
+    cp_schem_read("${base}/${source}/${name}" text style)
+    cp_assert_eq("${style}" "LF" "${source}: ${name}")
+    if(name MATCHES "json$")
+      string(APPEND text "\n")
+    endif()
+    cp_schem_write("${base}/${source}-crlf/${name}" "${text}" CRLF)
+  endforeach()
+  generate("${source}: CRLF" 0 "${source}-crlf" "${plan}" --output
+    "${base}/${source}-from-crlf")
+  string(JSON parts GET "${out}" parts)
+  cp_assert_eq("${parts}" "${wanted}" "${source}: parts after CRLF")
+  cp_schem_same_files("${base}/${source}-lf" "${base}/${source}-from-crlf"
+    "${source}: files after CRLF")
+endforeach()
+same_file(first first-from-crlf "${local_file}" "CRLF")
+same_file(edited edited-from-crlf "${local_file}" "CRLF of an edit")
+cp_schem_edit("${base}/edited-from-crlf/${local_file}" "(in_bom yes)"
+  "(in_bom\nyes)")
+same_file(edited-from-crlf lines-lf "${local_file}" "a carriage return")
+cp_schem_edit("${base}/lines/${local_file}" "A person reviewed this symbol"
+  "A person${return}reviewed this symbol")
+preview("a line end in a string" lines "${plan}" local_symbol)
+cp_part_find("${out}" "a line end in a string" changes items -- item
+  local_symbol current unsupported_symbol)
+
 # No change needs no decision.
 generate("nothing to review" 2 first "${plan}" --output "${base}/none"
   --local-symbols replace --review fnv1a64:0000000000000000)
@@ -197,6 +235,38 @@ cp_part_find("${out}" "used again" parts -- id switch origin kept
 cp_json_length("${out}" count kept_symbols)
 cp_assert_eq("${count}" "0" "used again")
 same_file(edited left-3 "${local_file}" "used again")
+
+# The symbol changes after its description and before it is kept. The decision is
+# not about the new symbol.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  file(COPY "${base}/edited/" DESTINATION "${base}/swapped")
+  cp_schem_edit("${base}/swapped/${local_file}" "A person reviewed this symbol"
+    "Another person changed this symbol")
+  cp_stub_cli(fault_kicad "${kicad}")
+  cp_stub_share(fault_share "${kicad}")
+  foreach(change IN ITEMS changed=part_record left=part_removed)
+    string(REGEX REPLACE "=.*" "" name "${change}")
+    string(REGEX REPLACE ".*=" "" item "${change}")
+    preview("swap ${name}" edited "${${name}}" "${item}")
+    foreach(target IN ITEMS edited swapped)
+      cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+        "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+        "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+        "COPPERLINE_KICAD_TIMEOUT_MS="
+        "COPPERLINE_TEST_OTHER_PREVIOUS=${base}/${target}"
+        "${FAULT_CLI}" generate schematic "${${name}}" --previous
+        "${base}/edited" --local-symbols keep --review "${digest}"
+        --output "${base}/swap-${name}-${target}")
+      if(target STREQUAL "edited")
+        cp_assert_eq("${result}" "0" "swap ${name} of equal text (${out})")
+      else()
+        cp_json_assert_eq("${out}" "stale_review" "swap ${name} (${out})" error
+          reason)
+        cp_assert_absent("${base}/swap-${name}-swapped" "swap ${name}")
+      endif()
+    endforeach()
+  endforeach()
+endif()
 file(REMOVE "${base}/left-2/${local_file}")
 preview("unused missing" left-2 "${left}" unused_symbol_missing)
 generate("unused missing keep" 2 left-2 "${left}" --output "${base}/none"

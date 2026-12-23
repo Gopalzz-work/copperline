@@ -980,6 +980,28 @@ static int run_json_char_tests(void)
     /* A text that fills its buffer has no end. */
     failures += check_cond(cp_text_clean("abc", 4U, CP_TEXT_NAME)
         && !cp_text_clean("abc", 3U, CP_TEXT_NAME), "text end", "rule differs");
+    /* A text that fills its buffer has no end. */
+    char full[8];
+    CpText out;
+    cp_text_init(&out, full, sizeof full);
+    cp_text_add(&out, "1234567");
+    failures += check_cond(!out.failed && out.len == 7U && full[7] == '\0',
+        "text end", "a text that fits was refused");
+    cp_text_char(&out, '8');
+    failures += check_cond(out.failed && full[7] == '\0',
+        "text end", "a full buffer took one more byte");
+    static const char *const wrong[] = {"\xF5\x80\x80\x80",
+        "\xF4\x90\x80\x80", "\xE0\x80\x80", "\xE0\x9F\xBF"};
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        uint32_t code = 0U;
+        char shown[CP_JSON_CHAR_CAP];
+        failures += check_cond(!cp_utf8_valid(wrong[i], strlen(wrong[i]))
+            && cp_utf8_next(wrong[i], strlen(wrong[i]), &code) == 0U
+            && !cp_text_clean(wrong[i], 8U, CP_TEXT_NAME)
+            && cp_json_char(wrong[i], strlen(wrong[i]), shown) == 1U
+            && strcmp(shown, "\\ufffd") == 0,
+            "wrong character", "a reader accepts it");
+    }
     return failures;
 }
 

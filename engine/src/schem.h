@@ -165,17 +165,22 @@ typedef enum {
 } CpValueSource;
 
 /* The result for one statement of the circuit. The index is that of the
- * statements of the graph. override is an index of the plan. */
+ * statements of the graph. override is an index of the plan. AMOUNT_ONLY means
+ * that the amounts are equal and that only one side has more text: rest is its
+ * place in the value or in the statement. */
 typedef enum {
     CP_STATEMENT_NOT_COMPARED = 0,
     CP_STATEMENT_EQUAL = 1,
     CP_STATEMENT_USED = 2,
-    CP_STATEMENT_OVERRIDDEN = 3
+    CP_STATEMENT_OVERRIDDEN = 3,
+    CP_STATEMENT_AMOUNT_ONLY = 4
 } CpStatementResult;
 
 typedef struct {
     CpStatementResult result;
     size_t override;
+    size_t rest;
+    bool rest_in_value;
 } CpSchemStatement;
 
 /* The index is the component index of the graph. */

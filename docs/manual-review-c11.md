@@ -148,15 +148,34 @@ This section records the additions of ticket #12. It does not claim approval.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. Nets are sets in a fixed array. The operation object is static, because one process runs one command.
 - **Stack:** the largest frame of the new sources is 8792 bytes, in `cp_schem_publish` with Clang 18 and `-O3`, and 8032 bytes with GCC 13.3.0. Before the reduction it had 15960 bytes with Clang. The deepest path of `generate schematic` has 28424 bytes, and the deepest path of the MCP server has 26184 bytes (GCC, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes for one function and less than 32768 bytes for one path. MSVC was not measured.
 - **Stack of `roundtrip` that stays open:** `cp_roundtrip_run` has 256 bytes with GCC (before: 178256), because its tree and plan are static. These frames are above the budget: `rt_run_copy_stage` (42320 bytes with GCC `-O3`, 33528 bytes with Clang), `rt_verify_staged_inventory` (26672 bytes with GCC `-O2`), `rt_tree_scan_dir` (20144 bytes), and `rt_stream_copy` and `rt_hash_open_file` (16512 bytes). The deepest path has 62936 bytes. They are older than ticket #12. The command runs in the main thread only, and it is not part of the server.
-- **Static storage:** the operation objects of the command have about 330 MB, mostly for the generator (148 MB) and for the limits of `inspect` (62 MB). It is zero storage, so the system gives memory only for the pages that a run uses.
+- **Static storage:** the operation objects of the command have about 392 MB, mostly for the generator (184 MB) and for the limits of `inspect` (62 MB). It is zero storage, so the system gives memory only for the pages that a run uses.
 - **Texts:** `text.c` has one UTF-8 decoder and one JSON escape function, and each reader and each report writer uses them. A buffer for a text has 512 bytes, which is 127 characters of four bytes. A text that does not fit is refused, and no function cuts one. `cp_platform_arguments_ok` refuses a Windows command line with characters outside ASCII, because the C runtime changes them to the ANSI code page without an error. This function was not compiled locally.
 - **Physical pin numbers:** the importer keeps each entry of `copperline_pin_numbers` in the workspace and counts it only when the record is complete. The search by `pin_number` needs its order, so the order by physical number comes after it. The sort has at most 2048 pins.
 - **OS calls:** the new sources contain no OS call. `platform/` has one new function, `cp_platform_path_identity`, which gives the device and inode, or the volume and file ID, of a directory. It opens the directory for its attributes only. `library_guard.c` treats a destination without an identity as protected.
-- **Exact values:** `schem_values.c` converts and compares decimal digits. It uses no floating-point number, so there is no rounding (CERT FLP30-C and FLP34-C do not apply).
+- **Exact values:** `schem_values.c` converts and compares decimal digits. It calculates with no floating-point number. Only for a JSON number with 16 digits or more, `strtod` gives the nearest `double` of the number and of its short decimal, and the code compares the bits of the two. The rule needs a binary64 `double` (`_Static_assert`) and a correctly rounded `strtod`, as in glibc, the macOS library and the Microsoft runtime.
 - **Conversion of a library:** `library_convert.c` compares hashes of each part of a symbol without the elements of the format. The units use the sum of the hashes of their items, because KiCad can write them in another order. `roundtrip.c` has two static buffers of 4 MiB for it.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, on `property_value` in `sexpr.c`, `cp_text_clean` in `text.c` and `first_pin_text` in `circuit_graph.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects, in `main.c` and `roundtrip.c` also for the round trip.
 - **Accepted risk:** the hashes in the manifest find accidental changes. They do not resist a person who makes a collision on purpose.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 21-mode `fuzz_replay` and a libFuzzer run of the three new modes. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #14 inventory and evidence
+
+This section records the additions of ticket #14. It does not claim approval.
+
+| Item | Inventory after ticket #14 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 86 | 71 before ticket #14 plus 15: `engine/src/schem_arrange.c`, `schem_body.c`, `schem_layout_bank.c`, `schem_layout_check.c`, `schem_layout_detail.c`, `schem_layout_plan.c`, `schem_layout_simple.c`, `relayout_blocks.c`, `relayout_cli.c`, `relayout_files.c`, `relayout_groups.c`, `relayout_map.c`, `relayout_place.c`, `relayout_report.c` and `relayout_run.c`. |
+| Headers | 60 | 54 before ticket #14 plus 6: `schem_arrange.h`, `schem_layout_bank.h`, `schem_layout_parts.h`, `relayout.h`, `relayout_blocks.h` and `relayout_map.h`. |
+| Owned static and coverage sources | 85 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Separate proof:** `schem_layout_check.c` compares the finished drawing with the rules and uses no rule of the placement. For a layout change, the sheet reader of ticket #12 finds the nets of the source and of the copy again. `relayout_map.c` finds the bytes of the coordinates, and each other byte must be equal.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The search for groups compares each block with each other block and with at most 256 headings.
+- **Stack:** the largest frame of the new sources is less than 10 KiB (`cp_relayout_publish`, GCC 13.3.0, `-O3`). The budget is less than 16384 bytes for one function.
+- **Function pointers:** `UsePin`, `UseFolder`, `CpRelayoutPut` and the `CpReadFile` of the reader are exceptions from Power of Ten rule 9. Each one has a fixed set of static functions in the same source, or the writer of the staged copy, and the caller gives it directly.
+- **Static storage:** the operation objects of the command have about 470 MB. It is zero storage, so the system gives memory only for the pages that a run uses.
+- **OS calls:** the new sources contain no OS call. The copy uses the functions of `platform/` for the staged publication.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
+- **Accepted risk:** the width of a text is an estimate from its number of characters. KiCad can draw a text with wide characters over the estimated area.
 
 ## Ticket #13 inventory and evidence
 
@@ -164,15 +183,15 @@ This section records the additions of ticket #13. It does not claim approval.
 
 | Item | Inventory after ticket #13 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 82 | 71 after ticket #12, 5 from the shared layout boundary of ticket #14 and 6 from ticket #13: `engine/src/schem_layout_overview.c`, `schem_overview.c`, `schem_overview_order.c`, `schem_overview_index.c`, `schem_overview_parts.c` and `schem_overview_plan.c`. |
+| Owned production C sources | 92 | 86 after ticket #14 and 6 from ticket #13: `engine/src/schem_layout_overview.c`, `schem_overview.c`, `schem_overview_order.c`, `schem_overview_index.c`, `schem_overview_parts.c` and `schem_overview_plan.c`. |
 | New headers of ticket #13 | 2 | `schem_overview.h` and `schem_overview_draw.h`. |
-| Owned static and coverage sources | 81 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned static and coverage sources | 91 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the overview uses the drawing functions, the page sizes and the layout check of the shared boundary. It writes no file and reads no file.
 - **Separate proof:** the drawing cannot change the circuit without a refusal. `schem_layout_check.c` examines the contacts of the drawing, and `schem_verify.c` reads the staged files and compares their nets with the design.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The search for the order of the blocks has a budget of 40000000 steps and reports when it stops early. The other loops use the length of a bounded array.
 - **Stack:** the largest frame of the new sources is 1392 bytes (GCC 13.3.0, `-O3`), in `draw_sheet`. The paths of the call graph were not measured again.
-- **Integers:** positions are 64-bit integers in nanometres. The page limit is 1 m, so a sum of positions cannot overflow.
+- **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
 - **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
 - **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets reaches this limit.

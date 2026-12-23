@@ -19,14 +19,46 @@ function(cp_schem_input directory plan records)
   endforeach()
 endfunction()
 
-function(cp_schem_edit file from to)
+# Write exactly these bytes. file(WRITE) changes the line ends on Windows, and
+# then a test compares other bytes than it states. STYLE is LF or CRLF. The text
+# has line feeds, and the file ends with one line end.
+function(cp_schem_write file text style)
+  file(CONFIGURE OUTPUT "${file}" CONTENT "${text}" @ONLY NEWLINE_STYLE
+    "${style}")
+  if(style STREQUAL "CRLF")
+    string(ASCII 13 return)
+    string(REPLACE "\n" "${return}\n" text "${text}")
+  endif()
+  string(HEX "${text}" expected)
+  file(READ "${file}" written HEX)
+  if(NOT written STREQUAL expected)
+    message(FATAL_ERROR "${file} does not have the bytes of the test")
+  endif()
+endfunction()
+
+# Read a text with line feeds, and the style of its line ends.
+function(cp_schem_read file text_out style_out)
   file(READ "${file}" text)
+  file(READ "${file}" bytes HEX)
+  string(ASCII 13 return)
+  string(REPLACE "${return}\n" "\n" text "${text}")
+  set(style LF)
+  if(bytes MATCHES "^([0-9a-f][0-9a-f])*0d0a")
+    set(style CRLF)
+  endif()
+  set(${text_out} "${text}" PARENT_SCOPE)
+  set(${style_out} "${style}" PARENT_SCOPE)
+endfunction()
+
+# Replace a text. No other byte of the file changes.
+function(cp_schem_edit file from to)
+  cp_schem_read("${file}" text style)
   string(FIND "${text}" "${from}" at)
   if(at EQUAL -1)
     message(FATAL_ERROR "${file} has no text: ${from}")
   endif()
   string(REPLACE "${from}" "${to}" text "${text}")
-  file(WRITE "${file}" "${text}")
+  cp_schem_write("${file}" "${text}" "${style}")
 endfunction()
 
 # The hashes of the named files must be equal in both directories.

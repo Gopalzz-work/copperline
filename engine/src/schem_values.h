@@ -13,7 +13,11 @@ typedef enum {
     CP_AMOUNT_OHM = 1,
     CP_AMOUNT_FARAD = 2,
     CP_AMOUNT_HENRY = 3,
-    CP_AMOUNT_HERTZ = 4
+    CP_AMOUNT_HERTZ = 4,
+    CP_AMOUNT_VOLT = 5,
+    CP_AMOUNT_AMPERE = 6,
+    CP_AMOUNT_WATT = 7,
+    CP_AMOUNT_PERCENT = 8
 } CpAmountUnit;
 
 /* An exact decimal number: digits without a zero at the start or the end,
@@ -25,13 +29,22 @@ typedef struct {
     CpAmountUnit unit;
 } CpAmount;
 
-/* Read a JSON number that is not negative. */
+/* Read a JSON number that is not negative. A number with 16 digits or more that
+ * is only the noise of a double becomes its short decimal. */
 bool cp_amount_from_number(const char *text, CpAmountUnit unit, CpAmount *out);
-/* Read a value such as 10k, 4k7, 4.7 uF or 100n/50V. The text after a space or
- * the character / is a comment. */
-bool cp_amount_from_text(const char *text, CpAmount *out);
-/* True for the same number, and the same unit if both have one. */
+/* Read the amount at the start of a value such as 10k, 4k7, 1/4W, 4.7 uF or
+ * 100n/50V. rest is the place of the text after it, for example 50V. This
+ * function does not judge that text. */
+bool cp_amount_from_text(const char *text, CpAmount *out, size_t *rest);
+/* True for the same number and unit. A missing ohm, farad, henry or hertz makes
+ * no difference. */
 bool cp_amount_same(const CpAmount *left, const CpAmount *right);
+/* Compare two amounts and the texts after them. EQUAL needs both to be equal:
+ * a voltage, current, power or percentage as an amount, and each other word by
+ * its bytes. AMOUNT_ONLY means that only one side has a text. NOT_COMPARED is
+ * each difference. */
+CpStatementResult cp_value_match(const CpAmount *left, const char *left_rest,
+                                 const CpAmount *right, const char *right_rest);
 /* Write each digit in the notation of KiCad: 10k, 4.7u, 16MHz. */
 bool cp_amount_write(const CpAmount *amount, char out[CP_NAME_CAP]);
 

@@ -1,0 +1,178 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPT-H8",
+  "source": {
+    "title": "CPT-H8 synthetic data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "Header 1x8",
+    "terminal_count": 8,
+    "pitch_mm": 2.54,
+    "body_mm": null,
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [],
+    "generic": [
+      "Connector_Generic:Conn_01x08"
+    ]
+  },
+  "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "P1",
+      "symbol_names": [
+        "Pin_1"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "P2",
+      "symbol_names": [
+        "Pin_2"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    },
+    {
+      "number": "3",
+      "function": "P3",
+      "symbol_names": [
+        "Pin_3"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "3"
+      ]
+    },
+    {
+      "number": "4",
+      "function": "P4",
+      "symbol_names": [
+        "Pin_4"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "4"
+      ]
+    },
+    {
+      "number": "5",
+      "function": "P5",
+      "symbol_names": [
+        "Pin_5"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "5"
+      ]
+    },
+    {
+      "number": "6",
+      "function": "P6",
+      "symbol_names": [
+        "Pin_6"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "6"
+      ]
+    },
+    {
+      "number": "7",
+      "function": "P7",
+      "symbol_names": [
+        "Pin_7"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "7"
+      ]
+    },
+    {
+      "number": "8",
+      "function": "P8",
+      "symbol_names": [
+        "Pin_8"
+      ],
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "8"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "voltage",
+        "conditions": "25 degC ambient",
+        "max": 16,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "voltage",
+        "conditions": "25 degC ambient",
+        "max": 25,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

@@ -11,7 +11,7 @@
  * stay together below its heading. A new drawing and a layout change of an
  * existing sheet use the same rules. */
 enum {
-    CP_ARRANGE_MAX_SECTIONS = 512,
+    CP_ARRANGE_MAX_SECTIONS = 1024,
     CP_ARRANGE_STEP = 2540000
 };
 
@@ -51,5 +51,11 @@ typedef struct {
  * False when they do not fit. The result depends only on the input. */
 bool cp_arrange(const CpArrangePage *page, CpArrangeSection *sections,
                 size_t section_count, CpArrangeBlock *blocks);
+
+/* The same, but the sections are in rows. The upper edges of a row are at one
+ * height, and the next row is below all sections of the row. So the heading of a
+ * section is the nearest one above and to the left of its blocks. */
+bool cp_arrange_rows(const CpArrangePage *page, CpArrangeSection *sections,
+                     size_t section_count, CpArrangeBlock *blocks);
 
 #endif

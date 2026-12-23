@@ -4,6 +4,10 @@ typedef struct {
     const CpArrangePage *page;
     const CpArrangeSection *sections;
     size_t placed;
+    /* In rows, top is the upper edge of the row and bottom its lower edge. */
+    bool rows;
+    int64_t top;
+    int64_t bottom;
 } Packer;
 
 static int64_t larger(int64_t a, int64_t b)
@@ -138,11 +142,19 @@ static int64_t next_top(const Packer *p, int64_t top)
     return best;
 }
 
-static bool place_section(const Packer *p, CpArrangeSection *section)
+/* The next start of a section that does not fit at this one. */
+static int64_t next_start(const Packer *p, int64_t top)
+{
+    const int64_t next = next_top(p, top);
+    const int64_t row = up(p->bottom + p->page->gap);
+    return p->rows && next < row ? row : next;
+}
+
+static bool place_section(Packer *p, CpArrangeSection *section)
 {
     const int64_t width = section->box.right;
     const int64_t height = section->box.bottom;
-    int64_t top = up(p->page->region.top);
+    int64_t top = p->top;
     size_t count = p->page->obstacle_count + p->placed;
     for (size_t step = 0U; step <= count
                            && top + height <= p->page->region.bottom; ++step) {
@@ -150,22 +162,25 @@ static bool place_section(const Packer *p, CpArrangeSection *section)
         CpSchemBox box = {left, top, left + width, top + height};
         if (fit_row(p, &box)) {
             section->box = box;
+            p->top = p->rows ? top : p->top;
+            p->bottom = larger(p->bottom, box.bottom);
             return true;
         }
-        top = next_top(p, top);
+        top = next_start(p, top);
     }
     return false;
 }
 
-bool cp_arrange(const CpArrangePage *page, CpArrangeSection *sections,
-                size_t section_count, CpArrangeBlock *blocks)
+static bool place_all(const CpArrangePage *page, CpArrangeSection *sections,
+                      size_t section_count, CpArrangeBlock *blocks, bool rows)
 {
     if (page == NULL || sections == NULL || blocks == NULL
         || section_count > (size_t)CP_ARRANGE_MAX_SECTIONS
         || (page->obstacle_count > 0U && page->obstacles == NULL)) {
         return false;
     }
-    Packer p = {page, sections, 0U};
+    const int64_t top = up(page->region.top);
+    Packer p = {page, sections, 0U, rows, top, top};
     for (size_t i = 0U; i < section_count; ++i) {
         shape(page, &sections[i], blocks);
         if (!place_section(&p, &sections[i])) {
@@ -179,4 +194,16 @@ bool cp_arrange(const CpArrangePage *page, CpArrangeSection *sections,
         }
     }
     return true;
+}
+
+bool cp_arrange(const CpArrangePage *page, CpArrangeSection *sections,
+                size_t section_count, CpArrangeBlock *blocks)
+{
+    return place_all(page, sections, section_count, blocks, false);
+}
+
+bool cp_arrange_rows(const CpArrangePage *page, CpArrangeSection *sections,
+                     size_t section_count, CpArrangeBlock *blocks)
+{
+    return place_all(page, sections, section_count, blocks, true);
 }

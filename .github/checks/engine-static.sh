@@ -99,6 +99,8 @@ sources=(
   engine/src/schem_arrange.c
   engine/src/schem_layout_plan.c
   engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
   engine/src/schem_layout_check.c
   engine/src/schem_layout_overview.c
   engine/src/schem_overview.c
@@ -117,6 +119,14 @@ sources=(
   engine/src/schem_files.c
   engine/src/schem_report.c
   engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
