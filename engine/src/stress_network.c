@@ -94,6 +94,27 @@ int cp_stress_feedback_of(const CpStressEval *e, int component, int tap)
     return CP_STRESS_NONE;
 }
 
+bool cp_stress_feedback_tap(const CpStressEval *e, int net)
+{
+    const CpRailFacts *f = e->rails.facts;
+    int source = cp_stress_feedback_of(e, CP_STRESS_NONE, net);
+    int own = source < 0 ? CP_STRESS_NONE
+        : cp_rail_component(f, cp_rail_name(
+              f, &f->model.items[source].components, 0U));
+    if (own < 0) {
+        return false;
+    }
+    for (size_t i = 0U; i < (size_t)f->graph.nets[net].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(&f->graph, (size_t)net, i);
+        int part = pin < 0 ? own : (int)f->graph.pins[pin].component_index;
+        if (part != own && cp_stress_fitted(e, part)
+            && e->facts->ends[part][0] < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A part that the model names as one without a steady current. */
 static bool takes_no_current(const Network *n, int component)
 {

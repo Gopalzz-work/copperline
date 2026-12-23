@@ -78,6 +78,7 @@ typedef enum {
     CP_STRESS_CODE_OTHER_SOURCE,
     CP_STRESS_CODE_BARRIER_INPUT,
     CP_STRESS_CODE_NO_REQUIREMENT,
+    CP_STRESS_CODE_EXCLUDED_NET,
     /* Results that do not apply */
     CP_STRESS_CODE_NOT_RELEVANT,
     CP_STRESS_CODE_THERMAL_ONLY,
@@ -173,6 +174,7 @@ typedef struct {
     size_t result_count;
     CpStressNet nets[CP_CIRCUIT_MAX_NETS]; /* The fault that is examined. */
     CpRailCounts counts;
+    char repeated[CP_RAIL_ID_CAP]; /* The first identifier of two results. */
     bool overflow;
     bool complete;
     bool ok;

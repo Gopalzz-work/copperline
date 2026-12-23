@@ -154,5 +154,11 @@ CpStatus cp_stress_check_run(const char *path, const char *root,
             "The check has more results than the documented limit.");
         return CP_STATUS_INPUT;
     }
+    if (run->check.repeated[0] != '\0') {
+        (void)cp_rail_refuse(&run->error, "duplicate_result",
+            run->check.repeated,
+            "Two results have this identifier, so a reader cannot separate them. Give the declarations other identifiers.");
+        return CP_STATUS_INPUT;
+    }
     return run->check.ok ? CP_STATUS_OK : CP_STATUS_GATE;
 }

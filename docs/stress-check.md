@@ -47,7 +47,7 @@ The model is JSON with the schema `copperline.stress-model.v1`. See [the example
 | `withstands` | The voltages that pins survive during a fault. |
 | `protections` | Clamps, barriers and current limits. |
 | `faults` | The faults to follow. |
-| `exclusions` | A `component`, an optional `fault` and a `reason`. Without `fault`, the part needs no declaration in `parts`. |
+| `exclusions` | A `component`, an optional `fault` and a `reason`. Without `fault`, the part needs no declaration in `parts`. Or a `net` that the rail model excludes, and a `reason`. |
 
 Each declaration has a `review`, as in the [rail model](rail-check.md#reviews). The report gives the digest of each declaration. An agent must not write a review for a person.
 
@@ -85,7 +85,7 @@ A number is as in the rail model: `cases`, then `value` or `min` and `max`, `uni
 - `source` is for a part with one source. If the part has another source of the rail model, the result is `other_source`: state the current and the loss for all its sources with `applied`.
 - `source` takes the demand of the rail behind the source. The loss of a linear regulator is (highest input - lowest output) x current. The loss of a switching regulator is the output power x (1 - efficiency) / efficiency. The loss of a switch or a series part is its drop x current. The current of the regulator itself is added.
 - `from: voltage` is V x V / R with the lowest resistance. `from: current` is I x I x R with the highest one.
-- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. `4k7` and `4700` are the same value. A value that the plan overrides is not compared. Only the resistance is compared: a tolerance or a rating in the same text, for example `10k 5%`, is not, so the reviewer must compare it with `tolerance`.
+- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. A `display_value` with a digit that the check cannot read as a value, such as `22 kilohm`, has the same result. `4k7` and `4700` are the same value. A value that the plan overrides is not compared. Only the resistance is compared: a tolerance or a rating in the same text, for example `10k 5%`, is not, so the reviewer must compare it with `tolerance`.
 
 A curve has a limit for each ambient temperature. The points are in rising order, and the check uses straight lines between them.
 
@@ -109,7 +109,7 @@ The highest temperature of a part is the ambient temperature plus the loss multi
 
 Each other part on the tap can change the output. The regulator of a `feedback` network and a pin with the role `input` in the rail model are permitted. Another part is `network_load`, unless the optional `no_current` names it. Use this list only for a part without a steady current, such as a feed-forward capacitor.
 
-The rail model has no role for a divider, so its `out_of_scope` must exclude the net of the tap, also for a `feedback` network. A pin on an excluded net has no port. Thus name the part of a signal input on the tap in `no_current`, if its leakage current is small enough for the tolerance of `output`.
+The rail model has no role for a divider, so its `out_of_scope` must exclude the net of the tap, also for a `feedback` network. For a divider, `exclusions` of the stress model needs this net too, with the reason. A pin on an excluded net has no port. Thus name the part of a signal input on the tap in `no_current`, if its leakage current is small enough for the tolerance of `output`.
 
 ### Withstand
 
@@ -154,7 +154,9 @@ The check follows the fault from net to net:
 7. A driver or a pull-up takes a raised or a negative supply to its signal.
 8. A net without a supply removes the supply of all rails behind it.
 
-**Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model. The rail model has no port for a pin on a net that its `out_of_scope` excludes. If another part can give that net a voltage while the part of the pin has no supply, the result `back_power` is `missing_supply_pin`, and no statement closes it.
+**Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model. If the pin is on a rail that keeps its supply, the voltage of the rail is the level.
+
+A passive pin needs no port in the rail model. If its part has more than two pins, and the fault takes or raises a supply of the part, the pin can take current from a signal or give the raised voltage to it. The result `back_power` is then `missing_supply_pin`. To close it, give the pin a port in the rail model.
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 
@@ -173,7 +175,11 @@ A model that leaves out a fault must not look better than one that has it. These
 
 If one part has several sources, each source needs its own faults. A regulator without a return pin needs any `open` of its input or output.
 
-Each fitted component needs a declaration in `parts` or an exclusion. If two resistors set the output of a regulator and no network names them, the result is `undeclared_network`.
+Each fitted component needs a declaration in `parts` or an exclusion.
+
+The `out_of_scope` of the rail model can exclude a net, and no pin on this net has a port. Copperline then does not know what the pins give or take during a fault, for example an input on a divider whose part loses its supply. Each such net between two parts is `excluded_net` until `exclusions` has the `net` with a reason. The reason must say why no fault is a problem for the pins on the net, for example that a resistor limits the current. The reviewer must examine each pin. The tap of a declared `feedback` network needs no reason if only the regulator, the two resistors and other parts between two nets are on it.
+
+If two resistors set the output of a regulator and no network names them, the result is `undeclared_network`.
 
 ## Report
 
@@ -200,7 +206,7 @@ Each fitted component needs a declaration in `parts` or an exclusion. If two res
 | `missing_model` | All results that miss a statement, also those of the faults in `incomplete` |
 | `required_physical_tests` | The test, the subject and the standard. A calculation does not replace them. A pass keeps them in the list. |
 
-Each result has a stable `id`. The same input gives the same bytes.
+Each result has a stable `id`. The same input gives the same bytes. If two results have the same `id`, because of the identifiers in the model, the check refuses the model with `duplicate_result` and exit 2.
 
 | `id` | Comparison |
 | --- | --- |
@@ -212,7 +218,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `fault:<fault>/<component>.<pin>/<case>` | The voltage during the fault with the voltage that the pin survives |
 | `back_power:<fault>/<component>.<pin>/<case>` | The level of the signal with the limit of a pin without a supply |
 | `short_circuit:<fault>/<component>/<case>`, `<component>.<output pin>` for a source between the limit and the short, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
-| `scope:component/<id>`, `scope:<fault>/<component>.<pin>`, `scope:network/<component>.<pin>` | An item that the model does not have or excludes |
+| `scope:component/<id>`, `scope:<fault>/<component>.<pin>`, `scope:network/<component>.<pin>`, `scope:net/<net>` | An item that the model does not have or excludes |
 
 | Member | Content |
 | --- | --- |
@@ -283,6 +289,7 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `other_source` | The part has a source of the rail model that this value does not include. State the value for all sources of the part. |
 | `barrier_without_input` | This barrier blocks one direction, and the rail model does not say which pin is its input. |
 | `no_ambient_requirement` | No requirement states the ambient temperature of this operating case, so the range of the model has no comparison. |
+| `excluded_net` | The rail model excludes this net, so Copperline does not know what its pins can give or take during a fault. The model must exclude the net with a reason. |
 | `missing_supply_pin` | The rail model does not say which supply this signal pin has, and the fault changes a supply of its part. |
 
 ### Results that do not apply

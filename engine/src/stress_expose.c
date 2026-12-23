@@ -171,8 +171,7 @@ static bool load_lost(const CpStressFault *f, int component)
     const CpRailFacts *r = f->eval->rails.facts;
     for (size_t i = 0U; i < r->graph.pin_count; ++i) {
         const CpCircuitPin *pin = &r->graph.pins[i];
-        if ((int)pin->component_index == component
-            && cp_stress_supplies(r, i)
+        if ((int)pin->component_index == component && cp_stress_powers(r, i)
             && pin_lost(f, component, pin->net_index, pin->number)) {
             return true;
         }
@@ -180,72 +179,80 @@ static bool load_lost(const CpStressFault *f, int component)
     return false;
 }
 
-/* A connector contact can have a voltage from outside the board. */
-static bool is_connector(const CpRailFacts *r, int component)
-{
-    for (size_t i = 0U; i < r->model.count; ++i) {
-        const CpRailDeclaration *d = &r->model.items[i];
-        if (d->kind == CP_RAIL_DECL_CONNECTOR
-            && cp_rail_component(r, d->id) == component) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* True when the part can give the net a voltage: from another net that keeps
- * its supply, while a part with its own supply keeps that supply. */
-static bool part_feeds(const CpStressFault *f, int part, int net) // NOLINT(bugprone-easily-swappable-parameters)
+/* True when the part has a supply with a voltage that the net does not have.
+ * The part can take it to the net. */
+static bool load_raised(const CpStressFault *f, int component, int net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailFacts *r = f->eval->rails.facts;
-    if (is_connector(r, part)) {
-        return true;
-    }
+    const CpStressNet *own = &f->nets[net];
     for (size_t i = 0U; i < r->graph.pin_count; ++i) {
         const CpCircuitPin *pin = &r->graph.pins[i];
-        int other = pin->net_index;
-        if ((int)pin->component_index == part && other >= 0 && other != net
-            && !f->nets[other].lost && !f->nets[other].shorted
-            && !cp_stress_is_return(f->eval, other)
-            && !cp_stress_opened(f, part, pin->number)) {
-            return !load_lost(f, part);
+        if ((int)pin->component_index != component || pin->net_index < 0
+            || !cp_stress_powers(r, i)) {
+            continue;
         }
-    }
-    return false;
-}
-
-static bool net_fed(const Exposure *x)
-{
-    const CpStressFault *f = x->fault;
-    const CpCircuitGraph *g = &f->eval->rails.facts->graph;
-    for (size_t i = 0U; i < g->pin_count; ++i) {
-        const CpCircuitPin *pin = &g->pins[i];
-        int part = (int)pin->component_index;
-        if (pin->net_index == x->net && part != x->component
-            && cp_stress_fitted(f->eval, part)
-            && !cp_stress_opened(f, part, pin->number)
-            && part_feeds(f, part, x->net)) {
+        const CpStressNet *supply = &f->nets[pin->net_index];
+        if (supply->stressed && (!own->stressed || own->low > supply->low
+                                 || own->high < supply->high)) {
             return true;
         }
     }
     return false;
 }
 
-/* The rail model can exclude a net, for example the tap of a divider. Its pins
- * then have no port, so no number says what they take without a supply. */
+/* The highest level that the rest of the circuit gives the net of the pin. On
+ * a rail this is the rail. driver is CP_STRESS_NONE without such a level. */
+static bool net_level(const Exposure *x, CpStressTrace *trace, int64_t *high,
+                      int *driver)
+{
+    const CpStressFault *f = x->fault;
+    if (f->eval->rails.facts->nets[x->net].rail < 0) {
+        const CpStressSignal signal = {x->net, f->point, x->component,
+                                       f->nets};
+        return cp_stress_signal_high(f->eval, trace, &signal, high, driver);
+    }
+    CpStressRange range = {0, 0};
+    *high = 0;
+    *driver = f->nets[x->net].lost ? CP_STRESS_NONE : x->pin;
+    if (f->nets[x->net].lost) {
+        return true;
+    }
+    bool good = cp_stress_net_range(f->eval, trace, x->net, f->point, &range);
+    *high = f->nets[x->net].stressed && f->nets[x->net].high > range.high
+        ? f->nets[x->net].high : range.high;
+    return good;
+}
+
+/* A passive pin needs no port in the rail model, so no statement says what it
+ * gives or takes when the supply of its part changes. A part between two nets
+ * has no supply, and the scope check examines an excluded net. */
 static void check_no_port(const Exposure *x)
 {
     const CpStressFault *f = x->fault;
-    const CpRailPin *pin = &f->eval->rails.facts->pins[x->pin];
-    if (!cp_rail_signal_type(pin->type) || f->nets[x->net].lost
-        || f->nets[x->net].shorted || cp_stress_is_return(f->eval, x->net)
-        || !load_lost(f, x->component) || !net_fed(x)) {
+    const CpRailFacts *r = f->eval->rails.facts;
+    const CpRailPin *pin = &r->pins[x->pin];
+    CpStressTrace trace;
+    int64_t high = 0;
+    int driver = CP_STRESS_NONE;
+    cp_zero_bytes(&trace, sizeof trace);
+    if (pin->type != CP_PIN_PASSIVE || pin->use == CP_RAIL_USE_OUTPUT
+        || cp_stress_powers(r, (size_t)x->pin)
+        || f->eval->facts->ends[x->component][0] >= 0
+        || cp_stress_is_return(f->eval, x->net) || f->nets[x->net].shorted
+        || r->nets[x->net].exclusion >= 0) {
         return;
     }
-    CpStressResult *r = begin(x, "back_power");
-    if (r != NULL) {
-        cp_stress_block(&r->trace, CP_STRESS_CODE_SUPPLY_PIN, r->id);
-        cp_stress_finish(r, CP_STRESS_CODE_NONE);
+    bool raised = (bool)(r->nets[x->net].rail < 0
+                         && load_raised(f, x->component, x->net));
+    if (!raised && (!load_lost(f, x->component)
+                    || (net_level(x, &trace, &high, &driver)
+                        && driver < 0))) {
+        return;
+    }
+    CpStressResult *result = begin(x, "back_power");
+    if (result != NULL) {
+        cp_stress_block(&result->trace, CP_STRESS_CODE_SUPPLY_PIN, result->id);
+        cp_stress_finish(result, CP_STRESS_CODE_NONE);
     }
 }
 
@@ -273,10 +280,9 @@ static void check_back_power(const Exposure *x)
     CpRailValue limit;
     int64_t high = 0;
     int driver = CP_STRESS_NONE;
-    const CpStressSignal signal = {x->net, f->point, x->component, f->nets};
     cp_zero_bytes(&trace, sizeof trace);
     cp_zero_bytes(&used, sizeof used);
-    bool good = cp_stress_signal_high(f->eval, &trace, &signal, &high, &driver);
+    bool good = net_level(x, &trace, &high, &driver);
     CpStressResult *r = good && driver < 0 ? NULL : begin(x, "back_power");
     if (r == NULL) {
         return;

@@ -63,6 +63,14 @@ bool cp_stress_supplies(const CpRailFacts *r, size_t pin)
                   || r->pins[pin].use == CP_RAIL_USE_INPUT);
 }
 
+bool cp_stress_powers(const CpRailFacts *r, size_t pin)
+{
+    const CpRailPin *p = &r->pins[pin];
+    return (bool)(cp_stress_supplies(r, pin)
+        && (p->use == CP_RAIL_USE_INPUT || p->type == CP_PIN_POWER_IN
+            || r->model.items[p->supply_owner].reason[0] == '\0'));
+}
+
 /* True when the trace has something that other does not have. */
 static bool trace_grew(const CpStressTrace *trace, const CpStressTrace *other)
 {
@@ -589,7 +597,7 @@ static int stressed_supply(const CpStressFault *f, int component)
     for (size_t i = 0U; i < r->graph.pin_count; ++i) {
         int net = r->graph.pins[i].net_index;
         if ((int)r->graph.pins[i].component_index == component && net >= 0
-            && cp_stress_supplies(r, i) && f->nets[net].stressed) {
+            && cp_stress_powers(r, i) && f->nets[net].stressed) {
             return net;
         }
     }

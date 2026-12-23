@@ -111,6 +111,8 @@ static const Text codes[CP_STRESS_CODE_COUNT] = {
         "The lowest value is below the rated range of the part."},
     [CP_STRESS_CODE_NO_REQUIREMENT] = {"no_ambient_requirement",
         "No requirement states the ambient temperature of this operating case, so the range of the model has no comparison."},
+    [CP_STRESS_CODE_EXCLUDED_NET] = {"excluded_net",
+        "The rail model excludes this net, so Copperline does not know what its pins can give or take during a fault. The model must exclude the net with a reason."},
     [CP_STRESS_CODE_NOT_RELEVANT] = {"not_relevant",
         "The declaration says why this value is not relevant."},
     [CP_STRESS_CODE_THERMAL_ONLY] = {"covered_by_temperature",

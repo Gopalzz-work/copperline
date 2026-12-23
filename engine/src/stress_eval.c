@@ -254,6 +254,17 @@ static void write_id(const CpStressKey *key, char out[CP_RAIL_ID_CAP])
     }
 }
 
+/* Keep the first identifier that an earlier result has too. */
+static void find_repeated(CpStressCheck *check, const char *id)
+{
+    for (size_t i = 0U; check->repeated[0] == '\0' && i < check->result_count;
+         ++i) {
+        if (cp_text_is(check->results[i].id, id)) {
+            (void)cp_copy(check->repeated, sizeof check->repeated, id);
+        }
+    }
+}
+
 CpStressResult *cp_stress_begin(const CpStressEval *e, const CpStressKey *key)
 {
     CpStressCheck *check = e->check;
@@ -264,6 +275,7 @@ CpStressResult *cp_stress_begin(const CpStressEval *e, const CpStressKey *key)
     CpStressResult *r = &check->results[check->result_count];
     cp_zero_bytes(r, sizeof *r);
     write_id(key, r->id);
+    find_repeated(check, r->id);
     r->point = key->point;
     r->number = CP_STRESS_NONE;
     r->curve = CP_STRESS_NONE;
@@ -366,6 +378,7 @@ void cp_stress_evaluate(CpStressRun *run)
         {&run->rails.facts, NULL, &run->rails.check}, &run->facts, &run->check};
     run->check.result_count = 0U;
     run->check.overflow = false;
+    run->check.repeated[0] = '\0';
     cp_zero_bytes(&run->check.counts, sizeof run->check.counts);
     cp_stress_check_ambient(&eval);
     cp_stress_check_parts(&eval);

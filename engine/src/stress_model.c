@@ -548,11 +548,30 @@ static bool read_fault(const CpStressReader *r, int node,
 }
 
 /* The identifier is the component, and the kind of the fault or "derating". */
+/* An exclusion of a net that the rail model excludes. */
+static bool read_excluded_net(const CpStressReader *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
+                              CpStressDeclaration *d)
+{
+    static const char *const keys[] = {"net", "reason", "review", NULL};
+    d->choice = (unsigned)CP_STRESS_EXCLUDED_NET;
+    return (bool)(cp_stress_known(r, node, keys)
+        && cp_stress_text(r, &(CpStressMember){node, keys[0],
+                                               CP_STRESS_NECESSARY},
+                          d->id, sizeof d->id)
+        && cp_stress_text(r, &(CpStressMember){node, keys[1],
+                                               CP_STRESS_NECESSARY},
+                          d->reason, sizeof d->reason)
+        && read_common(r, node, d));
+}
+
 static bool read_exclusion(const CpStressReader *r, int node,
                            CpStressDeclaration *d)
 {
     static const char *const keys[] = {"component", "fault", "reason",
                                        "review", NULL};
+    if (cp_json_tree_member(r->tree, node, "net") >= 0) {
+        return read_excluded_net(r, node, d);
+    }
     if (!cp_stress_known(r, node, keys)
         || !cp_stress_add_name(r, &(CpStressMember){node, keys[0],
                                                     CP_STRESS_NECESSARY},

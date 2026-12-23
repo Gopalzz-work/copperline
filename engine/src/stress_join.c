@@ -121,9 +121,23 @@ static bool bind_reverse(const Join *j, const CpStressDeclaration *d)
     return true;
 }
 
+/* Only a net that the rail model excludes can need such an exclusion. On
+ * another net, the check follows the faults. */
+static bool bind_excluded_net(const Join *j, const CpStressDeclaration *d)
+{
+    int net = cp_circuit_find_net(&j->rails->graph, d->id);
+    return net >= 0 && j->rails->nets[net].exclusion >= 0
+        ? true : refuse(j, "unknown_net", d, d->id,
+                        "The rail model does not exclude this net.");
+}
+
 static bool bind_declaration(const Join *j, size_t index)
 {
     const CpStressDeclaration *d = &j->facts->model.items[index];
+    if (d->kind == CP_STRESS_DECL_EXCLUSION
+        && d->choice == (unsigned)CP_STRESS_EXCLUDED_NET) {
+        return bind_excluded_net(j, d);
+    }
     for (size_t i = 0U; i < d->components.count; ++i) {
         if (!bind_component(j, index, name_at(j, &d->components, i))) {
             return false;
@@ -342,8 +356,18 @@ static bool read_amount(const char *text, CpAmount *found)
     return cp_amount_from_text(text, found, &rest);
 }
 
-/* True when a statement of the circuit is another resistance. A display value
- * without a number says nothing. */
+static bool has_digit(const char *text)
+{
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] >= '0' && text[i] <= '9') {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when a statement of the circuit is another resistance, or a number that
+ * the check cannot read. A display value without a number says nothing. */
 static bool statement_differs(const CpCircuitStatement *s,
                               const CpAmount *stated)
 {
@@ -352,13 +376,12 @@ static bool statement_differs(const CpCircuitStatement *s,
         return (bool)(!cp_amount_from_number(s->text, CP_AMOUNT_OHM, &found)
                       || !same_amount(&found, stated));
     }
-    if (s->field == CP_FIELD_DISPLAY_RESISTANCE) {
-        return (bool)(!read_amount(s->text, &found)
-                      || !same_amount(&found, stated));
+    if (s->field != CP_FIELD_DISPLAY_RESISTANCE
+        && (s->field != CP_FIELD_DISPLAY_VALUE || !has_digit(s->text))) {
+        return false;
     }
-    return (bool)(s->field == CP_FIELD_DISPLAY_VALUE
-                  && read_amount(s->text, &found)
-                  && !same_amount(&found, stated));
+    return (bool)(!read_amount(s->text, &found)
+                  || !same_amount(&found, stated));
 }
 
 /* The circuit or the plan states another resistance than the stress model. */

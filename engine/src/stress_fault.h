@@ -43,6 +43,9 @@ bool cp_stress_fault_level(const CpStressFault *f, CpStressTrace *trace,
                            CpStressRange *out);
 /* True when the part takes its supply from this pin. */
 bool cp_stress_supplies(const CpRailFacts *r, size_t pin);
+/* The same, without a pin that only has a reason why it takes no current. A
+ * clamp on a signal pin has such a reason, and it is not a supply. */
+bool cp_stress_powers(const CpRailFacts *r, size_t pin);
 bool cp_stress_opened(const CpStressFault *f, int component, const char *pin);
 
 /* The protection declaration of a component for this fault. kind is a

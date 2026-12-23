@@ -91,6 +91,9 @@ typedef enum {
     CP_STRESS_FAULT_KINDS = 5
 } CpStressFaultKind;
 
+/* The choice of an exclusion for a net, after the kinds of faults. */
+enum { CP_STRESS_EXCLUDED_NET = CP_STRESS_FAULT_KINDS + 1 };
+
 /* How the engine finds the value of a quantity. */
 typedef enum {
     CP_STRESS_FROM_NOTHING = 0,
@@ -163,7 +166,8 @@ typedef struct {
  *   withstand: pins, reason (why the voltage does not stress the part)
  *   protection: choice is the kind, faults the kinds of faults
  *   fault: choice is the kind, components has one item
- *   exclusion: choice is a kind of fault, or 0 for the derating
+ *   exclusion: choice is a kind of fault, or 0 for the derating.
+ *     CP_STRESS_EXCLUDED_NET has no component, and its id is the net
  * The join of the sources sets the members after hash. */
 typedef struct {
     CpStressDeclKind kind;

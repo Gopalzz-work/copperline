@@ -16,6 +16,19 @@ static int exclusion_of(const CpStressEval *e, int component, unsigned kind)
     return CP_STRESS_NONE;
 }
 
+static int net_exclusion(const CpStressEval *e, const char *net)
+{
+    const CpStressModel *m = &e->facts->model;
+    for (size_t i = 0U; i < m->count; ++i) {
+        if (m->items[i].kind == CP_STRESS_DECL_EXCLUSION
+            && m->items[i].choice == (unsigned)CP_STRESS_EXCLUDED_NET
+            && cp_text_is(m->items[i].id, net)) {
+            return (int)i;
+        }
+    }
+    return CP_STRESS_NONE;
+}
+
 /* A result for one gap. subject is empty when an exclusion explains it. */
 static void report_gap(const CpStressEval *e, const CpStressKey *key,
                        int exclusion, CpStressCode code, const char *subject) // NOLINT(bugprone-easily-swappable-parameters)
@@ -40,6 +53,41 @@ static void check_component(const CpStressEval *e, int component)
     int exclusion = exclusion_of(e, component, 0U);
     if (e->facts->part_of[component] < 0) {
         report_gap(e, &key, exclusion, CP_STRESS_CODE_UNDECLARED_PART, id);
+    }
+}
+
+/* True when the net connects two fitted parts. */
+static bool joins_parts(const CpStressEval *e, int net)
+{
+    const CpCircuitGraph *g = &e->rails.facts->graph;
+    int first = CP_STRESS_NONE;
+    for (size_t i = 0U; i < (size_t)g->nets[net].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(g, (size_t)net, i);
+        int part = pin < 0 ? CP_STRESS_NONE
+                           : (int)g->pins[pin].component_index;
+        if (!cp_stress_fitted(e, part)) {
+            continue;
+        }
+        if (first >= 0 && part != first) {
+            return true;
+        }
+        first = part;
+    }
+    return false;
+}
+
+/* A pin on a net that the rail model excludes has no port, so nothing says
+ * what it gives or takes during a fault. The check has a model only for the tap
+ * of a feedback network. */
+static void check_excluded_net(const CpStressEval *e, int net)
+{
+    const char *name = cp_stress_net_name(e, net);
+    const CpStressKey key = {"scope", "net", name, "", CP_STRESS_NONE};
+    int exclusion = net_exclusion(e, name);
+    if (exclusion >= 0 || (e->rails.facts->nets[net].exclusion >= 0
+                           && joins_parts(e, net)
+                           && !cp_stress_feedback_tap(e, net))) {
+        report_gap(e, &key, exclusion, CP_STRESS_CODE_EXCLUDED_NET, name);
     }
 }
 
@@ -194,18 +242,53 @@ static bool resistor_between(const CpStressEval *e, int from, int to, // NOLINT(
     return false;
 }
 
-/* A resistor from the output to a pin of the converter, and one from there to
- * a return, set the output voltage. */
-static void check_feedback(const CpStressEval *e, int component, int out)
+/* The next converter of the rail model in the component from an index, or
+ * CP_STRESS_NONE. */
+static int converter_from(const CpStressEval *e, int component, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *f = e->rails.facts;
+    for (size_t i = index; i < f->model.count; ++i) {
+        const CpRailDeclaration *d = &f->model.items[i];
+        if (d->kind == CP_RAIL_DECL_SOURCE
+            && (d->choice == (unsigned)CP_RAIL_LINEAR
+                || d->choice == (unsigned)CP_RAIL_SWITCHING)
+            && cp_rail_component(f, cp_rail_name(f, &d->components, 0U))
+                == component) {
+            return (int)i;
+        }
+    }
+    return CP_STRESS_NONE;
+}
+
+/* A resistor between the net and an output of a converter in the component. */
+static bool below_output(const CpStressEval *e, int component, int net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *f = e->rails.facts;
+    int source = converter_from(e, component, 0U);
+    while (source >= 0) {
+        int out = cp_stress_net_of(e, component,
+            cp_rail_name(f, &f->model.items[source].pins, 0U));
+        if (out >= 0 && out != net && resistor_between(e, net, out, false)) {
+            return true;
+        }
+        source = converter_from(e, component, (size_t)source + 1U);
+    }
+    return false;
+}
+
+/* A resistor from an output to a pin of the converter, and one from there to
+ * a return, set the output voltage. The pin has one result, also when the part
+ * has several converters. */
+static void check_feedback(const CpStressEval *e, int component)
 {
     const CpRailFacts *f = e->rails.facts;
     for (size_t i = 0U; i < f->graph.pin_count; ++i) {
         const CpCircuitPin *pin = &f->graph.pins[i];
         int net = pin->net_index;
-        if ((int)pin->component_index != component || net < 0 || net == out
+        if ((int)pin->component_index != component || net < 0
             || f->nets[net].ret >= 0 || f->nets[net].rail >= 0
             || cp_stress_feedback_of(e, CP_STRESS_NONE, net) >= 0
-            || !resistor_between(e, net, out, false)
+            || !below_output(e, component, net)
             || !resistor_between(e, net, CP_STRESS_NONE, true)) {
             continue;
         }
@@ -241,9 +324,8 @@ static void check_source(const CpStressEval *e, int component, size_t index) // 
     const Need through = {component, CP_STRESS_SHORT, NEED_THROUGH, pin, d};
     need_fault(e, &open);
     need_fault(e, &through);
-    int out = cp_stress_net_of(e, component, pin);
-    if (converter && out >= 0) {
-        check_feedback(e, component, out);
+    if (converter && converter_from(e, component, 0U) == (int)index) {
+        check_feedback(e, component);
     }
 }
 
@@ -254,6 +336,9 @@ void cp_stress_check_scope(const CpStressEval *e)
         if (cp_stress_fitted(e, (int)i)) {
             check_component(e, (int)i);
         }
+    }
+    for (size_t i = 0U; i < f->graph.net_count; ++i) {
+        check_excluded_net(e, (int)i);
     }
     for (size_t i = 0U; i < f->model.count; ++i) {
         const CpRailDeclaration *d = &f->model.items[i];
