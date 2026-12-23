@@ -29,7 +29,9 @@ typedef struct {
 } CpFieldCoat;
 
 /* The planes have no edge, slot or split near the trace. The lower plane is
- * always present. Turn the stackup over for a trace on the bottom layer. */
+ * always present. Turn the stackup over for a trace on the bottom layer. All
+ * ground copper has one potential, so vias must connect it near the trace. The
+ * text of the model gives the largest distance. */
 typedef struct {
     int32_t width_lower_nm; /* Width of the face nearer to the lower plane. */
     int32_t width_upper_nm;

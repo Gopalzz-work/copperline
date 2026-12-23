@@ -136,6 +136,16 @@ static void test_independent(void)
     trace.coat = (CpFieldCoat){10000, 40000, 8.0};
     line = without_frequency(trace);
     check(holds(&line.impedance, 47.454), "solder mask on ground copper");
+    /* The solder mask fills a gap that is less than two times its thickness. */
+    trace.ground_gap_nm = 60000;
+    trace.coat = (CpFieldCoat){20000, 40000, 8.0};
+    line = without_frequency(trace);
+    check(holds(&line.impedance, 31.498), "gap to ground copper full of solder mask");
+    trace.ground_gap_nm = 0;
+    trace.pair_gap_nm = 60000;
+    line = without_frequency(trace);
+    check((bool)(holds(&line.impedance, 55.213) && holds(&line.common, 40.873)),
+          "gap of a pair full of solder mask");
     trace = outer_trace();
     trace.width_lower_nm = 200000;
     trace.width_upper_nm = 200000;

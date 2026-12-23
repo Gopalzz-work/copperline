@@ -43,8 +43,10 @@ static const CpCalcModel field_model = {
     "Includes the grid, the skin effect of copper at the lowest frequency and the "
     "dispersion at the highest frequency. Does not include the tolerances of the "
     "board, losses, rough copper, the glass in the laminate, or an edge, a slot "
-    "or a split in a plane. Two planes with different dielectrics between them "
-    "must have vias that connect them near the trace.",
+    "or a split in a plane. Vias must connect the copper near the trace: ground "
+    "copper on the same layer at 3 heights or less from its edge, and two planes "
+    "with different dielectrics at 3 plane distances or less from the trace. The "
+    "impedance is that of the power and the current.",
     CP_CALC_ERROR_ESTIMATE,
     field_limits,
     sizeof field_limits / sizeof field_limits[0]

@@ -89,8 +89,8 @@ static void test_skin_effect(void)
         .width_lower_nm = 150000, .width_upper_nm = 150000,
         .thickness_nm = 35000, .lower = {{100000, 1.0}}, .lower_count = 1U
     };
-    CpFieldTrace traces[] = {base, base, base};
-    static const double added[] = {0.0303, 0.0301, 0.0254};
+    CpFieldTrace traces[] = {base, base, base, base};
+    static const double added[] = {0.0303, 0.0301, 0.0254, 0.0331};
     traces[0].pair_gap_nm = 60000;
     traces[1].ground_gap_nm = 60000;
     traces[1].lower[0].thickness_nm = 150000;
@@ -101,6 +101,8 @@ static void test_skin_effect(void)
     traces[2].upper_count = 1U;
     traces[2].upper_plane = true;
     traces[2].side_permittivity = 1.0;
+    traces[3] = traces[2];
+    traces[3].ground_gap_nm = 60000;
     for (size_t i = 0U; i < sizeof traces / sizeof traces[0]; ++i) {
         const double lossless = without_frequency(traces[i]).impedance.high;
         CpFieldLine line;
@@ -113,29 +115,30 @@ static void test_skin_effect(void)
     }
 }
 
-/* A separate solution of the full field: at 6.8 GHz a trace between a layer of
- * 0.3 mm on 0.7 mm of air and 0.4 mm of the same material has 2.86 % less
- * impedance and 0.39 % more delay. */
+/* A separate solution of the full field, for a flat trace: between a layer of
+ * 1.23 mm on 4.98 mm of air and 3.02 mm of the same material it has 3.04 % less
+ * impedance and 0.46 % more delay at 1.094 GHz. No other cross section in a
+ * search had more dispersion for its size. */
 static void test_dispersion(void)
 {
     CpFieldTrace trace = {
-        .width_lower_nm = 100000, .width_upper_nm = 100000,
-        .thickness_nm = 10000, .lower = {{300000, 3.0}, {700000, 1.0}},
-        .lower_count = 2U, .coat = {400000, 400000, 3.0}
+        .width_lower_nm = 293000, .width_upper_nm = 293000,
+        .thickness_nm = 15000, .lower = {{1230000, 3.0}, {4980000, 1.0}},
+        .lower_count = 2U, .coat = {3020000, 3020000, 3.0}
     };
     CpFieldLine line;
     CpFieldLine slow;
     const CpFieldLine lossless = without_frequency(trace);
-    trace.frequency_low_hz = 6.8e9;
-    trace.frequency_high_hz = 6.8e9;
-    check(cp_field_line(&trace, &work, &line), "6.8 GHz");
+    trace.frequency_low_hz = 1.094e9;
+    trace.frequency_high_hz = 1.094e9;
+    check(cp_field_line(&trace, &work, &line), "1.094 GHz");
     const double spread = 1.0 - line.impedance.low / lossless.impedance.low;
-    check((bool)(spread >= 0.0286 && spread <= 0.0316),
+    check((bool)(spread >= 0.0304 && spread <= 0.0316),
           "the range includes the dispersion");
     /* At a quarter of the frequency the skin effect is two times larger. */
-    trace.frequency_low_hz = 1.7e9;
-    trace.frequency_high_hz = 1.7e9;
-    check(cp_field_line(&trace, &work, &slow), "1.7 GHz");
+    trace.frequency_low_hz = 2.735e8;
+    trace.frequency_high_hz = 2.735e8;
+    check(cp_field_line(&trace, &work, &slow), "273.5 MHz");
     const double skin = (slow.impedance.high / lossless.impedance.high
                          + slow.impedance.low / lossless.impedance.low - 2.0) / 2.0;
     const double most = 1.0 + spread + skin;
@@ -145,6 +148,39 @@ static void test_dispersion(void)
     check((bool)(fabs(line.delay.high / lossless.delay.high - most) <= 0.05 * skin
                  && line.delay.low >= lossless.delay.low * (1.0 - 1e-9)),
           "the delay range has both effects");
+}
+
+/* The common impedance has its own effects: the field and the current are
+ * different from those of the differential signal. */
+static void test_common(void)
+{
+    CpFieldTrace trace = {
+        .width_lower_nm = 150000, .width_upper_nm = 150000,
+        .thickness_nm = 35000, .pair_gap_nm = 60000, .lower = {{100000, 1.0}},
+        .lower_count = 1U
+    };
+    CpFieldLine line;
+    CpFieldLine lossless = without_frequency(trace);
+    trace.frequency_low_hz = 3e8;
+    trace.frequency_high_hz = 3e8;
+    check(cp_field_line(&trace, &work, &line), "pair at 300 MHz");
+    const double skin = line.common.high / lossless.common.high - 1.0;
+    check((bool)(skin >= 0.0187 && skin <= 0.0207),
+          "skin effect in the common impedance");
+    trace = (CpFieldTrace){
+        .width_lower_nm = 100000, .width_upper_nm = 100000,
+        .thickness_nm = 15000, .pair_gap_nm = 100000,
+        .lower = {{1230000, 3.0}, {4980000, 1.0}}, .lower_count = 2U,
+        .coat = {3020000, 3020000, 3.0}, .frequency_low_hz = 1.093e9,
+        .frequency_high_hz = 1.093e9
+    };
+    lossless = without_frequency(trace);
+    check(cp_field_line(&trace, &work, &line), "pair at 1.093 GHz");
+    const double spread = 1.0 - line.common.low / lossless.common.low;
+    check((bool)(spread >= 0.0303 && spread <= 0.0316),
+          "dispersion of the common impedance");
+    check(line.common.high > (1.0 + spread) * lossless.common.high,
+          "the upper end has the dispersion too");
 }
 
 /* The result is calculated in the band that it states and not outside it. */
@@ -186,6 +222,20 @@ static void test_bands(void)
           "the skin effect sets the lowest frequency");
     check(fabs(without_frequency(outer_trace()).band_low_hz - third) <= 0.001 * third,
           "the thickness sets the lowest frequency");
+    /* At the end of the band the skin effect is 5 %. */
+    CpFieldLine line;
+    const double lossless = without_frequency(trace).impedance.high;
+    trace.frequency_low_hz = 1.03 * without_frequency(trace).band_low_hz;
+    trace.frequency_high_hz = trace.frequency_low_hz;
+    check(cp_field_line(&trace, &work, &line), "near the end of the band");
+    trace.frequency_low_hz = 1.001 * line.band_low_hz;
+    check(cp_field_line(&trace, &work, &line), "at the end of the band");
+    check(fabs(line.impedance.high / lossless - 1.05) <= 0.001, "limit of 5 %");
+    trace = outer_trace();
+    trace.width_lower_nm = 20000;
+    trace.width_upper_nm = 17500;
+    check(fabs(without_frequency(trace).band_low_hz - 4.0 * third) <= 0.004 * third,
+          "the width sets the lowest frequency");
     trace = inner_trace();
     test_band(trace);
     const double size = 2.0 * 120e-6 + 150e-6 + 2.0 * 200e-6 + 400e-6 + 17e-6;
@@ -219,6 +269,7 @@ int main(void)
     test_frequency_range();
     test_skin_effect();
     test_dispersion();
+    test_common();
     test_bands();
     if (failures != 0) {
         printf("%d frequency checks failed\n", failures);

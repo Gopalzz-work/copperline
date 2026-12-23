@@ -188,6 +188,8 @@ static void test_goals(void)
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 0, 200000}, "no width");
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 200001, 200000}, "no range");
     check_goal(&trace, (CpFieldGoal){50.0, 0.1, 20000, 200000}, "no upper face");
+    trace.width_upper_nm = trace.width_lower_nm + 20000;
+    check_goal(&trace, (CpFieldGoal){50.0, 0.1, 100000, INT32_MAX}, "largest width");
     trace.width_lower_nm = INT32_MIN;
     trace.width_upper_nm = INT32_MIN;
     check_goal(&trace, goal_50, "negative widths");

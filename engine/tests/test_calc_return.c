@@ -99,6 +99,9 @@ static void test_planes(void)
     turned.frequency_hz = 3e6;
     check((bool)(cp_return_plane(&turned, &far) && holds(&far, 0.2657)),
           "resistance of the far plane");
+    /* At a large distance it is the same current. */
+    check((bool)(cp_return_within(&turned, 10000000, &far) && holds(&far, 0.2657)),
+          "resistance of the far plane at a large distance");
 }
 
 static double even_part(double x)
@@ -175,6 +178,14 @@ static void test_refusals(void)
     trace.frequency_hz = 1e6;
     check_refusal(trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
                   "spread in the plane divided by the height");
+    /* At 1.245 MHz the spread is half of the height. */
+    trace.frequency_hz = 1.23e6;
+    check_refusal(trace, CP_CALC_REASON_OUTSIDE_MODEL_RANGE,
+                  "spread in the plane divided by the height");
+    trace.frequency_hz = 1.26e6;
+    CpCalcResult result;
+    check((bool)(cp_return_plane(&trace, &result)
+                 && cp_return_within(&trace, 200000, &result)), "limit of the spread");
     trace.frequency_hz = 0.0;
     check_refusal(trace, CP_CALC_REASON_MISSING_INPUT, "lowest frequency");
 }

@@ -43,7 +43,14 @@ The calculation solves the static field of the cross section two times on one gr
 Two effects depend on the frequency, so the lowest and the highest frequency of the signal are inputs:
 
 - **Skin effect.** At a low frequency the current goes deeper into the copper and the impedance increases. Wheeler's rule gives the increase: move each copper surface back by half of the skin depth.
-- **Dispersion.** At a high frequency the field is not the static one. The error range includes size^1.5, with the size of the cross section in wavelengths. The size includes the solder mask and the thickness of the trace. The [separate calculations](#separate-calculations) of the full field stay below this limit.
+- **Dispersion.** At a high frequency the field is not the static one. The error range includes size^1.5, with the size of the cross section in wavelengths. The [separate calculations](#separate-calculations) of the full field stay below this limit. At these frequencies the impedance has more than one definition. This one uses the power and the current.
+
+The size of the cross section is the sum of these lengths, in wavelengths of the highest permittivity:
+
+- the width of the trace, or for the common impedance both widths and the gap
+- two times the height above the lower plane
+- the thickness of the trace and of the solder mask
+- the height of the layers above an inner trace
 
 ### Error and valid range
 
@@ -58,16 +65,23 @@ Two effects depend on the frequency, so the lowest and the highest frequency of 
 | Widths, thicknesses and gaps | 1 µm to 10 mm |
 | All dielectric layers and the solder mask together | 10 mm or less |
 | Relative permittivity | 1 to 20 |
-| Highest permittivity of a dielectric divided by the lowest | 3 or less |
+| Highest permittivity of a dielectric divided by the lowest | 3 or less. The air above an outer trace does not count, but a layer of air in the stackup does. |
 | Difference between the two face widths | 2 × the thickness of the trace or less |
 | Skin depth at the lowest frequency | A third of the smallest side of the trace or less |
 | Size of the cross section | 0.1 wavelengths or less |
 
-For example, an outer trace that is 0.39 mm wide and 0.2 mm above its plane is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate.
+For example, an outer trace is 0.39 mm wide, 35 µm thick and 0.2 mm above its plane, with a permittivity of 4.3. The calculation is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate.
 
-The error range does not include the tolerances of the board, losses, rough copper or the glass in the laminate. The fabricator controls the width, the thickness and the permittivity, so ask for a controlled impedance if the limit is tight. The model has solid planes and connects all ground copper. An edge, a slot or a split near the trace makes the result incorrect.
+The error range does not include the tolerances of the board, losses, rough copper or the glass in the laminate. The fabricator controls the width, the thickness and the permittivity, so ask for a controlled impedance if the limit is tight. The model has solid planes. An edge, a slot or a split near the trace makes the result incorrect.
 
-If an inner trace is between two planes with different dielectrics, connect the planes with vias near the trace. Without these vias, a part of the signal goes into the space between the planes. The error range does not include this effect.
+The model connects all ground copper. The real board needs vias for this:
+
+- **Ground copper on the layer of the trace:** put vias to the plane along its edge, not farther than 3 heights of the trace from the edge.
+- **Two planes with different dielectrics between them:** connect the planes with vias on both sides, not farther from the trace than 3 times the distance between the planes.
+
+Without these vias the impedance at a high frequency is incorrect, and the error range does not include it. For example, the impedance of a trace with ground copper changes by 5 % at 10 GHz if the vias are 5 mm away, and by much more at 7 mm.
+
+Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance can jump by 1.5 % at that gap.
 
 ## Width for an impedance
 
@@ -135,7 +149,8 @@ We wrote separate programs for these comparisons. They are not in the repository
 | Boundary elements, without a grid: 7 impedances of outer, inner, coated and paired traces | The largest difference is 0.09 %. |
 | Eddy currents in the copper of an outer trace, 33 MHz to 5 GHz | The skin effect adds 2.88 % to 0.18 % to the impedance. The model gives 3.18 % to 0.26 %. |
 | Eddy currents at 300 MHz: a pair and ground copper with a gap of 60 µm, and an inner trace | The skin effect adds 3.03 %, 3.01 % and 2.54 %. The model gives 3.05 %, 3.05 % and 2.59 %. |
-| Full field up to a size of 0.1 wavelengths: a search for the largest dispersion of outer traces, traces with solder mask, pairs, and inner traces between connected planes | The impedance changes by 0.96 × size^1.5 or less, and the delay by 0.55 × size^1.5 or less. The model permits 1.00 × size^1.5. Ground copper on the same layer was not included. |
+| Full field up to a size of 0.1 wavelengths: a search for the largest dispersion of outer traces, traces with solder mask, pairs, and inner traces between connected planes. The traces are flat. | The impedance changes by 0.97 × size^1.5 or less, and the delay by 0.55 × size^1.5 or less. The model permits 1.00 × size^1.5. |
+| Full field with ground copper on the layer of an outer trace | The impedance changes by 0.56 × size^1.5 or less with vias at 1 and 3 heights from the edge. At 6 heights it changes by as much as 0.91 × size^1.5. |
 | Eddy currents in a plane of 15 to 70 µm, 100 kHz to 1 GHz | The return current is in the range of the model. |
 | Field of a via in cylinder coordinates, 1 to 20 planes | The capacitance is in the range of the model. |
 | 720 random cross sections | All have a result. The largest grid error is ± 0.9 %. |

@@ -50,7 +50,8 @@ static void test_exact_loop(void)
                  && fabs(result.value - exact) <= 1e-9 * exact), "two diameters");
     /* The stated error: 10 % less, and 15 % more than for an even current. */
     const double even = 2e-10 * log(1.0 / (0.1 * 0.3));
-    check((bool)(result.low <= 0.9001 * exact && result.high >= 1.1499 * even),
+    check((bool)(fabs(result.low - 0.9 * exact) <= 1e-9 * exact
+                 && fabs(result.high - 1.15 * even) <= 1e-9 * even),
           "range of a loop");
     turned.diameter_nm = path.return_diameter_nm;
     turned.return_diameter_nm = path.diameter_nm;
@@ -108,6 +109,10 @@ static void test_capacitance(void)
     check((bool)(cp_via_capacitance(&wide, &changed) && changed.low <= 0.162e-12
                  && 0.162e-12 <= changed.high),
           "more capacitance than a cylinder in a deep hole");
+    /* A long via with a small hole and only one plane, near one end. */
+    const CpViaHole one = {3200000, 650000, 910000, 20.0};
+    check((bool)(cp_via_capacitance(&one, &changed) && changed.low <= 1.46e-12
+                 && 1.46e-12 <= changed.high), "much less than the equation");
     other.permittivity = 2.35;
     check((bool)(cp_via_capacitance(&other, &changed)
                  && fabs(2.0 * changed.value - result.value) <= 1e-9 * result.value),
@@ -199,7 +204,13 @@ static void test_refusals(void)
                "clearance hole divided by the pad diameter");
     check_hole((CpViaHole){1600000, 700000, 1750001, 4.3}, outside,
                "clearance hole divided by the pad diameter");
+    check_hole((CpViaHole){1600000, 700000, 979999, 4.3}, outside,
+               "clearance hole divided by the pad diameter");
+    check_hole((CpViaHole){1600000, 700000, 1300000, 20.1}, outside,
+               "relative permittivity");
     check_hole((CpViaHole){699999, 700000, 1300000, 4.3}, outside,
+               "via length divided by the pad diameter");
+    check_hole((CpViaHole){3500001, 700000, 1300000, 4.3}, outside,
                "via length divided by the pad diameter");
 }
 
