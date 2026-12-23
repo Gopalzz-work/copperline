@@ -781,6 +781,7 @@ static CpKlibStatus take_symbol(Mapper *m)
     if (definition != NULL) {
         letter = many_units(map, definition);
         item->power = definition->power;
+        item->power_local = definition->power_local;
         status = place_units(map, definition, item, first_use);
         if (status != CP_KLIB_OK) {
             return status;
@@ -834,6 +835,7 @@ static CpKlibStatus take_definition(Mapper *m, size_t start)
         return status;
     }
     definition->power = map->symbol.power;
+    definition->power_local = map->symbol.power_local;
     (void)cp_symbol_bodies(&m->reader.text[start], m->reader.pos - start,
                            &map->part);
     for (size_t i = 0U; i <= (size_t)CP_CIRCUIT_MAX_UNITS; ++i) {

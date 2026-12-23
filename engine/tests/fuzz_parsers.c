@@ -697,7 +697,7 @@ static void fuzz_review_sheet(size_t len, unsigned *sink)
         r->files[0].height = r->map.height;
         cp_review_contacts(r, 0U);
         cp_review_overlaps(r, 0U);
-        if (cp_review_spots(r, 0U)) {
+        if (cp_review_spots(r, 0U) && cp_review_groups(r)) {
             cp_review_open_pins(r);
             cp_review_indexes(r, 0U);
         }

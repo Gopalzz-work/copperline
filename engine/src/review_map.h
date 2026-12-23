@@ -68,6 +68,7 @@ typedef struct {
     unsigned style;
     bool colour;
     bool power;
+    bool power_local;
     bool graphic;
     size_t parent;
     CpSchemBox box;
@@ -112,6 +113,7 @@ typedef struct {
     size_t pin_start;
     size_t pin_count;
     bool power;
+    bool power_local;
     CpSchemBox bodies[CP_CIRCUIT_MAX_UNITS + 1];
 } CpRvDefinition;
 

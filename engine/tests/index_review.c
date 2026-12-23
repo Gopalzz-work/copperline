@@ -74,6 +74,9 @@ static bool check(void)
         }
     }
     cp_review_open_pins(&review);
+    if (!cp_review_groups(&review)) {
+        return false;
+    }
     for (size_t i = 0U; i < review.file_count; ++i) {
         if (!cp_review_load(&review, i)) {
             return false;

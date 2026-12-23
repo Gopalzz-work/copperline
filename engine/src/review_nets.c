@@ -215,6 +215,10 @@ void cp_review_nets(CpReview *review)
     find_starts(review);
     review->unfitted = 0U;
     review->net_name_count = 0U;
+    for (size_t i = 0U; i < review->file_count; ++i) {
+        review->files[i].name_start = 0U;
+        review->files[i].name_count = 0U;
+    }
     for (size_t i = 0U; i < s->pin_count; ++i) {
         review->spots[i].instance = CP_RV_NONE;
         review->spots[i].placed = false;
@@ -271,8 +275,7 @@ static void place_pins(CpReview *r, size_t component, size_t item, // NOLINT(bug
                                         cp_snap_text(s, s->pins[at].number));
         if (pin != NULL && !r->spots[at].placed) {
             const CpRvSpot spot = {instance, pin->x, pin->y, true,
-                cp_review_joined(r->instances[instance].file,
-                                 (size_t)(pin - r->map.pins))};
+                cp_review_joined((size_t)(pin - r->map.pins))};
             r->spots[at] = spot;
         }
     }

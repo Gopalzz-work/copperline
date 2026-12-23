@@ -325,84 +325,77 @@ static size_t find_pin(const CpReview *r, size_t component, const char *number)
 
 /* Comparison */
 
-/* The sheet that has the index: the one with the pin, or else the first. */
+/* The use of the file that has the index: the sheet of the pin, or else the
+ * nearest one above it, or else the first. */
 static int index_instance(const Index *x, size_t pin)
 {
     const CpReview *r = x->review;
     const CpRvSpot *spot = &r->spots[pin];
-    if (spot->placed && r->instances[spot->instance].file == x->file) {
-        return spot->instance;
+    int at = spot->placed ? spot->instance : CP_RV_NONE;
+    while (at >= 0 && r->instances[at].file != x->file) {
+        at = r->instances[at].parent;
     }
-    for (size_t i = 0U; i < r->instance_count; ++i) {
-        if (r->instances[i].file == x->file) {
-            return (int)i;
-        }
+    for (size_t i = 0U; i < r->instance_count && at < 0; ++i) {
+        at = r->instances[i].file == x->file ? (int)i : at;
     }
-    return CP_RV_NONE;
+    return at;
 }
 
-/* The name of the net of a pin that has a line on this sheet. The drawing says
- * it, because KiCad can use the name of a higher sheet. */
-static bool own_name_agrees(const CpReview *r, size_t pin, const char *stated)
+/* The name of a net after the path of the sheet. */
+static const char *own_part(const CpReview *r, int instance, const char *name)
 {
-    const CpSnapshot *s = &r->check.sides[0].snapshot;
-    const size_t net = r->spots[pin].net;
-    const char *name = cp_snap_text(s, s->nets[s->pins[pin].net].name);
-    const char *place = cp_review_word(r,
-        r->instances[r->spots[pin].instance].place);
-    if (!cp_review_net_named(r, net, NULL)) {
-        return cp_review_net_is(name, stated);
-    }
-    /* The netlist has the value of a text variable, and the label does not. */
-    return (bool)(cp_review_same_name(name, stated)
-        || (starts(name, place)
-            && cp_review_same_name(&name[text_length(place)], stated))
-        || (cp_review_net_named(r, net, stated)
-            && !cp_review_net_elsewhere(r,
-                r->instances[r->spots[pin].instance].file, net, stated)));
+    const char *place = cp_review_word(r, r->instances[instance].place);
+    return starts(name, place) ? &name[text_length(place)] : name;
 }
 
-/* True for a label of the net on the sheet of the pin, with the path of that
+/* The names of the net on the sheet of the pin, also with the path of that
  * sheet: /A/B/OUT. */
-static bool is_full_label(const CpReview *r, const CpRvSpot *spot,
-                          const char *stated)
+static bool pin_name_agrees(const CpReview *r, size_t pin, const char *stated)
 {
-    const char *place = spot->net == 0U ? ""
-        : cp_review_word(r, r->instances[spot->instance].place);
-    return (bool)(place[0] != '\0' && starts(stated, place)
-                  && cp_review_net_named(r, spot->net,
-                                         &stated[text_length(place)]));
+    const CpRvSpot *spot = &r->spots[pin];
+    const size_t net = r->check.sides[0].snapshot.pins[pin].net;
+    if (!spot->placed) {
+        return false;
+    }
+    const size_t instance = (size_t)spot->instance;
+    const char *own = own_part(r, spot->instance, stated);
+    const CpRvNameUse use = cp_review_name_use(r, instance, net, stated);
+    return (bool)(use == CP_NAME_OF_NET || use == CP_NAME_OF_SHEET_PIN
+        || (own != stated
+            && cp_review_name_use(r, instance, net, own) == CP_NAME_OF_NET));
 }
 
 /* KiCad names a net after its highest sheet or after a global label. The index
  * can have each name that the net has on its own sheet, on the sheet of the pin
  * or in the netlist. Another net on the sheet of the index must not have the
- * name, because a reader looks for it there. The ports connect the net to that
- * sheet, and a global name is one net on all sheets. */
+ * name, because a reader looks for it there. */
 static bool name_agrees(const Index *x, size_t pin, const char *stated)
 {
     const CpReview *r = x->review;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
     const CpRvSpot *spot = &r->spots[pin];
-    if (spot->net != 0U && r->instances[spot->instance].file == x->file) {
-        return own_name_agrees(r, pin, stated);
-    }
     const char *name = cp_snap_text(s, s->nets[net].name);
     const int instance = index_instance(x, pin);
-    if (cp_review_same_name(name, stated) || is_full_label(r, spot, stated)
-        || (instance >= 0
-            && cp_review_net_from(r, (size_t)instance, name, stated))) {
+    if (instance < 0) {
+        return cp_review_net_is(name, stated);
+    }
+    const CpRvNameUse use = cp_review_name_use(r, (size_t)instance, net,
+                                               stated);
+    if (use != CP_NAME_NOT_THERE) {
+        return (bool)(use != CP_NAME_OF_OTHER);
+    }
+    /* The netlist has the value of a text variable, and the label does not. */
+    if (cp_review_same_name(name, stated)
+        || cp_review_same_name(own_part(r, instance, name), stated)) {
         return true;
     }
-    const size_t above = instance < 0 || spot->net == 0U ? 0U
-        : cp_review_net_above(r, spot->instance, spot->net, instance);
-    if (cp_review_net_elsewhere(r, x->file, above, stated)) {
-        return cp_review_net_global(r, spot->net, stated);
+    /* A reader sees the name of a pin on this sheet. */
+    if (spot->placed && spot->instance == instance && spot->net != 0U) {
+        return false;
     }
     return (bool)(cp_review_net_is(name, stated)
-        || cp_review_net_named(r, above, stated)
-        || cp_review_net_named(r, spot->net, stated));
+                  || pin_name_agrees(r, pin, stated));
 }
 
 /* A pin without a net has no ends. A net can have the name "open". */

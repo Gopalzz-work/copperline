@@ -412,6 +412,9 @@ static void check_files(CpReview *r)
     }
     if (r->has_netlist) {
         cp_review_open_pins(r);
+        if (!cp_review_groups(r)) {
+            return;
+        }
     }
     /* An index can name a pin of another sheet, so all places come first. */
     for (size_t i = 0U; i < r->file_count; ++i) {

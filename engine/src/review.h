@@ -99,6 +99,9 @@ typedef struct {
     size_t length;
     size_t link_start;
     size_t link_count;
+    /* The names of its nets in net_names. */
+    size_t name_start;
+    size_t name_count;
     bool missing;
 } CpRvFile;
 
@@ -203,8 +206,9 @@ typedef struct {
     size_t net_count;
 } CpRvFacts;
 
-/* The place of a pin that KiCad put in the netlist. net is the net on the
- * drawing of its sheet, for the names in net_names, and 0 is unknown. */
+/* The place of a pin that KiCad put in the netlist. net is the net in net_names
+ * that the pin has on the drawing of its sheet, and 0 is a net without a
+ * name. */
 typedef struct {
     int instance;
     int64_t x;
@@ -213,7 +217,8 @@ typedef struct {
     size_t net;
 } CpRvSpot;
 
-/* A name of a net on the drawing of one sheet file. sheet is the UUID of the
+/* A name of a net on the drawing of one sheet file. net is one more than the
+ * place of the first name of that net in the list. sheet is the UUID of the
  * child sheet for the name of one of its pins, and 0 for a label or a power
  * symbol. port is true when a port has the name, and global is true when a
  * global label or a power symbol has it. */
@@ -224,6 +229,16 @@ typedef struct {
     bool port;
     bool global;
 } CpRvNetName;
+
+/* What a name is on a sheet for a net. */
+typedef enum {
+    CP_NAME_NOT_THERE = 0,
+    /* A label or a power symbol gives it to another net. */
+    CP_NAME_OF_OTHER = 1,
+    CP_NAME_OF_NET = 2,
+    /* Only a pin of a child sheet has it, and that pin is on the net. */
+    CP_NAME_OF_SHEET_PIN = 3
+} CpRvNameUse;
 
 typedef struct {
     const char *project;
@@ -352,23 +367,12 @@ bool cp_review_spots(CpReview *review, size_t file);
 /* Follow the wires of the loaded file and keep the names of its nets, in
  * review_join.c. After that, the net of a pin of the loaded map. */
 bool cp_review_joins(CpReview *review, size_t file);
-size_t cp_review_joined(size_t file, size_t pin);
-/* True when the net with this name in the netlist has the stated name on the
- * drawing of this instance. */
-bool cp_review_net_from(const CpReview *review, size_t instance,
-                        const char *name, const char *stated);
-/* True when a label or a power symbol gives this name to another net of the
- * file. */
-bool cp_review_net_elsewhere(const CpReview *review, size_t file, size_t net,
-                             const char *name);
-/* Follow the net of a drawing through the ports up to the sheet of the other
- * instance. The result is the net there, or 0. */
-size_t cp_review_net_above(const CpReview *review, int instance, size_t net,
-                           int target);
-/* True when a global label or a power symbol gives the net this name. */
-bool cp_review_net_global(const CpReview *review, size_t net, const char *name);
-/* True when the net of a drawing has this name. NULL is any name. */
-bool cp_review_net_named(const CpReview *review, size_t net, const char *name);
+size_t cp_review_joined(size_t pin);
+/* Join the names of all sheets that are on one net. All files need their spots
+ * first. After that, what the name is on the sheet for a net of the netlist. */
+bool cp_review_groups(CpReview *review);
+CpRvNameUse cp_review_name_use(const CpReview *review, size_t instance,
+                               size_t net, const char *name);
 /* List the open pins. All files need their spots first. */
 void cp_review_open_pins(CpReview *review);
 /* The sheets of the findings of KiCad: first as KiCad lists them, and then from
