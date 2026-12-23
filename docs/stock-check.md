@@ -31,6 +31,8 @@ Copperline never orders, reserves, selects or replaces a part. If you use a diff
 
 Exit 1 is an internal or output error. `complete` is `true` when no item is `unknown`.
 
+**Exit 0 and `ok` do not show where the data came from.** They are the same for a synthetic response, a manual entry and a time from `--as-of`. In these cases `summary` says so. A caller that reads only the exit status must also read `response.origin` and `as_of_source`.
+
 ## Request
 
 A request is JSON with the schema `copperline.stock-request.v1`. See [the example](../fixtures/stock/request.json).
@@ -139,6 +141,7 @@ For `conflicting_parts` and `shared_provider_part_id`, `available_stock` repeats
 
 The report has the schema `copperline.stock-check.v1`:
 
+- `summary`: the outcome in one line. It also says if the response is synthetic or a manual entry, and if the time is from `--as-of`.
 - `as_of`, `as_of_source` (`argument` or `system_clock`) and `max_age_hours`.
 - `request` and `response` with a `content_hash` of the bytes of each file. `response` also has the provider, the origin, the time, the freshness, the age and `results_not_requested`.
 - `live_lookup`: `enabled` and `contract_verified` are `false`.
@@ -186,7 +189,7 @@ Do these steps before the live adapter is enabled. A person with an approved acc
 1. Get approved API access. Read the API documentation and terms behind the account.
 2. Confirm in writing that the terms permit this use, and whether a response can be stored. Do not commit real JLCPCB responses to this repository.
 3. Record the endpoint, authentication method, field names, units, currency, error codes and rate limits, with the date and the document version.
-4. Map each documented field to `copperline.stock-response.v1`. Leave out each field that the documentation does not define.
+4. Map each documented field to `copperline.stock-response.v1`. Leave out each optional field that the documentation does not define. `stock` is necessary, so it is `null` if the documentation does not define it.
 5. Keep the credentials outside the project, prompts, logs and CI. Use only a read operation. Do not request a permission to order.
 6. Query one part that is in stock, one with zero stock and one unknown part number. Compare each result with the JLCPCB website at the same time.
 7. Cause a rate limit and a timeout only as the terms permit. Confirm that both give `unknown`.
@@ -200,6 +203,6 @@ No test needs a network, an account or a credential. All fixtures are synthetic.
 
 | Claim | Test |
 | --- | --- |
-| Dates, clock failure, file rules, limits, overflow, each verdict and reason, and no pass without fresh, exact and sufficient stock | `unit_stock` |
+| Dates, clock failure, file rules, characters, references, limits, overflow, each verdict and reason, contradictions in a response, the summary, and no pass without fresh, exact and sufficient stock | `unit_stock` |
 | The installed command for one recorded response per result, the age limits, the system clock, invalid input, unchanged files, and equal results of `check part` and `check requirements` before and after | `installed_stock` |
 | Hostile input to both readers and the check | `fuzz_replay` and `engine-fuzz`, mode `stock` |

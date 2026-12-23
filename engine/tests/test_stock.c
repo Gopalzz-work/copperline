@@ -1069,6 +1069,50 @@ static void test_report(TestState *state)
                "names out of range");
 }
 
+static bool summary_has(const char *text)
+{
+    const char *start = strstr(g_report, "\"summary\":\"");
+    const char *end = start == NULL ? NULL : strchr(&start[11], '"');
+    const char *found = start == NULL ? NULL : strstr(start, text);
+    return (bool)(end != NULL && found != NULL && found < end);
+}
+
+/* The one line of the summary says so if the time or the data is not current
+ * provider data, for each outcome. The outcome does not change. */
+static void test_summary(TestState *state)
+{
+    static const char *const outcomes[] = {"sufficient stock",
+        "less stock", "less stock", "is unknown"};
+    static const char *const stocks[] = {"100", "99", "0", "null"};
+    static const CpStockOrigin origins[] = {CP_STOCK_ORIGIN_PROVIDER_API,
+        CP_STOCK_ORIGIN_MANUAL_ENTRY, CP_STOCK_ORIGIN_SYNTHETIC};
+    for (size_t at = 0U; at < 4U * 3U * 2U; ++at) {
+        size_t stock = at % 4U;
+        size_t origin = at / 4U % 3U;
+        bool stated = at >= 12U;
+        (void)snprintf(g_other, sizeof g_other, "%s%s%s",
+            RESPONSE_START PARTS_START ENTRY_START, stocks[stock], "}]}]}");
+        const CpStockFinding *f = evaluate(NEED, g_other, 60);
+        g_check.response.origin = origins[origin];
+        g_check.clock.from_argument = stated;
+        check_cond(state, f != NULL && write_report()
+                       && cp_stock_passed(&g_check) == (stock == 0U)
+                       && summary_has(outcomes[stock])
+                       && summary_has("synthetic") == (origin == 2U)
+                       && summary_has("manual entry") == (origin == 1U)
+                       && summary_has("--as-of") == stated,
+                   "the summary names the source of the data and the time");
+    }
+    (void)evaluate(NEED, NULL, 60);
+    check_cond(state, write_report() && summary_has("--as-of")
+                   && !summary_has("synthetic") && !summary_has("manual"),
+               "summary without a response");
+    memset(&g_check, 0, sizeof g_check);
+    check_cond(state, write_report()
+                   && report_has("\"summary\":\"The stock check did not run.\""),
+               "summary without a check");
+}
+
 static void test_run(TestState *state)
 {
     CpStockCheckRequest request = {"fixtures/stock/request.json",
@@ -1156,6 +1200,7 @@ int main(void)
     test_shortage_with_unknown(&state);
     test_price_breaks(&state);
     test_report(&state);
+    test_summary(&state);
     test_run(&state);
     test_output_failure(&state);
     if (state.failures != 0) {

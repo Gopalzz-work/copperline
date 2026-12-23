@@ -1,5 +1,8 @@
 #include "stock_report.h"
 #include "json_write.h"
+#include "text.h"
+
+enum { SUMMARY_CAP = 384 };
 
 /* The shared writer keeps the output error until cp_json_write_finish. */
 
@@ -13,7 +16,7 @@ static CpStockVerdict overall(const CpStockCheck *check)
             > 0U ? CP_STOCK_INSUFFICIENT : CP_STOCK_UNKNOWN;
 }
 
-static const char *summary(const CpStockCheck *check)
+static const char *result_text(const CpStockCheck *check)
 {
     if (!check->ran) {
         return "The stock check did not run.";
@@ -29,6 +32,30 @@ static const char *summary(const CpStockCheck *check)
     default:
         return "The stock of at least one item is unknown. Unknown stock is not a pass.";
     }
+}
+
+/* A reader of this one line must not take stated or synthetic data for a
+ * current answer of the provider. */
+static void write_summary(CpJsonWriter *w, const CpStockCheck *check)
+{
+    char line[SUMMARY_CAP] = {0};
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, result_text(check));
+    if (check->ran && check->has_response
+        && check->response.origin == CP_STOCK_ORIGIN_SYNTHETIC) {
+        cp_text_add(&text, " The response is synthetic, not real stock.");
+    }
+    if (check->ran && check->has_response
+        && check->response.origin == CP_STOCK_ORIGIN_MANUAL_ENTRY) {
+        cp_text_add(&text,
+            " The response is a manual entry, not a direct answer of the provider.");
+    }
+    if (check->ran && check->clock.from_argument) {
+        cp_text_add(&text,
+            " The caller stated the time with --as-of, so this does not show current stock.");
+    }
+    cp_json_write_text(w, "summary", line);
 }
 
 static void write_request(CpJsonWriter *w, const CpStockRequest *request)
@@ -279,7 +306,7 @@ bool cp_stock_report_write_sink(const CpStockCheck *check, CpSink *sink)
     cp_json_write_bool(&w, "complete",
         (bool)(check->ran && check->counts[CP_STOCK_UNKNOWN] == 0U));
     cp_json_write_bool(&w, "changed", false);
-    cp_json_write_text(&w, "summary", summary(check));
+    write_summary(&w, check);
     cp_json_write_optional(&w, "outcome",
         check->ran ? cp_stock_verdict_name(overall(check)) : "");
     if (check->ran) {

@@ -208,6 +208,36 @@ cp_stock_run("timeout and zero" "${request}"
   --response "${stock}/timeout-and-zero.json" ${as_of})
 cp_stock_expect("timeout and zero" unknown timeout zero)
 
+# The summary names data that is not a current answer of the provider. Vary the
+# origin and the source of the time. The verdicts and the exit status stay.
+string(TIMESTAMP now "%Y-%m-%dT%H:%M:%SZ" UTC)
+file(READ "${stock}/sufficient.json" text)
+string(REPLACE "2026-12-01T12:00:00Z" "${now}" text "${text}")
+foreach(origin IN ITEMS provider_api manual_entry synthetic)
+  string(REPLACE "\"origin\": \"synthetic\"" "\"origin\": \"${origin}\""
+    changed "${text}")
+  file(WRITE "${stock}/origin.json" "${changed}")
+  foreach(time IN ITEMS "" "--as-of;${now}")
+    set(label "summary ${origin} ${time}")
+    cp_stock_run("${label}" "${request}" --response "${stock}/origin.json"
+      ${time})
+    cp_stock_expect("${label}" sufficient "" sufficient)
+    cp_json_assert_eq("${out}" "${origin}" "${label}" response origin)
+    set(expected "The response states sufficient stock for each item.")
+    if(origin STREQUAL "synthetic")
+      string(APPEND expected " The response is synthetic, not real stock.")
+    elseif(origin STREQUAL "manual_entry")
+      string(APPEND expected
+        " The response is a manual entry, not a direct answer of the provider.")
+    endif()
+    if(NOT time STREQUAL "")
+      string(APPEND expected
+        " The caller stated the time with --as-of, so this does not show current stock.")
+    endif()
+    cp_json_assert_eq("${out}" "${expected}" "${label}" summary)
+  endforeach()
+endforeach()
+
 # The report gives only the number of the other parts, so that nothing reads as
 # a suggested replacement.
 cp_json_assert_eq("${out_no-exact-match}" "4" "other parts"
