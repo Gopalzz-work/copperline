@@ -117,15 +117,24 @@ static CpKlibStatus take_angle(Mapper *m, unsigned *angle)
 static const CpRvLook plain_look = {0, 0, 0U, 1270000, 1270000, 0, 0, false,
                                     false, false, 0U};
 
+/* The last number is the opacity. 0 means the colour of the theme. KiCad can
+ * write it with many decimals, so only a digit before the exponent counts. */
 static CpKlibStatus take_colour(Mapper *m, bool *out)
 {
-    int64_t part = 0;
+    bool seen = false;
     CpKlibStatus status = CP_KLIB_OK;
     for (size_t i = 0U; i < 4U && status == CP_KLIB_OK && has_value(m); ++i) {
-        status = cp_walk_length(&m->reader, &part);
+        CpSexprToken token;
+        status = cp_walk_next(&m->reader, &token);
+        seen = false;
+        for (size_t k = token.start; status == CP_KLIB_OK && k < token.start + token.len
+                 && m->reader.text[k] != 'e' && m->reader.text[k] != 'E';
+             ++k) {
+            seen = (bool)(seen || (m->reader.text[k] >= '1'
+                                   && m->reader.text[k] <= '9'));
+        }
     }
-    /* The last number is the opacity. 0 means the colour of the theme. */
-    *out = (bool)(*out || part != 0);
+    *out = (bool)(*out || seen);
     return status;
 }
 
@@ -464,7 +473,9 @@ static CpKlibStatus take_item_word(Mapper *m, const char *word, CpRvItem *item,
         item->x = look->x;
         item->y = look->y;
         item->angle = look->angle;
-        item->link = look->link;
+        if (item->kind != CP_RV_SYMBOL) {
+            item->link = look->link;
+        }
         return status;
     }
     if (cp_text_is(word, "uuid")) {
@@ -599,19 +610,15 @@ static const CpRvDefinition *find_definition(const CpRvMap *map,
     return NULL;
 }
 
-static bool pin_in_use(const CpRvDefinitionPin *pin, const CpRvItem *item)
-{
-    return (bool)((pin->unit == 0U || pin->unit == item->unit)
-                  && (pin->style == 0U || pin->style == item->style));
-}
-
+/* unit is a unit of the symbol, or 0 for the pins of all units. */
 static CpKlibStatus place_pins(CpRvMap *map, const CpRvDefinition *definition,
-                               const CpRvItem *item)
+                               const CpRvItem *item, unsigned unit)
 {
     for (size_t i = 0U; i < definition->pin_count; ++i) {
         const CpRvDefinitionPin *pin =
             &map->definition_pins[definition->pin_start + i];
-        if (!pin_in_use(pin, item)) {
+        if (pin->unit != unit
+            || (pin->style != 0U && pin->style != item->style)) {
             continue;
         }
         if (map->pin_count >= (size_t)CP_RV_MAX_PINS) {
@@ -643,19 +650,49 @@ static void add_box(CpSchemBox *box, const CpSchemBox *other)
     box->bottom = other->bottom > box->bottom ? other->bottom : box->bottom;
 }
 
-static void place_body(const CpRvDefinition *definition, CpRvItem *item)
+/* Add the part of the body that belongs to a unit, or to all units for 0. */
+static void place_body(const CpRvDefinition *definition, CpRvItem *item,
+                       unsigned unit)
 {
-    CpSchemBox box = definition->bodies[0];
-    if (item->unit > 0U && item->unit <= (unsigned)CP_CIRCUIT_MAX_UNITS) {
-        add_box(&box, &definition->bodies[item->unit]);
-    }
-    if (cp_rv_box_empty(&box) || item->style > 1U) {
+    if (unit > (unsigned)CP_CIRCUIT_MAX_UNITS || item->style > 1U
+        || cp_rv_box_empty(&definition->bodies[unit])) {
         return;
     }
+    CpSchemBox box = definition->bodies[unit];
     cp_rv_turn(item->angle, item->mirror, &box.left, &box.top);
     cp_rv_turn(item->angle, item->mirror, &box.right, &box.bottom);
-    item->box = cp_rv_box_of(item->x + box.left, item->y + box.top,
-                             item->x + box.right, item->y + box.bottom);
+    box = cp_rv_box_of(item->x + box.left, item->y + box.top,
+                       item->x + box.right, item->y + box.bottom);
+    add_box(&item->box, &box);
+}
+
+static unsigned use_unit(const CpRvMap *map, const CpRvItem *item, size_t use)
+{
+    return map->uses[use].unit == 0U ? item->unit : map->uses[use].unit;
+}
+
+/* Each instance of the sheet can have another unit of the symbol at this place,
+ * so the map has the pins of all of them. */
+static CpKlibStatus place_units(CpRvMap *map, const CpRvDefinition *definition,
+                                CpRvItem *item, size_t first_use)
+{
+    place_body(definition, item, 0U);
+    CpKlibStatus status = place_pins(map, definition, item, 0U);
+    const size_t end = map->use_count > first_use ? map->use_count
+                                                  : first_use + 1U;
+    for (size_t i = first_use; i < end && status == CP_KLIB_OK; ++i) {
+        const unsigned unit = i < map->use_count ? use_unit(map, item, i)
+                                                 : item->unit;
+        bool seen = (bool)(unit == 0U);
+        for (size_t k = first_use; k < i; ++k) {
+            seen = (bool)(seen || use_unit(map, item, k) == unit);
+        }
+        if (!seen) {
+            place_body(definition, item, unit);
+            status = place_pins(map, definition, item, unit);
+        }
+    }
+    return status;
 }
 
 /* The longest reference of all instances, with the letter of the unit. */
@@ -744,8 +781,7 @@ static CpKlibStatus take_symbol(Mapper *m)
     if (definition != NULL) {
         letter = many_units(map, definition);
         item->power = definition->power;
-        place_body(definition, item);
-        status = place_pins(map, definition, item);
+        status = place_units(map, definition, item, first_use);
         if (status != CP_KLIB_OK) {
             return status;
         }
@@ -829,28 +865,124 @@ static CpKlibStatus take_definitions(Mapper *m)
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
-/* Page */
+/* Graphics */
 
 typedef struct {
-    const char *name;
-    int64_t width;
-    int64_t height;
-} Paper;
+    CpRvItem *item;
+    CpSchemBox area;
+    int64_t radius;
+} Graphic;
+
+static CpKlibStatus take_corner(Mapper *m, Graphic *g)
+{
+    CpSchemBox box = {0, 0, 0, 0};
+    CpKlibStatus status = cp_walk_point(&m->reader, &box.left, &box.top);
+    box.right = box.left;
+    box.bottom = box.top;
+    if (status == CP_KLIB_OK) {
+        add_box(&g->area, &box);
+    }
+    return status;
+}
+
+static CpKlibStatus take_corners(Mapper *m, Graphic *g)
+{
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = m->reader.depth;
+    CpKlibStatus status = CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)RV_CHILDREN && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&m->reader, word);
+        if (status == CP_KLIB_OK && cp_text_is(word, "xy")) {
+            status = take_corner(m, g);
+        }
+        status = leave(m, depth, status);
+    }
+    if (status == CP_KLIB_OK) {
+        return CP_KLIB_LIMIT;
+    }
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
+}
+
+/* The size of a text box follows its place. */
+static CpKlibStatus take_extent(Mapper *m, Graphic *g)
+{
+    int64_t width = 0;
+    int64_t height = 0;
+    CpKlibStatus status = cp_walk_point(&m->reader, &width, &height);
+    if (status == CP_KLIB_OK && !cp_rv_box_empty(&g->area)) {
+        g->area.right = g->area.left + (width < 0 ? 0 : width);
+        g->area.bottom = g->area.top + (height < 0 ? 0 : height);
+    }
+    return status;
+}
+
+static CpKlibStatus take_graphic_word(Mapper *m, const char *word, Graphic *g)
+{
+    static const char *const corners[] = {"start", "mid", "end", "center",
+                                          "at"};
+    for (size_t i = 0U; i < sizeof corners / sizeof corners[0]; ++i) {
+        if (cp_text_is(word, corners[i])) {
+            return take_corner(m, g);
+        }
+    }
+    if (cp_text_is(word, "pts")) {
+        return take_corners(m, g);
+    }
+    if (cp_text_is(word, "size")) {
+        return take_extent(m, g);
+    }
+    if (cp_text_is(word, "radius")) {
+        return cp_walk_length(&m->reader, &g->radius);
+    }
+    if (cp_text_is(word, "uuid")) {
+        return take_word(m, &g->item->uuid);
+    }
+    if (cp_text_is(word, "effects")) {
+        CpRvLook look = plain_look;
+        CpKlibStatus status = take_effects(m, &look);
+        g->item->link = look.link;
+        g->item->colour = (bool)(g->item->colour || look.colour);
+        return status;
+    }
+    return cp_text_is(word, "stroke") || cp_text_is(word, "fill")
+        ? take_stroke(m, g->item) : CP_KLIB_OK;
+}
+
+/* A line, a shape or a text box. A table and a rule area have their content in
+ * other objects, so they have no area here. */
+static CpKlibStatus take_graphic(Mapper *m)
+{
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = m->reader.depth;
+    Graphic g = {new_item(m, CP_RV_GRAPHIC), {1, 1, 0, 0}, 0};
+    CpKlibStatus status = g.item == NULL ? CP_KLIB_LIMIT : CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)RV_CHILDREN && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&m->reader, word);
+        status = status == CP_KLIB_OK ? take_graphic_word(m, word, &g)
+                                      : status;
+        status = leave(m, depth, status);
+    }
+    if (status != CP_KLIB_END) {
+        return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
+    }
+    if (!cp_rv_box_empty(&g.area)) {
+        g.item->graphic = true;
+        g.item->x = g.area.left - g.radius;
+        g.item->y = g.area.top - g.radius;
+        g.item->x2 = g.area.right + g.radius;
+        g.item->y2 = g.area.bottom + g.radius;
+    }
+    return CP_KLIB_OK;
+}
+
+/* Page */
 
 static CpKlibStatus take_paper(Mapper *m)
 {
-    static const Paper papers[] = {{"A5", 210, 148}, {"A4", 297, 210},
-        {"A3", 420, 297}, {"A2", 594, 420}, {"A1", 841, 594},
-        {"A0", 1189, 841}};
     CpRvMap *map = m->map;
     CpKlibStatus status = take_word(m, &map->paper);
     const char *name = cp_rv_word(map, map->paper);
-    for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
-        if (cp_text_is(name, papers[i].name)) {
-            map->width = papers[i].width * 1000000;
-            map->height = papers[i].height * 1000000;
-        }
-    }
+    (void)cp_rv_paper(name, &map->width, &map->height);
     if (status == CP_KLIB_OK && cp_text_is(name, "User") && has_value(m)) {
         return cp_walk_point(&m->reader, &map->width, &map->height);
     }
@@ -916,8 +1048,7 @@ static CpKlibStatus take_child(Mapper *m, const char *word)
     for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
         if (cp_text_is(word, kinds[i].word)
             && kinds[i].kind == CP_RV_GRAPHIC) {
-            return new_item(m, CP_RV_GRAPHIC) == NULL ? CP_KLIB_LIMIT
-                                                      : CP_KLIB_OK;
+            return take_graphic(m);
         }
         if (cp_text_is(word, kinds[i].word)) {
             return take_simple(m, kinds[i].kind, 0U);

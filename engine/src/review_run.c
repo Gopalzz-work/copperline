@@ -24,11 +24,11 @@ static const CpRvRuleText rules[CP_RULE_COUNT] = {
     [CP_RULE_FOUR_WAY] = {"four_way_junction", false,
         "Four or more branches meet at this dot. Two dots with three branches each are clear, also on a copy."},
     [CP_RULE_NOT_CONNECTED] = {"looks_connected", true,
-        "This end is on the middle of a wire without a dot. KiCad does not connect it."},
+        "This end is on a wire or a bus, but KiCad does not connect it. The middle of a wire needs a dot, and a bus needs a bus entry."},
     [CP_RULE_NO_DOT] = {"missing_dot", false,
         "Three or more ends meet here without a dot. KiCad connects them, but a reader can doubt it."},
     [CP_RULE_NEAR_MISS] = {"near_miss", true,
-        "This end touches nothing, and another object is less than one grid step away."},
+        "This end touches nothing, and another object is one grid step away or less."},
     [CP_RULE_OFF_GRID] = {"off_grid", false,
         "This object is not on the grid of 1.27 mm. A wire from the grid does not reach it."},
     [CP_RULE_SLANTED] = {"slanted_wire", false,
@@ -53,8 +53,10 @@ static const CpRvRuleText rules[CP_RULE_COUNT] = {
         "This object has its own colour. A print in black and white does not show it."},
     [CP_RULE_IMAGE] = {"picture", false,
         "Copperline does not check the content of a picture."},
+    [CP_RULE_PAPER] = {"unknown_paper", false,
+        "The size of this paper is not known. The frame, the title block and the print size of this sheet are not checked, and its drawing has no marks."},
     [CP_RULE_FACT_CONFLICT] = {"fact_conflict", true,
-        "The facts file and the netlist do not agree about this pin."},
+        "The facts file does not agree with the netlist or with itself."},
     [CP_RULE_FACT_WITHOUT_OBJECT] = {"fact_without_object", true,
         "The facts file names an object that the netlist does not have."}};
 
@@ -115,16 +117,30 @@ bool cp_review_limit(CpReview *review, const char *subject)
         "The project exceeds a documented budget of the review.");
 }
 
+/* The last warning of a full list gives its place to an error. */
+static void replace_warning(CpReview *review, const CpRvFinding *finding)
+{
+    size_t i = review->finding_count;
+    while (i > 0U && cp_review_rule(review->findings[i - 1U].rule)->error) {
+        i--;
+    }
+    if (i > 0U) {
+        review->findings[i - 1U] = *finding;
+        review->listed_warnings--;
+    }
+}
+
 void cp_review_find(CpReview *review, const CpRvFinding *finding)
 {
-    if (cp_review_rule(finding->rule)->error) {
-        review->error_total++;
-    } else {
-        review->warning_total++;
-    }
+    const bool error = cp_review_rule(finding->rule)->error;
+    review->error_total += error ? 1U : 0U;
+    review->warning_total += error ? 0U : 1U;
     if (review->finding_count < (size_t)CP_RV_MAX_FINDINGS) {
         review->findings[review->finding_count] = *finding;
         review->finding_count++;
+        review->listed_warnings += error ? 0U : 1U;
+    } else if (error && review->listed_warnings > 0U) {
+        replace_warning(review, finding);
     }
 }
 
@@ -368,13 +384,21 @@ static bool run_without_netlist(CpReview *r)
 static void check_files(CpReview *r)
 {
     for (size_t i = 0U; i < r->file_count; ++i) {
-        if (r->files[i].missing || !r->has_netlist) {
+        if (r->files[i].missing || (!r->has_netlist && !r->has_rules)) {
             continue;
         }
         if (!cp_review_load(r, i)) {
             return;
         }
-        cp_review_spots(r, i);
+        if (r->has_rules) {
+            cp_review_place_rules(r, i);
+        }
+        if (r->has_netlist) {
+            cp_review_spots(r, i);
+        }
+    }
+    if (r->has_netlist) {
+        cp_review_open_pins(r);
     }
     /* An index can name a pin of another sheet, so all places come first. */
     for (size_t i = 0U; i < r->file_count; ++i) {
@@ -485,8 +509,11 @@ static bool make_review(CpReview *r)
     if (r->has_netlist) {
         cp_review_nets(r);
         cp_review_facts_join(r);
-        cp_review_facts_count(r);
     }
+    if (r->has_rules) {
+        cp_review_rules_start(r);
+    }
+    cp_review_facts_count(r);
     check_files(r);
     if (r->error.status != CP_STATUS_OK) {
         return false;
@@ -511,6 +538,7 @@ static void start(CpReview *r, const CpReviewRequest *request,
     r->finding_count = 0U;
     r->error_total = 0U;
     r->warning_total = 0U;
+    r->listed_warnings = 0U;
     r->rule_errors = 0U;
     r->rule_warnings = 0U;
     r->rule_excluded = 0U;

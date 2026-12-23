@@ -200,28 +200,32 @@ static bool read_net(CpReview *r, int node)
     const TextField fields[] = {{"net", n->net, sizeof n->net, true},
         {"range", n->range, sizeof n->range, true},
         {"source", n->source, sizeof n->source, false}};
+    if (!known(r, node, keys, sizeof keys / sizeof keys[0])
+        || !read_texts(r, node, fields, sizeof fields / sizeof fields[0])) {
+        return false;
+    }
+    for (size_t i = 0U; i < f->net_count; ++i) {
+        if (cp_text_is(f->nets[i].net, n->net)) {
+            return fail(r, node, "duplicate_item");
+        }
+    }
     f->net_count++;
-    return (bool)(known(r, node, keys, sizeof keys / sizeof keys[0])
-                  && read_texts(r, node, fields,
-                                sizeof fields / sizeof fields[0]));
+    return true;
 }
 
 static bool read_paper(CpReview *r)
 {
-    static const char *const papers[] = {"A4", "A3", "A2", "A1", "A0"};
     const int node = cp_json_tree_member(&r->tree, 0, "print_paper");
     if (node < 0) {
         return true;
     }
     const char *text = of_kind(r, node, CP_JSON_TOKEN_STRING) == NULL ? ""
         : cp_json_tree_text(&r->tree, node);
-    for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
-        if (cp_text_is(text, papers[i])) {
-            return cp_copy(r->facts.print_paper, sizeof r->facts.print_paper,
-                           text);
-        }
-    }
-    return fail(r, node, "invalid_value");
+    int64_t width = 0;
+    int64_t height = 0;
+    return cp_rv_paper(text, &width, &height)
+        ? cp_copy(r->facts.print_paper, sizeof r->facts.print_paper, text)
+        : fail(r, node, "invalid_value");
 }
 
 static bool read_document(CpReview *r)
@@ -351,21 +355,15 @@ static int find_net(const CpSnapshot *s, const char *name)
     size_t count = 0U;
     for (size_t i = 0U; i < s->net_count; ++i) {
         const char *net = cp_snap_text(s, s->nets[i].name);
-        if (cp_text_is(net, name)) {
+        if (cp_review_same_name(net, name)) {
             return (int)i;
         }
-        if (cp_text_is(cp_review_net_tail(net), name)) {
+        if (cp_review_net_is(net, name)) {
             found = (int)i;
             count++;
         }
     }
     return count == 1U ? found : CP_RV_NONE;
-}
-
-static bool same_net(const char *net, const char *stated) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    return (bool)(cp_text_is(net, stated)
-                  || cp_text_is(cp_review_net_tail(net), stated));
 }
 
 static bool on_net(const CpReview *r, int component, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
@@ -400,7 +398,7 @@ static void join_contact(CpReview *r, const CpRvConnector *connector,
     }
     const size_t net = s->pins[contact->snap_pin].net;
     const char *found = cp_snap_text(s, s->nets[net].name);
-    if (contact->net[0] != '\0' && !same_net(found, contact->net)) {
+    if (contact->net[0] != '\0' && !cp_review_net_is(found, contact->net)) {
         const CpRvName other = cp_review_keep_two(r, "net ", found);
         contact->conflict = true;
         report(r, CP_RULE_FACT_CONFLICT, object, cp_review_word(r, other));
@@ -415,6 +413,32 @@ static void join_contact(CpReview *r, const CpRvConnector *connector,
         contact->conflict = true;
         report(r, CP_RULE_FACT_CONFLICT, contact->test_point,
                "a net without this pin");
+    }
+}
+
+/* Two names can state one net: its short name and its full name. */
+static bool is_stated_before(const CpRvFacts *f, size_t index)
+{
+    size_t i = 0U;
+    while (i < index && f->nets[i].snap_net != f->nets[index].snap_net) {
+        i++;
+    }
+    return (bool)(i < index);
+}
+
+static void join_nets(CpReview *r)
+{
+    const CpSnapshot *s = &r->check.sides[0].snapshot;
+    CpRvFacts *f = &r->facts;
+    for (size_t i = 0U; i < f->net_count; ++i) {
+        const int net = find_net(s, f->nets[i].net);
+        f->nets[i].snap_net = net;
+        if (net < 0) {
+            report(r, CP_RULE_FACT_WITHOUT_OBJECT, f->nets[i].net, "");
+        } else if (is_stated_before(f, i)) {
+            report(r, CP_RULE_FACT_CONFLICT, f->nets[i].net,
+                   "a second statement about the same net");
+        }
     }
 }
 
@@ -433,12 +457,7 @@ void cp_review_facts_join(CpReview *review)
             join_contact(review, c, &f->contacts[c->contact_start + k]);
         }
     }
-    for (size_t i = 0U; i < f->net_count; ++i) {
-        f->nets[i].snap_net = find_net(s, f->nets[i].net);
-        if (f->nets[i].snap_net < 0) {
-            report(review, CP_RULE_FACT_WITHOUT_OBJECT, f->nets[i].net, "");
-        }
-    }
+    join_nets(review);
 }
 
 /* Statements that are missing. Each pin of each connector counts. */
@@ -532,6 +551,9 @@ void cp_review_facts_count(CpReview *review)
     for (size_t i = 0U; i < review->facts.contact_count; ++i) {
         review->disputed_facts +=
             review->facts.contacts[i].state == CP_FACT_DISPUTED ? 1U : 0U;
+    }
+    if (!review->has_netlist) {
+        return;
     }
     for (size_t i = 0U; i < s->component_count; ++i) {
         const CpRvConnector *connector = cp_review_connector(review, i);

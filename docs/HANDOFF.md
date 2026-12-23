@@ -16,7 +16,7 @@
 - The layout style `detail` and `copperline relayout` give a new sheet and an existing sheet functional groups and aligned channels for ticket #14. See [schematic layout](schematic-layout.md) and [layout change](relayout-cli.md). The hosted checks of the exact candidate and human review are pending.
 - The plan can select an overview with functional blocks and traceable paths for ticket #13. See [schematic overview](schematic-overview.md). Hosted checks of the exact candidate and human review are pending.
 - `copperline check schematic` and `copperline check upgrade` compare what KiCad reads with a reviewed expectation, or a project with its upgrade, for ticket #16. See [schematic check](schematic-check.md). `check upgrade` gives #17 one summary and the state of the adoption. `kicad_run.h` runs KiCad privately for #20, `snapshot.h` has the parts, pins and nets, and the report has the hashes of the inputs for #25 and #26. The hosted checks of the exact candidate and human review are pending.
-- `copperline generate review` makes review drawings with a pin index, connector tables and separate electrical and drawing findings for ticket #15. See [review drawings](review-drawings.md). The [tracing exercise](tracing-exercise.md) of a person, hosted checks of the exact candidate and human review are pending.
+- `copperline generate review` makes review drawings with a pin index, connector tables and separate electrical and drawing findings for ticket #15. See [review drawings](review-drawings.md). The first [tracing exercise](tracing-exercise.md) of a person found the detail pages hard to read. A second exercise with new drawings, hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

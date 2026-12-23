@@ -650,6 +650,7 @@ static bool start_review(void)
     r->link_count = 0U;
     r->instance_count = 1U;
     r->finding_count = 0U;
+    r->listed_warnings = 0U;
     r->word_used = 1U;
     r->instances[0].file = 0U;
     cp_error_clear(&r->error);
@@ -697,6 +698,7 @@ static void fuzz_review_sheet(size_t len, unsigned *sink)
         cp_review_contacts(r, 0U);
         cp_review_overlaps(r, 0U);
         cp_review_spots(r, 0U);
+        cp_review_open_pins(r);
         cp_review_indexes(r, 0U);
         for (size_t i = 0U; i < r->finding_count; ++i) {
             char zone[CP_RV_ZONE_CAP];

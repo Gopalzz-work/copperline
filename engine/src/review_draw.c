@@ -111,6 +111,38 @@ bool cp_review_is_monochrome(const char *text, size_t length)
     return good;
 }
 
+/* The names of two sheets give one file when only a slash and a hyphen, or the
+ * case of a letter on some systems, are different. KiCad writes the drawing of
+ * the second sheet over the first one then. */
+static char file_letter(char c)
+{
+    if (c >= 'A' && c <= 'Z') {
+        return (char)(c - 'A' + 'a');
+    }
+    return (char)(c == '/' ? '-' : c);
+}
+
+static bool same_drawing(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (left[i] != '\0' && file_letter(left[i]) == file_letter(right[i])) {
+        i++;
+    }
+    return (bool)(left[i] == '\0' && right[i] == '\0');
+}
+
+static bool shares_drawing(const CpReview *r, size_t instance)
+{
+    const char *own = cp_review_word(r, r->instances[instance].place);
+    for (size_t i = 0U; i < r->instance_count; ++i) {
+        if (i != instance
+            && same_drawing(own, cp_review_word(r, r->instances[i].place))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool cp_review_draw(CpReview *review)
 {
     CpCheck *c = &review->check;
@@ -131,6 +163,11 @@ bool cp_review_draw(CpReview *review)
         /* KiCad draws an empty page for a sheet without a file. The broken
          * link is an error already. */
         if (review->files[instance->file].missing) {
+            continue;
+        }
+        if (shares_drawing(review, i)) {
+            good = refuse(review, "drawing_name_shared",
+                "KiCad writes one file for two sheets, because their names are too similar. Copperline cannot show which one is drawn.");
             continue;
         }
         if (!cp_review_read_drawing(review, i, &length)) {

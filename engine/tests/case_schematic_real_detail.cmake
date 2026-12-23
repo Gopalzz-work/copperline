@@ -187,5 +187,24 @@ cp_json_assert_eq("${out}" "no_errors" "review: result" result)
 cp_json_assert_eq("${out}" "no_findings" "review: ${out}" drawing result)
 cp_json_assert_eq("${out}" "B2" "review: revision" sheets 1 revision)
 
+# A slash in the name of a net. The sheet has {slash} in the label and a slash in
+# the index, and KiCad has a slash in the netlist.
+file(COPY "${base}/stage/" DESTINATION "${base}/slash")
+cp_schem_edit("${base}/slash/input-stage.json" "\"F1\"" "\"F/1\"")
+copperline("slash" 0 generate schematic "${base}/slash/plan.json" --output
+  "${base}/slashed")
+file(READ "${base}/slashed/inputs.kicad_sch" text)
+cp_assert_match("${text}" "label \"F{slash}1\"" "slash: label")
+cp_assert_match("${text}" "F/1" "slash: index")
+kicad_nets("${base}/slashed" input-stage nets_slash components_slash)
+cp_assert_eq("${nets_slash}" "${nets}" "slash: same nets")
+copperline("slash: review" 0 generate review "${base}/slashed" --output
+  "${base}/slashed-review")
+cp_json_assert_eq("${out}" "no_findings" "slash: ${out}" drawing result)
+resave("${base}/slashed" input-stage "${nets}" "${components_slash}" "slash")
+copperline("slash: review of KiCad" 0 generate review "${base}/slashed"
+  --output "${base}/slashed-review-2")
+cp_json_assert_eq("${out}" "no_findings" "slash: ${out}" drawing result)
+
 check_installation()
 message(STATUS "PASS installed_schematic_real_detail")

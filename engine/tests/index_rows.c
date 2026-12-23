@@ -324,6 +324,29 @@ static bool is_supply(int net)
     return false;
 }
 
+/* The number of instances of the sheet, and of those with a supply at the same
+ * pin. One drawing is for all of them. */
+static void count_supplies(size_t sheet, size_t pin, size_t counts[2])
+{
+    const CpSchematic *d = &harness.design;
+    const CpCircuitPin *own = &d->graph.pins[pin];
+    const char *name =
+        d->graph.components[own->component_index].display_reference;
+    counts[0] = 0U;
+    counts[1] = 0U;
+    for (size_t i = 0U; i < d->graph.pin_count; ++i) {
+        const CpCircuitPin *same = &d->graph.pins[i];
+        const size_t component = same->component_index;
+        if (d->instances[d->components[component].instance].sheet == sheet
+            && strcmp(same->number, own->number) == 0
+            && strcmp(d->graph.components[component].display_reference,
+                      name) == 0) {
+            counts[0]++;
+            counts[1] += is_supply(same->net_index) ? 1U : 0U;
+        }
+    }
+}
+
 /* The references of the component in each instance of its sheet, by its group
  * path and its name. */
 static void all_references(size_t sheet, size_t component, char *out,
@@ -429,7 +452,7 @@ static bool same_targets(const char *cell, size_t count)
 }
 
 static const char *compare_row(size_t sheet, size_t component,
-                               const IndexRow *row)
+                               const IndexRow *row, size_t *mixed)
 {
     const CpSchematic *d = &harness.design;
     const CpSchemRecordPin *record = record_of(component, row->cell[0]);
@@ -453,7 +476,10 @@ static const char *compare_row(size_t sheet, size_t component,
     if (local < 0 || strcmp(d->nets[local].name, row->cell[2]) != 0) {
         return "net of a pin";
     }
-    if (is_supply(net)) {
+    size_t supplies[2];
+    count_supplies(sheet, pin, supplies);
+    *mixed += supplies[1] > 0U && supplies[1] < supplies[0] ? 1U : 0U;
+    if (supplies[1] == supplies[0]) {
         return strcmp(row->cell[3], "power") == 0 ? "" : "supply net";
     }
     return same_targets(row->cell[3], expected_targets(sheet, pin))
@@ -462,7 +488,7 @@ static const char *compare_row(size_t sheet, size_t component,
 
 /* Find the rows of this component. They are next to each other. */
 static const char *compare_part(size_t sheet, size_t component,
-                                const IndexSheet *index, size_t *at)
+                                IndexSheet *index, size_t *at)
 {
     const CpSchematic *d = &harness.design;
     char title[TARGET_CAP * 2];
@@ -477,7 +503,8 @@ static const char *compare_part(size_t sheet, size_t component,
         if (i > 0U && cp_natural_compare(row[-1].cell[0], row->cell[0]) >= 0) {
             return "order of the pins";
         }
-        const char *result = compare_row(sheet, component, row);
+        const char *result = compare_row(sheet, component, row,
+                                         &index->mixed);
         if (result[0] != '\0') {
             return result;
         }

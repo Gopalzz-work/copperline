@@ -49,6 +49,7 @@ typedef size_t CpRvWord;
  * identifier of a symbol, and link is the target of a hyperlink. x2 and y2 are
  * the other end of a wire or a bus entry, or the opposite corner of a sheet.
  * box is the body. Its right side is left of its left side when there is none.
+ * graphic says that the two corners are the area of a drawn shape.
  * parent is the sheet of a sheet pin. */
 typedef struct {
     CpRvKind kind;
@@ -67,6 +68,7 @@ typedef struct {
     unsigned style;
     bool colour;
     bool power;
+    bool graphic;
     size_t parent;
     CpSchemBox box;
 } CpRvItem;
@@ -184,6 +186,8 @@ CpSchemBox cp_rv_text_area(const char *text, const CpRvLook *look,
  * outline of a label with a shape. */
 CpSchemBox cp_rv_label_area(const char *text, const CpRvLook *look,
                             CpRvKind kind);
+/* The size of a paper that KiCad knows by its name. False for another name. */
+bool cp_rv_paper(const char *name, int64_t *width, int64_t *height);
 bool cp_rv_box_empty(const CpSchemBox *box);
 /* True when the areas touch or overlap. */
 bool cp_rv_boxes_meet(const CpSchemBox *a, const CpSchemBox *b);

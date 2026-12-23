@@ -465,6 +465,14 @@ if(BUILD_TESTING)
     add_executable(copperline-${_schematic_test}-tests
       engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c
       engine/tests/index_rows.c)
+    if(_schematic_test MATCHES "^schematic-(random|index)$")
+      set(_cp_index_review "${CMAKE_CURRENT_BINARY_DIR}/unit-${_schematic_test}")
+      file(MAKE_DIRECTORY "${_cp_index_review}")
+      target_sources(copperline-${_schematic_test}-tests PRIVATE
+        engine/tests/index_review.c)
+      target_compile_definitions(copperline-${_schematic_test}-tests PRIVATE
+        "INDEX_REVIEW_WORK=\"${_cp_index_review}\"")
+    endif()
     target_link_libraries(copperline-${_schematic_test}-tests
       PRIVATE copperline_core)
     set_target_properties(copperline-${_schematic_test}-tests PROPERTIES

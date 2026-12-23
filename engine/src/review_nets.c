@@ -3,29 +3,84 @@
 
 /* The pins as KiCad connects them, and where each pin is on the sheets. */
 
-const char *cp_review_net_tail(const char *name)
+/* The length of the next character, with {slash} as one. KiCad writes it for a
+ * slash in the name of a label, and the netlist has the slash. */
+static size_t name_step(const char *text, char *out)
 {
-    const char *tail = name;
-    size_t open = 0U;
-    /* A slash inside the marks of an overline is part of the name. */
-    for (size_t i = 0U; name[i] != '\0'; ++i) {
-        if (name[i] == '{') {
-            open++;
-        } else if (name[i] == '}' && open > 0U) {
-            open--;
-        } else if (name[i] == '/' && open == 0U && name[i + 1U] != '\0') {
-            tail = &name[i + 1U];
+    static const char token[] = "{slash}";
+    size_t i = 0U;
+    while (token[i] != '\0' && text[i] == token[i]) {
+        i++;
+    }
+    *out = (char)(token[i] == '\0' ? '/' : text[0]);
+    return token[i] == '\0' ? i : (size_t)(text[0] == '\0' ? 0U : 1U);
+}
+
+bool cp_review_same_name(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char a = ' ';
+    char b = ' ';
+    size_t i = 0U;
+    size_t k = 0U;
+    while (a == b && a != '\0') {
+        i += name_step(&left[i], &a);
+        k += name_step(&right[k], &b);
+    }
+    return (bool)(a == b);
+}
+
+bool cp_review_net_is(const char *name, const char *stated) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    bool found = cp_review_same_name(name, stated);
+    for (size_t i = 0U; name[i] != '\0' && !found; ++i) {
+        found = (bool)(name[i] == '/'
+                       && cp_review_same_name(&name[i + 1U], stated));
+    }
+    return found;
+}
+
+static bool same_spot(const CpRvSpot *a, const CpRvSpot *b)
+{
+    if (!a->placed || !b->placed) {
+        return (bool)(a->placed == b->placed);
+    }
+    return (bool)(a->instance == b->instance && a->x == b->x && a->y == b->y);
+}
+
+/* One point of a symbol can have several pins. KiCad gives them one net also
+ * when nothing else is there. */
+bool cp_review_net_alone(const CpReview *review, size_t net)
+{
+    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const size_t start = review->net_start[net];
+    for (size_t k = start + 1U; k < review->net_start[net + 1U]; ++k) {
+        const size_t first = review->net_pins[start];
+        const size_t pin = review->net_pins[k];
+        if (s->pins[pin].component != s->pins[first].component
+            || !same_spot(&review->spots[pin], &review->spots[first])) {
+            return false;
         }
     }
-    return tail;
+    return true;
 }
 
 bool cp_review_pin_open(const CpReview *review, size_t pin)
 {
     const CpSnapshot *s = &review->check.sides[0].snapshot;
-    const CpSnapPin *p = &s->pins[pin];
-    return (bool)(!p->no_connect && s->nets[p->net].pins < 2U
-                  && !cp_text_is(cp_snap_text(s, p->type), "no_connect"));
+    const size_t net = s->pins[pin].net;
+    if (!cp_review_net_alone(review, net)) {
+        return false;
+    }
+    /* A mark is for all pins at its point. */
+    for (size_t k = review->net_start[net]; k < review->net_start[net + 1U];
+         ++k) {
+        const CpSnapPin *p = &s->pins[review->net_pins[k]];
+        if (p->no_connect
+            || cp_text_is(cp_snap_text(s, p->type), "no_connect")) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void cp_review_function(const CpReview *review, size_t pin,
@@ -141,19 +196,21 @@ void cp_review_nets(CpReview *review)
     cp_index_order(review->pin_order, s->pin_count, order_pins, s);
     cp_index_order(review->net_pins, s->pin_count, order_net_pins, s);
     find_starts(review);
-    review->open_pins = 0U;
     review->unfitted = 0U;
     for (size_t i = 0U; i < s->pin_count; ++i) {
         review->spots[i].instance = CP_RV_NONE;
         review->spots[i].placed = false;
     }
-    for (size_t i = 0U; i < s->finding_count; ++i) {
-        review->rule_instance[i] = cp_review_instance(review,
-            cp_snap_text(s, s->findings[i].sheet));
-        review->rule_settled[i] = false;
-    }
     for (size_t i = 0U; i < s->component_count; ++i) {
         review->unfitted += s->components[i].fitted ? 0U : 1U;
+    }
+}
+
+void cp_review_open_pins(CpReview *review)
+{
+    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    review->open_pins = 0U;
+    for (size_t i = 0U; i < s->component_count; ++i) {
         list_open(review, review->component_order[i]);
     }
 }
@@ -235,11 +292,22 @@ static bool has_object(const CpRvMap *map, const char *uuid)
     return false;
 }
 
+void cp_review_rules_start(CpReview *review)
+{
+    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    for (size_t i = 0U; i < s->finding_count; ++i) {
+        review->rule_instance[i] = cp_review_instance(review,
+            cp_snap_text(s, s->findings[i].sheet));
+        review->rule_settled[i] = false;
+    }
+}
+
 /* KiCad can list a finding under the sheet above the sheet that has the object,
  * for example a label with one pin. A mark at that place would be wrong. The
  * sheet of the report is correct if it has the object. */
-static void place_rules(CpReview *r, size_t file)
+void cp_review_place_rules(CpReview *review, size_t file)
 {
+    CpReview *r = review;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     size_t use = 0U;
     while (use < r->instance_count && r->instances[use].file != file) {
@@ -264,7 +332,6 @@ static void place_rules(CpReview *r, size_t file)
 void cp_review_spots(CpReview *review, size_t file)
 {
     const CpSnapshot *s = &review->check.sides[0].snapshot;
-    place_rules(review, file);
     for (size_t i = 0U; i < s->component_count; ++i) {
         const CpSnapRange units = s->components[i].units;
         for (size_t k = 0U; k < units.count; ++k) {

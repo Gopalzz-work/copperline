@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include "index_review.h"
 #include "index_rows.h"
 #include "schem_harness.h"
 #include "../src/schem_run.h"
@@ -265,6 +266,7 @@ static void check_index(TestState *state, const char *file, CpPinIndex wanted,
                         const char *label)
 {
     check_text(state, index_compare(sheet_index(file), &rows), "", label);
+    check_text(state, index_review(), "", label);
     check_cond(state, (bool)(rows.omitted == (wanted == CP_INDEX_OMITTED)
         && (rows.row_count > 0U) == (wanted == CP_INDEX_ON_SHEET)), label);
     check_cond(state, place(file), label);
@@ -499,6 +501,9 @@ static void test_full_notes(TestState *state)
                "layout_page_full", "notes higher than A4");
     check_text(state, harness.error.subject, "input-stage.kicad_sch",
                "sheet of the notes");
+    check_text(state, harness.error.error.message,
+               "The notes of the detail layout do not fit on the permitted paper. Select a larger paper or remove notes.",
+               "advice for the notes");
     char word[401];
     (void)memset(word, 'a', sizeof word - 1U);
     word[sizeof word - 1U] = '\0';

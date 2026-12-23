@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "index_review.h"
 #include "index_rows.h"
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
@@ -58,6 +59,7 @@ static char net_names[MAX_NETS][32];
 static int net_count;
 static size_t links;
 static size_t index_rows;
+static size_t mixed_rows;
 static IndexSheet index_sheet;
 static char first_store[HARNESS_STORE_CAP];
 /* What the design says that KiCad must read, for both orders of the input. */
@@ -437,6 +439,14 @@ static bool index_agrees(void)
             return false;
         }
         index_rows += index_sheet.row_count;
+        mixed_rows += index_sheet.mixed;
+    }
+    /* The review of the same files finds no fault. */
+    const char *review = index_review();
+    if (review[0] != '\0') {
+        (void)cp_schem_refuse(&harness.error, "review_differs",
+                              harness.design.project, review);
+        return false;
     }
     return true;
 }
@@ -608,7 +618,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[8] = {0U};
+    size_t totals[9] = {0U};
     size_t routes[ROUTE_KINDS] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         /* The detail style, the simple style, and overviews with sheets in the
@@ -630,8 +640,9 @@ int main(int argc, char **argv)
     }
     totals[6] = links;
     totals[7] = index_rows;
+    totals[8] = mixed_rows;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 8U; ++i) {
+    for (size_t i = 0U; i < 9U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
@@ -645,8 +656,8 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "FAIL no overview\n");
         return 1;
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes, %zu of them with a supply in some instances only\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
-                 totals[5], totals[6], totals[7]);
+                 totals[5], totals[6], totals[7], totals[8]);
     return 0;
 }

@@ -213,7 +213,7 @@ void cp_html_open_pins(const CpHtml *page, int instance)
     if (not_possible(page)) {
         return;
     }
-    cp_sink_text(page->sink, "<p>A pin with no other pin on its net and without a no-connect mark.</p>\n");
+    cp_sink_text(page->sink, "<p>A pin that nothing connects and that has no no-connect mark.</p>\n");
     for (size_t i = 0U; i < r->open_pins; ++i) {
         const size_t pin = r->open_list[i];
         if (instance >= 0 && r->spots[pin].instance != instance) {
@@ -271,7 +271,7 @@ static void write_net_cells(const CpHtml *page, size_t pin)
     const CpReview *r = page->review;
     const CpSnapshot *s = snapshot_of(page);
     const size_t net = s->pins[pin].net;
-    if (s->nets[net].pins < 2U) {
+    if (cp_review_net_alone(r, net)) {
         cp_html_cell(page, cp_review_pin_open(r, pin) ? "OPEN" : "not used");
         cp_html_cell(page, "");
         return;
@@ -349,7 +349,7 @@ void cp_html_nets(const CpHtml *page)
         const size_t net = r->net_order[i];
         const CpRvNetFact *fact = cp_review_net_fact(r, net);
         const int point = cp_review_test_point(r, net);
-        if (s->nets[net].pins < 2U) {
+        if (cp_review_net_alone(r, net)) {
             continue;
         }
         cp_sink_text(page->sink, "<tr id=\"n");

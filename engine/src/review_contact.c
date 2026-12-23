@@ -2,8 +2,9 @@
 #include "text.h"
 
 /* Where wires, pins and labels touch. The rules follow KiCad 10: a wire
- * connects at its ends and at a dot. A pin or a wire end on the middle of a
- * wire without a dot looks connected, but KiCad does not connect it. */
+ * connects at its ends and at a dot. A pin, a bus entry or a wire end on the
+ * middle of a wire without a dot looks connected, but KiCad does not connect
+ * it. A wire needs a bus entry at a bus. */
 
 typedef enum {
     POINT_WIRE_END = 0,
@@ -11,7 +12,8 @@ typedef enum {
     POINT_SHEET_PIN = 2,
     POINT_LABEL = 3,
     POINT_MARK = 4,
-    POINT_ENTRY = 5
+    POINT_ENTRY = 5,
+    POINT_BUS_END = 6
 } PointKind;
 
 enum {
@@ -36,6 +38,7 @@ typedef struct {
     size_t count;
     size_t wire_count;
     size_t dot_count;
+    size_t bus_count;
 } Contacts;
 
 /* Too large for the stack. One process does one review, and no function here
@@ -45,6 +48,7 @@ static struct {
     size_t order[MAX_POINTS];
     size_t wires[CP_RV_MAX_ITEMS];
     size_t dots[CP_RV_MAX_ITEMS];
+    size_t buses[CP_RV_MAX_ITEMS];
 } work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static const char *kind_word(CpRvKind kind)
@@ -101,6 +105,12 @@ static void add_item_points(Contacts *c, size_t index)
         add_point(c, POINT_WIRE_END, index, 0U, item->x, item->y);
         add_point(c, POINT_WIRE_END, index, 0U, item->x2, item->y2);
         break;
+    case CP_RV_BUS:
+        work.buses[c->bus_count] = index;
+        c->bus_count++;
+        add_point(c, POINT_BUS_END, index, 0U, item->x, item->y);
+        add_point(c, POINT_BUS_END, index, 0U, item->x2, item->y2);
+        break;
     case CP_RV_BUS_ENTRY:
         add_point(c, POINT_ENTRY, index, 0U, item->x, item->y);
         add_point(c, POINT_ENTRY, index, 0U, item->x2, item->y2);
@@ -122,7 +132,6 @@ static void add_item_points(Contacts *c, size_t index)
         break;
     case CP_RV_SYMBOL:
     case CP_RV_SHEET:
-    case CP_RV_BUS:
     case CP_RV_DIRECTIVE:
     case CP_RV_TEXT:
     case CP_RV_IMAGE:
@@ -152,12 +161,10 @@ static void collect(Contacts *c)
     for (size_t i = 0U; i < map->item_count; ++i) {
         add_item_points(c, i);
     }
-    /* A hidden pin connects by its name and not by its place. */
+    /* A hidden pin connects at its place too. */
     for (size_t i = 0U; i < map->pin_count; ++i) {
-        if (!map->pins[i].hidden) {
-            add_point(c, POINT_PIN, map->pins[i].item, i, map->pins[i].x,
-                      map->pins[i].y);
-        }
+        add_point(c, POINT_PIN, map->pins[i].item, i, map->pins[i].x,
+                  map->pins[i].y);
     }
     cp_index_order(work.order, c->count, order_points, NULL);
 }
@@ -250,6 +257,26 @@ static bool has_dot(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-
 
 /* Rules */
 
+/* A person sees one line for all pins of a symbol at one place. The pins of a
+ * symbol are next to each other in the list. */
+static bool is_repeated_pin(size_t index)
+{
+    const Point *p = &work.points[index];
+    bool found = false;
+    for (size_t i = index; p->kind == POINT_PIN && i > 0U && !found
+                           && work.points[i - 1U].kind == POINT_PIN
+                           && work.points[i - 1U].item == p->item; --i) {
+        found = (bool)(work.points[i - 1U].x == p->x
+                       && work.points[i - 1U].y == p->y);
+    }
+    return found;
+}
+
+static bool is_hidden(const Contacts *c, const Point *p)
+{
+    return (bool)(p->kind == POINT_PIN && c->review->map.pins[p->pin].hidden);
+}
+
 /* The number of points at one place, from the sorted list. */
 static size_t group_size(const Contacts *c, size_t at)
 {
@@ -283,7 +310,8 @@ static size_t count_branches(const Contacts *c, const CpRvItem *dot)
         const Point *p = &work.points[i];
         branches += (p->kind == POINT_PIN || p->kind == POINT_SHEET_PIN
                      || p->kind == POINT_ENTRY)
-            && p->x == dot->x && p->y == dot->y ? 1U : 0U;
+            && p->x == dot->x && p->y == dot->y && !is_repeated_pin(i)
+            ? 1U : 0U;
     }
     return branches;
 }
@@ -315,61 +343,146 @@ static const CpRvItem *wire_through(const Contacts *c, int64_t x, int64_t y) // 
     return NULL;
 }
 
-/* A label connects to the middle of a wire. The other points need a dot. */
-static bool check_middle(const Contacts *c, size_t at, size_t size) // NOLINT(bugprone-easily-swappable-parameters)
+/* The first bus at the place, or NULL. */
+static const CpRvItem *bus_at(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const Point *first = &work.points[work.order[at]];
-    const CpRvItem *w = wire_through(c, first->x, first->y);
+    const CpRvItem *found = NULL;
+    for (size_t i = 0U; i < c->bus_count; ++i) {
+        const CpRvItem *w = &c->review->map.items[work.buses[i]];
+        if (in_middle(w, x, y)) {
+            return w;
+        }
+        found = found == NULL && at_end(w, x, y) ? w : found;
+    }
+    return found;
+}
+
+/* The points at one place, from the sorted list. */
+typedef struct {
+    const Contacts *c;
+    size_t at;
+    size_t size;
+} Group;
+
+static const Point *group_point(const Group *g, size_t index)
+{
+    return &work.points[work.order[g->at + index]];
+}
+
+static bool group_has(const Group *g, PointKind kind)
+{
+    bool found = false;
+    for (size_t i = 0U; i < g->size; ++i) {
+        found = (bool)(found || group_point(g, i)->kind == kind);
+    }
+    return found;
+}
+
+/* Report the first point of these kinds. A person does not see a hidden pin. */
+static bool report_open(const Group *g, const bool kinds[POINT_BUS_END + 1],
+                        const CpRvItem *line)
+{
+    for (size_t i = 0U; i < g->size; ++i) {
+        const Point *p = group_point(g, i);
+        if (kinds[(size_t)p->kind] && !is_hidden(g->c, p)) {
+            report_point(g->c, CP_RULE_NOT_CONNECTED, p,
+                         cp_review_object(g->c->review, line));
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A label connects to the middle of a wire. The other points need a dot. */
+static bool check_middle(const Group *g)
+{
+    static const bool kinds[POINT_BUS_END + 1] = {
+        [POINT_WIRE_END] = true, [POINT_PIN] = true, [POINT_SHEET_PIN] = true,
+        [POINT_ENTRY] = true, [POINT_BUS_END] = true};
+    const Point *first = group_point(g, 0U);
+    const CpRvItem *w = wire_through(g->c, first->x, first->y);
     if (w == NULL) {
         return false;
     }
-    if (has_dot(c, first->x, first->y)) {
-        return true;
-    }
-    for (size_t i = 0U; i < size; ++i) {
-        const Point *p = &work.points[work.order[at + i]];
-        if (p->kind == POINT_WIRE_END || p->kind == POINT_PIN
-            || p->kind == POINT_SHEET_PIN) {
-            report_point(c, CP_RULE_NOT_CONNECTED, p,
-                         cp_review_object(c->review, w));
-            break;
-        }
+    if (!has_dot(g->c, first->x, first->y)) {
+        (void)report_open(g, kinds, w);
     }
     return true;
 }
 
-/* KiCad connects three ends without a dot, but a reader can doubt it. */
-static void check_ends(const Contacts *c, size_t at, size_t size) // NOLINT(bugprone-easily-swappable-parameters)
+/* A bus entry connects a wire to a bus, also with the wire end at the bus. The
+ * end of another bus needs a dot. */
+static bool check_bus(const Group *g)
+{
+    static const bool wires[POINT_BUS_END + 1] = {
+        [POINT_WIRE_END] = true, [POINT_PIN] = true};
+    static const bool ends[POINT_BUS_END + 1] = {[POINT_BUS_END] = true};
+    const Point *first = group_point(g, 0U);
+    const CpRvItem *bus = bus_at(g->c, first->x, first->y);
+    if (bus == NULL) {
+        return false;
+    }
+    if (!group_has(g, POINT_ENTRY) && report_open(g, wires, bus)) {
+        return true;
+    }
+    if (!in_middle(bus, first->x, first->y)) {
+        return false;
+    }
+    if (!has_dot(g->c, first->x, first->y)) {
+        (void)report_open(g, ends, bus);
+    }
+    return true;
+}
+
+/* KiCad connects three ends without a dot, but a reader can doubt it. A bus
+ * entry at the end of a bus is usual. */
+static void check_ends(const Group *g)
 {
     size_t branches = 0U;
-    const Point *first = &work.points[work.order[at]];
-    for (size_t i = 0U; i < size; ++i) {
-        const PointKind kind = work.points[work.order[at + i]].kind;
-        branches += kind != POINT_LABEL && kind != POINT_MARK ? 1U : 0U;
+    const bool bus = group_has(g, POINT_BUS_END);
+    const Point *first = group_point(g, 0U);
+    for (size_t i = 0U; i < g->size; ++i) {
+        const PointKind kind = group_point(g, i)->kind;
+        branches += kind != POINT_LABEL && kind != POINT_MARK
+            && !(bus && kind == POINT_ENTRY)
+            && !is_repeated_pin(work.order[g->at + i]) ? 1U : 0U;
     }
-    if (branches >= (size_t)T_BRANCHES && !has_dot(c, first->x, first->y)) {
-        report_point(c, CP_RULE_NO_DOT, first, 0U);
+    if (branches >= (size_t)T_BRANCHES
+        && !has_dot(g->c, first->x, first->y)) {
+        report_point(g->c, CP_RULE_NO_DOT, first, 0U);
     }
 }
 
-/* The nearest object that a loose end almost touches. */
-static CpRvName near_object(const Contacts *c, const Point *p)
+static CpRvName near_line(const Contacts *c, const Point *p,
+                          const size_t *lines, size_t count)
 {
-    for (size_t i = 0U; i < c->count; ++i) {
-        const Point *other = &work.points[i];
-        if (other->kind != POINT_LABEL && other->kind != POINT_MARK
-            && (other->item != p->item || other->kind != p->kind)
-            && is_near(other->x - p->x, other->y - p->y)) {
-            return point_name(c->review, other);
-        }
-    }
-    for (size_t i = 0U; i < c->wire_count; ++i) {
-        const CpRvItem *w = &c->review->map.items[work.wires[i]];
-        if (work.wires[i] != p->item && wire_near(w, p->x, p->y)) {
+    for (size_t i = 0U; i < count; ++i) {
+        const CpRvItem *w = &c->review->map.items[lines[i]];
+        if (lines[i] != p->item && wire_near(w, p->x, p->y)) {
             return cp_review_object(c->review, w);
         }
     }
     return 0U;
+}
+
+/* The nearest object that a loose end almost touches. The end of a bus is often
+ * near a bus entry, so only another bus counts for it. */
+static CpRvName near_object(const Contacts *c, const Point *p)
+{
+    if (p->kind == POINT_BUS_END) {
+        return near_line(c, p, work.buses, c->bus_count);
+    }
+    for (size_t i = 0U; i < c->count; ++i) {
+        const Point *other = &work.points[i];
+        if (other->kind != POINT_LABEL && other->kind != POINT_MARK
+            && (other->item != p->item || other->kind != p->kind)
+            && !is_hidden(c, other)
+            && is_near(other->x - p->x, other->y - p->y)) {
+            return point_name(c->review, other);
+        }
+    }
+    const CpRvName wire = near_line(c, p, work.wires, c->wire_count);
+    return wire != 0U ? wire : near_line(c, p, work.buses, c->bus_count);
 }
 
 /* Only an end that touches nothing can be a near miss. A pin is part of the
@@ -398,7 +511,7 @@ static void check_grid(const Contacts *c)
     size_t last = (size_t)CP_RV_MAX_ITEMS;
     for (size_t i = 0U; i < c->count; ++i) {
         const Point *p = &work.points[i];
-        if (off_grid(p->x, p->y) && p->item != last) {
+        if (off_grid(p->x, p->y) && p->item != last && !is_hidden(c, p)) {
             report_point(c, CP_RULE_OFF_GRID, p, 0U);
             last = p->item;
         }
@@ -418,24 +531,25 @@ static void check_slant(const Contacts *c)
     }
 }
 
-static void check_place(const Contacts *c, size_t at, size_t size) // NOLINT(bugprone-easily-swappable-parameters)
+static void check_place(const Group *g)
 {
-    if (check_middle(c, at, size)) {
+    if (check_middle(g) || check_bus(g)) {
         return;
     }
-    check_ends(c, at, size);
-    if (size == 1U) {
-        check_loose(c, &work.points[work.order[at]]);
+    check_ends(g);
+    if (g->size == 1U) {
+        check_loose(g->c, group_point(g, 0U));
     }
 }
 
 void cp_review_contacts(CpReview *review, size_t file)
 {
-    Contacts c = {review, file, 0U, 0U, 0U};
+    Contacts c = {review, file, 0U, 0U, 0U, 0U};
     collect(&c);
     check_dots(&c);
     for (size_t at = 0U; at < c.count; at += group_size(&c, at)) {
-        check_place(&c, at, group_size(&c, at));
+        const Group group = {&c, at, group_size(&c, at)};
+        check_place(&group);
     }
     check_grid(&c);
     check_slant(&c);

@@ -2,7 +2,7 @@
 
 This record belongs to the [review drawings](review-drawings.md#tracing-exercise). A person answers the questions with the drawings only.
 
-**Status: not done. No person has answered the questions yet.**
+**Status: not passed. The first reader did not answer the questions, because the pages below the overview were not easy to read. The next exercise needs new drawings.**
 
 ## Questions
 
@@ -13,13 +13,15 @@ This record belongs to the [review drawings](review-drawings.md#tracing-exercise
 
 ## Record
 
-| Item | Value |
+| Item | First exercise |
 | --- | --- |
-| Drawings | The `motor-control` example of `fixtures/schematic/motor-control.plan.json` |
-| Digest of the package | Pending |
-| Person and date | Pending |
-| Time | Pending |
-| Wrong answers | Pending |
-| Unclear places | Pending |
+| Drawings | The `motor-control` example of `fixtures/schematic/motor-control.plan.json`, 7 pages |
+| Digest of the package | `fnv1a64:f1fc4d14240f4ddb` |
+| Person and date | The maintainer, 2026-12-23 |
+| Time | Not recorded |
+| Wrong answers | None recorded. The questions have no answer. |
+| Unclear places | The motor controller page and the pages below it. Name labels alone connect the parts there. The reader asks for drawn wires that also have the label. |
+
+**Result:** the pages below the overview have the default style `simple`, which connects the parts with labels. That is a fault of the drawing for this use, although no check had a finding. A reader must see the connection as a wire, and the label gives the name of the wire. The second exercise uses the style `detail` for these pages, with the wires of [issue #14](https://github.com/Gopalzz-work/copperline/issues/14). The questions stay the same for the second exercise with the new drawings.
 
 The answers come from the netlist of KiCad, and not from this page. Do not give them to the person before the exercise.

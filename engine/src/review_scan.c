@@ -108,7 +108,7 @@ static CpRvLinkKind link_kind(CpRvKind kind)
     if (kind == CP_RV_SHEET_PIN) {
         return CP_LINK_PIN;
     }
-    if (kind == CP_RV_TEXT) {
+    if (kind == CP_RV_TEXT || kind == CP_RV_GRAPHIC) {
         return CP_LINK_PAGE;
     }
     return kind == CP_RV_PORT ? CP_LINK_PORT : CP_LINK_LABEL;
@@ -119,7 +119,7 @@ static bool is_link(const CpRvMap *map, const CpRvItem *item)
     return (bool)(item->kind == CP_RV_SHEET || item->kind == CP_RV_SHEET_PIN
         || item->kind == CP_RV_PORT || item->kind == CP_RV_LABEL
         || item->kind == CP_RV_GLOBAL
-        || (item->kind == CP_RV_TEXT
+        || ((item->kind == CP_RV_TEXT || item->kind == CP_RV_GRAPHIC)
             && cp_rv_word(map, item->link)[0] == '#'));
 }
 
@@ -373,12 +373,14 @@ bool cp_review_scan(CpReview *review)
 
 /* Checks of the links */
 
-bool cp_review_names_net(const CpReview *review, const char *name)
+bool cp_review_names_net(const CpReview *review, size_t file, const char *name)
 {
     for (size_t i = 0U; i < review->link_count; ++i) {
         const CpRvLink *link = &review->links[i];
-        if (link->kind != CP_LINK_CHILD && link->kind != CP_LINK_PAGE
-            && cp_text_is(cp_review_word(review, link->name), name)) {
+        if (link->file == file && link->kind != CP_LINK_CHILD
+            && link->kind != CP_LINK_PAGE
+            && cp_review_same_name(cp_review_word(review, link->name),
+                                   name)) {
             return true;
         }
     }
@@ -488,11 +490,13 @@ static bool is_part(const CpReview *r, const CpRvReference *use)
 
 static bool has_number(const char *reference)
 {
-    size_t length = 0U;
-    while (reference[length] != '\0') {
-        length++;
+    char last = '?';
+    bool digit = false;
+    for (size_t i = 0U; reference[i] != '\0'; ++i) {
+        last = reference[i];
+        digit = (bool)(digit || (last >= '0' && last <= '9'));
     }
-    return (bool)(length > 0U && reference[length - 1U] != '?');
+    return (bool)(digit && last != '?');
 }
 
 /* The uses of one symbol are together. Each instance of the file needs one. */

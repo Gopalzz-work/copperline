@@ -14,7 +14,8 @@ static const Limit limits[] = {
     {"approval", "The drawings are drafts. A person must trace the signals and approve the circuit."},
     {"overview_paths", "The table of paths and the notes on an overview are not compared with the netlist."},
     {"stated_facts", "The facts file has statements of a person. Copperline compares only the pins, the nets and the test points."},
-    {"text_areas", "The areas of texts are estimates of the KiCad font. Text boxes, tables and pictures are not measured."},
+    {"text_areas", "The areas of texts are estimates of the KiCad font. The content of text boxes, tables, rule areas and pictures is not measured."},
+    {"index_functions", "The column Function of a pin index on a sheet is not compared, because a part record can have another name than the symbol."},
     {"circuit_function", "A clean rules check and a clear drawing do not prove that the circuit works."}};
 
 size_t cp_review_limit_count(void)
@@ -173,6 +174,7 @@ static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
         const CpSnapItem *item = &s->items[f->items.start + i];
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "text", cp_snap_text(s, item->text));
+        cp_json_write_optional(w, "uuid", cp_snap_text(s, item->uuid));
         cp_json_write_micro(w, "x_mm", item->x);
         cp_json_write_micro(w, "y_mm", item->y);
         cp_json_write_end(w);
@@ -306,7 +308,7 @@ static void write_pin(CpJsonWriter *w, const CpReview *r, size_t pin,
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
     const bool open = cp_review_pin_open(r, pin);
-    const bool used = (bool)(s->nets[net].pins > 1U);
+    const bool used = (bool)!cp_review_net_alone(r, net);
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "pin", cp_snap_text(s, s->pins[pin].number));
     write_function(w, r, pin);
@@ -338,6 +340,8 @@ static void write_components(CpJsonWriter *w, const CpReview *r)
             write_fact(w, "mating_view",
                        connector == NULL ? "" : connector->view);
             write_fact(w, "mate", connector == NULL ? "" : connector->mate);
+            cp_json_write_optional(w, "source",
+                connector == NULL ? "" : connector->source);
         }
         cp_json_write_array(w, "pins");
         for (size_t k = r->pin_start[index]; k < r->pin_start[index + 1U];
@@ -360,7 +364,7 @@ static void write_nets(CpJsonWriter *w, const CpReview *r)
         const size_t net = r->net_order[i];
         const CpRvNetFact *fact = cp_review_net_fact(r, net);
         const int point = cp_review_test_point(r, net);
-        if (s->nets[net].pins < 2U) {
+        if (cp_review_net_alone(r, net)) {
             continue;
         }
         cp_json_write_object(w, NULL);
@@ -436,7 +440,11 @@ bool cp_review_report_write(const CpReview *review, CpSink *sink, bool full)
         write_electrical(&w, review);
         write_drawing(&w, review);
         cp_json_write_object(&w, "service");
-        cp_json_write_uint(&w, "unknown", review->unknown_facts);
+        if (review->has_netlist) {
+            cp_json_write_uint(&w, "unknown", review->unknown_facts);
+        } else {
+            cp_json_write_null(&w, "unknown");
+        }
         cp_json_write_uint(&w, "disputed", review->disputed_facts);
         cp_json_write_end(&w);
         if (full) {

@@ -201,3 +201,32 @@ CpSchemBox cp_rv_label_area(const char *text, const CpRvLook *look,
     flat.bottom = half;
     return place_area(&flat, look, NULL);
 }
+
+/* Paper */
+
+typedef struct {
+    const char *name;
+    int64_t width;
+    int64_t height;
+} Paper;
+
+bool cp_rv_paper(const char *name, int64_t *width, int64_t *height) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const Paper papers[] = {{"A5", 210000000, 148000000},
+        {"A4", 297000000, 210000000}, {"A3", 420000000, 297000000},
+        {"A2", 594000000, 420000000}, {"A1", 841000000, 594000000},
+        {"A0", 1189000000, 841000000}, {"A", 279400000, 215900000},
+        {"B", 431800000, 279400000}, {"C", 558800000, 431800000},
+        {"D", 863600000, 558800000}, {"E", 1117600000, 863600000},
+        {"USLetter", 279400000, 215900000},
+        {"USLegal", 355600000, 215900000},
+        {"USLedger", 431800000, 279400000}};
+    for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
+        if (cp_text_is(name, papers[i].name)) {
+            *width = papers[i].width;
+            *height = papers[i].height;
+            return true;
+        }
+    }
+    return false;
+}

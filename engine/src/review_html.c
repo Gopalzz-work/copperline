@@ -246,9 +246,15 @@ static void write_results(const CpHtml *page)
     write_count(page, r->warning_total, ".");
     cp_sink_text(sink, r->drawn_monochrome && r->drawn == r->instance_count
         ? " All drawings are black on white." : "");
+    cp_sink_text(sink, r->drawn_monochrome ? ""
+        : " NOT ALL DRAWINGS ARE BLACK ON WHITE.");
     write_problem(page, &r->drawing);
     cp_sink_text(sink, "</td></tr>\n<tr><td>Connector facts</td><td>");
-    write_count(page, r->unknown_facts, " unknown");
+    if (r->has_netlist) {
+        write_count(page, r->unknown_facts, " unknown");
+    } else {
+        cp_sink_text(sink, "NOT CHECKED: without a netlist, Copperline cannot count the unknown facts.");
+    }
     cp_sink_text(sink, "</td><td>");
     write_count(page, r->disputed_facts, " disputed. See the connector table.</td></tr>\n</table>\n");
 }

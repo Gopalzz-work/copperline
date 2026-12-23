@@ -72,7 +72,7 @@ The style `detail` prints one table for each connector and for each other part w
 | `Pin` | The physical number |
 | `Function` | The function in the part record |
 | `Net` | The name of the net on this sheet, `open`, or `not used` for a no-connect statement |
-| `Goes to` | `power` for a supply net. For another net, each other pin with its page, for example `R1.2 p3`. A part that is not fitted has `(not fitted)`. Without another pin: `no other pin`. |
+| `Goes to` | `power` for a supply net. In a file with several instances, the net must be a supply in each one. For another net, each other pin with its page, for example `R1.2 p3`. A part that is not fitted has `(not fitted)`. Without another pin: `no other pin`. |
 
 A sheet file with several instances has one drawing for all of them:
 
@@ -81,7 +81,7 @@ A sheet file with several instances has one drawing for all of them:
 
 A long cell continues on the next line. A long table continues in the next strip with the heading `Pins of U1, continued`. A strip that is wide, or more than one strip, makes the region for the circuit smaller.
 
-Copperline uses the smallest permitted paper with space for the circuit and the index. If no permitted paper has the space for both, the sheet has the text `Pin index: not on this sheet. See the review drawings.` on two lines, and the paper is the smallest one for the circuit. The index is never a reason for a refusal. `sheets` in the report and in the manifest gives `pin_index` for each instance:
+Copperline uses the smallest permitted paper with space for the circuit and the index. If no permitted paper has the space for both, or if a table is larger than its limits, the sheet has the text `Pin index: not on this sheet. See the review drawings.` on two lines, and the paper is the smallest one for the circuit. The limits are 511 bytes for a heading and for one line of a cell, and a fixed space for the names and the tables of one sheet. A file with very many instances can have a longer heading. The index is never a reason for a refusal. `sheets` in the report and in the manifest gives `pin_index` for each instance:
 
 | `pin_index` | Meaning |
 | --- | --- |
@@ -93,7 +93,7 @@ Copperline uses the smallest permitted paper with space for the circuit and the 
 
 The notes are below the circuit with the heading `Notes`. Each note has its number and its source: `1. Use a 1% divider. [REQ-7]`. Without a source, it ends with `[no source stated]`. Copperline does not check a note or its source.
 
-- The region gets higher if the notes need more space, and the region for the circuit gets smaller. If the notes and the circuit do not fit on the largest permitted paper, the command stops with `layout_page_full`. A note is never left out.
+- The region gets higher if the notes need more space, and the region for the circuit gets smaller. If the notes and the circuit do not fit on the largest permitted paper, the command stops with `layout_page_full`. If the notes alone do not fit, the message says so. A note is never left out.
 - A layout with notes and another style is a refusal (`notes_not_supported`).
 - No note is in the title block. The title block has the title, and the `revision` of the [plan](schematic-generation.md#input).
 

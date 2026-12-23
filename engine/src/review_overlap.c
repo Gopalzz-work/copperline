@@ -171,12 +171,24 @@ static bool has_ends(CpRvKind kind)
                   || kind == CP_RV_BUS_ENTRY);
 }
 
+/* Without its size, a sheet has no frame, no title block and no print scale. */
+static void check_paper(const Areas *a)
+{
+    if (a->sized) {
+        return;
+    }
+    const CpRvFinding finding = {CP_RULE_PAPER, a->file, CP_RV_NONE, 0U,
+        cp_review_keep(a->review, cp_rv_word(a->map, a->map->paper)), 0U, 0,
+        0, false};
+    cp_review_find(a->review, &finding);
+}
+
 static void check_page(const Areas *a)
 {
     for (size_t i = 0U; i < a->map->item_count && a->sized; ++i) {
         const CpRvItem *item = &a->map->items[i];
         CpSchemBox box = item->box;
-        if (has_ends(item->kind)) {
+        if (has_ends(item->kind) || item->graphic) {
             box = cp_rv_box_of(item->x, item->y, item->x2, item->y2);
         }
         if (!cp_rv_box_empty(&box)) {
@@ -192,37 +204,21 @@ static void check_page(const Areas *a)
 
 /* Print size */
 
-typedef struct {
-    const char *name;
-    int64_t width;
-    int64_t height;
-} Paper;
-
-static const Paper *find_paper(const char *name)
-{
-    static const Paper papers[] = {{"A4", 297, 210}, {"A3", 420, 297},
-        {"A2", 594, 420}, {"A1", 841, 594}, {"A0", 1189, 841}};
-    for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
-        if (cp_text_is(papers[i].name, name)) {
-            return &papers[i];
-        }
-    }
-    return NULL;
-}
-
 /* The scale of the print in parts of 1000000. A print is never larger than the
  * sheet, and the paper can turn. */
 static int64_t print_scale(const Areas *a)
 {
-    const Paper *paper = find_paper(a->review->facts.print_paper);
-    if (paper == NULL || !a->sized) {
+    int64_t longest = 0;
+    int64_t shortest = 0;
+    if (!a->sized || !cp_rv_paper(a->review->facts.print_paper, &longest,
+                                  &shortest)) {
         return MICRO;
     }
     const bool wide = (bool)(a->map->width >= a->map->height);
-    const int64_t width = (wide ? paper->width : paper->height) * MICRO;
-    const int64_t height = (wide ? paper->height : paper->width) * MICRO;
-    int64_t scale = width / (a->map->width / MICRO);
-    const int64_t other = height / (a->map->height / MICRO);
+    const int64_t width = wide ? longest : shortest;
+    const int64_t height = wide ? shortest : longest;
+    int64_t scale = width * MICRO / a->map->width;
+    const int64_t other = height * MICRO / a->map->height;
     scale = other < scale ? other : scale;
     return scale < MICRO ? scale : MICRO;
 }
@@ -293,6 +289,7 @@ void cp_review_overlaps(CpReview *review, size_t file)
     const Areas a = {review, map, file, page, block,
                      (bool)(map->width > 2 * (int64_t)MARGIN
                             && map->height > 2 * (int64_t)MARGIN)};
+    check_paper(&a);
     check_pairs(&a);
     check_lines_and_bodies(&a);
     check_page(&a);

@@ -55,7 +55,8 @@ typedef enum {
     CP_RULE_IMAGE = 22,
     CP_RULE_FACT_CONFLICT = 23,
     CP_RULE_FACT_WITHOUT_OBJECT = 24,
-    CP_RULE_COUNT = 25
+    CP_RULE_PAPER = 25,
+    CP_RULE_COUNT = 26
 } CpRvRule;
 
 /* An error can make a person read another circuit. A warning makes the drawing
@@ -191,7 +192,7 @@ typedef struct {
 typedef struct {
     bool given;
     char digest[32];
-    char print_paper[8];
+    char print_paper[16];
     CpRvConnector connectors[CP_RV_MAX_CONNECTORS];
     size_t connector_count;
     CpRvContact contacts[CP_RV_MAX_CONTACTS];
@@ -238,6 +239,7 @@ typedef struct {
     /* All findings, also those that are not in the list. */
     size_t error_total;
     size_t warning_total;
+    size_t listed_warnings;
     CpRvFacts facts;
     CpJsonTree tree;
     CpRvSpot spots[CP_SNAP_MAX_PINS];
@@ -312,7 +314,7 @@ int cp_review_instance(const CpReview *review, const char *path);
 /* The files, the links between them and the references, in review_scan.c. */
 bool cp_review_scan(CpReview *review);
 /* True when a sheet of the project has this name for a net. */
-bool cp_review_names_net(const CpReview *review, const char *name);
+bool cp_review_names_net(const CpReview *review, size_t file, const char *name);
 void cp_review_links(CpReview *review);
 void cp_review_references(CpReview *review);
 
@@ -326,13 +328,24 @@ CpRvName cp_review_object(CpReview *review, const CpRvItem *item);
  * of the pins, and the counts. */
 void cp_review_nets(CpReview *review);
 void cp_review_spots(CpReview *review, size_t file);
-/* True when one end of the net has no other pin and no mark. */
+/* List the open pins. All files need their spots first. */
+void cp_review_open_pins(CpReview *review);
+/* The sheets of the findings of KiCad: first as KiCad lists them, and then from
+ * the objects of the loaded file. */
+void cp_review_rules_start(CpReview *review);
+void cp_review_place_rules(CpReview *review, size_t file);
+/* True when the net has the pins of one point of one symbol only. */
+bool cp_review_net_alone(const CpReview *review, size_t net);
+/* True when no other object is on the net of the pin and it has no mark. */
 bool cp_review_pin_open(const CpReview *review, size_t pin);
 /* The function of a pin. KiCad adds "_" and the number to it. */
 void cp_review_function(const CpReview *review, size_t pin,
                         char out[CP_NAME_CAP]);
-/* The last name of a net path: /CONTROL/PWM gives PWM. */
-const char *cp_review_net_tail(const char *name);
+/* True for the same name. {slash} and / are equal. */
+bool cp_review_same_name(const char *left, const char *right);
+/* True when the name of the net is the stated one or ends with it after a
+ * slash: /CONTROL/PWM is PWM. */
+bool cp_review_net_is(const char *name, const char *stated);
 /* Compare each pin index on the loaded sheet with the netlist, in
  * review_index.c. */
 void cp_review_indexes(CpReview *review, size_t file);

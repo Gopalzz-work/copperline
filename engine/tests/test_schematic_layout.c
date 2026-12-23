@@ -843,9 +843,25 @@ static void test_detail(TestState *state)
                       "layout_page_full");
 }
 
+/* The last text that a sheet can have, and one more. */
+static void test_text_limit(TestState *state)
+{
+    static const CpLayoutText text = {.role = CP_TEXT_INDEX, .text = "1"};
+    CpLayout *layout = &harness.layout;
+    layout->text_count = 0U;
+    size_t added = 0U;
+    while (added <= (size_t)CP_LAYOUT_MAX_TEXTS
+           && cp_layout_add_text(layout, &text)) {
+        added++;
+    }
+    check_cond(state, (bool)(added == 8192U && layout->text_count == 8192U),
+               "limit of the texts");
+}
+
 int main(void)
 {
     TestState state = {0, 0};
+    test_text_limit(&state);
     test_plan(&state);
     test_default(&state);
     test_rules(&state);

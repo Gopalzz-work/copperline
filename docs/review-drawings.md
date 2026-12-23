@@ -16,6 +16,7 @@ The command uses the toolchain discovery and the machine settings of [the inspec
 | 1 | Internal error or output error. |
 | 2 | Invalid input, for example a damaged sheet or an output that exists. |
 | 3 | An electrical error, a drawing error, or a review that is not complete. The package is there. |
+| 4 | A sheet or a project that is outside the supported scope, for example an unsupported file format. |
 | 5, 6, 7 | Failure of `kicad-cli`, timeout, or missing or unsupported installation, before the package is there. |
 
 ## Package
@@ -40,7 +41,7 @@ The electrical result and the drawing result are separate. The result of the rev
 | `no_errors` | The review is complete and has no error |
 | `warnings`, `no_findings` | Results of the drawing part only |
 
-**Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other pin on its net and no no-connect mark. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object.
+**Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other object on its net and no no-connect mark. The pins of a symbol that are at one place and touch nothing are open too, although KiCad gives them one net. `review.json` has the identifier of each object in a finding of KiCad. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object.
 
 **Drawing part.** An error can make a person read another circuit. A warning makes the drawing hard to read.
 
@@ -50,12 +51,12 @@ The electrical result and the drawing result are separate. The result of the rev
 | `sheet_pin_without_port`, `port_without_sheet_pin` | error | A pin of a child sheet and the ports of its file do not agree |
 | `broken_page_link` | error | A text has a link to a page that is not there |
 | `repeated_reference` | error | Two components have the same reference. The rules check of KiCad does not report it. |
-| `no_reference` | error | A component has no number in its reference |
-| `looks_connected` | error | A wire end or a pin is on the middle of a wire without a dot. KiCad does not connect it. |
+| `no_reference` | error | A component has no number in its reference, or its reference ends with `?` |
+| `looks_connected` | error | An end that KiCad does not connect: a wire end, a pin or a bus entry on the middle of a wire without a dot, a wire end or a pin on a bus without a bus entry, or a bus end on the middle of a bus without a dot |
 | `false_junction` | error | A dot has fewer than three branches |
-| `near_miss` | error | An end touches nothing, and another object is less than one grid step away. A gap between two wires gives one finding for each end. |
+| `near_miss` | error | A wire end, a bus end or a no-connect mark touches nothing, and another object is one grid step away or less. A gap between two wires gives one finding for each end. A pin alone gives no such finding, because it is in the list of open pins. |
 | `stale_index`, `unreadable_index` | error | A pin index on a sheet does not agree with the netlist, or cannot be compared with it |
-| `fact_conflict`, `fact_without_object` | error | The facts file does not agree with the netlist |
+| `fact_conflict`, `fact_without_object` | error | The facts file does not agree with the netlist or with itself |
 | `missing_dot` | warning | Three or more ends meet without a dot. KiCad connects them. |
 | `four_way_junction` | warning | Four or more branches meet at one dot |
 | `off_grid`, `slanted_wire` | warning | An object is not on the grid of 1.27 mm, or a wire is not horizontal or vertical |
@@ -63,10 +64,11 @@ The electrical result and the drawing result are separate. The result of the rev
 | `title_block_covered`, `off_page` | warning | An object is in the space of the title block or outside the frame of the KiCad drawing sheet |
 | `small_text` | warning | The smallest text is below 1.27 mm at the print size |
 | `own_colour`, `picture` | warning | An object has its own colour, or a picture that Copperline cannot check |
+| `unknown_paper` | warning | Copperline does not know the size of the paper. The frame, the title block and the print size are not checked, and the drawing has no marks. |
 
 The print size is the paper of the sheet, or `print_paper` of the facts file. For example, an A3 sheet on A4 paper makes a text of 1.27 mm only 0.90 mm high. `drawings_are_black_and_white` comes from the colours in the drawings of KiCad. It is `null` if a drawing is missing.
 
-A project can have only a part of its results. If a sheet file is missing, or if two components have one reference, the netlist is not a result. The package then says `incomplete` and has the drawings that KiCad can make.
+A project can have only a part of its results. If a sheet file is missing, or if two components have one reference, the netlist is not a result. The package then says `incomplete` and has the drawings that KiCad can make. Without a netlist, the number of unknown connector facts is not known, and `review.json` has `null` for it.
 
 ## Connectors and facts
 
@@ -97,12 +99,12 @@ KiCad does not have all facts that a person needs at a connector. A facts file a
 
 | Member | Content |
 | --- | --- |
-| `print_paper` | Optional. `A4`, `A3`, `A2`, `A1` or `A0` |
+| `print_paper` | Optional. A paper name of KiCad: `A5` through `A0`, `A` through `E`, `USLetter`, `USLegal` or `USLedger` |
 | `connectors[].view`, `mate` | The side from which a person sees the connector, and the part that mates with it |
 | `pins[].pin` | The number of the pin in KiCad |
 | `pins[].net` | Optional. Copperline compares it with the netlist. |
 | `pins[].socket`, `harness`, `destination` | The position in the socket, the wire of the harness, and the other end of the wire |
-| `pins[].range`, `nets[].range` | The operating range |
+| `pins[].range`, `nets[].range` | The operating range. Two statements about one net are an error, also with its short name and its full name. |
 | `pins[].test_point` | A component on the same net. Without it, the table shows the first `TP` component on the net. |
 | `pins[].status` | `stated` (default), `verified` (needs `source`) or `disputed` (needs `dispute`) |
 
@@ -110,13 +112,15 @@ An unknown member is an error. All values are text. A component with a reference
 
 ## Pin index and notes on the sheets
 
-`copperline generate schematic` can print a pin index, engineering notes and the revision on a sheet. See [schematic layout](schematic-layout.md#pin-index) and [schematic overview](schematic-overview.md). The review compares each line of these tables with the netlist. An edit in KiCad that makes a line wrong gives `stale_index`. For a line with `power` or `other sheets`, the review compares only the name of the net.
+`copperline generate schematic` can print a pin index, engineering notes and the revision on a sheet. See [schematic layout](schematic-layout.md#pin-index) and [schematic overview](schematic-overview.md). The review compares each line of these tables with the netlist. An edit in KiCad that makes a line wrong gives `stale_index`. For a line with `power`, the review compares only the name of the net. With `other sheets`, it compares the pins that the line names, and it examines that each pin without a name is on another sheet. The review does not compare the column `Function`, because it comes from the part record, and the symbol can have another name for the pin.
 
 ## What the review does not check
 
 - The table of paths and the notes on an overview are not compared with the netlist.
 - The facts of a person are correct only if their source is correct.
-- The areas of texts are estimates of the KiCad font. Text boxes, tables and pictures are not measured.
+- The areas of texts are estimates of the KiCad font. For a shape or a text box, only the frame, the title block, the colour and the page link are checked. The content of tables, rule areas and pictures is not checked.
+- A symbol can have another unit in each use of a sheet. The review examines the pins and the body of all these units at once.
+- KiCad writes one drawing file for two sheets if their names differ only in the case of a letter, or in a slash and a hyphen. The review shows none of the two drawings and is `incomplete` with `drawing_name_shared`. Change one of the names.
 - The frame and the title block are those of the default drawing sheet of KiCad.
 - It does not prove that the circuit works.
 
@@ -139,5 +143,6 @@ The questions and the results are in the [exercise record](tracing-exercise.md).
 | `unit_review` | Each rule with a case that has the fault and a case that does not. Changes of a pin index, facts files, damaged files. |
 | `installed_review` | The package, the refusals and each failure of KiCad with recorded answers. An error of KiCad stays an error when the drawing has no finding. |
 | `installed_schematic_real_review` | Each kind of fault with the pinned KiCad 10. The netlist of KiCad shows that the ends of `looks_connected` and `near_miss` are not connected, and that the ends of `missing_dot` are. |
-| `installed_schematic_real_overview`, `installed_schematic_real_detail` | The generated drawings have no finding, also after a save by KiCad. A changed line of an index is stale. |
+| `installed_schematic_real_overview`, `installed_schematic_real_detail`, `installed_schematic_real_numbers` | The generated drawings have no finding, also after a save by KiCad, with a slash in the name of a net and with pins at one place. A changed line of an index is stale. |
+| `unit_schematic_random`, `unit_schematic_index` | The review finds no error in the sheets of each random design and of each long, continued or reused pin index |
 | `fuzz_replay` | The modes `review-sheet` and `review-facts` |

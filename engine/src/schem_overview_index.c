@@ -590,11 +590,15 @@ static bool put_lines(Strip *s, const Lines *lines, const char *key)
             p->blank++;
             continue;
         }
+        /* Empty lines before the first one keep all columns at one height. */
+        size_t feeds = p->blank;
         if (p->text.len == 0U) {
-            p->y = s->y;
+            p->y = s->y - ((int64_t)p->blank * (int64_t)CP_DRAW_LINE);
             (void)cp_copy(p->key, sizeof p->key, key);
+        } else {
+            feeds++;
         }
-        for (size_t k = 0U; k <= p->blank && p->text.len > 0U; ++k) {
+        for (size_t k = 0U; k < feeds; ++k) {
             cp_text_char(&p->text, '\n');
         }
         p->blank = 0U;

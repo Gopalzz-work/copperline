@@ -24,6 +24,8 @@ typedef struct {
      * column has below one heading. */
     size_t texts;
     size_t blocks;
+    /* The rows of a pin whose net is a supply in some instances only. */
+    size_t mixed;
     /* The sheet says that it has no index. */
     bool omitted;
     /* Empty, or the first defect in the form of the index. */

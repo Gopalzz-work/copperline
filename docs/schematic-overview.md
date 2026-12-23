@@ -59,7 +59,7 @@ Copperline first tries one row of blocks on each permitted paper, from A4 to A0.
 | Lanes of one kind in one row. More nets get labels. | 64 |
 | Child sheets | 128 |
 | Pins of all blocks on one sheet | 4,096 |
-| Texts on one sheet | 1,024 |
+| Texts on one sheet | 8,192 |
 | Length of the text of one index cell | 64 KiB |
 | Work of the search for an order | 40,000,000 compared connections |
 

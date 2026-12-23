@@ -24,6 +24,7 @@ static CpReview review;
 static char text[TEXT_CAP];
 static size_t used;
 static unsigned next_uuid;
+static const char *paper = "A4";
 
 static void check_text(const char *actual, const char *expected,
                        const char *label)
@@ -134,6 +135,12 @@ static void put_object(char words[WORDS][LINE_CAP])
     } else if (kind == 'E') {
         put_all((const char *const[]){"(instances (project \"t\" (path \"",
             words[1], "\" (page \"", words[2], "\")))))\n", NULL});
+    } else if (kind == 'Y') {
+        put_all((const char *const[]){"(bus_entry (at ", words[1], " ",
+            words[2], ") (size ", words[3], " ", words[4],
+            ") (stroke (width 0) (type default)) ", NULL});
+        put_uuid();
+        put(")\n");
     } else if (kind == 'R') {
         put_symbol(words);
     } else if (kind == 'S') {
@@ -168,6 +175,12 @@ static void put_line(const char *line)
 {
     char words[WORDS][LINE_CAP];
     (void)memset(words, 0, sizeof words);
+    /* X: the text of an object as it is in the file */
+    if (line[0] == 'X') {
+        put(&line[1]);
+        put("\n");
+        return;
+    }
     if (line[0] == 'T' || line[0] == 'H') {
         put_note(line);
         return;
@@ -188,7 +201,32 @@ static const char library[] =
     " (number \"1\" (effects (font (size 1.27 1.27)))))"
     " (pin passive line (at 0 -3.81 90) (length 1.27)"
     " (name \"\" (effects (font (size 1.27 1.27))))"
-    " (number \"2\" (effects (font (size 1.27 1.27))))))))\n";
+    " (number \"2\" (effects (font (size 1.27 1.27)))))))"
+    /* The changed copy of a symbol, with its pin 6.35 mm above the centre. */
+    " (symbol \"R_1\" (symbol \"R_1_1_1\""
+    " (pin passive line (at 0 6.35 270) (length 1.27)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"1\" (effects (font (size 1.27 1.27)))))))"
+    /* Two units, with their pins at the left and the right side. */
+    " (symbol \"T:U\" (symbol \"U_1_1\""
+    " (pin passive line (at -5.08 0 0) (length 1.27)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"1\" (effects (font (size 1.27 1.27))))))"
+    " (symbol \"U_2_1\""
+    " (pin passive line (at 5.08 0 180) (length 1.27)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"2\" (effects (font (size 1.27 1.27)))))))"
+    /* Two pins at one place, and a hidden pin. */
+    " (symbol \"T:H\" (symbol \"H_1_1\""
+    " (pin passive line (at 0 3.81 270) (length 1.27)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"1\" (effects (font (size 1.27 1.27)))))"
+    " (pin passive line (at 0 3.81 270) (length 1.27)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"2\" (effects (font (size 1.27 1.27)))))"
+    " (pin passive line (at 0 -3.81 90) (length 1.27) (hide yes)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"3\" (effects (font (size 1.27 1.27))))))))\n";
 
 static bool write_file(const char *name, const char *content, size_t length)
 {
@@ -211,7 +249,7 @@ static void write_sheet(const char *name, const char *uuid, const char *body)
     used = 0U;
     put_all((const char *const[]){"(kicad_sch (version 20260306)"
         " (generator \"eeschema\") (generator_version \"10.0\") (uuid \"",
-        uuid, "\") (paper \"A4\")\n", library, NULL});
+        uuid, "\") (paper \"", paper, "\")\n", library, NULL});
     for (const char *at = body; at[0] != '\0';) {
         const size_t length = strcspn(at, "\n");
         if (length < sizeof line) {
@@ -240,6 +278,7 @@ static void start(void)
     review.finding_count = 0U;
     review.error_total = 0U;
     review.warning_total = 0U;
+    review.listed_warnings = 0U;
     review.word_used = 1U;
     review.words[0] = '\0';
     review.subject[0] = '\0';
@@ -289,6 +328,12 @@ static const char *scan_body(const char *body)
 }
 
 /* Contacts. The grid is 1.27 mm. */
+#define SYMBOL_REST(name, place, unit) "(lib_id \"" name "\") (at " place \
+    ") (unit " unit ") (in_bom yes) (on_board yes) (dnp no) (uuid \"x\")" \
+    " (property \"Reference\" \"X1\" (at 90 90 0) (effects (font (size 1.27 1.27))))" \
+    " (instances (project \"t\" (path \"/root\" (reference \"X1\") (unit " unit ")))))"
+#define SYMBOL(name, place, unit) "(symbol " SYMBOL_REST(name, place, unit)
+
 static const Case contacts[] = {
     {"nothing", "", ""},
     {"one line of two wires", "W 25.4 25.4 38.1 25.4\nW 38.1 25.4 50.8 25.4", ""},
@@ -328,6 +373,36 @@ static const Case contacts[] = {
     {"no-connect mark on a pin", "R R1 38.1 29.21 /root 45\nN 38.1 25.4", ""},
     {"no-connect mark near a pin", "R R1 38.1 29.21 /root 45\nN 38.1 24.13",
      "near_miss 1"},
+    /* The dot is one connection of the pins at one place. */
+    {"two pins at one place", "X" SYMBOL("T:H", "38.1 29.21 0", "1") "\nW 25.4 25.4 38.1 25.4", ""},
+    {"wire to a hidden pin", "X" SYMBOL("T:H", "38.1 21.59 0", "1") "\nW 25.4 25.4 38.1 25.4\nW 38.1 25.4 50.8 25.4\nJ 38.1 25.4", ""},
+    {"hidden pin on a wire", "X" SYMBOL("T:H", "38.1 21.59 0", "1") "\nW 25.4 25.4 50.8 25.4", ""},
+    {"turned symbol on a wire", "X" SYMBOL("T:R", "41.91 25.4 90", "1") "\nW 38.1 12.7 38.1 38.1", "looks_connected 1"},
+    {"turned symbol at an end", "X" SYMBOL("T:R", "41.91 25.4 90", "1") "\nW 25.4 25.4 38.1 25.4", ""},
+    {"mirrored unit on a wire", "X" SYMBOL("T:U", "38.1 25.4 0) (mirror y", "1") "\nW 43.18 12.7 43.18 38.1", "looks_connected 1"},
+    {"unit on a wire", "X" SYMBOL("T:U", "38.1 25.4 0", "1") "\nW 43.18 12.7 43.18 38.1", ""},
+    {"second unit on a wire", "X" SYMBOL("T:U", "38.1 25.4 0", "2") "\nW 43.18 12.7 43.18 38.1", "looks_connected 1"},
+    {"changed copy of a symbol", "X" SYMBOL("T:R\") (lib_name \"R_1", "38.1 31.75 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
+    {"name of the copy before its library", "X(symbol (lib_name \"R_1\") " SYMBOL_REST("T:R", "38.1 31.75 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
+    {"library symbol beside its copy", "R R1 38.1 31.75 /root 45\nW 25.4 25.4 50.8 25.4", ""},
+    {"wire end on a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1",
+     "looks_connected 1"},
+    {"wire end at the end of a bus", "B 25.4 25.4 38.1 25.4\nW 38.1 25.4 50.8 25.4",
+     "looks_connected 1"},
+    {"pin on a bus", "R R1 38.1 29.21 /root 45\nB 25.4 25.4 50.8 25.4",
+     "looks_connected 1"},
+    {"bus entry", "B 25.4 25.4 50.8 25.4\nY 38.1 25.4 2.54 2.54\nW 40.64 27.94 40.64 38.1", ""},
+    {"bus entry at the end of a bus", "B 25.4 25.4 38.1 25.4\nY 38.1 25.4 2.54 2.54\nW 40.64 27.94 40.64 38.1", ""},
+    {"bus entry and a corner of a bus", "B 25.4 25.4 38.1 25.4\nB 38.1 25.4 38.1 12.7\nY 38.1 25.4 2.54 2.54\nW 40.64 27.94 40.64 38.1", ""},
+    {"bus entry on the middle of a wire", "B 25.4 25.4 50.8 25.4\nY 38.1 25.4 2.54 2.54\nW 40.64 12.7 40.64 38.1", "looks_connected 1"},
+    {"bus end on a bus", "B 25.4 25.4 50.8 25.4\nB 38.1 25.4 38.1 38.1",
+     "looks_connected 1"},
+    {"bus end on a bus with a dot", "B 25.4 25.4 50.8 25.4\nB 38.1 25.4 38.1 38.1\nJ 38.1 25.4", ""},
+    {"label on a bus", "B 25.4 25.4 50.8 25.4\nL D[0..7] 38.1 25.4", ""},
+    {"gap to a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 26.67 38.1 38.1",
+     "near_miss 1"},
+    {"gap between buses", "B 25.4 25.4 38.1 25.4\nB 39.37 25.4 50.8 25.4",
+     "near_miss 2"},
 };
 
 /* Texts have a height of 1.27 mm, and a letter is about 1.1 mm wide. */
@@ -353,12 +428,21 @@ static const Case areas[] = {
     {"outside the frame", "T 285 100 1.27 Alpha", "off_page 1"},
     {"above the page", "T 25.4 5 1.27 Alpha", "off_page 1"},
     {"small", "T 25.4 25.4 1 Alpha\nT 25.4 30.48 0.9 Beta", "small_text 1"},
+    {"own colour", "X(wire (pts (xy 25.4 25.4) (xy 50.8 25.4)) (stroke (width 0) (type default) (color 255 0 0 1)) (uuid \"x\"))", "own_colour 1"},
+    {"opacity with many decimals", "X(wire (pts (xy 25.4 25.4) (xy 50.8 25.4)) (stroke (width 0) (type default) (color 255 0 0 0.501960784313725)) (uuid \"x\"))", "own_colour 1"},
+    {"colour of the theme", "X(wire (pts (xy 25.4 25.4) (xy 50.8 25.4)) (stroke (width 0) (type default) (color 0 0 0 0)) (uuid \"x\"))", ""},
+    {"picture", "X(image (at 50 50) (uuid \"x\") (data \"AAAA\"))", "picture 1"},
+    {"shape with a colour", "X(rectangle (start 25.4 25.4) (end 50.8 50.8) (stroke (width 0) (type default)) (fill (type color) (color 255 255 0 1)) (uuid \"x\"))", "own_colour 1"},
+    {"shape outside the frame", "X(polyline (pts (xy 25.4 25.4) (xy 25.4 230)) (stroke (width 0) (type default)) (uuid \"x\"))", "off_page 1"},
+    {"shape in the title block", "X(circle (center 220 185) (radius 5) (stroke (width 0) (type default)) (fill (type none)) (uuid \"x\"))", "title_block_covered 1"},
+    {"shape around a note", "X(rectangle (start 20 20) (end 50 30) (stroke (width 0) (type default)) (fill (type none)) (uuid \"x\"))\nT 25.4 25.4 1.27 Alpha", ""},
 };
 
 /* Links and references of one sheet. */
 static const Case links[] = {
     {"link to this page", "H 25.4 25.4 1 Alpha", ""},
     {"link to no page", "H 25.4 25.4 7 Alpha", "broken_page_link 1"},
+    {"text box with a link to no page", "X(text_box \"Alpha\" (exclude_from_sim no) (at 25.4 25.4 0) (size 20 5) (margins 1 1 1 1) (stroke (width 0) (type default)) (fill (type none)) (effects (font (size 1.27 1.27)) (href \"#7\")) (uuid \"x\"))", "broken_page_link 1"},
     {"missing file", "S A none.kicad_sch 50.8 50.8\nE /root 2",
      "broken_sheet_link 1"},
     {"file outside", "S A ../t.kicad_sch 50.8 50.8\nE /root 2",
@@ -371,6 +455,8 @@ static const Case links[] = {
     {"three times", "R R1 38.1 29.21 /root 45\nR R1 63.5 29.21 /root 70\nR R1 88.9 29.21 /root 95",
      "repeated_reference 2"},
     {"no number", "R R? 38.1 29.21 /root 45", "no_reference 1"},
+    {"no number and no mark", "R REF 38.1 29.21 /root 45", "no_reference 1"},
+    {"two units with a mark", "R R1? 38.1 29.21 /root 45", "no_reference 1"},
     {"another project", "R R1 38.1 29.21 /other 45", "no_reference 1"},
 };
 
@@ -405,6 +491,83 @@ static void test_children(void)
     write_sheet("c.kicad_sch", "c",
                 "P IN 38.1 38.1\nR R1 63.5 63.5 /root/A 70");
     check_text(scan_body(root), "no_reference 1", "reference of one use only");
+}
+
+/* One symbol of a file can have another unit in each use of the sheet. */
+static void test_units(void)
+{
+    static const char root[] =
+        "S A c.kicad_sch 50.8 50.8\nE /root 2\n"
+        "S B c.kicad_sch 101.6 50.8\nE /root 3";
+    static const char symbol[] =
+        "X(symbol (lib_id \"T:U\") (at 38.1 25.4 0) (unit 1) (uuid \"x\")"
+        " (property \"Reference\" \"U1\" (at 90 90 0) (effects (font (size 1.27 1.27))))"
+        " (instances (project \"t\" (path \"/root/A\" (reference \"U1\") (unit 1))"
+        " (path \"/root/B\" (reference \"U1\") (unit %c)))))\n"
+        "W 43.18 12.7 43.18 38.1";
+    static char body[LINE_CAP];
+    (void)snprintf(body, sizeof body, symbol, '2');
+    write_sheet("c.kicad_sch", "c", body);
+    check_text(scan_body(root), "looks_connected 1", "two units of a symbol");
+    (void)snprintf(body, sizeof body, symbol, '1');
+    write_sheet("c.kicad_sch", "c", body);
+    check_text(scan_body(root), "repeated_reference 1", "one unit two times");
+}
+
+/* The paper, and the size on another paper. */
+static void test_paper(void)
+{
+    static const struct {
+        const char *size;
+        const char *print;
+        const char *body;
+        const char *found;
+    } papers[] = {
+        {"A3", "", "T 25.4 25.4 1.27 Alpha", ""},
+        /* 1.27 mm is 0.90 mm on A4. */
+        {"A3", "A4", "T 25.4 25.4 1.27 Alpha", "small_text 1"},
+        {"A3", "A4", "T 25.4 25.4 1.8 Alpha", ""},
+        {"A3\" portrait \"", "A4", "T 25.4 25.4 1.27 Alpha", "small_text 1"},
+        {"A3\" portrait \"", "A4", "T 25.4 25.4 1.8 Alpha", ""},
+        {"A4", "A3", "T 25.4 25.4 1.27 Alpha", ""},
+        {"USLetter", "", "T 200 190 1.27 Alpha", "title_block_covered 1"},
+        {"B", "USLetter", "T 25.4 25.4 1.27 Alpha", "small_text 1"},
+        {"USLegal", "", "T 335 100 1.27 Alpha", ""},
+        {"Letter", "", "T 25.4 25.4 1.27 Alpha", "unknown_paper 1"},
+    };
+    for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
+        (void)cp_copy(review.facts.print_paper,
+                      sizeof review.facts.print_paper, papers[i].print);
+        paper = papers[i].size;
+        check_text(scan_body(papers[i].body), papers[i].found, papers[i].size);
+    }
+    paper = "A4";
+    review.facts.print_paper[0] = '\0';
+}
+
+/* A full list has the errors before the warnings. */
+static void test_full_list(void)
+{
+    const CpRvFinding warning = {.rule = CP_RULE_OFF_GRID};
+    const CpRvFinding error = {.rule = CP_RULE_NOT_CONNECTED};
+    start();
+    for (size_t i = 0U; i < (size_t)CP_RV_MAX_FINDINGS; ++i) {
+        cp_review_find(&review, i == 3U ? &error : &warning);
+    }
+    cp_review_find(&review, &warning);
+    cp_review_find(&review, &error);
+    cp_review_find(&review, &error);
+    size_t errors = 0U;
+    for (size_t i = 0U; i < review.finding_count; ++i) {
+        errors += review.findings[i].rule == CP_RULE_NOT_CONNECTED ? 1U : 0U;
+    }
+    check_count(review.finding_count, (size_t)CP_RV_MAX_FINDINGS, "full list");
+    check_count(errors, 3U, "errors in a full list");
+    check_count(review.error_total, 3U, "all errors");
+    for (size_t i = 0U; i < (size_t)CP_RV_MAX_FINDINGS; ++i) {
+        cp_review_find(&review, &error);
+    }
+    check_count(review.listed_warnings, 0U, "warnings in a list of errors");
 }
 
 /* Damaged files are refused. A part of a sheet is not a sheet. */
@@ -472,6 +635,8 @@ static void add_net(const char *name, const End *ends, size_t count)
     }
 }
 
+static bool stacked;
+
 static void add_netlist(void)
 {
     static const End supply[] = {{0U, "1", false}, {1U, "1", false},
@@ -480,6 +645,7 @@ static void add_netlist(void)
     static const End marked[] = {{0U, "3", true}};
     static const End loose[] = {{0U, "4", false}};
     static const End sense[] = {{0U, "5", false}, {2U, "2", false}};
+    static const End stack[] = {{0U, "6", false}, {0U, "7", false}};
     cp_snap_reset(snapshot());
     add_part("U1", true);
     add_part("R1", true);
@@ -489,11 +655,19 @@ static void add_netlist(void)
     add_net("unconnected-(U1-Pad3)", marked, 1U);
     add_net("Net-(U1-Pad4)", loose, 1U);
     add_net("/A/SENSE", sense, 2U);
+    /* Two pins of U1 at one place, and nothing else there. */
+    if (stacked) {
+        add_net("Net-(U1-Pad6)", stack, 2U);
+    }
     cp_review_nets(&review);
     for (size_t i = 0U; i < snapshot()->pin_count; ++i) {
-        const CpRvSpot spot = {0, 25400000, 25400000, true};
+        const bool last = snapshot()->pins[i].net == 5U;
+        const CpRvSpot spot = {0, last ? 0 : 2540000 * (int64_t)i, 25400000,
+                               true};
         review.spots[i] = spot;
     }
+    review.has_netlist = true;
+    cp_review_open_pins(&review);
 }
 
 /* The pin index of U1 */
@@ -544,6 +718,19 @@ static const Change changes[] = {
     {"no heads", "Goes to", "To", "stale_index 5, unreadable_index 1"},
 };
 
+/* The same table with one text for each row, as a person can write it. */
+static const char rows[] =
+    "T 25.4 25.4 1.27 Pins of U1\n"
+    "T 25.4 27.94 1.27 Pin\nT 33.02 27.94 1.27 Function\n"
+    "T 45.72 27.94 1.27 Net\nT 63.5 27.94 1.27 Goes to\n"
+    "T 25.4 30.48 1.27 1\nT 45.72 30.48 1.27 VCC\n"
+    "T 63.5 30.48 1.27 R1.1 p1,\nT 63.5 32.55 1.27 R2.1 p1 (not fitted)\n"
+    "T 25.4 34.62 1.27 2\nT 45.72 34.62 1.27 OUT\nT 63.5 34.62 1.27 R1.2 p1\n"
+    "T 25.4 36.69 1.27 3\nT 45.72 36.69 1.27 not used\n"
+    "T 25.4 38.76 1.27 4\nT 45.72 38.76 1.27 open\n"
+    "T 25.4 40.83 1.27 5\nT 45.72 40.83 1.27 SENSE\n"
+    "T 63.5 40.83 1.27 ";
+
 /* The findings of the index of the sheet that is in the map. */
 static const char *index_found(const char *body)
 {
@@ -580,6 +767,51 @@ static void test_index(void)
         (void)memcpy(&name[6], "FEEDBACK", 8U);
     }
     check_text(index_found(body), "", "second name of a net");
+    (void)snprintf(body, sizeof body, "%sR2.2 p1 (not fitted)", rows);
+    check_text(index_found(body), "", "one text for each row");
+    (void)snprintf(body, sizeof body, "%sR1.2 p1", rows);
+    check_text(index_found(body), "stale_index 1", "wrong text of a row");
+    /* A sentence is not a heading. */
+    check_text(index_found("T 25.4 25.4 1.27 Pins of U1 are 5 V tolerant"), "",
+               "note about pins");
+}
+
+/* Pins at one place are open together, or one mark is for all of them. */
+static void test_stack(void)
+{
+    static char body[TEXT_CAP];
+    (void)snprintf(body, sizeof body, "%.*s1\\n2\\n3\\n4\\n5\\n6\\n7%.*sSENSE\\nopen\\nopen%s",
+                   (int)(strstr(table, "1\\n2") - table), table,
+                   (int)(strstr(table, "SENSE") - strstr(table, "\\n5") - 3),
+                   strstr(table, "\\n5") + 3, strstr(table, "SENSE") + 5);
+    stacked = true;
+    check_text(index_found(body), "", "open pins at one place");
+    check_count(review.open_pins, 3U, "open pins at one place");
+    stacked = false;
+}
+
+static void test_names(void)
+{
+    static const struct {
+        const char *name;
+        const char *stated;
+        bool same;
+    } names[] = {
+        {"/OUT", "OUT", true}, {"/A/OUT", "OUT", true},
+        {"/A/OUT", "A/OUT", true}, {"/A/OUT", "/A/OUT", true},
+        {"/A/OUT", "/OUT", false}, {"/OUT", "UT", false},
+        {"/OUT/A", "OUT{slash}A", true}, {"/A/~{EN/X}", "~{EN{slash}X}", true},
+        {"/A/~{EN{slash}X}", "~{EN/X}", true}, {"/OUT", "OUTER", false},
+        {"/OUTER", "OUT", false}, {"/A{slas", "A/", false}};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        checks++;
+        if (cp_review_net_is(names[i].name, names[i].stated)
+            != names[i].same) {
+            failures++;
+            (void)fprintf(stderr, "FAIL name %s: %s\n", names[i].name,
+                          names[i].stated);
+        }
+    }
 }
 
 /* A table that continues at the right, and one with two texts in a column. */
@@ -611,8 +843,6 @@ static void test_counts(void)
     check_text(cp_snap_text(snapshot(),
                             snapshot()->pins[review.open_list[0]].number), "4",
                "open pin");
-    check_text(cp_review_net_tail("/A/~{EN{slash}X}"), "~{EN{slash}X}",
-               "slash in an overline");
 }
 
 /* Facts of a person */
@@ -638,6 +868,9 @@ static const Facts facts[] = {
     {"no test point", ",\"connectors\":[{\"reference\":\"U1\",\"pins\":[{\"pin\":\"2\",\"test_point\":\"TP1\"}]}]", "fact_without_object 1"},
     {"net", ",\"nets\":[{\"net\":\"SENSE\",\"range\":\"0 to 5 V\"}]", ""},
     {"wrong name of a net", ",\"nets\":[{\"net\":\"SENS\",\"range\":\"5 V\"}]", "fact_without_object 1"},
+    {"net two times", ",\"nets\":[{\"net\":\"SENSE\",\"range\":\"5 V\"},{\"net\":\"SENSE\",\"range\":\"3 V\"}]", "duplicate_item"},
+    {"two names of a net", ",\"nets\":[{\"net\":\"SENSE\",\"range\":\"5 V\"},{\"net\":\"/A/SENSE\",\"range\":\"3 V\"}]", "fact_conflict 1"},
+    {"paper of the USA", ",\"print_paper\":\"USLetter\"", ""},
     {"net without a range", ",\"nets\":[{\"net\":\"SENSE\"}]", "missing_field"},
     {"verified without a source", ",\"connectors\":[{\"reference\":\"U1\",\"pins\":[{\"pin\":\"1\",\"status\":\"verified\"}]}]", "missing_field"},
     {"disputed without a reason", ",\"connectors\":[{\"reference\":\"U1\",\"pins\":[{\"pin\":\"1\",\"status\":\"disputed\"}]}]", "missing_field"},
@@ -664,7 +897,8 @@ static const char *read_facts(const char *content)
     start();
     add_netlist();
     if (!cp_review_facts_load(&review, path)) {
-        return review.error.reason;
+        return review.error.reason[0] == '\0' ? "no reason"
+                                              : review.error.reason;
     }
     cp_review_facts_join(&review);
     cp_review_facts_count(&review);
@@ -687,6 +921,12 @@ static void test_facts(void)
     (void)read_facts("{\"schema\":\"copperline.review-facts.v1\",\"connectors\":[{\"reference\":\"U1\",\"pins\":[{\"pin\":\"1\",\"socket\":\"A1\"},{\"pin\":\"2\",\"status\":\"disputed\",\"dispute\":\"two lists\"}]}]}");
     check_count(review.unknown_facts, 25U, "unknown facts");
     check_count(review.disputed_facts, 1U, "disputed facts");
+    review.has_netlist = false;
+    cp_review_facts_count(&review);
+    check_count(review.unknown_facts, 0U, "unknown facts without a netlist");
+    check_count(review.disputed_facts, 1U,
+                "disputed facts without a netlist");
+    review.facts.print_paper[0] = '\0';
     /* A connector without a statement is unknown and not absent. */
     checks++;
     if (!cp_review_is_connector("J1") || !cp_review_is_connector("CN12")
@@ -732,10 +972,15 @@ int main(int argc, char **argv)
     run_cases(areas, sizeof areas / sizeof areas[0]);
     run_cases(links, sizeof links / sizeof links[0]);
     test_children();
+    test_units();
+    test_paper();
+    test_full_list();
     test_damage();
     test_index();
     test_long_index();
     test_counts();
+    test_stack();
+    test_names();
     test_facts();
     test_colours();
     if (failures == 0) {

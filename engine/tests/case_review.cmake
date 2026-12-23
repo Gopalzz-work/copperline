@@ -118,6 +118,39 @@ foreach(item IN ITEMS
     cp_fail("${marker}: no package")
   endif()
 endforeach()
+# Without a netlist, the finding of a child sheet is still on that sheet, also
+# when KiCad lists it under the root sheet. The unknown facts have no count.
+fresh()
+edit_answer(rules.json "77edc7db-3a2b-5f09-97e6-2019f6f22938"
+  "146ceacb-d5ee-57d6-9415-a2b9233083d8")
+foreach(marker IN ITEMS none netlist-fail)
+  file(TOUCH "${base}/stub/bin/stub-${marker}")
+  review("rules with ${marker}" 3)
+  cp_json_assert_eq("${out}" "1" "rules with ${marker}" electrical findings 0
+    page)
+  cp_json_assert_eq("${out}" "2" "rules with ${marker}" electrical findings 1
+    page)
+  cp_json_assert_eq("${out}" "146ceacb-d5ee-57d6-9415-a2b9233083d8"
+    "rules with ${marker}: item" electrical findings 1 items 0 uuid)
+endforeach()
+cp_json_assert_type("${out}" "NULL" "no netlist: unknown facts" service unknown)
+page_has("no netlist" index.html "cannot count the unknown facts")
+
+# KiCad writes one drawing for two sheets with names that differ in the case of
+# a letter, or in a hyphen and a slash. Copperline shows none of the two.
+fresh()
+cp_schem_edit("${root_sheet}" "\"Sheetname\" \"RIGHT\""
+  "\"Sheetname\" \"left\"")
+review("one drawing for two sheets" 3)
+cp_json_assert_eq("${out}" "drawing_name_shared" "one drawing" drawing problem
+  reason)
+cp_json_assert_eq("${out}" "incomplete" "one drawing" drawing result)
+cp_json_assert_off("${out}" "one drawing" complete)
+foreach(number IN ITEMS 02 03)
+  cp_assert_absent("${base}/out/drawings/sheet-${number}.svg" "one drawing")
+endforeach()
+page_has("one drawing" index.html "NO DRAWING")
+
 # A stale report of another project is not a result.
 fresh()
 edit_answer(rules.json "\"source\": \"dual-follower.kicad_sch\""

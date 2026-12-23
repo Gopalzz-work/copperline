@@ -63,6 +63,7 @@ typedef struct {
     size_t net_pins[CP_CIRCUIT_MAX_PINS];
     /* The net has pins outside of this sheet, in one or more instances. */
     bool outside[CP_CIRCUIT_MAX_NETS];
+    bool supply[CP_CIRCUIT_MAX_NETS];
     bool reused;
     char names[NAME_POOL];
     size_t name_of[CP_CIRCUIT_MAX_COMPONENTS];
@@ -202,11 +203,19 @@ static void find_nets(Index *x)
     for (size_t n = 0U; n < d->graph.net_count; ++n) {
         sort_net(x, &d->graph.nets[n]);
         x->outside[n] = false;
+        x->supply[n] = x->request.rails[n];
         for (size_t i = 0U; i < d->instance_count && !x->outside[n]; ++i) {
             int own = d->instances[i].sheet == x->request.sheet
                 ? d->instances[i].net_of[n] : CP_SCHEM_NONE;
             x->outside[n] = (bool)(own >= 0
                                    && pins_elsewhere(d, i, (size_t)own));
+        }
+        /* One drawing is for all instances, so all their nets are a supply. */
+        for (size_t i = 0U; i < d->instance_count; ++i) {
+            int own = d->instances[i].sheet == x->request.sheet
+                ? d->instances[i].net_of[n] : CP_SCHEM_NONE;
+            x->supply[n] = (bool)(x->supply[n]
+                                  && (own < 0 || x->request.rails[own]));
         }
     }
 }
@@ -281,7 +290,7 @@ static bool fill_row(Index *x, const Row *row)
     } else {
         cp_text_add(&text[2], net_name(x, (size_t)net));
     }
-    if (net >= 0 && x->request.rails[net]) {
+    if (net >= 0 && x->supply[net]) {
         cp_text_add(&text[3], "power");
     } else if (net >= 0) {
         add_targets(x, (size_t)pin, &text[3]);

@@ -107,17 +107,37 @@ void cp_sides_fit(CpLayout *layout)
     }
 }
 
+/* Without space for the notes, the region for the circuit is empty, so the
+ * circuit does not fit too. Look at the notes on the largest permitted paper. */
+static bool notes_fit(const CpSchematic *design, size_t sheet,
+                      CpLayout *layout)
+{
+    const char *paper = design->sheets[sheet].paper;
+    bool found = false;
+    for (size_t i = 0U; i < (size_t)CP_LAYOUT_PAPERS && !found; ++i) {
+        cp_layout_set_paper(layout, i);
+        found = (bool)(paper[0] != '\0' && cp_text_is(paper, layout->paper));
+    }
+    return layout->sides.fits;
+}
+
 /* One attempt, with or without space for the index. */
 static bool place(const CpSchematic *design, size_t sheet, CpLayout *layout,
                   bool index, CpSchemError *error)
 {
     const CpLayoutSides sides = {design, sheet, index, false};
     layout->sides = sides;
-    bool good = cp_layout_detail(design, sheet, layout, error);
-    if (good && !layout->sides.fits) {
-        good = cp_schem_refuse(error, "layout_page_full",
+    CpSchemError own;
+    cp_zero_bytes(&own, sizeof own);
+    bool good = cp_layout_detail(design, sheet, layout, &own);
+    if (!good && !index
+        && cp_text_is(own.error.reason, "layout_page_full")
+        && !notes_fit(design, sheet, layout)) {
+        (void)cp_schem_refuse(error, "layout_page_full",
             design->sheets[sheet].file,
             "The notes of the detail layout do not fit on the permitted paper. Select a larger paper or remove notes.");
+    } else if (!good) {
+        *error = own;
     }
     good = (bool)(good && (!index || (cp_index_draw(layout)
         && cp_layout_check(design, sheet, layout, error))));
