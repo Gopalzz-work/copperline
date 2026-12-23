@@ -1598,10 +1598,11 @@ static void test_zone_rules(void)
         "A.Type == 'T*'", "A.Type == 'Track", "A.Type == B.Type", "A.Type",
         "A.Fill_Mode == 'x'", "A.NetName == 'x' && B.Locked", "A.NetNames == 'x'",
         "A.Type != 'Track'", "A .Name == 'x'", "A. NetName == 'x'",
-        "A.NetName == 'x\\''", "A.NetName == '\\x41'"};
+        "A.NetName == 'x\\''", "A.NetName == '\\x41'", "!A.intersectsArea('z.one')",
+        "A.enclosedByArea('x') && B.enclosedByArea('x')"};
     static const char *const others[] = {"A.NetName == 'x'", "A.Type == 'Pad'",
         "a.type=='track' || B.hasNetclass('A.B')", "L == 'F.Cu' && 0.5 > .2",
-        "A.NetClass != B.NetClass && !A.intersectsArea('z.one')"};
+        "A.NetClass != B.NetClass && !A.inDiffPair('z.one')"};
     static const char *const types[] = {"clearance", "physical_clearance"};
     const size_t zone_count = sizeof zones / sizeof zones[0];
     const size_t count = zone_count + sizeof others / sizeof others[0];

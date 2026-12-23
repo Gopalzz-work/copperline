@@ -490,11 +490,13 @@ static bool uses_only(const char *text, CpRuleSpan condition,
 }
 
 /* A copied area is a graphic polygon with the net and the shape of the filled
- * area. Each part of the condition must give the same result for the two. */
+ * area. Each part of the condition must give the same result for the two. The
+ * area functions do not: for a zone KiCad uses its outline, which can be larger
+ * than the filled area. */
 static bool same_for_areas(const char *text, CpRuleSpan condition)
 {
     static const char *const same[] = {"netclass", "netname", "hasnetclass",
-        "hasexactnetclass", "indiffpair", "intersectsarea", "enclosedbyarea"};
+        "hasexactnetclass", "indiffpair"};
     return uses_only(text, condition, same, sizeof same / sizeof same[0], true);
 }
 

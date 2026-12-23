@@ -398,6 +398,24 @@ elseif(PART STREQUAL "hidden-limits")
     prove(physical-${name})
     expect(physical-${name} ${expected})
   endforeach()
+  # Two zones that end outside the board. Their outlines are not in the rule
+  # area, but their filled areas and the copies are. Only the two rules give a
+  # limit above the gap.
+  string(REPLACE " 20)" " 45)" far "${left}${right}")
+  set(area "\t(zone (net 0) (net_name \"\") (layers \"F.Cu\" \"B.Cu\") (uuid \"66666666-0000-4000-8000-000000000003\") (name \"LV\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (placement (enabled no) (sheetname \"\")) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 0.2 5) (xy 39.8 5) (xy 39.8 39.9) (xy 0.2 39.9))))\n")
+  foreach(name nets areas)
+    set(condition "A.NetName == 'IN' && B.NetName == 'OUT'")
+    set(expected fail "hidden|clearance|1||")
+    if(name STREQUAL "areas")
+      set(condition "!A.enclosedByArea('LV') && !B.enclosedByArea('LV')")
+      set(expected not_checked "zone_rules|proof.kicad_dru|||")
+    endif()
+    make_project(outline-${name} BOARD "${far}${area}" RULES
+      "${rule_start}(rule \"strict\" (condition \"${condition}\") (constraint clearance (min 2mm)))\n(rule \"later\" (condition \"A.NetName != B.NetName\") (constraint clearance (min 0.3mm)))\n"
+      REPLACE "\"pattern\": \"IN\"" "\"pattern\": \"none\"")
+    prove(outline-${name})
+    expect(outline-${name} ${expected})
+  endforeach()
 elseif(PART STREQUAL "hidden-shorts")
   # L1: two tracks of different nets cross, and a clearance rule hides it.
   # KiCad reports no violation of the saved board.
