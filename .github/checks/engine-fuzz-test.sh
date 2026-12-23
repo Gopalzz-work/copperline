@@ -175,8 +175,15 @@ grep -Fq "sysctl -w kernel.core_pattern=core" "$state_root/sudo.log" ||
   fail "hosted success did not write fuzz result evidence"
 grep -Fq '"ok":true' "$case_root/evidence/fuzz/result.json" ||
   fail "hosted fuzz result is not ok"
-grep -Fq '"modes_completed":10' "$case_root/evidence/fuzz/result.json" ||
-  fail "hosted fuzz result did not complete 10 modes"
+grep -Fq '"modes_completed":9' "$case_root/evidence/fuzz/result.json" ||
+  fail "hosted fuzz result did not complete 9 modes"
+parts_count="$(cmake -DLIST=fuzz-modes -P "$repo_root/.github/checks/parts.cmake" | wc -l | tr -d '[:space:]')"
+grep -Fq "\"parts_modes_completed\":${parts_count}," "$case_root/evidence/fuzz/result.json" ||
+  fail "hosted fuzz result did not complete ${parts_count} modes of engine/parts"
+for mode in $(cmake -DLIST=fuzz-modes -P "$repo_root/.github/checks/parts.cmake"); do
+  grep -Fq "{\"mode\":\"${mode}\"," "$case_root/evidence/fuzz/result.json" ||
+    fail "hosted fuzz result does not have the mode ${mode}"
+done
 printf 'PASS engine fuzz hosted prerequisite sets core_pattern and clears bypass\n'
 
 # 2. Pipe core_pattern outside a disposable GitHub-hosted runner must fail

@@ -1,0 +1,15 @@
+# Board reader
+
+## Added
+
+- Added a lossless reader for KiCad 10 board files to `copperline inspect` and `copperline roundtrip`, with byte-exact copies and one track-width edit. The board format is data in `profiles/kicad-10-board.json`, so another KiCad board format is a new data file. It can be read-only until its edits are tested. [Issue #53](https://github.com/Gopalzz-work/copperline/issues/53).
+- Added the fuzz mode `board`. The nine shared modes are in the [inspection reference](../inspect-cli.md).
+
+## Documents
+
+| Question | Read |
+| --- | --- |
+| How do I read, copy or edit a KiCad board file? | [KiCad board format](../kicad-board-format.md#commands) |
+| How do I add a KiCad board format to Copperline? | [Add a KiCad version](../kicad-board-format.md#add-a-kicad-version) |
+| Which C rules have an exception? | [Manual review](../manual-review-c11.md#board-reader-ticket-53) |
+| Which corrected defects have a test? | [Regression properties](../agents/regression-properties/board.md) |
