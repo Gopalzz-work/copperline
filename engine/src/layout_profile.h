@@ -60,8 +60,9 @@ typedef struct CpLayoutProfile {
 /* Return the chosen view with a limit, or NULL. */
 const CpProfileView *cp_profile_limit(const CpLayoutProfile *profile,
                                       CpOblRuleId rule);
-/* True when an engineer adopted exactly these bytes for the project, and
- * cp_obl_verify or cp_obl_decide proved it. */
+/* True when an engineer adopted this profile for the project, and cp_obl_verify
+ * or cp_obl_decide proved it with the bytes of the file. After that, only the
+ * hash is compared, so prove it again for a release. */
 bool cp_profile_adopted(const CpLayoutProfile *profile, const CpOblSet *set);
 
 #endif
