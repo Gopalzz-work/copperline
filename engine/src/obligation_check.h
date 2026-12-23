@@ -58,6 +58,9 @@ typedef struct {
  * one. facts gets the file with the error. */
 bool cp_obligation_load(CpOblWork *work, const char *board, CpRefusalFacts *facts,
                         CpError *error);
+/* Read only the layout profile. work->has_profile says if there is one. */
+bool cp_obligation_load_profile(CpOblWork *work, const char *board, CpRefusalFacts *facts,
+                                CpError *error);
 /* Give each obligation its state. board_hash is cp_obl_board_hash. Return false
  * if the caller of the engine stopped the operation. */
 bool cp_obligation_judge(CpOblWork *work, const CpOblQuestion *question, uint64_t board_hash);

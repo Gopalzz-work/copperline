@@ -138,6 +138,7 @@ static void begin(void)
     config.time_limit_ms = 10000U;
     config.report_limit = (size_t)CP_MCP_DEFAULT_REPORT_LIMIT;
     config.extension = &cp_tool_extension;
+    config.tools = NULL;
 }
 
 static void idle(const char *text)
@@ -255,6 +256,8 @@ static void test_cancel(void)
     check(answer_has("6", "\"reason\":\"run_cancelled\"") && answer_has("6", "\"isError\":true"),
           "cancel", "a cancelled run has no result");
     check(answer_has("7", "\"reason\":\"run_cancelled\""), "cancel", "a cancelled waiting run");
+    check(answer_has("5", "\"waited_ms\":2000,\"ran_ms\":0"), "cancel",
+          "a run that did not start did not work");
     check(answer_has("8", "copperline.board-inspect.v1"), "cancel", "the next run is complete");
     check(answer_has("9", "\"state\":\"completed\""), "cancel", "a complete run stays complete");
     check(answer_has("10", "\"reason\":\"run_not_found\"")
@@ -312,37 +315,258 @@ static void test_time_limit(void)
           "a limit below two seconds");
 }
 
-static void test_slots(void)
+/* Fill each slot with a result. The time after it is 1000 ms + 32 * 2000 ms. */
+static void fill_slots(void)
 {
-    begin();
-    for (int i = 0; i < (int)CP_RUN_COUNT + 1; ++i) {
-        idle(CALL("1", "inspect_board", COUNTS));
-        busy("", 2000U);
-    }
-    idle(CALL("2", "inspect_run", OF_RUN("1")) CALL("3", "inspect_run", OF_RUN("32")));
-    run("slots");
-    check(count_of("\"run_id\"") == (size_t)CP_RUN_COUNT, "slots", "number of runs");
-    check(answer_has("2", "copperline.board-inspect.v1")
-          && answer_has("3", "copperline.board-inspect.v1"), "slots", "each result stays");
-    check(count_of("\"id\":1,") == (size_t)CP_RUN_COUNT + 1U
-          && count_of("copperline.board-inspect.v1") == 6U, "slots",
-          "without a slot, the call waits for its report");
-    /* After ten minutes, a new run takes the place of the oldest one. */
     begin();
     for (int i = 0; i < (int)CP_RUN_COUNT; ++i) {
         idle(CALL("1", "inspect_board", COUNTS));
         busy("", 2000U);
     }
+}
+
+static void test_slots(void)
+{
+    /* Each long call gets an ID. The oldest result that the client has goes
+     * first, and then the oldest result. */
+    fill_slots();
+    idle(CALL("2", "inspect_run", OF_RUN("5")) CALL("3", "inspect_run", OF_RUN("3")));
+    for (int i = 0; i < 3; ++i) {
+        idle(CALL("1", "inspect_board", COUNTS));
+        busy("", 2000U);
+    }
+    idle(CALL("4", "inspect_run", OF_RUN("3")) CALL("5", "inspect_run", OF_RUN("5"))
+         CALL("6", "inspect_run", OF_RUN("1")) CALL("7", "inspect_run", OF_RUN("2"))
+         CALL("8", "inspect_run", OF_RUN("35")));
+    run("slots");
+    check(count_of("\"id\":1,") == (size_t)CP_RUN_COUNT + 3U
+          && count_of("\"ran_ms\":2000") == (size_t)CP_RUN_COUNT + 3U, "slots",
+          "each long call has an ID");
+    check(answer_has("4", "run_not_found") && answer_has("5", "run_not_found"), "slots",
+          "the results that the client has go first");
+    check(answer_has("6", "run_not_found") && answer_has("7", "copperline.board-inspect.v1")
+          && answer_has("8", "copperline.board-inspect.v1"), "slots", "then the oldest result");
+    /* After ten minutes, a new run takes the place of the oldest one, also if the
+     * client read a later one. */
+    fill_slots();
+    idle(CALL("6", "inspect_run", OF_RUN("7")));
     /* The first run ended at 3000 ms, and the second one at 5000 ms. */
     later(CALL("2", "inspect_board", COUNTS), 603000U - 65000U);
     busy("", 1999U);
     busy("", 1U);
     idle(CALL("3", "inspect_run", OF_RUN("1")) CALL("4", "inspect_run", OF_RUN("33"))
-         CALL("5", "inspect_run", OF_RUN("2")));
+         CALL("5", "inspect_run", OF_RUN("7")));
     run("slots");
     check(answer_has("3", "run_not_found"), "slots", "the oldest run is gone");
     check(answer_has("2", RUN("33")), "slots", "the new run");
     check(answer_has("5", "copperline.board-inspect.v1"), "slots", "the others stay");
+}
+
+static void test_full_queue(void)
+{
+    /* All messages arrive while the first call works. */
+    static const char call[] = CALL("%d", "inspect_board", COUNTS);
+    static char all[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    size_t used = 0U;
+    for (int i = 0; i <= (int)CP_MCP_MAX_PENDING; ++i) {
+        const char *mark = strstr(call, "%d");
+        used += (size_t)snprintf(&all[used], sizeof all - used, "%.*s%d%s", (int)(mark - call),
+                                 call, 100 + i, mark + 2);
+    }
+    begin();
+    idle(CALL("99", "inspect_board", COUNTS));
+    busy(all, 0U);
+    run("full queue");
+    check(answer_has("100", "\"isError\":false") && answer_has("115", "\"isError\":false"),
+          "full queue", "the others");
+    check(answer_has("116", "\"reason\":\"too_many_calls\"") && answer_has("116", "\"isError\":true")
+          && answer_has("116", "\"measured\":\"17 calls that wait\"")
+          && answer_has("116", "\"limit\":\"16 calls that wait\"")
+          && answer_has("116", "\"object\":\"inspect_board\"")
+          && answer_has("116", "\"recovery\":\"Wait for"), "full queue", "the refusal");
+}
+
+/* Commands that break the rules for a report */
+
+static int fill(CpSink *out, const char *unit, size_t count)
+{
+    cp_sink_text(out, "{\"a\":\"");
+    for (size_t i = 0U; i < count; ++i) {
+        cp_sink_text(out, unit);
+    }
+    cp_sink_text(out, "\"}\n");
+    return 0;
+}
+
+static int largest_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    return fill(out, "x", (size_t)CP_TOOL_REPLY_MAX - 9U);
+}
+
+static int large_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    return fill(out, "x", (size_t)CP_TOOL_REPLY_MAX - 8U);
+}
+
+/* 3 bytes that count as 6 */
+static int wide_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    return fill(out, "\xe5\x90\x8d", 3000U);
+}
+
+static int broken_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    cp_sink_text(out, "{\"a\":}\n");
+    return 0;
+}
+
+static int open_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    cp_sink_text(out, "{\"a\":1}");
+    return 0;
+}
+
+static int silent_run(int argc, char **argv, CpSink *out)
+{
+    (void)argc;
+    (void)argv;
+    (void)out;
+    return 1;
+}
+
+#define STUB(name, function, slow) \
+    {name, "Test", "Test.", CP_TOOL_COMMAND, "test", function, NULL, NULL, 0U, NULL, 0U, false, slow}
+
+static void test_reports(void)
+{
+    static const CpTool stubs[] = {
+        STUB("largest", largest_run, false), STUB("large", large_run, false),
+        STUB("wide", wide_run, false), STUB("broken", broken_run, false),
+        STUB("open", open_run, false), STUB("silent", silent_run, false),
+        STUB("slow", largest_run, true)
+    };
+    static const CpTool *const table[] = {
+        &stubs[0], &stubs[1], &stubs[2], &stubs[3], &stubs[4], &stubs[5], &stubs[6], NULL
+    };
+    begin();
+    config.tools = table;
+    idle(CALL("1", "largest", "{}") CALL("2", "large", "{}") CALL("3", "wide", "{}")
+         CALL("4", "broken", "{}") CALL("5", "open", "{}") CALL("6", "silent", "{}")
+         CALL("7", "slow", "{}") CALL("8", "missing", "{}"));
+    run("reports");
+    check(answer_has("1", "xxxx") && answer_has("1", "\"isError\":false"), "reports",
+          "the largest report");
+    check(answer_has("2", "\"reason\":\"reply_too_large\"")
+          && answer_has("2", "\"measured\":\"16001 bytes\"") && !answer_has("2", "xxxx"),
+          "reports", "one byte more");
+    check(answer_has("3", "\"reason\":\"reply_too_large\"")
+          && answer_has("3", "\"measured\":\"18009 bytes\""), "reports",
+          "letters outside ASCII count two times");
+    static const char *const bad[] = {"4", "5", "6"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        check(answer_has(bad[i], "\"reason\":\"no_report\"")
+              && answer_has(bad[i], "\"check\":\"report\"")
+              && answer_has(bad[i], "\"measured\":\"no complete JSON report\"")
+              && answer_has(bad[i], "\"limit\":\"1 report\"")
+              && answer_has(bad[i], "\"isError\":true"), "reports", "a wrong report");
+    }
+    check(answer_has("7", "\"state\":\"queued\"") && answer_has("7", "\"waited_ms\":0"), "reports",
+          "a slow tool has an ID at once");
+    check(answer_has("8", "\"code\":-32602"), "reports",
+          "an unknown tool");
+}
+
+/* Requests in a directory that the test can change */
+
+static char desk[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#define ASK(id, reason) \
+    CALL(id, "request_decision", "{\"board\":\"b.kicad_pcb\",\"action\":\"approve\",\"reason\":\"" reason "\"}")
+
+static size_t files(const char *suffix)
+{
+    static char names[CP_REQUEST_MAX + 1][CP_NAME_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char path[CP_PATH_CAP];
+    size_t count = 0U;
+    check(cp_path_join(path, desk, "b.requests")
+          && cp_platform_list_matching(path, suffix, names, (size_t)CP_REQUEST_MAX + 1U, &count)
+              == CP_SCAN_OK, "requests", "the directory");
+    return count;
+}
+
+/* Remove the requests of an earlier run of this test. */
+static void clear_requests(void)
+{
+    char path[CP_PATH_CAP];
+    char name[32];
+    for (unsigned i = 1U; i <= (unsigned)CP_REQUEST_MAX; ++i) {
+        (void)snprintf(name, sizeof name, "b.requests/%04u.json", i);
+        check(cp_path_join(path, desk, name), "requests", "path");
+        (void)remove(path);
+    }
+}
+
+static void copy_board(void)
+{
+    static char data[262144]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char path[CP_PATH_CAP];
+    check(cp_path_join(path, config.root, "all-objects.kicad_pcb"), "requests", "path");
+    FILE *in = fopen(path, "rb");
+    check(cp_path_join(path, desk, "b.kicad_pcb"), "requests", "path");
+    FILE *out = fopen(path, "wb");
+    size_t size = in == NULL ? 0U : fread(data, 1U, sizeof data, in);
+    check(size > 0U && size < sizeof data && out != NULL
+          && fwrite(data, 1U, size, out) == size, "requests", "copy");
+    check(in != NULL && fclose(in) == 0 && out != NULL && fclose(out) == 0, "requests", "close");
+}
+
+/* A stopped request never adds a second file for the same request, and it never
+ * leaves a part of a file. */
+static void test_stopped_request(void)
+{
+    static CpMcpConfig before; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    before = config;
+    clear_requests();
+    copy_board();
+    (void)cp_copy(config.root, sizeof config.root, desk);
+    begin();
+    idle(ASK("1", "first"));
+    run("stopped request");
+    check(answer_has("1", "engineer_required") && files(".json") == 1U, "stopped request", "one");
+    begin();
+    idle(ASK("1", "first"));
+    run("stopped request");
+    size_t polls = script.polls;
+    check(answer_has("1", "\"repeated\":true") && polls >= 4U && polls < 100U,
+          "stopped request", "number of polls");
+    for (size_t hold = 0U; hold < polls; ++hold) {
+        begin();
+        idle(ASK("1", "first"));
+        busy(CANCEL("1"), 0U);
+        script.hold = hold;
+        run("stopped request");
+        check(!has("\"id\":1,") && files(".json") == 1U, "stopped request", "no second file");
+    }
+    for (size_t hold = 0U; hold < polls + 8U; ++hold) {
+        size_t old = files(".json");
+        begin();
+        idle(ASK("1", "second"));
+        busy(CANCEL("1"), 0U);
+        script.hold = hold;
+        run("stopped request");
+        check(files(".json") <= 2U && files(".json") >= old && files(".new") == 0U,
+              "stopped request", "one complete file or none");
+    }
+    config = before;
 }
 
 static void test_pictures(void)
@@ -464,13 +688,13 @@ static void test_arguments(void)
           "a list");
     check(answer_has("7", "invalid_argument"), "arguments", "a flag");
     check(answer_has("8", "\"picture\":null"), "arguments", "a flag that is false");
-    check(answer_has("9", "\"measured\":\"1.5\"") || answer_has("9", "invalid_argument"),
+    check(answer_has("9", "\"measured\":\"1.5\"") && answer_has("9", "\"reason\":\"usage\""),
           "arguments", "a fraction");
     check(answer_has("10", "\"code\":-32602"), "arguments", "arguments that are no object");
     check(answer_has("11", "copperline.agent-guide.v1"), "arguments", "no arguments");
     check(answer_has("12", "copperline.board-view.v1"), "arguments", "an empty list");
     check(answer_has("13", "\"next\":1"), "arguments", "a page");
-    check(answer_has("14", "arguments_too_long") || answer_has("14", "usage"), "arguments",
+    check(answer_has("14", "arguments_too_long"), "arguments",
           "too many bytes");
 }
 
@@ -649,7 +873,17 @@ static void test_stopped(void)
     add_obligations(&work->set, 1U);
     cp_platform_set_interrupt(stop, NULL);
     check(!cp_obligation_judge(work, &question, 1U), "stopped", "the check stops");
+    static char lines[262144]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    CpSink sink;
+    CpError error;
+    add_obligations(&work->set, 100U);
+    cp_sink_buffer(&sink, lines, sizeof lines);
+    check(cp_obl_write(&work->set, &sink), "stopped", "the file");
+    check(!cp_obl_load(&work->set, lines, sink.len, &work->tree, &error)
+          && cp_text_is(error.reason, "stopped"), "stopped", "the reader of the obligations");
     cp_platform_set_interrupt(NULL, NULL);
+    check(cp_obl_load(&work->set, lines, sink.len, &work->tree, &error)
+          && work->set.count == 100U, "stopped", "the same file without a stop");
     check(cp_obligation_number("OB-014") == 14U && cp_obligation_number("OB-0") == 0U
           && cp_obligation_number("OB-") == 0U && cp_obligation_number("ob-1") == 0U
           && cp_obligation_number("OB-1x") == 0U && cp_obligation_number("OB-1000000") == 0U,
@@ -703,6 +937,57 @@ static void test_long_texts(void)
     }
 }
 
+/* Write a report with a head and the largest page. Return its weight: a byte
+ * outside ASCII counts two times. */
+static size_t weigh_page(size_t head, const char *letter, uint32_t limit)
+{
+    static char text[4200]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char out[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char name[64];
+    CpSink sink;
+    CpBoardJson json;
+    CpBoardJson counter;
+    CpBoardJsonPage page;
+    size_t weight = 0U;
+    memset(text, 0, sizeof text);
+    memset(text, 'p', head);
+    name[0] = '\0';
+    for (int i = 0; i < 8; ++i) {
+        (void)strcat(name, letter);
+    }
+    cp_sink_buffer(&sink, out, sizeof out);
+    cp_board_json_init(&json, &sink);
+    cp_board_json_first(&json, "schema");
+    cp_board_json_string(&json, text);
+    cp_board_json_page_open(&json, &page, "nets", 0U, limit, 99999U);
+    cp_board_json_init(&counter, NULL);
+    cp_board_json_string(&counter, name);
+    while (cp_board_json_page_take(&json, &page, counter.bytes)) {
+        cp_board_json_string(&json, name);
+    }
+    cp_board_json_page_close(&json, &page, 99999U);
+    check(cp_board_json_finish(&json) && page.count > 5U, "page size", "entries");
+    for (size_t i = 0U; i < sink.len; ++i) {
+        weight += (unsigned char)out[i] > 127U ? 2U : 1U;
+    }
+    check(weight == json.bytes, "page size", "the weight");
+    return weight;
+}
+
+static void test_page_size(void)
+{
+    static const char *const letters[] = {"x", "\xe5\x90\x8d"};
+    static const size_t heads[] = {0U, 500U, 1000U, 2200U};
+    for (size_t i = 0U; i < 4U; ++i) {
+        for (size_t k = 0U; k < 2U; ++k) {
+            size_t small = weigh_page(heads[i], letters[k], 0U);
+            size_t large = weigh_page(heads[i], letters[k], 9999U);
+            check(small > 2700U && small <= 3000U, "page size", "a reply without a limit");
+            check(large > 14700U && large <= 16000U, "page size", "a large reply");
+        }
+    }
+}
+
 static void test_board_arguments(void)
 {
     char path[CP_PATH_CAP];
@@ -728,7 +1013,8 @@ static void test_board_arguments(void)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 || !cp_platform_canonical(config.root, argv[1])) {
+    if (argc != 3 || !cp_platform_canonical(config.root, argv[1])
+        || !cp_platform_canonical(desk, argv[2])) {
         return 1;
     }
     test_direct();
@@ -737,6 +1023,9 @@ int main(int argc, char **argv)
     test_cancel_at_each_poll();
     test_time_limit();
     test_slots();
+    test_full_queue();
+    test_reports();
+    test_stopped_request();
     test_pictures();
     test_tasks();
     test_revisions();
@@ -746,6 +1035,7 @@ int main(int argc, char **argv)
     test_stopped();
     test_long_loops();
     test_long_texts();
+    test_page_size();
     test_board_arguments();
     if (failures != 0) {
         return 1;

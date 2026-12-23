@@ -126,7 +126,7 @@ const CpRefusalRule *cp_refusal_find(const CpRefusalTable *table, const CpError 
     return NULL;
 }
 
-static const char *object_name(CpRefusalObject object, const CpRefusalFacts *facts)
+static const char *name_of(CpRefusalObject object, const CpRefusalFacts *facts)
 {
     switch (object) {
     case CP_REFUSAL_QUERY:
@@ -139,6 +139,13 @@ static const char *object_name(CpRefusalObject object, const CpRefusalFacts *fac
     default:
         return facts->file;
     }
+}
+
+/* A request about the complete board has no other object than the file. */
+static const char *object_name(CpRefusalObject object, const CpRefusalFacts *facts)
+{
+    const char *name = name_of(object, facts);
+    return name == NULL || name[0] == '\0' ? facts->file : name;
 }
 
 static void put_text(CpBoardJson *json, const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)

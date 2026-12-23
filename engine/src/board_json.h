@@ -52,9 +52,11 @@ typedef struct {
 
 enum {
     /* A reply without --limit has at most 1,500 tokens, and each reply has at
-     * most 8,000. The rest of the report needs less than 1,000 bytes. */
-    CP_BOARD_PAGE_SHORT = 2000,
-    CP_BOARD_PAGE_LONG = 12000
+     * most 8,000. These are the sizes of the report with its page. A page has
+     * at least CP_BOARD_PAGE_MIN bytes, also after a long path. */
+    CP_BOARD_REPORT_SHORT = 2850,
+    CP_BOARD_REPORT_LONG = 15000,
+    CP_BOARD_PAGE_MIN = 500
 };
 
 /* Start the page. limit is 0 if the user gave none. */

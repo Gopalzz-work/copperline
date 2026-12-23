@@ -32,7 +32,7 @@ The command does not need a KiCad installation. It writes one JSON document with
 
 An agent uses the tool [`view_board`](mcp-server.md#board-tools). With `picture` set to `true`, the reply also has the picture, so no file is necessary.
 
-A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 2,560 bytes, or about 1,200 tokens.
+A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 2,400 bytes, or about 1,200 tokens.
 
 ## Select a subject
 

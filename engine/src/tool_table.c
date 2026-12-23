@@ -20,11 +20,12 @@ const CpTool *cp_tool_at(size_t index)
     return index < (size_t)TOOL_COUNT ? cp_parts_tools[index] : NULL;
 }
 
-const CpTool *cp_tool_find(const char *name)
+const CpTool *cp_tool_find(const CpTool *const *table, const char *name)
 {
-    for (size_t i = 0U; i < (size_t)TOOL_COUNT; ++i) {
-        if (cp_text_is(name, cp_parts_tools[i]->name)) {
-            return cp_parts_tools[i];
+    const CpTool *const *tools = table == NULL ? cp_parts_tools : table;
+    for (size_t i = 0U; i < (size_t)TOOL_COUNT && tools[i] != NULL; ++i) {
+        if (cp_text_is(name, tools[i]->name)) {
+            return tools[i];
         }
     }
     return NULL;

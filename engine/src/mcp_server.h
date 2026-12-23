@@ -35,12 +35,14 @@ typedef struct {
     void *context;
 } CpMcpIo;
 
-/* root is a canonical directory. extension is NULL or the tools of the parts. */
+/* root is a canonical directory. extension is NULL or the tools of the parts.
+ * tools is NULL, or the tools of a test in place of them. It ends with NULL. */
 typedef struct {
     char root[CP_PATH_CAP];
     unsigned time_limit_ms;
     size_t report_limit;
     const CpMcpExtension *extension;
+    const CpTool *const *tools;
 } CpMcpConfig;
 
 typedef enum {

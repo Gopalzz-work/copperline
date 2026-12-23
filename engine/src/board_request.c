@@ -156,6 +156,22 @@ static void load_item(CpBoardRequests *requests, const CpDirRef *dir, const char
     requests->count++;
 }
 
+/* The files of the requests come first, in the order of their numbers. The
+ * platform sorts only a part of a long list. */
+static void sort_names(CpBoardRequests *requests, size_t count)
+{
+    char name[CP_NAME_CAP];
+    for (size_t i = 1U; i < count; ++i) {
+        size_t at = i;
+        uint32_t number = name_number(requests->names[i]);
+        cp_copy_bytes(name, requests->names[i], sizeof name);
+        for (; at > 0U && name_number(requests->names[at - 1U]) > number; --at) {
+            cp_copy_bytes(requests->names[at], requests->names[at - 1U], sizeof name);
+        }
+        cp_copy_bytes(requests->names[at], name, sizeof name);
+    }
+}
+
 bool cp_requests_load(CpBoardRequests *requests, const char *board, CpError *error)
 {
     CpDirRef dir;
@@ -175,6 +191,7 @@ bool cp_requests_load(CpBoardRequests *requests, const char *board, CpError *err
     CpScanStatus scan = cp_platform_list_matching(requests->directory, FILE_SUFFIX,
         requests->names, (size_t)CP_REQUEST_MAX + 1U, &found);
     if (scan == CP_SCAN_OK && found <= (size_t)CP_REQUEST_MAX) {
+        sort_names(requests, found);
         for (size_t i = 0U; i < found; ++i) {
             load_item(requests, &dir, requests->names[i]);
         }
@@ -183,7 +200,9 @@ bool cp_requests_load(CpBoardRequests *requests, const char *board, CpError *err
     if (scan == CP_SCAN_TRUNCATED || found > (size_t)CP_REQUEST_MAX) {
         return too_many(error);
     }
-    return scan == CP_SCAN_OK && closed ? true : unreadable(error);
+    /* After a stop, each file looks as if it cannot be read. */
+    return scan == CP_SCAN_OK && closed && !cp_platform_interrupted() ? true
+        : unreadable(error);
 }
 
 /* Writing */
@@ -219,10 +238,13 @@ static size_t write_text(CpBoardRequests *requests, const CpBoardRequest *item)
     return cp_board_json_finish(&json) && !cp_sink_overflowed(&sink) ? sink.len : 0U;
 }
 
+/* The board can be in a directory behind a link. The directory of the requests
+ * cannot be a link. */
 static bool open_directory(const CpBoardRequests *requests, CpDirRef *dir)
 {
     char full[CP_PATH_CAP];
     char parent[CP_PATH_CAP];
+    char real[CP_PATH_CAP];
     char name[CP_NAME_CAP];
     CpDirRef above;
     CpText text;
@@ -231,7 +253,7 @@ static bool open_directory(const CpBoardRequests *requests, CpDirRef *dir)
     cp_text_add(&text, requests->directory);
     cp_platform_dir_init(&above);
     if (text.failed || !cp_path_split_parent(parent, name, full)
-        || !cp_platform_dir_open(&above, parent)) {
+        || !cp_platform_canonical(real, parent) || !cp_platform_dir_open(&above, real)) {
         return false;
     }
     CpDirResult made = cp_platform_dir_make_at(&above, name);
@@ -240,11 +262,13 @@ static bool open_directory(const CpBoardRequests *requests, CpDirRef *dir)
     return (bool)(cp_platform_dir_close(&above) && good);
 }
 
+/* made says if this command created the file, so that it can delete it again. */
 static bool write_new(const CpBoardRequests *requests, const CpDirRef *dir, const char *name,
-                      size_t len)
+                      size_t len, bool *made)
 {
     CpPlatformFile file = {-1, NULL, false, {0}};
-    if (cp_platform_file_create_at(&file, dir, name) != CP_FILE_OK) {
+    *made = (bool)(cp_platform_file_create_at(&file, dir, name) == CP_FILE_OK);
+    if (!*made) {
         return false;
     }
     bool good = (bool)(cp_platform_file_write(&file, requests->text, len) == CP_FILE_OK
@@ -266,16 +290,17 @@ static uint32_t add_file(const CpBoardRequests *requests, const CpDirRef *dir, s
         }
         file_name(number, NEW_SUFFIX, before);
         file_name(number, FILE_SUFFIX, after);
-        /* An interrupted command can leave its file. Then use the next number. */
-        if (cp_platform_entry_kind_at(dir, before) != CP_ENTRY_NONE) {
-            continue;
-        }
-        bool wrote = write_new(requests, dir, before, len);
+        bool made = false;
+        bool wrote = write_new(requests, dir, before, len, &made);
         if (wrote && cp_platform_file_move_at(dir, before, dir, after)) {
             return cp_platform_dir_flush(dir) ? number : 0U;
         }
-        (void)cp_platform_unlink_at(dir, before);
-        if (!wrote) {
+        if (made) {
+            (void)cp_platform_unlink_at(dir, before);
+        }
+        /* Another command has this file, or an interrupted one left it. Then use
+         * the next number. */
+        if (!wrote && (made || cp_platform_entry_kind_at(dir, before) == CP_ENTRY_NONE)) {
             return 0U;
         }
     }

@@ -75,6 +75,14 @@ static void set_measured(CpToolProblem *problem, unsigned long long value, const
     cp_text_add(&text, unit);
 }
 
+static void refuse_result(CpMcpServer *s, const CpMcpCall *call)
+{
+    const CpToolAnswer answer = {state.reply,
+        write_problem(state.reply, call->extra.tool->command, &state.problem),
+        NULL, 0U, NULL, true};
+    send_answer(s, &call->id, call->era, &answer);
+}
+
 static void refuse_call(CpMcpServer *s, const CpMcpCall *call)
 {
     /* The 2025-06-18 revision gives a protocol error for wrong arguments. */
@@ -82,10 +90,7 @@ static void refuse_call(CpMcpServer *s, const CpMcpCall *call)
         cp_mcp_server_refuse(s, CP_MCP_INVALID_PARAMS, state.problem.error.message);
         return;
     }
-    const CpToolAnswer answer = {state.reply,
-        write_problem(state.reply, call->extra.tool->command, &state.problem),
-        NULL, 0U, NULL, true};
-    send_answer(s, &call->id, call->era, &answer);
+    refuse_result(s, call);
 }
 
 /* Runs */
@@ -224,6 +229,7 @@ static void run_action(CpMcpServer *s, const CpMcpCall *call)
     } else if (cp_run_ended(run)) {
         CpToolAnswer answer;
         run_answer(slot, &answer);
+        state.store.runs[slot].given = true;
         send_answer(s, &call->id, call->era, &answer);
     } else {
         send_run(s, call, run);
@@ -267,6 +273,7 @@ static void write_task_answer(CpJsonWriter *w, CpSink *sink, int slot)
         if (run->state == CP_RUN_COMPLETED || run->state == CP_RUN_FAILED) {
             CpToolAnswer answer;
             run_answer(slot, &answer);
+            state.store.runs[slot].given = true;
             cp_json_write_object(w, "result");
             cp_tool_write_result(w, sink, &answer);
             cp_json_write_end(w);
@@ -319,7 +326,7 @@ static bool task_request(CpMcpServer *s)
 
 static bool start_call(CpMcpServer *s, CpMcpEra era, const char *name, int arguments)
 {
-    const CpTool *tool = cp_tool_find(name);
+    const CpTool *tool = cp_tool_find(s->config.tools, name);
     CpMcpCall *call = &s->decoded;
     if (tool == NULL) {
         return false;
@@ -335,6 +342,13 @@ static bool start_call(CpMcpServer *s, CpMcpEra era, const char *name, int argum
     call->extra.task = (bool)(era == CP_MCP_ERA_MODERN && client_tasks(s) != CP_JSON_TREE_NONE);
     if (tool->action != CP_TOOL_COMMAND) {
         run_action(s, call);
+    } else if (s->queue_count >= (size_t)CP_MCP_MAX_PENDING) {
+        set_problem(&state.problem, CP_STATUS_INPUT, "limit", "too_many_calls");
+        set_measured(&state.problem, s->queue_count + 1U, " calls that wait");
+        explain(&state.problem, "Too many calls wait in this server.",
+                "Wait for an answer, or stop a run with cancel_run. Then send this call again.");
+        (void)cp_copy(state.problem.argument, sizeof state.problem.argument, tool->name);
+        refuse_result(s, call);
     } else if (cp_mcp_server_queue(s, call) && tool->slow) {
         detach(s, &s->queue[s->queue_count - 1U], CP_RUN_QUEUED, call->extra.received);
     }
@@ -356,12 +370,24 @@ static void execute(CpMcpServer *s)
     state.complete = (bool)!sink.failed;
 }
 
+/* A byte outside ASCII counts as two. The sink counts the bytes that did not
+ * fit too. */
+static size_t report_size(void)
+{
+    size_t size = state.length;
+    for (size_t i = 0U; i < state.length && i < sizeof state.report; ++i) {
+        size += (unsigned char)state.report[i] > 127U ? 1U : 0U;
+    }
+    return size;
+}
+
 /* Check the report of the command. A report is one JSON object in one line. */
 static bool report_good(void)
 {
-    if (state.complete && state.length > (size_t)CP_TOOL_REPLY_MAX) {
+    size_t size = report_size();
+    if (state.complete && size > (size_t)CP_TOOL_REPLY_MAX) {
         set_problem(&state.problem, CP_STATUS_GATE, "limit", "reply_too_large");
-        set_measured(&state.problem, state.length, " bytes");
+        set_measured(&state.problem, size, " bytes");
         explain(&state.problem, "The report is too large for one reply, so it was left out.",
                 "Ask for less: use a smaller limit, one part or one net.");
         return false;

@@ -181,10 +181,16 @@ void cp_say_layers(CpViewWriter *w, CpBoardLayerSet layers)
  * it. */
 static void add_line(CpViewFacts *facts, const char *line, size_t len)
 {
-    if (facts->len + len > (size_t)CP_VIEW_PAGE_BYTES) {
+    size_t weight = len;
+    for (size_t i = 0U; i < len; ++i) {
+        weight += (unsigned char)line[i] > 127U ? 1U : 0U;
+    }
+    if (facts->len + len > (size_t)CP_VIEW_PAGE_BYTES
+        || (facts->len > 0U && facts->weight + weight > (size_t)CP_VIEW_PAGE_BYTES)) {
         facts->next = facts->total;
         return;
     }
+    facts->weight += weight;
     for (size_t i = 0U; i < len; ++i) {
         facts->text[facts->len + i] = line[i];
     }

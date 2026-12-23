@@ -273,9 +273,9 @@ These tools give an agent the board commands. The list has them after the other 
 
 The text block of a reply has the same bytes as the output of the command with the absolute path of the board. `structuredContent` has the same JSON value. A board, its obligations file and its profile must be below the root directory of the server.
 
-**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No reply has more than 16,000 bytes, which is less than 8,000 tokens. A letter outside ASCII counts as two bytes. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
+**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. A path of the board with more than 2,000 bytes can make a default reply larger, because a page always has space for one entry. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
 
-**Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command and of the server, and none of them is empty.
+**Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command, a run or an argument, and none of them is empty. These errors do not have the members, because the protocol gives their form: a message that is not correct JSON-RPC, an unknown method or tool, a call without an object as `arguments`, a call that was not complete when the server closed, and each wrong argument in the revision 2025-06-18.
 
 ### Runs
 
@@ -288,8 +288,9 @@ A call that needs more than two seconds gives a `run_id`, and the work continues
 | Limit | Value |
 | --- | --- |
 | Time of one run | `--time-limit-ms`. After that, the result is the refusal `run_time_limit` |
-| Runs that the server keeps | 32. If none is free, a call that needs a run ID waits for its result |
-| Time that a result stays | 10 minutes |
+| Calls that can wait | 16. One more board call gets the refusal `too_many_calls` |
+| Runs that the server keeps | 32, so each long call gets a run ID |
+| Time that a result stays | 10 minutes. If a new run needs its place, a result goes earlier: first one that the client has read, then the oldest one |
 | Pictures of runs that the server keeps | 1, the last one. For an older picture, the text stays |
 
 One operation runs at a time. A call during a run waits, and gets a `run_id` too if it waits more than two seconds. When standard input ends, the work has 10 seconds to finish. Then the server ends, and all runs end with it.

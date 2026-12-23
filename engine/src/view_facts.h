@@ -12,8 +12,10 @@
  * first. All positions are in millimetres and exact. */
 
 enum {
-    /* One page is about 1,200 tokens. 1,500 is the limit for a normal reply. */
-    CP_VIEW_PAGE_BYTES = 2560,
+    /* One page is about 1,200 tokens. 1,500 is the limit for a normal reply. A
+     * byte outside ASCII counts as two. A line that is longer than a page has a
+     * page of its own. */
+    CP_VIEW_PAGE_BYTES = 2400,
     CP_VIEW_LINE_CAP = 2048
 };
 
@@ -25,6 +27,7 @@ typedef struct {
     size_t next;
     size_t total;
     size_t len;
+    size_t weight; /* len, with each byte outside ASCII as two. */
     char text[CP_VIEW_PAGE_BYTES + 1];
 } CpViewFacts;
 

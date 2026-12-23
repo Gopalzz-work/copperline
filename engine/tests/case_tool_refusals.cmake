@@ -98,6 +98,8 @@ refused(staging_exists staged.kicad_pcb roundtrip b.kicad_pcb --copy staged.kica
 # The picture
 refused(destination_exists used.png inspect view b.kicad_pcb --output used.png)
 refused(invalid_destination missing/new.png inspect view b.kicad_pcb --output missing/new.png)
+file(WRITE "${base}/empty.kicad_pcb" "${head} ${layers})\n")
+refused(nothing_to_draw empty.kicad_pcb inspect view empty.kicad_pcb)
 refused(invalid_layer --layers inspect view b.kicad_pcb --layers Missing)
 # The arguments
 refused(usage --list inspect b.kicad_pcb --list all)
@@ -144,7 +146,14 @@ refused(engineer_required layout-profile review b.kicad_pcb ${ask} adopt)
 refused(engineer_required OB-001 review b.kicad_pcb ${ask} waive --target OB-001)
 refused(unknown_obligation OB-099 review b.kicad_pcb ${ask} remove --target OB-099)
 refused(missing_profile bad.kicad_pcb review bad.kicad_pcb ${ask} adopt)
-refused(missing_obligations bare.obligations.jsonl review bare.kicad_pcb ${ask} adopt)
+refused(missing_profile bare.kicad_pcb review bare.kicad_pcb ${ask} adopt)
+refused(missing_obligations bare.obligations.jsonl review bare.kicad_pcb ${ask} waive --target OB-001)
+# A profile does not need the obligations. A profile with an error is refused.
+file(COPY_FILE "${fixture}" "${base}/profile.kicad_pcb")
+file(COPY_FILE "${SOURCE_DIR}/profiles/layout-starter.json" "${base}/profile.layout-profile.json")
+refused(engineer_required layout-profile review profile.kicad_pcb ${ask} adopt)
+file(WRITE "${base}/profile.layout-profile.json" "{\"schema\":\"other\"}\n")
+refused(invalid_profile profile.layout-profile.json review profile.kicad_pcb ${ask} adopt)
 refused(usage --request review b.kicad_pcb ${ask} sign)
 refused(usage --target review b.kicad_pcb ${ask} waive)
 refused(usage --target review b.kicad_pcb ${ask} waive --target board)
@@ -178,25 +187,66 @@ refused(engineer_required board review odd.kicad_pcb ${ask} approve)
 if(NOT EXISTS "${base}/odd.requests/0004.json")
   cp_fail("The request after an interrupted command has another name")
 endif()
+file(READ "${base}/odd.requests/0003.new" text)
+cp_assert_eq("${text}" "{" "the file of another command")
 execute_process(COMMAND "${CLI}" review "${base}/odd.kicad_pcb" OUTPUT_VARIABLE out)
 cp_json_assert_eq("${out}" "3" "odd files" requests total)
 cp_json_assert_off("${out}" "a directory as a request" requests items 0 readable)
 cp_json_assert_off("${out}" "a request with a wrong hash" requests items 1 readable)
 cp_json_assert_eq("${out}" "approve" "the request after them" requests items 2 action)
 
+# The board can be in a directory behind a link. Not each system permits a link.
+file(MAKE_DIRECTORY "${base}/real")
+file(COPY_FILE "${fixture}" "${base}/real/b.kicad_pcb")
+file(CREATE_LINK "${base}/real" "${base}/linked" RESULT linked SYMBOLIC)
+if(linked STREQUAL "0")
+  refused(engineer_required board review linked/b.kicad_pcb ${ask} approve)
+  if(NOT EXISTS "${base}/real/b.requests/0001.json")
+    cp_fail("No request through a link")
+  endif()
+endif()
+
+# A full list is in the order of the numbers. The files are made in another order.
+file(COPY_FILE "${fixture}" "${base}/many.kicad_pcb")
+file(MAKE_DIRECTORY "${base}/many.requests")
+foreach(index RANGE 1 200)
+  math(EXPR number "10000 + (${index} * 77) % 200 + 1")
+  string(SUBSTRING "${number}" 1 4 number)
+  file(COPY_FILE "${base}/odd.requests/0004.json" "${base}/many.requests/${number}.json")
+endforeach()
+set(from 0)
+set(wanted 1)
+while(NOT from STREQUAL "")
+  execute_process(COMMAND "${CLI}" review "${base}/many.kicad_pcb" --from ${from} --limit 200
+    OUTPUT_VARIABLE out)
+  cp_json_assert_eq("${out}" "200" "a full list" requests total)
+  string(JSON count LENGTH "${out}" requests items)
+  if(count EQUAL 0)
+    cp_fail("The page from ${from} is empty: ${out}")
+  endif()
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    cp_json_assert_eq("${out}" "${wanted}" "the order of a full list" requests items ${index} number)
+    math(EXPR wanted "${wanted} + 1")
+  endforeach()
+  string(JSON from GET "${out}" requests next)
+endwhile()
+cp_assert_eq("${wanted}" "201" "each request one time")
+
 # Each reason of the tables is here, or in the list of the other tests. The unit
 # test unit_tool checks the text of each rule, also of these.
 set(elsewhere
   # Only the MCP server gives these: unit_tool.
   invalid_argument missing_argument arguments_too_long invalid_path path_escape
-  reply_too_large no_report run_time_limit run_cancelled run_not_found
-  # They need a failure of the disk, a change of the file during the command or an
-  # unusual board, or they protect a function from a wrong call:
+  reply_too_large no_report too_many_calls run_time_limit run_cancelled run_not_found
+  # They need a failure of the disk or a change of the file during the command:
   # installed_board_faults, unit_board_index and unit_view_board.
   source_changed write_failed publish_failed verify_failed cleanup_failed read_close_failed
-  edit_refused edit_mismatch index_mismatch unsupported_object picture_failed nothing_to_draw
-  invalid_area
-  stopped)
+  edit_refused edit_mismatch unsupported_object stopped
+  # No input is known that causes these. They protect against a defect of the
+  # program: a wrong index, a picture without memory for its file, and an area
+  # that the command line did not refuse before.
+  index_mismatch picture_failed invalid_area)
 set(reasons "")
 foreach(name IN ITEMS refusal view_report obligation_check request_cli tool_call guide_cli)
   file(READ "${SOURCE_DIR}/engine/src/${name}.c" text)

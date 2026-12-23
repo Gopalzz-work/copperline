@@ -123,8 +123,10 @@ void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const cha
                              uint32_t from, uint32_t limit, size_t total) // NOLINT(bugprone-easily-swappable-parameters)
 {
     page->from = (size_t)from;
+    size_t all = limit == 0U ? (size_t)CP_BOARD_REPORT_SHORT : (size_t)CP_BOARD_REPORT_LONG;
     page->max = limit == 0U ? SIZE_MAX : (size_t)limit;
-    page->size = limit == 0U ? (size_t)CP_BOARD_PAGE_SHORT : (size_t)CP_BOARD_PAGE_LONG;
+    page->size = json->bytes + (size_t)CP_BOARD_PAGE_MIN < all ? all - json->bytes
+        : (size_t)CP_BOARD_PAGE_MIN;
     page->left = page->size;
     page->count = 0U;
     page->full = false;
@@ -139,15 +141,17 @@ void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const cha
 
 bool cp_board_json_page_take(CpBoardJson *json, CpBoardJsonPage *page, size_t bytes)
 {
+    /* Each entry but the first one has a comma. */
+    size_t need = page->count > 0U ? bytes + 1U : bytes;
     page->full = (bool)(page->full || page->count >= page->max
-                        || (page->count > 0U && bytes > page->left));
+                        || (page->count > 0U && need > page->left));
     if (page->full) {
         return false;
     }
     if (page->count > 0U) {
         cp_board_json_raw(json, ",");
     }
-    page->left = bytes < page->left ? page->left - bytes : 0U;
+    page->left = need < page->left ? page->left - need : 0U;
     page->count++;
     return true;
 }

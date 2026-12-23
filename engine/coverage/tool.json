@@ -4,16 +4,16 @@
   "measured_utc": "2026-12-23",
   "files": {
     "engine/src/board_args.c": {"line_percent": 94.0, "branch_percent": 86.0, "measured_line_percent": 96.84, "measured_branch_percent": 88.57},
-    "engine/src/board_request.c": {"line_percent": 92.0, "branch_percent": 67.0, "measured_line_percent": 94.42, "measured_branch_percent": 69.23},
+    "engine/src/board_request.c": {"line_percent": 92.0, "branch_percent": 67.0, "measured_line_percent": 95.88, "measured_branch_percent": 71.94},
     "engine/src/guide_cli.c": {"line_percent": 93.0, "branch_percent": 79.0, "measured_line_percent": 95.83, "measured_branch_percent": 81.25},
-    "engine/src/obligation_check.c": {"line_percent": 93.0, "branch_percent": 80.0, "measured_line_percent": 95.77, "measured_branch_percent": 82.76},
+    "engine/src/obligation_check.c": {"line_percent": 93.0, "branch_percent": 80.0, "measured_line_percent": 95.29, "measured_branch_percent": 81.15},
     "engine/src/obligation_cli.c": {"line_percent": 91.0, "branch_percent": 83.0, "measured_line_percent": 93.18, "measured_branch_percent": 85.00},
-    "engine/src/refusal.c": {"line_percent": 93.0, "branch_percent": 81.0, "measured_line_percent": 95.77, "measured_branch_percent": 83.33},
-    "engine/src/request_cli.c": {"line_percent": 96.0, "branch_percent": 84.0, "measured_line_percent": 98.22, "measured_branch_percent": 86.27},
+    "engine/src/refusal.c": {"line_percent": 93.0, "branch_percent": 81.0, "measured_line_percent": 96.00, "measured_branch_percent": 82.61},
+    "engine/src/request_cli.c": {"line_percent": 96.0, "branch_percent": 84.0, "measured_line_percent": 98.29, "measured_branch_percent": 89.42},
     "engine/src/tool_answer.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 99.13, "measured_branch_percent": 94.12},
     "engine/src/tool_call.c": {"line_percent": 88.0, "branch_percent": 77.0, "measured_line_percent": 90.13, "measured_branch_percent": 79.17},
-    "engine/src/tool_run.c": {"line_percent": 93.0, "branch_percent": 84.0, "measured_line_percent": 95.71, "measured_branch_percent": 86.67},
-    "engine/src/tool_server.c": {"line_percent": 91.0, "branch_percent": 83.0, "measured_line_percent": 93.77, "measured_branch_percent": 85.92},
-    "engine/src/tool_table.c": {"line_percent": 98.0, "branch_percent": 81.0, "measured_line_percent": 100.00, "measured_branch_percent": 83.33}
+    "engine/src/tool_run.c": {"line_percent": 93.0, "branch_percent": 84.0, "measured_line_percent": 94.92, "measured_branch_percent": 86.54},
+    "engine/src/tool_server.c": {"line_percent": 91.0, "branch_percent": 83.0, "measured_line_percent": 97.94, "measured_branch_percent": 89.33},
+    "engine/src/tool_table.c": {"line_percent": 98.0, "branch_percent": 81.0, "measured_line_percent": 100.00, "measured_branch_percent": 90.00}
   }
 }

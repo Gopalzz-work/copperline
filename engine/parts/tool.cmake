@@ -65,7 +65,7 @@ copperline_part(tool
 
   CASE unit_tool
     RUN copperline-tool-tests
-    ARGS "@SOURCE_DIR@/fixtures/boards/kicad-10/current"
+    ARGS "@SOURCE_DIR@/fixtures/boards/kicad-10/current" "@WORK@"
     TIMEOUT 120
   CASE installed_tool_refusals
     SCRIPT engine/tests/case_tool_refusals.cmake

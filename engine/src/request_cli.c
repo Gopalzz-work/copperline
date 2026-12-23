@@ -27,7 +27,7 @@ static const CpRefusalRule rules[] = {
     {"usage", "A request is", "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "approve, waive, accept, remove or adopt"},
     {"usage", "A reason has", "arguments", CP_REFUSAL_ARGUMENT, NULL,
-     "1 to 511 bytes without control characters"},
+     "1 to 511 bytes, without control characters other than a tab or a line end"},
     {"usage", "This request needs", "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "an ID such as OB-014"},
     {"usage", "This request is", "arguments", CP_REFUSAL_ARGUMENT, NULL,
@@ -161,30 +161,34 @@ static bool read_board(CpBoardResult *result)
 
 /* What the engineer decides about. The statement says it in words, because the
  * obligations can change after the request. */
-static bool find_target(Command *c, CpOblWork *work)
+static bool find_obligation(Command *c, CpOblWork *work)
 {
     CpBoardRequest *request = &c->request;
     CpBoardResult *result = &c->result;
-    if (request->action == CP_REQUEST_APPROVE) {
-        (void)cp_copy(request->statement, sizeof request->statement, "Approve this board.");
-        return cp_copy(request->target, sizeof request->target, "board");
-    }
     if (!cp_obligation_load(work, result->path, &result->refusal, &result->error)) {
         return false;
     }
-    if (needs_obligation(request->action)) {
-        size_t index = cp_obl_find(&work->set, cp_obligation_number(c->args.target));
-        result->refusal.query = c->args.target;
-        if (index >= work->set.count || !cp_obl_active(&work->set, &work->set.items[index])) {
-            cp_error_set(&result->error, CP_STATUS_INPUT, "invalid_input", "unknown_obligation",
-                "The board has no obligation with this ID, or an engineer removed it.",
-                "Run copperline check obligations. The findings have the IDs.");
-            return false;
-        }
-        return (bool)(cp_obl_id(work->set.items[index].number, request->target,
-                                sizeof request->target)
-                      && cp_copy(request->statement, sizeof request->statement,
-                                 work->set.items[index].statement));
+    size_t index = cp_obl_find(&work->set, cp_obligation_number(c->args.target));
+    result->refusal.query = c->args.target;
+    if (index >= work->set.count || !cp_obl_active(&work->set, &work->set.items[index])) {
+        cp_error_set(&result->error, CP_STATUS_INPUT, "invalid_input", "unknown_obligation",
+            "The board has no obligation with this ID, or an engineer removed it.",
+            "Run copperline check obligations. The findings have the IDs.");
+        return false;
+    }
+    return (bool)(cp_obl_id(work->set.items[index].number, request->target,
+                            sizeof request->target)
+                  && cp_copy(request->statement, sizeof request->statement,
+                             work->set.items[index].statement));
+}
+
+static bool find_profile(Command *c, CpOblWork *work)
+{
+    CpBoardRequest *request = &c->request;
+    CpBoardResult *result = &c->result;
+    CpText text;
+    if (!cp_obligation_load_profile(work, result->path, &result->refusal, &result->error)) {
+        return false;
     }
     if (!work->has_profile) {
         cp_error_set(&result->error, CP_STATUS_INPUT, "invalid_input", "missing_profile",
@@ -192,7 +196,6 @@ static bool find_target(Command *c, CpOblWork *work)
             "Put the profile beside the board. docs/layout-obligations.md gives its name.");
         return false;
     }
-    CpText text;
     cp_text_init(&text, request->statement, sizeof request->statement);
     cp_text_add(&text, "Adopt the layout profile ");
     cp_text_add(&text, work->profile.id);
@@ -200,6 +203,16 @@ static bool find_target(Command *c, CpOblWork *work)
     cp_text_add(&text, work->profile.revision);
     cp_text_add(&text, ".");
     return cp_copy(request->target, sizeof request->target, "layout-profile");
+}
+
+static bool find_target(Command *c, CpOblWork *work)
+{
+    CpBoardRequest *request = &c->request;
+    if (request->action == CP_REQUEST_APPROVE) {
+        (void)cp_copy(request->statement, sizeof request->statement, "Approve this board.");
+        return cp_copy(request->target, sizeof request->target, "board");
+    }
+    return needs_obligation(request->action) ? find_obligation(c, work) : find_profile(c, work);
 }
 
 /* Keep the request and refuse the decision. */

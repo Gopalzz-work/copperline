@@ -124,16 +124,35 @@ static bool load_profile(CpOblWork *work, CpRefusalFacts *facts, CpError *error)
         ? true : fail_content(work, "invalid_profile", facts, error);
 }
 
-bool cp_obligation_load(CpOblWork *work, const char *board, CpRefusalFacts *facts,
-                        CpError *error)
+static bool name_files(CpOblWork *work, const char *board, CpRefusalFacts *facts,
+                       CpError *error)
 {
-    size_t len = 0U;
     work->has_profile = false;
     facts->file = board;
     if (!cp_board_args_beside(board, CP_OBL_FILE_SUFFIX, work->path)
         || !cp_board_args_beside(board, CP_OBL_PROFILE_SUFFIX, work->profile_path)) {
         return fail_file(error, "unreadable_obligations",
             "The path of the board is too long for the files beside it.");
+    }
+    return true;
+}
+
+bool cp_obligation_load_profile(CpOblWork *work, const char *board, CpRefusalFacts *facts,
+                                CpError *error)
+{
+    if (!name_files(work, board, facts, error) || !load_profile(work, facts, error)) {
+        return false;
+    }
+    facts->file = board;
+    return true;
+}
+
+bool cp_obligation_load(CpOblWork *work, const char *board, CpRefusalFacts *facts,
+                        CpError *error)
+{
+    size_t len = 0U;
+    if (!name_files(work, board, facts, error)) {
+        return false;
     }
     facts->file = work->path;
     if (cp_platform_entry_kind(work->path) == CP_ENTRY_NONE) {

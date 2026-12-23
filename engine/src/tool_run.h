@@ -20,7 +20,7 @@ enum {
     CP_RUN_TIME_CAP = 24,
     CP_RUN_AFTER_MS = 2000,
     CP_RUN_POLL_MS = 1000,
-    /* A result stays for this time. */
+    /* A result stays for this time, if the server does not need its slot. */
     CP_RUN_KEEP_MS = 600000
 };
 
@@ -45,6 +45,8 @@ typedef struct {
     uint64_t ended;
     char created[CP_RUN_TIME_CAP];
     char updated[CP_RUN_TIME_CAP];
+    bool worked; /* It was not only in the queue. */
+    bool given;  /* The client got the result. */
     bool is_error;
     bool picture;
     size_t length;
@@ -63,8 +65,8 @@ typedef struct {
 } CpRunStore;
 
 void cp_run_start(CpRunStore *store, uint64_t now, unsigned time_limit_ms);
-/* Give a call a run. Return its slot, or CP_TOOL_RUN_NONE when each slot has a
- * run that is not old. */
+/* Give a call a run. Return its slot, or CP_TOOL_RUN_NONE when no slot has a
+ * run that ended. */
 int cp_run_open(CpRunStore *store, const CpToolCall *call, CpRunState state, uint64_t now);
 /* The slot of an ID, or CP_TOOL_RUN_NONE. */
 int cp_run_find(const CpRunStore *store, const char *id);

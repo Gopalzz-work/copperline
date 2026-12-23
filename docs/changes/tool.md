@@ -12,7 +12,7 @@
 ## Changed
 
 - Each error of a board command names the check, the object, the measured value, the limit and the next step.
-- A page of text about a picture has at most 2,560 bytes. It had 4,096.
+- A page of text about a picture has at most 2,400 bytes. It had 4,096.
 - A board part registers its tools for agents with a `TOOL` record.
 
 ## Documents

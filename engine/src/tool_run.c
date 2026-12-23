@@ -45,7 +45,25 @@ static bool is_old(const CpRun *run, uint64_t now)
                   && now - run->ended >= (uint64_t)CP_RUN_KEEP_MS);
 }
 
-/* A slot that is free, or the oldest run that is not kept any more. */
+/* 0 is the first to go. */
+static int rank(const CpRun *run, uint64_t now)
+{
+    if (is_old(run, now)) {
+        return 0;
+    }
+    return run->given ? 1 : 2;
+}
+
+static bool goes_first(const CpRun *left, const CpRun *right, uint64_t now)
+{
+    int a = rank(left, now);
+    int b = rank(right, now);
+    return (bool)(a < b || (a == b && left->ended < right->ended));
+}
+
+/* A slot that is free, or the oldest run that is not kept any more. Without
+ * one, a new run takes the place of a result, first of one that the client has.
+ * So each long call gets an ID: fewer calls can wait than there are slots. */
 static int find_slot(const CpRunStore *store, uint64_t now)
 {
     int found = CP_TOOL_RUN_NONE;
@@ -54,8 +72,8 @@ static int find_slot(const CpRunStore *store, uint64_t now)
         if (run->state == CP_RUN_FREE) {
             return i;
         }
-        if (is_old(run, now)
-            && (found == CP_TOOL_RUN_NONE || run->ended < store->runs[found].ended)) {
+        if (cp_run_ended(run)
+            && (found == CP_TOOL_RUN_NONE || goes_first(run, &store->runs[found], now))) {
             found = i;
         }
     }
@@ -92,6 +110,8 @@ int cp_run_open(CpRunStore *store, const CpToolCall *call, CpRunState state, uin
     run->tool = call->tool;
     run->received = call->received;
     run->started = now;
+    run->worked = false;
+    run->given = false;
     run->ended = 0U;
     run->is_error = false;
     run->picture = false;
@@ -114,6 +134,7 @@ int cp_run_find(const CpRunStore *store, const char *id)
 void cp_run_set(CpRun *run, CpRunState state, uint64_t now) // NOLINT(bugprone-easily-swappable-parameters)
 {
     run->state = state;
+    run->worked = (bool)(run->worked || state == CP_RUN_RUNNING);
     date_text(run->updated);
     if (cp_run_ended(run)) {
         run->ended = now;
@@ -158,7 +179,7 @@ void cp_run_write(CpSink *out, const CpRunStore *store, const CpRun *run, // NOL
 {
     CpBoardJson json;
     uint64_t end = cp_run_ended(run) ? run->ended : now;
-    uint64_t ran = run->state == CP_RUN_QUEUED ? 0U : passed(run->started, end);
+    uint64_t ran = run->worked ? passed(run->started, end) : 0U;
     uint64_t limit = store->time_limit_ms;
     cp_board_json_init(&json, out);
     cp_board_json_first(&json, "schema");

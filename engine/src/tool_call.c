@@ -25,6 +25,7 @@ static const CpRefusalRule rules[] = {
      "a relative path below the server root, without .. and links"},
     {"limit_exceeded", NULL, "path", CP_REFUSAL_ARGUMENT, NULL,
      "1023 bytes, and 127 for each name"},
+    {"too_many_calls", NULL, "calls", CP_REFUSAL_QUERY, NULL, "16 calls that wait"},
     {"reply_too_large", NULL, "reply_size", CP_REFUSAL_QUERY, NULL, "16000 bytes"},
     {"no_report", NULL, "report", CP_REFUSAL_QUERY, "no complete JSON report", "1 report"},
     {"run_time_limit", NULL, "time_limit", CP_REFUSAL_QUERY, NULL,
