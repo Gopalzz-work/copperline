@@ -400,14 +400,30 @@ static void rw_brief(ReqWriter *w, const CpRequirementsDocument *document)
     }
 }
 
+/* An error report does not have this member. Its error object has a reason. */
+static void rw_incomplete(ReqWriter *w, bool *first,
+                          CpRequirementsIncomplete incomplete)
+{
+    const char *reason = cp_requirements_incomplete_name(incomplete);
+    if (reason != NULL) {
+        rw_pair_str(w, first, "incomplete_reason", reason,
+                    CP_REQ_OP_REASON_CAP);
+        return;
+    }
+    rw_sep(w, first);
+    rw_key(w, "incomplete_reason");
+    rw_raw(w, "null");
+}
+
 static void rw_success(ReqWriter *w,
                        const CpRequirementsCheckResult *result)
 {
     bool first = true;
-    rw_pair_bool(w, &first, "ok", true);
+    rw_pair_bool(w, &first, "ok", result->passed);
     rw_pair_bool(w, &first, "complete", result->complete);
     rw_pair_bool(w, &first, "truncated", result->questions.truncated);
     rw_pair_bool(w, &first, "changed", false);
+    rw_incomplete(w, &first, result->incomplete);
     rw_pair_str(w, &first, "summary", result->summary,
                 CP_REQ_OP_SUMMARY_CAP);
     rw_sep(w, &first);

@@ -3,15 +3,17 @@
 
 static void raw_char(CpJsonWriter *w, char value)
 {
-    if (!w->failed && fputc((int)(unsigned char)value, w->out) == EOF) {
-        w->failed = true;
+    if (!w->failed) {
+        cp_sink_char(w->sink, value);
+        w->failed = w->sink->failed;
     }
 }
 
 static void raw(CpJsonWriter *w, const char *text)
 {
-    if (!w->failed && fputs(text, w->out) == EOF) {
-        w->failed = true;
+    if (!w->failed) {
+        cp_sink_text(w->sink, text);
+        w->failed = w->sink->failed;
     }
 }
 
@@ -97,8 +99,19 @@ void cp_json_write_init(CpJsonWriter *w, FILE *out)
         return;
     }
     cp_zero_bytes(w, sizeof *w);
-    w->out = out;
-    w->failed = (bool)(out == NULL);
+    cp_sink_file(&w->file, out);
+    w->sink = &w->file;
+    w->failed = w->file.failed;
+}
+
+void cp_json_write_init_sink(CpJsonWriter *w, CpSink *sink)
+{
+    if (w == NULL) {
+        return;
+    }
+    cp_zero_bytes(w, sizeof *w);
+    w->sink = sink;
+    w->failed = (bool)(sink == NULL || sink->failed);
 }
 
 static void open_container(CpJsonWriter *w, const char *key, bool array)
@@ -214,11 +227,20 @@ void cp_json_write_micro(CpJsonWriter *w, const char *key, int64_t value)
     }
 }
 
+void cp_json_write_checked(CpJsonWriter *w, const char *key, const char *json, // NOLINT(bugprone-easily-swappable-parameters)
+                           size_t len)
+{
+    if (begin(w, key)) {
+        cp_sink_bytes(w->sink, json, len);
+        w->failed = w->sink->failed;
+    }
+}
+
 bool cp_json_write_finish(CpJsonWriter *w)
 {
     if (w == NULL || w->failed || w->depth != 0U) {
         return false;
     }
     raw_char(w, '\n');
-    return (bool)(!w->failed && fflush(w->out) == 0);
+    return (bool)(!w->failed && cp_sink_flush(w->sink));
 }

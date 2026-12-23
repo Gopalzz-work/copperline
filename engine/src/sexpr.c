@@ -1241,7 +1241,9 @@ static CpSexprStatus collect_power_defs(const char *text, size_t len,
 CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,
     SheetParseResult *result)
 {
-    SpPowerDef power_defs[SP_MAX_POWER_DEFS];
+    /* Too large for the stack. The engine has one thread, this function does not
+     * call itself, and power_def_count limits each read to this sheet. */
+    static SpPowerDef power_defs[SP_MAX_POWER_DEFS];
     if (text == NULL || len == 0U || symbol_prefix == NULL || result == NULL
         || result->children == NULL || result->parts == NULL || result->labels == NULL) {
         return CP_SEXPR_FIELD;

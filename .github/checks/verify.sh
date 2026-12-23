@@ -123,8 +123,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   requirements_report.c requirements_cli.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
-  part_cli.c \
-  platform/list_common.c platform/win32.c platform/posix.c; do
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  platform/list_common.c platform/interrupt.c platform/win32.c \
+  platform/posix.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c
@@ -156,6 +158,13 @@ test -f engine/tests/part_helpers.cmake
 test -f engine/tests/case_part_evidence.cmake
 test -f engine/tests/case_part_review.cmake
 test -f engine/tests/case_real_part_evidence.cmake
+test -f engine/tests/test_mcp.c
+test -f engine/tests/test_mcp_server.c
+test -f engine/tests/mcp_helpers.cmake
+test -f engine/tests/mcp_feeder.cmake
+test -f engine/tests/mcp_hanging.cmake
+test -f engine/tests/case_mcp.cmake
+test -f engine/tests/case_mcp_session.cmake
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -224,7 +233,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   requirements_report.c requirements_cli.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
-  part_cli.c; do
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -250,7 +260,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_requirements_json unit_requirements_operation unit_requirements_cli \
   unit_requirements_fixtures unit_requirements_operation_fixtures \
   unit_part_record unit_part_library installed_part_evidence \
-  installed_part_review installed_real_part_evidence)
+  installed_part_review installed_real_part_evidence \
+  unit_mcp unit_mcp_server installed_mcp \
+  installed_mcp_session)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -279,7 +291,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   requirements_report.c requirements_cli.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
-  part_cli.c; do
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -319,6 +332,8 @@ jq -e '.schema == "copperline.inspect.v1" and .ok and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
 requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-resolved.json"
+# One failure and one point without a result: the exit status must be 3.
+requirements_status=0
 (
   cd "$clean_cwd"
   env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
@@ -326,10 +341,15 @@ requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-re
     "$exe" check requirements "$requirements_fixture" \
       --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V \
     > "$work/installed-requirements.json"
-)
+) || requirements_status=$?
+if [[ "$requirements_status" -ne 3 ]]; then
+  echo "check requirements exit status: $requirements_status, expected 3" >&2
+  exit 1
+fi
 cp "$work/installed-requirements.json" evidence/production/installed-requirements.json
 jq -e '.schema == "copperline.requirements.v1" and
-  .operation == "check_requirements" and .ok and .complete and
+  .operation == "check_requirements" and (.ok | not) and
+  (.complete | not) and .incomplete_reason == "not_checked" and
   .counts.requirements == 1 and .counts.fail == 1 and
   .counts.cases_pass == 1 and .counts.cases_fail == 1 and
   .counts.cases_not_checked == 1 and
@@ -433,13 +453,14 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 12 and
+jq -e '.ok and (.cases | length) == 13 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mandatory_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

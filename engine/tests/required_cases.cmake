@@ -51,6 +51,10 @@ set(CP_MANDATORY_CASES_COMMON
   unit_part_library
   installed_part_evidence
   installed_part_review
+  unit_mcp
+  unit_mcp_server
+  installed_mcp
+  installed_mcp_session
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

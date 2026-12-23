@@ -1,5 +1,6 @@
 #include "part_resolve.h"
 #include "inspect.h"
+#include "platform/platform.h"
 #include "text.h"
 
 enum {
@@ -403,11 +404,15 @@ static void count_required(CpPartOpenList *open)
     }
 }
 
-/* A statement never rejects a compatible symbol. */
+/* A statement never rejects a compatible symbol. The caller can stop the
+ * comparison of a long list. Then the statement is not accepted. */
 static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
                                        const CpPartOpenList *open)
 {
     for (size_t i = 0U; i < rejection->named_count; ++i) {
+        if (cp_platform_interrupted()) {
+            return CP_REJECTION_NOT_COMPARED;
+        }
         if (find_open(open, rejection->named[i]) == NULL) {
             return CP_REJECTION_CONTRADICTORY;
         }
@@ -418,8 +423,13 @@ static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
         if (item->compatible && item->fit != CP_FIT_EXCLUDED) {
             return CP_REJECTION_CONTRADICTORY;
         }
-        if (cp_part_needs_entry(item)
-            && !is_named(rejection, item->library_id)) {
+        if (!cp_part_needs_entry(item)) {
+            continue;
+        }
+        if (cp_platform_interrupted()) {
+            return CP_REJECTION_NOT_COMPARED;
+        }
+        if (!is_named(rejection, item->library_id)) {
             status = CP_REJECTION_PARTIAL;
         }
     }
@@ -666,13 +676,16 @@ void cp_part_decide(CpPartCheck *check, CpPartWork *work)
     check->search.rejection = judge_rejection(check);
     compare_review(check, work);
     apply_selection(check, work);
-    check->complete = (bool)(check->search.status == CP_SEARCH_COMPLETE);
+    /* A complete check has a result: a match or a miss. search.status says
+     * separately if the search read each library. */
+    check->complete = false;
     if (check->blockers.count > 0U) {
         check->selected = NULL;
         check->outcome = CP_OUTCOME_UNRESOLVED;
         put(check->reason, sizeof check->reason, check->blockers.items[0].code);
         return;
     }
+    check->complete = true;
     check->outcome = check->selected == NULL ? CP_OUTCOME_CONFIRMED_MISS
                                              : CP_OUTCOME_VERIFIED_MATCH;
     /* Only a complete search without a compatible symbol, with a verified pin
@@ -695,6 +708,7 @@ typedef struct {
     const char *path;
     const char *missing;
     const char *unreadable;
+    const char *root;
 } InputFile;
 
 static bool input_error(CpPartCheck *check, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
@@ -709,8 +723,8 @@ static bool input_error(CpPartCheck *check, const char *reason, // NOLINT(bugpro
 static bool read_input(CpPartCheck *check, const InputFile *input,
                        CpPartWork *work, size_t *length)
 {
-    CpReadStatus status = cp_project_read_bounded(NULL, input->path, work->text,
-                                                  CP_PART_MAX_BYTES, length);
+    CpReadStatus status = cp_project_read_bounded(input->root, input->path,
+        work->text, CP_PART_MAX_BYTES, length);
     if (status == CP_READ_OK) {
         return true;
     }
@@ -736,7 +750,8 @@ static bool load_inputs(const CpPartRequest *request, CpPartWork *work,
     CpPartLoadError error;
     const InputFile record = {request->record_path,
         "The part record does not exist.",
-        "The part record cannot be read in the documented budget."};
+        "The part record cannot be read in the documented budget.",
+        request->root};
     if (!read_input(check, &record, work, &length)) {
         return false;
     }
@@ -749,7 +764,8 @@ static bool load_inputs(const CpPartRequest *request, CpPartWork *work,
     }
     const InputFile reviewed = {request->reviewed_path,
         "The reviewed binding does not exist.",
-        "The reviewed binding cannot be read in the documented budget."};
+        "The reviewed binding cannot be read in the documented budget.",
+        request->root};
     if (!read_input(check, &reviewed, work, &length)) {
         return false;
     }

@@ -2,12 +2,14 @@
  * selection tests. The working directory is the repository root. */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/kicad_library.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/part_resolve.h"
+#include "../src/platform/platform.h"
 #include "../src/status.h"
 #include "../src/text.h"
 
@@ -1946,6 +1948,53 @@ static void test_number_order(TestState *state)
                && listed(3U, "Copperline_Sweep:CPT40"), "number differences");
 }
 
+typedef struct {
+    size_t calls;
+    size_t stop_at;
+} StopCount;
+
+static bool stop_after(void *context)
+{
+    StopCount *stop = (StopCount *)context;
+    stop->calls++;
+    return (bool)(stop->calls >= stop->stop_at);
+}
+
+/* The caller can stop a check at each poll. A stopped check never gives a miss
+ * or a match. The search polls at each library, and in both passes over its
+ * symbols. The comparison of a statement polls at each named symbol. */
+static void test_interrupted_check(TestState *state)
+{
+    StopCount stop = {0U, SIZE_MAX};
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    sheet_names(1U);
+    (void)strcpy(g_record.orderable_id, "CPA201DR");
+    decide(NULL);
+    state_rejection();
+    (void)strcpy(g_record.rejection.named[0], "Copperline_Analog:CPA201");
+    g_record.rejection.named_count = 1U;
+    cp_platform_set_interrupt(stop_after, &stop);
+    prepare(NULL);
+    size_t searched = stop.calls;
+    cp_part_decide(&g_check, &g_work);
+    cp_platform_set_interrupt(NULL, NULL);
+    size_t calls = stop.calls;
+    check_cond(state, permits(), "a check that nobody stops");
+    /* The other polls are the file steps of the platform. */
+    check_cond(state, searched >= 3U * g_check.search.libraries
+               && calls == searched + 2U && calls < 1000U, "number of polls");
+    for (size_t at = 1U; at <= calls && at < 1000U; ++at) {
+        stop = (StopCount){0U, at};
+        cp_platform_set_interrupt(stop_after, &stop);
+        decide(NULL);
+        cp_platform_set_interrupt(NULL, NULL);
+        check_cond(state, stop.calls == at
+                   && g_check.outcome == CP_OUTCOME_UNRESOLVED
+                   && !g_check.generation_permitted && !g_check.has_binding,
+                   "a stopped check has no result");
+    }
+}
+
 static bool footprint_blocker(const char *id, const char *code)
 {
     cp_zero_bytes(&g_result, sizeof g_result);
@@ -2026,6 +2075,7 @@ int main(int argc, char **argv)
     test_missing_pins(&state);
     test_sweeps(&state);
     test_footprint_run(&state);
+    test_interrupted_check(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
                       state.checks);

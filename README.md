@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements` and `check part` commands, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements` and `check part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -17,11 +17,13 @@ install/bin/copperline check requirements fixtures/requirements/requirements-res
 install/bin/copperline check part fixtures/part-evidence/records/resistor.json
 ```
 
-The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. The `--circuit-json <file>` form imports one prebuilt offline Circuit JSON file and reports its normalized physical pin graph without KiCad, subprocesses, network access or project writes. See the [inspection CLI reference](docs/inspect-cli.md) and [Circuit JSON reference](docs/circuit-json.md) for the machine-readable results, budgets, trusted settings and recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases.
+The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. The `--circuit-json <file>` form imports one prebuilt offline Circuit JSON file and reports its normalized physical pin graph without KiCad, subprocesses, network access or project writes. The two checks return exit status 3 when a check failed or is not complete, as in the first example. See the [inspection CLI reference](docs/inspect-cli.md) and [Circuit JSON reference](docs/circuit-json.md) for the machine-readable results, budgets, trusted settings and recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases.
 
 The requirements command reads structured requirements, reports questions by requirement ID, accepts a load-mode resolution and evaluates evidence for named requirement IDs and operating points. See [requirements validation](docs/requirements.md) for the schema, CLI grammar, reports and budgets.
 
 The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. With `--open-symbols` it lists each stock symbol that no proof rules out. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
+
+The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
@@ -36,7 +38,7 @@ ctest --test-dir build/checker --no-tests=error --output-on-failure
 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. On a slow computer with KiCad, the tests can need more time one after the other. Then set `CTEST_PARALLEL_LEVEL=3` for the command. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 

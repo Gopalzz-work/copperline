@@ -64,6 +64,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/requirements_json.c
   engine/src/requirements_operation.c
   engine/src/requirements_report.c
+  engine/src/requirements_input.c
   engine/src/requirements_cli.c
   engine/src/json_tree.c
   engine/src/json_write.c
@@ -76,6 +77,15 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
+  engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -287,7 +297,9 @@ if(BUILD_TESTING)
       engine/tests/test_win32_faults.c
       ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/win32.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
     target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll advapi32)
@@ -303,7 +315,9 @@ if(BUILD_TESTING)
       engine/tests/test_posix_faults.c
       ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/posix.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-posix-fault-tests PRIVATE engine/src)
     target_compile_definitions(copperline-posix-fault-tests PRIVATE COPPERLINE_TEST_FAULTS=1)
@@ -360,6 +374,19 @@ if(BUILD_TESTING)
   target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
+    string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
+    add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
+    target_link_libraries(${_cp_mcp_target} PRIVATE copperline_core)
+    set_target_properties(${_cp_mcp_target} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME unit_${_cp_mcp_test}
+      COMMAND $<TARGET_FILE:${_cp_mcp_target}>)
+    set_tests_properties(unit_${_cp_mcp_test} PROPERTIES
+      TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      LABELS "production;unit;mandatory")
+  endforeach()
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
@@ -622,6 +649,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_mcp case_mcp.cmake)
+  copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()

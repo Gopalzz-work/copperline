@@ -108,6 +108,28 @@ This section records the additions of ticket #8. It does not claim approval.
 - **Accepted risk:** FNV-1a finds accidental changes. It does not resist a person who makes a collision on purpose.
 - Local evidence includes strict C11 builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 17-mode `fuzz_replay` and a local libFuzzer run of the first candidate. AFL++ and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #24 inventory and evidence
+
+This section records the additions of ticket #24. It does not claim approval.
+
+| Item | Inventory after ticket #24 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 46 | 36 before ticket #24 plus 10: `engine/src/sink.c`, `requirements_input.c`, `mcp_message.c`, `mcp_path.c`, `mcp_tools.c`, `mcp_run.c`, `mcp_result.c`, `mcp_server.c`, `mcp_cli.c` and `platform/interrupt.c`. |
+| Headers | 38 | 30 before ticket #24 plus 8: `sink.h`, `requirements_input.h`, `mcp_message.h`, `mcp_path.h`, `mcp_tools.h`, `mcp_result.h`, `mcp_server.h` and `mcp_cli.h`. |
+| Owned static and coverage sources | 45 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** each tool calls the operation and the report writer of the command. The report writers now write to a `CpSink`, which is a stream, a buffer or a block callback. The checks of `--measure` and `--resolve` moved to `requirements_input.c`, and both interfaces use them.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The server loop ends with the input. Each pass handles one block or one call. All other loops use a fixed budget. The server object is static and has about 9 MiB. The operation objects are static. The result of a call does not use data of an earlier call.
+- **Function pointers (rule 9):** `CpSink`, `CpMcpIo` and the interrupt check use function pointers with one level. They let the tests use scripted streams and a scripted clock. The interrupt function runs in the thread of the operation, not in a signal handler.
+- **Signal handler (CERT SIG30-C and SIG31-C, MISRA C signal guidance):** `end_requested` in `platform/posix.c` only records the first signal in one `volatile sig_atomic_t`. It calls no function and has no process number. The wait loop reads the record each 2 ms and then stops the process group. `settle_group` sends SIGKILL to the group again until no live process is in it. The leader stays unreaped during this time, so the system cannot give its number to another group. After the reap, only signal 0 goes to the group. Then `guard_stop` restores the actions and raises the recorded signal. The signals are blocked between the start of the child and the installation of the handler, and the handler exists only while a child runs.
+- **Stack:** the largest frame of the new sources is 4800 bytes, in `cp_mcp_tool_run`. The deepest path of the server has 25200 bytes with `-O2` and 27888 bytes with `-O3`. It has an interrupt check in `cp_platform_spawn_capture` (GCC 13.3.0, `-fcallgraph-info=su`, without the C library; the edge of the interrupt function was added by hand). The budget is less than 32768 bytes. Before the first correction, the deepest path had 57784 bytes. Six large buffers moved to static storage or to the operation object: the child sheets of `process_sheet`, the installations of `collect_candidates`, the path buffer of `create_capture_fd`, the operation object of `main.c`, the names of `locate_directory` and the power symbols of `cp_sheet_parse`. `cp_project_locate` now has 2160 bytes (before: 18544) and `cp_sheet_parse` 2768 bytes (before: 19280).
+- **Stack that stays open:** no function on a path of the server is above the budget of 16384 bytes for one function. The round-trip command is not part of the server and has larger frames, up to 186720 bytes in `cp_roundtrip_run` with `-O3`. The stack was not measured with MSVC or on macOS.
+- **OS calls:** they are only in `platform/posix.c` and `platform/win32.c`: stream reads and writes, binary mode and pipe state.
+- **Single thread:** the storage of the server and of the operations is not safe for more than one thread. Only the main loop starts an operation.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources and in `json_write.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the static server, its configuration, the operation storage, the interrupt function, and in `platform/posix.c` the path buffer and the recorded signal.
+- **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
+- `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

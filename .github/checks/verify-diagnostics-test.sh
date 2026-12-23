@@ -85,7 +85,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_requirements_cli unit_requirements_fixtures \
   unit_requirements_operation_fixtures \
   unit_part_record unit_part_library installed_part_evidence \
-  installed_part_review installed_real_part_evidence)
+  installed_part_review installed_real_part_evidence \
+  unit_mcp unit_mcp_server installed_mcp \
+  installed_mcp_session)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -119,7 +121,9 @@ write_pass_logs() {
     requirements_report.c requirements_cli.c \
     json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
     part_match.c part_binding.c part_search.c part_resolve.c \
-    part_report.c part_cli.c \
+    part_report.c part_cli.c requirements_input.c sink.c \
+    mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
+    mcp_server.c mcp_cli.c platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
