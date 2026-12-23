@@ -364,7 +364,10 @@ void cp_eval_check_classes(const CpSnapshot *const sides[CP_REV_COUNT],
     }
     cp_zero_bytes(out, sizeof *out);
     out->complete = true;
-    cp_zero_bytes(w, sizeof *w);
+    /* Only the nets that exist, because the storage is large. */
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        cp_zero_bytes(w->nets[i], sides[i]->net_count * sizeof w->nets[i][0]);
+    }
     for (size_t i = 0U; i < rows->row_count; ++i) {
         (void)read_place(sides, pins, &rows->rows[i], &place);
         read_sides(&place, w, out);
