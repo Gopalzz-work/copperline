@@ -89,23 +89,34 @@ static void test_pad_outlines(void)
     gt_close();
 }
 
-/* KiCad 10.0.9 reads each of these pads as a rectangle with round corners and one cut corner. */
+/* KiCad 10.0.9 reads each of these pads as a rectangle with round corners, and all but the last
+ * three with one cut corner. The custom pad then has no other shapes. */
 static void test_cut_forms(void)
 {
-#define CUT(form, y, name) \
+#define ROUND(form, y, more, name) \
         "(pad 1 smd " form " (at 0 " y ") (size 2 1.2) (rect_delta 0 0.4) (layers F.Cu)\n" \
-        "  (chamfer_ratio 0.5) (chamfer top_left) (uuid " name "))\n"
+        "  (chamfer_ratio 0.5) " more "(uuid " name "))\n"
+#define CUT(form, y, name) ROUND(form, y, "(chamfer top_left) ", name)
     static const char body[] =
         "(footprint a (layer F.Cu) (at 0 0)\n" CUT("rect", "0", "rect")
         CUT("trapezoid", "5", "trap") CUT("oval", "10", "oval") CUT("circle", "15", "circle")
-        CUT("roundrect", "20", "round") ")\n";
+        CUT("roundrect", "20", "round")
+        ROUND("custom", "25", "(chamfer top_left) (options (clearance outline) (anchor rect))"
+              " (primitives (gr_line (start 0 0) (end 3 0) (width 0.2))) ", "custom")
+        ROUND("rect", "30", "", "rect2") ROUND("circle", "35", "(chamfer) ", "circle2")
+        ROUND("oval", "40", "", "oval2") ")\n";
 #undef CUT
+#undef ROUND
     static const OutlineCase cases[] = {
         {"rect", 2162057.0, 1.5, {880000, 450000}, {-800000, -400000}},
         {"trap", 2162057.0, 1.5, {880000, 5450000}, {-800000, 4600000}},
         {"oval", 2162057.0, 1.5, {880000, 10450000}, {-800000, 9600000}},
         {"circle", 2162057.0, 1.5, {880000, 15450000}, {-800000, 14600000}},
-        {"round", 2162057.0, 1.5, {880000, 20450000}, {-800000, 19600000}}
+        {"round", 2162057.0, 1.5, {880000, 20450000}, {-800000, 19600000}},
+        {"custom", 2162057.0, 1.5, {880000, 25450000}, {1100000, 25000000}},
+        {"rect2", 2322743.0, 1.9, {880000, 30450000}, {-950000, 29450000}},
+        {"circle2", 2322743.0, 1.9, {880000, 35450000}, {-950000, 34450000}},
+        {"oval2", 2322743.0, 1.9, {880000, 40450000}, {-950000, 39450000}}
     };
     if (!gt_open(body)) {
         gt_check(false, "open the board with cut pads");
@@ -428,7 +439,9 @@ static void test_unused_one_corner(void)
         SHIFTED("25", "roundrect", " (offset 0.2 0)", SHARP("one5", "top_right"))
         BESIDE("0", "25.95")
         SHIFTED("30", "roundrect", " (offset 0.2 0)", SHARP("one6", "top_right"))
-        BESIDE("0", "31.05");
+        BESIDE("0", "31.05")
+        SHIFTED("35", "roundrect", "", SHARP("one7", "bottom_left")) BESIDE("0.75", "35")
+        SHIFTED("40", "roundrect", "", SHARP("one8", "bottom_right")) BESIDE("0.75", "40");
 #undef ALL_CORNERS
 #undef SHARP
 #undef CUT
@@ -437,7 +450,7 @@ static void test_unused_one_corner(void)
 #undef BESIDE
     static const Kept kept[] = {
         {"one1", "----"}, {"one2", "++++"}, {"one3", "++++"}, {"one4", "----"},
-        {"one5", "++++"}, {"one6", "----"}
+        {"one5", "++++"}, {"one6", "----"}, {"one7", "++++"}, {"one8", "----"}
     };
     check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with a cut corner");
 }
@@ -505,11 +518,14 @@ static void test_unused_unplated(void)
         PAIR("25", "oval (at 0 0) (size 1 2) (drill oval 1 2)", "no_oval")
         PAIR("30", "oval (at 0 0) (size 1.2 2) (drill oval 1 2)", "wide_oval")
         PAIR("35", "oval (at 0 0) (size 1 2.2) (drill oval 1 2)", "high_oval")
-        PAIR("40", "rect (at 0 0) (size 1.4 1.4) (drill 1.6)", "corners");
+        PAIR("40", "rect (at 0 0) (size 1.4 1.4) (drill 1.6)", "corners")
+        PAIR("45", "circle (at 0 0) (size 1.4 1.4) (drill 1.4) (chamfer top_left)", "cut")
+        PAIR("50", "oval (at 0 0) (size 1 2) (drill oval 1 2) (chamfer top_left)", "cut_oval");
 #undef PAIR
     static const char *const expected[][2] = {
         {"ring", "+---"}, {"no_ring", "----"}, {"wide_slot", "----"}, {"high_slot", "+---"},
         {"moved", "+---"}, {"no_oval", "----"}, {"wide_oval", "+---"}, {"high_oval", "+---"},
+        {"cut", "+---"}, {"cut_oval", "+---"},
         {"corners", "+---"}
     };
     if (!gt_open(body)) {
