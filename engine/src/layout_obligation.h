@@ -126,7 +126,8 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split, a slot or
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
- *   Those that overlap are a slot.
+ *   Those that overlap are a slot. Only the two overlapping holes of the two
+ *   vias of a pair are no slot for this pair.
  * - A plane layer has filled copper of all nets together on at least a quarter
  *   of the board. The copper of each net on it is a plane. The reference plane
  *   at a point of a trace is the copper there on the nearest plane layer other
@@ -203,10 +204,11 @@ typedef enum {
      * CP_OBL_DECOUPLING_LOOP_INDUCTANCE, which finds a long connection. */
     CP_OBL_DECOUPLING_PIN_DISTANCE = 0,
     /* nH, max: Inductance of the closed loop from the pin with
-     * CP_OBL_ROLE_SERVES to the capacitor, through it, and back to the nearest
-     * ground pin of the same part. It includes all pads, traces, vias, filled
-     * copper and planes in this loop. A limit for the connection of the
-     * capacitor alone is not a limit for this rule. */
+     * CP_OBL_ROLE_SERVES to the capacitor, through it, and back to the ground
+     * pin of the same part that is nearest to the capacitor. If this part has
+     * no ground pin, the check is incomplete. It includes all pads, traces,
+     * vias, filled copper and planes in this loop. A limit for the connection
+     * of the capacitor alone is not a limit for this rule. */
     CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
     /* mm, max: Distance along the copper from the ground pad of the capacitor
      * to its own ground via. A via belongs to one part only: take all pairs of
@@ -249,12 +251,12 @@ typedef enum {
      * senses on its output net, use CP_OBL_GENERAL_PERSON_CHECK. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
     /* mm, max: Longest straight distance from the copper of an oscillator pad
-     * to the copper of the nearest pin of the chip on the same net. Use
-     * CP_OBL_GENERAL_TRACE_LENGTH for a trace with a detour. The chip is the
-     * part of the objects with CP_OBL_ROLE_SERVES. If the net has no pin of the
-     * chip, because a resistor is in series, use the pin of the chip at the
-     * other end of this resistor. Pads of the ground net, of a supply net, and
-     * of a net without another pad do not count. */
+     * to the copper of the nearest pin of the chip on the same net. Always use
+     * it with CP_OBL_GENERAL_TRACE_LENGTH for the same nets, which finds a
+     * detour. The chip is the part of the objects with CP_OBL_ROLE_SERVES. If
+     * the net has no pin of the chip, because a resistor is in series, use the
+     * pin of the chip at the other end of this resistor. Pads of the ground
+     * net, of a supply net, and of a net without another pad do not count. */
     CP_OBL_OSCILLATOR_CHIP_DISTANCE,
     /* count, max: Oscillator parts that are not on the side of the chip. */
     CP_OBL_OSCILLATOR_OTHER_SIDE,
@@ -406,15 +408,19 @@ typedef enum {
      * the current, from the inputs of this obligation only.
      * CP_OBL_INPUT_AMBIENT includes the heat of parts and of other traces. */
     CP_OBL_CURRENT_TEMPERATURE,
-    /* count, min: Vias that connect to filled copper on another layer than the
-     * thermal pad and have their center inside this pad. Always use it with
-     * CP_OBL_HEAT_PLANE_CONTACT, which finds copper that is too small. */
+    /* count, min: Vias that have their center inside the thermal pad and
+     * connect to the area that CP_OBL_HEAT_PLANE_CONTACT measures. If two areas
+     * are equally large, use the one with more vias. It is 0 without such an
+     * area. The note gives the number of vias that reach only other copper.
+     * Always use it with CP_OBL_HEAT_PLANE_CONTACT, which finds an area that is
+     * too small. */
     CP_OBL_HEAT_PAD_VIAS,
     /* mm2, min: Largest connected area of filled copper on one layer, other
      * than that of the thermal pad, that a via in the thermal pad reaches. It
      * is 0 without such a via. Copper behind a neck that is narrower than the
      * smaller side of the thermal pad does not count. The clearance hole of one
-     * via or pin makes no neck. */
+     * via or pin makes no neck, and a spoke at a plated hole of this pad is
+     * also no neck. */
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
@@ -439,8 +445,9 @@ typedef enum {
      * and gives both as evidence. If it cannot, it gives no limit. */
     CP_OBL_HEAT_TEMPERATURE,
     /* mm, max: Straight distance from the copper of the connector pin to the
-     * copper of the pad of the protection part. Use CP_OBL_GENERAL_TRACE_LENGTH
-     * for a trace with a detour. */
+     * copper of the pad of the protection part. Always use it with
+     * CP_OBL_GENERAL_TRACE_LENGTH for the same net, which finds a detour. That
+     * length also has the trace after the protection part. */
     CP_OBL_PROTECTION_CONNECTOR_DISTANCE,
     /* count, max: Paths from the connector to the circuit that do not go
      * through the pad of the protection part first. If a branch goes to this
@@ -466,8 +473,10 @@ typedef enum {
      * have count, and those of one side in the half of the area that is nearer
      * to the pads of the other side. The pins with CP_OBL_ROLE_SUBJECT are one
      * side, such as the input, and those with CP_OBL_ROLE_SERVES are the other
-     * one. A ground pin has no side. If the obligation names the part and not
-     * its pins, the check is incomplete. */
+     * one. A ground pin has no side. For a plated pin, a trace or filled copper
+     * of the net of this pin on another layer counts only in the half of the
+     * other side. If the obligation names the part and not its pins, the check
+     * is incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
@@ -476,8 +485,8 @@ typedef enum {
     CP_OBL_ISOLATION_CLEARANCE,
     /* mm, min: Smallest distance along the surface between the two sides. If
      * the smallest groove width of the project is 0 and the path goes around a
-     * slot, the check is incomplete. The note gives the width of the narrowest
-     * slot. */
+     * slot, the check is incomplete. The note gives the groove width that was
+     * used and the width of the narrowest slot. */
     CP_OBL_ISOLATION_CREEPAGE,
     /* count, max: Pieces of copper without a side, on any layer, between the
      * nearest copper of the two sides, along the full barrier. The copper of
@@ -505,11 +514,12 @@ typedef enum {
      * position on the board. The rule does not measure the angle or the side of
      * the board: use CP_OBL_GENERAL_PERSON_CHECK for them. */
     CP_OBL_MECHANICS_LOCK_OFFSET,
-    /* mm, max: Height of the highest part in the area, or 0 without a part.
-     * The area is a rule area with CP_OBL_ROLE_SUBJECT. A part is in it if a
-     * part of its courtyard is, or without a courtyard a part of its pads and
+    /* mm, max: Height of the highest part in the area, or 0 without a part. The
+     * area is a rule area with CP_OBL_ROLE_SUBJECT. A part is in it if a part
+     * of its courtyard is, or without a courtyard a part of its pads and
      * shapes. The area is for the sides of the board that its layers name. A
-     * part in it without a known height counts as skipped. */
+     * part in it without a known height counts as skipped, and also a part with
+     * neither a courtyard nor pads and shapes. */
     CP_OBL_MECHANICS_HEIGHT,
     /* count, max: Pairs of parts with courtyards that overlap on the same side
      * of the board. Without a courtyard, use the pads and all shapes of the
@@ -986,8 +996,10 @@ bool cp_obl_id(uint32_t number, char *out, size_t cap);
 
 /* Prove each decision again, after a load and each round. A decision about an
  * obligation has no proof if the set is not derived. Return the number of
- * decisions that need the proof of an engineer and have none. The acceptance and
- * the waiver of an obligation with a valid removal do not count. */
+ * decisions that need the proof of an engineer and have none. The acceptance
+ * and the waiver of an obligation do not count if its removal has the proof of
+ * an engineer. A removal without this proof does not hide them, because
+ * somebody can change "mandatory" in the file. */
 size_t cp_obl_verify(CpOblSet *set, const struct CpLayoutProfile *profile,
                      const CpOblAuthority *authority);
 
