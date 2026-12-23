@@ -21,7 +21,7 @@ static bool refuse(CpError *error, const char *reason, const char *message, // N
     return false;
 }
 
-static CpMergeAction action_of(uint64_t before, uint64_t after)
+static CpMergeAction action_of(uint64_t before, uint64_t after) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (before == 0U) {
         return CP_MERGE_ADDED;
@@ -50,6 +50,15 @@ static uint64_t value_of(const CpMergeTriple *at, size_t side)
         ? node->essence : node->hash;
 }
 
+static const CpMergeNode *first_node(const CpMergeTriple *at)
+{
+    if (at->node[CP_SIDE_CURRENT] != NULL) {
+        return at->node[CP_SIDE_CURRENT];
+    }
+    return at->node[CP_SIDE_PROPOSED] != NULL ? at->node[CP_SIDE_PROPOSED]
+                                              : at->node[CP_SIDE_BASELINE];
+}
+
 /* Compare one statement and say who changed it. False means that there is no
  * difference that needs an item. */
 static bool compare(const CpMergeWork *work, const CpMergeTriple *at,
@@ -58,16 +67,14 @@ static bool compare(const CpMergeWork *work, const CpMergeTriple *at,
     const uint64_t before = value_of(at, CP_SIDE_BASELINE);
     const uint64_t current = value_of(at, CP_SIDE_CURRENT);
     const uint64_t proposed = value_of(at, CP_SIDE_PROPOSED);
-    const CpMergeNode *node = at->node[CP_SIDE_CURRENT] != NULL
-        ? at->node[CP_SIDE_CURRENT] : (at->node[CP_SIDE_PROPOSED] != NULL
-            ? at->node[CP_SIDE_PROPOSED] : at->node[CP_SIDE_BASELINE]);
+    const CpMergeNode *node = first_node(at);
     const CpMergeObject *object = at->object[CP_SIDE_CURRENT];
+    if (node == NULL || (before == current && before == proposed)) {
+        return false;
+    }
     const bool place = (bool)(node->place
         || node->class_of == (uint8_t)CP_MERGE_GEOMETRY);
     const bool locked = (bool)(object != NULL && object->locked && place);
-    if (before == current && before == proposed) {
-        return false;
-    }
     finding->class_of = (CpMergeClass)node->class_of;
     finding->position_kept = false;
     finding->action = action_of(before, current);
@@ -188,6 +195,20 @@ static void merge_nodes(CpMergeWork *work, const CpMergeTriple *whole,
 
 /* An object that not all files have */
 
+/* A statement about the file with the default is equal to a missing one. */
+static bool is_default(const CpMergeTriple *at)
+{
+    for (size_t i = 0U; i < 3U; ++i) {
+        const CpMergeObject *object = at->object[i];
+        if (object != NULL && (object->definition || !object->named
+                               || object->unique != 0U
+                               || object->hash != 0U)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A symbol of the result needs its definition in one of the files. */
 static void need_definition(CpMergeWork *work, uint64_t library)
 {
@@ -267,7 +288,7 @@ static void merge_rest(CpMergeWork *work, const CpMergeTriple *at)
     for (size_t i = 0U; i < 3U && any == NULL; ++i) {
         any = at->object[i];
     }
-    if (any == NULL) {
+    if (any == NULL || is_default(at)) {
         return;
     }
     CpMergeFinding finding = {source_of(work, at),

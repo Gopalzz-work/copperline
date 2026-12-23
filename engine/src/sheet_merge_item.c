@@ -207,15 +207,16 @@ static void describe(const CpMergeWork *work, const CpMergeTriple *at,
         const CpMergeSide *s = side_of(work, i);
         const CpMergeObject *object = at->object[i];
         const CpMergeNode *node = at->node[i];
-        if (object != NULL) {
-            name_object(s, object, item);
+        if (object == NULL) {
+            continue;
         }
+        name_object(s, object, item);
         if (node != NULL && !at->whole) {
             name_attribute(item->attribute, sizeof item->attribute, s, object,
                            node);
             name_instance(item->instance, sizeof item->instance, s, node);
         }
-        if (node != NULL || (object != NULL && at->whole)) {
+        if (node != NULL || at->whole) {
             copy_line(texts[i], (size_t)CP_MERGE_TEXT_CAP, s,
                       node != NULL ? node->span : object->span);
         }

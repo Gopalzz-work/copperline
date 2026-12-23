@@ -5,7 +5,7 @@
 
 /* The merge of three revisions of a sheet. Each case changes one base text and
  * gives the complete bytes of the result. */
-enum { TEXT_CAP = 65536, RANDOM_RUNS = 400, PARTS = 12, KNOBS = 6 };
+enum { TEXT_CAP = 262144, RANDOM_RUNS = 600, PARTS = 14, KNOBS = 7 };
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMergeList list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -88,7 +88,7 @@ typedef struct {
 static void apply(char *out, const char *text, const Edit edits[2],
                   const char *label)
 {
-    char copy[TEXT_CAP];
+    static char copy[TEXT_CAP];
     (void)snprintf(out, TEXT_CAP, "%s", text);
     for (size_t i = 0U; i < 2U; ++i) {
         if (edits[i].from == NULL) {
@@ -333,6 +333,274 @@ static void test_case(const Case *test)
     check(merge(texts[2], output, texts[2], NULL), test->name, "again");
 }
 
+/* The text with CRLF line ends. */
+static void with_returns(char *out, const char *text)
+{
+    size_t used = 0U;
+    for (size_t i = 0U; text[i] != '\0' && used + 3U < (size_t)TEXT_CAP; ++i) {
+        if (text[i] == '\n') {
+            out[used++] = '\r';
+        }
+        out[used++] = text[i];
+    }
+    out[used] = '\0';
+}
+
+static void test_line_ends(void)
+{
+    static const Edit proposed[2] = {{"\t(sheet\n", R3("Device:R") "\t(sheet\n"},
+                                     {"\"10k\"", "\"22k\""}};
+    apply(texts[0], base, proposed, "line ends");
+    with_returns(texts[1], base);
+    with_returns(texts[2], texts[0]);
+    check(merge(base, texts[1], texts[0], NULL), "line ends", error.reason);
+    check((bool)(strcmp(output, texts[2]) == 0), "line ends", "CRLF");
+    check(merge(texts[1], base, texts[2], NULL), "line ends", error.reason);
+    check((bool)(strcmp(output, texts[0]) == 0), "line ends", "LF");
+}
+
+/* Both sides added the file, so each difference needs a decision. */
+static void test_new_file(void)
+{
+    static const Edit current[2] = {{"\"10k\"", "\"33k\""}, {R2, ""}};
+    static const Edit proposed[2] = {{R1_AT, "\t\t(at 1 2 0)\n"}, {LABEL, ""}};
+    apply(texts[1], base, current, "new file");
+    apply(texts[2], base, proposed, "new file");
+    check(merge("", texts[1], texts[2], NULL), "new file", error.reason);
+    check((bool)(strcmp(output, texts[1]) == 0), "new file", "text");
+    size_t conflicts = 0U;
+    for (size_t i = 0U; i < list.count; ++i) {
+        if (list.items[i].source != CP_MERGE_AGREED) {
+            check(cp_merge_needs_decision(&list.items[i]), "new file",
+                  list.items[i].attribute);
+            conflicts++;
+        }
+    }
+    check((bool)(conflicts == 4U), "new file", "count");
+}
+
+/* KiCad gives a UUID to each object without one. */
+static void test_new_uuids(void)
+{
+    static const Edit without[2] = {
+        {"\t\t(uuid \"" WIRE_ID "\")\n", ""},
+        {"\t\t\t(uuid \"21000000-0000-4000-8000-000000000001\")\n", ""}};
+    static const Edit changed[2] = {{"\"10k\"", "\"22k\""}, {NULL, NULL}};
+    apply(texts[1], base, without, "UUID");
+    apply(texts[2], texts[1], changed, "UUID");
+    apply(texts[3], base, changed, "UUID");
+    check(merge(texts[1], base, texts[2], NULL), "UUID", error.reason);
+    check((bool)(list.count == 1U), "UUID", "count");
+    check((bool)(strcmp(output, texts[3]) == 0), "UUID", "text");
+}
+
+/* A group of positions is one item, and one decision is for all of them. */
+static void test_positions(void)
+{
+    static const Edit both[2] = {{R1_AT, "\t\t(at 1 2 0)\n"},
+                                 {"(at 102 51 0)", "(at 3 4 0)"}};
+    apply(texts[1], base, both, "positions");
+    check(merge(base, texts[1], base, NULL), "positions", error.reason);
+    check((bool)(list.count == 1U), "positions", "count");
+    choices.count = 1U;
+    choices.items[0].decision = CP_MERGE_TAKE;
+    (void)cp_copy(choices.items[0].id, sizeof choices.items[0].id,
+                  list.items[0].id);
+    check(merge(base, texts[1], base, &choices), "positions", error.reason);
+    check((bool)(strcmp(output, base) == 0), "positions", "text");
+}
+
+typedef struct {
+    const char *name;
+    Edit edit;
+    const char *reason;
+} Refusal;
+
+static const Refusal refusals[] = {
+    {"no end", {"\t(embedded_fonts no)\n)", ""}, "malformed_sheet"},
+    {"other root", {"(kicad_sch", "(kicad_pcb"}, "malformed_sheet"},
+    {"words after a group", {"\t\t(unit 1)\n", "\t\t(unit 1) x\n"},
+     "malformed_sheet"},
+    {"list as a keyword", {"\t\t(unit 1)\n", "\t\t((unit 1))\n"},
+     "malformed_sheet"},
+    {"two libraries", {"\t(lib_symbols\n", "\t(lib_symbols)\n\t(lib_symbols\n"},
+     "malformed_sheet"},
+    {"two UUIDs in one object", {"\t\t(unit 1)\n",
+     "\t\t(uuid \"20000000-0000-4000-8000-000000000077\")\n"},
+     "malformed_sheet"},
+    {"one UUID for two objects", {R2_ID, R1_ID}, "ambiguous_identity"},
+    {"one UUID for two kinds", {WIRE_ID, R1_ID}, "ambiguous_identity"},
+    {"one name for two definitions", {DEF_R, DEF_R DEF_R},
+     "ambiguous_identity"},
+    {"two title blocks", {"\t(paper \"A4\")\n",
+     "\t(paper \"A4\")\n\t(title_block)\n"}, "ambiguous_identity"},
+    {"other sheet", {SHEET_ID, "10000000-0000-4000-8000-000000000009"},
+     "other_sheet"},
+    {"other format", {"20250114", "20260101"}, "other_format"}};
+
+static void test_refusals(void)
+{
+    static char many[TEXT_CAP];
+    for (size_t i = 0U; i < sizeof refusals / sizeof refusals[0]; ++i) {
+        const Refusal *test = &refusals[i];
+        const Edit edits[2] = {test->edit, {NULL, NULL}};
+        apply(texts[1], base, edits, test->name);
+        check((bool)!merge(base, texts[1], base, NULL), test->name, "current");
+        check(cp_text_is(error.reason, test->reason), test->name,
+              error.reason);
+        check((bool)!merge(base, base, texts[1], NULL), test->name,
+              "proposed");
+        check(cp_text_is(error.reason, test->reason), test->name,
+              error.reason);
+    }
+    /* One symbol with too many statements. */
+    size_t used = (size_t)snprintf(many, sizeof many,
+        "(kicad_sch (version 1) (lib_symbols) (symbol");
+    for (size_t i = 0U; i <= (size_t)CP_MERGE_OBJECT_ATTRIBUTES; ++i) {
+        used += (size_t)snprintf(&many[used], sizeof many - used, " (a%zu)",
+                                 i);
+    }
+    (void)snprintf(&many[used], sizeof many - used, "))");
+    check((bool)!merge(many, many, many, NULL), "limit", "statements");
+    check(cp_text_is(error.reason, "limit_exceeded"), "limit", error.reason);
+}
+
+/* Random edits. A sheet is a table of numbers: 0 is the baseline. */
+
+typedef struct {
+    unsigned knob[PARTS][KNOBS];
+    /* The form in which another program writes the same statements. */
+    bool resaved;
+} Model;
+
+enum { HAS_PART = 0, HAS_FIELD = 6 };
+
+static unsigned next_random(void)
+{
+    static unsigned state = 20260717U;
+    state = state * 1664525U + 1013904223U;
+    return state >> 8U;
+}
+
+static size_t add(char *out, size_t used, const char *text)
+{
+    const size_t length = strlen(text);
+    if (used + length < (size_t)TEXT_CAP) {
+        (void)memcpy(&out[used], text, length + 1U);
+    }
+    return used + length;
+}
+
+static size_t render_part(char *out, size_t used, const Model *m, size_t part)
+{
+    char text[1024];
+    const unsigned *k = m->knob[part];
+    (void)snprintf(text, sizeof text,
+        "\t(symbol\n\t\t(lib_id \"Device:R\")\n\t\t(at %zu%s %u 0)\n%s"
+        "\t\t(dnp %s)\n\t\t(uuid \"60000000-0000-4000-8000-%012zu\")\n"
+        "\t\t(property \"Reference\" \"R%zu\"\n\t\t)\n"
+        "\t\t(property \"Value\" \"%uk\"\n\t\t\t(at %u 1 0)\n\t\t)\n",
+        part, m->resaved ? ".00" : "", k[1], m->resaved
+            ? "\t\t(exclude_from_sim no)\n\t\t(in_bom yes)\n" : "",
+        k[2] % 2U == 0U ? "no" : "yes", part, part, k[3], k[4]);
+    used = add(out, used, text);
+    if (k[HAS_FIELD] != 0U) {
+        (void)snprintf(text, sizeof text,
+            "\t\t(property \"Extra\" \"%u\"\n\t\t)\n", k[HAS_FIELD]);
+        used = add(out, used, text);
+    }
+    (void)snprintf(text, sizeof text,
+        "\t\t(instances\n\t\t\t(project \"p\"\n\t\t\t\t(path \"/x\"\n"
+        "\t\t\t\t\t(reference \"R%zu%u\")\n\t\t\t\t)\n\t\t\t)\n"
+        "\t\t)\n\t)\n", part, k[5]);
+    return add(out, used, text);
+}
+
+/* The last parts are new, so 0 means that they are absent. */
+static bool has_part(const Model *m, size_t part)
+{
+    return (bool)((m->knob[part][HAS_PART] == 0U) == (part + 4U < PARTS));
+}
+
+static void render(char *out, const Model *m)
+{
+    size_t used = add(out, 0U, "(kicad_sch\n\t(version 1)\n"
+        "\t(uuid \"" SHEET_ID "\")\n\t(lib_symbols\n" DEF_R "\t)\n");
+    for (size_t i = 0U; i < (size_t)PARTS; ++i) {
+        used = has_part(m, i) ? render_part(out, used, m, i) : used;
+    }
+    (void)add(out, used, "\t(embedded_fonts no)\n)\n");
+}
+
+/* Give each statement to one side. A removed or new part has one owner. */
+static void edit_models(Model *person, Model *first, Model *both, Model *all)
+{
+    for (size_t part = 0U; part < (size_t)PARTS; ++part) {
+        const bool last = (bool)(part + 4U >= (size_t)PARTS);
+        const unsigned owner = next_random() % 8U;
+        for (size_t k = 0U; k < (size_t)KNOBS; ++k) {
+            const unsigned value = k == (size_t)HAS_PART ? 1U
+                : 1U + next_random() % 9U;
+            unsigned side = next_random() % 6U;
+            const bool whole = (bool)(owner < 3U || last);
+            side = whole ? (last ? (part + 2U < (size_t)PARTS ? 0U : 2U)
+                                 : owner) : side;
+            if (side > 2U || (k == (size_t)HAS_PART) != (whole && k == 0U)
+                || (whole && !last && k != 0U)) {
+                continue;
+            }
+            all->knob[part][k] = value;
+            person->knob[part][k] = side == 0U ? value : 0U;
+            first->knob[part][k] = side == 1U ? value : 0U;
+            both->knob[part][k] = side == 0U ? 0U : value;
+        }
+    }
+}
+
+/* The result has all edits, also when the proposal comes in two steps. */
+static void test_random(void)
+{
+    static const Model empty;
+    static char start[TEXT_CAP];
+    static char step[TEXT_CAP];
+    char label[32];
+    size_t changes = 0U;
+    for (unsigned run = 0U; run < (unsigned)RANDOM_RUNS; ++run) {
+        Model person = empty;
+        Model first = empty;
+        Model both = empty;
+        Model all = empty;
+        (void)snprintf(label, sizeof label, "random %u", run);
+        edit_models(&person, &first, &both, &all);
+        person.resaved = (bool)(run % 2U == 1U);
+        render(start, &empty);
+        render(texts[0], &person);
+        render(texts[1], &first);
+        render(texts[2], &both);
+        render(texts[3], &all);
+        check(merge(start, texts[0], start, NULL), label, error.reason);
+        check((bool)(strcmp(output, texts[0]) == 0), label, "no proposal");
+        check(merge(start, start, texts[2], NULL), label, error.reason);
+        check((bool)(strcmp(output, texts[2]) == 0), label, "no person");
+        check(merge(start, texts[0], texts[2], NULL), label, error.reason);
+        for (size_t i = 0U; i < list.count; ++i) {
+            check((bool)(list.items[i].source != CP_MERGE_CONFLICT), label,
+                  "conflict");
+        }
+        changes += list.count;
+        (void)strcpy(step, output);
+        check((bool)(person.resaved || strcmp(step, texts[3]) == 0), label,
+              "all edits");
+        check(merge(texts[3], step, texts[3], NULL), label, error.reason);
+        check((bool)(list.count == 0U), label, "meaning");
+        check(merge(start, texts[0], texts[1], NULL), label, error.reason);
+        (void)strcpy(texts[3], output);
+        check(merge(texts[1], texts[3], texts[2], NULL), label, error.reason);
+        check((bool)(strcmp(output, step) == 0), label, "two steps");
+    }
+    check((bool)(changes > (size_t)RANDOM_RUNS * 20U), "random", "changes");
+}
+
 static void show_items(void)
 {
     for (size_t i = 0U; i < list.count; ++i) {
@@ -358,8 +626,8 @@ static bool load(const char *path, char *out)
     return (bool)(fclose(file) == 0);
 }
 
-/* With three files, show the changes and write the result to the output. */
-static int merge_files(char **paths)
+/* With three files, show the changes. A fourth name gets the result. */
+static int merge_files(char **paths, const char *result)
 {
     for (size_t i = 0U; i < 3U; ++i) {
         if (!load(paths[i], texts[i])) {
@@ -371,17 +639,29 @@ static int merge_files(char **paths)
         return 1;
     }
     show_items();
+    if (result != NULL) {
+        FILE *file = fopen(result, "wb");
+        if (file == NULL || fputs(output, file) < 0 || fclose(file) != 0) {
+            return 2;
+        }
+    }
     return strcmp(output, texts[1]) == 0 ? 0 : 3;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 4) {
-        return merge_files(&argv[1]);
+    if (argc == 4 || argc == 5) {
+        return merge_files(&argv[1], argc == 5 ? argv[4] : NULL);
     }
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         test_case(&cases[i]);
     }
+    test_line_ends();
+    test_new_file();
+    test_new_uuids();
+    test_positions();
+    test_refusals();
+    test_random();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failures\n", failures);
     }

@@ -216,15 +216,24 @@ static bool is_empty_text(const CpMergeSide *s, const CpMergeNode *node)
 {
     CpMergeSpan span = {0U, 0U};
     uint64_t hash = 0U;
-    return (bool)(first_word(s, node, &span, &hash) && span.start == span.end);
+    return (bool)(first_word(s, node, &span, &hash)
+                  && (span.start == span.end
+                      || cp_merge_span_is(s, span, "~")));
 }
 
-/* A field without a text is equal to a missing field. */
+/* A field without a text is equal to a missing field. A tilde is the empty
+ * text of earlier KiCad versions. */
 static void hide_values(CpMergeSide *s, const CpMergeObject *object,
                         CpMergeNode *node)
 {
     const CpMergeNode *parent = node->parent < 0 ? NULL
         : &s->nodes[node->parent];
+    if (parent == NULL
+        && node->kind == (uint8_t)CP_NODE_WORDS
+        && cp_merge_span_is(s, object->word, "embedded_fonts")
+        && cp_merge_span_is(s, node->span, "no")) {
+        node->hash = 0U;
+    }
     if (parent == NULL || !is_field(s, parent)) {
         return;
     }
