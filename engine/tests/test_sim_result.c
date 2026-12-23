@@ -403,8 +403,15 @@ static void test_report(void)
     check((bool)(write_report()
                  && strstr(output, "\"verdict\":\"pass\"") != NULL
                  && strstr(output, "\"measured\":{\"value\":3.3") != NULL
-                 && strstr(output, "The supply is ideal.") != NULL), "report",
+                 && strstr(output, "The supply is ideal.") != NULL
+                 && strstr(output, "\"measured_as\":null") != NULL), "report",
           output);
+    check((bool)(cp_copy(report.tests[0].measured_as,
+                         sizeof report.tests[0].measured_as,
+                         "value of the voltage from /OUT to GND")
+                 && write_report()
+                 && strstr(output, "\"measured_as\":\"value of the voltage from /OUT to GND\"")
+                     != NULL), "report", output);
     cp_error_set(&report.error, CP_STATUS_ENV, "environment",
                  "missing_simulator", "No simulator.", "Install it.");
     check((bool)(cp_sim_conclude(&report) == CP_STATUS_ENV && write_report()
