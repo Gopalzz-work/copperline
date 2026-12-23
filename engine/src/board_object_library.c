@@ -25,7 +25,7 @@ typedef struct {
 static bool refuse(CpError *error, const char *message)
 {
     return cp_object_refuse(error, "invalid_footprint", message,
-        "Nothing was changed. Use a footprint that KiCad 10 saved.");
+        "Nothing was changed. Use a footprint that this KiCad version saved.");
 }
 
 static bool incomplete(CpError *error)

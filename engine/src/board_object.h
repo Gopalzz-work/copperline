@@ -471,7 +471,7 @@ typedef struct {
     uint64_t seed;
 } CpObjectReplacement;
 
-/* Check the text of a .kicad_mod file, and write it as KiCad 10 saves it on a
+/* Check the text of a .kicad_mod file, and write it as KiCad saves it on a
  * board with these layers. */
 bool cp_object_library_read(CpObjectText library, const CpObjectLayers *layers, CpText *out,
                             CpError *error);

@@ -24,7 +24,7 @@ typedef struct {
 static bool refuse(CpError *error, const char *reason, const char *message)
 {
     return cp_object_refuse(error, reason, message,
-        "Nothing was changed. Use a footprint that KiCad 10 saved and that has a pad for each connected pad number.");
+        "Nothing was changed. Use a footprint that this KiCad version saved and that has a pad for each connected pad number.");
 }
 
 static bool incomplete(const Builder *builder)
