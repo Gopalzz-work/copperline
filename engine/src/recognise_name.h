@@ -80,7 +80,8 @@ bool cp_rc_name_ground(const char *net);
 typedef enum {
     CP_RC_SUPPLY_NO = 0,
     CP_RC_SUPPLY_SIGNAL, /* It also has the name of a signal: "SW_3V3". */
-    CP_RC_SUPPLY_MAYBE,  /* It also has another word: "3V3_LCD". */
+    CP_RC_SUPPLY_MAYBE,  /* It also has another word: "LCD_3V3". */
+    CP_RC_SUPPLY_FIRST,  /* The voltage is the first word: "3V3_LCD", "VBAT_SW". */
     CP_RC_SUPPLY_YES     /* It has no other word: "+3V3". */
 } CpRcSupplyName;
 

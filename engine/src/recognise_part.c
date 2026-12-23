@@ -207,7 +207,7 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
     uint32_t bits = cp_rc_pad_bits(c, pad);
     char name[CP_NAME_CAP];
     cp_rc_pad_function(c, pad, name);
-    if ((bits & (uint32_t)CP_RC_PIN_SWITCH) != 0U) {
+    if ((bits & ((uint32_t)CP_RC_PIN_SWITCH | (uint32_t)CP_RC_PIN_GROUND)) != 0U) {
         return false;
     }
     if (filtered) {
@@ -215,6 +215,28 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
                       || starts_with(c, cp_rc_pad_of(c, pad)->pin_type, "POWER_"));
     }
     return (bool)((bits & (uint32_t)CP_RC_PIN_SUPPLY) != 0U && !cp_rc_name_has(name, " VS~ "));
+}
+
+/* True for an IC pin that shows that its net is a signal. If the name starts with
+ * the supply, a pin that only switches the IC on or measures the supply is
+ * possible, and also a pin with an unknown name. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool signal_pin(const CpRcCircuit *c, uint32_t pad, CpRcSupplyName named)
+{
+    static const uint32_t power = (uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN
+        | (uint32_t)CP_RC_PIN_POWER_OUT | (uint32_t)CP_RC_PIN_SENSE | (uint32_t)CP_RC_PIN_SENSE_WEAK;
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    char name[CP_NAME_CAP];
+    if (item->function.len == 0U || named != CP_RC_SUPPLY_FIRST) {
+        return (bool)(item->function.len > 0U);
+    }
+    cp_rc_pad_function(c, pad, name);
+    if ((cp_rc_pad_bits(c, pad) & ~power) != 0U) {
+        return true;
+    }
+    return (bool)(!starts_with(c, item->pin_type, "PASSIVE")
+                  && !cp_rc_name_has(name, " EN* UV~ UVLO* OV~ SHDN* NSHDN* ")
+                  && (cp_rc_pad_bits(c, pad) & power) == 0U);
 }
 
 /* A net name can have a voltage and another word: "3V3_LCD" is a supply, but
@@ -233,7 +255,7 @@ static bool supply_by_use(const CpRcCircuit *c, uint32_t net, CpRcSupplyName nam
             return true;
         }
         signal = (bool)(signal || type == CP_RC_PART_CRYSTAL
-                        || (type == CP_RC_PART_IC && item->function.len > 0U)
+                        || (type == CP_RC_PART_IC && signal_pin(c, pad, named))
                         || (type == CP_RC_PART_TRANSISTOR
                             && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GATE) != 0U));
     }

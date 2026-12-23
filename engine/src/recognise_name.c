@@ -212,7 +212,8 @@ static bool entry_matches(const char *word, const char *entry)
 static bool word_in(const char *word, const char *list)
 {
     for (size_t i = 0U; list[i] != '\0'; ++i) {
-        if (list[i] == ' ' && list[i + 1U] != '\0' && entry_matches(word, list + i + 1U)) {
+        if (list[i] == ' ' && list[i + 1U] == word[0] && word[0] != '\0'
+            && entry_matches(word, list + i + 1U)) {
             return true;
         }
     }
@@ -429,11 +430,19 @@ static bool is_voltage(const char *word)
     return (bool)(volts && (word[i] == '\0' || word[i + 1U] == '\0'));
 }
 
-/* Names of a signal that can have its voltage in the name, such as "SW_3V3" or
- * "SPI_CLK_3V3". */
-static bool names_signal(const char *net)
+static bool is_supply_word(const char *word)
 {
-    return cp_rc_name_has(net, " SW~ SWN SWA SWB SWNODE LX~ PH PHASE~ GATE~ G GH~ GL~ HG~ LG~ UG~ HO~ LO~"
+    return (bool)(is_voltage(word)
+                  || word_in(word, " VCC* VDD* VBUS* VBAT* VIN~ VOUT~ VSYS* AVDD* AVCC* DVDD* DVCC* PVDD*"
+                                   " PVCC* PVIN* VPP VEE* VMOT* VM VSUP* VIO VDDIO* VCORE* BATT* V+ VPWR*"
+                                   " HV~ HV+ HVDC* VDC~ DC+ DCBUS* VBB "));
+}
+
+/* A word of a signal that can have its voltage in the name, such as "SW_3V3" or
+ * "SPI_CLK_3V3". */
+static bool is_signal_word(const char *word)
+{
+    return word_in(word, " SW~ SWN SWA SWB SWNODE LX~ PH PHASE~ GATE~ G GH~ GL~ HG~ LG~ UG~ HO~ LO~"
                             " DRV~ BST~ BOOT~ SNB SNUB* CLK* SCLK* SCK* MCLK* BCLK* LRCK* RST* RESET*"
                             " NRST* NRESET* DP~ DM~ DN~ D+ D- DQ* TX* RX* SDA* SCL* MOSI* MISO* SDI~ SDO~"
                             " CS~ SS~ NSS XI~ XO~ XIN* XOUT* XTAL* OSC* GPIO* PWM* CANH CANL IRQ* ");
@@ -446,26 +455,30 @@ CpRcSupplyName cp_rc_name_supply(const char *net)
     size_t len = cp_rc_name_length(net);
     size_t supplies = 0U;
     size_t others = 0U;
+    size_t before = 0U; /* Other words before the first supply word. */
+    bool signal = false;
     if (about_power(net) || cp_rc_name_ground(net)) {
         return CP_RC_SUPPLY_NO;
     }
     for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
-        if (is_voltage(word)
-            || word_in(word, " VCC* VDD* VBUS* VBAT* VIN~ VOUT~ VSYS* AVDD* AVCC* DVDD* DVCC* PVDD*"
-                             " PVCC* PVIN* VPP VEE* VMOT* VM VSUP* VIO VDDIO* VCORE* BATT* V+ VPWR*"
-                             " HV~ HV+ HVDC* VDC~ DC+ DCBUS* VBB ")) {
+        if (is_supply_word(word)) {
             supplies++;
         } else if (!is_digit(word[0])) {
             others++;
+            before += supplies == 0U ? 1U : 0U;
+            signal = (bool)(signal || (supplies == 0U && is_signal_word(word)));
         }
     }
     if (supplies == 0U) {
         return CP_RC_SUPPLY_NO;
     }
-    if (names_signal(net)) {
+    if (others == 0U) {
+        return CP_RC_SUPPLY_YES;
+    }
+    if (signal) {
         return CP_RC_SUPPLY_SIGNAL;
     }
-    return others == 0U ? CP_RC_SUPPLY_YES : CP_RC_SUPPLY_MAYBE;
+    return before == 0U ? CP_RC_SUPPLY_FIRST : CP_RC_SUPPLY_MAYBE;
 }
 
 static const char *polarity_others(const char *name, size_t at, size_t start, bool alone)

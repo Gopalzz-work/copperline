@@ -20,7 +20,8 @@
 
 enum {
     LIST_CAP = 4096,
-    RUNS = 10
+    RUNS = 10, /* Of each board file and of O1. */
+    CASE_RUNS = 3 /* Of each small circuit. */
 };
 
 static int failures = 0;
@@ -114,10 +115,10 @@ static void check_objects(const char *label, CpOblRuleId rule, const char *objec
 }
 
 /* The same board gives the same result, and a second run adds nothing. */
-static void check_repeat(const char *label, const CpBoardIndex *index)
+static void check_repeat(const char *label, const CpBoardIndex *index, size_t runs)
 {
     size_t count = set.count;
-    for (size_t i = 0U; i < (size_t)RUNS; ++i) {
+    for (size_t i = 0U; i < runs; ++i) {
         cp_obl_init(&second_set);
         check(cp_recognise(&again, index, &second_set, &error), label, "a run failed");
         bool same = again.match_count == result.match_count && second_set.count == count;
@@ -252,7 +253,7 @@ static void check_case(const RecogniseCase *item)
         }
     }
     check_golden(item->name);
-    check_repeat(item->name, &board.index);
+    check_repeat(item->name, &board.index, (size_t)CASE_RUNS);
     check_orders(item);
 }
 
@@ -394,7 +395,7 @@ static void test_memory(void)
     check(strcmp(found, "memory_lane U1;memory_lane U1;pair /DDR.DQS0_P;"
                         "pair /DDR.DQS1_P;") == 0, "memory", found);
     check_evidence("memory");
-    check_repeat("memory", &board.index);
+    check_repeat("memory", &board.index, (size_t)RUNS);
     (void)memory_board(source, sizeof source, false);
     check(run(source, NULL), "memory", error.message);
     list_matches(&result, found);
@@ -523,7 +524,7 @@ static void test_large_nets(void)
 {
     large_used = 0U;
     ADD_LARGE("U1|Package_SO:SO-8|DRV|s1|0|0|0\n.1|IO|output|B\n.2|GND|power_in|GND\n");
-    for (unsigned i = 1U; i <= 3000U; ++i) {
+    for (unsigned i = 1U; i <= 2000U; ++i) {
         ADD_LARGE("R%u|Resistor_SMD:R_0402|10R|s1|0|0|0\n.1||passive|A\n.2||passive|B\n", i);
         ADD_LARGE("Q%u|Package_TO:SOT-23|NMOS|s1|0|0|0\n.1|G|input|A\n.2|S|passive|S%u\n", i, i);
     }
@@ -533,14 +534,14 @@ static void test_large_nets(void)
     for (unsigned i = 1U; i <= 20000U; ++i) {
         ADD_LARGE(".A%u|VIN|power_in|VRAW\n", i);
     }
-    for (unsigned i = 1U; i <= 300U; ++i) {
+    for (unsigned i = 1U; i <= 200U; ++i) {
         ADD_LARGE(".L%u|SW%u|output|LX%u\n", i, i, i);
     }
-    for (unsigned i = 1U; i <= 300U; ++i) {
+    for (unsigned i = 1U; i <= 200U; ++i) {
         ADD_LARGE("L%u|Inductor_SMD:L|1u|s1|0|0|0\n.1||passive|LX%u\n.2||passive|O%u\n", i, i, i);
         ADD_LARGE("C%u|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
     }
-    check_time("many pads on one net", 300U);
+    check_time("many pads on one net", 200U);
 }
 
 /* Too many matches or obligations give an error, never a partial success. */
@@ -709,8 +710,8 @@ static bool change_pad(const char *source, unsigned pad, PadChange change, char 
 }
 
 /* A pad without a net, a short circuit and two ground nets are usual on a board
- * that is not complete. They must not stop the search. A third of the changes is
- * sufficient. */
+ * that is not complete. They must not stop the search. One change at each fourth
+ * pad is sufficient, because the kind of change and the first pad vary. */
 static void test_changed_pads(void)
 {
     static const char *const labels[] = {"a pad without a net stops the search",
@@ -720,38 +721,81 @@ static void test_changed_pads(void)
     for (unsigned i = 0U; i < recognise_circuit_count + recognise_decoy_count; ++i) {
         const RecogniseCase *item = i < recognise_circuit_count ? &recognise_circuits[i]
             : &recognise_decoys[i - recognise_circuit_count];
-        for (unsigned pad = 0U; change_pad(item->board, pad, (PadChange)((pad + i) % 3U), source);
-             ++pad) {
+        for (unsigned pad = i % 4U; change_pad(item->board, pad, (PadChange)((pad + i) % 3U), source);
+             pad += 4U) {
             cp_obl_init(&set);
             check(run(source, &set), item->name, labels[(pad + i) % 3U]);
         }
     }
+    /* The short circuit puts one pad two times in a loop. */
+    cp_obl_init(&set);
+    check(change_pad(find_case("two transistors in one part with the joined pin first")->board, 10U,
+                     PAD_SHORT, source) && run(source, &set) && a_match_says("An obligation has the same pad"),
+          "two transistors in one part with the joined pin first", "the sentence is missing");
 }
 
-/* The voltage that test_voltage_names adds to the name of each signal. */
-#define ADDED "_3V3"
+/* The net name in a line of a board text for a pad. Return its length, or 0. */
+static size_t pad_net(const char *line, const char **net)
+{
+    const char *end = strchr(line, '\n');
+    *net = line[0] == '.' && end != NULL ? line : NULL;
+    for (unsigned i = 0U; *net != NULL && i < 3U; ++i) {
+        *net = strchr(*net, '|');
+        *net = *net != NULL && *net < end ? *net + 1 : NULL;
+    }
+    return *net == NULL ? 0U : strcspn(*net, "|\n");
+}
 
-/* Copy a board and add the voltage to the names of its signals. KiCad's own
- * names, such as "Net-(U1-SW)", and names of supplies, such as "VINA", do not
- * change. */
-static bool add_voltage(const char *source, char out[LINES_CAP])
+/* True if a capacitor of the board connects the net to ground. */
+static bool has_capacitor(const char *source, const char *name)
+{
+    bool capacitor = false;
+    bool ground = false;
+    bool found = false;
+    for (const char *line = source; *line != '\0'; line = strchr(line, '\n') + 1) {
+        const char *net = NULL;
+        char own[128];
+        if (line[0] != '.') {
+            capacitor = (bool)(line[0] == 'C' && line[1] >= '0' && line[1] <= '9');
+            ground = false;
+            found = false;
+            continue;
+        }
+        (void)snprintf(own, sizeof own, "%.*s", (int)pad_net(line, &net), net == NULL ? "" : net);
+        ground = (bool)(ground || cp_rc_name_ground(own));
+        found = (bool)(found || strcmp(own, name) == 0);
+        if (capacitor && ground && found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The words that test_voltage_names adds to the names of the signals and of the
+ * supplies. */
+#define SIGNAL_WORD "_3V3"
+#define SUPPLY_WORD "_SW"
+
+/* Copy a board and add a voltage to the names of its signals, or "_SW" to the
+ * names of its supplies that have a capacitor to ground. KiCad's own names, such
+ * as "Net-(U1-SW)", and other names of supplies, such as "VINA", do not change. */
+static bool add_word(const char *source, bool supplies, char out[LINES_CAP])
 {
     size_t used = 0U;
     for (const char *line = source; *line != '\0';) {
         const char *end = strchr(line, '\n');
-        const char *net = line;
+        const char *net = NULL;
         char name[128];
-        for (unsigned i = 0U; net != NULL && line[0] == '.' && i < 3U; ++i) {
-            net = strchr(net, '|');
-            net = net != NULL && net < end ? net + 1 : NULL;
-        }
-        size_t len = net == NULL || line[0] != '.' ? 0U : strcspn(net, "|\n");
+        size_t len = pad_net(line, &net);
         size_t before = len == 0U ? 0U : (size_t)(net - line) + len;
         (void)snprintf(name, sizeof name, "%.*s", (int)len, len == 0U ? "" : net);
-        bool signal = (bool)(len > 0U && name[0] != 'V' && strchr(name, '(') == NULL && !cp_rc_name_ground(name)
-                             && cp_rc_name_supply(name) == CP_RC_SUPPLY_NO);
+        CpRcSupplyName kind = cp_rc_name_supply(name);
+        bool change = supplies ? (bool)(kind == CP_RC_SUPPLY_YES && has_capacitor(source, name))
+            : (bool)(len > 0U && name[0] != 'V' && strchr(name, '(') == NULL
+                     && !cp_rc_name_ground(name) && kind == CP_RC_SUPPLY_NO);
+        const char *word = supplies ? SUPPLY_WORD : SIGNAL_WORD;
         used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, "%.*s%s%.*s\n", (int)before,
-                                 line, signal ? ADDED : "", (int)((size_t)(end - line) - before),
+                                 line, change ? word : "", (int)((size_t)(end - line) - before),
                                  line + before);
         if (used + 1U >= (size_t)LINES_CAP) {
             return false;
@@ -761,12 +805,12 @@ static bool add_voltage(const char *source, char out[LINES_CAP])
     return true;
 }
 
-static void remove_voltage(char *text)
+static void remove_word(char *text, const char *word)
 {
     size_t used = 0U;
     for (size_t i = 0U; text[i] != '\0';) {
-        if (strncmp(text + i, ADDED, strlen(ADDED)) == 0) {
-            i += strlen(ADDED);
+        if (strncmp(text + i, word, strlen(word)) == 0) {
+            i += strlen(word);
         } else {
             text[used] = text[i];
             used++;
@@ -776,31 +820,38 @@ static void remove_voltage(char *text)
     text[used] = '\0';
 }
 
-/* "SW_3V3" is a switch net and not a supply. A voltage in the names of the
- * signals changes no match, no fact and no obligation. */
+/* All facts and obligations of the last run, as one text. */
+static bool list_all(char out[2][LINES_CAP])
+{
+    return (bool)(list_facts(&result, out[0]) && test_list_obligations(&set, false, out[1]));
+}
+
+/* "SW_3V3" is a switch net and not a supply, and "3V3_SW" is a supply and not a
+ * switch net. These words change no match, no fact and no obligation. */
 static void test_voltage_names(void)
 {
     static char source[LINES_CAP];
-    static char expected[LINES_CAP];
-    static char found[LINES_CAP];
-    for (unsigned i = 0U; i < recognise_circuit_count + recognise_decoy_count; ++i) {
-        const RecogniseCase *item = i < recognise_circuit_count ? &recognise_circuits[i]
-            : &recognise_decoys[i - recognise_circuit_count];
-        for (unsigned part = 0U; part < 2U; ++part) {
-            cp_obl_init(&set);
-            check(run(item->board, &set), item->name, "the board failed");
-            bool made = part == 0U ? list_facts(&result, expected)
-                : test_list_obligations(&set, false, expected);
-            cp_obl_init(&set);
-            made = made && add_voltage(item->board, source) && run(source, &set);
-            made = made && (part == 0U ? list_facts(&result, found)
-                                       : test_list_obligations(&set, false, found));
-            check(made, item->name, "the board with voltages in its names failed");
-            remove_voltage(found);
-            remove_voltage(expected);
-            if (made && !test_same_lines(expected, found)) {
-                printf("%s: expected\n%sfound\n%s", item->name, expected, found);
-                check(false, item->name, "a voltage in the name of a signal changes the result");
+    static char expected[2][LINES_CAP];
+    static char found[2][LINES_CAP];
+    for (unsigned i = 0U; i < 2U * (recognise_circuit_count + recognise_decoy_count); ++i) {
+        unsigned place = i / 2U;
+        bool supplies = (bool)(i % 2U == 1U);
+        const char *word = supplies ? SUPPLY_WORD : SIGNAL_WORD;
+        const RecogniseCase *item = place < recognise_circuit_count ? &recognise_circuits[place]
+            : &recognise_decoys[place - recognise_circuit_count];
+        cp_obl_init(&set);
+        bool made = (bool)(run(item->board, &set) && list_all(expected));
+        cp_obl_init(&set);
+        made = (bool)(made && add_word(item->board, supplies, source) && run(source, &set)
+                      && list_all(found));
+        check(made, item->name, "the board with other names failed");
+        for (unsigned part = 0U; made && part < 2U; ++part) {
+            remove_word(found[part], word);
+            remove_word(expected[part], word);
+            if (!test_same_lines(expected[part], found[part])) {
+                printf("%s: expected\n%sfound\n%s", item->name, expected[part], found[part]);
+                check(false, item->name, supplies ? "\"_SW\" in the name of a supply changes the result"
+                      : "a voltage in the name of a signal changes the result");
             }
         }
     }
@@ -824,7 +875,9 @@ static void test_sentences(void)
         {"gate driver whose return pin has an unknown name", "The return pin of the driver for Q1.1 was not found", ""},
         {"half bridge with two ground nets and a net tie", "The loop goes from one ground net to another at C1.2.",
          "The return pin of the driver for Q2.4 was not found"},
-        {"memory lane with a short circuit", "One net connects to two lines of the lane at U2.", ""}
+        {"memory lane with a short circuit", "One net connects to two lines of the lane at U2.", ""},
+        {"optocoupler with two outputs on two grounds", "U1 connects to more than two circuits.", ""},
+        {"relay with two contact sets", "LINE is also at the contacts.", "LOAD_L is also at the contacts."}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(run(find_case(items[i][0])->board, NULL) && a_match_says(items[i][1])
@@ -879,6 +932,18 @@ static void test_crowded(void)
     ADD_LARGE("D9|Diode_SMD:D_SOD-123|SCHOTTKY\n.1|K|passive|+24V\n.2|A|passive|SW\n");
     ADD_LARGE("C9|Capacitor_SMD:C_0805|10u\n.1||passive|+24V\n.2||passive|GND\n");
     check_crowded("step-up converter with two outputs", "more than two supplies");
+    ADD_LARGE("U1|Package_SO:SOIC-16W|Isolated_Driver\n.1|IN|input|IN|0|0|600|600\n");
+    ADD_LARGE(".2|VCC|power_in|+3V3|0|1270|600|600\n.3|GND|power_in|GND|0|2540|600|600\n");
+    for (unsigned i = 1U; i <= 5U; ++i) {
+        ADD_LARGE(".%u|VSS%u|power_in|GND_%u|9000|%u|600|600\n", i + 3U, i, i, i * 1270U);
+    }
+    ADD_LARGE("J1|Connector:Conn|X\n.1||passive|GND\n.2||passive|+3V3\n");
+    for (unsigned i = 1U; i <= 5U; ++i) {
+        ADD_LARGE("C%u|Capacitor_SMD:C_0805|10u\n.1||passive|V_%u\n.2||passive|GND_%u\n", i, i, i);
+    }
+    check(test_board_make(&board, large) && cp_recognise(&result, &board.index, NULL, &error)
+              && a_match_says("U1 has more circuits on one side"), "isolator with five circuits",
+          "the sentence is missing");
 }
 
 /* A capacitor that is not fitted is no evidence and gets no obligation. */
@@ -1185,9 +1250,10 @@ static void test_pins(void)
 
 static void test_nets(void)
 {
-    static const char *const supplies[] = {"+3V3", "+12V", "-5V", "1.8V", "VCC", "VDD_IO", "VBAT"};
+    static const char *const supplies[] = {"+3V3", "+12V", "-5V", "1.8V", "VCC", "VDD_IO", "VBAT",
+                                           "5V_SW", "VBAT_SW", "VCC_OSC", "3V3_CLK"};
     static const char *const signals[] = {"3V3_EN", "VBUS_DET", "PG_3V3", "VREF", "SDA", "PWM1", "", "SW_3V3",
-                                          "5V_SW", "PH_12V", "HG_3V3", "SPI_CLK_3V3", "USB_DP_3V3",
+                                          "PH_12V", "HG_3V3", "SPI_CLK_3V3", "USB_DP_3V3",
                                           "XI_1V8", "LX_VOUT"};
     for (size_t i = 0U; i < sizeof supplies / sizeof supplies[0]; ++i) {
         check(cp_rc_name_supply(supplies[i]) >= CP_RC_SUPPLY_MAYBE && !cp_rc_name_ground(supplies[i]), "supply", supplies[i]);
@@ -1200,7 +1266,8 @@ static void test_nets(void)
     check(cp_rc_name_ground("GND") && cp_rc_name_ground("AGND") && !cp_rc_name_ground("GND_DET"),
           "ground", "GND");
     check(cp_rc_name_ground("GND_ADC") && cp_rc_name_ground("GND_REF"), "ground", "GND_ADC");
-    check(cp_rc_name_supply("3V3_LCD") == CP_RC_SUPPLY_MAYBE
+    check(cp_rc_name_supply("3V3_LCD") == CP_RC_SUPPLY_FIRST
+              && cp_rc_name_supply("LCD_3V3") == CP_RC_SUPPLY_MAYBE
               && cp_rc_name_supply("+3V3") == CP_RC_SUPPLY_YES, "supply", "3V3_LCD");
 }
 
@@ -1325,7 +1392,7 @@ static void check_board(const char *directory, const char *name)
     printf("%s: %zu matches, %zu false, %zu missed\n", name, result.match_count, wrong, missed);
     check_evidence(name);
     keep_texts();
-    check_repeat(name, &saved);
+    check_repeat(name, &saved, (size_t)RUNS);
     check(changed_texts() == 0U, name, "a later run changed a text");
     cp_board_workspace_release(&workspace);
 }

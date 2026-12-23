@@ -290,6 +290,13 @@ static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
     return (bool)(node->diodes > 0U && node->transistors == 0U && (node->to_ground || up));
 }
 
+/* True for a diode that limits the voltage. It has no part in the switching. */
+static bool limits_voltage(const CpRcCircuit *c, uint32_t part)
+{
+    return (bool)(cp_rc_protection_name(c, part)
+                  || cp_rc_part_has(c, part, " ZENER* DZ* ZD~ BZX* BZT* BZV* BZG* BZD* MMSZ* MMBZ* ZMM* 1SMA* 1SMB* "));
+}
+
 /* Look at all pads of the switch net. Return false if the net cannot be a
  * switch node: ground, a net with a capacitor to ground but without a switch pin,
  * or a connector. */
@@ -306,7 +313,7 @@ static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
         if (type == CP_RC_PART_CONNECTOR) {
             return false;
         }
-        if (type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE) {
+        if (type == CP_RC_PART_TRANSISTOR || (type == CP_RC_PART_DIODE && !limits_voltage(c, part))) {
             add_switch_part(c, node, part);
         } else if (type == CP_RC_PART_IC) {
             add_chip_pin(c, node, pad);
@@ -454,9 +461,6 @@ static unsigned judge_node(const CpRcCircuit *c, const SwitchNode *node)
     bool inverting = (bool)(cp_rc_net_class(c, node->out) == CP_RC_NET_GROUND);
     bool diode = (bool)(node->diodes > 0U && (node->to_ground || inverting));
     if (output && (rails || diode) && can_switch(c, node)) {
-        return 2U;
-    }
-    if (output && node->loose != CP_BOARD_NONE && node->diodes > 0U) {
         return 2U;
     }
     bool unknown = (bool)(node->other != CP_BOARD_NONE && node->diodes > 0U && node->to_ground);
@@ -1037,7 +1041,7 @@ static void check_inductor(CpRcCircuit *c, uint32_t part)
         if (best->pin != CP_BOARD_NONE) {
             cp_rc_match_missing(c, "$1 has no capacitor to ground.", cp_rc_item_net(best->out));
         } else if (best->loose != CP_BOARD_NONE) {
-            cp_rc_match_missing(c, "$1 has no pin name, and no diode or transistor is on the net.",
+            cp_rc_match_missing(c, "$1 has no pin name, so nothing shows that it is a switch pin.",
                                 cp_rc_item_pad(best->loose));
         } else {
             cp_rc_match_missing(c, "The name of $1 does not say that it is a switch pin.",
@@ -1073,6 +1077,28 @@ static bool has_converter(const CpRcCircuit *c, uint32_t net)
     return found;
 }
 
+/* True if a transistor has its drain at the rail and its source at the switch
+ * net. If the rail has not the name of a supply, this shows a half bridge: the two
+ * transistors that protect a battery have a common drain. */
+static bool source_follows(const CpRcCircuit *c, const SwitchNode *node)
+{
+    for (size_t i = 0U; i < node->part_count && node->rail != CP_BOARD_NONE; ++i) {
+        const CpBoardFootprint *fp = cp_rc_part_of(c, node->parts[i]);
+        bool source = false;
+        bool drain = false;
+        for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+            uint32_t bits = cp_rc_pad_bits(c, pad);
+            uint32_t net = cp_rc_pad_of(c, pad)->net;
+            source = (bool)(source || (net == node->sw && (bits & (uint32_t)CP_RC_PIN_SOURCE) != 0U));
+            drain = (bool)(drain || (net == node->rail && (bits & (uint32_t)CP_RC_PIN_DRAIN) != 0U));
+        }
+        if (source && drain) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A half bridge without an inductor drives a motor or another load through a
  * connector. Its supply has the same loop with the switched current. */
 static void check_bridge(CpRcCircuit *c, uint32_t net)
@@ -1087,7 +1113,9 @@ static void check_bridge(CpRcCircuit *c, uint32_t net)
             add_switch_part(c, &node, part);
         }
     }
-    if (!node.low_side || cp_rc_net_class(c, node.rail) != CP_RC_NET_SUPPLY || has_converter(c, net)
+    /* The rail has a capacitor to ground. */
+    if (!node.low_side || (cp_rc_net_class(c, node.rail) != CP_RC_NET_SUPPLY && !source_follows(c, &node))
+        || has_converter(c, net)
         || !cp_rc_match_begin(c, CP_RECOG_CONVERTER, CP_BOARD_NONE, net)) {
         return;
     }
@@ -1237,6 +1265,39 @@ static bool back_to_back(const CpRcCircuit *c, const GateDrive *drive, const uin
     return false;
 }
 
+/* True if the driver has no logic input and drives two transistors with one
+ * source net, and nothing else takes current from this net. A controller that
+ * protects a supply has such a pair, with a gate net for each transistor. */
+static bool common_source(const CpRcCircuit *c, const GateDrive *drive, uint32_t source)
+{
+    uint32_t chip = cp_rc_pad_of(c, drive->output)->footprint;
+    uint32_t net = source == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, source)->net;
+    if (!cp_rc_net_real(c, net) || cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL
+        || cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_DRIVE_IN, 0U) != CP_BOARD_NONE) {
+        return false;
+    }
+    bool pair = false;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        if (type != CP_RC_PART_TRANSISTOR && part != chip) {
+            return false;
+        }
+        if (type != CP_RC_PART_TRANSISTOR || part == cp_rc_pad_of(c, source)->footprint) {
+            continue;
+        }
+        uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SOURCE) == 0U || gate == CP_BOARD_NONE
+            || cp_rc_part_pad_on(c, chip, cp_rc_pad_of(c, gate)->net) == CP_BOARD_NONE) {
+            return false;
+        }
+        pair = true;
+    }
+    return pair;
+}
+
 /* True if the driver has its input and its output at the two ends of the
  * transistor, as a controller that replaces a diode. */
 static bool across_driver(const CpRcCircuit *c, uint32_t chip, const uint32_t pads[2])
@@ -1260,17 +1321,25 @@ static bool across_driver(const CpRcCircuit *c, uint32_t chip, const uint32_t pa
     return (bool)(from && to);
 }
 
+/* True if the driver has its switch pin on the net. A capacitor there slows the
+ * edges. */
+static bool driver_switches(const CpRcCircuit *c, const GateDrive *drive, uint32_t net)
+{
+    uint32_t pad = cp_rc_part_pad_on(c, cp_rc_pad_of(c, drive->output)->footprint, net);
+    return (bool)(pad != CP_BOARD_NONE
+                  && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U);
+}
+
 /* A transistor between two supplies is a load switch. Its gate is slow. One end
- * can have a shunt. The output of a hot-swap controller with a "GATE" pin has a
- * capacitor, and its net can have any name. */
+ * can have a shunt. The output has a capacitor to ground, so it does not switch,
+ * and its net can have any name. */
 static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
 {
-    char name[CP_NAME_CAP];
     const uint32_t pads[2] = {gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_SOURCE),
                               gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_DRAIN)};
     size_t supplies = 0U;
     size_t loads = 0U;
-    if (back_to_back(c, drive, pads)
+    if (back_to_back(c, drive, pads) || common_source(c, drive, pads[0])
         || across_driver(c, cp_rc_pad_of(c, drive->output)->footprint, pads)) {
         return true;
     }
@@ -1279,12 +1348,12 @@ static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
         CpRcNetClass type = cp_rc_net_class(c, net);
         if (type == CP_RC_NET_SUPPLY || (type == CP_RC_NET_SIGNAL && shunt_to_supply(c, net))) {
             supplies++;
-        } else if (type == CP_RC_NET_SIGNAL && cp_rc_net_capacitors(c, net) > 0U) {
+        } else if (type == CP_RC_NET_SIGNAL && cp_rc_net_capacitors(c, net) > 0U
+                   && !driver_switches(c, drive, net)) {
             loads++;
         }
     }
-    cp_rc_pad_function(c, drive->output, name);
-    return (bool)(supplies == 2U || (supplies == 1U && loads == 1U && cp_rc_name_starts(name, "GATE")));
+    return (bool)(supplies + loads == 2U && supplies > 0U);
 }
 
 /* A driver can have one output to switch on and another one to switch off, each

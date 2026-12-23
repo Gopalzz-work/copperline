@@ -9,6 +9,9 @@ enum {
     SIDE_PADS_MIN = 4,
     SIDE_PADS_MAX = 64,
     COIL_NET_PADS = 64, /* A net with more pads is not only for a coil. */
+    SIDE_CIRCUITS = 4, /* Circuits on one side of a barrier. */
+    CONTACT_NETS = 8, /* Nets that the sentences of one relay name. */
+    SECOND_CONTACT = 3, /* Other nets of a relay with a second contact set. */
     CROSSING_PARTS = 62, /* With two nets, the 64 objects of an obligation. */
     /* The two rows of an isolation part are at least 2.5 mm apart. */
     SIDE_GAP = 2500000
@@ -302,6 +305,7 @@ typedef struct {
     size_t pads[2];
     bool named;       /* The name or class of an isolation part. */
     bool unnamed;     /* Only its ground pins show that it can isolate. */
+    bool many;        /* A supply with more than two grounds and no clear sides. */
 } Barrier;
 
 /* The names of the common series of optocouplers, digital isolators and
@@ -616,13 +620,15 @@ static bool many_grounds(const CpRcCircuit *c, uint32_t part)
                   && find_grounds(c, part, grounds) > 1U);
 }
 
-/* The part has the name of a supply module. */
+/* The part has the name of a supply module. A module has its transistors and its
+ * inductor inside, so an IC with a switch pin is another converter. */
 static bool supply_name(const CpRcCircuit *c, uint32_t part)
 {
     char value[CP_NAME_CAP];
     CpRcPartClass type = cp_rc_class_of(c, part);
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
     return (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
+                  && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE
                   && (cp_rc_part_has(c, part, " CONVERTER* DCDC* ")
                       || cp_rc_name_contains(value, "DC-DC")
                       || cp_rc_name_contains(value, "DC/DC")));
@@ -637,6 +643,17 @@ static bool find_supply(const CpRcCircuit *c, Barrier *b, bool named)
     b->named = supply;
     b->rule = supply ? SIDES_GROUNDS : b->rule;
     return supply;
+}
+
+/* A supply module with more than two ground nets, such as one with two outputs.
+ * Its rows do not show its sides, so it is only a possible match. */
+static bool find_many(const CpRcCircuit *c, Barrier *b)
+{
+    b->many = (bool)(find_grounds(c, b->part, b->net) > 2U);
+    b->named = b->many;
+    b->unnamed = b->many;
+    b->rule = b->many ? SIDES_GROUNDS : b->rule;
+    return b->many;
 }
 
 /* True if the two rows have the two ground nets, or if there are no two. */
@@ -679,7 +696,7 @@ static bool can_isolate(const CpRcCircuit *c, uint32_t part)
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     CpRcPartClass type = cp_rc_class_of(c, part);
     Barrier b = {part, SIDES_ROWS, 0U, 0U, {CP_BOARD_NONE, CP_BOARD_NONE},
-                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false, false};
+                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false, false, false};
     if (type == CP_RC_PART_RELAY || many_grounds(c, part)) {
         return true;
     }
@@ -739,7 +756,8 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
         return true;
     }
     if (!find_rows(c, b) || !look_at_sides(c, b) || !grounds_apart(c, b)) {
-        return find_supply(c, b, isolated);
+        bool module = (bool)(isolated || supply_name(c, b->part));
+        return (bool)(find_supply(c, b, isolated) || (module && find_many(c, b)));
     }
     uint32_t anode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_ANODE, 0U);
     uint32_t cathode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_CATHODE, 0U);
@@ -819,8 +837,23 @@ static bool conducts(const CpRcCircuit *c, uint32_t part)
                   || !cp_rc_value_ohms(value, &micro) || micro < BRIDGE_MICRO);
 }
 
+/* True if a side of the barrier has more than one ground net, such as the two
+ * outputs of an isolated gate driver. The part does not connect them. */
+static bool several_grounds(const CpRcCircuit *c, const Barrier *b, size_t side)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND && net != b->ground[side]
+            && has_side(c, b, pad) && side_of(c, b, pad) == side) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Join the nets of a part in the table more. The two sides of a barrier stay
- * apart. The table work has only the connections that are sure: not those in a
+ * apart, and also the circuits of a side with more than one ground net. The table work has only the connections that are sure: not those in a
  * part that can be an isolation part. */
 static void join_part(CpRcCircuit *c, uint32_t part)
 {
@@ -836,12 +869,17 @@ static void join_part(CpRcCircuit *c, uint32_t part)
     }
     split = (bool)(split && barrier.rule != SIDES_UNCLEAR && !barrier.unnamed);
     bool sure = (bool)(split || !can_isolate(c, part));
+    bool several[2] = {(bool)(split && several_grounds(c, &barrier, 0U)),
+                       (bool)(split && several_grounds(c, &barrier, 1U))};
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
         if (!cp_rc_net_real(c, net) || (split && !has_side(c, &barrier, fp->first_pad + i))) {
             continue;
         }
         size_t side = split ? side_of(c, &barrier, fp->first_pad + i) : 0U;
+        if (several[side]) {
+            continue;
+        }
         if (first[side] == CP_BOARD_NONE) {
             first[side] = net;
         } else {
@@ -902,12 +940,12 @@ static void add_crossing(Crossing *x, uint32_t part)
 
 /* Two optocouplers and a capacitor between the same two sides are one barrier.
  * The distance between the sides is only correct if all of them have it. */
-static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const Barrier *b, Crossing *x)
+static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const uint32_t nets[2], Crossing *x)
 {
     static const Crossing empty = {0};
     *x = empty;
-    uint32_t first = side_net(c, parent, b->net[0]);
-    uint32_t second = side_net(c, parent, b->net[1]);
+    uint32_t first = side_net(c, parent, nets[0]);
+    uint32_t second = side_net(c, parent, nets[1]);
     bool swap = cp_rc_net_before(c, second, first);
     x->net[0] = swap ? second : first;
     x->net[1] = swap ? first : second;
@@ -929,30 +967,125 @@ static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const Barrier 
     }
 }
 
-static void propose_isolation(CpRcCircuit *c, const Barrier *b)
+/* The circuits of the two sides: one net of each. */
+typedef struct {
+    uint32_t nets[2][SIDE_CIRCUITS];
+    size_t count[2];
+    bool too_many;
+} Circuits;
+
+/* Find the circuits on each side of the barrier: the net that names the side, and
+ * each other ground net that no part connects to it. */
+static void find_circuits(const CpRcCircuit *c, uint32_t *parent, const Barrier *b, Circuits *sides)
 {
-    Crossing x;
-    /* A connector joins its nets, unless it has pins on both sides. */
-    find_crossing(c, separated(c, c->r->wide, b) ? c->r->wide : c->r->more, b, &x);
-    if (x.too_many) {
+    static const Circuits empty = {0};
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    *sides = empty;
+    for (size_t side = 0U; side < 2U; ++side) {
+        sides->nets[side][0] = b->net[side];
+        sides->count[side] = 1U;
+    }
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if (b->rule == SIDES_GROUNDS || !has_side(c, b, pad)
+            || cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
+            continue;
+        }
+        size_t side = side_of(c, b, pad);
+        bool known = false;
+        for (size_t i = 0U; i < sides->count[side]; ++i) {
+            known = (bool)(known || group_of(c, parent, sides->nets[side][i]) == group_of(c, parent, net));
+        }
+        if (!known && sides->count[side] < (size_t)SIDE_CIRCUITS) {
+            sides->nets[side][sides->count[side]] = net;
+            sides->count[side]++;
+        } else if (!known) {
+            sides->too_many = true;
+        }
+    }
+}
+
+/* Propose the obligations between two circuits. */
+static void propose_barrier(CpRcCircuit *c, const Barrier *b, const Crossing *x)
+{
+    if (x->too_many) {
         cp_rc_match_missing(c, "More parts go across the barrier at $1 than one obligation can name.",
                             cp_rc_item_part(b->part));
         return;
     }
     cp_rc_draft_begin(c);
-    for (size_t i = 0U; i < x.count; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x.parts[i]));
+    for (size_t i = 0U; i < x->count; ++i) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->parts[i]));
     }
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x.net[0]));
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x.net[1]));
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x->net[0]));
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x->net[1]));
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CLEARANCE, "The two sides are far apart through air.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CREEPAGE, "The two sides are far apart along the surface.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_BRIDGES, "No copper is between the two sides on any layer.");
+}
+
+/* The contacts of a relay with two or more contact sets can be in different
+ * circuits. The names do not show it, so sentences name the other nets. */
+static void other_contacts(CpRcCircuit *c, const Barrier *b, const Crossing *x)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    uint32_t nets[CONTACT_NETS];
+    size_t count = 0U;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        bool known = (bool)(!has_side(c, b, pad) || side_of(c, b, pad) == 0U
+                            || !cp_rc_net_real(c, net) || net == x->net[0] || net == x->net[1]);
+        for (size_t i = 0U; i < count && !known; ++i) {
+            known = (bool)(nets[i] == net);
+        }
+        if (!known && count < (size_t)CONTACT_NETS) {
+            nets[count] = net;
+            count++;
+        }
+    }
+    for (size_t i = 0U; i < count && count >= (size_t)SECOND_CONTACT; ++i) {
+        cp_rc_match_missing(c, "$1 is also at the contacts. If it belongs to another circuit, no obligation names its barrier.",
+                            cp_rc_item_net(nets[i]));
+    }
+}
+
+/* A ground of the part that its obligation does not name, because the net with
+ * the most pads names a side. */
+static void joined_grounds(CpRcCircuit *c, const Barrier *b, const Crossing *x)
+{
     for (size_t side = 0U; side < 2U; ++side) {
         uint32_t own = b->ground[side];
-        if (own != CP_BOARD_NONE && own != x.net[0] && own != x.net[1]) {
+        if (own != CP_BOARD_NONE && own != x->net[0] && own != x->net[1]) {
             cp_rc_match_missing(c, "A connector or another part joins $1 to another ground, so no obligation names the barrier between them.",
                                 cp_rc_item_net(own));
+        }
+    }
+}
+
+static void propose_isolation(CpRcCircuit *c, const Barrier *b)
+{
+    Circuits sides;
+    Crossing x;
+    /* A connector joins its nets, unless it has pins on both sides. */
+    uint32_t *parent = separated(c, c->r->wide, b) ? c->r->wide : c->r->more;
+    find_circuits(c, parent, b, &sides);
+    if (sides.too_many) {
+        cp_rc_match_missing(c, "$1 has more circuits on one side than its obligations name.",
+                            cp_rc_item_part(b->part));
+    } else if (sides.count[0] + sides.count[1] > 2U) {
+        cp_rc_match_missing(c, "$1 connects to more than two circuits. Each of its obligations names only two of them.",
+                            cp_rc_item_part(b->part));
+    }
+    for (size_t i = 0U; i < sides.count[0] * sides.count[1]; ++i) {
+        const uint32_t nets[2] = {sides.nets[0][i / sides.count[1]],
+                                  sides.nets[1][i % sides.count[1]]};
+        find_crossing(c, parent, nets, &x);
+        propose_barrier(c, b, &x);
+        if (b->rule == SIDES_COIL) {
+            other_contacts(c, b, &x);
+        }
+        if (sides.count[0] + sides.count[1] == 2U) {
+            joined_grounds(c, b, &x);
         }
     }
 }
@@ -997,6 +1130,7 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
         cp_rc_match_possible(c);
         reason = b.rule == SIDES_UNCLEAR ? "Nothing shows which pins of $1 are its coil." : reason;
         reason = b.unnamed ? "The name of $1 does not say that it isolates its two grounds." : reason;
+        reason = b.many ? "$1 has more than two grounds, and its pads do not show its two sides." : reason;
         cp_rc_match_missing(c, reason, item);
         return;
     }
