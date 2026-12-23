@@ -52,7 +52,7 @@ Both indexes come from the connectivity graph of the input. Before publication, 
 
 ## Paper and limits
 
-Copperline first tries one row of blocks on each permitted paper, from A4 to A0. Then it tries more rows. The last choice is labels and no lanes. It does not make a text smaller. The width of a drawing stops at 1 m, because the sheet reader accepts no larger position. A role has as many lines as necessary. A word that is longer than the block continues on the next line.
+Copperline first tries one row of blocks on each permitted paper, from A4 to A0. Then it tries more rows. The last choice is labels and no lanes. It does not make a text smaller. A role has as many lines as necessary. A word that is longer than the block continues on the next line.
 
 | Item | Limit |
 | --- | ---: |

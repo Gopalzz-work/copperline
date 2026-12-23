@@ -15,16 +15,6 @@ enum {
     SPARE = 4 * CP_DRAW_CHARACTER
 };
 
-/* The first element of a cell in each list. The elements of the cells are in
- * the order of the items. */
-typedef struct {
-    size_t item;
-    size_t wire;
-    size_t junction;
-    size_t no_connect;
-    size_t label;
-} Mark;
-
 /* next is the place for the next cell, and low is the end of the row. */
 typedef struct {
     CpDrawing *g;
@@ -34,17 +24,11 @@ typedef struct {
     bool fits;
 } Rows;
 
-static Mark mark_of(const CpLayout *out)
+/* The mark after the cell. The elements of the cells are in the order of the
+ * items. */
+static CpLayoutMark next_cell(const CpLayout *out, const CpLayoutMark *cell)
 {
-    const Mark mark = {out->item_count, out->wire_count, out->junction_count,
-                       out->no_connect_count, out->label_count};
-    return mark;
-}
-
-/* The mark after the cell. */
-static Mark next_cell(const CpLayout *out, const Mark *cell)
-{
-    Mark end = *cell;
+    CpLayoutMark end = *cell;
     while (end.wire < out->wire_count
            && out->wires[end.wire].owner.item == cell->item) {
         end.wire++;
@@ -73,27 +57,23 @@ static void include(CpSchemBox *box, const CpSchemBox *more)
     box->bottom = more->bottom > box->bottom ? more->bottom : box->bottom;
 }
 
-static void include_field(CpSchemBox *box, const CpLayoutItem *item,
-                          int64_t line, const char *text)
+/* The reference and the value, which are in two lines. */
+static void include_fields(CpSchemBox *box, const CpLayoutItem *item,
+                           int64_t width)
 {
-    int64_t y = item->text_y + line * FIELD_STEP;
-    const CpSchemBox field = {item->text_x, y - HALF_FIELD,
-        item->text_x + cp_layout_text_width(text), y + HALF_FIELD};
-    include(box, &field);
+    const CpSchemBox fields = {item->text_x, item->text_y - HALF_FIELD,
+        item->text_x + width, item->text_y + FIELD_STEP + HALF_FIELD};
+    include(box, &fields);
 }
 
-static CpSchemBox cell_box(const CpDrawing *g, const Mark *cell,
-                           const Mark *end)
+static CpSchemBox cell_box(const CpDrawing *g, const CpLayoutMark *cell,
+                           const CpLayoutMark *end)
 {
     const CpLayoutItem *item = &g->out->items[cell->item];
     CpSchemBox box = cp_layout_item_box(g->design, item);
-    if (item->kind == CP_ITEM_UNIT) {
-        const CpSchemComponent *c = &g->design->components[item->index];
-        include_field(&box, item, 0, c->reference);
-        include_field(&box, item, 1, c->value);
-    } else {
-        include_field(&box, item, 1, "PWR_FLAG");
-    }
+    include_fields(&box, item, item->kind == CP_ITEM_UNIT
+        ? cp_layout_field_width(g->design, g->model.sheet, item->index)
+        : cp_layout_text_width("PWR_FLAG"));
     for (size_t i = cell->wire; i < end->wire; ++i) {
         const CpLayoutWire *w = &g->out->wires[i];
         const CpSchemBox from = {w->x1, w->y1, w->x1, w->y1};
@@ -109,43 +89,11 @@ static CpSchemBox cell_box(const CpDrawing *g, const Mark *cell,
     return box;
 }
 
-static void move_point(CpLayoutPoint *point, const CpSchemBox *step)
-{
-    point->x += step->left;
-    point->y += step->top;
-}
-
-/* step has the distance in left and top. */
-static void move_cell(CpLayout *out, const Mark *cell, const Mark *end,
-                      const CpSchemBox *step)
-{
-    CpLayoutItem *item = &out->items[cell->item];
-    item->x += step->left;
-    item->y += step->top;
-    item->text_x += step->left;
-    item->text_y += step->top;
-    for (size_t i = cell->wire; i < end->wire; ++i) {
-        out->wires[i].x1 += step->left;
-        out->wires[i].x2 += step->left;
-        out->wires[i].y1 += step->top;
-        out->wires[i].y2 += step->top;
-    }
-    for (size_t i = cell->junction; i < end->junction; ++i) {
-        move_point(&out->junctions[i], step);
-    }
-    for (size_t i = cell->no_connect; i < end->no_connect; ++i) {
-        move_point(&out->no_connects[i], step);
-    }
-    for (size_t i = cell->label; i < end->label; ++i) {
-        out->labels[i].x += step->left;
-        out->labels[i].y += step->top;
-    }
-}
-
 /* Lists */
 
 /* True if an earlier label of the cell has the net. */
-static bool repeated(const CpLayout *out, const Mark *cell, size_t label)
+static bool repeated(const CpLayout *out, const CpLayoutMark *cell,
+                     size_t label)
 {
     for (size_t i = cell->label; i < label; ++i) {
         if (out->labels[i].net == out->labels[label].net) {
@@ -166,8 +114,9 @@ static const char *reserve(const char *ends, bool measure)
 }
 
 /* The line of one label. It is empty if the net has no other end. */
-static bool list_line(const CpDrawing *g, const Mark *cell, size_t label,
-                      bool measure, char out[CP_DRAW_NOTE_CAP])
+static bool list_line(const CpDrawing *g, const CpLayoutMark *cell,
+                      size_t label, bool measure,
+                      char out[CP_DRAW_NOTE_CAP])
 {
     size_t local = g->out->labels[label].net;
     char ends[CP_DRAW_NOTE_CAP];
@@ -189,7 +138,8 @@ static bool list_line(const CpDrawing *g, const Mark *cell, size_t label,
 
 /* The lines from this label that one text can have. label gets the first one of
  * the next text. */
-static bool list_text(const CpDrawing *g, const Mark *cell, const Mark *end,
+static bool list_text(const CpDrawing *g, const CpLayoutMark *cell,
+                      const CpLayoutMark *end,
                       size_t *label, bool measure, CpLayoutText *out)
 {
     CpText text;
@@ -216,7 +166,8 @@ static bool list_text(const CpDrawing *g, const Mark *cell, const Mark *end,
 }
 
 /* The size of the list below a cell. */
-static bool measure_list(const CpDrawing *g, const Mark *cell, const Mark *end,
+static bool measure_list(const CpDrawing *g, const CpLayoutMark *cell,
+                         const CpLayoutMark *end,
                          CpSchemBox *size)
 {
     size_t label = cell->label;
@@ -237,7 +188,8 @@ static bool measure_list(const CpDrawing *g, const Mark *cell, const Mark *end,
     return true;
 }
 
-static bool draw_list(CpDrawing *g, const Mark *cell, const Mark *end)
+static bool draw_list(CpDrawing *g, const CpLayoutMark *cell,
+                      const CpLayoutMark *end)
 {
     const CpLayoutItem *item = &g->out->items[cell->item];
     const CpSchemBox box = cell_box(g, cell, end);
@@ -285,7 +237,8 @@ static int64_t place_at(int64_t x, int64_t left) // NOLINT(bugprone-easily-swapp
     return left + cp_draw_on_grid(x - left);
 }
 
-static bool put_cell(Rows *rows, const Mark *cell, const Mark *end)
+static bool put_cell(Rows *rows, const CpLayoutMark *cell,
+                     const CpLayoutMark *end)
 {
     CpSchemBox list;
     if (!measure_list(rows->g, cell, end, &list)) {
@@ -299,22 +252,21 @@ static bool put_cell(Rows *rows, const Mark *cell, const Mark *end)
         start_row(rows);
     }
     int64_t left = place_at(rows->x, box.left);
-    const CpSchemBox step = {left - box.left,
-                             cp_draw_on_grid(rows->y - box.top), 0, 0};
-    move_cell(rows->g->out, cell, end, &step);
+    int64_t down = cp_draw_on_grid(rows->y - box.top);
+    cp_layout_shift(rows->g->out, cell, end, left - box.left, down);
     rows->fits = (bool)(rows->fits && left + width <= rows->g->right);
     rows->x = left + width + 2 * PITCH;
-    int64_t low = box.bottom + step.top + CP_LAYOUT_GRID + list.bottom;
+    int64_t low = box.bottom + down + CP_LAYOUT_GRID + list.bottom;
     rows->low = low > rows->low ? low : rows->low;
     return true;
 }
 
-static bool put_cells(Rows *rows, const Mark *first)
+static bool put_cells(Rows *rows, const CpLayoutMark *first)
 {
     const CpLayout *out = rows->g->out;
-    Mark cell = *first;
+    CpLayoutMark cell = *first;
     while (cell.item < out->item_count) {
-        const Mark end = next_cell(out, &cell);
+        const CpLayoutMark end = next_cell(out, &cell);
         if (cell.item > first->item
             && out->items[cell.item].kind != out->items[cell.item - 1U].kind) {
             start_row(rows);
@@ -329,7 +281,7 @@ static bool put_cells(Rows *rows, const Mark *first)
 
 bool cp_draw_parts(CpDrawing *g, bool *fits)
 {
-    const Mark first = mark_of(g->out);
+    const CpLayoutMark first = cp_layout_mark(g->out);
     int64_t bottom = g->cursor;
     if (!cp_layout_parts(g->design, g->model.sheet, g->out, g->cursor, &bottom,
                          g->error)) {
@@ -343,9 +295,9 @@ bool cp_draw_parts(CpDrawing *g, bool *fits)
     g->cursor = g->out->item_count > first.item ? rows.low + 2 * PITCH
                                                 : g->cursor;
     *fits = (bool)(rows.fits && g->cursor <= g->bottom);
-    Mark cell = first;
+    CpLayoutMark cell = first;
     while (*fits && cell.item < g->out->item_count) {
-        const Mark end = next_cell(g->out, &cell);
+        const CpLayoutMark end = next_cell(g->out, &cell);
         if (!draw_list(g, &cell, &end)) {
             return false;
         }

@@ -18,8 +18,7 @@ enum {
     ROLE_CAP = CP_LAYOUT_TEXT_CAP,
     LANE_KINDS = 3,
     NAME_HEIGHT = 2857500, /* The name above a block and the file below it. */
-    TITLE_ROWS = 4,
-    MAX_LENGTH = 1000000000
+    TITLE_ROWS = 4
 };
 
 typedef enum {
@@ -1162,9 +1161,7 @@ static void restart(CpDrawing *g, size_t paper)
     g->note_count = 0U;
     g->too_wide = false;
     g->left = g->out->frame.page.left;
-    /* The sheet reader accepts lengths up to one metre, and A0 is wider. */
-    g->right = g->out->frame.page.right < MAX_LENGTH
-        ? g->out->frame.page.right : MAX_LENGTH;
+    g->right = g->out->frame.page.right;
     g->bottom = g->out->frame.title_block.top;
     g->cursor = g->out->frame.page.top;
 }

@@ -37,7 +37,8 @@ typedef struct {
      * the overview. The first top part is a gate on the root sheet. */
     bool nested;
     /* The second half of the blocks is in the group N, which has the sheets of
-     * M. All top parts are then on the root sheet. */
+     * M. The first two top parts are then on the root sheet, and the others are
+     * in M and in N in turn. */
     bool twin;
     /* The value of each resistor of the overview, or an empty text. */
     char value[32];
@@ -332,12 +333,21 @@ static bool resistor(int b, int p) // NOLINT(bugprone-easily-swappable-parameter
                       && (p > 0 || !board.nested)));
 }
 
+/* The group of a part of the overview or of the root sheet. */
+static const char *top_group(int p)
+{
+    if (!board.nested || p == 0 || (board.twin && p == 1)) {
+        return "root";
+    }
+    return board.twin && p % 2 != 0 ? "n" : "m";
+}
+
 static void add_part(int b, int p) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const int *nets = b == ROOT ? board.top_nets[p] : board.nets[b][p];
     LINE(&circuit, "{\"type\":\"source_component\",\"source_component_id\":\"c%d_%d\",\"name\":\"X%d\",\"ftype\":\"simple_chip\",\"source_group_id\":\"%s%d\"}",
-         b, p, p + 1, b == ROOT ? board.nested && !board.twin && p > 0 ? "m" : "root"
-                                   : "g",
+         b, p, b == ROOT && board.twin && p > 1 ? p / 2 + 2 : p + 1,
+         b == ROOT ? top_group(p) : "g",
          b);
     LINE(&components, "{\"component\":\"c%d_%d\",\"part\":\"%s\"%s%s%s,\"fitted\":true}",
          b, p, resistor(b, p) ? "resistor" : "gate",
@@ -1081,7 +1091,7 @@ static void test_wide_parts(TestState *state)
         int64_t x = harness.layout.items[i].x;
         right = x > right ? x : right;
     }
-    check_cond(state, (bool)(right > 800000000 && right < 1000000000),
+    check_cond(state, (bool)(right > 1000000000),
                "width of the parts");
 }
 
@@ -1407,10 +1417,51 @@ static void test_twin_ports(TestState *state)
     }
 }
 
+/* A sheet with several instances has space for the reference of each one. */
+static void test_long_references(TestState *state)
+{
+    CpSchematic *d = &harness.design;
+    clear_board(4, 2);
+    board.nested = true;
+    board.twin = true;
+    board.top = 10;
+    board.top_resistors = true;
+    connect_inside(0, HAS_INPUT, 0);
+    connect_inside(1, HAS_INPUT, 0);
+    connect_outside(0, HAS_INPUT);
+    connect_outside(1, HAS_INPUT);
+    for (int p = 2; p < board.top; ++p) {
+        board.top_nets[p][0] = 1 + p % 2;
+        board.top_nets[p][1] = 30 + p;
+    }
+    check_text(state, run_board(), "", "long references");
+    size_t sheet = d->instances[1].sheet;
+    size_t changed = 0U;
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        CpSchemComponent *part = &d->components[i];
+        char kept[sizeof part->reference];
+        if (d->instances[part->instance].sheet != sheet
+            || part->instance == d->sheets[sheet].first) {
+            continue;
+        }
+        changed++;
+        (void)memcpy(kept, part->reference, sizeof kept);
+        (void)memset(&part->reference[1], '4', 60U);
+        part->reference[61] = '\0';
+        check_cond(state, cp_layout_sheet(d, sheet, &harness.layout,
+                                          &harness.error),
+                   harness.error.error.reason);
+        (void)memcpy(part->reference, kept, sizeof kept);
+        harness.error.error.status = CP_STATUS_OK;
+    }
+    check_cond(state, (bool)(changed == 4U), "parts of the second instance");
+}
+
 /* More labels with notes than the texts of one sheet. */
 static void test_limits(TestState *state)
 {
     clear_board(8, 20);
+    board.paper = "A1";
     int net = 0;
     for (int b = 0; b < 8; ++b) {
         for (int p = 0; p < 20; ++p) {
@@ -1585,6 +1636,7 @@ int main(void)
     test_wide_parts(&state);
     test_moved_zones(&state);
     test_part_rows(&state);
+    test_long_references(&state);
     test_outputs(&state);
     test_twin_ports(&state);
     test_word_names(&state);
