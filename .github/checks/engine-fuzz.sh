@@ -201,7 +201,7 @@ fuzz_mode() {
 }
 
 # Three modes run at a time, because a hosted runner has four processors. One
-# after the other, 45 modes need approximately 26 minutes.
+# after the other, 45 modes need more than 24 minutes.
 running=0
 failed=0
 for mode in "${modes[@]}"; do

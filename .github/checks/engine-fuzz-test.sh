@@ -103,7 +103,8 @@ done
 printf '%s\n' "$(basename "$out_root")" >> "$FUZZ_TEST_STARTS"
 default_dir="$out_root/default"
 mkdir -p "$default_dir/crashes" "$default_dir/hangs"
-if [[ "$mode" == "abort" ]]; then
+if [[ "$mode" == "abort" ||
+      ( "$mode" == last_abort && "$out_root" == */decision-json ) ]]; then
   echo "PROGRAM ABORT : simulated fuzzer abort"
   exit 1
 fi
@@ -237,7 +238,7 @@ done
 # 4. Crash detection remains real: nonzero fuzzer exit, a crash or hang file and
 # nonzero saved_crashes or saved_hangs stats must all fail the run. Only an input
 # that is too slow gives a second start.
-for afl_mode in abort dry_crash slow_always crash_file crash_stat hang_file \
+for afl_mode in abort last_abort dry_crash slow_always crash_file crash_stat hang_file \
     hang_stat no_stats; do
   set +e
   invoke_fuzz "detect-${afl_mode}" GITHUB_ACTIONS=true \
@@ -251,7 +252,7 @@ for afl_mode in abort dry_crash slow_always crash_file crash_stat hang_file \
   [[ ! -e "$case_root/evidence/fuzz/result.json" ]] ||
     fail "crash condition ${afl_mode} wrote result evidence"
   case "$afl_mode" in
-    abort|dry_crash|slow_always)
+    abort|last_abort|dry_crash|slow_always)
       grep -Fq "afl-fuzz failed" "$state_root/run.log" ||
         fail "abort failure message missing: $(tail -n 10 "$state_root/run.log")"
       ;;
