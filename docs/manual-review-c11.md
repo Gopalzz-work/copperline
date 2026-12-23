@@ -11,6 +11,7 @@ Reviewed owned production C11 sources:
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
 - `engine/src/board_*.c` for ticket #53. See [the board reader](#board-reader-ticket-53).
 - `engine/src/view_*.c` and `engine/src/png_write.c` for ticket #59. See [board pictures](#board-pictures-ticket-59).
+- `engine/src/board_index*.c`, `board_inspect*.c` and `board_json.c` for ticket #54. See [the board index](#board-index-ticket-54).
 - Public headers under `engine/include` and internal headers under `engine/src`.
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
@@ -97,6 +98,22 @@ Reviewed files: `png_write.c`, `view_board.c`, `view_canvas.c`, `view_cli.c`, `v
 | Text from a board | `view_say.c` writes `?` for bytes that are not valid UTF-8, for control characters and for marks that change the direction of a text. A name with a letter that has no shape is not drawn and counts as missing. |
 | Suppressions | None. |
 | Evidence | `unit_view` reads each PNG with a separate decoder and compares areas with calculated values. `unit_view_board` writes small boards and has a test for each problem that the first independent review found. `installed_view` compares the picture hashes on each platform. |
+
+## Board index (ticket #54)
+
+Reviewed files: `board_index*.c`, `board_inspect*.c`, `board_json.c`, the changes in `board_workspace.c`, `board_report.c` and `board_cli.c`, and their headers.
+
+| Subject | Review result |
+| --- | --- |
+| Memory | The index uses the one allocation of the board. `cp_board_index_build` first counts all records, then it checks that their arrays fit, and then it stores them. A store function checks its capacity again. If the space is too small, the result is `limit_exceeded`. |
+| Alignment and object types | The start of the index memory is a multiple of 16 bytes, and each array starts at a multiple of 16 bytes. The memory comes from `malloc`, so it takes the type of the stored records. Each array keeps one record type until the next build. |
+| Recursion and loops | A field reader calls the reader of its child list. The depth is fixed by the functions, not by the board. Each loop reads at least one token or visits a counted record. `cp_board_field_skip` counts the open lists and the bytes. |
+| Integer safety | Offsets and record numbers use `uint32_t`. A board has at most 256 MiB, and each record needs at least two bytes of it, so no count can wrap. Sums of coordinates use `int64_t` and are limited to `int32_t`. |
+| Update | The old records after a change move inside their arrays, and their offsets and record numbers change by the same amount. The tests compare the result with a new index, field by field. A change outside the known cases builds a new index. |
+| Floating point | Angles, ratios and the boxes of rotated objects use `double` with `sin`, `cos`, `sqrt` and `ceil` from the C library. Results round to whole nanometres and are checked for the range before the conversion. |
+| Accepted boards only | The index reader expects a board that `cp_board_read` accepted. For other text it stops with an error, and it never reads outside the text. The fuzz mode `board-index` checks this. |
+| Output | Texts from the board are escaped in JSON and cut after 128 bytes, at a character boundary. Pages limit a reply to 3,000 or 16,000 bytes. |
+| Unmeasured copper | Copper without an outline is counted. A later clearance check must refuse a complete result if this count is not 0. |
 
 ## Tools and evidence
 

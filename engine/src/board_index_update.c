@@ -53,13 +53,19 @@ static Array array_of(const CpBoardIndex *index, CpBoardTable table)
     return (size_t)table < sizeof arrays / sizeof arrays[0] ? arrays[table] : none;
 }
 
-/* Move count records from the position from to the position to. */
-static void move_records(Array array, uint32_t from, uint32_t to, uint32_t count)
+typedef struct {
+    uint32_t from;
+    uint32_t to;
+    uint32_t count;
+} Move;
+
+/* Move records to another position in their array. */
+static void move_records(Array array, Move move)
 {
     unsigned char *bytes = array.records;
-    size_t source = (size_t)from * array.size;
-    size_t target = (size_t)to * array.size;
-    size_t total = (size_t)count * array.size;
+    size_t source = (size_t)move.from * array.size;
+    size_t target = (size_t)move.to * array.size;
+    size_t total = (size_t)move.count * array.size;
     if (target > source) {
         for (size_t i = total; i > 0U; --i) {
             bytes[target + i - 1U] = bytes[source + i - 1U];
@@ -288,8 +294,9 @@ static bool make_space(Splice *splice, size_t stop)
     for (int i = 0; i < (int)CP_BOARD_TABLE_CONNECTED; ++i) {
         CpBoardTable table = (CpBoardTable)i;
         uint32_t from = count_of(splice->old_counts, table);
-        move_records(array_of(index, table), from, count_of(splice->new_counts, table),
-                     count_of(index->counts, table) - from);
+        Move move = {from, count_of(splice->new_counts, table),
+                     count_of(index->counts, table) - from};
+        move_records(array_of(index, table), move);
     }
     return true;
 }

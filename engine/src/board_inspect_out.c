@@ -11,12 +11,6 @@ enum {
     LAST_ENTRY_BYTES = 4000
 };
 
-void cp_board_out_string(CpBoardReply *reply, const char *name, const char *value)
-{
-    cp_board_json_field(&reply->json, name);
-    cp_board_json_string(&reply->json, value);
-}
-
 static size_t length(const char *text)
 {
     size_t len = 0U;
@@ -62,7 +56,8 @@ void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value)
 {
     char text[TEXT_CAP];
     copy_text(reply, value, text);
-    cp_board_out_string(reply, name, text);
+    cp_board_json_field(&reply->json, name);
+    cp_board_json_string(&reply->json, text);
 }
 
 void cp_board_out_uint(CpBoardReply *reply, const char *name, uint32_t value)
@@ -195,7 +190,8 @@ void cp_board_out_pad_name(CpBoardReply *reply, const CpBoardPad *pad)
     for (size_t i = 0U; i <= len; ++i) {
         name[dot + 1U + i] = number[i];
     }
-    cp_board_out_string(reply, "pad", name);
+    cp_board_json_field(&reply->json, "pad");
+    cp_board_json_string(&reply->json, name);
 }
 
 void cp_board_page_start(CpBoardReply *reply, CpBoardPage *page, const char *name,

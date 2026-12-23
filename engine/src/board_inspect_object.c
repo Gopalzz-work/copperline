@@ -91,7 +91,8 @@ static void out_pad(CpBoardReply *reply, CpBoardRef ref)
     if (pad->pin_type.len > 0U) {
         cp_board_out_text(reply, "pin_type", pad->pin_type);
     }
-    cp_board_out_string(reply, "type", types[pad->type]);
+    cp_board_json_field(&reply->json, "type");
+    cp_board_json_string(&reply->json, types[pad->type]);
     cp_board_out_position(reply, pad->position);
     cp_board_out_angle(reply, pad->angle);
     if (pad->drill.x > 0) {
@@ -128,7 +129,8 @@ static void out_via(CpBoardReply *reply, CpBoardRef ref)
     open_object(reply, "via");
     cp_board_out_text(reply, "uuid", via->source.uuid);
     cp_board_out_net(reply, via->net);
-    cp_board_out_string(reply, "type", types[via->type]);
+    cp_board_json_field(&reply->json, "type");
+    cp_board_json_string(&reply->json, types[via->type]);
     cp_board_out_position(reply, via->position);
     cp_board_out_int(reply, "diameter_nm", via->size);
     cp_board_out_int(reply, "drill_nm", via->drill);
@@ -176,7 +178,8 @@ static void out_shape(CpBoardReply *reply, const CpBoardShape *shape)
 {
     static const char *const fills[] = {"none", "solid", "hatch"};
     open_object(reply, "shape");
-    cp_board_out_string(reply, "shape", shape_name(shape));
+    cp_board_json_field(&reply->json, "shape");
+    cp_board_json_string(&reply->json, shape_name(shape));
     cp_board_out_text(reply, "uuid", shape->source.uuid);
     if (shape->parent.kind == CP_BOARD_KIND_FOOTPRINT) {
         cp_board_out_part(reply, shape->parent.index);
@@ -184,7 +187,8 @@ static void out_shape(CpBoardReply *reply, const CpBoardShape *shape)
     cp_board_out_net(reply, shape->net);
     cp_board_out_layer(reply, "layer", shape->layer);
     cp_board_out_int(reply, "width_nm", shape->width);
-    cp_board_out_string(reply, "fill", fills[shape->fill]);
+    cp_board_json_field(&reply->json, "fill");
+    cp_board_json_string(&reply->json, fills[shape->fill]);
     cp_board_out_uint(reply, "points", shape->point_count);
     cp_board_out_bool(reply, "locked", shape->locked);
     cp_board_out_box(reply, shape->box);
@@ -229,7 +233,8 @@ void cp_board_out_footprint(CpBoardReply *reply, uint32_t record)
     cp_board_out_text(reply, "value", footprint->value);
     cp_board_out_text(reply, "library_id", footprint->library_id);
     cp_board_out_text(reply, "uuid", footprint->source.uuid);
-    cp_board_out_string(reply, "side", footprint->bottom ? "bottom" : "top");
+    cp_board_json_field(&reply->json, "side");
+    cp_board_json_string(&reply->json, footprint->bottom ? "bottom" : "top");
     cp_board_out_position(reply, footprint->position);
     cp_board_out_angle(reply, footprint->angle);
     cp_board_out_bool(reply, "locked", footprint->locked);
@@ -308,7 +313,8 @@ void cp_board_out_item(CpBoardReply *reply, CpBoardRef ref)
     } else {
         const CpBoardShape *shape = &index->shapes[ref.index];
         open_object(reply, "shape");
-        cp_board_out_string(reply, "shape", shape_name(shape));
+        cp_board_json_field(&reply->json, "shape");
+        cp_board_json_string(&reply->json, shape_name(shape));
         cp_board_out_text(reply, "uuid", shape->source.uuid);
         cp_board_out_layer(reply, "layer", shape->layer);
     }

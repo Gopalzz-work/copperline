@@ -90,10 +90,13 @@ bool cp_board_cli_accepts(int argc, char **argv)
     return false;
 }
 
-static bool value_valid(const char *value)
+/* The name in a question can have each character that KiCad permits, for
+ * example quotes. The JSON writer escapes them. */
+static bool value_valid(const char *value, bool name)
 {
-    return (bool)(cp_printable(value)
-                  && text_length(value, (size_t)CP_PATH_CAP) < (size_t)CP_PATH_CAP);
+    size_t len = text_length(value, (size_t)CP_PATH_CAP);
+    return (bool)(len > 0U && len < (size_t)CP_PATH_CAP
+                  && (name ? cp_utf8_valid(value, len) : cp_printable(value)));
 }
 
 /* Return the slot for the value of a question. A name can start with one
@@ -177,7 +180,7 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
         if (argv[i][0] == '-') {
             i++;
         }
-        if (i >= argc || *slot != NULL || !value_valid(argv[i])
+        if (i >= argc || *slot != NULL || !value_valid(argv[i], (bool)(slot == &args->question.text))
             || !sign_valid(args, slot, argv[i])) {
             args->problem = "A path or option value is missing, repeated or not valid.";
             return;

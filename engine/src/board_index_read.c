@@ -11,20 +11,16 @@ static void read_other(CpBoardBuilder *builder, uint32_t footprint)
     other.type = cp_board_token_text(builder);
     other.footprint = footprint;
     other.layer = (CpBoardLayer)CP_BOARD_NO_LAYER;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            size_t name = cp_board_field_pick(builder, names,
-                                              sizeof names / sizeof names[0]);
-            if (name < 3U) {
-                cp_board_field_text(builder, &other.source.uuid);
-            } else if (name == 3U) {
-                cp_board_field_layer(builder, &other.layer);
-            } else {
-                cp_board_field_skip(builder);
-            }
+    while (cp_board_next_list(builder)) {
+        size_t name = cp_board_field_pick(builder, names,
+                                          sizeof names / sizeof names[0]);
+        if (name < 3U) {
+            cp_board_field_text(builder, &other.source.uuid);
+        } else if (name == 3U) {
+            cp_board_field_layer(builder, &other.layer);
+        } else {
+            cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
     other.source.end = (uint32_t)builder->lexer.pos;
     cp_board_put_other(builder, &other);
@@ -60,15 +56,11 @@ static void read_attributes(CpBoardBuilder *builder, uint32_t *attributes)
         "smd", "through_hole", "board_only", "exclude_from_pos_files",
         "exclude_from_bom", "dnp"
     };
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
+    while (cp_board_next_value(builder)) {
         size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else if (name < sizeof names / sizeof names[0]) {
+        if (name < sizeof names / sizeof names[0]) {
             *attributes |= (uint32_t)1U << name;
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -143,6 +135,13 @@ static void read_footprint_field(CpBoardBuilder *builder, CpBoardFootprint *foot
     }
 }
 
+static void read_child(CpBoardBuilder *builder, CpBoardFootprint *footprint)
+{
+    if (!read_part(builder, footprint)) {
+        read_footprint_field(builder, footprint);
+    }
+}
+
 static void read_footprint(CpBoardBuilder *builder)
 {
     static const CpBoardFootprint empty = {0};
@@ -159,9 +158,7 @@ static void read_footprint(CpBoardBuilder *builder)
     CpBoardField field = cp_board_field_next(builder);
     while (field != CP_BOARD_FIELD_END) {
         if (field == CP_BOARD_FIELD_LIST) {
-            if (!read_part(builder, &footprint)) {
-                read_footprint_field(builder, &footprint);
-            }
+            read_child(builder, &footprint);
         } else if (cp_board_token_is(builder, "locked")) {
             footprint.locked = true;
         } else if (footprint.library_id.len == 0U && !cp_board_token_is(builder, "placed")) {
@@ -247,21 +244,16 @@ uint32_t cp_board_first_record(const CpBoardCounts *before, CpBoardKind kind)
 
 void cp_board_read_items(CpBoardBuilder *builder, size_t stop)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END && !builder->full) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            if (builder->open >= stop) {
-                builder->broken = (bool)(builder->broken || builder->open != stop);
-                return;
-            }
-            CpBoardItem item = {{CP_BOARD_KIND_NONE, 0U}, builder->open, 0U,
-                                builder->counts};
-            item.ref.kind = read_object(builder);
-            item.ref.index = cp_board_first_record(&item.before, item.ref.kind);
-            item.end = (uint32_t)builder->lexer.pos;
-            cp_board_put_item(builder, &item);
+    while (!builder->full && cp_board_next_list(builder)) {
+        if (builder->open >= stop) {
+            builder->broken = (bool)(builder->broken || builder->open != stop);
+            return;
         }
-        field = cp_board_field_next(builder);
+        CpBoardItem item = {{CP_BOARD_KIND_NONE, 0U}, builder->open, 0U, builder->counts};
+        item.ref.kind = read_object(builder);
+        item.ref.index = cp_board_first_record(&item.before, item.ref.kind);
+        item.end = (uint32_t)builder->lexer.pos;
+        cp_board_put_item(builder, &item);
     }
     builder->broken = (bool)(builder->broken || (stop < builder->lexer.len && !builder->full));
 }

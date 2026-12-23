@@ -5,6 +5,7 @@ Copperline reads KiCad board files (`.kicad_pcb`) without a loss. The items of t
 | Question | Section |
 | --- | --- |
 | How do I read, copy or edit a board? | [Commands](#commands) |
+| How do I find a part, pad or net on a board? | [Questions about a board](#questions-about-a-board) |
 | How do I add a KiCad version? | [Add a KiCad version](#add-a-kicad-version) |
 | What does the data file contain? | [Format data](#format-data) |
 | When does a new version need a C change? | [Names and rules in C](#names-and-rules-in-c) |
@@ -15,6 +16,8 @@ Copperline reads KiCad board files (`.kicad_pcb`) without a loss. The items of t
 
 ```text
 copperline inspect <board.kicad_pcb>
+    [--part REF | --pad REF.PAD | --net NAME | --layer NAME | --object UUID
+     | --list parts|nets|layers|zones] [--from N] [--limit N]
 copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb>
     [--edit-track <UUID> --edit-width <MM>]
 ```
@@ -22,6 +25,8 @@ copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb>
 The commands do not need a KiCad installation. They write one JSON document. An existing directory with a name that ends in `.kicad_pcb` is a [project](inspect-cli.md), not a board.
 
 `inspect` checks the complete file and reports its format, its generator, its profile and the number of each object. An old `module` list is counted as a footprint. `skipped_items` names the lists that [KiCad skips](#skipped-items). The schema is `copperline.board-inspect.v1`.
+
+With a question, `inspect` answers [about one object or one list](#questions-about-a-board).
 
 `roundtrip` writes the board to a new file. The new name must end with `.kicad_pcb`, in lowercase letters. Without an edit, the copy has the same bytes as the original. The command never replaces an existing file and never changes the original. The schema is `copperline.board-copy.v1`.
 
@@ -34,6 +39,42 @@ An edit has these steps:
 3. Read the complete result again with the rules of the board format. Refuse the edit if the result has an unknown item, or if more than this object changed.
 4. Write the result to a private directory next to the new file. Read it back and compare it with the original outside the changed number.
 5. Move the file to its new name without replacing a file, and read it back again.
+
+## Questions about a board
+
+A question reads the board, builds an index in memory and writes one JSON document with the schema `copperline.board-query.v1`. All lengths are whole nanometres, and all angles are degrees. Names are compared exactly. A UUID can have capital or small letters.
+
+| Option | Answer |
+| --- | --- |
+| `--part U3` | Position, side, box and attributes of the part, and its pads with their nets |
+| `--pad U3.12` | Position, size, drill, layers and net of each pad with this number |
+| `--net GND` | Number of pads, tracks, vias, zones and shapes, and each of these objects |
+| `--layer F.Cu` | Type of the layer and the number of objects on it. The name of the user is accepted too |
+| `--object <UUID>` | The object with this UUID |
+| `--list parts` | All parts. The other lists are `nets`, `layers` and `zones` |
+
+If the object is not on the board, the command succeeds with `"found": false`. If a UUID or a reference occurs more than one time, `matches` gives the number, and the answer describes the first object.
+
+A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is less than 1,500 tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes.
+
+**Copper on a layer.** KiCad can remove the unused copper of a pad or via from inner layers. `copper_on` lists the layers that always have copper. `copper_if_connected` lists the layers that have copper only if a track or zone connects there. The index does not calculate that connection.
+
+**Not in the index.** Copper texts, tables, barcodes, images, dimensions and hatched shapes have no outline. The index counts them in `unmeasured_copper`, so a clearance check cannot treat such a board as complete.
+
+### The index in C
+
+`board_index.h` is the interface for other engine code. The index is a set of arrays in the one allocation of the board. `cp_board_index_build` reads the board two times: it counts the records, and then it stores them. After an edit, `cp_board_index_update` reads only the changed objects. It builds a new index if the change is in the layer table or in a `net` list, or if there is no space. Both functions give the same index.
+
+### Speed
+
+`.github/checks/board-speed.sh` measures these times. Each open uses a new process and a board that is not in the file cache. The times are 95th percentiles on a cloud machine with an Intel Xeon processor at 2.30 GHz and four cores.
+
+| Board | Size | Open and index | Slowest answer | Proposed limits |
+| --- | --- | --- | --- | --- |
+| Panel with 500 parts, 2,000 pads and 500 nets | 2.3 MB | 31 ms | 0.011 ms | 1 s and 10 ms |
+| KiCad demonstration board with 1,125 parts | 86 MB | 943 ms | 0.049 ms | 5 s and 10 ms |
+
+The command line opens the board for each question. A program that keeps the board open needs only the time of the answer.
 
 ## Add a KiCad version
 
@@ -131,11 +172,12 @@ These names and rules are the same in every supported format. A KiCad version th
 | Subject | In C | File |
 | --- | --- | --- |
 | Header | `version`, `generator`, `generator_version` and the old `host`, at the start of the board. `version` is one whole number. The name of the root list comes from the data and is the same in all formats | `board_read.c` |
+| Index | The names of the parts of pads, vias, zones, shapes and texts, and the layer names with `.Cu`. An item with another name is only a record with a type, UUID and layer | `board_index_*.c` |
 | Track edit | `segment` and `arc` in the board, with one `start`, `end` and `width` | `board_edit.c` |
 | Lengths | Millimetres in the file, whole nanometres in Copperline, and the coordinate limit of 2147483637 nm | `board_number.c` |
 | Text | Lists in parentheses, words, numbers, strings with escapes, comments, the bar token of embedded files, and UTF-8 | `board_lex.c` |
 
-A read-only format uses only the header, length and text rules.
+A read-only format uses only the header, index, length and text rules.
 
 ## Rules and limits
 
@@ -198,4 +240,8 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
 - `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
 - `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
+- `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused copper, memory limits, and 300 random changes with an update and a new index.
+- `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
+- `unit_board_speed`: the speed limits for the panel.
+- Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for 18 of the 19 demonstration boards. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.
