@@ -17,8 +17,9 @@
  * ("project"), a report for a person ("report.json") and the binding
  * ("preview.json"). The binding is written last, so a directory without it is
  * not a complete preview. The digest covers each member below. A command that
- * uses a preview computes each member again from the files and tools, and does
- * not trust the stored text. */
+ * uses a preview computes the digests of the project, of the staged project and
+ * of the report again, and reads the tool again. The baseline, the proposal, the
+ * request and the state are only covered by the digest that the person gives. */
 typedef struct {
     char version[CP_VERSION_CAP];
     char commit[CP_COMMIT_CAP];

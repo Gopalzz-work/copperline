@@ -443,6 +443,134 @@ static void test_definition(void)
           "overruled");
 }
 
+/* Variants of one instance, in the form of KiCad 10.0.8. They have only what is
+ * different from the symbol. */
+#define UNIT "(reference \"R1\")\n\t\t\t\t\t(unit 1)\n"
+#define VARIANT(name, text) "\t\t\t\t\t(variant\n\t\t\t\t\t\t(name \"" name \
+    "\")\n\t\t\t\t\t\t" text "\n\t\t\t\t\t)\n"
+#define VARIANT_FIELD(name, value) "(field\n\t\t\t\t\t\t\t(name \"" name \
+    "\")\n\t\t\t\t\t\t\t(value \"" value "\")\n\t\t\t\t\t\t)"
+
+typedef struct {
+    const char *name;
+    const char *baseline;
+    const char *current;
+    const char *proposed;
+    const char *result;
+    const char *attribute;
+    size_t count;
+    CpMergeSource source;
+    bool decide;
+} VariantCase;
+
+static const VariantCase variants[] = {
+    {"not fitted", "", VARIANT("Low", "(dnp yes)"), "",
+     VARIANT("Low", "(dnp yes)"), "variant Low", 1U, CP_MERGE_CURRENT, true},
+    {"fitted only here", VARIANT("Low", VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", "(dnp no)\n" VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", "(dnp no)\n" VARIANT_FIELD("Note", "a")), "variant Low",
+     1U, CP_MERGE_CURRENT, true},
+    {"fitted again", VARIANT("Low", "(dnp yes)" VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", "(dnp yes)" VARIANT_FIELD("Note", "a")),
+     VARIANT("Low", VARIANT_FIELD("Note", "a")), "variant Low", 1U,
+     CP_MERGE_CURRENT, true},
+    {"not in the list", "", VARIANT("Low", "(in_bom no)"), "",
+     VARIANT("Low", "(in_bom no)"), "variant Low", 1U, CP_MERGE_CURRENT, true},
+    {"not in the simulation", "", VARIANT("Low", "(exclude_from_sim yes)"), "",
+     VARIANT("Low", "(exclude_from_sim yes)"), "variant Low", 1U,
+     CP_MERGE_CURRENT, true},
+    {"no position file", "", VARIANT("Low", "(in_pos_files no)"), "",
+     VARIANT("Low", "(in_pos_files no)"), "variant Low", 1U, CP_MERGE_CURRENT,
+     true},
+    {"value", "", VARIANT("Low", VARIANT_FIELD("Value", "22k")), "",
+     VARIANT("Low", VARIANT_FIELD("Value", "22k")), "variant Low", 1U,
+     CP_MERGE_CURRENT, true},
+    {"note", "", VARIANT("Low", VARIANT_FIELD("Note", "a")), "",
+     VARIANT("Low", VARIANT_FIELD("Note", "a")), "variant Low", 1U,
+     CP_MERGE_CURRENT, false},
+    {"other order", VARIANT("A", "(dnp yes)") VARIANT("B", "(in_bom no)"),
+     VARIANT("B", "(in_bom no)") VARIANT("A", "(dnp yes)"),
+     VARIANT("A", "(dnp yes)") VARIANT("B", "(on_board no)"),
+     VARIANT("B", "(on_board no)") VARIANT("A", "(dnp yes)"), "variant B", 1U,
+     CP_MERGE_PROPOSED, false},
+    {"new first variant", VARIANT("B", "(in_bom no)"),
+     VARIANT("A", "(dnp yes)") VARIANT("B", "(in_bom no)"),
+     VARIANT("B", "(on_board no)"),
+     VARIANT("A", "(dnp yes)") VARIANT("B", "(on_board no)"), "variant A", 2U,
+     CP_MERGE_CURRENT, true},
+    {"conflict", VARIANT("A", "(dnp yes)"), VARIANT("A", "(in_bom no)"),
+     VARIANT("A", "(on_board no)"), VARIANT("A", "(in_bom no)"), "variant A",
+     1U, CP_MERGE_CONFLICT, true}};
+
+static void put_variant(char *out, const char *text, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static char unit[4096];
+    const Edit edits[2] = {{UNIT, unit}, {NULL, NULL}};
+    (void)snprintf(unit, sizeof unit, "%s%s", UNIT, text);
+    apply(out, base, edits, name);
+}
+
+static void test_variants(void)
+{
+    for (size_t i = 0U; i < sizeof variants / sizeof variants[0]; ++i) {
+        const VariantCase *test = &variants[i];
+        static char expected[TEXT_CAP];
+        put_variant(texts[0], test->baseline, test->name);
+        put_variant(texts[1], test->current, test->name);
+        put_variant(texts[2], test->proposed, test->name);
+        put_variant(expected, test->result, test->name);
+        check(merge(texts[0], texts[1], texts[2], NULL), "variant",
+              error.reason);
+        check((bool)(list.count == test->count
+                     && list.items[0].source == test->source
+                     && cp_text_is(list.items[0].attribute, test->attribute)
+                     && cp_merge_needs_decision(&list.items[0])
+                         == test->decide), "variant", test->name);
+        check((bool)(strcmp(output, expected) == 0), "variant", output);
+    }
+}
+
+/* A person decides from the texts of an item, so a difference at each place of
+ * a text of each length must be in them. */
+static void test_long_texts(void)
+{
+    static const char *const ends[3] = {"5 V", "6 V", "7 V"};
+    static char note[3][4096];
+    static const size_t places[] = {0U, 100U, 500U, 507U, 600U, 2000U};
+    enum { PLACES = sizeof places / sizeof places[0], REST = 900 };
+    for (size_t i = 0U; i < 2U * (size_t)PLACES; ++i) {
+        const size_t place = places[i / 2U];
+        for (size_t k = 0U; k < 3U; ++k) {
+            const Edit edits[2] = {{TAIL, note[k]}, {NULL, NULL}};
+            char fill[2100];
+            char rest[REST + 1];
+            memset(fill, 'x', sizeof fill);
+            memset(rest, 'y', sizeof rest);
+            fill[place] = '\0';
+            rest[i % 2U == 0U ? 0 : REST] = '\0';
+            (void)snprintf(note[k], sizeof note[k], "\t(text \"%s\xC2\xB5%s%s\""
+                "\n\t\t(uuid \"60000000-0000-4000-8000-000000000001\")\n\t)\n"
+                TAIL, fill, ends[k], rest);
+            apply(texts[k], base, edits, "long text");
+        }
+        check(merge(texts[0], texts[1], texts[2], NULL), "long text",
+              error.reason);
+        const CpMergeItem *item = &list.items[0];
+        check((bool)(list.count == 1U && strstr(item->baseline, ends[0]) != NULL
+                     && strstr(item->current, ends[1]) != NULL
+                     && strstr(item->proposed, ends[2]) != NULL),
+              "long text", item->current);
+        const bool more = (bool)(i % 2U != 0U);
+        const bool cut = (bool)(place > 500U || (place == 500U && more));
+        check((bool)((strncmp(item->current, "...", 3U) == 0) == cut
+                     && (strcmp(&item->current[strlen(item->current) - 3U],
+                                "...") == 0) == more),
+              "long text", "the mark of a cut text");
+    }
+}
+
 typedef struct {
     const char *name;
     Edit edit;
@@ -696,6 +824,8 @@ int main(int argc, char **argv)
     test_new_uuids();
     test_positions();
     test_definition();
+    test_variants();
+    test_long_texts();
     test_refusals();
     test_random();
     if (failures != 0) {

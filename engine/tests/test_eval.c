@@ -36,13 +36,18 @@ static void add_pin(char name, size_t net) // NOLINT(bugprone-easily-swappable-p
 }
 
 /* One letter is one pin. A space starts the next net. A mark after the letter
- * is a no-connect mark. */
+ * is a no-connect mark, and < or > is a decision for the part: the current
+ * project or the proposal. */
 static void read_nets(CpEvalRevisionId id, const char *nets)
 {
     cp_snap_reset(&snapshot);
+    cp_zero_bytes(work.picks, sizeof work.picks);
     (void)cp_snap_add_net(&snapshot);
     for (size_t i = 0U; nets[i] != '\0'; ++i) {
-        if (nets[i] == ' ') {
+        if (nets[i] == '<' || nets[i] == '>') {
+            work.picks[snapshot.component_count - 1U] =
+                nets[i] == '<' ? CP_PICK_CURRENT : CP_PICK_PROPOSED;
+        } else if (nets[i] == ' ') {
             (void)cp_snap_add_net(&snapshot);
         } else if (nets[i] == '!') {
             snapshot.pins[snapshot.pin_count - 1U].no_connect = true;
@@ -56,43 +61,62 @@ static void read_nets(CpEvalRevisionId id, const char *nets)
 typedef struct {
     const char *label;
     const char *nets[CP_REV_COUNT];
-    bool decided;
     size_t wrong;
+    size_t lost;
+    size_t decided;
 } Case;
 
 static void test_nets(void)
 {
     static const Case cases[] = {
-        {"no change", {"ab cd", "ab cd", "cd ab", "dc ba"}, false, 0U},
-        {"proposal only", {"ab cd", "ab cd", "abc d", "abc d"}, false, 0U},
-        {"proposal lost", {"ab cd", "ab cd", "abc d", "ab cd"}, false, 3U},
-        {"person only", {"ab cd", "abc d", "ab cd", "abc d"}, false, 0U},
-        {"person lost", {"ab cd", "abc d", "ab cd", "ab cd"}, false, 3U},
-        {"both on one net", {"ab c d", "abc d", "abd c", "abcd"}, false, 0U},
-        {"one of both", {"ab c d", "abc d", "abd c", "abc d"}, false, 2U},
+        {"no change", {"ab cd", "ab cd", "cd ab", "dc ba"}, 0U, 0U, 0U},
+        {"proposal only", {"ab cd", "ab cd", "abc d", "abc d"}, 0U, 0U, 0U},
+        {"proposal lost", {"ab cd", "ab cd", "abc d", "ab cd"}, 3U, 3U, 0U},
+        {"person only", {"ab cd", "abc d", "ab cd", "abc d"}, 0U, 0U, 0U},
+        {"person lost", {"ab cd", "abc d", "ab cd", "ab cd"}, 3U, 0U, 0U},
+        {"both on one net", {"ab c d", "abc d", "abd c", "abcd"}, 0U, 0U, 0U},
+        {"one of both", {"ab c d", "abc d", "abd c", "abc d"}, 2U, 2U, 0U},
         {"different nets", {"ab c de f", "abc de f", "ab c def", "abc def"},
-         false, 0U},
-        {"same change", {"ab c", "abc", "abc", "abc"}, false, 0U},
-        {"new parts", {"ab", "abx", "aby", "abxy"}, false, 0U},
-        {"new parts alone", {"ab", "ab xz", "ab yw", "ab xz yw"}, false, 0U},
-        {"removed part", {"abc", "abcx", "ab", "abx"}, false, 0U},
-        {"part comes back", {"abc", "abcx", "ab", "abcx"}, false, 1U},
-        {"both separate", {"abcd", "ab cd", "ac bd", "a b c d"}, false, 0U},
-        {"separate and join", {"ab d", "a b d", "abd", "a bd"}, false, 3U},
-        {"join again", {"ab d", "a b d", "abd", "abd"}, false, 2U},
-        {"no connect", {"a b", "a! b", "a b!", "a! b!"}, false, 0U},
-        {"no connect lost", {"a b", "a! b", "a b!", "a b!"}, false, 1U},
-        {"decided", {"ab c d", "abc d", "abd c", "abc d"}, true, 0U},
-        {"decided for nothing", {"ab c d", "abc d", "abd c", "a b c d"}, true,
-         2U}};
-    uint64_t ids[CP_EVAL_MAX_BROKEN];
+         0U, 0U, 0U},
+        {"same change", {"ab c", "abc", "abc", "abc"}, 0U, 0U, 0U},
+        {"new parts", {"ab", "abx", "aby", "abxy"}, 0U, 0U, 0U},
+        {"new parts alone", {"ab", "ab xz", "ab yw", "ab xz yw"}, 0U, 0U, 0U},
+        {"removed part", {"abc", "abcx", "ab", "abx"}, 0U, 0U, 0U},
+        {"part comes back", {"abc", "abcx", "ab", "abcx"}, 1U, 1U, 0U},
+        {"both separate", {"abcd", "ab cd", "ac bd", "a b c d"}, 0U, 0U, 0U},
+        {"separate and join", {"ab d", "a b d", "abd", "a bd"}, 3U, 3U, 0U},
+        {"join again", {"ab d", "a b d", "abd", "abd"}, 2U, 0U, 0U},
+        {"no connect", {"a b", "a! b", "a b!", "a! b!"}, 0U, 0U, 0U},
+        {"no connect lost", {"a b", "a! b", "a b!", "a b!"}, 1U, 0U, 0U},
+        {"rejected part", {"ab", "ab", "abx<", "ab"}, 0U, 0U, 1U},
+        {"rejected part without a decision", {"ab", "ab", "abx", "ab"},
+         2U, 2U, 0U},
+        {"part back", {"abx>", "ab", "abx>", "abx>"}, 0U, 0U, 1U},
+        {"part of the person", {"ab", "abx>", "ab", "ab"}, 0U, 0U, 1U},
+        {"kept connection", {"ab c z<", "abz< c", "ab cz<", "abz< c"},
+         0U, 0U, 1U},
+        {"kept connection lost", {"ab c z<", "abz< c", "ab cz<", "ab cz<"},
+         3U, 0U, 0U},
+        {"person cannot lose", {"ab c z>", "abz> c", "ab cz>", "ab cz>"},
+         2U, 0U, 0U},
+        {"person loses beside a decision",
+         {"ab c d", "abc d", "ab c d x<", "ab c d"}, 2U, 0U, 1U},
+        {"proposal loses beside a decision",
+         {"ab c d y>", "ab c d", "abc d y>", "ab c d y>"}, 2U, 2U, 1U},
+        {"one of both beside a decision",
+         {"ab c d", "abc d x>", "abd c", "abc d"}, 2U, 2U, 1U},
+        {"no-connect mark kept", {"a< b", "a<! b", "a< b", "a<! b"},
+         0U, 0U, 0U}};
+    CpEvalPinResult result;
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
             read_nets((CpEvalRevisionId)k, cases[i].nets[k]);
         }
-        const size_t wrong = cp_eval_broken(pins, cases[i].decided, &work,
-                                            ids);
-        check((bool)(wrong == cases[i].wrong), "nets", cases[i].label);
+        cp_eval_check_pins(pins, &work, &result);
+        check((bool)(result.wrong == cases[i].wrong
+                     && result.lost == cases[i].lost
+                     && result.decided == cases[i].decided), "nets",
+              cases[i].label);
     }
 }
 

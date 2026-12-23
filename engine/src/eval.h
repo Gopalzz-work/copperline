@@ -81,11 +81,24 @@ typedef struct {
     bool kept;
 } CpEvalLink;
 
+/* What the result follows for one part: both changes together, or only one
+ * side because of a decision of a person about this part. An open conflict
+ * follows the current project. */
+typedef enum {
+    CP_PICK_BOTH = 0,
+    CP_PICK_CURRENT = 1,
+    CP_PICK_PROPOSED = 2
+} CpEvalPick;
+
 /* The net of one pin as a number that does not depend on names or on an order:
- * the sum of one hash for each pin of the net. */
+ * the sum of one hash for each pin of the net. name is the hash of the local
+ * name of the net. */
 typedef struct {
     uint64_t id;
     uint64_t net;
+    uint64_t name;
+    uint64_t net_class;
+    CpEvalPick pick;
     bool no_connect;
 } CpEvalPin;
 
@@ -100,6 +113,8 @@ typedef struct {
     uint64_t net[CP_REV_COUNT];
     bool present[CP_REV_COUNT];
     bool no_connect[CP_REV_COUNT];
+    CpEvalPick pick;
+    bool known;
     bool wrong;
 } CpEvalRow;
 
@@ -113,7 +128,21 @@ typedef struct {
     size_t row_count;
     /* The first pin of the expected net of each pin. */
     size_t group[CP_EVAL_MAX_ROWS];
+    /* The decision about each component of the snapshot. */
+    CpEvalPick picks[CP_SNAP_MAX_COMPONENTS];
 } CpEvalPinWork;
+
+/* The pins of the merged revision that are not on the correct net. */
+typedef struct {
+    size_t wrong;
+    /* Wrong pins that do not have the change of the proposal. */
+    size_t lost;
+    /* Pins that do not have the change of one side, because a person decided
+     * about their part. */
+    size_t decided;
+    uint64_t wrong_ids[CP_EVAL_MAX_BROKEN];
+    uint64_t decided_ids[CP_EVAL_MAX_BROKEN];
+} CpEvalPinResult;
 
 typedef enum {
     CP_EVAL_INCOMPLETE = 0,
@@ -157,15 +186,17 @@ typedef struct {
     CpComparison effect;
     CpEvalLink links[CP_EVAL_MAX_LINKS];
     size_t link_count;
-    /* Pins of the merged project on another net than both changes give. */
-    size_t broken_pins;
+    CpEvalPinResult pin_result;
     char broken[CP_COMPARE_TEXT_CAP];
+    char decided[CP_COMPARE_TEXT_CAP];
     bool person_connections;
     bool proposed_connections;
     /* Differences of the merged project that nobody asked for, and requested
      * ones that it does not have. */
     size_t incidental;
     size_t missing;
+    /* For each item of effect: the request or a decision asks for it. */
+    bool asked[CP_COMPARE_STORED];
     bool compared;
     bool findings_read;
     size_t open_decisions;
@@ -201,18 +232,44 @@ bool cp_eval_edit(CpEval *e);
 /* Stage the merged files, list the items and plan the changes, in
  * eval_merge.c. */
 bool cp_eval_merge(CpEval *e);
+/* The files and parts that the request permits, in eval_scope.c. complete is
+ * true if the change is not only in the statements of a sheet. */
+bool cp_eval_in_scope(const CpEval *e, const char *file, bool complete);
+/* Record one change outside the scope. */
+void cp_eval_outside(CpEval *e, const char *file, const char *reference);
+/* Examine each item, and refuse a proposal with a change outside the scope.
+ * The context has the proposal. */
+bool cp_eval_check_scope(CpEval *e);
+/* True for a sheet. */
+bool cp_eval_is_sheet(const char *file);
+/* True for a record that the generator makes from the plan. */
+bool cp_eval_is_record(const char *file);
+/* True when the person changed this record and the result does not keep it. */
+bool cp_eval_replaces_edit(const CpEval *e, const char *file);
 /* Compare what KiCad reads from each revision, in eval_compare.c. */
 bool cp_eval_compare(CpEval *e);
-/* The connections of a snapshot, sorted by pin. */
+/* The connections of a snapshot, sorted by pin. work->picks has the decision
+ * about each component. */
 void cp_eval_pins(const CpSnapshot *snapshot, CpEvalPinWork *work,
                   CpEvalPins *out);
-/* Count the pins of the merged revision that are not on the net that both
- * changes together give, and list the first ones. Two pins that a side joined
- * must be on one net, and two pins that a side separated must not. With
- * decided, a pin can also be on its net of the current project or of the
- * proposal, because a person decided about the wires. */
-size_t cp_eval_broken(const CpEvalPins pins[CP_REV_COUNT], bool decided,
-                      CpEvalPinWork *work, uint64_t ids[CP_EVAL_MAX_BROKEN]);
+/* The identity of one pin of the snapshot. */
+uint64_t cp_eval_pin_id(const CpSnapshot *snapshot, size_t pin);
+/* Find the pins of the merged revision that are not on the net that both
+ * changes together give. Two pins that a side joined must be on one net, and
+ * two pins that a side separated must not. A pin of a part that a person
+ * decided about must be on the net of the chosen side. All other pins must
+ * have both changes. */
+void cp_eval_check_pins(const CpEvalPins pins[CP_REV_COUNT],
+                        CpEvalPinWork *work, CpEvalPinResult *result);
+/* What the decisions explain, in eval_explain.c. picks has one item for each
+ * component of the snapshot. */
+void cp_eval_pick(const CpEval *e, const CpSnapshot *snapshot,
+                  CpEvalPick *picks);
+/* Count the differences of the result that nobody asked for, and the requested
+ * ones that it does not have. */
+void cp_eval_judge(CpEval *e);
+/* The differences that are not in the list. Notes do not count. */
+size_t cp_eval_omitted(const CpComparison *comparison);
 /* Remove the pairs of a new and a fixed finding that are one finding, in
  * eval_finding.c. */
 void cp_eval_pair_findings(CpComparison *comparison);

@@ -180,8 +180,8 @@ static bool is_container(const Parser *p, const CpSexprToken *word,
     return false;
 }
 
-/* The UUID of a sheet pin comes after its name. */
-static CpKlibStatus find_uuid(const CpSexprReader *reader, CpSexprToken *token)
+CpKlibStatus cp_merge_child(const CpSexprReader *reader, const char *keyword,
+                            CpSexprToken *token)
 {
     CpSexprReader probe = *reader;
     char word[CP_WALK_WORD_CAP];
@@ -189,7 +189,7 @@ static CpKlibStatus find_uuid(const CpSexprReader *reader, CpSexprToken *token)
     CpKlibStatus status = CP_KLIB_OK;
     for (size_t i = 0U; i < probe.max_tokens; ++i) {
         status = cp_walk_child(&probe, word);
-        if (status != CP_KLIB_OK || cp_text_is(word, "uuid")) {
+        if (status != CP_KLIB_OK || cp_text_is(word, keyword)) {
             break;
         }
         status = cp_walk_skip(&probe, depth + 1U);
@@ -197,14 +197,15 @@ static CpKlibStatus find_uuid(const CpSexprReader *reader, CpSexprToken *token)
             break;
         }
     }
-    if (status == CP_KLIB_OK) {
-        return next_word(&probe, token);
-    }
-    if (status != CP_KLIB_END) {
-        return status;
-    }
-    probe = *reader;
-    return next_word(&probe, token);
+    return status == CP_KLIB_OK ? next_word(&probe, token) : status;
+}
+
+/* The UUID of a sheet pin comes after its name. */
+static CpKlibStatus find_uuid(const CpSexprReader *reader, CpSexprToken *token)
+{
+    CpSexprReader probe = *reader;
+    const CpKlibStatus status = cp_merge_child(reader, "uuid", token);
+    return status == CP_KLIB_END ? next_word(&probe, token) : status;
 }
 
 static CpKlibStatus read_name(Parser *p, NameKind kind, CpSexprToken *token)
@@ -261,28 +262,46 @@ static CpKlibStatus open_container(Parser *p, const CpSexprToken *word,
     return CP_KLIB_OK;
 }
 
-/* A statement without nodes. A comment of the title block has a number. */
+/* A comment of the title block has a number, and a variant of an instance has
+ * a name. Another repeated statement is known by its place. */
+static uint64_t group_key(const CpSexprReader *r, const CpSexprToken *word,
+                          CpMergeSpan *name)
+{
+    const uint64_t key = cp_merge_hash_word(r->text, word);
+    CpSexprReader probe = *r;
+    CpSexprToken token;
+    if (cp_sexpr_token_is(r, word, "comment")) {
+        return next_word(&probe, &token) != CP_KLIB_OK ? key
+            : cp_merge_mix(key, cp_merge_hash_word(r->text, &token));
+    }
+    if (cp_sexpr_token_is(r, word, "variant")
+        && cp_merge_child(r, "name", &token) == CP_KLIB_OK) {
+        *name = token_span(&token);
+        return cp_merge_mix(key, cp_merge_hash_word(r->text, &token));
+    }
+    return key;
+}
+
+/* A statement without nodes. */
 static CpKlibStatus read_group(Parser *p, const CpSexprToken *word,
                                size_t start)
 {
     CpSexprReader *r = &p->side->reader;
+    CpMergeSpan known = {0U, 0U};
     const uint64_t name = cp_merge_hash_word(r->text, word);
-    uint64_t key = name;
-    if (cp_sexpr_token_is(r, word, "comment")) {
-        CpSexprReader probe = *r;
-        CpSexprToken token;
-        if (next_word(&probe, &token) == CP_KLIB_OK) {
-            key = cp_merge_mix(key, cp_merge_hash_word(r->text, &token));
-        }
-    }
+    const uint64_t key = group_key(r, word, &known);
     const int index = add_node(p, CP_NODE_GROUP, key, token_span(word));
     if (index < 0) {
         return CP_KLIB_LIMIT;
     }
     CpMergeNode *node = &p->side->nodes[index];
+    node->name = known;
     node->span.start = (uint32_t)start;
     const CpKlibStatus status = cp_merge_hash_group(r, name, &node->hash,
                                                     &node->raw);
+    /* A variant has only what is different from its symbol, so "(dnp no)" in
+     * it is not a default. */
+    node->hash = known.end != 0U ? node->raw : node->hash;
     node->span.end = (uint32_t)r->pos;
     return status;
 }

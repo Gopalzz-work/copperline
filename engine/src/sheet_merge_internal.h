@@ -42,8 +42,8 @@ typedef struct {
     uint64_t raw;
     CpMergeSpan span;
     CpMergeSpan word;
-    /* The name of a property, the number of a pin or the path of an
-     * instance. */
+    /* The name of a property or of a variant, the number of a pin or the path
+     * of an instance. */
     CpMergeSpan name;
     /* The end of the words of a container. A new node goes there or after a
      * node that both files have. */
@@ -175,6 +175,10 @@ CpKlibStatus cp_merge_hash_group(CpSexprReader *reader, uint64_t word,
                                  uint64_t *hash, uint64_t *raw);
 
 /* The index, in sheet_merge_read.c. */
+/* Read the first word of the child group with this keyword. CP_KLIB_END means
+ * that the open group has no such child. The reader does not move. */
+CpKlibStatus cp_merge_child(const CpSexprReader *reader, const char *keyword,
+                            CpSexprToken *token);
 CpKlibStatus cp_merge_read(CpMergeSide *side, const char *text, size_t length);
 /* Give an object without a UUID the identity of an equal object of current.
  * KiCad adds a UUID to each object without one when it saves the file. */

@@ -79,8 +79,9 @@ typedef enum {
 /* One changed attribute, or one object that is only in some revisions. All
  * changed positions and text styles of one object with one source are one item,
  * and its attribute and texts are those of the first one. The
- * texts are the statements of the three revisions. A long text ends with
- * "...". id is a hash of the file, the object, the attribute and the complete
+ * texts are the statements of the three revisions. A text that is too long
+ * shows the part around its first difference, with "..." at each end that is
+ * cut. id is a hash of the file, the object, the attribute and the complete
  * texts, so that a decision is valid only for exactly this difference. */
 typedef struct {
     char id[CP_MERGE_ID_CAP];
