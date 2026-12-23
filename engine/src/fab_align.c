@@ -48,6 +48,8 @@ typedef struct {
 
 typedef struct {
     CpFabWork *work;
+    /* The drill files have holes without plating, and plated holes. */
+    bool drilled[2];
     /* The points with a hole, and those with a pad. */
     Sample holes;
     Sample pads;
@@ -58,7 +60,10 @@ typedef struct {
     bool tried;
     /* An origin puts most points in their pads. */
     bool possible;
-    /* The search used its steps. */
+    /* Another origin leaves fewer points outside of their pads. */
+    bool doubt;
+    /* The search tried the names of the pads, and it used all its steps. */
+    bool named;
     bool ended;
 } Align;
 
@@ -229,11 +234,16 @@ static Range pad_range(const CpFabWork *work, uint32_t object)
     const CpGerberObject *pad = &work->store.objects[object];
     Range range = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     for (uint32_t i = 0U; i < pad->shapes && i < (uint32_t)PAD_SHAPES; ++i) {
-        const CpGerberBox *box = &work->store.shapes[pad->shape + i].box;
-        range.left = box->left < range.left ? box->left : range.left;
-        range.bottom = box->bottom < range.bottom ? box->bottom : range.bottom;
-        range.right = box->right > range.right ? box->right : range.right;
-        range.top = box->top > range.top ? box->top : range.top;
+        const CpGerberShape *shape = &work->store.shapes[pad->shape + i];
+        /* The box has only the points of the shape. A round pad is one point. */
+        int64_t left = (int64_t)shape->box.left - shape->radius;
+        int64_t bottom = (int64_t)shape->box.bottom - shape->radius;
+        int64_t right = (int64_t)shape->box.right + shape->radius;
+        int64_t top = (int64_t)shape->box.top + shape->radius;
+        range.left = left < range.left ? left : range.left;
+        range.bottom = bottom < range.bottom ? bottom : range.bottom;
+        range.right = right > range.right ? right : range.right;
+        range.top = top > range.top ? top : range.top;
     }
     range.left -= (int64_t)CP_FAB_POSITION_NM;
     range.bottom -= (int64_t)CP_FAB_POSITION_NM;
@@ -282,11 +292,13 @@ static Fit pad_of(CpFabWork *work, const CpFabPoint *point, uint32_t *object)
     return best;
 }
 
-/* The copper of a pad with a hole counts only if the files have its name. */
-static bool uses(const CpFabWork *work, const CpFabPoint *point, bool hole)
+/* When a drill file is missing, its holes do not speak against an origin. The copper
+ * of a pad with a hole counts only if the files have its name. */
+static bool uses(const Align *align, const CpFabPoint *point, bool hole)
 {
+    const CpFabWork *work = align->work;
     if (hole) {
-        return (bool)(point->drill > 0 && work->drills.count > 0U);
+        return (bool)(point->drill > 0 && align->drilled[point->plated ? 1 : 0]);
     }
     return point->drill > 0 ? (bool)(first_name(work, point) < work->pad_name_count)
         : (bool)(work->pads.count + work->pad_name_count > 0U);
@@ -361,31 +373,25 @@ static bool count_misses(Align *align, CpGerberPoint origin, Misses *misses)
     size_t least = before ? total(&align->misses) : SIZE_MAX;
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         if (!cp_gerber_step(&work->grid, ORDER_STEPS) || work->grid.steps >= (uint64_t)ALIGN_STEPS) {
-            align->ended = true;
             return false;
         }
         if (total(misses) > least) {
             return false;
         }
         const CpFabPoint *point = &work->netlist.points[i];
-        if (uses(work, point, true)) {
+        if (uses(align, point, true)) {
             add_point(align, i, true, origin, misses);
         }
-        if (uses(work, point, false)) {
+        if (uses(align, point, false)) {
             add_point(align, i, false, origin, misses);
         }
     }
     return (bool)!work->grid.incomplete;
 }
 
-static bool fewer(const Misses *left, const Misses *right)
-{
-    return total(left) == total(right) ? (bool)(left->aside < right->aside)
-        : (bool)(total(left) < total(right));
-}
-
 /* Without a pad, only the holes speak against the origin of the board. Then the
- * drill files can be the wrong ones. */
+ * drill files can be the wrong ones. When as many points agree with both origins,
+ * the middles of the pads can have a common offset, so keep the given one. */
 static bool better(const Align *align, const Misses *misses, bool given)
 {
     bool now = accepted(align, misses, given);
@@ -393,10 +399,14 @@ static bool better(const Align *align, const Misses *misses, bool given)
     if (!align->tried || now != before) {
         return (bool)(!align->tried || now);
     }
-    if (before && align->work->has_board && align->given && !given && align->pads.used == 0U) {
+    bool prior = (bool)(before && align->given && !given);
+    if (prior && align->work->has_board && align->pads.used == 0U) {
         return false;
     }
-    return fewer(misses, &align->misses);
+    if (total(misses) == total(&align->misses)) {
+        return (bool)(!prior && misses->aside < align->misses.aside);
+    }
+    return (bool)(total(misses) < total(&align->misses));
 }
 
 static void try_origin(Align *align, CpGerberPoint origin, bool given)
@@ -408,26 +418,26 @@ static void try_origin(Align *align, CpGerberPoint origin, bool given)
     if (!count_misses(align, origin, &misses)) {
         return;
     }
-    align->possible = (bool)(align->possible || most(misses.pads, align->pads.used));
+    bool possible = most(misses.pads, align->pads.used);
+    align->possible = (bool)(align->possible || possible);
+    align->doubt = (bool)(align->doubt || (possible && align->tried && !accepted(align, &misses, given)
+                                           && total(&misses) < total(&align->misses)));
     if (better(align, &misses, given)) {
         align->origin = origin;
         align->misses = misses;
         align->given = given;
+        align->doubt = false;
         align->tried = true;
     }
 }
 
-/* The search can find a better origin and has steps for it. The names of the pads
- * leave no doubt, also in a regular grid, if the holes agree. */
+/* The search can find a better origin and has steps for it. The netlist has only the
+ * first characters of a name, so the names alone do not end the search. */
 static bool can_try(const Align *align)
 {
-    const Misses *misses = &align->misses;
-    bool holes = (bool)(align->holes.used == 0U || most(misses->holes, align->holes.used));
-    bool named = (bool)(holes && align->work->pad_name_count > 0U
-                        && most(misses->pads + misses->aside, align->pads.used));
-    bool done = (bool)(align->tried && accepted(align, misses, align->given)
-                       && (named || total(misses) == 0U));
-    return (bool)(!done && !align->ended && !align->work->grid.incomplete
+    bool done = (bool)(align->tried && accepted(align, &align->misses, align->given)
+                       && total(&align->misses) == 0U);
+    return (bool)(!done && !align->work->grid.incomplete
                   && align->work->grid.steps < (uint64_t)ALIGN_STEPS);
 }
 
@@ -450,7 +460,7 @@ static void try_corners(Align *align, bool hole)
     CpGerberBox places = points;
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         const CpFabPoint *point = &work->netlist.points[i];
-        if (uses(work, point, hole) && (!hole || point->plated)) {
+        if (uses(align, point, hole) && (!hole || point->plated)) {
             add_corner(&points, point->at);
         }
     }
@@ -561,16 +571,17 @@ static void try_names(Align *align, const CpFabPoint *point)
     }
 }
 
-static void take_sample(const CpFabWork *work, bool hole, Sample *sample)
+static void take_sample(const Align *align, bool hole, Sample *sample)
 {
+    const CpFabWork *work = align->work;
     size_t seen = 0U;
     *sample = (Sample){{0U}, 0U, 0U};
     for (size_t i = 0U; i < work->netlist.count; ++i) {
-        sample->used += uses(work, &work->netlist.points[i], hole) ? 1U : 0U;
+        sample->used += uses(align, &work->netlist.points[i], hole) ? 1U : 0U;
     }
     size_t step = (sample->used / (size_t)ALIGN_SAMPLE) + 1U;
     for (size_t i = 0U; i < work->netlist.count; ++i) {
-        if (!uses(work, &work->netlist.points[i], hole)) {
+        if (!uses(align, &work->netlist.points[i], hole)) {
             continue;
         }
         if (seen % step == 0U && sample->count < (size_t)ALIGN_SAMPLE) {
@@ -589,8 +600,11 @@ static void find_origin(Align *align)
     CpBoardPoint board = {0, 0};
     const CpGerberPoint zero = {0, 0};
     const CpFabPoint *points = align->work->netlist.points;
-    take_sample(align->work, true, &align->holes);
-    take_sample(align->work, false, &align->pads);
+    for (size_t i = 0U; i < align->work->drills.count; ++i) {
+        align->drilled[align->work->drills.holes[i].plated ? 1 : 0] = true;
+    }
+    take_sample(align, true, &align->holes);
+    take_sample(align, false, &align->pads);
     try_origin(align, zero, true);
     if (cp_fab_drill_origin(align->work, &board)) {
         CpGerberPoint origin = {board.x, -board.y};
@@ -600,6 +614,8 @@ static void find_origin(Align *align)
     for (size_t i = 0U; i < align->pads.count && i < (size_t)ALIGN_TRIES; ++i) {
         try_names(align, &points[align->pads.points[i]]);
     }
+    align->named = (bool)(align->work->pad_name_count > 0U
+                          && align->work->grid.steps < (uint64_t)ALIGN_STEPS);
     try_corners(align, true);
     try_corners(align, false);
     for (size_t i = 0U; i < align->holes.count && i < (size_t)ALIGN_TRIES; ++i) {
@@ -608,6 +624,7 @@ static void find_origin(Align *align)
     for (size_t i = 0U; i < align->pads.count && i < (size_t)ALIGN_TRIES; ++i) {
         try_places(align, &points[align->pads.points[i]], false);
     }
+    align->ended = (bool)(align->work->grid.steps >= (uint64_t)ALIGN_STEPS);
 }
 
 /* The place in the files that belongs to a point, if they have the same middle. */
@@ -618,7 +635,7 @@ static bool place_of(const Align *align, const CpFabPoint *point, CpGerberPoint 
     bool hole = most(align->misses.holes, align->holes.used);
     int64_t x = (int64_t)moved.at.x + align->origin.x;
     int64_t y = (int64_t)moved.at.y + align->origin.y;
-    if (!uses(work, point, hole) || !in_range(x, y) || !cp_gerber_step(&work->grid, ORDER_STEPS)) {
+    if (!uses(align, point, hole) || !in_range(x, y) || !cp_gerber_step(&work->grid, ORDER_STEPS)) {
         return false;
     }
     moved.at.x = (int32_t)x;
@@ -672,12 +689,13 @@ static void move_netlist(CpFabWork *work, CpGerberPoint origin)
     }
 }
 
-/* Without the origin, a comparison with the netlist would give false failures. */
+/* Without the origin, a comparison of the positions would give false failures. */
 static void leave_netlist(CpFabWork *work, bool ended)
 {
-    CpFabCode reason = work->has_board ? CP_FAB_NOTHING_EXAMINED : CP_FAB_MISSING_INPUT;
-    const char *object = work->has_board || ended ? "origin of the netlist" : "--board";
-    reason = ended ? CP_FAB_LIMIT_REACHED : reason;
+    CpFabCode reason = ended ? CP_FAB_LIMIT_REACHED : CP_FAB_MISSING_INPUT;
+    const char *object = work->has_board ? "--board with the drill origin of the export" : "--board";
+    object = ended ? "origin of the netlist" : object;
+    cp_fab_count_holes(work);
     cp_fab_block(&work->results, CP_FAB_DRILL, reason, object);
     cp_fab_block(&work->results, CP_FAB_CONNECTIONS, reason, object);
     work->netlist_ready = false;
@@ -702,11 +720,14 @@ void cp_fab_align_netlist(CpFabWork *work)
     if (work->grid.incomplete || align.holes.used + align.pads.used == 0U) {
         return;
     }
-    if (!align.tried || !accepted(&align, &align.misses, align.given)) {
-        /* A netlist of another board stays in its place and gives failures. */
-        if (align.ended || (align.possible && !other_holes(&align))) {
-            leave_netlist(work, align.ended);
-        }
+    bool found = (bool)(align.tried && accepted(&align, &align.misses, align.given));
+    bool unknown = found ? (bool)(align.doubt && !certain(&align, &align.misses))
+        : (bool)((align.ended && !align.named) || (align.possible && !other_holes(&align)));
+    if (unknown) {
+        leave_netlist(work, (bool)(align.ended && !align.possible));
+    }
+    /* A netlist of another board stays in its place and gives failures. */
+    if (unknown || !found) {
         return;
     }
     CpGerberPoint origin = mean_origin(&align);

@@ -234,3 +234,52 @@ void cp_fab_check_holes(CpFabWork *work)
         cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_BLOCKED_BY_FILE, "drill");
     }
 }
+
+static size_t count_points(const CpFabWork *work, bool plated)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        const CpFabPoint *point = &work->netlist.points[i];
+        count += point->drill > 0 && point->plated == plated ? 1U : 0U;
+    }
+    return count;
+}
+
+static size_t count_drills(const CpFabWork *work, bool plated)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        count += work->drills.holes[i].plated == plated ? 1U : 0U;
+    }
+    return count;
+}
+
+bool cp_fab_no_plated_holes(const CpFabWork *work)
+{
+    return (bool)(count_drills(work, true) == 0U && count_points(work, true) > 0U);
+}
+
+/* The netlist does not have each hole without plating, so more of them are not a
+ * failure. */
+void cp_fab_count_holes(CpFabWork *work)
+{
+    for (size_t i = 0U; i < 2U && work->drills_ready; ++i) {
+        bool plated = (bool)(i == 0U);
+        size_t points = count_points(work, plated);
+        size_t holes = count_drills(work, plated);
+        if (points == holes || (points < holes && !plated)) {
+            continue;
+        }
+        CpFabFinding finding;
+        CpText text;
+        cp_fab_finding_init(&finding, CP_FAB_DRILL,
+                            points > holes ? CP_FAB_HOLE_MISSING : CP_FAB_HOLE_EXTRA);
+        cp_text_init(&text, finding.object, sizeof finding.object);
+        cp_text_uint(&text, (unsigned long long)holes);
+        cp_text_add(&text, " holes in the drill files, ");
+        cp_text_uint(&text, (unsigned long long)points);
+        cp_text_add(&text, " in the netlist");
+        cp_fab_text(finding.other, plated ? "plated hole" : "hole without plating");
+        cp_fab_fail(&work->results, &finding);
+    }
+}

@@ -68,6 +68,9 @@ cp_fab_package("${p}")
 file(REMOVE "${p}/fab-mini-PTH.drl")
 cp_fab_check(3 "no drill file" "${p}")
 cp_fab_expect_failure("${report}" "drill" "hole_missing" "" "" "no drill file")
+# Without the plated holes, all nets with two layers would be open.
+cp_fab_expect_state("${report}" "connections" "not_checked" "no drill file")
+cp_fab_expect_reason("${report}" "connections" "blocked_by_file" "drill" "no drill file")
 
 # F1: exchange two layers. The contents say what the layers are, so the names of
 # the files are not enough to hide it.

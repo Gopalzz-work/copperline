@@ -263,6 +263,10 @@ void cp_fab_read_copper(CpFabWork *work);
  * the other files are absolute. Find this origin and correct the netlist. */
 void cp_fab_align_netlist(CpFabWork *work);
 void cp_fab_check_holes(CpFabWork *work);
+/* Compare only the number of the holes, when their positions cannot be compared. */
+void cp_fab_count_holes(CpFabWork *work);
+/* The netlist has plated holes, but the drill files have none. */
+bool cp_fab_no_plated_holes(const CpFabWork *work);
 void cp_fab_connect(CpFabWork *work);
 /* Read the outline, the masks and the legends behind the copper. */
 void cp_fab_read_outline(CpFabWork *work);

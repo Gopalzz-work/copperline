@@ -472,7 +472,8 @@ static void missing_points(CpFabWork *work, const CpFabLayer *layer)
     }
 }
 
-static bool connect_layers(CpFabWork *work)
+/* Look for the points of the netlist only if they can be compared. */
+static bool connect_layers(CpFabWork *work, bool with_points)
 {
     for (size_t i = 0U; i < work->layer_count; ++i) {
         const CpFabLayer *layer = &work->layers[i];
@@ -483,7 +484,9 @@ static bool connect_layers(CpFabWork *work)
         }
         join_layer(work, layer);
         join_holes(work, i);
-        find_points(work, i);
+        if (with_points) {
+            find_points(work, i);
+        }
     }
     return true;
 }
@@ -491,6 +494,9 @@ static bool connect_layers(CpFabWork *work)
 void cp_fab_connect(CpFabWork *work)
 {
     CpFabResults *results = &work->results;
+    /* The plated holes connect the layers. Without them, each net would be open. */
+    bool with_points = (bool)(work->netlist_ready && work->drills_ready
+                              && !cp_fab_no_plated_holes(work));
     for (size_t i = 0U; i < work->store.object_count; ++i) {
         work->parents[i] = (uint32_t)i;
         work->matched[i] = false;
@@ -504,9 +510,9 @@ void cp_fab_connect(CpFabWork *work)
     if (!work->copper_ready) {
         return;
     }
-    work->copper_ready = (bool)(connect_layers(work) && !work->grid.incomplete);
+    work->copper_ready = (bool)(connect_layers(work, with_points) && !work->grid.incomplete);
     cp_fab_check_search(work);
-    if (!work->copper_ready || !work->netlist_ready || !work->drills_ready) {
+    if (!work->copper_ready || !with_points) {
         cp_fab_block(results, CP_FAB_CONNECTIONS, CP_FAB_BLOCKED_BY_FILE,
                      work->netlist_ready ? "drill" : "netlist");
         return;
