@@ -76,6 +76,28 @@ foreach(revision IN ITEMS 2026-07-28 2025-11-25)
   cp_assert_eq("${names}" "${expected}" "${revision}: names and order")
 endforeach()
 
+# An agent sees only the descriptions. They explain the actions and the members
+# that need an explanation.
+function(explains words tool)
+  string(JSON count LENGTH "${listed}" tools)
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    string(JSON name GET "${listed}" tools ${index} name)
+    if(name STREQUAL tool)
+      string(JSON text GET "${listed}" tools ${index} ${ARGN})
+      foreach(word IN LISTS words)
+        if(NOT text MATCHES "(^|[ .])${word}: [a-z]")
+          cp_fail("${name} does not explain ${word}: ${text}")
+        endif()
+      endforeach()
+      return()
+    endif()
+  endforeach()
+  cp_fail("There is no tool ${tool}")
+endfunction()
+explains("mandatory;advisory;object_unknown;match" check_obligations description)
+explains("approve;waive;accept;remove;adopt" request_decision inputSchema properties action description)
+
 # Compare the members of a report with the schema of its tool.
 function(conforms report schema label)
   string(JSON count LENGTH "${schema}" required)
@@ -237,6 +259,9 @@ cp_json_assert_off("${report}" "an incomplete check" ok)
 same(${long} check_obligations [[{"board":"board.kicad_pcb","limit":300}]]
   check obligations "${b}" --limit 300)
 cp_json_assert_eq("${report}" "300" "total" findings total)
+# No checker is connected, so nothing can be measured. The first reason is another one.
+cp_json_assert_eq("${report}" "no_limit" "the first reason" findings items 0 reason)
+cp_json_assert_eq("${report}" "300" "obligations without a checker" unmeasured count)
 set(from 0)
 set(order "failed;not_checked;not_applicable;waived")
 set(rank 0)

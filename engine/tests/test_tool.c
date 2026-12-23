@@ -867,7 +867,7 @@ static void test_findings(void)
     }
     check(at != NULL && strstr(at, "{\"obligation\":\"") == NULL && !has("OB-001"), "findings",
           "a pass is only counted");
-    check(has("\"unmeasured\":{\"count\":3,\"message\":\"") && has("no_measurement"), "findings",
+    check(has("\"unmeasured\":{\"count\":3,\"message\":\"This version has no checker"), "findings",
           "the meaning of no_measurement");
     check(has("\"value\":5") || has("\"measured\":"), "findings", "measured value");
     /* The pages give each finding one time. */

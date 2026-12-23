@@ -140,16 +140,16 @@ static const CpToolMember members[] = {
     CP_BOARD_ITEM_MEMBERS,
     {"complete", "boolean", "true if each obligation has a result."},
     {"obligations_file", "string", "The file with the obligations of the board."},
-    {"profile", "object", "The layout profile with the default limits, if the board has one. unconfirmed_limits is the number of its limits that nobody compared with their source."},
+    {"profile", "object", "The layout profile with the default limits, if the board has one. unconfirmed_limits is the number of its chosen limits that nobody compared with their source. Above 0, an adoption is not enough."},
     {"counts", "object", "Number of failed, not_checked, not_applicable, waived, passed and removed."},
-    {"unmeasured", "object", "The number of obligations that this version cannot measure, if there are some."},
+    {"unmeasured", "object", "The number of obligations without a result that this version cannot measure, if there are some."},
     {"findings", "object",
      "A page with total, from, items and next. Failures are first, then what is not checked. Passes are only counted."}
 };
 
 const CpTool cp_tool_check_obligations = {
     "check_obligations", "Check the layout obligations",
-    "Get the state of each layout obligation of a KiCad 10 board: what must be true, the limit, its source and the measured value. ok is true only if each one passes. A result is not an approval. In a finding, mandatory: it blocks an approval until it passes or is waived. advisory: no engineer accepted its limit yet. object_unknown: the design does not identify its part or net. match: why the circuit needs it.",
+    "Get the state of each layout obligation of a KiCad 10 board: what must be true, the limit, its source and the measured value. ok is true only if each one passes. A result is not an approval. In a finding, mandatory: the board cannot be approved before it passes, is waived or is removed. advisory: the engineer did not approve its limit yet. A limit of the profile needs adopt, another limit or an input needs accept. object_unknown: the design does not identify its part, pin or net, so nobody can accept it. match: why the circuit needs it.",
     CP_TOOL_COMMAND, "check obligations", cp_obligation_cli_write, NULL,
     parameters, sizeof parameters / sizeof parameters[0],
     members, sizeof members / sizeof members[0], false, false

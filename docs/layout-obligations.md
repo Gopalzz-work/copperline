@@ -150,19 +150,19 @@ The command reads the board, its obligations file and, if it exists, its layout 
 | `ok` | `true` only if at least one obligation passed or is waived, none failed and none is without a result. It is not an approval |
 | `complete` | `false` if an obligation has no result |
 | `counts` | The number of obligations with each state. A pass is only counted |
-| `unmeasured` | The number of obligations with the reason `no_measurement`, and what this means. It is absent if there is none |
+| `unmeasured` | The number of obligations without a result for which this version has no checker, and what an agent can do. It is absent if there is none |
 | `findings` | One page: first `failed`, then `not_checked`, `not_applicable` and `waived`. `next` is the number for `--from`, or `null` |
 
 These members of a finding and of `profile` often need an explanation:
 
 | Member | Meaning |
 | --- | --- |
-| `reason`: `no_measurement` | This version has no checker for the rule. No input, limit or profile changes that. The obligation stays open |
-| `mandatory` | It blocks an approval until it passes or is waived |
-| `advisory` | No engineer accepted the limit for this design yet. A finding can be mandatory and advisory at the same time |
+| `reason`: `no_measurement` | This version has no checker for the rule. No input, limit or profile changes that. The obligation stays open. An obligation with another reason, such as `no_limit`, can get this reason after its limit is known: `unmeasured` counts both |
+| `mandatory` | The board cannot be approved before the obligation passes, is waived or is removed. This is not always sufficient: see [Release](#release) |
+| `advisory` | No engineer approved the limit for this design yet. A limit of the profile needs an adopted profile without unconfirmed limits. Another limit or an input needs an acceptance. A finding can be mandatory and advisory at the same time |
 | `match` | Why the circuit needs the obligation |
-| `object_unknown` | The design does not identify a part, pin or net of the obligation |
-| `unconfirmed_limits` | The number of limits of the profile that nobody compared with their source |
+| `object_unknown` | The design does not identify a part, pin or net of the obligation. Nobody can accept it |
+| `unconfirmed_limits` | The number of chosen limits of the profile that nobody compared with their source. Above 0, an adoption is not enough |
 
 `--obligation` gives all facts about one obligation, also if it passed. A finding that does not fit on a page has the member `cut` and only its main facts.
 

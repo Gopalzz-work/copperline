@@ -11,7 +11,7 @@
 
 ## Changed
 
-- `check obligations` says in `unmeasured` how many obligations this version cannot measure, and that no input changes that. A test with two new agents showed that they could not know this.
+- `check obligations` says in `unmeasured` how many obligations this version cannot measure, and what an agent can do. A test with two new agents showed that they could not know this.
 - `copperline inspect --part` marks a pad without copper with `"copper": false`.
 - The descriptions of `check_obligations` and `request_decision` explain `mandatory`, `advisory`, `match`, `object_unknown` and each action.
 - Each error of a board command names the check, the object, the measured value, the limit and the next step.

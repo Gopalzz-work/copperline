@@ -11,13 +11,13 @@ copperline review <board.kicad_pcb> --request approve|waive|accept|remove|adopt 
 | --- | --- | --- |
 | `approve` | none | Approve the board |
 | `waive` | An obligation such as `OB-014` | Accept a result that did not pass |
-| `accept` | An obligation | Accept its limit or input |
+| `accept` | An obligation | Approve its own limit or input. A limit of the profile needs `adopt` |
 | `remove` | An obligation | Remove a mandatory obligation |
-| `adopt` | none | Adopt the layout profile |
+| `adopt` | none | Approve the limits of the layout profile. The checks use them also before that |
 
 **A request always gives a refusal** with the reason `engineer_required` and the exit code 3. The member `request` then has the number and the file, so the caller knows that the engineer can see it. The same request for the same board content is not added again, and `repeated` is `true`. If the request cannot be written, the reason is `request_not_written` and there is no member `request`. A request to adopt a profile needs only the profile, and not the obligations.
 
-An agent cannot change or withdraw a request. If one is wrong, it sends a new one with another reason that gives the number of the wrong one.
+An agent cannot change or withdraw a request. If one is wrong, it sends a new one, and the reason gives the number of the wrong one.
 
 ## For the engineer
 

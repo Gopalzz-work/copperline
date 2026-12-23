@@ -368,11 +368,11 @@ static const CpToolParameter ask_parameters[] = {
     {"board", NULL, CP_TOOL_PATH, true, NULL, 0U, 0U,
      "Relative path of the .kicad_pcb file."},
     {"action", "--request", CP_TOOL_CHOICE, true, "approve|waive|accept|remove|adopt", 0U, 0U,
-     "waive: accept that an obligation failed or has no result. accept: confirm its limit or input. remove: the design does not need it. adopt: use the layout profile of the board. approve: the complete board."},
+     "waive: permit that an obligation failed or has no result. accept: approve its own limit or input. adopt: approve the limits of the layout profile, which the checks already use. remove: the design does not need the obligation. approve: approve the board."},
     {"target", "--target", CP_TOOL_TEXT, false, NULL, 0U, 0U,
      "The obligation, for example OB-014. Only for waive, accept and remove."},
     {"reason", "--reason", CP_TOOL_TEXT, true, NULL, 0U, 511U,
-     "Why you ask, for the engineer. At most 511 bytes. You cannot change a request: if one is wrong, send a new one that gives the number of the wrong one."}
+     "Why you ask, for the engineer. At most 511 bytes. You cannot change a request: if one is wrong, send a new one and give the number of the wrong one here."}
 };
 
 static const CpToolMember ask_members[] = {

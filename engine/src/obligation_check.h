@@ -35,7 +35,7 @@ typedef struct {
     uint8_t states[CP_OBL_MAX_OBLIGATIONS];
     size_t counts[CP_OBL_WAIVED + 1];
     size_t removed;
-    size_t unmeasured; /* Without a result, because no checker measured them. */
+    size_t unmeasured; /* Not checked, and no checker gave a measurement. */
     size_t blocking; /* Mandatory obligations without a pass or a waiver. */
     bool has_profile;
     char path[CP_PATH_CAP];
