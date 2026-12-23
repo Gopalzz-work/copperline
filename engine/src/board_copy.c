@@ -3,7 +3,7 @@
 #include "text.h"
 
 enum {
-    CHUNK_BYTES = 16384
+    CHUNK_BYTES = 4096
 };
 
 typedef struct {
