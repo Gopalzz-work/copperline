@@ -1990,8 +1990,8 @@ static void limit_child(pid_t pid)
                                 (rlim_t)CP_CHILD_MAX_FILE};
     (void)prlimit(pid, RLIMIT_FSIZE, &file, NULL);
 #ifndef POSIX_SANITIZED
-    const struct rlimit memory = {(rlim_t)CP_CHILD_MAX_MEMORY,
-                                  (rlim_t)CP_CHILD_MAX_MEMORY};
+    const rlim_t bytes = (rlim_t)CP_CHILD_MAX_MEMORY_MIB * (rlim_t)1048576;
+    const struct rlimit memory = {bytes, bytes};
     (void)prlimit(pid, RLIMIT_AS, &memory, NULL);
 #endif
 #else

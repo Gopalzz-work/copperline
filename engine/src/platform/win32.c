@@ -2705,7 +2705,8 @@ static bool start_process(const char *exe, char *line, HANDLE output,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_JOB_MEMORY;
-    limits.JobMemoryLimit = (SIZE_T)CP_CHILD_MAX_MEMORY;
+    limits.JobMemoryLimit = (SIZE_T)CP_CHILD_MAX_MEMORY_MIB
+        * (SIZE_T)1048576U;
     STARTUPINFOA startup = {0};
     startup.cb = (DWORD)sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;

@@ -252,8 +252,7 @@ bool cp_platform_stdout_write(const char *data, size_t len);
 /* The limits of a child process where the platform has them: Linux limits the
  * address space and the size of each file, and Windows the memory of the job.
  * The size of the captured output and the time have a limit on each platform. */
-#define CP_CHILD_MAX_MEMORY 0xFFFFFFFFU
-enum { CP_CHILD_MAX_FILE = 268435456 };
+enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.
