@@ -491,17 +491,39 @@ bool cp_kicad_board_rules(CpKicadRun *run, const char *board, const char *name, 
     return (bool)(cp_platform_env_set("LC_ALL", "C") && good);
 }
 
+static bool make_drawings(CpKicadRun *run, const char *name, CpError *error)
+{
+    return (bool)(fresh_output(run, name, error)
+                  && (cp_platform_dir_make_at(&run->root, name) == CP_DIR_OK
+                      || io_error(error,
+                             "A directory for drawings cannot be made.")));
+}
+
 bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
                    CpError *error)
 {
-    if (!fresh_output(run, name, error)) {
+    if (!make_drawings(run, name, error)) {
         return false;
-    }
-    if (cp_platform_dir_make_at(&run->root, name) != CP_DIR_OK) {
-        return io_error(error, "A directory for drawings cannot be made.");
     }
     const char *const argv[] = {run->tool.launch_path, "sch", "export", "svg",
         "-o", run->output, schematic, NULL};
+    return run_command(run, argv, "The drawing export of KiCad", error);
+}
+
+/* One start can have eight arguments, so the short options are together. */
+bool cp_kicad_draw_review(CpKicadRun *run, const char *schematic, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *name, CpError *error)
+{
+    char output[CP_PATH_CAP];
+    if (!make_drawings(run, name, error)) {
+        return false;
+    }
+    if (!cp_copy(output, sizeof output, "--output=")
+        || !cp_append(output, sizeof output, run->output)) {
+        return io_error(error, "A temporary path is too long.");
+    }
+    const char *const argv[] = {run->tool.launch_path, "sch", "export", "svg",
+        "-bn", "--draw-hop-over", output, schematic, NULL};
     return run_command(run, argv, "The drawing export of KiCad", error);
 }
 

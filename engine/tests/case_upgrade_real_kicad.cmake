@@ -60,7 +60,7 @@ complete_upgrade("local library" connectivity-local.kicad_sym --reviewed)
 if(DEFINED EARLIER_KICAD_CLI AND NOT "${EARLIER_KICAD_CLI}" STREQUAL "")
   function(with_cli cli label status)
     cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${cli}
-      "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS=60000" "${CLI}" ${ARGN})
+      "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS=25000" "${CLI}" ${ARGN})
     cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
     set(out "${out}" PARENT_SCOPE)
   endfunction()
