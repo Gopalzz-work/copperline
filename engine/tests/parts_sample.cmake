@@ -17,6 +17,11 @@ copperline_part(zz_sample
     HEADER engine/src/zz_sample.h
     HANDLER cp_zz_sample_run
     USAGE "zz-sample <number>"
+  COMMAND inspect
+    HEADER engine/src/zz_sample.h
+    HANDLER cp_zz_inspect_run
+    ACCEPTS cp_zz_inspect_accepts
+    USAGE "inspect zz-sample [--one [--two]]"
   FUZZ zz-sample
     FILES engine/tests/fuzz_zz_sample.c
     FUNCTION cp_fuzz_zz_sample
@@ -47,8 +52,12 @@ copperline_part(zz_sample
   file(WRITE "${root}/engine/src/zz_sample.h" [=[
 #ifndef COPPERLINE_ZZ_SAMPLE_H
 #define COPPERLINE_ZZ_SAMPLE_H
+#include <stdbool.h>
 #include <stdio.h>
 int cp_zz_sample_run(int argc, char **argv, FILE *out);
+bool cp_zz_inspect_accepts(int argc, char **argv);
+bool cp_aa_inspect_accepts(int argc, char **argv);
+int cp_zz_inspect_run(int argc, char **argv, FILE *out);
 #endif
 ]=])
   # The compiler does not know the argument of cbrt(), so each program needs the
@@ -56,6 +65,7 @@ int cp_zz_sample_run(int argc, char **argv, FILE *out);
   file(WRITE "${root}/engine/src/zz_sample.c" [=[
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include "zz_sample.h"
 int cp_zz_sample_run(int argc, char **argv, FILE *out)
 {
@@ -63,6 +73,26 @@ int cp_zz_sample_run(int argc, char **argv, FILE *out)
         return 2;
     }
     return fprintf(out, "zz %.0f\n", cbrt(strtod(argv[2], NULL))) < 0 ? 1 : 0;
+}
+/* Two parts use the same handler, which prints the part that accepted the
+ * arguments. Both accept "zz-both", only to show the order. */
+static const char *zz_owner = "none";
+static bool zz_accepts(int argc, char **argv, const char *word, const char *owner)
+{
+    zz_owner = owner;
+    return argc == 3 && (strcmp(argv[2], word) == 0 || strcmp(argv[2], "zz-both") == 0);
+}
+bool cp_zz_inspect_accepts(int argc, char **argv)
+{
+    return zz_accepts(argc, argv, "zz-sample", "zz_sample");
+}
+bool cp_aa_inspect_accepts(int argc, char **argv)
+{
+    return zz_accepts(argc, argv, "aa-sample", "aa_sample");
+}
+int cp_zz_inspect_run(int argc, char **argv, FILE *out)
+{
+    return fprintf(out, "%s %d %s\n", zz_owner, argc, argv[2]) < 0 ? 1 : 0;
 }
 ]=])
   file(WRITE "${root}/engine/tests/test_zz_sample.c" [=[
@@ -118,4 +148,19 @@ file(WRITE "${WORK}/left-over" "")
 ]=])
   file(WRITE "${root}/engine/fuzz/corpus/zz-sample/one.txt" "one\n")
   file(WRITE "${root}/.github/checks/zz-sample.sh" "exit 0\n")
+endfunction()
+
+# Add a part that has only one command. It shares the header and the handlers of
+# the synthetic part. An empty ACCEPTS leaves out the field.
+function(cp_parts_add_command root part command handler accepts)
+  if(accepts)
+    set(accepts "\n    ACCEPTS ${accepts}")
+  endif()
+  file(WRITE "${root}/engine/parts/${part}.cmake" "copperline_part(${part}
+  COMMAND ${command}
+    HEADER engine/src/zz_sample.h
+    HANDLER ${handler}${accepts}
+    USAGE \"${command} ${part}\"
+)
+")
 endfunction()

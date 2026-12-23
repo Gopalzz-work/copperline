@@ -42,6 +42,8 @@ set(options "-DCMAKE_C_COMPILER=${C_COMPILER}" -DCMAKE_BUILD_TYPE=Debug
 cp_step("the first configuration" out
   "${CMAKE_COMMAND}" -S "${root}" -B "${base}/build" -G Ninja ${options})
 cp_parts_add_sample("${root}")
+# The parts aa_sample, board and zz_sample and main.c share "inspect".
+cp_parts_add_command("${root}" aa_sample inspect cp_zz_inspect_run cp_aa_inspect_accepts)
 # copperline-fault-cli compiles the sources itself, so it needs the math library
 # without copperline_core.
 cp_step("the build with the new part" out "${CMAKE_COMMAND}" --build "${base}/build"
@@ -51,16 +53,39 @@ cp_step("the build with the new part" out "${CMAKE_COMMAND}" --build "${base}/bu
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.
 cp_step("the tests of the new part" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/build"
-  -L "^board$" -R zz_sample --repeat until-fail:2 --no-tests=error --output-on-failure)
+  -L "^part-zz_sample$" --repeat until-fail:2 --no-tests=error --output-on-failure)
 foreach(name unit_zz_sample installed_zz_sample)
   if(NOT out MATCHES "${name} [.]+ +Passed")
     message(FATAL_ERROR "${name} did not run:\n${out}")
   endif()
 endforeach()
 cp_step("the help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
-if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\nRead-only")
+if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\nRead-only")
   message(FATAL_ERROR "The help text does not have the new command:\n${out}")
 endif()
+
+# The first part that accepts the arguments runs. main.c gets the other calls.
+foreach(call "aa-sample=aa_sample 3 aa-sample" "zz-sample=zz_sample 3 zz-sample"
+    "zz-both=aa_sample 3 zz-both")
+  string(REPLACE "=" ";" call "${call}")
+  list(GET call 0 word)
+  list(GET call 1 expected)
+  cp_step("inspect ${word}" out "${base}/build/copperline${EXE_SUFFIX}" inspect ${word})
+  string(STRIP "${out}" out)
+  if(NOT out STREQUAL expected)
+    message(FATAL_ERROR "inspect ${word} gives '${out}', expected '${expected}'.")
+  endif()
+endforeach()
+foreach(call "zz-none.kicad_pcb=missing_board" "zz-none=missing_project")
+  string(REPLACE "=" ";" call "${call}")
+  list(GET call 0 word)
+  list(GET call 1 expected)
+  execute_process(COMMAND "${base}/build/copperline${EXE_SUFFIX}" inspect "${base}/${word}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+  if(NOT result EQUAL 2 OR NOT "${out}${err}" MATCHES "\"${expected}\"")
+    message(FATAL_ERROR "inspect ${word}: exit ${result}, expected ${expected}:\n${out}${err}")
+  endif()
+endforeach()
 
 # The fuzz program knows the mode, and the replay test runs it with the others.
 file(COPY "${SOURCE_DIR}/fixtures/synthetic-kicad/share/kicad/" DESTINATION "${base}/share")
