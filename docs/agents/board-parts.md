@@ -30,20 +30,22 @@ copperline_part(geom
 )
 ```
 
-- All records are optional. A `CASE` can also have `PLATFORM posix` or `windows`, and a script case can have `DEFINES "NAME=value"`. `CONFIGURE` names a CMake file in `engine/cmake` that the build includes.
+- All records are optional. A value is one word or one string. It cannot be empty and cannot have a semicolon or a backslash. Only `USAGE` can have brackets, in pairs.
+- A `CASE` can also have `PLATFORM posix` or `windows`, and a script case can have `DEFINES "NAME=value"`. `CONFIGURE` names a CMake file in `engine/cmake` that the build includes.
 - `@SOURCE_DIR@`, `@WORK@` and other build variables work in `ARGS` and `DEFINES`. The file has no other variables.
-- `@WORK@`, and `WORK` in a script, is the work directory of one case. It is empty at the start of each run, and no other case uses it. Its files stay after the run.
+- `@WORK@`, and `WORK` in a script, is the work directory of one case. It is empty at the start of each run, and no other case uses it. At the end of a `ctest` run, `production_cleanup` deletes all of them. To keep the files, add `-FC installed_cli` to `ctest`. The first line of `build/geom/copperline-test-root.txt` is the test directory, and the files are in its `work/parts/<case>`.
 - Each `PROGRAM` links `copperline_core`. On Windows it has `COPPERLINE_TEST_WINDOWS=1`. For a stub that the engine starts, add `PROGRAM copperline-geom-stub` with its `FILES`, and give the case `DEFINES "GEOM_STUB=$<TARGET_FILE:copperline-geom-stub>"`. The script then uses `${GEOM_STUB}`.
-- A handler is `int name(int argc, char **argv, FILE *out)`.
+- A handler is `int name(int argc, char **argv, FILE *out)`. `argv[1]` is the command, but `argc` can be 2, so the handler checks the arguments. It writes to `out`, flushes it, and returns 1 if a write fails. The other results are the [exit codes](../architecture.md) of the engine. All handler, `ACCEPTS` and fuzz functions start with `cp_`, and all programs start with `copperline-`.
 - Parts can share a command, such as `inspect`, with `main.c` and with other parts. Each of them then needs `ACCEPTS` with a `bool name(int argc, char **argv)`. This function must accept only the words of its own ticket, for example `argv[2]` is `view`, so that the order of the parts never matters. `main.c` gets the calls that no part accepts. See `engine/parts/board.cmake`.
 - A fuzz function has the type `CpPartsFuzz` from `engine/tests/parts_fuzz.h`. Its saved inputs are in `engine/fuzz/corpus/<mode>/`.
-- Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths.
+- Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths. `DEFINES` cannot replace these names.
 - Keep a case below 10 seconds without KiCad. Every case gets the label `board`.
+- A part cannot register `engine/src/platform/*.c`. If a ticket needs a platform change, ask the owner of the branch.
 - A header-only change needs no registration. A `.c` file, test script or corpus directory that nothing registers stops the build.
 
 Add these files too:
 
-- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result.
+- `engine/coverage/geom.json` with a `line_percent` and a `branch_percent` for each source. Copy the form of `board.json`. Measure with `engine-coverage.sh`, and set each threshold 1 to 3 points below the result. Each source needs at least one branch, such as an `if`, in a program that the check measures. Without it, the check stops with `zero_measurement`.
 - `docs/changes/geom.md` with the changelog text, links to the documents and the manual C review.
 - `docs/agents/regression-properties/geom.md` with one row for each corrected defect.
 
@@ -56,6 +58,12 @@ ctest --test-dir build/geom -R geom --no-tests=error --output-on-failure
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` leaves out all board tests and its build log says `NOT RUN`. `.github/checks/parts.sh run build/geom` runs all of them and needs a build with KiCad.
+`c-cpp local` leaves out all board tests and its build log says `NOT RUN`. To run all board tests, also those with KiCad 10.0.8, use a separate build:
+
+```sh
+cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON
+cmake --build build/parts-kicad
+bash .github/checks/parts.sh run build/parts-kicad
+```
 
 A ticket never edits these files: `CMakeLists.txt`, `CMakePresets.json`, `engine/src/main.c`, `engine/tests/required_cases.cmake`, `owned_sources.cmake`, `fuzz_parsers.c`, `case_fuzz_replay.cmake`, `engine/coverage-baseline.json`, the part and coverage files of another ticket, `.github/checks/*` except its own new script, `.github/workflows/`, `CHANGELOG.md`, `docs/README.md`, `docs/manual-review-c11.md` and `docs/agents/regression-properties.md`. If a ticket needs a change there, ask the owner of the branch.

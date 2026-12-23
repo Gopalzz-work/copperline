@@ -10,42 +10,68 @@ foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
   include("${CMAKE_CURRENT_SOURCE_DIR}/${_cp_file}")
 endforeach()
 
-# main.c includes the command table and uses it before its own commands. Parts
-# that share a command name have their entries in the order of the part files.
+# main.c calls cp_parts_run() before its own commands. Each command has one small
+# function with direct calls. Parts that share a command name are tried in the
+# order of the part files.
 set(_cp_headers "")
-set(_cp_rows "")
+set(_cp_functions "")
+set(_cp_number 0)
+set(_cp_calls "")
 set(_cp_usage "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
   list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
-  set(_cp_accepts "${CP_COMMAND_${_cp_key}_ACCEPTS}")
-  if(NOT _cp_accepts)
-    set(_cp_accepts NULL)
+  math(EXPR _cp_number "${_cp_number} + 1")
+  set(_cp_function "cp_parts_run_${_cp_number}")
+  set(_cp_condition "!cp_text_is(argv[1], \"${_cp_name}\")")
+  if(CP_COMMAND_${_cp_key}_ACCEPTS)
+    string(APPEND _cp_condition
+      "\n        || !${CP_COMMAND_${_cp_key}_ACCEPTS}(argc, argv)")
   endif()
-  string(APPEND _cp_rows
-    "    {\"${_cp_name}\", ${_cp_accepts}, ${CP_COMMAND_${_cp_key}_HANDLER}},\n")
+  string(APPEND _cp_functions
+"/* ${_cp_key} */
+static bool ${_cp_function}(int argc, char **argv, FILE *out, int *status)
+{
+    if (${_cp_condition}) {
+        return false;
+    }
+    *status = ${CP_COMMAND_${_cp_key}_HANDLER}(argc, argv, out);
+    return true;
+}
+
+")
+  string(APPEND _cp_calls "\n        || ${_cp_function}(argc, argv, out, status)")
   foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
   endforeach()
 endforeach()
 list(REMOVE_DUPLICATES _cp_headers)
 list(JOIN _cp_headers "" _cp_headers)
-list(LENGTH CP_PART_COMMANDS _cp_command_count)
 file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_commands.h" @ONLY CONTENT
 "/* Generated from engine/parts by CopperlinePartsBuild.cmake. */
 #ifndef COPPERLINE_PARTS_COMMANDS_H
 #define COPPERLINE_PARTS_COMMANDS_H
 
-#include \"parts_command.h\"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include \"text.h\"
 @_cp_headers@
-/* Each table ends with an empty entry. */
-static const CpPartsCommand cp_parts_commands[] = {
-@_cp_rows@    {NULL, NULL, NULL}
-};
+/* The help lines end with NULL. */
 static const char *const cp_parts_usage[] = {
 @_cp_usage@    NULL
 };
+
+@_cp_functions@/* Run the first command that accepts the arguments. Return false if no part
+ * accepts them, so that main.c handles them. */
+static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
+{
+    if (argc < 2) {
+        return false;
+    }
+    return (bool)(false@_cp_calls@);
+}
 
 #endif
 ")

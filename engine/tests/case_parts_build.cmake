@@ -60,7 +60,7 @@ foreach(name unit_zz_sample installed_zz_sample)
   endif()
 endforeach()
 cp_step("the help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
-if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample\r?\nRead-only")
+if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\nRead-only")
   message(FATAL_ERROR "The help text does not have the new command:\n${out}")
 endif()
 
