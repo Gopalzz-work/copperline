@@ -1,0 +1,251 @@
+#include "board_index.h"
+#include "board_number.h"
+#include "board_object.h"
+#include "text.h"
+
+enum {
+    ANGLE_DECIMALS = 10,
+    ANGLE_DIGITS = 10,
+    ANGLE_MAX_TEXT = 40,
+    ANGLE_MAX_EXPONENT = 20,
+    MAX_DEGREES = 1000000
+};
+
+typedef struct {
+    uint64_t value;
+    int decimals;
+    bool point;
+    bool digits;
+} AngleDigits;
+
+/* Read the digits before an exponent. More than 10 decimals are cut. KiCad
+ * writes at most 10 digits. */
+static size_t read_digits(const char *text, size_t start, size_t len,
+                          AngleDigits *digits)
+{
+    size_t i = start;
+    while (i < len) {
+        char c = text[i];
+        if (c == '.' && !digits->point) {
+            digits->point = true;
+        } else if (c >= '0' && c <= '9') {
+            digits->digits = true;
+            if (!digits->point || digits->decimals < ANGLE_DECIMALS) {
+                digits->value = digits->value * 10U + (uint64_t)(unsigned char)(c - '0');
+                digits->decimals += digits->point ? 1 : 0;
+            }
+        } else {
+            break;
+        }
+        if (digits->value > (uint64_t)MAX_DEGREES * (uint64_t)CP_OBJECT_DEGREE) {
+            break;
+        }
+        i++;
+    }
+    return i;
+}
+
+/* Read an exponent such as "e-05". */
+static bool read_exponent(const char *text, size_t start, size_t len, int *exponent)
+{
+    size_t i = start + 1U;
+    bool negative = (bool)(i < len && text[i] == '-');
+    int value = 0;
+    if (i < len && (text[i] == '-' || text[i] == '+')) {
+        i++;
+    }
+    if (i >= len) {
+        return false;
+    }
+    for (; i < len; ++i) {
+        if (text[i] < '0' || text[i] > '9' || value > ANGLE_MAX_EXPONENT) {
+            return false;
+        }
+        value = value * 10 + (text[i] - '0');
+    }
+    *exponent = negative ? -value : value;
+    return true;
+}
+
+/* Scale the digits to units of 1e-10 degrees. */
+static bool scale_angle(const AngleDigits *digits, int exponent, uint64_t *units)
+{
+    const uint64_t limit = (uint64_t)MAX_DEGREES * (uint64_t)CP_OBJECT_DEGREE;
+    int power = ANGLE_DECIMALS - digits->decimals + exponent;
+    *units = digits->value;
+    for (int i = 0; i < power && *units <= limit; ++i) {
+        *units *= 10U;
+    }
+    for (int i = 0; i > power; --i) {
+        *units /= 10U;
+    }
+    return (bool)(*units <= limit);
+}
+
+bool cp_object_angle_parse(const char *text, size_t len, int64_t *angle)
+{
+    AngleDigits digits = {0U, 0, false, false};
+    int exponent = 0;
+    uint64_t units = 0U;
+    if (len == 0U || len > (size_t)ANGLE_MAX_TEXT) {
+        return false;
+    }
+    size_t start = text[0] == '-' ? 1U : 0U;
+    size_t i = read_digits(text, start, len, &digits);
+    if (i < len && (text[i] == 'e' || text[i] == 'E')) {
+        if (!read_exponent(text, i, len, &exponent)) {
+            return false;
+        }
+        i = len;
+    }
+    if (i != len || !digits.digits || !scale_angle(&digits, exponent, &units)) {
+        return false;
+    }
+    *angle = start == 1U ? -(int64_t)units : (int64_t)units;
+    return true;
+}
+
+int64_t cp_object_angle_turn(int64_t angle)
+{
+    int64_t rest = angle % CP_OBJECT_TURN;
+    return rest < 0 ? rest + CP_OBJECT_TURN : rest;
+}
+
+void cp_object_angle_add(CpText *out, int64_t angle)
+{
+    uint64_t units = angle < 0 ? (uint64_t)-angle : (uint64_t)angle;
+    /* Keep 10 digits in total: round the last decimals of a large angle. */
+    uint64_t step = 1U;
+    uint64_t limit = 1U;
+    for (int i = 0; i < ANGLE_DIGITS; ++i) {
+        limit *= 10U;
+    }
+    while (units / step >= limit) {
+        step *= 10U;
+    }
+    units = (units + step / 2U) / step * step;
+    if (angle < 0 && units > 0U) {
+        cp_text_char(out, '-');
+    }
+    cp_text_uint(out, units / (uint64_t)CP_OBJECT_DEGREE);
+    uint64_t rest = units % (uint64_t)CP_OBJECT_DEGREE;
+    if (rest > 0U) {
+        cp_text_char(out, '.');
+    }
+    for (uint64_t unit = (uint64_t)CP_OBJECT_DEGREE / 10U; rest > 0U && unit > 0U;
+         unit /= 10U) {
+        cp_text_char(out, (char)('0' + (char)(rest / unit)));
+        rest %= unit;
+    }
+}
+
+void cp_object_length_add(CpText *out, int32_t nm)
+{
+    char number[CP_BOARD_LENGTH_CAP];
+    if (nm == 0) {
+        cp_text_char(out, '0');
+        return;
+    }
+    if (nm < -CP_BOARD_MAX_NM || !cp_board_length_format(number, nm < 0 ? -nm : nm)) {
+        out->failed = true;
+        return;
+    }
+    if (nm < 0) {
+        cp_text_char(out, '-');
+    }
+    cp_text_add(out, number);
+}
+
+void cp_object_quoted_add(CpText *out, const char *value)
+{
+    cp_text_char(out, '"');
+    for (size_t i = 0U; value[i] != '\0'; ++i) {
+        char c = value[i];
+        if (c == '\n' || c == '\r') {
+            cp_text_add(out, c == '\n' ? "\\n" : "\\r");
+            continue;
+        }
+        if (c == '"' || c == '\\') {
+            cp_text_char(out, '\\');
+        }
+        cp_text_char(out, c);
+    }
+    cp_text_char(out, '"');
+}
+
+bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum)
+{
+    const int64_t limit = (int64_t)CP_BOARD_MAX_NM;
+    if (right > 3 * limit || right < -3 * limit) {
+        return false;
+    }
+    int64_t value = (int64_t)left + right;
+    if (value > limit || value < -limit) {
+        return false;
+    }
+    *sum = (int32_t)value;
+    return true;
+}
+
+bool cp_object_motion_point(const CpObjectMotion *motion, CpBoardPoint point,
+                            CpBoardPoint *out)
+{
+    CpBoardPoint relative = {0, 0};
+    CpBoardPoint moved = point;
+    int64_t angle = cp_object_angle_turn(motion->angle);
+    if (motion->mirror
+        && !cp_object_add_nm(motion->center.x,
+                             (int64_t)motion->center.x - (int64_t)point.x, &moved.x)) {
+        return false;
+    }
+    if (angle != 0) {
+        if (!cp_object_add_nm(moved.x, -(int64_t)motion->center.x, &relative.x)
+            || !cp_object_add_nm(moved.y, -(int64_t)motion->center.y, &relative.y)) {
+            return false;
+        }
+        relative = cp_board_rotate(relative, (double)angle / (double)CP_OBJECT_DEGREE);
+        if (!cp_object_add_nm(motion->center.x, relative.x, &moved.x)
+            || !cp_object_add_nm(motion->center.y, relative.y, &moved.y)) {
+            return false;
+        }
+    }
+    return (bool)(cp_object_add_nm(moved.x, motion->dx, &out->x)
+                  && cp_object_add_nm(moved.y, motion->dy, &out->y));
+}
+
+static uint64_t mix(uint64_t value)
+{
+    value ^= value >> 30U;
+    value *= UINT64_C(0xbf58476d1ce4e5b9);
+    value ^= value >> 27U;
+    value *= UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31U);
+}
+
+/* The version is 8: a UUID with a meaning that its maker defines. */
+void cp_object_uuid_make(char out[CP_OBJECT_UUID_CAP], uint64_t seed,
+                         CpObjectText label, size_t number)
+{
+    static const char digits[] = "0123456789abcdef";
+    uint64_t parts[2] = {UINT64_C(14695981039346656037), UINT64_C(9600629759793949339)};
+    unsigned char head[16];
+    CpText text;
+    for (size_t i = 0U; i < 8U; ++i) {
+        head[i] = (unsigned char)((seed >> (i * 8U)) & 0xffU);
+        head[8U + i] = (unsigned char)(((uint64_t)number >> (i * 8U)) & 0xffU);
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        cp_hash_fnv1a_update(&parts[i], head, sizeof head);
+        cp_hash_fnv1a_update(&parts[i], (const unsigned char *)label.data, label.len);
+        parts[i] = mix(parts[i]);
+    }
+    parts[0] = (parts[0] & ~UINT64_C(0xf000)) | UINT64_C(0x8000);
+    parts[1] = (parts[1] & ~(UINT64_C(3) << 62U)) | (UINT64_C(2) << 62U);
+    cp_text_init(&text, out, CP_OBJECT_UUID_CAP);
+    for (size_t i = 0U; i < 32U; ++i) {
+        if (i == 8U || i == 12U || i == 16U || i == 20U) {
+            cp_text_char(&text, '-');
+        }
+        cp_text_char(&text, digits[(parts[i / 16U] >> ((15U - i % 16U) * 4U)) & 0xfU]);
+    }
+}

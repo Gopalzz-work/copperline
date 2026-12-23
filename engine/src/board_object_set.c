@@ -1,0 +1,695 @@
+#include "board_object.h"
+#include "text.h"
+
+enum {
+    POINTS_IN_LINE = 4
+};
+
+bool cp_object_refuse(CpError *error, const char *reason, const char *message,
+                      const char *recovery)
+{
+    cp_error_set(error, CP_STATUS_SCOPE, "unsupported_scope", reason, message, recovery);
+    return false;
+}
+
+static bool no_property(CpError *error, const char *message)
+{
+    return cp_object_refuse(error, "edit_unsupported", message,
+        "Nothing was changed. Name an object that has this property.");
+}
+
+/* Insert a child list before another part of the object, with the same white
+ * space as that part. */
+static void insert_before(CpObjectText object, CpObjectSpan place, const char *list,
+                          CpText *out)
+{
+    CpObjectSpan wide = cp_object_with_space(object.data, place);
+    cp_object_add(out, object.data, 0U, place.start);
+    cp_text_add(out, list);
+    cp_object_add(out, object.data, wide.start, object.len);
+}
+
+static void remove_span(CpObjectText object, CpObjectSpan span, CpText *out)
+{
+    cp_object_splice(object, cp_object_with_space(object.data, span), "", out);
+}
+
+static void copy_object(CpObjectText object, CpText *out)
+{
+    cp_object_add(out, object.data, 0U, object.len);
+}
+
+/* Find the first direct child list of any name. */
+static bool first_child(CpObjectText object, CpObjectSpan *span)
+{
+    CpObjectWalk walk;
+    cp_walk_init(&walk, object);
+    for (size_t step = 0U; step <= object.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            return false;
+        }
+        if (event == CP_WALK_OPEN && walk.depth == 2U) {
+            span->start = walk.token.start;
+            span->end = walk.token.start + 1U;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Find a word such as "locked" among the values. Old boards have it. */
+static bool find_word(CpObjectText object, const char *word, CpObjectSpan *span)
+{
+    for (size_t i = 0U; i < 8U; ++i) {
+        if (!cp_object_value(object, i, span)) {
+            return false;
+        }
+        if (object.data[span->start] != '"' && cp_object_is(object, *span, word)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_object_is_locked(CpObjectText object)
+{
+    CpObjectSpan span;
+    if (cp_object_child(object, CP_NAME_LOCKED, 0U, &span)) {
+        CpObjectSpan value;
+        CpObjectText list = cp_object_part(object, span);
+        return (bool)!(cp_object_value(list, 0U, &value)
+            && (cp_object_is(list, value, "no") || cp_object_is(list, value, "false")));
+    }
+    return find_word(object, "locked", &span);
+}
+
+/* KiCad writes the lock of a via after its layers and the rules for unused
+ * layers. */
+static bool via_place(CpObjectText object, CpObjectSpan *place)
+{
+    CpObjectWalk walk;
+    bool layers = false;
+    cp_walk_init(&walk, object);
+    for (size_t step = 0U; step <= object.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            return false;
+        }
+        if (event != CP_WALK_OPEN || walk.depth != 2U) {
+            continue;
+        }
+        CpObjectSpan name = {walk.name.start, walk.name.start + walk.name.len};
+        if (layers && !cp_object_is(object, name, "remove_unused_layers")
+            && !cp_object_is(object, name, "keep_end_layers")
+            && !cp_object_is(object, name, "start_end_only")) {
+            place->start = walk.token.start;
+            place->end = walk.token.start + 1U;
+            return true;
+        }
+        layers = (bool)(layers || walk.names[2] == CP_NAME_LAYERS);
+        if (!cp_walk_skip(&walk)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+/* Find the place where KiCad writes (locked yes) in an object. */
+static bool locked_place(CpObjectText object, CpObjectSpan *place)
+{
+    CpObjectName type = cp_object_type(object);
+    switch (type) {
+    case CP_NAME_FOOTPRINT:
+    case CP_NAME_GR_TEXT:
+    case CP_NAME_GR_TEXT_BOX:
+    case CP_NAME_FP_TEXT_BOX:
+    case CP_NAME_BARCODE:
+        return first_child(object, place);
+    case CP_NAME_IMAGE:
+        return cp_object_child(object, CP_NAME_DATA, 0U, place);
+    case CP_NAME_GROUP:
+        return cp_object_child(object, CP_NAME_MEMBERS, 0U, place);
+    case CP_NAME_SEGMENT:
+    case CP_NAME_ARC:
+    case CP_NAME_GR_LINE:
+    case CP_NAME_GR_RECT:
+    case CP_NAME_GR_CIRCLE:
+    case CP_NAME_GR_ARC:
+    case CP_NAME_GR_CURVE:
+    case CP_NAME_GR_POLY:
+    case CP_NAME_FP_LINE:
+    case CP_NAME_FP_RECT:
+    case CP_NAME_FP_CIRCLE:
+    case CP_NAME_FP_ARC:
+    case CP_NAME_FP_CURVE:
+    case CP_NAME_FP_POLY:
+    case CP_NAME_ZONE:
+    case CP_NAME_TABLE:
+    case CP_NAME_DIMENSION:
+        return cp_object_child(object, CP_NAME_LAYER, 0U, place)
+            || cp_object_child(object, CP_NAME_LAYERS, 0U, place);
+    case CP_NAME_VIA:
+        return via_place(object, place);
+    default:
+        return false;
+    }
+}
+
+static bool set_lock(CpObjectText object, bool locked, CpText *out, CpError *error)
+{
+    CpObjectSpan span;
+    if (cp_object_is_locked(object) == locked) {
+        copy_object(object, out);
+        return true;
+    }
+    bool listed = cp_object_child(object, CP_NAME_LOCKED, 0U, &span);
+    if (!locked) {
+        if (listed || find_word(object, "locked", &span)) {
+            remove_span(object, span, out);
+        }
+        return true;
+    }
+    if (listed) {
+        cp_object_splice(object, span, "(locked yes)", out);
+        return true;
+    }
+    if (!locked_place(object, &span)) {
+        return no_property(error, "KiCad has no lock for an object of this type.");
+    }
+    insert_before(object, span, "(locked yes)", out);
+    return true;
+}
+
+bool cp_object_set_locked(CpObjectText object, bool locked, CpText *out,
+                          CpError *error)
+{
+    CpObjectSpan label;
+    size_t start = out->len;
+    if (cp_object_type(object) != CP_NAME_DIMENSION
+        || !cp_object_child(object, CP_NAME_GR_TEXT, 0U, &label)) {
+        return set_lock(object, locked, out, error);
+    }
+    /* KiCad gives a dimension the lock of its text, so both change. */
+    cp_object_add(out, object.data, 0U, label.start);
+    if (!set_lock(cp_object_part(object, label), locked, out, error)) {
+        return false;
+    }
+    cp_object_add(out, object.data, label.end, object.len);
+    CpObjectText changed = {out->data + start, out->len - start};
+    size_t second = out->len;
+    if (out->failed || !set_lock(changed, locked, out, error)) {
+        return out->failed;
+    }
+    cp_object_move_down(out, start, second);
+    return true;
+}
+
+static bool is_text(CpObjectName type)
+{
+    return (bool)(type == CP_NAME_GR_TEXT || type == CP_NAME_FP_TEXT
+                  || type == CP_NAME_GR_TEXT_BOX || type == CP_NAME_FP_TEXT_BOX
+                  || type == CP_NAME_PROPERTY);
+}
+
+static bool is_graphic(CpObjectName type)
+{
+    switch (type) {
+    case CP_NAME_GR_LINE:
+    case CP_NAME_GR_RECT:
+    case CP_NAME_GR_CIRCLE:
+    case CP_NAME_GR_ARC:
+    case CP_NAME_GR_CURVE:
+    case CP_NAME_GR_POLY:
+    case CP_NAME_FP_LINE:
+    case CP_NAME_FP_RECT:
+    case CP_NAME_FP_CIRCLE:
+    case CP_NAME_FP_ARC:
+    case CP_NAME_FP_CURVE:
+    case CP_NAME_FP_POLY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The new text has no render cache: KiCad draws the letters again. */
+bool cp_object_set_text(CpObjectText object, const char *value, CpText *out,
+                        CpError *error)
+{
+    CpObjectName type = cp_object_type(object);
+    CpObjectSpan span;
+    CpObjectSpan cache;
+    size_t index = type == CP_NAME_PROPERTY || type == CP_NAME_FP_TEXT ? 1U : 0U;
+    if (!is_text(type) || !cp_object_value(object, index, &span)) {
+        return no_property(error, "The object is not a text.");
+    }
+    cp_object_add(out, object.data, 0U, span.start);
+    cp_object_quoted_add(out, value);
+    if (!cp_object_child(object, CP_NAME_RENDER_CACHE, 0U, &cache)) {
+        cp_object_add(out, object.data, span.end, object.len);
+        return true;
+    }
+    cache = cp_object_with_space(object.data, cache);
+    cp_object_add(out, object.data, span.end, cache.start);
+    cp_object_add(out, object.data, cache.end, object.len);
+    return true;
+}
+
+bool cp_object_set_hidden(CpObjectText object, bool hidden, CpText *out,
+                          CpError *error)
+{
+    CpObjectSpan span;
+    CpObjectSpan value;
+    if (cp_object_type(object) != CP_NAME_PROPERTY) {
+        return no_property(error, "Only a field of a footprint can be hidden or shown.");
+    }
+    bool listed = cp_object_child(object, CP_NAME_HIDE, 0U, &span);
+    bool now = listed ? (bool)!(cp_object_child_value(object, CP_NAME_HIDE, 0U, &value)
+                                && cp_object_is(object, value, "no"))
+        : find_word(object, "hide", &span);
+    if (now == hidden) {
+        copy_object(object, out);
+    } else if (!hidden) {
+        remove_span(object, span, out);
+    } else if (listed) {
+        cp_object_splice(object, span, "(hide yes)", out);
+    } else if (cp_object_child(object, CP_NAME_UUID, 0U, &span)
+               || cp_object_child(object, CP_NAME_EFFECTS, 0U, &span)) {
+        insert_before(object, span, "(hide yes)", out);
+    } else {
+        return no_property(error, "The field has no position on the board, so it has nothing to hide.");
+    }
+    return true;
+}
+
+/* Remove the copper of the zone at the end of the output: from start to the
+ * end. A changed zone must be filled again. The bytes only move to the front,
+ * behind the position of the walk. */
+static void drop_copper(CpText *out, size_t start)
+{
+    CpObjectText zone = {out->data + start, out->len - start};
+    CpObjectWalk walk;
+    size_t copied = 0U;
+    size_t used = 0U;
+    if (out->failed) {
+        return;
+    }
+    cp_walk_init(&walk, zone);
+    for (size_t step = 0U; step <= zone.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        CpObjectSpan span = {walk.token.start, walk.token.start + walk.token.len};
+        bool last = (bool)(event == CP_WALK_END || event == CP_WALK_BAD);
+        bool copper = (bool)(event == CP_WALK_OPEN && walk.depth == 2U
+                             && walk.names[2] == CP_NAME_FILLED_POLYGON);
+        bool filled = (bool)(event == CP_WALK_VALUE && walk.depth == 2U
+                             && walk.names[2] == CP_NAME_FILL
+                             && cp_object_is(zone, span, "yes"));
+        if (copper && cp_walk_skip(&walk)) {
+            span.end = walk.token.start + 1U;
+        }
+        if (last || copper || filled) {
+            span.start = last ? zone.len : span.start;
+            span = last ? span : cp_object_with_space(zone.data, span);
+            for (size_t i = copied; i < span.start; ++i) {
+                out->data[start + used] = zone.data[i];
+                used++;
+            }
+            copied = span.end;
+        }
+        if (last) {
+            break;
+        }
+    }
+    out->len = start + used;
+    out->data[out->len] = '\0';
+}
+
+/* A text keeps its side of the board: letters on the other side are mirrored. */
+static bool changes_side(CpObjectText object, CpObjectSpan old, const char *layer)
+{
+    size_t quote = object.data[old.start] == '"' ? 1U : 0U;
+    if (old.end - old.start < quote + 2U || object.data[old.start + quote + 1U] != '.'
+        || layer[0] == '\0' || layer[1] != '.') {
+        return false;
+    }
+    char from = object.data[old.start + quote];
+    return (bool)((from == 'F' && layer[0] == 'B') || (from == 'B' && layer[0] == 'F'));
+}
+
+/* Replace a part of an object. A zone loses its copper. */
+static void replace_part(CpObjectText object, CpObjectSpan span, const char *text,
+                         CpText *out)
+{
+    size_t start = out->len;
+    cp_object_splice(object, span, text, out);
+    if (cp_object_type(object) == CP_NAME_ZONE) {
+        drop_copper(out, start);
+    }
+}
+
+/* A track or a graphic on copper can have an opening in the solder mask. It
+ * goes with the copper to the other side, but an inner layer has no mask. */
+static bool keeps_mask(CpObjectText object, const char *layer)
+{
+    CpObjectSpan list;
+    CpObjectSpan mask;
+    return (bool)((cp_text_is(layer, "F.Cu") || cp_text_is(layer, "B.Cu"))
+        && cp_object_type(object) != CP_NAME_ZONE
+        && cp_object_child(object, CP_NAME_LAYERS, 0U, &list)
+        && cp_object_value(cp_object_part(object, list), 1U, &mask)
+        && (cp_object_is(cp_object_part(object, list), mask, "F.Mask")
+            || cp_object_is(cp_object_part(object, list), mask, "B.Mask")));
+}
+
+/* Replace the layer list. The margin of a mask opening goes with the opening. */
+static void set_layer_list(CpObjectText object, CpObjectSpan span, const char *layer,
+                           CpText *out)
+{
+    CpObjectSpan margin;
+    size_t start = out->len;
+    bool mask = keeps_mask(object, layer);
+    cp_object_add(out, object.data, 0U, span.start);
+    cp_text_add(out, mask ? "(layers " : "(layer ");
+    cp_object_quoted_add(out, layer);
+    if (mask) {
+        cp_text_add(out, layer[0] == 'F' ? " \"F.Mask\"" : " \"B.Mask\"");
+    }
+    cp_text_char(out, ')');
+    if (!mask && cp_object_child(object, CP_NAME_SOLDER_MASK_MARGIN, 0U, &margin)
+        && margin.start > span.end) {
+        margin = cp_object_with_space(object.data, margin);
+        cp_object_add(out, object.data, span.end, margin.start);
+        span.end = margin.end;
+    }
+    cp_object_add(out, object.data, span.end, object.len);
+    if (cp_object_type(object) == CP_NAME_ZONE) {
+        drop_copper(out, start);
+    }
+}
+
+bool cp_object_set_layer(CpObjectText object, const char *layer, CpText *out,
+                         CpError *error)
+{
+    CpObjectSpan span;
+    CpObjectName type = cp_object_type(object);
+    bool whole = (bool)(type == CP_NAME_SEGMENT || type == CP_NAME_ARC
+        || type == CP_NAME_ZONE || is_graphic(type));
+    if (whole && (cp_object_child(object, CP_NAME_LAYER, 0U, &span)
+                  || cp_object_child(object, CP_NAME_LAYERS, 0U, &span))) {
+        set_layer_list(object, span, layer, out);
+        return true;
+    }
+    if (!is_text(type) || !cp_object_child_value(object, CP_NAME_LAYER, 0U, &span)) {
+        return no_property(error, "Copperline cannot move an object of this type to another layer.");
+    }
+    if (changes_side(object, span, layer)) {
+        return no_property(error, "A text goes to the other side with a flip, not with a new layer.");
+    }
+    /* Keep the word "knockout". */
+    cp_object_add(out, object.data, 0U, span.start);
+    cp_object_quoted_add(out, layer);
+    cp_object_add(out, object.data, span.end, object.len);
+    return true;
+}
+
+bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
+                       CpError *error)
+{
+    char text[CP_SUMMARY_CAP];
+    CpText list;
+    CpObjectSpan span;
+    CpObjectName type = cp_object_type(object);
+    if (type != CP_NAME_SEGMENT && type != CP_NAME_ARC && type != CP_NAME_VIA
+        && type != CP_NAME_ZONE) {
+        return no_property(error, "Only a track, a via or a zone can change its net.");
+    }
+    cp_text_init(&list, text, sizeof text);
+    cp_text_add(&list, "(net ");
+    cp_object_quoted_add(&list, net);
+    cp_text_char(&list, ')');
+    if (list.failed) {
+        return no_property(error, "The net name is too long.");
+    }
+    bool listed = cp_object_child(object, CP_NAME_NET, 0U, &span);
+    if (net[0] == '\0' && type == CP_NAME_ZONE) {
+        /* KiCad writes no list for a zone without a net. */
+        span.start = listed ? cp_object_with_space(object.data, span).start : object.len;
+        span.end = listed ? span.end : object.len;
+        replace_part(object, span, "", out);
+        return true;
+    }
+    if (listed) {
+        replace_part(object, span, text, out);
+        return true;
+    }
+    bool zone = (bool)(type == CP_NAME_ZONE);
+    if (zone ? !first_child(object, &span) : !cp_object_child(object, CP_NAME_UUID, 0U, &span)) {
+        return no_property(error, "The object has no place for a net.");
+    }
+    CpObjectSpan none = {span.start, span.start};
+    CpObjectSpan space = cp_object_with_space(object.data, none);
+    cp_object_add(&list, object.data, space.start, span.start);
+    replace_part(object, none, text, out);
+    return true;
+}
+
+bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,
+                         CpError *error)
+{
+    char text[CP_NAME_CAP];
+    CpText number;
+    CpObjectSpan stroke;
+    CpObjectSpan span;
+    cp_text_init(&number, text, sizeof text);
+    cp_object_length_add(&number, nm);
+    CpObjectName type = cp_object_type(object);
+    if (type == CP_NAME_SEGMENT || type == CP_NAME_ARC) {
+        if (nm > 0 && cp_object_child_value(object, CP_NAME_WIDTH, 0U, &span)) {
+            cp_object_splice(object, span, text, out);
+            return true;
+        }
+    } else if (nm >= 0 && cp_object_child(object, CP_NAME_STROKE, 0U, &stroke)
+               && cp_object_child_value(cp_object_part(object, stroke), CP_NAME_WIDTH, 0U,
+                                        &span)) {
+        span.start += stroke.start;
+        span.end += stroke.start;
+        cp_object_splice(object, span, text, out);
+        return true;
+    }
+    return no_property(error, "The object has no line with this width.");
+}
+
+bool cp_object_set_via(CpObjectText object, int32_t size, int32_t drill,
+                       CpText *out, CpError *error)
+{
+    char text[CP_NAME_CAP];
+    CpText number;
+    CpObjectSpan size_span;
+    CpObjectSpan drill_span;
+    if (cp_object_type(object) != CP_NAME_VIA || drill <= 0 || size <= drill
+        || !cp_object_child_value(object, CP_NAME_SIZE, 0U, &size_span)
+        || !cp_object_child_value(object, CP_NAME_DRILL, 0U, &drill_span)
+        || drill_span.start < size_span.end) {
+        return no_property(error,
+            "The object is not a via, or its diameter is not larger than its hole.");
+    }
+    if (cp_object_child(object, CP_NAME_PADSTACK, 0U, &(CpObjectSpan){0U, 0U})) {
+        return no_property(error, "The via has a different diameter on some layers.");
+    }
+    cp_text_init(&number, text, sizeof text);
+    cp_object_length_add(&number, size);
+    cp_object_add(out, object.data, 0U, size_span.start);
+    cp_text_add(out, text);
+    cp_object_add(out, object.data, size_span.end, drill_span.start);
+    cp_text_init(&number, text, sizeof text);
+    cp_object_length_add(&number, drill);
+    cp_text_add(out, text);
+    cp_object_add(out, object.data, drill_span.end, object.len);
+    return true;
+}
+
+static void add_pair(CpText *out, CpBoardPoint point)
+{
+    cp_object_length_add(out, point.x);
+    cp_text_char(out, ' ');
+    cp_object_length_add(out, point.y);
+}
+
+/* Replace the numbers of a point list such as (start 1 2). */
+static bool set_pair(CpObjectText object, CpObjectName name, CpBoardPoint point,
+                     size_t *copied, CpText *out)
+{
+    CpObjectSpan first;
+    CpObjectSpan last;
+    if (!cp_object_child_value(object, name, 0U, &first)
+        || !cp_object_child_value(object, name, 1U, &last) || first.start < *copied) {
+        return false;
+    }
+    cp_object_add(out, object.data, *copied, first.start);
+    add_pair(out, point);
+    *copied = last.end;
+    return true;
+}
+
+static bool set_ends(CpObjectText object, CpObjectName first, const CpBoardPoint *points,
+                     size_t count, CpText *out)
+{
+    size_t copied = 0U;
+    size_t start = out->len;
+    bool valid = set_pair(object, first, points[0], &copied, out);
+    if (valid && count == 3U) {
+        valid = set_pair(object, CP_NAME_MID, points[1], &copied, out);
+    }
+    valid = (bool)(valid && set_pair(object, CP_NAME_END, points[count - 1U], &copied, out));
+    if (!valid) {
+        out->len = start;
+        return false;
+    }
+    cp_object_add(out, object.data, copied, object.len);
+    return true;
+}
+
+/* Write the points as KiCad does: four in one line. space is the white space
+ * before the first point. */
+static void add_points(CpText *out, const CpBoardPoint *points, size_t count,
+                       CpObjectText space)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (i > 0U && i % (size_t)POINTS_IN_LINE == 0U) {
+            cp_object_add(out, space.data, 0U, space.len);
+        } else if (i > 0U) {
+            cp_text_char(out, ' ');
+        }
+        cp_text_add(out, "(xy ");
+        add_pair(out, points[i]);
+        cp_text_char(out, ')');
+    }
+}
+
+/* Find the points between the first and the last one of the outline. */
+static bool outline_span(CpObjectText object, CpObjectSpan *span)
+{
+    CpObjectSpan polygon = {0U, object.len};
+    CpObjectSpan points;
+    if (cp_object_type(object) == CP_NAME_ZONE
+        && (!cp_object_child(object, CP_NAME_POLYGON, 0U, &polygon)
+            || cp_object_child(object, CP_NAME_POLYGON, 1U, &points))) {
+        return false;
+    }
+    CpObjectText outline = cp_object_part(object, polygon);
+    if (!cp_object_child(outline, CP_NAME_PTS, 0U, &points)
+        || !first_child(cp_object_part(outline, points), span)) {
+        return false;
+    }
+    span->start += polygon.start + points.start;
+    span->end = polygon.start + points.end - 1U;
+    while (span->end > span->start && object.data[span->end - 1U] != ')') {
+        span->end--;
+    }
+    return true;
+}
+
+static bool set_outline(CpObjectText object, const CpBoardPoint *points, size_t count,
+                        CpText *out)
+{
+    CpObjectSpan span;
+    if (!outline_span(object, &span)) {
+        return false;
+    }
+    CpObjectSpan none = {span.start, span.start};
+    CpObjectSpan wide = cp_object_with_space(object.data, none);
+    size_t start = out->len;
+    cp_object_add(out, object.data, 0U, span.start);
+    add_points(out, points, count, cp_object_part(object, wide));
+    cp_object_add(out, object.data, span.end, object.len);
+    if (cp_object_type(object) == CP_NAME_ZONE) {
+        drop_copper(out, start);
+    }
+    return true;
+}
+
+bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
+                          size_t count, CpText *out, CpError *error)
+{
+    bool valid = false;
+    switch (cp_object_type(object)) {
+    case CP_NAME_SEGMENT:
+    case CP_NAME_GR_LINE:
+    case CP_NAME_GR_RECT:
+    case CP_NAME_FP_LINE:
+    case CP_NAME_FP_RECT:
+        valid = (bool)(count == 2U && set_ends(object, CP_NAME_START, points, count, out));
+        break;
+    case CP_NAME_GR_CIRCLE:
+    case CP_NAME_FP_CIRCLE:
+        valid = (bool)(count == 2U && set_ends(object, CP_NAME_CENTER, points, count, out));
+        break;
+    case CP_NAME_ARC:
+    case CP_NAME_GR_ARC:
+    case CP_NAME_FP_ARC:
+        valid = (bool)(count == 3U && set_ends(object, CP_NAME_START, points, count, out));
+        break;
+    case CP_NAME_GR_POLY:
+    case CP_NAME_FP_POLY:
+    case CP_NAME_ZONE:
+        valid = (bool)(count >= 3U && set_outline(object, points, count, out));
+        break;
+    default:
+        break;
+    }
+    return valid ? true : cp_object_refuse(error, "invalid_points",
+        "The object cannot have these points.",
+        "Give 2 points for a line, rectangle or circle, 3 for an arc, and 3 or more for a polygon or a zone with one outline.");
+}
+
+/* The members are texts in quotes. */
+static bool find_member(CpObjectText members, const char *uuid, CpObjectSpan *span,
+                        size_t *count)
+{
+    CpObjectWalk walk;
+    bool found = false;
+    *count = 0U;
+    cp_walk_init(&walk, members);
+    for (size_t step = 0U; step <= members.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event == CP_WALK_VALUE) {
+            CpObjectSpan value = {walk.token.start, walk.token.start + walk.token.len};
+            (*count)++;
+            if (cp_object_uuid_is(cp_object_part(members, value), uuid)) {
+                *span = value;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+bool cp_object_has_member(CpObjectText group, const char *uuid)
+{
+    CpObjectSpan list;
+    CpObjectSpan span;
+    size_t count = 0U;
+    return (bool)(cp_object_child(group, CP_NAME_MEMBERS, 0U, &list)
+                  && find_member(cp_object_part(group, list), uuid, &span, &count));
+}
+
+bool cp_object_remove_member(CpObjectText object, const char *uuid, bool *empty,
+                             CpText *out, CpError *error)
+{
+    CpObjectSpan list;
+    CpObjectSpan span;
+    size_t count = 0U;
+    if (!cp_object_child(object, CP_NAME_MEMBERS, 0U, &list)
+        || !find_member(cp_object_part(object, list), uuid, &span, &count)) {
+        return no_property(error, "The group does not contain the object.");
+    }
+    span.start += list.start;
+    span.end += list.start;
+    *empty = (bool)(count == 1U);
+    remove_span(object, span, out);
+    return true;
+}
