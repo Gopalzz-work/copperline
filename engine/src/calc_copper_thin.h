@@ -15,8 +15,8 @@ void cp_thin_start(CpSheetWork *work);
 void cp_thin_find(CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer,
                   CpSheetPeak *peak);
 /* Divide the squares of narrow copper: all that are important, or only those with a high
- * field. solved is the number of squares in the
- * last solution. True if a square was divided. */
+ * field. solved is the number of squares in the last solution. True if a square was
+ * divided. */
 bool cp_thin_divide(CpSheetWork *work, const CpSheetProblem *problem, uint32_t solved,
                     bool any, uint32_t max_cells);
 
