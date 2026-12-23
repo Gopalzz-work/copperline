@@ -226,9 +226,9 @@ This section records the additions of ticket #26. It does not claim approval.
 
 | Item | Inventory after ticket #26 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 151 | 126 of ticket #17, 15 of ticket #14 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
+| Owned production C sources | 152 | 127 of ticket #17, 15 of ticket #14 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
 | Headers | 92 | 83 of ticket #17, 6 of ticket #14 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
-| Owned static and coverage sources | 150 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned static and coverage sources | 151 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
 - **Late results:** the session compares all files again after the result. If one differs, the report has no result.
