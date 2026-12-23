@@ -41,7 +41,8 @@ copperline_part(geom
 - Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths. `DEFINES` cannot replace these names.
 - Keep a case below 10 seconds without KiCad. Every case gets the labels `board` and `part-<prefix>`.
 - A part cannot register `engine/src/platform/*.c`. If a ticket needs a platform change, ask the owner of the branch.
-- A header-only change needs no registration. A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
+- A header needs no registration. It has only declarations, types and macros. Put each function in a `.c` file, also a `static inline` function, because a header cannot have a coverage threshold.
+- A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
 
 Add these files too:
 
