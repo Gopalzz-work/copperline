@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "layout_obligation.h"
 
 /* The layout profile: a versioned list of default limits with cited sources.
@@ -50,6 +51,7 @@ typedef struct CpLayoutProfile {
     size_t source_count;
     CpProfileRule rules[CP_OBL_RULE_COUNT];
     size_t unconfirmed; /* Chosen limits without a confirmation. */
+    uint64_t hash;      /* FNV-1a of text. It finds a change by mistake. */
     const char *text;
     size_t text_len;
 } CpLayoutProfile;
@@ -57,7 +59,8 @@ typedef struct CpLayoutProfile {
 /* Return the chosen view with a limit, or NULL. */
 const CpProfileView *cp_profile_limit(const CpLayoutProfile *profile,
                                       CpOblRuleId rule);
-/* True when an engineer adopted exactly this profile for the project. */
+/* True when an engineer adopted exactly these bytes for the project, and
+ * cp_obl_verify or cp_obl_decide proved it. */
 bool cp_profile_adopted(const CpLayoutProfile *profile, const CpOblSet *set);
 
 #endif

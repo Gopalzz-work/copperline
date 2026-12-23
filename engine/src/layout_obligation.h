@@ -20,14 +20,20 @@ enum {
     CP_OBL_MAX_OBLIGATIONS = 4096,
     CP_OBL_MAX_OBJECTS = 16384,
     CP_OBL_MAX_LIMITS = 8192,
-    CP_OBL_MAX_DECISIONS = 8192,
+    CP_OBL_MAX_DECISIONS = 4096,
     CP_OBL_OBJECTS_EACH = 64,
     CP_OBL_LIMITS_EACH = 8,
     CP_OBL_TEXT_CAP = 256,
+    CP_OBL_UUID_CAP = 40,
     CP_OBL_PIN_CAP = 32,
+    CP_OBL_NET_CAP = 1024,
+    CP_OBL_NAMES_CAP = 1048576,
     CP_OBL_ID_CAP = 48,
+    CP_OBL_PERSON_CAP = 128,
+    CP_OBL_REASON_CAP = 512,
     CP_OBL_NUMBER_MAX = 999999,
-    CP_OBL_FILE_MAX_BYTES = 8388608,
+    CP_OBL_FILE_MAX_BYTES = 50331648,
+    CP_OBL_CONTENT_CAP = 196608,
     CP_OBL_SCALE = 1000000
 };
 
@@ -49,7 +55,9 @@ typedef enum {
 } CpOblQuantity;
 
 /* A limit in plane heights is a multiple of the distance from the trace to
- * its reference plane. It applies to a length only. */
+ * its reference plane. It applies to a length only. The multiple also has the
+ * scale, so 20 heights are 20 * CP_OBL_SCALE. A multiple below 0.1 is refused,
+ * because it is a mistake in the scale. */
 typedef enum {
     CP_OBL_ABSOLUTE = 0,
     CP_OBL_PLANE_HEIGHTS = 1
@@ -84,76 +92,178 @@ typedef enum {
     CP_OBL_FAMILY_COUNT = 15
 } CpOblFamily;
 
-/* What a checker measures. cp_obl_rule gives the name, the quantity and
- * the exact definition. A rule that permits nothing counts the violations. */
+/* What a checker measures: the unit, the bound and the definition. It is also
+ * in the table of cp_obl_rule. A rule that permits nothing counts the
+ * violations, and its limit is 0. */
 typedef enum {
+    /* mm, max: Straight distance from the copper of the capacitor pad to the
+     * copper of the supply pin that it serves. */
     CP_OBL_DECOUPLING_PIN_DISTANCE = 0,
+    /* nH, max: Inductance of the loop through the capacitor, its pads, vias
+     * and planes. */
     CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
+    /* mm, max: Distance along the copper from the ground pad of the capacitor
+     * to a ground via that no other part uses. */
     CP_OBL_DECOUPLING_OWN_GROUND_VIA,
+    /* count, max: Capacitor pads with a trace narrower than the pad between
+     * the pad and its via. */
     CP_OBL_DECOUPLING_THIN_CONNECTION,
+    /* ratio, max: Largest divided by smallest capacitance of the capacitors in
+     * parallel at one supply pin. */
     CP_OBL_DECOUPLING_VALUE_RATIO,
+    /* count, max: Capacitors that are not in the order of distance that the
+     * data sheet gives. */
     CP_OBL_DECOUPLING_VALUE_ORDER,
+    /* mm, max: Length of the loop with the fast switched current, along the
+     * copper. */
     CP_OBL_SWITCHING_LOOP_LENGTH,
+    /* count, max: Copper layers that the loop with the fast switched current
+     * uses. */
     CP_OBL_SWITCHING_LOOP_LAYERS,
+    /* mm2, max: Copper area of the switch node on all layers. */
     CP_OBL_SWITCHING_NODE_AREA,
+    /* mm, min: Smallest distance from the feedback trace to the switch node
+     * and the inductor. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+    /* mm, max: Longest straight distance from the copper of an oscillator pad
+     * to the copper of its pin on the chip. */
     CP_OBL_OSCILLATOR_CHIP_DISTANCE,
+    /* count, max: Oscillator parts that are not on the side of the chip. */
     CP_OBL_OSCILLATOR_OTHER_SIDE,
+    /* mm, min: Smallest distance from the oscillator copper to the board edge. */
     CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE,
+    /* mm, min: Smallest distance from the oscillator copper to the edge of its
+     * ground plane. */
     CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
+    /* mm, min: Smallest distance from the oscillator copper to a connector. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
+    /* count, max: Gaps in the connected ground copper beneath the oscillator. */
     CP_OBL_OSCILLATOR_GROUND_GAPS,
+    /* count, max: Other signals beneath the oscillator, on any layer above its
+     * ground plane. */
     CP_OBL_OSCILLATOR_SIGNALS_BENEATH,
+    /* mm, min: Smallest distance from the oscillator copper to another signal. */
     CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
+    /* mm, max: Longest minus shortest routed length in the group. */
     CP_OBL_MATCHING_GROUP_SPREAD,
+    /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
+    /* count, max: Largest minus smallest number of vias in the group. */
     CP_OBL_MATCHING_VIA_DIFFERENCE,
+    /* count, max: Copper layers that the group uses between its fan-outs. */
     CP_OBL_MATCHING_LAYERS,
+    /* mm, range: Smallest and largest trace width of the pair. */
     CP_OBL_PAIR_WIDTH,
+    /* mm, range: Smallest and largest gap in the coupled part of the pair. */
     CP_OBL_PAIR_GAP,
+    /* mm, max: Length of the pair that is not coupled. */
     CP_OBL_PAIR_UNCOUPLED_LENGTH,
+    /* count, max: Vias of the pair without a via of the other net beside it. */
     CP_OBL_PAIR_UNPAIRED_VIAS,
+    /* mm, min: Smallest distance from the pair to another signal. */
     CP_OBL_PAIR_SPACING,
+    /* ohm, range: Smallest and largest impedance of the trace to its reference
+     * plane. */
     CP_OBL_IMPEDANCE_SINGLE,
+    /* ohm, range: Smallest and largest differential impedance of the pair. */
     CP_OBL_IMPEDANCE_DIFFERENTIAL,
+    /* mm, range: Smallest and largest width of the trace with a controlled
+     * impedance. */
     CP_OBL_IMPEDANCE_TRACE_WIDTH,
+    /* count, max: Places where the trace crosses a split or a slot of its
+     * reference plane, also a slot of clearance holes that overlap. */
     CP_OBL_RETURN_PLANE_CROSSINGS,
+    /* count, max: Layer changes of the trace to another reference plane
+     * without a ground via beside them. */
     CP_OBL_RETURN_MISSING_GROUND_VIA,
+    /* mm, max: Longest distance from a layer change of the trace to its ground
+     * via. */
     CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+    /* count, max: Copper areas that connect to nothing. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
+    /* count, max: Splits between areas of one ground plane. */
     CP_OBL_RETURN_GROUND_SPLITS,
+    /* mm, max: Largest distance from a signal layer to the nearest plane. */
     CP_OBL_STACKUP_PLANE_DISTANCE,
+    /* count, max: Layers without an equal layer at the same distance from the
+     * middle of the board. */
     CP_OBL_STACKUP_ASYMMETRY,
+    /* mm, min: Smallest distance from a clock or another fast trace to the
+     * board edge. */
     CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE,
+    /* mm, min: Smallest distance from a reset or another sensitive trace to
+     * the board edge. */
     CP_OBL_CRITICAL_RESET_EDGE_DISTANCE,
+    /* count, max: Copper layers that the trace uses. */
     CP_OBL_CRITICAL_LAYERS,
+    /* mm, min: Smallest distance from the trace to another signal. */
     CP_OBL_CRITICAL_SPACING,
+    /* count, max: Gaps in the guard ring of a high-impedance input, or a ring
+     * at another voltage. */
     CP_OBL_CRITICAL_GUARD_RING_GAPS,
+    /* mm, min: Narrowest copper in the path of the current. */
     CP_OBL_CURRENT_COPPER_WIDTH,
+    /* count, min: Vias in parallel at the layer change of the current with the
+     * fewest vias. */
     CP_OBL_CURRENT_VIA_COUNT,
+    /* V, max: Voltage drop along the path of the current. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
+    /* A/mm2, max: Highest current density in the path of the current. */
     CP_OBL_CURRENT_DENSITY,
+    /* count, min: Vias inside the thermal pad that connect to a plane. */
     CP_OBL_HEAT_PAD_VIAS,
+    /* mm2, min: Area of the plane that connects to the thermal pad. */
     CP_OBL_HEAT_PLANE_CONTACT,
+    /* mm2, min: Copper area that connects to the hot part on its own layer. */
     CP_OBL_HEAT_COPPER_AREA,
+    /* mm, min: Smallest distance from the hot part to an electrolytic
+     * capacitor or a precision part. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
+    /* degC, max: Highest calculated temperature of the part or its copper. */
     CP_OBL_HEAT_TEMPERATURE,
+    /* mm, max: Straight distance from the copper of the connector pin to the
+     * copper of the pad of the protection part. */
     CP_OBL_PROTECTION_CONNECTOR_DISTANCE,
+    /* count, max: Paths from the connector to the circuit that do not go
+     * through the pad of the protection part first. */
     CP_OBL_PROTECTION_PATH_ORDER,
+    /* mm, max: Length of the branch from the signal path to the pad of the
+     * protection part. */
     CP_OBL_PROTECTION_SIDE_BRANCH,
+    /* mm, min: Narrowest trace from the connector through the protection part
+     * to ground. */
     CP_OBL_PROTECTION_TRACE_WIDTH,
+    /* mm, max: Distance along the copper from the ground pad of the protection
+     * part to its ground via. */
     CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
+    /* count, max: Copper areas that couple the input side and the output side
+     * of a filter or a common-mode choke. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
+    /* mm, min: Smallest distance through air between the two sides. */
     CP_OBL_ISOLATION_CLEARANCE,
+    /* mm, min: Smallest distance along the surface between the two sides. */
     CP_OBL_ISOLATION_CREEPAGE,
+    /* count, max: Copper on any layer in the space between the two sides. */
     CP_OBL_ISOLATION_BRIDGES,
+    /* count, max: Sense lines that do not start on the pad of the sense
+     * resistor. */
     CP_OBL_SENSE_OFF_PAD_STARTS,
+    /* mm, max: Length of the sense lines that do not run side by side. */
     CP_OBL_SENSE_UNPAIRED_LENGTH,
+    /* count, max: Pads, vias and traces of other nets between the two sense
+     * lines. */
     CP_OBL_SENSE_PARTS_BETWEEN,
+    /* count, max: Locked parts and holes that are not at their given position. */
     CP_OBL_MECHANICS_MOVED_LOCKS,
+    /* mm, max: Height of the highest part in the area. */
     CP_OBL_MECHANICS_HEIGHT,
+    /* count, max: Pairs of parts with courtyards that overlap. */
     CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
+    /* count, max: Parts with a polarity but without a mark for it on the
+     * board. */
     CP_OBL_MECHANICS_POLARITY,
+    /* count, max: Nodes that need a test point and that the test equipment
+     * cannot reach. */
     CP_OBL_MECHANICS_TEST_ACCESS,
     CP_OBL_RULE_COUNT
 } CpOblRuleId;
@@ -220,13 +330,14 @@ typedef enum {
 } CpOblRole;
 
 /* name is the net name, or a label for a person such as "U3.7". The label of
- * an object with a UUID does not identify it. */
+ * an object with a UUID does not identify it. It can be NULL. cp_obl_add
+ * copies the text into the set. A net name that is too long is refused. */
 typedef struct {
     CpOblObjectKind kind;
     CpOblRole role;
-    char uuid[CP_UUID_CAP];
+    char uuid[CP_OBL_UUID_CAP];
     char pin[CP_OBL_PIN_CAP];
-    char name[CP_NAME_CAP];
+    const char *name;
 } CpOblObject;
 
 /* In order of precedence. A limit of the profile is never in an obligation. */
@@ -252,12 +363,15 @@ typedef enum {
     CP_OBL_ORIGIN_COUNT = 3
 } CpOblOrigin;
 
-/* match says why the circuit needs the obligation. An obligation is "open"
- * without a limit: the state is then NOT CHECKED and the reply asks for one. */
+/* match says why the circuit needs the obligation. unconfirmed: it comes from
+ * a board without an approved schematic, so an engineer must accept it. An
+ * obligation is "open" without a limit: the state is then NOT CHECKED and the
+ * reply asks for one. */
 typedef struct {
     CpOblRuleId rule;
     CpOblOrigin origin;
     bool mandatory; /* Adds to the rule. It cannot make a rule optional. */
+    bool unconfirmed;
     const char *statement;
     const char *match;
     const CpOblObject *objects;
@@ -271,15 +385,17 @@ typedef struct {
     CpOblRuleId rule;
     CpOblOrigin origin;
     bool mandatory;
-    uint64_t key; /* The rule and the objects. */
+    bool unconfirmed;
+    bool withdrawn; /* A limit was taken back. */
+    uint64_t key;   /* The rule and the objects. */
     size_t first_object;
     size_t object_count;
     size_t limits[CP_OBL_LIMITS_EACH];
     size_t limit_count;
     char statement[CP_OBL_TEXT_CAP];
     char match[CP_OBL_TEXT_CAP];
-    char dispute[CP_OBL_TEXT_CAP];
-    char dispute_by[CP_OBL_ID_CAP];
+    char dispute[CP_OBL_REASON_CAP];
+    char dispute_by[CP_OBL_PERSON_CAP];
 } CpObligation;
 
 /* ---- Decisions --------------------------------------------------------- */
@@ -293,18 +409,23 @@ typedef enum {
 } CpOblDecisionKind;
 
 /* number is 0 for a profile. record names the signed record of the engineer.
- * A decision of a file is only a claim until cp_obl_verify proves it. A
- * waiver with has_accepted covers a value that is not worse than accepted. A
- * waiver without it covers a missing check only. */
+ * A decision of a file is only a claim until cp_obl_verify proves it.
+ * A waiver needs a risk, and expires is a date, "revision" or empty; the
+ * authority refuses an expired one. With has_accepted, it covers a failure
+ * with all values from accepted_low to accepted_high. Without it, it covers
+ * a missing check only. */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
     bool proven;
     bool has_accepted;
-    int64_t accepted;
-    char by[CP_OBL_ID_CAP];
+    int64_t accepted_low;
+    int64_t accepted_high;
+    char by[CP_OBL_PERSON_CAP];
     char record[CP_NAME_CAP];
-    char reason[CP_OBL_TEXT_CAP];
+    char reason[CP_OBL_REASON_CAP];
+    char risk[CP_OBL_REASON_CAP];
+    char expires[16];
 } CpOblDecision;
 
 /* The exact content that an engineer decides on. content is the text of the
@@ -323,7 +444,7 @@ typedef struct {
     bool (*proves)(void *context, const CpOblAct *act);
 } CpOblAuthority;
 
-/* All obligations of one project: about 9 MB, so keep it in static storage. */
+/* All obligations of one project: about 16 MB, so keep it in static storage. */
 typedef struct {
     CpObligation items[CP_OBL_MAX_OBLIGATIONS];
     size_t count;
@@ -335,6 +456,12 @@ typedef struct {
     size_t decision_count;
     uint32_t next;    /* The next number. A number is never used again. */
     size_t missing;   /* Numbers below next without an obligation. */
+    bool derived;     /* See cp_obl_derived. It is not in the file. */
+    uint32_t change;  /* Changes with each change of the set. */
+    uint64_t adopted_hash; /* The hash of the profile with a proof, or 0. */
+    char names[CP_OBL_NAMES_CAP];
+    size_t names_used;
+    char content[CP_OBL_CONTENT_CAP]; /* Work space for CpOblAct.content. */
     char profile_id[CP_OBL_ID_CAP];
     char profile_revision[CP_OBL_ID_CAP];
 } CpOblSet;
@@ -343,14 +470,29 @@ struct CpLayoutProfile; /* See layout_profile.h. */
 
 void cp_obl_init(CpOblSet *set);
 
-/* Add one obligation. If the set has one with the same rule and objects,
- * return its number and change nothing. Thus a second recognition adds
- * nothing, and it does not bring back what an engineer removed. */
+/* Add one obligation. If the set has one with the same rule and objects, give
+ * its number. The second draft can only add to it: it can make the obligation
+ * mandatory and add limits. unconfirmed becomes that of a draft of the engine
+ * or the handoff. Thus a second recognition changes nothing, and it does not
+ * bring back what an engineer removed. */
 bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
                 uint32_t *number, CpError *error);
-/* Answer an open obligation, or add a source that disagrees. */
+/* Say that the recognition and the import of the handoff added all obligations
+ * of the current design to this set. A release needs it, because the file
+ * cannot show that somebody deleted its last obligations. */
+void cp_obl_derived(CpOblSet *set);
+/* Answer an open obligation, or add a source that disagrees. A statement with
+ * the same source and evidence as an earlier one replaces it. The result is
+ * advisory until an engineer accepts the obligation with this limit. */
 bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
                         const CpOblStated *stated, CpError *error);
+/* Take back a limit with a mistake in it. The result is also advisory until
+ * an engineer accepts the obligation without this limit. */
+bool cp_obl_withdraw_limit(CpOblSet *set, uint32_t number,
+                           CpOblSourceKind source, const char *evidence,
+                           CpError *error);
+/* Each change of an obligation or its limits ends the proof of all decisions
+ * about it. A dispute does not. */
 /* An agent can dispute an obligation. It stays in force. */
 bool cp_obl_dispute(CpOblSet *set, uint32_t number, const char *by,
                     const char *reason, CpError *error);
@@ -360,6 +502,9 @@ bool cp_obl_dispute(CpOblSet *set, uint32_t number, const char *by,
 bool cp_obl_decide(CpOblSet *set, const CpOblDecision *decision,
                    const struct CpLayoutProfile *profile,
                    const CpOblAuthority *authority, CpError *error);
+
+/* Bring back a removed obligation, and end a waiver. Anyone can do this. */
+bool cp_obl_restore(CpOblSet *set, uint32_t number, CpError *error);
 
 /* Return the position, or the number of obligations if it is not there. */
 size_t cp_obl_find(const CpOblSet *set, uint32_t number);
@@ -372,14 +517,15 @@ bool cp_obl_active(const CpOblSet *set, const CpObligation *item);
 bool cp_obl_id(uint32_t number, char *out, size_t cap);
 
 /* Prove each decision again, for example after a load. Return the number of
- * decisions that have no proof. */
+ * decisions that need the proof of an engineer and have none. */
 size_t cp_obl_verify(CpOblSet *set, const struct CpLayoutProfile *profile,
                      const CpOblAuthority *authority);
 
 /* ---- Limits ------------------------------------------------------------ */
 
-/* Facts of the board for one obligation. plane_height is the distance from
- * the measured trace to its reference plane. */
+/* Facts of the board for one obligation, in nm. plane_height is the distance
+ * from the measured trace to its reference plane: the largest one, if the
+ * trace has more than one. */
 typedef struct {
     bool has_outline;
     int64_t width;
@@ -433,10 +579,10 @@ typedef enum {
     CP_OBL_FIT_IMPOSSIBLE = 2
 } CpOblFitState;
 
-/* needed and available are lengths. What would fit: a plane height of at most
- * plane_height_max, or a board of at least side_min in both directions. 0 is
- * no suggestion. profile_height is the plane distance of the profile when it
- * fits, and profile_needed is what the rule then needs. */
+/* needed and available are lengths in nm. What would fit: a plane height of at
+ * most plane_height_max, or a board of at least side_min in both directions. 0
+ * is no suggestion. profile_height is the plane distance of the profile when
+ * it fits, and profile_needed is what the rule then needs. */
 typedef struct {
     CpOblFitState state;
     int64_t needed;
@@ -487,36 +633,56 @@ typedef enum {
     CP_OBL_PROOF_KICAD = 1
 } CpOblProof;
 
+/* Where the worst value is. uuid is an object there, and layer is a KiCad
+ * layer name such as "F.Cu". x and y are in nm in the coordinates of the
+ * board. */
+typedef struct {
+    bool has_point;
+    int32_t x;
+    int32_t y;
+    const char *layer;
+    const char *uuid;
+} CpOblPlace;
+
 /* What a checker reports for one obligation. A zeroed measurement is a check
- * that did not run. For a rule with a maximum, value is the largest value that
+ * that did not run. For a rule with a maximum, give the largest value that
  * was found. For a minimum, it is the smallest one. For a range, low and high
- * are the two ends; for the other bounds, set both to the value. */
+ * are the two ends; for the other bounds, set both to the value. Each reason
+ * not to trust the value has its own field, so set each one that applies.
+ * fix is one JSON value: the edit that would help, ready to send, with its
+ * predicted value. All texts are of the caller, who keeps them until the
+ * result was written. A NULL text is absent. */
 typedef struct {
     bool ran;
     uint64_t board_hash;   /* CpBoardWorkspace.hash of the measured board. */
     size_t examined;       /* The number of items that were compared. */
+    size_t skipped;        /* Items that were not compared. No PASS if > 0. */
     bool object_missing;   /* An object of the obligation is not there. */
-    bool incomplete;       /* Items were skipped or a list was cut short. */
+    bool incomplete;       /* A list was cut short, or a part did not run. */
     bool estimate;         /* An estimate never gives PASS. */
     bool not_applicable;   /* The rule has no meaning here; give a note. */
     int64_t low;
     int64_t high;
     CpOblProof proof;
+    CpOblPlace place;
     const char *note;
+    const char *fix;
+    bool has_predicted;
+    int64_t predicted;
 } CpOblMeasurement;
 
-/* advisory: the limit has no approval of an engineer. original is the state
- * before a waiver. */
+/* advisory: no engineer approved the limit. original is the state before a
+ * waiver. measured is a copy of the measurement. */
 typedef struct {
     uint32_t number;
+    uint32_t change; /* CpOblSet.change at the time of the result. */
     CpOblState state;
     CpOblState original;
     CpOblReason reason;
     bool advisory;
     bool kicad_missing;
-    bool has_value;
-    int64_t value;
-    const char *note;
+    bool has_value; /* measured.low and measured.high can be shown. */
+    CpOblMeasurement measured;
     CpOblChoice choice;
     CpOblFit fit;
 } CpOblResult;
@@ -540,6 +706,8 @@ typedef enum {
     CP_OBL_BLOCK_NOT_CHECKED,
     CP_OBL_BLOCK_RESULT_MISSING,
     CP_OBL_BLOCK_OBLIGATION_MISSING,
+    CP_OBL_BLOCK_OBLIGATION_UNCONFIRMED,
+    CP_OBL_BLOCK_NOT_DERIVED,
     CP_OBL_BLOCK_PROFILE_MISSING,
     CP_OBL_BLOCK_PROFILE_OTHER,
     CP_OBL_BLOCK_PROFILE_UNCONFIRMED,
@@ -553,6 +721,8 @@ typedef enum {
 /* blocks has the number of items for each reason. approvable means that this
  * check does not prevent an approval. It is never an approval. */
 typedef struct {
+    uint32_t last;    /* The number of the last result. */
+    uint32_t change;  /* CpOblSet.change at the start. */
     size_t passed;
     size_t failed;
     size_t not_checked;
@@ -565,10 +735,14 @@ typedef struct {
     size_t blocks[CP_OBL_BLOCK_COUNT];
 } CpOblRelease;
 
-/* Collect the results of all obligations. Start with a zeroed release, call
- * cp_obl_release_add one time for each active obligation in the order of
- * the set, and then cp_obl_release_end. A missing result blocks. */
-void cp_obl_release_begin(CpOblRelease *release);
+/* Collect the results of all obligations. First call cp_obl_release_begin,
+ * which proves all decisions again. Then judge each active obligation and call
+ * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end.
+ * A result that is repeated, out of order or older than a change of the set
+ * does not count, and a missing result blocks. */
+void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
+                          const struct CpLayoutProfile *profile,
+                          const CpOblAuthority *authority);
 void cp_obl_release_add(CpOblRelease *release, const CpOblSet *set,
                         const CpOblResult *result);
 void cp_obl_release_end(CpOblRelease *release, const CpOblSet *set,
