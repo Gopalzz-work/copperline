@@ -70,7 +70,7 @@ Each connected piece of wire has one name, so that a reader finds the net in the
 
 **Wire search.** `schem_layout_route.c` finds the cheapest wire between two pieces of a net on the 1.27 mm grid. A step costs 1, a bend 8 and a crossing 30, so a short wire with few bends and crossings wins. The wire does not touch a body, its edge, a text or a pin of another net. The rules below then check the drawing. If they refuse it, the wire goes away and the labels stay. At the end, no wire has a loose end.
 
-**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body.
+**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body. A graphic can go past the end of a pin, for example the light arrows of an LED. If the end of the pin is not more than 2.54 mm inside the area of the graphics, the body stops there for all rules. A symbol with a pin at a greater depth gives `layout_overlap`.
 
 Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries smaller paths in this order: at most three stages, eight stages and then three without side parts, one stage with and without side parts, and no paths.
 

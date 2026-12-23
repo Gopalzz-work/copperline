@@ -163,7 +163,9 @@ bool cp_side_select(const CpPathSet *set, const CpPath *path,
         } else if (others_have(set, path, net)) {
             return false;
         } else {
-            missing += set->design->nets[net].port ? 1U : 0U;
+            const size_t supply_of = set->design->nets[net].net;
+            missing += set->design->nets[net].port
+                && !set->rails[supply_of] ? 1U : 0U;
         }
     }
     /* A pull resistor of another sheet is not a load of this supply. */
@@ -252,6 +254,19 @@ static size_t own_name(const Side *p)
     return i;
 }
 
+/* Two upright wires stay at the point, and they need no dot. */
+static void remove_dot(CpLayout *l, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < l->junction_count; ++i) {
+        if (l->junctions[i].x != x || l->junctions[i].y != y) {
+            l->junctions[count] = l->junctions[i];
+            count++;
+        }
+    }
+    l->junction_count = count;
+}
+
 /* One column does not need the short flat wire with the name: its upright wire
  * goes to the wire of the path. */
 static void trim(Side *p, size_t name)
@@ -261,6 +276,7 @@ static void trim(Side *p, size_t name)
         const CpLayoutWire w = l->wires[i];
         if (w.y1 == w.y2 && w.x2 == p->x && w.y2 == p->y) {
             p->x = w.x1;
+            remove_dot(l, w.x1, w.y1);
             remove_wire(l, i);
             remove_label(l, name);
             return;

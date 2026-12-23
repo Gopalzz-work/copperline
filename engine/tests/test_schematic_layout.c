@@ -219,6 +219,57 @@ static void test_wire_rules(TestState *state)
     check_cond(state, (bool)(needed > 0U), "each piece at a pin has a name");
 }
 
+/* The body of a square of 10 mm with one pin. The area stops at the end of a pin
+ * that is not more than 2.54 mm inside. */
+static void test_pin_in_body(TestState *state)
+{
+    static const struct {
+        const char *pin;
+        CpSchemBox body;
+    } cases[] = {
+        {"-4 1 0", {-4, -5, 5, 5}}, {"4 1 180", {-5, -5, 4, 5}},
+        {"1 -4 90", {-5, -5, 5, 4}}, {"1 4 270", {-5, -4, 5, 5}},
+        {"-2 1 0", {-5, -5, 5, 5}}, {"-5 1 0", {-5, -5, 5, 5}},
+        {"-7 1 0", {-5, -5, 5, 5}}, {"-4 7 0", {-5, -5, 5, 5}},
+        {"-4 1 45", {-5, -5, 5, 5}}};
+    static CpSchemPart part;
+    for (size_t i = 0U; i < 2U * sizeof cases / sizeof cases[0]; ++i) {
+        const size_t at = i / 2U;
+        char text[320];
+        /* The pin comes before the graphics, for one unit or for all units. */
+        (void)snprintf(text, sizeof text, "(symbol \"S\" (symbol \"S_%zu_1\""
+                       " (pin passive line (at %s) (length 1)))"
+                       " (symbol \"S_0_1\" (rectangle (start -5 -2) (end 3 5)))"
+                       " (symbol \"S_1_1\" (rectangle (start 0 -5) (end 5 5))))",
+                       i % 2U, cases[at].pin);
+        check_cond(state, cp_symbol_bodies(text, strlen(text), &part),
+                   "symbol with a pin");
+        const CpSchemBox *a = &part.bodies[0];
+        const CpSchemBox *b = &part.bodies[1];
+        const int64_t mm = 1000000;
+        const CpSchemBox got = {
+            (a->left < b->left ? a->left : b->left) / mm,
+            (a->top < b->top ? a->top : b->top) / mm,
+            (a->right > b->right ? a->right : b->right) / mm,
+            (a->bottom > b->bottom ? a->bottom : b->bottom) / mm};
+        check_cond(state, memcmp(&got, &cases[at].body, sizeof got) == 0,
+                   cases[at].pin);
+    }
+    static const char *const bad[] = {
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 x 0))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 1 up))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, !cp_symbol_bodies(bad[i], strlen(bad[i]), &part),
+                   bad[i]);
+    }
+    static const char plain[] = "(symbol \"S\" (symbol \"S_1_1\""
+        " (pin passive line) (pin passive line (length 1) (at 0 0 0))))";
+    check_cond(state, cp_symbol_bodies(plain, sizeof plain - 1U, &part), plain);
+    check_cond(state, (bool)(part.bodies[1].left > part.bodies[1].right),
+               "pins have no body");
+}
+
 /* A wire on the edge of a body, and two bodies with less than one grid step. */
 static void test_clear(TestState *state)
 {
@@ -1056,6 +1107,7 @@ int main(void)
     test_rules(&state);
     test_wire_rules(&state);
     test_clear(&state);
+    test_pin_in_body(&state);
     test_crossings(&state);
     test_nodes(&state);
     test_wires(&state);

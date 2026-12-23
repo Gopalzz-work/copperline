@@ -29,6 +29,7 @@ static const struct {
     {"tp", "test-point.json", NULL},
     {"reg", "mcp1700-sot23.json", NULL},
     {"adj", "adjustable-regulator.json", NULL},
+    {"adj3", "adjustable-regulator-3.json", NULL}, {"lamp", "lamp.json", NULL},
     {"gate", "open-drain-gate.json", NULL}, {"h4", "connector-4.json", NULL},
     {"sensor", "no-stock-sensor.json", NULL},
     {"driver", "driver.json",
@@ -223,7 +224,8 @@ static bool touch(const CpSchemBox *a, const CpSchemBox *b)
                   && a->top <= b->bottom && b->top <= a->bottom);
 }
 
-/* No wire and no other body is on the body of a unit or on its edge. */
+/* No wire and no other body is on the body of a unit or on its edge. Only the
+ * wire of its own pin can start there. */
 static bool bodies_clear(void)
 {
     const CpLayout *l = &harness.layout;
@@ -235,7 +237,9 @@ static bool bodies_clear(void)
         }
         for (size_t k = 0U; k < l->wire_count; ++k) {
             const CpSchemBox line = line_of(&l->wires[k]);
-            if (touch(&line, &body)) {
+            const bool own = (bool)(l->wires[k].owner.item == i
+                                    && l->wires[k].owner.part == 0U);
+            if (!own && touch(&line, &body)) {
                 return false;
             }
         }
@@ -330,6 +334,51 @@ static bool holds_point(int64_t x, int64_t y, size_t wire) // NOLINT(bugprone-ea
     return found;
 }
 
+/* The number of the wires and the pins that go away from the point. */
+static size_t arms_at(int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSchematic *d = &harness.design;
+    const CpLayout *l = &harness.layout;
+    const CpSchemBox at = {x, y, x, y};
+    size_t arms = 0U;
+    for (size_t i = 0U; i < l->wire_count; ++i) {
+        const CpLayoutWire *w = &l->wires[i];
+        const CpSchemBox line = line_of(w);
+        const bool end = (bool)((w->x1 == x && w->y1 == y)
+                                || (w->x2 == x && w->y2 == y));
+        arms += end ? 1U : touch(&line, &at) ? 2U : 0U;
+    }
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        const CpLayoutItem *item = &l->items[i];
+        const CpSchemPart *part = item->kind == CP_ITEM_UNIT
+            ? &d->parts[d->components[item->index].part] : NULL;
+        for (size_t k = 0U; part != NULL && k < part->symbol_pin_count; ++k) {
+            const CpSchemSymbolPin *pin =
+                &d->symbol_pins[part->symbol_pin_start + k];
+            arms += item->x + pin->x == x && item->y - pin->y == y ? 1U : 0U;
+        }
+    }
+    return arms;
+}
+
+/* A dot shows that three or more wires meet, and it is there one time. */
+static bool dots_join(void)
+{
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->junction_count; ++i) {
+        const CpLayoutPoint *dot = &l->junctions[i];
+        if (arms_at(dot->x, dot->y) < 3U) {
+            return false;
+        }
+        for (size_t k = 0U; k < i; ++k) {
+            if (l->junctions[k].x == dot->x && l->junctions[k].y == dot->y) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* Each end of a wire holds a pin, a name or another wire. */
 static bool ends_hold(void)
 {
@@ -358,6 +407,7 @@ static bool draw(const char *name, const Part *parts, const char *layout) // NOL
     check_cond((bool)(good && bodies_clear()), "free bodies");
     check_cond((bool)(good && one_name()), "one name on each piece");
     check_cond((bool)(good && ends_hold()), "no loose wire");
+    check_cond((bool)(good && dots_join()), "a dot joins wires");
     return good;
 }
 
@@ -904,6 +954,7 @@ static const char *make_other(char *nets, size_t cap)
         {"sensor", "%s %s %s GND %s - GND V5"},
         {"driver", "%s %s %s %s V5 - GND"}, {"reg", "GND V5 %s"},
         {"adj", "%s GND %s V5"}, {"gate", "%s %s GND V5"},
+        {"adj3", "%s V5 %s"}, {"lamp", "%s %s"},
         {"h4", "%s %s GND %s"}};
     const size_t kind = pick((unsigned)(sizeof others / sizeof others[0]));
     const char *at = others[kind].nets;
@@ -1119,6 +1170,39 @@ static void test_adjustable_regulator(void)
         && !has_text("Supply bypass")), "divider after the regulator");
 }
 
+/* A regulator without a pin at the return net, which is a port. */
+static void test_floating_regulator(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "VIN V5 GND - - - - -"},
+        {"U1", "adj3", "FB V5 VIN"},
+        {"C1", "c", "VIN GND"}, {"C2", "c", "V5 GND"},
+        {"R1", "r", "V5 FB"}, {"R2", "r", "FB GND"},
+        {NULL, NULL, NULL}};
+    (void)draw("regulator without a return pin", parts, "");
+    const int64_t x = unit_of("U1", 1U)->x;
+    check_cond((bool)(comes_in("VIN") && goes_out("V5")
+        && names_of("FB") == 1U && unit_of("R1", 1U)->x > x
+        && unit_of("C1", 1U)->x < x && unit_of("C2", 1U)->x > x
+        && !has_text("Supply bypass")), "parts of the regulator");
+}
+
+/* An arrow of the lamp goes past the end of its pin. */
+static void test_lamp(void)
+{
+    static const char *const nets[][2] = {
+        {"V5 A", "GND A"}, {"A V5", "A GND"}, {"OUT A", "GND A"},
+        {"V5 A", "OUT A"}, {"V5 OUT", "GND OUT"}};
+    for (size_t i = 0U; i < sizeof nets / sizeof nets[0]; ++i) {
+        const Part parts[] = {
+            {"J1", "h", "V5 GND IN - - - - -"},
+            {"U1", "amp", "OUT OUT IN GND GND X X V5"},
+            {"R1", "r", nets[i][0]}, {"D1", "lamp", nets[i][1]},
+            {NULL, NULL, NULL}};
+        (void)draw("lamp", parts, "");
+    }
+}
+
 /* A connector with one net at two pins: each piece keeps its name if a wire
  * cannot join them. */
 static void test_repeated_net(void)
@@ -1224,6 +1308,8 @@ int main(int argc, char **argv)
     test_regulator();
     test_joined_feedback();
     test_adjustable_regulator();
+    test_floating_regulator();
+    test_lamp();
     test_repeated_net();
     test_port_of_connector();
     test_high_bodies();
