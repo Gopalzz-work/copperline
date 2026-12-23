@@ -126,8 +126,10 @@ foreach(source IN LISTS CP_PART_SOURCES)
   endif()
 endforeach()
 
-# The shared gate measures without these sources.
-string(REPLACE "." "\\." filter "${CP_PART_SOURCES}")
+# The shared gate measures without these sources and the generated calls to them,
+# so its totals are only for the sources in the baseline.
+string(REPLACE "." "\\." filter
+  "${CP_PART_SOURCES};generated/copperline_parts_commands.h")
 list(JOIN filter "|" filter)
 file(WRITE "${FILTER}" "(${filter})$")
 list(LENGTH CP_PART_SOURCES count)
