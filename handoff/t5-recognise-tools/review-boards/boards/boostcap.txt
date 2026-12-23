@@ -1,9 +1,0 @@
-U1|SOIC-8|LTC4444
-.1|TG|output|TG
-.2|TS|passive|SW
-.3|BG|output|BG
-.4|VCC|power_in|+12V
-.5|BOOST|passive|BS
-.6|BINP|input|A
-.7|TINP|input|B
-.8|GND|power_in|GND
