@@ -6,6 +6,7 @@
 #include <time.h>
 #include "../src/board.h"
 #include "../src/measure_work.h"
+#include "../src/text.h"
 #include "board_index_helpers.h"
 
 enum {
@@ -34,8 +35,11 @@ static unsigned track_number = 0U; /* The same object gets the same name in the 
 static unsigned plane_number = 0U;
 static CpMeasureHeights via_heights = CP_MEASURE_HEIGHTS_COUNT;
 static double board_time = 0.0;
+static bool once = false; /* See mt_measure_once. */
+static bool forget_lines = false; /* See mt_forget_lines. */
 static bool compared = false; /* Since the last change of the board or the set. */
 static CpOblMeasurement before[MEASURED_MAX];
+static uint64_t verdicts[MEASURED_MAX]; /* The states, the reasons and the places. */
 static char notes[MEASURED_MAX][CP_MEASURE_NOTE_CAP];
 static char fixes[MEASURED_MAX][CP_MEASURE_FIX_CAP];
 
@@ -52,11 +56,38 @@ int mt_failures(void)
     return failures;
 }
 
+/* Start a measurement without the memory of the earlier boards. The impedances of the
+ * cross-sections stay: they follow only from the numbers of the cross-section, and they take
+ * nearly all the time. */
+static void new_measure(void)
+{
+    static CpMeasureLine lines[CP_MEASURE_LINES];
+    memcpy(lines, measure.field.lines, sizeof lines);
+    cp_measure_init(&measure);
+    if (!forget_lines) {
+        memcpy(measure.field.lines, lines, sizeof lines);
+    }
+}
+
+void mt_forget_lines(bool forget)
+{
+    forget_lines = forget;
+}
+
 void mt_start(const char *path)
 {
     (void)snprintf(work_path, sizeof work_path, "%s", path);
     cp_measure_init(&measure);
     cp_obl_init(&set);
+}
+
+void mt_work_file(const char *name)
+{
+    size_t len = strlen(work_path);
+    while (len > 0U && work_path[len - 1U] != '/' && work_path[len - 1U] != '\\') {
+        len--;
+    }
+    (void)snprintf(work_path + len, sizeof work_path - len, "%s", name);
 }
 
 /* ---- Names -------------------------------------------------------------------- */
@@ -161,12 +192,35 @@ void mt_again(void)
 
 void mt_board(void)
 {
-    cp_measure_init(&measure);
+    new_measure();
     cp_obl_init(&set);
     fills_old = false;
+    once = false;
     groove = 0;
     via_heights = CP_MEASURE_HEIGHTS_COUNT;
     mt_again();
+}
+
+/* All bytes are 1, so each counter has a large value, each pointer is wrong and each bool is
+ * true. */
+void mt_used_memory(void)
+{
+    struct CpMeasureFlow *const flow = measure.flow;
+    memset(&measure, 1, sizeof measure);
+    measure.flow = flow;
+    cp_measure_init(&measure);
+}
+
+void mt_new_memory(void)
+{
+    new_measure();
+}
+
+void mt_small_memory(uint32_t vertices)
+{
+    new_measure();
+    measure.memory.vertex_capacity = vertices;
+    measure.memory.triangle_capacity = 2U * vertices;
 }
 
 static double mm(int64_t nm)
@@ -320,17 +374,12 @@ static double seconds_since(clock_t start)
     return (double)(clock() - start) / (double)CLOCKS_PER_SEC;
 }
 
-bool mt_open(void)
+/* Give the board of this file to the measurements. */
+static bool open_board(const char *path)
 {
-    static char expanded[2 * TEXT_CAP];
-    if (is_open) {
-        cp_board_workspace_release(&board);
-        is_open = false;
-    }
-    mt_add(")\n");
-    if (text_full || !file_write(work_path, expanded, expand_names(expanded, sizeof expanded))
-        || !cp_board_workspace_open_indexed(&board, work_path, 0U, &error)) {
-        CHECK(false, "write and open the board");
+    if (!cp_board_workspace_open_indexed(&board, path, 0U, &error)) {
+        printf("The board is refused: %s %s\n", error.reason, error.message);
+        CHECK(false, "open the board");
         return false;
     }
     is_open = true;
@@ -349,6 +398,37 @@ bool mt_open(void)
         return false;
     }
     return true;
+}
+
+static void close_board(void)
+{
+    if (is_open) {
+        cp_board_workspace_release(&board);
+        is_open = false;
+    }
+}
+
+bool mt_open(void)
+{
+    static char expanded[2 * TEXT_CAP];
+    close_board();
+    mt_add(")\n");
+    if (text_full || !file_write(work_path, expanded, expand_names(expanded, sizeof expanded))) {
+        CHECK(false, "write the board");
+        return false;
+    }
+    return open_board(work_path);
+}
+
+bool mt_open_file(const char *path)
+{
+    close_board();
+    return open_board(path);
+}
+
+const CpBoardIndex *mt_index(void)
+{
+    return &board_index;
 }
 
 /* ---- Obligations ----------------------------------------------------------------- */
@@ -405,7 +485,7 @@ static CpOblObject read_object(const char *word, size_t len, char name[64])
     return object;
 }
 
-static size_t read_objects(const char *list, CpOblObject *objects)
+size_t mt_read_objects(const char *list, CpOblObject *objects)
 {
     size_t count = 0U;
     const char *at = list;
@@ -421,34 +501,50 @@ static size_t read_objects(const char *list, CpOblObject *objects)
     return count;
 }
 
-uint32_t mt_obligation(CpOblRuleId rule, const char *objects, int64_t min, int64_t max)
+uint32_t mt_obligation_of(CpOblRuleId rule, const CpOblObject *objects, size_t count,
+                          const CpOblLimit *limit)
 {
-    static CpOblObject list[CP_OBL_OBJECTS_EACH];
-    CpOblStated limit;
+    CpOblStated stated;
     CpOblDraft draft;
     uint32_t number = 0U;
-    memset(&limit, 0, sizeof limit);
+    memset(&stated, 0, sizeof stated);
     memset(&draft, 0, sizeof draft);
-    limit.source = CP_OBL_SOURCE_DATASHEET;
-    limit.limit.has_min = (bool)(min >= 0);
-    limit.limit.has_max = (bool)(max >= 0);
-    limit.limit.min = min >= 0 ? min : 0;
-    limit.limit.max = max >= 0 ? max : 0;
-    (void)snprintf(limit.evidence, sizeof limit.evidence, "Test data sheet, page 1");
+    stated.source = CP_OBL_SOURCE_DATASHEET;
+    stated.limit = *limit;
+    (void)snprintf(stated.evidence, sizeof stated.evidence, "Test data sheet, page 1");
     draft.rule = rule;
     draft.origin = CP_OBL_ORIGIN_AGENT;
     draft.statement = "A test";
     draft.match = "A test";
-    draft.objects = list;
-    draft.object_count = read_objects(objects, list);
-    draft.limits = &limit;
-    draft.limit_count = min >= 0 || max >= 0 ? 1U : 0U;
+    draft.objects = objects;
+    draft.object_count = count;
+    draft.limits = &stated;
+    draft.limit_count = limit->has_min || limit->has_max ? 1U : 0U;
     compared = false;
-    if (!cp_obl_add(&set, &draft, &number, &error)) {
+    return cp_obl_add(&set, &draft, &number, &error) ? number : 0U;
+}
+
+uint32_t mt_obligation(CpOblRuleId rule, const char *objects, int64_t min, int64_t max)
+{
+    static CpOblObject list[CP_OBL_OBJECTS_EACH];
+    CpOblLimit limit;
+    memset(&limit, 0, sizeof limit);
+    limit.has_min = (bool)(min >= 0);
+    limit.has_max = (bool)(max >= 0);
+    limit.min = min >= 0 ? min : 0;
+    limit.max = max >= 0 ? max : 0;
+    const uint32_t number = mt_obligation_of(rule, list, mt_read_objects(objects, list), &limit);
+    if (number == 0U) {
         printf("The obligation is refused: %s %s\n", error.reason, error.message);
         CHECK(false, objects);
     }
     return number;
+}
+
+CpOblRuleId mt_rule(uint32_t number)
+{
+    const size_t place = cp_obl_find(&set, number);
+    return place < set.count ? set.items[place].rule : CP_OBL_RULE_COUNT;
 }
 
 void mt_input(uint32_t number, CpOblInputKind kind, int64_t value)
@@ -490,6 +586,26 @@ static bool same_value(const CpOblMeasurement *one, const CpOblMeasurement *two)
                   && one->predicted == two->predicted);
 }
 
+/* A number for all that same_value does not compare: the state, the reason and each place. */
+static uint64_t verdict_of(const CpOblResult *judged)
+{
+    const CpOblMeasurement *value = &judged->measured;
+    uint64_t hash = 14695981039346656037ULL;
+    char line[256];
+    (void)snprintf(line, sizeof line, "%d %d %d", (int)judged->state, (int)judged->reason,
+                   (int)value->places_cut);
+    cp_hash_fnv1a_text(&hash, line);
+    for (size_t i = 0U; i < value->place_count; ++i) {
+        const CpOblPlace *place = &value->places[i];
+        (void)snprintf(line, sizeof line, "%d %ld %ld %s %s %s", (int)place->has_point,
+                       (long)place->x, (long)place->y, place->layer != NULL ? place->layer : "",
+                       place->uuid != NULL ? place->uuid : "",
+                       place->other != NULL ? place->other : "");
+        cp_hash_fnv1a_text(&hash, line);
+    }
+    return hash;
+}
+
 static void judge_item(size_t place)
 {
     cp_measure_judge(&measure, &set, &set.items[place], NULL, &result);
@@ -508,17 +624,28 @@ static void compare_with_new(void)
     for (size_t i = 0U; i < count; ++i) {
         judge_item(i);
         before[i] = result.measured;
+        verdicts[i] = verdict_of(&result);
         (void)snprintf(notes[i], sizeof notes[i], "%s", measure.answers[i].note);
         (void)snprintf(fixes[i], sizeof fixes[i], "%s", fix_of(&result));
     }
-    cp_measure_init(&measure);
+    new_measure();
     (void)cp_measure_board(&measure, &board_index, &now, &error);
     for (size_t i = count; i > 0U; --i) {
         judge_item(i - 1U);
-        CHECK(same_value(&before[i - 1U], &result.measured)
-              && strcmp(notes[i - 1U], measure.answers[i - 1U].note) == 0
-              && strcmp(fixes[i - 1U], fix_of(&result)) == 0,
-              "a new measurement gives the same result");
+        const bool same = (bool)(same_value(&before[i - 1U], &result.measured)
+                                 && verdicts[i - 1U] == verdict_of(&result)
+                                 && strcmp(notes[i - 1U], measure.answers[i - 1U].note) == 0
+                                 && strcmp(fixes[i - 1U], fix_of(&result)) == 0);
+        CHECK(same, "a new measurement gives the same result");
+        if (!same) {
+            printf("     %s, value %.6f to %.6f: %s\n     after the edit %.6f to %.6f: %s\n",
+                   cp_obl_rule(set.items[i - 1U].rule)->name,
+                   (double)result.measured.low / (double)CP_OBL_SCALE,
+                   (double)result.measured.high / (double)CP_OBL_SCALE,
+                   measure.answers[i - 1U].note,
+                   (double)before[i - 1U].low / (double)CP_OBL_SCALE,
+                   (double)before[i - 1U].high / (double)CP_OBL_SCALE, notes[i - 1U]);
+        }
     }
     compared = true;
 }
@@ -532,16 +659,45 @@ double mt_time_all(void)
     return board_time + seconds_since(start);
 }
 
-const CpOblResult *mt_judge(uint32_t number)
+void mt_measure_once(void)
+{
+    once = true;
+}
+
+bool mt_is_kept(uint32_t number)
 {
     const size_t place = cp_obl_find(&set, number);
-    if (!compared) {
-        compare_with_new();
-    }
+    return (bool)(place < set.count && cp_measure_is_current(&measure, &set, &set.items[place]));
+}
+
+uint64_t mt_verdict(uint32_t number)
+{
+    const CpOblResult *judged = mt_judge(number);
+    const CpOblMeasurement *value = &judged->measured;
+    uint64_t hash = verdict_of(judged);
+    char line[256];
+    (void)snprintf(line, sizeof line, "%zu %zu %lld %lld %lld ", value->examined, value->skipped,
+                   (long long)value->low, (long long)value->high, (long long)value->error);
+    cp_hash_fnv1a_text(&hash, line);
+    cp_hash_fnv1a_text(&hash, mt_answer(number)->note);
+    return hash;
+}
+
+const CpOblResult *mt_judge_only(uint32_t number)
+{
+    const size_t place = cp_obl_find(&set, number);
     if (place < set.count) {
         judge_item(place);
     }
     return &result;
+}
+
+const CpOblResult *mt_judge(uint32_t number)
+{
+    if (!compared && !once) {
+        compare_with_new();
+    }
+    return mt_judge_only(number);
 }
 
 static void print_result(const CpOblResult *judged, const char *note)

@@ -36,9 +36,18 @@ void mt_uuid(const char *name, size_t len, char out[CP_OBL_UUID_CAP]);
 
 /* The board file goes to this path. */
 void mt_start(const char *path);
+/* The next boards go into the file with this name, beside the file of mt_start. */
+void mt_work_file(const char *name);
 /* Start a new board, without a memory of the last one and its obligations. It has four
  * copper layers with a stackup and an edge from 0 to 100 mm and 0 to 80 mm. */
 void mt_board(void);
+/* After mt_board: another command used the memory of the engine before. */
+void mt_used_memory(void);
+/* Before mt_open: start the engine again without the boards before. The obligations stay. */
+void mt_new_memory(void);
+/* Before mt_open: start the engine again with a memory for this number of vertices of copper. The
+ * obligations stay. The next comparison with a new measurement takes the complete memory. */
+void mt_small_memory(uint32_t vertices);
 /* Start the text of the same board again, with another content. */
 void mt_again(void);
 /* The same without the edge, for a board with another shape. */
@@ -65,6 +74,10 @@ void mt_track(const char *layer, CpBoardPoint from, CpBoardPoint to, int32_t wid
 
 /* Write and open the board, and give it to the measurements. */
 bool mt_open(void);
+/* The same with a complete board file, which does not change. */
+bool mt_open_file(const char *path);
+/* The index of the open board. */
+const CpBoardIndex *mt_index(void);
 /* The zones are older than the last edit. */
 void mt_fills_old(bool old);
 /* The smallest groove width of the project, from the next mt_open. */
@@ -79,9 +92,32 @@ void mt_heights(CpMeasureHeights heights);
  * via @name or a zone #name. Example: "S2:C1.1 V:U1.7 R:=GND". */
 uint32_t mt_obligation(CpOblRuleId rule, const char *objects, int64_t min, int64_t max);
 void mt_input(uint32_t number, CpOblInputKind kind, int64_t value);
+/* The rule of an obligation. */
+CpOblRuleId mt_rule(uint32_t number);
+/* The objects of such a text, with at most CP_OBL_OBJECTS_EACH. The names in them are valid
+ * until the next call of this function or of mt_obligation. */
+size_t mt_read_objects(const char *list, CpOblObject *objects);
+/* Add an obligation with these objects. Return 0 if the set refuses it. An obligation with the
+ * same rule and objects gets the new limit. */
+uint32_t mt_obligation_of(CpOblRuleId rule, const CpOblObject *objects, size_t count,
+                          const CpOblLimit *limit);
+
+/* Do not compare each result with a new measurement, until the next mt_board. This is for a test
+ * with many obligations and without an edit. */
+void mt_measure_once(void);
+/* After mt_open and before the first mt_judge: the answer from before the edit is still valid. */
+bool mt_is_kept(uint32_t number);
+/* A number that changes with each part of the result, and with its note. */
+uint64_t mt_verdict(uint32_t number);
+/* The harness keeps the calculated impedances of the cross-sections from one board to the next.
+ * With true, each new measurement calculates them again. */
+void mt_forget_lines(bool forget);
 
 /* Measure and judge. The pointer is valid until the next call. */
 const CpOblResult *mt_judge(uint32_t number);
+/* The same without the comparison with a new measurement, for many boards with long
+ * calculations. A test needs mt_judge for some of them. */
+const CpOblResult *mt_judge_only(uint32_t number);
 /* Judge each obligation of the set. Return the processor time in seconds, with the time that
  * cp_measure_board needed in the last mt_open. */
 double mt_time_all(void);
@@ -120,7 +156,23 @@ uint32_t mt_net(const char *name);
 void test_measure_base(void);
 void test_measure_fix(void);
 void test_measure_speed(void);
+void test_measure_speed_nets(void);
 void test_measure_trial(void);
+void test_measure_empty(void);
+void test_measure_edits(void);
+void test_measure_edits_again(void);
+void test_measure_edits_drop(void);
+void test_measure_edits_fix(void);
+void test_measure_edits_memory(void);
+void test_measure_edits_stores(void);
+void test_measure_fills(void);
+void test_measure_edits_layers(void);
+void test_measure_valid(const char *fixtures);
+void test_measure_valid_more(void);
+void test_measure_valid_drop(const char *fixtures);
+void test_measure_missing(void);
+void test_measure_missing_two_layers(void);
+void test_measure_room(void);
 void test_measure_decoupling(void);
 void test_measure_own(void);
 void test_measure_loop(void);
@@ -133,7 +185,12 @@ void test_measure_impedance(void);
 void test_measure_return(void);
 void test_measure_stackup(void);
 void test_measure_critical(void);
+void test_measure_ringless(void);
 void test_measure_current(void);
+void test_measure_current_random(void);
+void test_measure_voltage_drop(void);
+void test_measure_voltage_pour(void);
+void test_measure_voltage_none(void);
 void test_measure_heat(void);
 void test_measure_protection(void);
 void test_measure_isolation(void);

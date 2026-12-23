@@ -1,4 +1,5 @@
 #include "measure.h"
+#include "measure_return.h"
 #include "measure_work.h"
 #include "text.h"
 
@@ -86,7 +87,7 @@ void cp_measure_init(CpMeasure *measure)
     measure->outline_round = 0U;
     measure->net_kind_count = 0U;
     cp_measure_zero(measure->net_kinds, sizeof measure->net_kinds);
-    cp_measure_zero(measure->copper_of, sizeof measure->copper_of);
+    cp_measure_clear(measure->copper_of, sizeof measure->copper_of / sizeof measure->copper_of[0]);
     cp_measure_zero(&measure->memory, sizeof measure->memory);
     measure->memory.vertices = measure->vertices;
     measure->memory.vertex_capacity = (uint32_t)CP_MEASURE_VERTICES;
@@ -96,16 +97,20 @@ void cp_measure_init(CpMeasure *measure)
     measure->memory.line_capacity = (uint32_t)CP_MEASURE_VERTICES;
     measure->memory.steps = measure->steps;
     measure->memory.step_capacity = 2U * (uint32_t)CP_MEASURE_VERTICES;
-    measure->planes.text = 0U;
     measure->holes.mesh = NULL;
-    cp_measure_zero(measure->join.slots, sizeof measure->join.slots);
-    cp_measure_zero(measure->field.lines, sizeof measure->field.lines);
+    cp_measure_join_forget(&measure->join);
+    for (size_t i = 0U; i < sizeof measure->field.lines / sizeof measure->field.lines[0]; ++i) {
+        measure->field.lines[i].used = false;
+    }
     measure->room_count = 0U;
     measure->last_mark = 0U;
     measure->fan.limited = false;
     measure->fan.count = 0U;
-    cp_measure_zero(measure->net_marks, sizeof measure->net_marks);
+    cp_measure_clear(measure->net_marks, sizeof measure->net_marks / sizeof measure->net_marks[0]);
     measure->fix.count = 0U;
+    measure->parts_moved = false;
+    measure->trial_on = false;
+    measure->trial_kept = false;
     cp_measure_copper_reset(measure);
     cp_measure_history_start(&measure->history);
     const CpGeomShapes shapes = {
@@ -114,6 +119,11 @@ void cp_measure_init(CpMeasure *measure)
     const CpGeomShapes others = {
         .shapes = measure->other_store, .shape_capacity = (uint32_t)CP_MEASURE_SHAPES,
         .points = measure->other_points, .point_capacity = (uint32_t)CP_MEASURE_POINTS};
+    const CpGeomShapes walls = {
+        .shapes = measure->field.shape_store, .shape_capacity = (uint32_t)CP_MEASURE_WALLS,
+        .points = measure->field.point_store,
+        .point_capacity = (uint32_t)CP_MEASURE_WALL_POINTS};
+    measure->field.shapes = walls;
     measure->shapes = shapes;
     measure->others = others;
     for (size_t i = 0U; i < (size_t)CP_MEASURE_ANSWERS; ++i) {
@@ -201,6 +211,8 @@ void cp_measure_answer_start(CpMeasure *measure)
     cp_text_init(&measure->note, answer->note, sizeof answer->note);
     measure->full = false;
     measure->alone = false;
+    measure->unchecked = false;
+    measure->fix.count = 0U; /* A measurement without a fix reads the board as it is. */
 }
 
 /* The outline and the stackup, for the fit of a limit. */
@@ -288,6 +300,41 @@ static void run_checker(CpMeasure *measure, const CpObligation *item)
     run_family(measure, rule);
 }
 
+/* No answer is silent: each one says at least how much it compared. */
+static void say_something(CpMeasure *measure)
+{
+    const size_t examined = measure->answer->value.examined;
+    if (measure->note.len > 0U || !measure->answer->value.ran) {
+        return;
+    }
+    if (examined == 0U) {
+        cp_measure_say(measure, "The board has nothing that this check can compare.");
+    } else {
+        cp_measure_say(measure, "The check compared ");
+        cp_measure_say_count(measure, examined, "object");
+        cp_measure_say(measure, ".");
+    }
+}
+
+/* A note that is too long ends after a complete sentence and says that there is more. */
+static void end_note(CpMeasure *measure)
+{
+    static const char more[] = " This note has no space for the rest.";
+    CpText *note = &measure->note;
+    size_t len = note->cap - sizeof more;
+    if (!note->failed || len >= note->len) {
+        return;
+    }
+    while (len > 0U && !(note->data[len - 1U] == '.' && note->data[len] == ' ')) {
+        len--;
+    }
+    /* One long sentence has no such place. */
+    note->len = len > 0U ? len : note->cap - sizeof more;
+    note->data[note->len] = '\0';
+    note->failed = false;
+    cp_text_add(note, more);
+}
+
 static void finish_answer(CpMeasure *measure)
 {
     CpMeasureAnswer *answer = measure->answer;
@@ -298,6 +345,8 @@ static void finish_answer(CpMeasure *measure)
     if (answer->fills && measure->revision.fills_old) {
         cp_measure_incomplete(measure, "Fill the zones in KiCad again first.");
     }
+    say_something(measure);
+    end_note(measure);
     value->places = value->place_count > 0U ? answer->places : NULL;
     value->note = measure->note.len > 0U ? answer->note : NULL;
 }

@@ -1,3 +1,5 @@
+#include <stdio.h>
+#include <string.h>
 #include "measure_testing.h"
 #include "../src/measure_work.h"
 
@@ -22,9 +24,10 @@ static CpBoardBox around(CpBoardPoint at, int32_t half)
 
 static CpMeasureCover cover_of(CpMeasure *m, const char *one, const char *two)
 {
-    CpMeasureCover cover = {.pair = {one != NULL ? mt_net(one) : CP_BOARD_NONE,
-                                     two != NULL ? mt_net(two) : CP_BOARD_NONE}};
-    CHECK(cp_measure_cover(m, mt_net("GND"), 1U, &cover), "a cover of the plane");
+    const uint32_t pair[2] = {one != NULL ? mt_net(one) : CP_BOARD_NONE,
+                              two != NULL ? mt_net(two) : CP_BOARD_NONE};
+    CpMeasureCover cover = {0};
+    CHECK(cp_measure_cover(m, mt_net("GND"), 1U, pair, &cover), "a cover of the plane");
     return cover;
 }
 
@@ -147,6 +150,73 @@ static void test_relief(void)
           "a relief with a via of another net");
 }
 
+/* ---- The size of a clearance hole --------------------------------------------------- */
+
+/* The opening is a circle around a via or pin, and the corners of its square have copper. */
+static void round_hole(CpBoardPoint at, double radius, double clearance)
+{
+    static const double sine[9] = {0.0, 0.19509, 0.38268, 0.55557, 0.70711,
+                                   0.83147, 0.92388, 0.98079, 1.0};
+    const double x = (double)at.x / 1e6;
+    const double y = (double)at.y / 1e6;
+    mt_add("(zone (net \"GND\") (layer \"In1.Cu\") (uuid ring) (hatch edge 0.5)\n"
+           "(connect_pads (clearance %.3f)) (min_thickness 0.2) (fill yes)\n"
+           "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n", clearance);
+    for (int i = 0; i < 4; ++i) {
+        const double right = i == 0 || i == 3 ? radius : -radius;
+        const double down = i < 2 ? radius : -radius;
+        mt_add("(filled_polygon (layer \"In1.Cu\") (pts (xy %.6f %.6f)", x + right, y + down);
+        for (int k = 0; k < 9; ++k) {
+            mt_add(" (xy %.6f %.6f)", x + right * sine[k], y + down * sine[8 - k]);
+        }
+        mt_add("))\n");
+    }
+    mt_add(")\n");
+}
+
+typedef struct {
+    double size;      /* Of the pad. */
+    double distance;  /* From the pad to the plane. */
+    double clearance; /* Of the zone. */
+    bool closed;
+} RoundHole;
+
+/* A hole is a clearance hole only up to the largest clearance. Else it is for example a rule
+ * area without copper with a via or a pin in it, and the plane has an opening there. */
+static void test_large_holes(void)
+{
+    static const RoundHole holes[9] = {
+        {0.6, 0.2, 0.2, true}, {0.6, 1.0, 0.2, true}, {1.6, 2.0, 0.2, true},
+        {6.0, 2.0, 0.2, true}, {0.6, 2.2, 0.2, false}, {1.6, 3.0, 0.2, false},
+        {0.6, 8.0, 0.2, false}, {1.6, 3.0, 3.0, true}, {1.6, 3.3, 3.0, false}};
+    const CpBoardPoint at = at_mm(50, 40);
+    mt_board();
+    const uint32_t gaps = mt_obligation(CP_OBL_RETURN_PLANE_CROSSINGS, "S:=SIG R:=GND", -1, 0);
+    for (size_t i = 0U; i < sizeof holes / sizeof holes[0]; ++i) {
+        const double radius = holes[i].size / 2.0 + holes[i].distance;
+        const CpBoardBox square = around(at, (int32_t)(radius * 1e6 + 0.5));
+        mt_again();
+        mt_two_pads("R1", "10k", at_mm(10, 42), 0, "IN", "SIG");
+        mt_two_pads("R2", "10k", at_mm(90, 42), 0, "SIG", "OUT");
+        mt_track("F.Cu", (CpBoardPoint){10800 * UM, 42 * MM}, (CpBoardPoint){89200 * UM, 42 * MM},
+                 200 * UM, "SIG");
+        mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid J1) (at 50 40)\n"
+               "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size %.3f %.3f) (drill 0.3)\n"
+               " (layers \"*.Cu\") (net \"VDD\") (uuid J1_1)))\n", holes[i].size, holes[i].size);
+        mt_plane("GND", "In1.Cu", ground, &square, 1U);
+        round_hole(at, radius, holes[i].clearance);
+        CHECK(mt_open(), "open the board");
+        CpMeasure *m = mt_work(gaps);
+        const CpMeasureCover cover = cover_of(m, NULL, NULL);
+        CHECK(cover.mesh->hole_count == 1U
+              && cp_measure_is_covered(m, &cover, at_mm(50, 40)) == holes[i].closed,
+              "the hole is a clearance hole");
+        /* The trace is 2 mm beside the middle, so it is above each hole that is not closed. */
+        mt_expect(gaps, holes[i].closed ? CP_OBL_PASS : CP_OBL_FAIL, holes[i].closed ? 0 : MM, 0);
+    }
+}
+
 /* ---- Ways between round pads ------------------------------------------------------- */
 
 typedef struct {
@@ -193,16 +263,82 @@ static void test_way_of_round_pads(void)
     }
 }
 
+/* ---- The note ------------------------------------------------------------------------ */
+
+/* The note names each object that is not on the board, up to four of them. A person then knows
+ * what to correct. */
+static void test_missing_objects(void)
+{
+    mt_board();
+    mt_two_pads("R1", "10k", at_mm(10, 10), 0, "SIG", "GND");
+    CHECK(mt_open(), "open the board");
+    const uint32_t pin = mt_obligation(CP_OBL_DECOUPLING_PIN_DISTANCE, "S:R1.1 V:U7.3", -1, MM);
+    CHECK(mt_note_has(pin, "The object U7.3 is not on the board."), "the missing pin");
+    CHECK(!mt_note_has(pin, "R1.1 is not"), "the other pin is there");
+    const uint32_t net = mt_obligation(CP_OBL_CRITICAL_LAYERS, "S:=CLK S:=SIG", -1, MM);
+    CHECK(mt_note_has(net, "The net CLK is not on the board."), "the missing net");
+    const uint32_t many = mt_obligation(CP_OBL_MECHANICS_POLARITY,
+                                        "S:D1 S:D2 S:D3 S:D4 S:D5 S:D6", -1, 0);
+    CHECK(mt_note_has(many, "The object D4 is not on the board. 2 other objects are not there."),
+          "four names and a number");
+    mt_expect_reason(many, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OBJECT_MISSING);
+}
+
+/* An answer always has a note, also if the check compared nothing or has nothing to say. */
+static void test_note_of_each_answer(void)
+{
+    mt_board();
+    CHECK(mt_open(), "open an empty board");
+    const uint32_t loose = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "", -1, 0);
+    const uint32_t yards = mt_obligation(CP_OBL_MECHANICS_COURTYARD_OVERLAPS, "", -1, 0);
+    mt_expect_reason(loose, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
+    CHECK(mt_note_has(loose, "The board has nothing that this check can compare."), "no copper");
+    CHECK(mt_note_has(yards, "The board has nothing that this check can compare."), "no parts");
+    mt_again();
+    mt_two_pads("R1", "10k", at_mm(10, 10), 0, "SIG", "GND");
+    mt_two_pads("R2", "10k", at_mm(20, 10), 0, "SIG", "GND");
+    CHECK(mt_open(), "open a board with two parts");
+    mt_expect(yards, CP_OBL_PASS, 0, 0);
+    CHECK(mt_note_has(yards, "The check compared 2 objects."), "the number of objects");
+}
+
+/* Each net has a zone without a fill, and the note names each one. It has space for some. */
+static void test_long_note(void)
+{
+    mt_board();
+    for (int i = 0; i < 12; ++i) {
+        mt_add("(zone (net \"NET%d\") (layer \"B.Cu\") (uuid Z%d) (hatch edge 0.5)\n"
+               "(connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
+               "(polygon (pts (xy %d 1) (xy %d 1) (xy %d 79) (xy %d 79))))\n", i, i, 8 * i + 1,
+               8 * i + 7, 8 * i + 7, 8 * i + 1);
+    }
+    CHECK(mt_open(), "open a board with many nets");
+    const uint32_t item = mt_obligation(CP_OBL_RETURN_UNCONNECTED_COPPER, "", -1, 0);
+    const char *note = mt_answer(item)->note;
+    static const char rest[] = "counterbore. This note has no space for the rest.";
+    const size_t len = strlen(note);
+    CHECK(len > 400U && len < (size_t)CP_MEASURE_NOTE_CAP && len > sizeof rest
+          && strcmp(note + len - (sizeof rest - 1U), rest) == 0, "the end of the note");
+    if (mt_failures() > 0) {
+        printf("     %s\n", note);
+    }
+}
+
 void test_measure_base(void)
 {
+    test_long_note();
+    test_note_of_each_answer();
+    test_missing_objects();
     test_single_holes();
     test_plane_edge();
     test_pair_holes();
     test_relief();
+    test_large_holes();
     test_way_of_round_pads();
 }
 
 void test_measure_fix(void)
 {
     test_measure_trial();
+    test_measure_room();
 }

@@ -3,6 +3,7 @@ copperline_part(measure
   SOURCES
     engine/src/measure.c
     engine/src/measure_answer.c
+    engine/src/measure_area.c
     engine/src/measure_beside.c
     engine/src/measure_box.c
     engine/src/measure_branch.c
@@ -18,6 +19,8 @@ copperline_part(measure
     engine/src/measure_ends.c
     engine/src/measure_fan.c
     engine/src/measure_feedback.c
+    engine/src/measure_fills.c
+    engine/src/measure_fits.c
     engine/src/measure_fix.c
     engine/src/measure_general.c
     engine/src/measure_groundvia.c
@@ -31,6 +34,7 @@ copperline_part(measure
     engine/src/measure_isolation.c
     engine/src/measure_isolation_bridge.c
     engine/src/measure_isolation_creepage.c
+    engine/src/measure_isolation_near.c
     engine/src/measure_isolation_over.c
     engine/src/measure_isolation_sides.c
     engine/src/measure_isolation_way.c
@@ -47,6 +51,7 @@ copperline_part(measure
     engine/src/measure_loop_fix.c
     engine/src/measure_loop_least.c
     engine/src/measure_loop_most.c
+    engine/src/measure_loop_slot.c
     engine/src/measure_loop_way.c
     engine/src/measure_loose.c
     engine/src/measure_matching.c
@@ -108,6 +113,7 @@ copperline_part(measure
     engine/src/measure_thin.c
     engine/src/measure_trace.c
     engine/src/measure_trial.c
+    engine/src/measure_trial_near.c
     engine/src/measure_triangle.c
     engine/src/measure_value.c
     engine/src/measure_via.c
@@ -116,6 +122,7 @@ copperline_part(measure
     engine/src/measure_wall.c
     engine/src/measure_walls.c
     engine/src/measure_way.c
+    engine/src/measure_window.c
     engine/src/measure_yard.c
 
   PROGRAM copperline-measure-tests
@@ -129,6 +136,11 @@ copperline_part(measure
       engine/tests/test_measure_current_tools.c
       engine/tests/test_measure_decoupling.c
       engine/tests/test_measure_density.c
+      engine/tests/test_measure_edits.c
+      engine/tests/test_measure_edits_layers.c
+      engine/tests/test_measure_edits_stores.c
+      engine/tests/test_measure_empty.c
+      engine/tests/test_measure_fills.c
       engine/tests/test_measure_general.c
       engine/tests/test_measure_heat.c
       engine/tests/test_measure_heat_fix.c
@@ -138,26 +150,57 @@ copperline_part(measure
       engine/tests/test_measure_isolation_creepage.c
       engine/tests/test_measure_layers.c
       engine/tests/test_measure_loop.c
+      engine/tests/test_measure_loop_area.c
+      engine/tests/test_measure_loop_plane.c
       engine/tests/test_measure_matching.c
       engine/tests/test_measure_mechanics.c
       engine/tests/test_measure_mechanics_access.c
       engine/tests/test_measure_mechanics_marks.c
       engine/tests/test_measure_mechanics_yard.c
+      engine/tests/test_measure_missing.c
       engine/tests/test_measure_oscillator.c
       engine/tests/test_measure_own.c
       engine/tests/test_measure_pair.c
       engine/tests/test_measure_protection.c
+      engine/tests/test_measure_protection_area.c
       engine/tests/test_measure_protection_board.c
       engine/tests/test_measure_protection_filter.c
+      engine/tests/test_measure_protection_fix.c
       engine/tests/test_measure_protection_ground.c
+      engine/tests/test_measure_protection_path.c
       engine/tests/test_measure_return.c
+      engine/tests/test_measure_ringless.c
+      engine/tests/test_measure_room.c
       engine/tests/test_measure_sense.c
       engine/tests/test_measure_speed.c
       engine/tests/test_measure_stackup.c
       engine/tests/test_measure_switching.c
       engine/tests/test_measure_trial.c
+      engine/tests/test_measure_valid.c
       engine/tests/test_measure_value.c
       engine/tests/test_measure_voltage_drop.c
+      engine/tests/measure_all.c
+      engine/tests/measure_all_any.c
+      engine/tests/measure_all_board.c
+      engine/tests/measure_all_cells.c
+      engine/tests/measure_all_more.c
+      engine/tests/measure_all_zones.c
+      engine/tests/measure_testing.c
+      engine/tests/board_index_helpers.c
+
+  PROGRAM copperline-measure-kicad-tool
+    FILES
+      engine/tests/measure_kicad_arc.c
+      engine/tests/measure_kicad_boards.c
+      engine/tests/measure_kicad_draw.c
+      engine/tests/measure_kicad_pair.c
+      engine/tests/measure_kicad_plan.c
+      engine/tests/measure_kicad_power.c
+      engine/tests/measure_kicad_rules.c
+      engine/tests/measure_kicad_shape.c
+      engine/tests/measure_kicad_sides.c
+      engine/tests/measure_kicad_tool.c
+      engine/tests/measure_kicad_verdict.c
       engine/tests/measure_testing.c
       engine/tests/board_index_helpers.c
 
@@ -237,6 +280,58 @@ copperline_part(measure
     RUN copperline-measure-tests
     ARGS "stackup" "@WORK@/board.kicad_pcb"
     TIMEOUT 120
+  CASE unit_measure_empty
+    RUN copperline-measure-tests
+    ARGS "empty" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_missing
+    RUN copperline-measure-tests
+    ARGS "missing" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_missing_two_layers
+    RUN copperline-measure-tests
+    ARGS "missing_two_layers" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_current_random
+    RUN copperline-measure-tests
+    ARGS "current_random" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_voltage_drop
+    RUN copperline-measure-tests
+    ARGS "voltage_drop" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_voltage_pour
+    RUN copperline-measure-tests
+    ARGS "voltage_pour" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_voltage_none
+    RUN copperline-measure-tests
+    ARGS "voltage_none" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits
+    RUN copperline-measure-tests
+    ARGS "edits" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits_again
+    RUN copperline-measure-tests
+    ARGS "edits_again" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits_drop
+    RUN copperline-measure-tests
+    ARGS "edits_drop" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits_fix
+    RUN copperline-measure-tests
+    ARGS "edits_fix" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits_memory
+    RUN copperline-measure-tests
+    ARGS "edits_memory" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_edits_stores
+    RUN copperline-measure-tests
+    ARGS "edits_stores" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
   CASE unit_measure_base
     RUN copperline-measure-tests
     ARGS "base" "@WORK@/board.kicad_pcb"
@@ -248,5 +343,51 @@ copperline_part(measure
   CASE unit_measure_speed
     RUN copperline-measure-tests
     ARGS "speed" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_speed_nets
+    RUN copperline-measure-tests
+    ARGS "speed_nets" "@WORK@/board.kicad_pcb"
+    TIMEOUT 120
+  CASE unit_measure_valid
+    RUN copperline-measure-tests
+    ARGS "valid" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/boards"
+    TIMEOUT 120
+  CASE unit_measure_valid_more
+    RUN copperline-measure-tests
+    ARGS "valid_more" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/boards"
+    TIMEOUT 120
+  CASE unit_measure_valid_drop
+    RUN copperline-measure-tests
+    ARGS "valid_drop" "@WORK@/board.kicad_pcb" "@SOURCE_DIR@/fixtures/boards"
+    TIMEOUT 120
+  CASE installed_measure_kicad_routes
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=routes"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_pairs
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=pairs"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_sides
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=sides"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_power
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=power"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_parts
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=parts"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_measure_kicad_fixtures
+    SCRIPT engine/tests/case_measure_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-measure-kicad-tool>" "PART=fixtures"
+    REAL_KICAD
     TIMEOUT 120
 )

@@ -2,7 +2,8 @@
 #include <string.h>
 #include "measure_testing.h"
 
-/* The tests of the layout measurements. Usage: program group work-file. Each group is a
+/* The tests of the layout measurements. Usage: program group work-file
+ * [fixtures]. fixtures is the directory fixtures/boards for the group valid. Each group is a
  * separate test, so that they can run at the same time. */
 
 static bool run_second_half(const char *group)
@@ -13,6 +14,7 @@ static bool run_second_half(const char *group)
         test_measure_value();
     } else if (strcmp(group, "critical") == 0) {
         test_measure_critical();
+        test_measure_ringless();
     } else if (strcmp(group, "current") == 0) {
         test_measure_current();
     } else if (strcmp(group, "heat") == 0) {
@@ -59,7 +61,53 @@ static bool run_family(const char *group)
     return true;
 }
 
-static bool run_group(const char *group)
+/* The groups that run over all rules, and the groups that need the most time. */
+static bool run_long_group(const char *group)
+{
+    if (strcmp(group, "empty") == 0) {
+        test_measure_empty();
+    } else if (strcmp(group, "missing") == 0) {
+        test_measure_missing();
+    } else if (strcmp(group, "missing_two_layers") == 0) {
+        test_measure_missing_two_layers();
+    } else if (strcmp(group, "current_random") == 0) {
+        test_measure_current_random();
+    } else if (strcmp(group, "voltage_drop") == 0) {
+        test_measure_voltage_drop();
+    } else if (strcmp(group, "voltage_pour") == 0) {
+        test_measure_voltage_pour();
+    } else if (strcmp(group, "voltage_none") == 0) {
+        test_measure_voltage_none();
+    } else {
+        return run_family(group);
+    }
+    return true;
+}
+
+/* All rules after edits. */
+static bool run_edits(const char *group)
+{
+    if (strcmp(group, "edits") == 0) {
+        test_measure_edits();
+    } else if (strcmp(group, "edits_again") == 0) {
+        test_measure_edits_again();
+    } else if (strcmp(group, "edits_drop") == 0) {
+        test_measure_edits_drop();
+    } else if (strcmp(group, "edits_fix") == 0) {
+        test_measure_edits_fix();
+    } else if (strcmp(group, "edits_memory") == 0) {
+        test_measure_edits_memory();
+    } else if (strcmp(group, "edits_stores") == 0) {
+        test_measure_edits_stores();
+        test_measure_edits_layers();
+        test_measure_fills();
+    } else {
+        return run_long_group(group);
+    }
+    return true;
+}
+
+static bool run_group(const char *group, const char *fixtures)
 {
     if (strcmp(group, "base") == 0) {
         test_measure_base();
@@ -67,20 +115,28 @@ static bool run_group(const char *group)
         test_measure_fix();
     } else if (strcmp(group, "speed") == 0) {
         test_measure_speed();
+    } else if (strcmp(group, "speed_nets") == 0) {
+        test_measure_speed_nets();
+    } else if (strcmp(group, "valid") == 0) {
+        test_measure_valid(fixtures);
+    } else if (strcmp(group, "valid_more") == 0) {
+        test_measure_valid_more();
+    } else if (strcmp(group, "valid_drop") == 0) {
+        test_measure_valid_drop(fixtures);
     } else {
-        return run_family(group);
+        return run_edits(group);
     }
     return true;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        (void)fprintf(stderr, "Usage: %s group work-file\n", argv[0]);
+    if (argc != 3 && argc != 4) {
+        (void)fprintf(stderr, "Usage: %s group work-file [fixtures]\n", argv[0]);
         return 2;
     }
     mt_start(argv[2]);
-    if (!run_group(argv[1])) {
+    if (!run_group(argv[1], argc == 4 ? argv[3] : "fixtures/boards")) {
         (void)fprintf(stderr, "There is no group %s.\n", argv[1]);
         return 2;
     }
