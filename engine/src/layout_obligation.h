@@ -121,11 +121,20 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split or a slot.
  *   The clearance hole of one via or pin is no edge and no gap, and the via or
  *   pin in it is above the plane. Clearance holes that overlap are a slot.
- * - A supply net has a pad with the KiCad pin type power_in or power_out. A
- *   signal is each net that is not a supply net and not a net of the rule.
+ * - The ground net is the net with CP_OBL_ROLE_REFERENCE. The ground plane is
+ *   its largest filled area. If more than one layer has the same area, it is
+ *   the nearest one. Other copper of the ground net is not a plane.
+ * - A signal is each net that is not a net of the obligation and not a supply
+ *   net. A supply net has a pad with the KiCad pin type power_in, and a
+ *   capacitor to the ground net, and no capacitor to a different net. The pin
+ *   type alone is not sufficient, because a switch node or a motor output can
+ *   also have a power pin type. Such a net is a signal. A capacitor is a part
+ *   with two pads and a reference that starts with "C". Without a ground net,
+ *   no net is a supply net.
  * - A ground via is a via or a plated hole that connects to the ground plane.
- *   If a ground pad has such a hole itself, or is on the layer of the ground
- *   plane and connects to it there, its distance to the via is 0.
+ *   A part uses it if it is the nearest one to a ground pad of the part.
+ *   If a ground pad has such a hole itself, or is on the ground plane, its
+ *   distance to the via is 0.
  * - The fan-out of a part does not count for a distance between two nets that
  *   both connect to the part: its pads, and a trace from such a pad as long as
  *   its distance to the other net grows.
@@ -242,7 +251,8 @@ typedef enum {
      * Without such a via, set absent. Without such a layer change, set
      * none_found. */
     CP_OBL_RETURN_GROUND_VIA_DISTANCE,
-    /* count, max: Copper areas that connect to nothing. */
+    /* count, max: Zone areas and tracks that connect to no pad. A pad or a
+     * fiducial without a net does not count. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
     /* count, max: Splits between areas of one ground plane. */
     CP_OBL_RETURN_GROUND_SPLITS,
@@ -278,7 +288,8 @@ typedef enum {
     /* degC, max: Highest calculated temperature of the copper in the path of
      * the current. */
     CP_OBL_CURRENT_TEMPERATURE,
-    /* count, min: Vias inside the thermal pad that connect to a plane. */
+    /* count, min: Vias that connect to a plane and have their center inside the
+     * thermal pad. */
     CP_OBL_HEAT_PAD_VIAS,
     /* mm2, min: Area of the plane that connects to the thermal pad. */
     CP_OBL_HEAT_PLANE_CONTACT,
@@ -364,7 +375,8 @@ typedef enum {
 
 /* A value that a checker needs in addition to the board. */
 typedef enum {
-    CP_OBL_INPUT_CURRENT = 0,    /* A, the total through the subject. */
+    CP_OBL_INPUT_CURRENT = 0,    /* A, the total through the subject. With more
+                                  * than one load, use it for each path. */
     CP_OBL_INPUT_POWER = 1,      /* W, of the subject. */
     CP_OBL_INPUT_AMBIENT = 2,    /* degC */
     CP_OBL_INPUT_POSITION_X = 3, /* mm, in the coordinates of the board. */
@@ -490,7 +502,8 @@ typedef struct {
 
 /* One value that the checker needs. op_case names the operating case of the
  * design. Without a source, the obligation stays NOT CHECKED. The set writes
- * origin and keeps one value of each kind from each origin. */
+ * origin and keeps one value of each kind from each origin, so give that of
+ * the worst case. A draft with two inputs of one kind is refused. */
 typedef struct {
     CpOblInputKind kind;
     CpOblSourceKind source;
@@ -579,7 +592,10 @@ typedef struct {
 } CpOblDecision;
 
 /* The exact content that an engineer decides on. content is the text of the
- * obligation without a dispute, or all bytes of the profile file. */
+ * obligation without a dispute, or all bytes of the profile file. The text of
+ * an obligation has all that a decision depends on: the objects with their
+ * identities, mandatory, unconfirmed, withdrawn, the inputs and all limits,
+ * also those that were taken back. */
 typedef struct {
     const CpOblDecision *decision;
     const char *target;
@@ -654,11 +670,13 @@ void cp_obl_init(CpOblSet *set);
  * an agent. match comes from the engine, or else in the same order.
  *
  * A draft that is equal to the last one of its origin changes nothing. A limit
- * that cp_obl_withdraw_limit took back then stays so. Each other draft, and
- * each new identity of an object, ends the proof of all decisions about the
- * obligation, also of a removal. An obligation has at most CP_OBL_LIMITS_EACH
- * limits. If a draft is refused for this reason, take back a limit of an agent
- * first.
+ * that cp_obl_withdraw_limit took back then stays so. A limit that was absent
+ * in an earlier round is in force again. Each other draft, and each new
+ * identity of an object, ends the proof of all decisions about the obligation,
+ * also of a removal. An obligation has at most CP_OBL_LIMITS_EACH limits. If a
+ * draft is refused for this reason, take back a limit of an agent first, which
+ * frees its place. A limit of the design that was replaced or not given any
+ * more also frees its place.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
@@ -683,7 +701,8 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
  * because the file cannot show that somebody deleted its last obligations or
  * added a part. A draft of the engine or the handoff outside a round, or a
  * call without a round, means that the set is not derived. Do not end the
- * round if one item of the handoff has no rule here and was left out. */
+ * round if one item of the handoff has no rule here and was left out, or if a
+ * draft was refused. */
 void cp_obl_derive_begin(CpOblSet *set);
 /* Give the current identities of the objects of one obligation, in the order of
  * cp_obl_object. count is CpObligation.object_count. A new identity ends the
