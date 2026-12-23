@@ -152,6 +152,7 @@ write_pass_logs() {
     schem_cli.c sexpr_walk.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
+    platform/stop_posix.c platform/stop_win32.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"

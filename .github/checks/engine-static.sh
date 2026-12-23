@@ -150,6 +150,7 @@ sources=(
   engine/src/vary_report.c
   engine/src/vary_cli.c
   engine/src/platform/posix.c
+  engine/src/platform/stop_posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
 )

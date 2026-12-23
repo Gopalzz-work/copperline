@@ -204,18 +204,19 @@ This section records the additions of ticket #23. It does not claim approval.
 
 | Item | Inventory after ticket #23 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 113 | 103 before ticket #23 plus 10: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c` and `vary_cli.c`. |
-| Headers | 80 | 76 before ticket #23 plus 4: `vary.h`, `vary_study.h`, `vary_run.h` and `vary_cli.h`. |
-| Owned static and coverage sources | 111 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 115 | 103 before ticket #23 plus 12: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c`, `vary_cli.c`, `platform/stop_posix.c` and `platform/stop_win32.c`. |
+| Headers | 81 | 76 before ticket #23 plus 5: `vary.h`, `vary_study.h`, `vary_run.h`, `vary_cli.h` and `platform/stop.h`. |
+| Owned static and coverage sources | 112 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
 
-- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` is not changed.
+- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` has the new files `stop.h`, `stop_posix.c` and `stop_win32.c`. Its other files are not changed.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 837 MB of zero storage.
 - **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate variation` has 24120 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
 - **Floating point:** the samples need only basic operations, `erfc`, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `erfc` and `log` in another way. The report has whole millionths only.
 - **Function pointers (rule 9):** `CpVaryStop` asks if the study must stop, and `CpVaryWatch` starts and ends the use of the signals. Both have one level and are set only by `vary_cli.c`. They keep the signals out of the study, so another caller can use it. This is a recorded exception.
-- **Signals:** the handler sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). It is installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command. Some systems restore the default action before they call a handler, so the handler installs itself again. This call of `signal` is a recorded exception to CERT SIG34-C. ISO C has no other way.
-- **Accepted risk:** on a system that restores the default action, a second signal in the few instructions before that call ends the program without cleanup. Then ngspice can run without a time limit, and a private directory can stay. The digest of a review finds accidental changes only.
-- `platform/win32.c` and Ctrl+C on Windows were not tested locally. AFL++ did not run locally. Human review is pending.
+- **Signals:** on POSIX, the handler only sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). `sigaction` keeps it after a signal, so a burst of signals does not end the program, and there is no exception to CERT SIG34-C. An ignored signal is never caught. On Windows, the console handler runs in another thread and only sets an interlocked flag. Both are installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command, and on Windows the job does.
+- **Children and Ctrl+C:** on POSIX, each child has its own process group. On Windows, each child starts with `CREATE_NO_WINDOW`, so it has another console, and in a job that ends with the command. Thus a Ctrl+C in the terminal does not reach a simulator.
+- **Accepted risk:** the digest of a review finds accidental changes only.
+- `platform/win32.c` and Ctrl+C on Windows were not tested locally. `platform/stop_win32.c` was only compiled, with mingw-w64 GCC. In the tests on Windows, the program calls its console handler directly, because a real event goes to each process of the console. AFL++ did not run locally. Human review is pending.
 
 ## Human review record
 

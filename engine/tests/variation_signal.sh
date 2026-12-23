@@ -2,8 +2,8 @@
 # Send signals to a command while one of its programs waits:
 #   variation_signal.sh FILE SIGNALS PROGRAM COMMAND...
 # The program makes FILE when it waits. SIGNALS is a list such as "INT" or
-# "INT INT", or "ignored INT" for a command that starts with this signal
-# ignored. PROGRAM is the path of the program, or the end of it. The exit status is that
+# "INT INT", "burst INT TERM" for each signal many times without a pause, or
+# "ignored INT" for a command that starts with this signal ignored. PROGRAM is the path of the program, or the end of it. The exit status is that
 # of the command, or 128 and the number of the signal. It is 99 if PROGRAM did
 # not run at the signal, or if it runs after the end of the command.
 file=$1
@@ -19,7 +19,13 @@ alive() {
     END { exit !live }'
 }
 
+pause=0.2
+repeat=1
 case $signals in
+  "burst "*)
+    signals=${signals#burst }
+    pause=0
+    repeat=400 ;;
   "ignored "*)
     signals=${signals#ignored }
     trap '' "$signals" ;;
@@ -31,9 +37,13 @@ esac
     tries=$((tries + 1))
   done
   alive || echo absent > "$file-absent"
-  for signal in $signals; do
-    kill -s "$signal" "$(cat "$file-command")" 2>/dev/null
-    sleep 0.2
+  command=$(cat "$file-command")
+  while [ "$repeat" -gt 0 ]; do
+    for signal in $signals; do
+      kill -s "$signal" "$command" 2>/dev/null
+      [ "$pause" = 0 ] || sleep "$pause"
+    done
+    repeat=$((repeat - 1))
   done
 ) &
 sender=$!

@@ -1,19 +1,11 @@
 #include "vary_cli.h"
-#include <signal.h>
 #include "check_cli.h"
+#include "platform/stop.h"
 #include "text.h"
 #include "vary_run.h"
 
 /* Too large for the stack. One process runs one command. */
 static CpVariation cli_study; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-/* The user asked to stop. Only the handler sets it. */
-static volatile sig_atomic_t stop_requested; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-typedef void (*Action)(int);
-
-/* The actions of SIGINT and SIGTERM before the study. */
-static Action earlier_actions[2]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     CpVaryRequest request;
@@ -39,54 +31,25 @@ static const char help[] =
     "       result, a missing review or a different replay, 4 unsupported format,\n"
     "       5 external tool failure, 6 timeout, 7 unavailable installation.\n";
 
-/* Signals */
+/* Cancel */
 
-/* Some systems restore the default action before they call the handler. So it
- * is installed again: a second signal has no other effect, and the simulator
- * never runs without the program that limits its time. */
-static void request_stop(int number)
-{
-    (void)signal(number, request_stop);
-    stop_requested = 1;
-}
-
-/* A signal that the caller ignores stays ignored. */
-static Action install(int number)
-{
-    const Action before = signal(number, request_stop);
-    if (before == SIG_IGN) {
-        (void)signal(number, SIG_IGN);
-    }
-    return before;
-}
-
-static void restore(int number, Action before)
-{
-    if (before != SIG_ERR) {
-        (void)signal(number, before);
-    }
-}
-
-static void watch_signals(bool on)
+static void watch_stop(bool on)
 {
     if (on) {
-        stop_requested = 0;
-        earlier_actions[0] = install(SIGINT);
-        earlier_actions[1] = install(SIGTERM);
+        cp_platform_stop_watch();
     } else {
-        restore(SIGINT, earlier_actions[0]);
-        restore(SIGTERM, earlier_actions[1]);
+        cp_platform_stop_end();
     }
 }
 
 #ifdef COPPERLINE_TEST_FAULTS
-/* A test of the program sends the signal after a number of simulations. */
-static void raise_for_test(const char *name, size_t done)
+/* A test of the program asks to stop after a number of simulations. */
+static void stop_for_test(const char *name, size_t done)
 {
     char text[CP_NAME_CAP] = {0};
     size_t value = 0U;
     size_t i = 0U;
-    if (stop_requested != 0
+    if (cp_platform_stop_asked()
         || cp_platform_env_get(name, text, sizeof text) != CP_ENV_OK) {
         return;
     }
@@ -95,7 +58,7 @@ static void raise_for_test(const char *name, size_t done)
         i++;
     }
     if (i > 0U && text[i] == '\0' && done >= value) {
-        (void)raise(SIGTERM);
+        cp_platform_stop_test();
     }
 }
 #endif
@@ -103,13 +66,13 @@ static void raise_for_test(const char *name, size_t done)
 static bool must_stop(bool corners, size_t done)
 {
 #ifdef COPPERLINE_TEST_FAULTS
-    raise_for_test(corners ? "COPPERLINE_TEST_CANCEL_CORNERS"
+    stop_for_test(corners ? "COPPERLINE_TEST_CANCEL_CORNERS"
                            : "COPPERLINE_TEST_CANCEL_AFTER", done);
 #else
     (void)corners;
     (void)done;
 #endif
-    return (bool)(stop_requested != 0);
+    return cp_platform_stop_asked();
 }
 
 /* Arguments */
@@ -225,7 +188,7 @@ int cp_vary_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     }
     cp_zero_bytes(&a, sizeof a);
     a.request.stop = must_stop;
-    a.request.watch = watch_signals;
+    a.request.watch = watch_stop;
     for (int i = 3; i < argc && a.problem == NULL && !a.help; ++i) {
         i = read_argument(argc, argv, i, &a);
     }

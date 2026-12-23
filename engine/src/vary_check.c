@@ -306,6 +306,7 @@ static bool check_tolerance(const Check *c)
         return fail(c, "incompatible_unit", "replay_tolerance",
                     "The unit does not have the dimension of the measurement.");
     }
+    /* The reader of the requirements refuses such a limit first. */
     if (!cp_vary_limits(&c->requirement->limits, &limits)) {
         return fail(c, "limit_out_of_range", "test",
             "The limits of the requirement cannot be stated in the smaller one of their units.");

@@ -141,7 +141,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
-  platform/posix.c; do
+  platform/posix.c platform/stop_posix.c platform/stop_win32.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c

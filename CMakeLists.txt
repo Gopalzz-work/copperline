@@ -24,9 +24,11 @@ else()
 endif()
 
 if(WIN32)
-  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/win32.c)
+  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/win32.c
+    engine/src/platform/stop_win32.c)
 else()
-  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/posix.c)
+  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/posix.c
+    engine/src/platform/stop_posix.c)
   if(APPLE)
     set_source_files_properties(${COPPERLINE_PLATFORM_SOURCE}
       PROPERTIES COMPILE_DEFINITIONS "_DARWIN_C_SOURCE")

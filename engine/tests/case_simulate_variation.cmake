@@ -570,7 +570,10 @@ cp_json_assert_off("${out}" "replay of a cancelled study: complete" complete)
 # study is published, no simulator runs after it, and no private file stays.
 if(UNIX)
   only_sample(5 range)
-  foreach(signals IN ITEMS "INT" "TERM" "INT INT" "TERM INT TERM")
+  # A burst sends hundreds of signals without a pause. It finds a handler that is
+  # lost for a moment.
+  foreach(signals IN ITEMS "INT" "TERM" "HUP" "INT INT" "TERM INT TERM"
+      "burst TERM" "burst INT" "burst TERM INT HUP")
     solver(slow "${range}")
     set(program_env ${normal_env} "PATH=$ENV{PATH}")
     set(launcher sh "${SCRIPTS}/variation_signal.sh" "${stub}/stub-asleep"

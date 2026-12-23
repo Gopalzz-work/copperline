@@ -100,11 +100,11 @@ The generator is `splitmix64-counter-1`. Each number depends only on the seed, t
 
 ### Cancel
 
-Press Ctrl+C, or send SIGTERM on Linux and macOS. The study stops after the current simulation and publishes the results that it has, with the status `cancelled`. The other samples are `not_run`. After 10 minutes, the same occurs with `time_limit`. Such a study is not complete, it has no yield, and it does not pass. The corners stop in the same way, and then no sample runs.
+Press Ctrl+C. On Windows, Ctrl+Break has the same effect. On Linux and macOS, SIGTERM and SIGHUP have it too, and a closed terminal sends SIGHUP. The command then cannot print its report, so its exit is 1, but the output directory is complete. The study stops after the current simulation and publishes the results that it has, with the status `cancelled`. The other samples are `not_run`. After 10 minutes, the same occurs with `time_limit`. Such a study is not complete, it has no yield, and it does not pass. The corners stop in the same way, and then no sample runs.
 
-A simulation that ran keeps its result: a sample without convergence at the time of the signal stays in the count `without_value`. If the signal comes during the last sample, nothing is missing and the status is `complete`. A second signal has no other effect, so no simulator stays without a time limit and no private directory stays. The end comes at most `COPPERLINE_SIM_TIMEOUT_MS` after the first signal.
+A simulation that ran keeps its result: a sample without convergence at the time of the signal stays in the count `without_value`. If the signal comes during the last sample, nothing is missing and the status is `complete`. More signals have no other effect, so no simulator stays without a time limit and no private directory stays. The end comes at most `COPPERLINE_SIM_TIMEOUT_MS` after the first signal.
 
-Before the first corner, while KiCad reads the project, a signal ends the command at once as in `simulate circuit`. There is then no output directory. Such an end, SIGHUP or SIGKILL can leave private directories with names that start with `copperline-`. The directory `copperline-simulation-*` with the evidence is beside the output directory, and the others are in the directory for temporary files. Delete them. A signal that the caller ignores stays ignored, for example SIGINT for a process in the background of a shell script.
+Before the first corner, while KiCad reads the project, a signal ends the command at once as in `simulate circuit`. There is then no output directory. Such an end, SIGQUIT, SIGKILL or a closed console window on Windows can leave private directories with names that start with `copperline-`. The directory `copperline-simulation-*` with the evidence is beside the output directory, and the others are in the directory for temporary files. Delete them. A signal that the caller ignores stays ignored, for example SIGINT for a process in the background of a shell script.
 
 ## Report
 
@@ -199,7 +199,6 @@ Each error has a `reason`, and its message names the member or the part. An erro
 | `tolerance_not_stated`, `bounds_outside_tolerance` | The bench has no tolerance for the part, or a smaller one |
 | `nominal_changed` | The schematic has another value |
 | `tolerance_too_small` | `replay_tolerance` is above 0 and below the resolution of the values |
-| `limit_out_of_range` | A limit cannot be stated in the unit of the other limit |
 | `missing_parameter` | The test varies a part that is not in the study |
 | `invalid_replay` | `samples.csv` is not a file of Copperline, or its names or units of the parameters are not those of the study |
 | `replay_input_changed` | The earlier study has other inputs, another seed or other versions |
