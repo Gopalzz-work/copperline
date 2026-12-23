@@ -185,7 +185,7 @@ cp_inspect("${base}/absent.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input missing_board "missing file")
 
 # Usage errors.
-cp_inspect("${base}/in/all-objects.kicad_pcb" --part R1)
+cp_inspect("${base}/in/all-objects.kicad_pcb" --edit-sheet a)
 cp_expect_error("${res}" "${out}" 2 invalid_input usage "a project option")
 cp_inspect("${base}/in/all-objects.kicad_pcb" "${base}/in/zone-defaults.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input usage "two boards")
