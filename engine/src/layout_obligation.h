@@ -127,7 +127,7 @@ typedef enum {
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
  *   Those that overlap are a slot. Exception: the overlapping holes of the two
- *   vias of one pair are no slot for this pair.
+ *   vias, or of two adjacent pins, of one pair are no slot for this pair.
  * - A plane layer has filled copper of all nets together on at least a quarter
  *   of the board. The copper of each net on it is a plane. The reference plane
  *   at a point of a trace is the copper there on the nearest plane layer other
@@ -422,7 +422,7 @@ typedef enum {
      * smaller side of the thermal pad does not count. The clearance hole of one
      * via or pin makes no neck, and a spoke at a plated hole of this pad is
      * also no neck. The note gives the number of vias that connect only through
-     * spokes. */
+     * spokes. CP_OBL_HEAT_TEMPERATURE measures their effect. */
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
@@ -448,9 +448,10 @@ typedef enum {
     CP_OBL_HEAT_TEMPERATURE,
     /* mm, max: Distance along the copper from the pad of the connector pin to
      * the pad of the protection part, on the shortest path. For another part in
-     * series between them, add the straight distance between its pads. If there
-     * is no complete path, the check is incomplete. The value is then the
-     * straight distance, because a path is never shorter. */
+     * series between them, add the straight distance between its pads and the
+     * way across them. If there is no complete path, the check is incomplete.
+     * The value is then the straight distance, because a path is never
+     * shorter. */
     CP_OBL_PROTECTION_CONNECTOR_DISTANCE,
     /* count, max: Paths from the connector to the circuit that do not go
      * through the pad of the protection part first. If a branch goes to this
@@ -470,16 +471,19 @@ typedef enum {
      * set absent. */
     CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
     /* count, max: Pieces of copper in the area of the filter or the choke. Use
-     * it only for a part that must have no plane beneath it. On each other
-     * layer, each area of filled copper, trace and via counts, but not the pads
-     * of other parts. On its own layer, those of a net that the part does not
-     * have count, and those of one side in the half of the area that is nearer
-     * to the pads of the other side. The pins with CP_OBL_ROLE_SUBJECT are one
-     * side, such as the input, and those with CP_OBL_ROLE_SERVES are the other
-     * one. A ground pin has no side, and copper of its net on another layer
-     * always counts. For a plated pin with a side, a trace or filled copper of
-     * the net of this pin on another layer counts only in the half of the other
-     * side. If the obligation names the part and not its pins, the check is
+     * it only for a part that must have no plane beneath it. The pins with
+     * CP_OBL_ROLE_SUBJECT are one side, such as the input, and those with
+     * CP_OBL_ROLE_SERVES are the other one, also if the net of such a pin is a
+     * ground net. A pin with neither role, such as the ground pin of a filter,
+     * has no side. The half of a side is the half of the area that is nearer to
+     * its pads. On each other layer, each area of filled copper, trace and via
+     * counts, but not the pads of other parts. Exception: a trace or filled
+     * copper of the net of a plated pin with a side counts only in the half of
+     * the other side. On its own layer, copper of a net that the part does not
+     * have counts, and copper of one side counts in the half of the other side.
+     * Copper of the net of a pin without a side counts there too, but not the
+     * pads of the part and not one trace from each such pad straight out of the
+     * area. If the obligation names the part and not its pins, the check is
      * incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
