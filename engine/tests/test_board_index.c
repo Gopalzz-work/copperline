@@ -240,7 +240,7 @@ static void test_copper_states(void)
         "(via blind (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu B.Cu) (remove_unused_layers yes) (keep_end_layers yes) (uuid \"v4\"))\n"
         "(via buried (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu In2.Cu) (remove_unused_layers yes) (zone_layer_connections In2.Cu) (uuid \"v5\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (uuid \"v6\"))\n"
-        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (tertiary_drill (size 0.9) (layers F.Cu In2.Cu)) (tertiary_drill (size 0.8) (layers F.Cu F.Cu)) (uuid \"v7\"))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.4) (layers B.Cu In2.Cu)) (backdrill (size 0.5)) (tertiary_drill (size 0.9) (layers F.Cu In2.Cu)) (tertiary_drill (size 0.8) (layers F.Cu F.Cu)) (uuid \"v7\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (layers B.Cu In2.Cu)) (remove_unused_layers no) (uuid \"v8\"))\n";
     static const char *const expected[][2] = {
         {"h1", "----"}, {"h2", "++++"}, {"h3", "++++"}, {"h4", "----"}, {"h5", "++++"},
@@ -311,7 +311,7 @@ static void test_texts(void)
 static void test_names(void)
 {
     static const char body[] =
-        "(net 0 \"\") (net 3 \"FIRST\") (net 03 \"OLD\")\n"
+        "(net 0 \"\") (net 3 \"FIRST\") (net 03 \"OLD\") (net 1000000001 \"X\") (net 1000000002 \"Y\")\n"
         "(footprint a (layer B.Cu) (at 1 1 90)\n"
         "(fp_text reference U1 (at 0 0) (layer F.Cu)) (fp_text value 10k (at 0 0) (layer F.Cu))\n"
         "(pad 1 smd rect (at 1 0 90) (size 1 1) (layers B.Cu) (net GND)))\n"
@@ -322,6 +322,8 @@ static void test_names(void)
         "(pad 2 smd rect (at 0 0) (size 1 1) (layers *.Cu) (net 3 \"OLD\")))\n"
         "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net 3) (uuid \"AbC\"))\n"
         "(segment (start 0 0) (end 1 0) (width 0.2) (layer Other.Cu) (net 9) (uuid \"abc\"))\n"
+        "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net +1000000001))\n"
+        "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net 1000000002))\n"
         "(gr_line (start 0 0) (end 1 0) (layer Top))\n";
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     if (!open_body(body)) {
@@ -345,7 +347,9 @@ static void test_names(void)
                  && pads[3].layers.bits[0] == 15U), "layer patterns");
     check((bool)(net_is(board_index.tracks[0].net, "OLD")
                  && board_index.tracks[0].net == pads[3].net
-                 && board_index.tracks[1].net == CP_BOARD_NONE), "nets with numbers");
+                 && board_index.tracks[1].net == CP_BOARD_NONE
+                 && net_is(board_index.tracks[2].net, "X")
+                 && net_is(board_index.tracks[3].net, "Y")), "nets with numbers");
     check((bool)(cp_board_uuid_find(&board_index, "aBc", &ref) == 2U
                  && ref.kind == CP_BOARD_KIND_TRACK && ref.index == 0U
                  && cp_board_uuid_find(&board_index, "", &ref) == 0U),
@@ -856,7 +860,8 @@ static void test_corrections(void)
     check((bool)(point_is(copper[0].size, 1000, 1000) && copper[0].round_ratio == 0.5
                  && copper[1].round_ratio == 0.5 && copper[2].round_ratio == 0.0
                  && copper[2].chamfer_ratio == 0.0), "sizes and ratios stay in their limits");
-    check((bool)(copper[3].round_ratio == 0.25 && copper[4].anchor == CP_BOARD_OUTLINE_CIRCLE),
+    check((bool)(copper[3].round_ratio == 0.25 && copper[3].chamfer_ratio == 0.2
+                 && copper[4].anchor == CP_BOARD_OUTLINE_CIRCLE),
           "the values of a pad without the fields");
     cp_board_workspace_release(&board);
 }

@@ -241,18 +241,19 @@ static bool open_number(const CpBoardBuilder *builder, uint32_t other, CpBoardBu
                   && reader->token.kind == CP_BOARD_NUMBER);
 }
 
-/* The value of a whole number without a sign. A net has no other number. */
+/* The value of a whole number. A net has no negative number. */
 static uint32_t net_number(const char *text, const CpBoardToken *token)
 {
-    uint32_t value = 0U;
-    for (size_t i = 0U; i < token->len && value < 100000000U; ++i) {
+    uint64_t value = 0U;
+    size_t i = text[token->start] == '+' ? 1U : 0U;
+    for (; i < token->len && value < UINT32_MAX; ++i) {
         char c = text[token->start + i];
         if (c < '0' || c > '9') {
-            return value;
+            break;
         }
-        value = value * 10U + (uint32_t)(unsigned char)(c - '0');
+        value = value * 10U + (uint64_t)(unsigned char)(c - '0');
     }
-    return value;
+    return value < UINT32_MAX ? (uint32_t)value : UINT32_MAX;
 }
 
 /* Find the entry of a number, or its free entry. Return the table size if there

@@ -5,6 +5,12 @@ enum {
     STACK_CAP = 33
 };
 
+/* A back drill as it is in the file: its first and last layer, in any order. */
+typedef struct {
+    CpBoardLayerSet ends;
+    int32_t size;
+} BackDrill;
+
 /* The outlines of a pad or via before its position is known. center has the
  * offset. parts[0] is the outline outside a pad stack. */
 typedef struct {
@@ -12,8 +18,8 @@ typedef struct {
     size_t count;
     CpBoardUnused unused;
     /* The back drills. A pad or via can have two of them. */
-    CpBoardDrills second;
-    CpBoardDrills third;
+    BackDrill second;
+    BackDrill third;
     bool machined;
 } Stack;
 
@@ -232,37 +238,41 @@ static Pair copper_pair(const CpBoardIndex *index, CpBoardLayerSet layers)
 }
 
 /* Read a drill that removes the copper of some layers:
- * (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")). It goes through each layer
- * between the two. A second list replaces the first one. */
-static void read_back_drill(CpBoardBuilder *builder, CpBoardDrills *drills)
+ * (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")). A field of a second list
+ * replaces the same field of the first one. */
+static void read_back_drill(CpBoardBuilder *builder, BackDrill *drill)
 {
-    static const CpBoardDrills none = {{{0U, 0U}}, 0, false};
-    CpBoardLayerSet ends = {{0U, 0U}};
-    int32_t size = 0;
+    static const CpBoardLayerSet none = {{0U, 0U}};
     while (cp_board_next_list(builder)) {
         if (cp_board_token_is(builder, "size")) {
-            cp_board_field_length(builder, &size);
+            cp_board_field_length(builder, &drill->size);
         } else if (cp_board_token_is(builder, "layers")) {
-            cp_board_field_layers(builder, &ends);
+            drill->ends = none;
+            cp_board_field_layers(builder, &drill->ends);
         } else {
             cp_board_field_skip(builder);
         }
     }
-    Pair pair = copper_pair(builder->index, ends);
-    *drills = none;
-    if (size > 0 && pair.top != (CpBoardLayer)CP_BOARD_NO_LAYER) {
-        drills->layers = cp_board_layer_range(pair.top, pair.bottom + 1U);
-        drills->size = size;
+}
+
+/* The drill goes through each layer between its two ends. */
+static void add_drill(const CpBoardIndex *index, const BackDrill *drill,
+                      CpBoardDrills *drills)
+{
+    Pair pair = copper_pair(index, drill->ends);
+    if (drill->size > 0 && pair.top != (CpBoardLayer)CP_BOARD_NO_LAYER) {
+        CpBoardLayerSet removed = cp_board_layer_range(pair.top, pair.bottom + 1U);
+        drills->layers.bits[0] |= removed.bits[0];
+        drills->layers.bits[1] |= removed.bits[1];
+        drills->size = drill->size > drills->size ? drill->size : drills->size;
     }
 }
 
-static CpBoardDrills all_drills(const Stack *stack)
+static CpBoardDrills all_drills(const CpBoardIndex *index, const Stack *stack)
 {
-    CpBoardDrills drills = stack->second;
-    drills.layers.bits[0] |= stack->third.layers.bits[0];
-    drills.layers.bits[1] |= stack->third.layers.bits[1];
-    drills.size = stack->third.size > drills.size ? stack->third.size : drills.size;
-    drills.machined = stack->machined;
+    CpBoardDrills drills = {{{0U, 0U}}, 0, stack->machined};
+    add_drill(index, &stack->second, &drills);
+    add_drill(index, &stack->third, &drills);
     return drills;
 }
 
@@ -430,12 +440,12 @@ static uint32_t put_stack(CpBoardBuilder *builder, Stack *stack, const Place *pl
 
 static void init_stack(Stack *stack)
 {
-    static const CpBoardDrills no_drills = {{{0U, 0U}}, 0, false};
+    static const BackDrill no_drill = {{{0U, 0U}}, 0};
     init_copper(&stack->parts[0]);
     stack->count = 1U;
     stack->unused = CP_BOARD_UNUSED_ALWAYS;
-    stack->second = no_drills;
-    stack->third = no_drills;
+    stack->second = no_drill;
+    stack->third = no_drill;
     stack->machined = false;
 }
 
@@ -557,6 +567,7 @@ void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
     /* KiCad has these values for a pad without the fields. */
     stack.parts[0].anchor = CP_BOARD_OUTLINE_CIRCLE;
     stack.parts[0].round_ratio = 0.25;
+    stack.parts[0].chamfer_ratio = 0.2;
     pad.source.start = builder->open;
     pad.footprint = footprint;
     pad.net = CP_BOARD_NONE;
@@ -582,7 +593,7 @@ void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
     }
     Place place = {pad.position, pad.angle, pad.layers};
     pad.unused = stack.unused;
-    pad.drills = all_drills(&stack);
+    pad.drills = all_drills(builder->index, &stack);
     pad.first_copper = builder->counts.copper;
     pad.copper_count = put_stack(builder, &stack, &place, &pad.box);
     if (pad.drill.x > 0) {
@@ -686,7 +697,7 @@ void cp_board_read_via(CpBoardBuilder *builder)
     stack.parts[0].size.y = via.size;
     Place place = {via.position, 0.0, via.layers};
     via.unused = stack.unused;
-    via.drills = all_drills(&stack);
+    via.drills = all_drills(builder->index, &stack);
     via.first_copper = builder->counts.copper;
     via.copper_count = put_stack(builder, &stack, &place, &via.box);
     add_back_drill(&via.box, via.position, via.drills.size);

@@ -513,12 +513,13 @@ const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef re
  *     removes it, or because a back drill or the drill of an unplated hole
  *     removes it.
  *   PRESENT: copper.
- *   IF_CONNECTED: copper only with a connection on this layer. A track counts
- *     when it touches the hole. A via or another pad with this layer counts when
- *     the two touch on any copper layer; use the hole of one that can lose its
- *     copper on that layer. Two pads of one part, and two pads that can both
- *     lose copper, never count. A shape does not count. A zone does not count
- *     here, because zone_layers has its layers and gives PRESENT. */
+ *   IF_CONNECTED: copper only with a connection. A track on this layer counts
+ *     when it touches the hole. A via or another pad that has this layer counts
+ *     when the two touch on at least one copper layer. For this test, use the
+ *     hole and not the outline of an object on each layer where it can lose its
+ *     copper. These never count: a pad of the same part, a pad that can also
+ *     lose its copper (for a pad), and a shape. A zone does not count here,
+ *     because zone_layers has its layers and gives PRESENT. */
 typedef enum {
     CP_BOARD_COPPER_NONE = 0,
     CP_BOARD_COPPER_PRESENT = 1,
