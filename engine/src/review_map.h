@@ -97,6 +97,7 @@ typedef struct {
     int64_t x;
     int64_t y;
     bool hidden;
+    bool power_input;
 } CpRvPin;
 
 /* A symbol or a child sheet in one instance of this sheet. text is the
@@ -124,6 +125,7 @@ typedef struct {
     bool hidden;
     int64_t x;
     int64_t y;
+    bool power_input;
 } CpRvDefinitionPin;
 
 typedef struct {

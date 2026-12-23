@@ -628,7 +628,8 @@ static CpKlibStatus place_pins(CpRvMap *map, const CpRvDefinition *definition,
         int64_t y = -pin->y;
         cp_rv_turn(item->angle, item->mirror, &x, &y);
         const CpRvPin out = {map->item_count - 1U, pin->number, item->x + x,
-                             item->y + y, pin->hidden};
+                             item->y + y, pin->hidden,
+                             pin->power_input};
         map->pins[map->pin_count] = out;
         map->pin_count++;
     }
@@ -804,7 +805,8 @@ static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
         CpRvDefinitionPin *out =
             &map->definition_pins[map->definition_pin_count];
         const CpRvDefinitionPin copy = {0U, pin->unit, pin->style, pin->hidden,
-                                        pin->x, pin->y};
+                                        pin->x, pin->y,
+                                        (bool)(pin->type == CP_PIN_POWER_IN)};
         *out = copy;
         CpKlibStatus status = keep(map, pin->number, &out->number);
         if (status != CP_KLIB_OK) {

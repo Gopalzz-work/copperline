@@ -225,6 +225,11 @@ static const char library[] =
     " (pin power_in line (at 0 0 90) (length 0) (hide yes)"
     " (name \"\" (effects (font (size 1.27 1.27))))"
     " (number \"1\" (effects (font (size 1.27 1.27)))))))"
+    /* A power flag. */
+    " (symbol \"T:F\" (power) (symbol \"F_1_1\""
+    " (pin power_out line (at 0 0 90) (length 0) (hide yes)"
+    " (name \"\" (effects (font (size 1.27 1.27))))"
+    " (number \"1\" (effects (font (size 1.27 1.27)))))))"
     /* Two pins at one place, and a hidden pin. */
     " (symbol \"T:H\" (symbol \"H_1_1\""
     " (pin passive line (at 0 3.81 270) (length 1.27)"
@@ -978,6 +983,10 @@ static const char local_child[] = PART("/root/A") "X" SUPPLY("T:Q", "V5", "38.1 
 static const char own_index[] = PART("/root/A") "P IN 38.1 25.4\n" INDEX_OF_R9;
 static const char other_net[] = PART("/root/A") "L Q 38.1 25.4\n";
 
+static const char two_flags[] = PART("/root") "L GND 38.1 25.4\nL V5 139.7 25.4\n"
+    "X" SUPPLY("T:F", "PWR_FLAG", "38.1 25.4 0") "\n"
+    "X" SUPPLY("T:F", "PWR_FLAG", "139.7 25.4 0") "\n" INDEX_OF_R9;
+
 static const Hierarchy hierarchies[] = {
     /* A name of a higher sheet is not on the sheet of the index. */
     {SHEET_A PIN_NAME("AUX"), own_index, "", "/root/A", "/AUX", "IN", ""},
@@ -1006,6 +1015,9 @@ static const Hierarchy hierarchies[] = {
     {local_root, local_child, "", "/root/A", "/A/V5", "/A/V5", ""},
     {local_root, local_child, "", "/root/A", "/A/V5", "VIN", "stale_index 1"},
     {local_root, local_child, "", "/root/A", "/A/V5", "V5", "stale_index 1"},
+    /* Two power flags do not join their nets. */
+    {two_flags, "", "", "/root", "/GND", "GND", ""},
+    {two_flags, "", "", "/root", "/GND", "V5", "stale_index 1"},
     /* A label and a port with one name are one net. */
     {deep_root, PART("/root/A") "L IN 38.1 25.4\nP IN 38.1 25.4\n" GLOBAL("V5", "38.1 25.4"), "", "/root/A", "V5", "VIN", ""},
     /* The sheet of R9 is two levels below the index. */

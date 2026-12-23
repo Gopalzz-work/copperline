@@ -203,7 +203,9 @@ static void collect(const CpRvMap *map)
         const CpRvPin *pin = &map->pins[i];
         const size_t node = (size_t)CP_RV_MAX_ITEMS + i;
         add_place(PLACE_PIN, node, pin->x, pin->y);
-        if (map->items[pin->item].power) {
+        /* A power flag is a power symbol too, but its pin is a power output
+         * and gives no name. */
+        if (map->items[pin->item].power && pin->power_input) {
             add_name(SCOPE_SHEET, node, map->items[pin->item].value);
         }
     }
