@@ -11,7 +11,7 @@
  * stay together below its heading. A new drawing and a layout change of an
  * existing sheet use the same rules. */
 enum {
-    CP_ARRANGE_MAX_SECTIONS = 512,
+    CP_ARRANGE_MAX_SECTIONS = 1024,
     CP_ARRANGE_STEP = 2540000
 };
 

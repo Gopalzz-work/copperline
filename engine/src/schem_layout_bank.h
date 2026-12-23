@@ -22,15 +22,19 @@ typedef struct {
 } CpBankPart;
 
 /* The parts of a column are parts of the order list. row is the row of its
- * upper end relative to the other columns of its bank. */
+ * upper end relative to the other columns of its bank. left and right are the
+ * space at both sides of its axis. */
 typedef struct {
     size_t first;
     size_t count;
     int row;
     size_t set;
+    int64_t left;
+    int64_t right;
 } CpBankColumn;
 
 typedef struct {
+    size_t sheet;
     CpBankPart parts[CP_CIRCUIT_MAX_COMPONENTS];
     size_t part_count;
     size_t order[CP_CIRCUIT_MAX_COMPONENTS];
@@ -38,11 +42,14 @@ typedef struct {
     size_t column_count;
 } CpBankSet;
 
-/* The columns from first are one bank. */
+/* The columns from first are one bank. equal is true for a row of single equal
+ * columns. shape is that of the first column, and signature that of the bank. */
 typedef struct {
     size_t first;
     size_t count;
     uint64_t signature;
+    uint64_t shape;
+    bool equal;
 } CpBankRange;
 
 /* True for a part with one unit and two pins with different nets. */
@@ -58,6 +65,10 @@ void cp_bank_columns(CpBankSet *set, const CpSchematic *design,
  * bank, and labels connect them. */
 CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
                          const bool *rails, size_t column);
+/* Find the space for the texts of each column. Equal banks get equal space, so
+ * that all channels have the same drawing. */
+void cp_bank_measure(CpBankSet *set, const CpBankRange *ranges, size_t count,
+                     const CpSchematic *design);
 /* Append the elements of one bank at the origin. */
 bool cp_bank_draw(const CpBankSet *set, const CpBankRange *range,
                   const CpSchematic *design, CpLayout *layout,

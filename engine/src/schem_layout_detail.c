@@ -57,6 +57,7 @@ typedef struct {
     bool passive[CP_CIRCUIT_MAX_COMPONENTS];
     bool member[CP_CIRCUIT_MAX_COMPONENTS];
     CpBankSet bank;
+    CpBankRange ranges[CP_CIRCUIT_MAX_COMPONENTS];
     CpArrangeBlock blocks[CP_LAYOUT_MAX_ITEMS];
     CpLayoutMark starts[CP_LAYOUT_MAX_ITEMS + 1];
     size_t block_count;
@@ -279,6 +280,7 @@ static bool put_banks(Detail *t)
 {
     CpBankSet *set = &t->bank;
     set->part_count = 0U;
+    set->sheet = t->sheet;
     for (size_t i = 0U; i < t->order_count; ++i) {
         size_t at = t->order[i];
         if (t->member[at] && t->passive[at]
@@ -289,17 +291,21 @@ static bool put_banks(Detail *t)
     }
     cp_bank_join(set, t->design, t->rails);
     cp_bank_columns(set, t->design, t->rails);
-    size_t column = 0U;
-    while (column < set->column_count) {
+    size_t count = 0U;
+    for (size_t column = 0U; column < set->column_count;
+         column += t->ranges[count - 1U].count) {
+        t->ranges[count] = cp_bank_next(set, t->design, t->rails, column);
+        count++;
+    }
+    cp_bank_measure(set, t->ranges, count, t->design);
+    for (size_t i = 0U; i < count; ++i) {
         CpSchemBox box;
-        CpBankRange range = cp_bank_next(set, t->design, t->rails, column);
-        if (!cp_bank_draw(set, &range, t->design, t->out, &box)) {
+        if (!cp_bank_draw(set, &t->ranges[i], t->design, t->out, &box)) {
             return limit(t);
         }
-        if (!end_block(t, &box, range.signature)) {
+        if (!end_block(t, &box, t->ranges[i].signature)) {
             return false;
         }
-        column += range.count;
     }
     return true;
 }

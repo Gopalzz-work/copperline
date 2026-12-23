@@ -28,7 +28,7 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 | `paper` | Optional. The only paper that the layout can use: `A4`, `A3`, `A2`, `A1` or `A0`. Without it, Copperline uses the smallest paper that fits. The style `simple` ignores it. |
 | `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The style `simple` ignores the groups. |
 
-The plan has at most 64 layouts and 256 groups.
+The plan has at most 64 layouts and 256 groups. The page is the limit for the number of components on a sheet.
 
 ## Styles
 
@@ -39,11 +39,11 @@ The plan has at most 64 layouts and 256 groups.
 - **Regions.** The title and the path of the sheet are above. The circuit is in the central region. The region at the right is for a pin index, and the region below is for notes. Both stay empty for ticket #15.
 - **Sections.** Each section has a heading. The order is: ports, child sheets, the groups of the plan, connectors, signal conditioning, each device, supply bypass, bias, other components, test points and power flags. A section without a component does not appear.
 - **Banks.** Resistors, capacitors and other parts with two vertical pins become columns. Parts in series are one column from the upper net to the lower net. Columns next to each other share their equal nets with a wire. A bank has at most six columns, and labels connect more columns.
-- **Repeated channels.** Equal channels have the same drawing, the same height and the same distance.
+- **Repeated channels.** Equal channels of one section have the same drawing and the same distance. The longest text of all channels gives the distance.
 - **Devices.** Each unit has a short wire and a label at each connected pin.
-- **Fields.** The reference and the value of a part in a bank are at the right of its body.
+- **Fields.** The reference and the value of a part in a bank are at the right of its body. The space is sufficient for the longest reference of all instances of the sheet.
 
-A symbol is never turned, mirrored or made larger or smaller, so the pins and the polarity stay as in the library. All items are on the 1.27 mm grid. A line with two sides gets two T junctions at different heights, never four wires at one point.
+A symbol is never turned, mirrored or made larger or smaller, so the pins and the polarity stay as in the library. The first pin of a stock resistor or capacitor is above. A bypass capacitor with pin 1 on the return net thus has the return net above. All items are on the 1.27 mm grid. A line with two sides gets two T junctions at different heights, never four wires at one point.
 
 ### Automatic sections
 
@@ -69,8 +69,8 @@ Copperline compares each detail sheet with these rules before it writes a file. 
 | `layout_page_full` | The sheet does not fit on the permitted paper. Select a larger paper or divide the circuit group. |
 | `layout_off_page` | An element is outside the page or in the title block |
 | `layout_overlap` | Two bodies or texts overlap, or a wire goes through one |
-| `layout_contact` | Elements of two nets touch, or a wire touches an open pin |
-| `layout_crossing` | A crossing is too near to another mark, or four wires of one net meet at one point |
+| `layout_contact` | Elements of two nets touch, a wire touches an open pin, or three wires meet without a junction |
+| `layout_crossing` | A crossing is less than 1.27 mm from the end of a wire, a pin, a label or a junction, or four wires of one net meet at one point |
 | `unknown_sheet`, `unknown_component`, `duplicate_layout`, `duplicate_component` | The plan names a wrong or repeated object |
 | `unsupported_style` | This version does not have the style |
 

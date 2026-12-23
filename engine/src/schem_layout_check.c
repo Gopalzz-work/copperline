@@ -12,7 +12,8 @@ enum {
     FIELD_STEP = 1905000,
     PIN_TEXT = 1524000,
     PIN_HALF = 254000,
-    MAX_AREAS = 16384
+    MAX_AREAS = 16384,
+    MAX_CONTACTS = 65536
 };
 
 typedef enum { AREA_BODY = 0, AREA_PIN = 1, AREA_TEXT = 2 } AreaKind;
@@ -25,6 +26,15 @@ typedef struct {
     const char *name;
 } Area;
 
+/* The end of a pin of a symbol, a power flag or a child sheet. */
+typedef struct {
+    int64_t x;
+    int64_t y;
+    int net;
+    size_t item;
+    const char *name;
+} Contact;
+
 typedef struct {
     const CpSchematic *design;
     const CpLayout *layout;
@@ -32,6 +42,8 @@ typedef struct {
     size_t sheet;
     Area areas[MAX_AREAS];
     size_t area_count;
+    Contact contacts[MAX_CONTACTS];
+    size_t contact_count;
     int nets[CP_LAYOUT_MAX_WIRES];
 } Checker;
 
@@ -187,12 +199,12 @@ static const char *item_name(const Checker *c, const CpLayoutItem *item)
 }
 
 static bool add_field(Checker *c, size_t index, int64_t line, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *text)
+                      int64_t width)
 {
     const CpLayoutItem *item = &c->layout->items[index];
     int64_t y = item->text_y + line * FIELD_STEP;
     const CpSchemBox box = {item->text_x, y - HALF_TEXT,
-        item->text_x + cp_layout_text_width(text) - CHARACTER, y + HALF_TEXT};
+        item->text_x + width - CHARACTER, y + HALF_TEXT};
     return add_area(c, &box, AREA_TEXT, (int)index, item_name(c, item));
 }
 
@@ -251,11 +263,12 @@ static bool add_item(Checker *c, size_t index)
     }
     if (item->kind == CP_ITEM_UNIT) {
         const CpSchemComponent *k = &c->design->components[item->index];
-        return (bool)(add_field(c, index, 0, k->reference)
-                      && add_field(c, index, 1, k->value));
+        return (bool)(add_field(c, index, 0, cp_layout_reference_width(
+                                    c->design, c->sheet, item->index))
+                      && add_field(c, index, 1, cp_layout_text_width(k->value)));
     }
     if (item->kind == CP_ITEM_FLAG) {
-        return add_field(c, index, 1, "PWR_FLAG");
+        return add_field(c, index, 1, cp_layout_text_width("PWR_FLAG"));
     }
     const CpSchemInstance *child = &c->design->instances[item->index];
     const CpSchemBox above = {box.left, box.top - 3 * (int64_t)HALF_TEXT,
@@ -265,6 +278,57 @@ static bool add_item(Checker *c, size_t index)
         box.bottom + 3 * (int64_t)HALF_TEXT};
     return (bool)(add_area(c, &above, AREA_TEXT, (int)index, name)
                   && add_area(c, &below, AREA_TEXT, (int)index, name));
+}
+
+static bool add_contact(Checker *c, const CpLayoutOwner *owner, int64_t x, // NOLINT(bugprone-easily-swappable-parameters)
+                        int64_t y)
+{
+    if (c->contact_count >= (size_t)MAX_CONTACTS) {
+        return cp_schem_limit(c->error, c->design->sheets[c->sheet].file);
+    }
+    const Contact contact = {x, y,
+        cp_layout_owner_net(c->design, c->sheet, c->layout, owner),
+        owner->item, item_name(c, &c->layout->items[owner->item])};
+    c->contacts[c->contact_count] = contact;
+    c->contact_count++;
+    return true;
+}
+
+static bool add_item_contacts(Checker *c, size_t index)
+{
+    const CpLayoutItem *item = &c->layout->items[index];
+    if (item->kind != CP_ITEM_UNIT && item->kind != CP_ITEM_FLAG) {
+        return true;
+    }
+    const CpSchemPart *part = part_of(c->design, item);
+    for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
+        const CpSchemSymbolPin *pin =
+            &c->design->symbol_pins[part->symbol_pin_start + i];
+        const CpLayoutOwner owner = {index, i, 0U};
+        if (own_pin(item, pin) && !add_contact(c, &owner, item->x + pin->x,
+                                               item->y - pin->y)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool collect_contacts(Checker *c)
+{
+    const CpLayout *l = c->layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        if (!add_item_contacts(c, i)) {
+            return false;
+        }
+    }
+    for (size_t i = 0U; i < l->sheet_pin_count; ++i) {
+        const CpLayoutSheetPin *pin = &l->sheet_pins[i];
+        const CpLayoutOwner owner = {pin->item, pin->pin, 0U};
+        if (!add_contact(c, &owner, pin->x, pin->y)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool collect(Checker *c)
@@ -417,17 +481,51 @@ static bool horizontal(const CpSchemBox *wire)
     return (bool)(wire->top == wire->bottom);
 }
 
-/* A crossing of two nets is clear when both wires continue for one grid step
- * or more on each side. */
-static bool clear_crossing(const CpSchemBox *a, const CpSchemBox *b)
+/* The two wires cross, and neither one ends at the other one. */
+static bool crosses(const CpSchemBox *flat, const CpSchemBox *steep) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpSchemBox *flat = horizontal(a) ? a : b;
-    const CpSchemBox *steep = horizontal(a) ? b : a;
-    return (bool)(horizontal(a) != horizontal(b)
-                  && steep->left - flat->left >= CP_LAYOUT_GRID
+    return (bool)(flat->left < steep->left && steep->left < flat->right
+                  && steep->top < flat->top && flat->top < steep->bottom);
+}
+
+/* The mark is less than one grid step from the crossing. */
+static bool near(int64_t dx, int64_t dy) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(dx < CP_LAYOUT_GRID && -dx < CP_LAYOUT_GRID
+                  && dy < CP_LAYOUT_GRID && -dy < CP_LAYOUT_GRID);
+}
+
+static bool near_mark(const Checker *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpLayout *l = c->layout;
+    for (size_t i = 0U; i < c->contact_count; ++i) {
+        if (near(c->contacts[i].x - x, c->contacts[i].y - y)) {
+            return true;
+        }
+    }
+    for (size_t i = 0U; i < l->junction_count; ++i) {
+        if (near(l->junctions[i].x - x, l->junctions[i].y - y)) {
+            return true;
+        }
+    }
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        if (near(l->labels[i].x - x, l->labels[i].y - y)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A crossing of two nets is clear when both wires continue for one grid step
+ * or more on each side, and no pin, label or junction is near it. */
+static bool clear_crossing(const Checker *c, const CpSchemBox *flat, // NOLINT(bugprone-easily-swappable-parameters)
+                           const CpSchemBox *steep)
+{
+    return (bool)(steep->left - flat->left >= CP_LAYOUT_GRID
                   && flat->right - steep->left >= CP_LAYOUT_GRID
                   && flat->top - steep->top >= CP_LAYOUT_GRID
-                  && steep->bottom - flat->top >= CP_LAYOUT_GRID);
+                  && steep->bottom - flat->top >= CP_LAYOUT_GRID
+                  && !near_mark(c, steep->left, flat->top));
 }
 
 static bool check_pair(const Checker *c, size_t i, size_t k) // NOLINT(bugprone-easily-swappable-parameters)
@@ -437,14 +535,20 @@ static bool check_pair(const Checker *c, size_t i, size_t k) // NOLINT(bugprone-
     if (!wires_meet(&a, &b)) {
         return true;
     }
-    bool crossing = clear_crossing(&a, &b);
-    if (c->nets[i] != c->nets[k]) {
-        return (bool)(crossing || refuse(c, "layout_contact",
+    const CpSchemBox *flat = horizontal(&a) ? &a : &b;
+    const CpSchemBox *steep = horizontal(&a) ? &b : &a;
+    bool same = (bool)(c->nets[i] == c->nets[k]);
+    if (horizontal(&a) == horizontal(&b) || !crosses(flat, steep)) {
+        return (bool)(same || refuse(c, "layout_contact",
             net_name(c, c->nets[i]), "Wires of two nets touch."));
     }
-    return (bool)(!crossing || refuse(c, "layout_crossing",
-        net_name(c, c->nets[i]),
-        "Two wires of one net cross. Use two separate T junctions."));
+    if (same) {
+        return refuse(c, "layout_crossing", net_name(c, c->nets[i]),
+            "Two wires of one net cross. Use two separate T junctions.");
+    }
+    return (bool)(clear_crossing(c, flat, steep)
+                  || refuse(c, "layout_crossing", net_name(c, c->nets[i]),
+        "The crossing of two nets is too near to the end of a wire, a pin, a label or a junction."));
 }
 
 static bool check_wires(const Checker *c)
@@ -473,15 +577,37 @@ static size_t arms_at(const Checker *c, int64_t x, int64_t y) // NOLINT(bugprone
     return count;
 }
 
-static bool check_junctions(const Checker *c)
+static bool has_junction(const Checker *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    for (size_t i = 0U; i < c->layout->junction_count; ++i) {
-        const CpLayoutPoint *p = &c->layout->junctions[i];
-        if (arms_at(c, p->x, p->y) > 3U) {
-            return refuse(c, "layout_crossing",
-                net_name(c, cp_layout_owner_net(c->design, c->sheet, c->layout,
-                                                &p->owner)),
-                "Four wires meet at one point. Use two separate T junctions.");
+    const CpLayout *l = c->layout;
+    size_t i = 0U;
+    while (i < l->junction_count
+           && (l->junctions[i].x != x || l->junctions[i].y != y)) {
+        i++;
+    }
+    return (bool)(i < l->junction_count);
+}
+
+/* Three wires at one point need a junction, and four are not permitted. */
+static bool check_node(const Checker *c, int net, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t arms = arms_at(c, x, y);
+    if (arms > 3U) {
+        return refuse(c, "layout_crossing", net_name(c, net),
+            "Four wires meet at one point. Use two separate T junctions.");
+    }
+    return (bool)(arms < 3U || has_junction(c, x, y)
+                  || refuse(c, "layout_contact", net_name(c, net),
+        "Three wires meet at one point without a junction."));
+}
+
+static bool check_nodes(const Checker *c)
+{
+    for (size_t i = 0U; i < c->layout->wire_count; ++i) {
+        const CpLayoutWire *w = &c->layout->wires[i];
+        if (!check_node(c, c->nets[i], w->x1, w->y1)
+            || !check_node(c, c->nets[i], w->x2, w->y2)) {
+            return false;
         }
     }
     return true;
@@ -501,31 +627,26 @@ static bool check_point(const Checker *c, int net, int64_t x, int64_t y, // NOLI
     return true;
 }
 
-static bool check_unit_pins(const Checker *c, size_t index)
+/* Pins of two items at one point connect, also without a wire. */
+static bool check_pins(const Checker *c, size_t index)
 {
-    const CpSchematic *d = c->design;
-    const CpLayoutItem *item = &c->layout->items[index];
-    const CpSchemPart *part = &d->parts[d->components[item->index].part];
-    for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
-        const CpSchemSymbolPin *pin =
-            &d->symbol_pins[part->symbol_pin_start + i];
-        const CpLayoutOwner owner = {index, i, 0U};
-        if ((pin->unit == 0U || pin->unit == item->unit)
-            && !check_point(c, cp_layout_owner_net(d, c->sheet, c->layout,
-                                                   &owner),
-                            item->x + pin->x, item->y - pin->y,
-                            d->components[item->index].reference)) {
-            return false;
+    const Contact *a = &c->contacts[index];
+    for (size_t i = 0U; i < index; ++i) {
+        const Contact *b = &c->contacts[i];
+        if (a->x == b->x && a->y == b->y && a->item != b->item
+            && (a->net < 0 || a->net != b->net)) {
+            return refuse(c, "layout_contact", a->name,
+                "Pins of two symbols touch, and they are not on one net.");
         }
     }
-    return true;
+    return check_point(c, a->net, a->x, a->y, a->name);
 }
 
 static bool check_points(const Checker *c)
 {
     const CpLayout *l = c->layout;
-    for (size_t i = 0U; i < l->item_count; ++i) {
-        if (l->items[i].kind == CP_ITEM_UNIT && !check_unit_pins(c, i)) {
+    for (size_t i = 0U; i < c->contact_count; ++i) {
+        if (!check_pins(c, i)) {
             return false;
         }
     }
@@ -533,15 +654,6 @@ static bool check_points(const Checker *c)
         if (!check_point(c, (int)l->labels[i].net, l->labels[i].x,
                          l->labels[i].y,
                          c->design->nets[l->labels[i].net].name)) {
-            return false;
-        }
-    }
-    for (size_t i = 0U; i < l->sheet_pin_count; ++i) {
-        const CpLayoutOwner owner = {l->sheet_pins[i].item,
-                                     l->sheet_pins[i].pin, 0U};
-        int net = cp_layout_owner_net(c->design, c->sheet, l, &owner);
-        if (!check_point(c, net, l->sheet_pins[i].x, l->sheet_pins[i].y,
-                         net_name(c, net))) {
             return false;
         }
     }
@@ -561,7 +673,8 @@ bool cp_layout_check(const CpSchematic *design, size_t sheet,
     c->error = error;
     c->sheet = sheet;
     c->area_count = 0U;
-    return (bool)(collect(c) && check_page(c) && check_areas(c)
-                  && check_wire_areas(c) && check_points(c) && check_wires(c)
-                  && check_junctions(c));
+    c->contact_count = 0U;
+    return (bool)(collect(c) && collect_contacts(c) && check_page(c)
+                  && check_areas(c) && check_wire_areas(c) && check_points(c)
+                  && check_wires(c) && check_nodes(c));
 }

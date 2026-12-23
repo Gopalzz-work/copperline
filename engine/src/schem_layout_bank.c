@@ -173,7 +173,7 @@ static void make_column(CpBankSet *set, const CpSchematic *d,
                         const bool *rails, size_t start, size_t *used) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpBankColumn *column = &set->columns[set->column_count];
-    const CpBankColumn empty = {*used, 0U, 0, set->parts[start].set};
+    const CpBankColumn empty = {*used, 0U, 0, set->parts[start].set, 0, 0};
     *column = empty;
     size_t at = start;
     for (size_t step = 0U; step < set->part_count; ++step) {
@@ -347,7 +347,7 @@ static bool shares_supply(const CpBankSet *set, const CpBankColumn *column,
 CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
                          const bool *rails, size_t column)
 {
-    CpBankRange range = {column, set_end(set, column) - column, 0U};
+    CpBankRange range = {column, set_end(set, column) - column, 0U, 0U, false};
     const CpBankColumn *first = &set->columns[column];
     if (alone(set, column) && shares_supply(set, first, design, rails)) {
         const uint64_t shape = shape_of(set, first, design, rails, true);
@@ -360,9 +360,11 @@ CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
             next++;
         }
         range.count = next - column;
+        range.equal = true;
     }
     range.count = range.count > (size_t)MAX_BANK_COLUMNS
         ? (size_t)MAX_BANK_COLUMNS : range.count;
+    range.shape = shape_of(set, first, design, rails, false);
     for (size_t i = 0U; i < range.count; ++i) {
         range.signature = range.signature * 1099511628211ULL
             + shape_of(set, &set->columns[column + i], design, rails, false);
@@ -457,11 +459,9 @@ static int64_t right_side(const Bank *b, size_t column) // NOLINT(bugprone-easil
     int64_t width = 0;
     for (size_t i = 0U; i < own->count; ++i) {
         const CpBankPart *part = part_at(b->set, own, i);
-        const CpSchemComponent *k = &d->components[part->component];
         const CpSchemBox *body = &part_of(d, part->component)->box;
         int64_t axis = pin_of(d, part, 0U)->x;
-        int64_t text = larger(cp_layout_text_width(k->reference),
-                              cp_layout_text_width(k->value));
+        int64_t text = cp_layout_field_width(d, b->set->sheet, part->component);
         width = larger(width, body->right - axis + FIELD_SPACE + text);
     }
     for (size_t i = 0U; i <= own->count; ++i) {
@@ -490,8 +490,69 @@ static void set_columns(Bank *b)
 {
     b->x[0] = 0;
     for (size_t c = 1U; c < b->count; ++c) {
-        b->x[c] = b->x[c - 1U] + up(right_side(b, c - 1U) + left_side(b, c)
-                                    + CP_LAYOUT_GRID);
+        b->x[c] = b->x[c - 1U] + up(b->columns[c - 1U].right
+                                    + b->columns[c].left + CP_LAYOUT_GRID);
+    }
+}
+
+static void start_bank(Bank *b, const CpBankSet *set, const CpBankRange *range,
+                       const CpSchematic *design)
+{
+    cp_zero_bytes(b, sizeof *b);
+    b->set = set;
+    b->columns = &set->columns[range->first];
+    b->count = range->count;
+    b->design = design;
+}
+
+/* Give both columns the space of the wider one. */
+static void match_columns(CpBankColumn *a, CpBankColumn *b)
+{
+    a->left = larger(a->left, b->left);
+    a->right = larger(a->right, b->right);
+    b->left = a->left;
+    b->right = a->right;
+}
+
+/* The columns of two equal banks correspond, and in a row of single columns
+ * each one corresponds to the first one. */
+static void match_ranges(CpBankSet *set, const CpBankRange *a,
+                         const CpBankRange *b)
+{
+    bool equal = (bool)(a->equal && b->equal && a->shape == b->shape);
+    if (!equal && (a->signature != b->signature || a->count != b->count)) {
+        return;
+    }
+    size_t count = equal ? a->count + b->count : a->count;
+    for (size_t i = 0U; i < count; ++i) {
+        size_t own = !equal ? a->first + i : a->first;
+        size_t other = !equal || i < b->count ? b->first + i
+                                              : a->first + i - b->count;
+        match_columns(&set->columns[own], &set->columns[other]);
+    }
+}
+
+void cp_bank_measure(CpBankSet *set, const CpBankRange *ranges, size_t count,
+                     const CpSchematic *design)
+{
+    if (set == NULL || ranges == NULL || design == NULL) {
+        return;
+    }
+    Bank *b = &bank_state;
+    for (size_t r = 0U; r < count; ++r) {
+        start_bank(b, set, &ranges[r], design);
+        for (size_t c = 0U; c < ranges[r].count; ++c) {
+            CpBankColumn *column = &set->columns[ranges[r].first + c];
+            column->left = left_side(b, c);
+            column->right = right_side(b, c);
+        }
+    }
+    /* The first pass takes the largest space to the first range, and the
+     * second pass gives it to all ranges. */
+    for (size_t pass = 0U; pass < 2U; ++pass) {
+        for (size_t r = 0U; r < count * count; ++r) {
+            match_ranges(set, &ranges[r / count], &ranges[r % count]);
+        }
     }
 }
 
@@ -500,7 +561,6 @@ static bool put_part(Bank *b, size_t column, size_t index) // NOLINT(bugprone-ea
     const CpBankColumn *own = &b->columns[column];
     const CpBankPart *part = part_at(b->set, own, index);
     const CpSchemSymbolPin *pin = pin_of(b->design, part, 0U);
-    const CpSchemComponent *k = &b->design->components[part->component];
     CpLayoutItem item;
     size_t at = 0U;
     cp_zero_bytes(&item, sizeof item);
@@ -516,8 +576,8 @@ static bool put_part(Bank *b, size_t column, size_t index) // NOLINT(bugprone-ea
     item.text_y = (full.top + full.bottom) / 2 - FIELD_HALF;
     cover(b, &full);
     const CpSchemBox fields = {item.text_x, item.text_y - FIELD_HALF,
-        item.text_x + larger(cp_layout_text_width(k->reference),
-                             cp_layout_text_width(k->value)),
+        item.text_x + cp_layout_field_width(b->design, b->set->sheet,
+                                            part->component),
         item.text_y + FIELD_STEP + FIELD_HALF};
     cover(b, &fields);
     return cp_layout_add_item(b->layout, &item, &at);
@@ -680,11 +740,7 @@ bool cp_bank_draw(const CpBankSet *set, const CpBankRange *range,
         || range->count > sizeof b->x / sizeof b->x[0]) {
         return false;
     }
-    cp_zero_bytes(b, sizeof *b);
-    b->set = set;
-    b->columns = &set->columns[range->first];
-    b->count = range->count;
-    b->design = design;
+    start_bank(b, set, range, design);
     b->layout = layout;
     b->first_item = layout->item_count;
     set_rows(b);

@@ -30,6 +30,30 @@ int64_t cp_layout_text_width(const char *text)
     return ((int64_t)cp_schem_columns(text) + 1) * CHARACTER;
 }
 
+int64_t cp_layout_reference_width(const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
+                                  size_t component)
+{
+    const CpSchemComponent *own = &design->components[component];
+    int64_t width = cp_layout_text_width(own->reference);
+    for (size_t i = 0U; i < design->instance_count; ++i) {
+        int same = design->instances[i].sheet != sheet ? CP_SCHEM_NONE
+            : cp_schem_counterpart(design, design->instances[i].path,
+                  design->graph.components[component].display_reference);
+        int64_t other = same < 0 ? 0
+            : cp_layout_text_width(design->components[same].reference);
+        width = other > width ? other : width;
+    }
+    return design->parts[own->part].unit_count > 1U ? width + CHARACTER : width;
+}
+
+int64_t cp_layout_field_width(const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
+                              size_t component)
+{
+    int64_t reference = cp_layout_reference_width(design, sheet, component);
+    int64_t value = cp_layout_text_width(design->components[component].value);
+    return reference > value ? reference : value;
+}
+
 /* A length to the grid, not more than the value. */
 static int64_t down(int64_t value)
 {

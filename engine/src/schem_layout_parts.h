@@ -31,6 +31,13 @@ void cp_layout_start(CpLayout *layout, size_t paper);
 void cp_layout_set_paper(CpLayout *layout, size_t paper);
 /* The width of one line of text at the usual size. */
 int64_t cp_layout_text_width(const char *text);
+/* The width of the longest reference of a component: each instance of the sheet
+ * has its own one, and a unit adds a letter. */
+int64_t cp_layout_reference_width(const CpSchematic *design, size_t sheet,
+                                  size_t component);
+/* The width of the wider field, the reference or the value. */
+int64_t cp_layout_field_width(const CpSchematic *design, size_t sheet,
+                              size_t component);
 
 /* Append one element. False without space for it. */
 bool cp_layout_add_item(CpLayout *layout, const CpLayoutItem *item,
@@ -73,13 +80,16 @@ CpSchemBox cp_layout_label_box(const CpSchematic *design,
                                const CpLayoutLabel *label);
 CpSchemBox cp_layout_text_box(const CpLayoutText *text);
 
-/* Compare the finished layout with the rules of the approved style. Each style
- * calls this as its last step. The refusal names the object:
+/* Compare the finished layout with the rules of the approved style. The style
+ * detail calls this as its last step, and each new style must do so too. The
+ * refusal names the object:
  *   layout_off_page  an element is outside the page or in the title block
  *   layout_overlap   two bodies or texts overlap, or a wire goes through one
- *   layout_contact   elements of two nets touch, or a wire touches an open pin
- *   layout_crossing  a crossing is too near to another mark to read it, or four
- *                    wires of one net meet at one point */
+ *   layout_contact   elements of two nets touch, a wire touches an open pin, or
+ *                    three wires meet without a junction
+ *   layout_crossing  a crossing is less than one grid step from the end of a
+ *                    wire, a pin, a label or a junction, or four wires of one
+ *                    net meet at one point */
 bool cp_layout_check(const CpSchematic *design, size_t sheet,
                      const CpLayout *layout, CpSchemError *error);
 

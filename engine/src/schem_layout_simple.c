@@ -202,7 +202,7 @@ static bool put_bar(Placer *p, size_t first)
         if (!joins(p, at, below)) {
             return true;
         }
-        Contact *c = &p->contacts[at];
+        const Contact *c = &p->contacts[at];
         Contact *next = &p->contacts[below];
         const Contact corner = away(c, STUB);
         const Contact end = away(next, STUB);
@@ -285,7 +285,8 @@ static int64_t on_grid(int64_t value)
     return (steps * PITCH < value ? steps + 1 : steps) * PITCH;
 }
 
-static bool put_cell(Placer *p, const CpLayoutMark *from, CpLayoutItem *item)
+static bool put_cell(Placer *p, const CpLayoutMark *from,
+                     const CpLayoutItem *item)
 {
     int64_t width = p->cell.right - p->cell.left + GAP;
     int64_t height = p->cell.bottom - p->cell.top + GAP;
@@ -315,11 +316,11 @@ static bool put_cell(Placer *p, const CpLayoutMark *from, CpLayoutItem *item)
 }
 
 /* The fields are above the cell. */
-static void put_fields(Placer *p, CpLayoutItem *item, const char *longest)
+static void put_fields(Placer *p, CpLayoutItem *item, int64_t width)
 {
     item->text_x = p->cell.left;
     item->text_y = p->cell.top - 2 * (int64_t)FIELD_STEP;
-    include(&p->cell, item->text_x + cp_layout_text_width(longest),
+    include(&p->cell, item->text_x + width,
             item->text_y - FIELD_STEP);
 }
 
@@ -378,7 +379,8 @@ static bool place_unit(Placer *p, size_t component, unsigned unit)
     if (!put_contacts(p)) {
         return false;
     }
-    put_fields(p, &item, c->value);
+    put_fields(p, &item, cp_layout_field_width(d, (size_t)(p->sheet - d->sheets),
+                                               component));
     return put_cell(p, &from, &item);
 }
 
@@ -531,7 +533,7 @@ static bool place_flag(Placer *p, size_t net)
     if (!put_contacts(p)) {
         return false;
     }
-    put_fields(p, &item, "PWR_FLAG");
+    put_fields(p, &item, cp_layout_text_width("PWR_FLAG"));
     return put_cell(p, &from, &item);
 }
 
