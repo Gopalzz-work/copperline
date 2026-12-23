@@ -338,5 +338,28 @@ string(JSON digest GET "${out}" transaction digest)
 copperline("undo" 0 tx "${project}" --checkpoint 0001 --recover "${digest}")
 others_equal("undo" "${before}")
 
+# The pins of this fixture have no UUID, and its symbols are off the grid. KiCad
+# then names a random pin of each symbol. The preview must be equal in each run.
+file(REMOVE_RECURSE "${project}" "${preview}")
+file(COPY "${FIXTURES}/roundtrip-mini/" DESTINATION "${project}")
+file(GLOB_RECURSE sheets "${project}/*.kicad_sch")
+foreach(sheet IN LISTS sheets)
+  file(READ "${sheet}" text)
+  if(text MATCHES "\\(pin \"[^\"]*\"[ \r\n\t]*\\(uuid")
+    cp_fail("the fixture has a pin with a UUID: ${sheet}")
+  endif()
+endforeach()
+set(first "")
+foreach(run RANGE 1 8)
+  evaluate("off grid ${run}" 0 ready_for_confirmation
+    --edit-sheet roundtrip-mini.kicad_sch --edit-ref R1 --edit-value 99k)
+  string(JSON digest GET "${out}" digest)
+  if(first STREQUAL "")
+    set(first "${digest}")
+  endif()
+  cp_assert_eq("${digest}" "${first}" "off grid ${run}: digest")
+endforeach()
+apply("off grid")
+
 check_installation()
 message(STATUS "PASS installed_eval_real_kicad")

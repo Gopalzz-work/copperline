@@ -7,6 +7,9 @@
  * rule, the severity, the sheet instance and the items are equal. The number of
  * findings has no effect. */
 
+/* For a symbol that is off the grid, KiCad names one of its pins. */
+static const char off_grid[] = "endpoint_off_grid";
+
 typedef struct {
     CpSnapshot *left;
     CpSnapshot *right;
@@ -114,13 +117,97 @@ static int compare_identity(const Side *left, const Side *right)
     return order;
 }
 
-static int compare_places(const Side *left, const Side *right)
+static bool starts_with(const char *text, const char *start) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    int order = 0;
-    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
-        order = compare_position(item_at(left, i), item_at(right, i));
+    size_t i = 0U;
+    while (start[i] != '\0' && text[i] == start[i]) {
+        i++;
+    }
+    return (bool)(start[i] == '\0');
+}
+
+/* The length of the start "Symbol R1" of the text of a pin, or 0 for another
+ * text. */
+static size_t symbol_length(const char *text)
+{
+    static const char start[] = "Symbol ";
+    static const char end[] = " Pin ";
+    const size_t first = sizeof start - 1U;
+    if (!starts_with(text, start)) {
+        return 0U;
+    }
+    size_t at = first;
+    while (at < (size_t)CP_COMPARE_TEXT_CAP && text[at] != '\0'
+           && !starts_with(&text[at], end)) {
+        at++;
+    }
+    return at < (size_t)CP_COMPARE_TEXT_CAP && at > first ? at : 0U;
+}
+
+/* The length of the name of the symbol that identifies an item, or 0 if the
+ * item has a UUID or is no pin. */
+static size_t name_length(const Side *side, size_t index)
+{
+    const CpSnapItem *item = item_at(side, index);
+    return item->uuid == 0U ? symbol_length(cp_snap_text(side->s, item->text))
+                            : 0U;
+}
+
+static int compare_names(const Side *left, const Side *right, size_t index)
+{
+    const char *a = cp_snap_text(left->s, item_at(left, index)->text);
+    const char *b = cp_snap_text(right->s, item_at(right, index)->text);
+    const size_t a_length = name_length(left, index);
+    const size_t b_length = name_length(right, index);
+    int order = by_coordinate((int64_t)a_length, (int64_t)b_length);
+    for (size_t i = 0U; order == 0 && i < a_length; ++i) {
+        order = by_coordinate((int64_t)a[i], (int64_t)b[i]);
     }
     return order;
+}
+
+/* The rule of both sides is equal here. */
+static int compare_places(const Side *left, const Side *right)
+{
+    const bool named = cp_text_is(cp_snap_text(left->s, left->finding->rule),
+                                  off_grid);
+    int order = 0;
+    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
+        order = named ? compare_names(left, right, i) : 0;
+        if (order == 0 && (!named || name_length(left, i) == 0U)) {
+            order = compare_position(item_at(left, i), item_at(right, i));
+        }
+    }
+    return order;
+}
+
+/* KiCad takes the first pin by its UUID, and this one is random if the file has
+ * none. So the pin and its position say nothing, but the symbol does. */
+static void name_symbol(CpSnapshot *s, CpSnapItem *item)
+{
+    char name[CP_COMPARE_TEXT_CAP];
+    const size_t length = symbol_length(cp_snap_text(s, item->text));
+    if (item->uuid != 0U || length == 0U) {
+        return;
+    }
+    cp_copy_bytes(name, cp_snap_text(s, item->text), length);
+    name[length] = '\0';
+    item->text = cp_snap_store(s, name);
+    item->x = 0;
+    item->y = 0;
+}
+
+void cp_findings_settle(CpSnapshot *s)
+{
+    for (size_t i = 0U; s != NULL && i < s->finding_count; ++i) {
+        const CpSnapRange *range = &s->findings[i].items;
+        if (!cp_text_is(cp_snap_text(s, s->findings[i].rule), off_grid)) {
+            continue;
+        }
+        for (size_t k = 0U; k < range->count; ++k) {
+            name_symbol(s, &s->items[range->start + k]);
+        }
+    }
 }
 
 static int compare_full(const Side *left, const Side *right)

@@ -187,6 +187,10 @@ CpDifference *cp_compare_add(CpComparison *comparison, CpDiffKind kind,
 /* Compare the sheets, components, fields, fitted states and connected pins. */
 void cp_compare_design(const CpSnapshot *expected, const CpSnapshot *actual,
                        CpCompareWork *work, CpComparison *comparison);
+/* KiCad reports a symbol that is off the grid at one of its pins. Without UUIDs
+ * in the file, this is another pin in each run. Name only the symbol in such an
+ * item. Call this after the random UUIDs are removed. */
+void cp_findings_settle(CpSnapshot *snapshot);
 /* Compare the findings, the ignored rules and the settings by identity. The
  * items of each finding are put into a fixed order first. */
 void cp_compare_findings(CpSnapshot *expected, CpSnapshot *actual,

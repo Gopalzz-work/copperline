@@ -200,7 +200,7 @@ If SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the command while KiCad runs, Copperl
 These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
-- KiCad gives a random UUID to each object without one, at each read. Then a finding can name another pin of the same part. The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
+- KiCad gives a random UUID to each object without one, at each read. Then a finding can name another pin of the same part. For the rule `endpoint_off_grid`, KiCad names one random pin of each symbol. Copperline then identifies this finding by the reference of the symbol, and the item has no pin and the position 0. The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.

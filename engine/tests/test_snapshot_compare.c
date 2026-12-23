@@ -419,6 +419,102 @@ static void test_finding_identity(void)
                  && result.blocking == 1U), "finding", "identity, not number");
 }
 
+/* One symbol that is off the grid, at the pin that KiCad names in this run. */
+static void add_off_grid(CpSnapshot *s, const char *rule, const char *id, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *text, int64_t x)
+{
+    add_finding(s, rule, id, NULL, x);
+    set(s, &s->items[s->item_count - 1U].text, text);
+}
+
+static void expect_findings(size_t same, size_t other, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    compare_findings();
+    check((bool)(result.classes[CP_FINDING_UNCHANGED] == same
+                 && result.classes[CP_FINDING_NEW] == other
+                 && result.classes[CP_FINDING_FIXED] == other), "off grid",
+          name);
+}
+
+/* Without a UUID in the file, KiCad names a random pin of the symbol. */
+static void test_off_grid(void)
+{
+    static const char rule[] = "endpoint_off_grid";
+    static const char *const pins[] = {"Symbol TP1 Pin 1 [~, Passive, Line]",
+        "Symbol TP1 Pin 2 [~, Passive, Line]", "Symbol TP1 Pin 10 [A, Input, Line]",
+        "Symbol TP1"};
+    for (size_t i = 0U; i < 4U; ++i) {
+        for (size_t k = 0U; k < 4U; ++k) {
+            findings_reset();
+            add_off_grid(&left, rule, "", pins[i], (int64_t)i);
+            add_off_grid(&right, rule, "", pins[k], (int64_t)k);
+            expect_findings(1U, 0U, "another pin of the symbol");
+        }
+    }
+    findings_reset();
+    add_off_grid(&left, rule, "", pins[0], 1);
+    add_off_grid(&right, rule, "", "Symbol TP2 Pin 1 [~, Passive, Line]", 1);
+    expect_findings(0U, 1U, "another symbol at the same place");
+    findings_reset();
+    add_off_grid(&left, rule, "", pins[0], 1);
+    add_off_grid(&right, rule, "", "Symbol TP10 Pin 1 [~, Passive, Line]", 1);
+    expect_findings(0U, 1U, "a longer name");
+    findings_reset();
+    add_off_grid(&left, rule, "a", pins[0], 1);
+    add_off_grid(&right, rule, "b", pins[1], 2);
+    expect_findings(0U, 1U, "pins with a UUID");
+    findings_reset();
+    add_off_grid(&left, rule, "", "Horizontal Wire, length 5 mm", 1);
+    add_off_grid(&right, rule, "", "Horizontal Wire, length 5 mm", 2);
+    expect_findings(0U, 1U, "a wire at another place");
+    findings_reset();
+    add_off_grid(&left, "pin_not_connected", "", pins[0], 1);
+    add_off_grid(&right, "pin_not_connected", "", pins[1], 2);
+    expect_findings(0U, 1U, "another rule");
+}
+
+/* A second symbol off the grid is new, in each order of the findings. */
+static void test_off_grid_order(void)
+{
+    static const char rule[] = "endpoint_off_grid";
+    findings_reset();
+    add_off_grid(&left, rule, "", "Symbol U1 Pin 3 [~, Input, Line]", 9);
+    add_off_grid(&left, rule, "", "Symbol R1 Pin 1 [~, Passive, Line]", 5);
+    add_off_grid(&left, rule, "", "Horizontal Wire", 7);
+    add_off_grid(&right, rule, "", "Horizontal Wire", 7);
+    add_off_grid(&right, rule, "", "Symbol R1 Pin 2 [~, Passive, Line]", 1);
+    add_off_grid(&right, rule, "", "Symbol U1 Pin 1 [~, Input, Line]", 2);
+    add_off_grid(&right, rule, "", "Symbol U1 Pin 5 [~, Input, Line]", 3);
+    compare_findings();
+    check((bool)(result.classes[CP_FINDING_UNCHANGED] == 3U
+                 && result.classes[CP_FINDING_NEW] == 1U
+                 && result.classes[CP_FINDING_FIXED] == 0U), "off grid",
+          "one more symbol");
+}
+
+/* The report and the digest of a preview have the text and the position. */
+static void test_off_grid_text(void)
+{
+    findings_reset();
+    add_off_grid(&left, "endpoint_off_grid", "",
+                 "Symbol TP1 Pin 2 [~, Passive, Line]", 4);
+    add_off_grid(&left, "endpoint_off_grid", "a",
+                 "Symbol TP1 Pin 2 [~, Passive, Line]", 4);
+    add_off_grid(&left, "endpoint_off_grid", "", "Horizontal Wire", 4);
+    add_off_grid(&left, "pin_not_connected", "",
+                 "Symbol TP1 Pin 2 [~, Passive, Line]", 4);
+    cp_findings_settle(&left);
+    cp_findings_settle(NULL);
+    check((bool)(cp_text_is(cp_snap_text(&left, left.items[0].text),
+                            "Symbol TP1") && left.items[0].x == 0),
+          "off grid", "only the symbol is named");
+    for (size_t i = 1U; i < 4U; ++i) {
+        check((bool)(!cp_text_is(cp_snap_text(&left, left.items[i].text),
+                                 "Symbol TP1") && left.items[i].x == 4),
+              "off grid", "another item stays");
+    }
+}
+
 static void test_finding_repeated(void)
 {
     findings_reset();
@@ -600,6 +696,9 @@ int main(void)
     test_replaced();
     test_nothing();
     test_finding_identity();
+    test_off_grid();
+    test_off_grid_order();
+    test_off_grid_text();
     test_finding_repeated();
     test_finding_moved();
     test_exclusions();

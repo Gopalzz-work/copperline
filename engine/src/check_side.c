@@ -234,7 +234,10 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
     for (size_t i = 0U; i < s->item_count; ++i) {
         s->items[i].uuid = c->item_known[i] ? s->items[i].uuid : 0U;
     }
-    return true;
+    cp_findings_settle(s);
+    return (bool)(!s->overflow
+                  || refuse(c, CP_STATUS_INPUT, "limit_exceeded",
+                            "The report of the electrical rules check exceeds a documented budget."));
 }
 
 /* KiCad opens the same project file. A setting in it can hide a finding, and
