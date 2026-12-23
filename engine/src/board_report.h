@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "board.h"
 #include "board_edit.h"
+#include "board_json.h"
 
 /* The facts of one board command. info is empty until the board was read. */
 typedef struct {
@@ -26,6 +27,15 @@ typedef struct {
     CpBoardTrack after;
 } CpBoardResult;
 
+typedef struct {
+    const char *schema;
+    const char *operation;
+} CpBoardHeading;
+
+/* Write the start of a report: the schema, the board and the error. Return
+ * true when the command was successful. The caller closes the document. */
+bool cp_board_report_heading(CpBoardJson *json, const CpBoardHeading *heading,
+                             const CpBoardResult *result);
 bool cp_board_inspect_report(const CpBoardResult *result, FILE *out);
 bool cp_board_copy_report(const CpBoardResult *result, FILE *out);
 
