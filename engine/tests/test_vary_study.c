@@ -705,6 +705,9 @@ static void test_verdict_samples(void)
     verdict_is("no value", CP_EVIDENCE_NOT_CHECKED, false);
     set_state(&run.samples[99], CP_EVIDENCE_FAIL, CP_SIM_REASON_ABOVE_MAX);
     verdict_is("violation", CP_EVIDENCE_FAIL, true);
+    set_state(&run.samples[99], CP_EVIDENCE_NOT_CHECKED,
+              CP_SIM_REASON_NOT_RUN);
+    verdict_is("not run", CP_EVIDENCE_NOT_CHECKED, false);
     set_state(&run.samples[0], CP_EVIDENCE_FAIL, CP_SIM_REASON_EVENT_MISSING);
     set_state(&run.samples[1], CP_EVIDENCE_NOT_CHECKED,
               CP_SIM_REASON_NOT_RUN);

@@ -12,7 +12,8 @@
  * it changes its behaviour:
  *   stub-version      the text of the version
  *   stub-fail LOW HIGH    no result if R201 is between these two values in ohm
- *   stub-sleep LOW HIGH   no end if R201 is between these two values
+ *   stub-sleep LOW HIGH   no end if R201 is between these two values. The file
+ *                         stub-asleep then exists.
  *   stub-offset VOLT      the output is this much higher
  * The two values are not in the range, so a run at a bound does not have it. */
 enum { DECK_CAP = 262144, LINE_CAP = 256 };
@@ -157,6 +158,18 @@ static bool write_raw(const char *path, const Deck *d, double value)
     return fclose(file) == 0 && good;
 }
 
+static int sleep_long(const char *directory)
+{
+    char path[CP_PATH_CAP];
+    FILE *file = cp_path_join(path, directory, "stub-asleep")
+        ? fopen(path, "wb") : NULL;
+    if (file == NULL || fclose(file) != 0) {
+        return 9;
+    }
+    cp_platform_sleep_ms(30000U);
+    return 1;
+}
+
 static int run(const char *directory, char **argv)
 {
     Deck d = {0.0, 0.0, 0.0, {0}};
@@ -167,8 +180,7 @@ static int run(const char *directory, char **argv)
         return 9;
     }
     if (in_range(directory, "stub-sleep", d.upper)) {
-        cp_platform_sleep_ms(30000U);
-        return 1;
+        return sleep_long(directory);
     }
     const bool failed = in_range(directory, "stub-fail", d.upper);
     double value = d.supply * d.lower / (d.upper + d.lower);

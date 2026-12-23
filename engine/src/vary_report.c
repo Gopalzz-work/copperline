@@ -144,6 +144,22 @@ static void write_corners(CpJsonWriter *w, const CpVaryRun *run)
     cp_json_write_end(w);
 }
 
+/* What each value and each margin of the study is about. */
+static void write_test(CpJsonWriter *w, const CpVariation *v)
+{
+    const CpSimTest *test = &v->simulation.report.tests[v->test];
+    cp_json_write_object(w, "test");
+    cp_json_write_text(w, "id", test->id);
+    cp_json_write_text(w, "requirement", test->requirement);
+    cp_json_write_text(w, "method", test->method);
+    cp_json_write_optional(w, "measured_as", test->measured_as);
+    cp_json_write_object(w, "limits");
+    write_quantity(w, "min", &test->limits.min, test->limits.has_min);
+    write_quantity(w, "max", &test->limits.max, test->limits.has_max);
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
 /* The members of a result, in an object that the caller opened. */
 static void write_result(CpJsonWriter *w, const CpVaryResult *item)
 {
@@ -463,15 +479,17 @@ static void write_words(CpJsonWriter *w, const CpVaryRun *run)
     cp_text_uint(&text, counts.not_run);
     cp_text_add(&text, " did not run. The verdict of the corners is ");
     cp_text_add(&text, verdict_name(run->corners));
-    cp_text_add(&text, ". This is evidence for the simulated models only, and not an approval.");
+    cp_text_add(&text, run->study.review == CP_VARY_REVIEW_CURRENT
+        ? "." : ", and the study has no current review.");
+    cp_text_add(&text, " This is evidence for the simulated models only, and not an approval.");
     cp_json_write_text(w, "summary", out);
 }
 
 /* After an error, the report has no result. */
 static void write_nothing(CpJsonWriter *w)
 {
-    static const char *const names[] = {"identity", "corners", "nominal",
-        "sensitivity", "samples", "measured", "margin", "yield",
+    static const char *const names[] = {"identity", "test", "corners",
+        "nominal", "sensitivity", "samples", "measured", "margin", "yield",
         "yield_reason", "required_methods", "replay", "not_checked"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         cp_json_write_null(w, names[i]);
@@ -482,6 +500,7 @@ static bool write_results(CpJsonWriter *w, CpVariation *v)
 {
     const CpVaryRun *run = &v->run;
     write_identity(w, &run->identity);
+    write_test(w, v);
     write_corners(w, run);
     write_named_result(w, "nominal", &run->nominal);
     write_sensitivity(w, run);
