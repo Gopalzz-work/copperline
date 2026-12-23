@@ -57,6 +57,10 @@ copperline upgrade <copy> --back
 
 The preview directory has a first file that says what it is (`README.txt`), the staged project (`project/`), the evidence of the old KiCad (`evidence.json`), the complete report (`report.json`) and the binding (`preview.json`). The report shows both toolchains, the changes of file formats and libraries, each changed file, the numbers of the comparison, the new and removed findings, and the approvals that do not apply to the copy. `check` in `report.json` is the full result of [`check upgrade`](schematic-check.md).
 
+`affected_approvals` first has four fixed kinds of statements about the original that do not go to the copy. Then it has one object for each review next to the project, with the decisions and results that the new KiCad makes obsolete and those that stay ([format](review.md#affected-decisions)). `summary` has the number of the obsolete decisions. A patch without a changed design file changes only `toolchain`. A review that cannot be read is in the list with its `problem`, and it does not stop the preview.
+
+The copy gets no review and no decision, also not one that is `unchanged`: a review is for the project that it names.
+
 A new preview replaces an old one at the default place. Copperline replaces only a directory that it made. It refuses other files, a link, and a preview with a changed or open staged project.
 
 An update with the same file formats and libraries rewrites no design file: `changes.rewritten_files` is 0, and only `copperline-toolchain.json` changes.
@@ -67,12 +71,12 @@ If a newer KiCad is installed that this Copperline release is not tested with, `
 
 ## The adoption
 
-The digest is a SHA-256 of: the source files, both toolchains with their library fingerprints, the target, the evidence, the staged files, the report and the state. `--adopt` computes each of them again. It refuses with one reason:
+The digest is a SHA-256 of: the source files, the reviews of the project with their decisions and inputs, both toolchains with their library fingerprints, the target, the evidence, the staged files, the report and the state. `--adopt` computes each of them again. It refuses with one reason:
 
 | `error.reason` | Cause |
 | --- | --- |
 | `digest_mismatch` | The digest is of another preview. |
-| `stale_preview` | A file of the project changed after the preview. |
+| `stale_preview` | A file of the project changed after the preview, or a review of the project, its history or one of its files. A waiver that ended after the preview has the same effect. |
 | `preview_changed` | A file of the preview changed. |
 | `preview_incomplete`, `missing_preview` | A command stopped before the end, or there is no preview. |
 | `toolchain_changed` | A build of the preview is not installed, or has other libraries. |
@@ -122,7 +126,7 @@ When you qualify a new release, move the old version there. If you delete it, pr
 | Test | Property |
 | --- | --- |
 | `unit_upgrade` | The order of versions, relative paths, and refused forms of `copperline-upgrade.json` |
-| `installed_upgrade` | Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command |
+| `installed_upgrade` | The affected decisions of two reviews, and the refusal after each change of a review. Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command |
 | `installed_upgrade_real_kicad` | The pinned KiCad: preview, adoption, and way back. With `COPPERLINE_KICAD_EARLIER_CLI`, also a real upgrade from an older build |
 
 For the real upgrade, configure a test build with profile data that lists both releases. Do not change the profile data of the product for this:

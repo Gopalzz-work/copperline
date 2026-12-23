@@ -2,6 +2,7 @@
 #include "command_text.h"
 #include "json_write.h"
 #include "project_tx.h"
+#include "review.h"
 #include "text.h"
 #include "tx_journal.h"
 #include "tx_run.h"
@@ -16,6 +17,16 @@ typedef struct {
     bool help;
 } Arguments;
 
+/* A review next to the project, and what the recovery did with its decisions. */
+typedef struct {
+    /* Empty when the directory cannot be searched. */
+    char file[CP_NAME_CAP];
+    bool open;
+    size_t records;
+    /* The text of the new records, or why there is none. */
+    char reason[CP_ERROR_CAP];
+} Reopened;
+
 typedef struct {
     char project[CP_PATH_CAP];
     char summary[CP_SUMMARY_CAP];
@@ -24,6 +35,8 @@ typedef struct {
     bool have_view;
     CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
     size_t checkpoint_count;
+    Reopened reviews[CP_REVIEW_MAX_FILES + 1];
+    size_t review_count;
     CpError error;
     CpStatus status;
 } Report;
@@ -41,7 +54,8 @@ static const char *const help_text =
     "  --checkpoint NAME  Show the undo of a finished change, for example 0001.\n"
     "  --recover DIGEST   Put the old files back. DIGEST is that of the report.\n"
     "A file that another program changed stays as it is. A recovery does not\n"
-    "restore an approval: review and confirm the project again.\n"
+    "restore an approval: it first reopens each decision in the reviews next to the\n"
+    "project. Review and confirm the project again.\n"
     "Exits: 0 success, 1 internal error, 2 invalid input, 3 a file needs a review\n"
     "       or a transaction is open, 4 the digest is not current.\n";
 
@@ -198,11 +212,95 @@ static bool show(const Arguments *a)
     return true;
 }
 
+/* Approvals */
+
+/* The reason of each new record names the transaction. */
+static void set_reason(const CpTxView *view, char out[CP_ERROR_CAP])
+{
+    CpText text;
+    cp_text_init(&text, out, CP_ERROR_CAP);
+    if (cp_tx_number(view->name) > 0U) {
+        cp_text_add(&text, "The undo of checkpoint ");
+        cp_text_add(&text, view->name);
+    } else {
+        cp_text_add(&text, "The recovery of the interrupted transaction");
+    }
+    cp_text_add(&text, " puts the old files back. Its change has the kind ");
+    cp_text_add(&text, view->plan.kind);
+    cp_text_add(&text, " and the preview ");
+    cp_text_add(&text, view->plan.preview);
+    cp_text_char(&text, '.');
+}
+
+/* Without the reopening, the old files would have their old approval again. */
+static void reopen_review(const CpReviewFound *found, const char *reason)
+{
+    Reopened *item = &report.reviews[report.review_count];
+    CpReviewReopening result = {0U, 0U};
+    CpError error;
+    const char *problem = found->problem;
+    cp_error_clear(&error);
+    if (cp_path_basename(item->file, found->path) != CP_PATH_NAME_OK) {
+        item->file[0] = '\0';
+    }
+    item->open = (bool)(problem[0] == '\0'
+        && cp_review_reopen_all(found->path, reason, &result, &error));
+    if (problem[0] == '\0') {
+        problem = error.reason[0] != '\0' ? error.reason : "internal";
+    }
+    item->records = result.added;
+    (void)cp_copy(item->reason, sizeof item->reason,
+                  item->open ? reason : problem);
+    /* A review without a decision has nothing to reopen. */
+    report.review_count += item->open && result.earlier == 0U ? 0U : 1U;
+}
+
+/* A review that cannot be read must not stop the recovery of the files. */
+static void reopen_reviews(void *context, const CpTxView *view)
+{
+    static CpReviewFound files[CP_REVIEW_MAX_FILES]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char reason[CP_ERROR_CAP];
+    size_t count = 0U;
+    CpError error;
+    (void)context;
+    cp_error_clear(&error);
+    set_reason(view, reason);
+    const bool complete = cp_review_find(report.project, files, &count,
+                                         &error);
+    for (size_t i = 0U; i < count; ++i) {
+        reopen_review(&files[i], reason);
+    }
+    if (!complete) {
+        Reopened *item = &report.reviews[report.review_count];
+        cp_zero_bytes(item, sizeof *item);
+        (void)cp_copy(item->reason, sizeof item->reason, error.reason);
+        report.review_count++;
+    }
+}
+
+static void add_unopened(void)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < report.review_count; ++i) {
+        count += report.reviews[i].open ? 0U : 1U;
+    }
+    if (count > 0U) {
+        CpText text;
+        char line[CP_SUMMARY_CAP];
+        cp_text_init(&text, line, sizeof line);
+        cp_text_add(&text, " The decisions of some reviews could not be reopened, so an old approval can apply again. A person must examine approvals_not_reopened. Reviews: ");
+        cp_text_uint(&text, (unsigned long long)count);
+        cp_text_char(&text, '.');
+        (void)cp_append(report.summary, sizeof report.summary, line);
+    }
+}
+
 static bool recover(const Arguments *a)
 {
+    const CpTxNotice notice = {reopen_reviews, NULL};
     CpTxView *view = &report.view;
     const bool good = cp_tx_recover(report.project, a->checkpoint, a->digest,
-                                    view, &report.error);
+                                    &notice, view, &report.error);
     report.have_view = (bool)(view->name[0] != '\0');
     if (!good) {
         set_next(a, a->checkpoint, NULL);
@@ -219,11 +317,13 @@ static bool recover(const Arguments *a)
         report.status = CP_STATUS_GATE;
         set_summary("The old files are back, but some files have other bytes than the transaction knows. They stay as they are. Files for a review: ",
                     view->unknown, ".");
+        add_unopened();
         set_next(a, view->name, NULL);
         return true;
     }
     set_summary("The project has its old files again. Review and confirm it again before you use it. Files: ",
                 view->plan.count, ".");
+    add_unopened();
     return true;
 }
 
@@ -300,6 +400,24 @@ static void write_checkpoints(CpJsonWriter *w)
     cp_json_write_end(w);
 }
 
+static void write_reviews(CpJsonWriter *w, bool open)
+{
+    cp_json_write_array(w, open ? "approvals_reopened"
+                                : "approvals_not_reopened");
+    for (size_t i = 0U; i < report.review_count; ++i) {
+        const Reopened *item = &report.reviews[i];
+        if (item->open != open) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_optional(w, "file", item->file);
+        cp_json_write_text(w, "reason", item->reason);
+        cp_json_write_uint(w, "new_records", item->records);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 static void write_error(CpJsonWriter *w, const CpError *error)
 {
     if (error->status == CP_STATUS_OK) {
@@ -333,6 +451,8 @@ static int write_report(const Arguments *a, FILE *out)
     cp_json_write_optional(&w, "next", report.next);
     cp_json_write_optional(&w, "project", report.project);
     cp_json_write_bool(&w, "approvals_restored", false);
+    write_reviews(&w, true);
+    write_reviews(&w, false);
     write_view(&w);
     write_checkpoints(&w);
     write_error(&w, &report.error);

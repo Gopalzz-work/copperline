@@ -28,10 +28,15 @@ static bool is_review_name(const char *name)
     return (bool)(length > tail && cp_text_is(&name[length - tail], suffix));
 }
 
-/* True when the text names this project directory. A file that is not JSON can
- * name each project, so it is an error. */
-static bool names_project(const char *parent, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
-                          const char *project, bool *found, CpError *error)
+typedef enum {
+    FILE_OTHER = 0,
+    FILE_OF_PROJECT = 1,
+    /* A file that is not JSON can name each project. */
+    FILE_UNREADABLE = 2
+} FileKind;
+
+static FileKind file_kind(const char *parent, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *project)
 {
     static char text[CP_REVIEW_MAX_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char name[CP_NAME_CAP];
@@ -40,20 +45,35 @@ static bool names_project(const char *parent, const char *path, // NOLINT(bugpro
     if (cp_project_read_bounded(parent, path, text, (size_t)CP_REVIEW_MAX_BYTES,
                                 &length) != CP_READ_OK
         || !cp_review_parse_project(text, length, name)) {
-        return refuse(error, "invalid_review",
-            "A review file next to the project cannot be read, so its decisions cannot be reopened.",
-            path);
+        return FILE_UNREADABLE;
     }
-    *found = (bool)(cp_is_relative_name(name)
-                    && cp_path_join(named, parent, name)
-                    && cp_platform_paths_equal(named, project));
-    return true;
+    return cp_is_relative_name(name) && cp_path_join(named, parent, name)
+        && cp_platform_paths_equal(named, project) ? FILE_OF_PROJECT
+                                                   : FILE_OTHER;
+}
+
+static bool add_found(const char *path, FileKind kind,
+                      CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,
+                      CpError *error)
+{
+    if (*count >= (size_t)CP_REVIEW_MAX_FILES) {
+        return refuse(error, "limit_exceeded",
+            "The project has more than 16 reviews, or files with such a name that cannot be read.",
+            NULL);
+    }
+    CpReviewFound *found = &files[*count];
+    *count += 1U;
+    return (bool)(cp_copy(found->path, sizeof found->path, path)
+        && cp_copy(found->problem, sizeof found->problem,
+                   kind == FILE_UNREADABLE ? "invalid_review" : ""));
 }
 
 bool cp_review_find(const char *project,
-                    char files[CP_REVIEW_MAX_FILES][CP_PATH_CAP], size_t *count,
+                    CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,
                     CpError *error)
 {
+    /* The files that cannot be read must not take the place of a review. */
+    static const FileKind kinds[] = {FILE_OF_PROJECT, FILE_UNREADABLE};
     static char names[MAX_NAMES][CP_NAME_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char parent[CP_PATH_CAP];
     char base[CP_NAME_CAP];
@@ -70,25 +90,16 @@ bool cp_review_find(const char *project,
             "The directory of the project cannot be searched for reviews. It can have 1024 names, each shorter than 128 bytes.",
             NULL);
     }
-    for (size_t i = 0U; i < listed; ++i) {
-        bool found = false;
+    for (size_t i = 0U; i < 2U * listed; ++i) {
+        const char *name = names[i % listed];
+        const FileKind wanted = kinds[i / listed];
         /* The decisions of a review behind a link are at the place of the
          * file, and its project is there too. */
-        if (!is_review_name(names[i])
-            || !cp_path_join(path, parent, names[i])
-            || cp_platform_entry_kind(path) != CP_ENTRY_FILE) {
-            continue;
-        }
-        if (!names_project(parent, path, project, &found, error)) {
+        if (is_review_name(name) && cp_path_join(path, parent, name)
+            && cp_platform_entry_kind(path) == CP_ENTRY_FILE
+            && file_kind(parent, path, project) == wanted
+            && !add_found(path, wanted, files, count, error)) {
             return false;
-        }
-        if (found && *count >= (size_t)CP_REVIEW_MAX_FILES) {
-            return refuse(error, "limit_exceeded",
-                          "The project has more than 16 reviews.", NULL);
-        }
-        if (found) {
-            (void)cp_copy(files[*count], CP_PATH_CAP, path);
-            *count += 1U;
         }
     }
     return true;
@@ -163,7 +174,8 @@ static bool start_record(const char *file, const char *reason, // NOLINT(bugpron
         && cp_decision_today(decision->date));
 }
 
-static bool add_records(const char *directory, Targets *t, CpError *error)
+static bool add_records(const char *directory, const Targets *t, size_t *added,
+                        CpError *error)
 {
     char file[CP_PATH_CAP];
     bool good = true;
@@ -175,19 +187,22 @@ static bool add_records(const char *directory, Targets *t, CpError *error)
         if (reopening.target_count == (size_t)CP_DECISION_TARGETS
             || (i + 1U == t->count && reopening.target_count > 0U)) {
             good = cp_decision_log_add(directory, &reopening, file, error);
+            *added += good ? 1U : 0U;
             reopening.target_count = 0U;
         }
     }
     return good;
 }
 
-bool cp_review_reopen_all(const char *file, const char *reason, CpError *error)
+bool cp_review_reopen_all(const char *file, const char *reason,
+                          CpReviewReopening *result, CpError *error)
 {
     char directory[CP_PATH_CAP];
-    if (file == NULL || reason == NULL || error == NULL
+    if (file == NULL || reason == NULL || result == NULL || error == NULL
         || !cp_decision_directory(file, directory)) {
         return false;
     }
+    *result = (CpReviewReopening){0U, 0U};
     if (!cp_decision_log_read(directory, NULL, &log_work, error)) {
         return false;
     }
@@ -196,6 +211,7 @@ bool cp_review_reopen_all(const char *file, const char *reason, CpError *error)
             "The decision history is damaged, so its decisions cannot be reopened.",
             log_work.problem);
     }
+    result->earlier = log_work.count;
     if (log_work.count == 0U) {
         return true;
     }
@@ -210,5 +226,5 @@ bool cp_review_reopen_all(const char *file, const char *reason, CpError *error)
                      "Check the clock of this computer.");
         return false;
     }
-    return add_records(directory, &target_work, error);
+    return add_records(directory, &target_work, &result->added, error);
 }

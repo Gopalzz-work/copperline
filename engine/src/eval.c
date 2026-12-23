@@ -1,6 +1,7 @@
 #include "eval.h"
 #include "library_guard.h"
 #include "preview_files.h"
+#include "review_sign.h"
 #include "text.h"
 
 bool cp_eval_refuse(CpEval *e, CpStatus status, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
@@ -67,6 +68,9 @@ static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
     e->missing = 0U;
     e->compared = false;
     e->open_decisions = 0U;
+    e->affected.review_count = 0U;
+    e->affected.entry_count = 0U;
+    e->affected.digest[0] = '\0';
     e->state = CP_EVAL_INCOMPLETE;
     cp_error_clear(&e->error);
     cp_zero_bytes(&e->tool, sizeof e->tool);
@@ -356,6 +360,9 @@ static bool preview(CpEval *e)
     if (!same_sources(e)) {
         return false;
     }
+    cp_review_affected(e->revisions[CP_REV_CURRENT].directory,
+                       e->revisions[CP_REV_MERGED].directory, cp_review_authority(),
+                       &e->affected);
     cp_eval_conclude(e);
     return (bool)(e->state == CP_EVAL_NO_CHANGE || store(e));
 }

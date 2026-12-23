@@ -5,6 +5,7 @@
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/upgrade")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/review_helpers.cmake" NO_POLICY_SCOPE)
 set(commit "abcdef0123456789abcdef0123456789abcdef01")
 set(other_commit "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 set(amp "${base}/work/amp")
@@ -564,7 +565,141 @@ cp_json_assert_type("${out}" NULL "no record" source_toolchain)
 command("no record" 0 adopted amp --adopt "${digest}")
 command("no record" 0 original_ready amp-kicad-10.0.30 --back)
 
-# 14. Usage, and the command of the product with its own profile data.
+# 14. The reviews next to the project (K2, K4). A patch makes only those decisions
+# obsolete that use the toolchain. The list is there before the adoption.
+fresh_all()
+set(places "${base}/work")
+file(COPY "${amp}/" DESTINATION "${places}/other")
+cp_review_place("${places}" amp amp)
+cp_review_place("${places}" second amp)
+cp_review_place("${places}" other other)
+cp_review_decide("${places}/amp.review.json" approve part-u1 power-stage
+  schematic)
+cp_review_decide("${places}/amp.review.json" waive
+  "PWR-1/worst_case/ngspice:dc-load")
+cp_review_decide("${places}/other.review.json" approve schematic)
+file(GLOB_RECURSE review_files "${places}/*.review.json"
+  "${places}/*.decisions/*")
+set(review_hashes "")
+foreach(name IN LISTS review_files)
+  file(SHA256 "${name}" hash)
+  list(APPEND review_hashes "${hash}")
+endforeach()
+make_preview("reviews")
+cp_json_length("${out}" count affected_approvals)
+cp_assert_eq("${count}" "6" "reviews: ${out}")
+cp_json_assert_eq("${out}" "amp.review.json" "reviews" affected_approvals 4
+  review)
+cp_json_assert_eq("${out}" "decisions_obsolete" "reviews" affected_approvals 4
+  result)
+cp_json_length("${out}" count affected_approvals 4 changed_inputs)
+cp_assert_eq("${count}" "1" "reviews: changed inputs")
+cp_json_assert_eq("${out}" "toolchain" "reviews" affected_approvals 4
+  changed_inputs 0)
+cp_review_effects(found "${out}" 4 decisions)
+cp_assert_eq("${found}"
+  "part-u1=unchanged;power-stage=obsolete;schematic=obsolete;PWR-1/worst_case/ngspice:dc-load=unchanged"
+  "reviews: decisions")
+cp_review_effects(found "${out}" 4 results)
+cp_assert_eq("${found}"
+  "PWR-1/nominal/ngspice:dc-load=obsolete;PWR-1/worst_case/ngspice:dc-load=unchanged;POL-1/nominal/review:polarity=unchanged"
+  "reviews: results")
+cp_json_assert_off("${out}" "reviews: proof" affected_approvals 4 decisions 1
+  proved)
+cp_json_assert_eq("${out}" "second.review.json" "reviews" affected_approvals 5
+  review)
+cp_json_assert_eq("${out}" "no_decision_obsolete" "reviews" affected_approvals 5
+  result)
+cp_json_assert_match("${out}" "become obsolete: 2\\." "reviews" summary)
+file(READ "${preview}/report.json" report)
+cp_json_assert_eq("${report}" "power-stage" "reviews: stored report"
+  affected_approvals 4 decisions 1 id)
+string(FIND "${report}" "${base}" at)
+cp_assert_eq("${at}" "-1" "reviews: a path of this computer")
+set(first "${digest}")
+make_preview("reviews again")
+cp_assert_eq("${digest}" "${first}" "reviews again: digest")
+
+# A review, its history and its inputs must be as the person saw them.
+foreach(name IN ITEMS amp.review.json second.review.json models/u1.lib
+    evidence/worst.json)
+  cp_hold_file("${places}/${name}")
+  file(APPEND "${places}/${name}" "\n")
+  refuse_upgrade("reviews: changed ${name}" 4 stale_preview --adopt "${digest}")
+  cp_return_file("${places}/${name}")
+endforeach()
+foreach(name IN ITEMS amp second)
+  file(COPY "${places}/amp.decisions" DESTINATION "${places}/kept")
+  cp_review_decide("${places}/${name}.review.json" reject part-u1)
+  refuse_upgrade("reviews: new decision of ${name}" 4 stale_preview --adopt
+    "${digest}")
+  file(REMOVE_RECURSE "${places}/${name}.decisions")
+  file(COPY "${places}/kept/amp.decisions" DESTINATION "${places}")
+endforeach()
+file(REMOVE "${places}/amp.decisions/0002.json")
+refuse_upgrade("reviews: removed decision" 4 stale_preview --adopt "${digest}")
+file(COPY "${places}/kept/amp.decisions" DESTINATION "${places}")
+file(WRITE "${places}/new.review.json" "{")
+refuse_upgrade("reviews: new file" 4 stale_preview --adopt "${digest}")
+file(REMOVE "${places}/new.review.json")
+file(REMOVE_RECURSE "${places}/kept")
+
+# The adoption gives the copy no review and no decision. The files of the reviews
+# stay as they are, and a review of another project has no effect.
+file(APPEND "${places}/other.review.json" "\n")
+command("reviews: adopt" 0 adopted amp --adopt "${digest}")
+cp_json_assert_eq("${out}" "amp.review.json" "reviews: adopt" affected_approvals
+  4 review)
+file(GLOB_RECURSE found "${copy}/*.review.json" "${copy}/*.decisions/*")
+cp_assert_eq("${found}" "" "reviews: the copy")
+file(READ "${copy}/copperline-upgrade.json" text)
+cp_json_assert_off("${text}" "reviews: record" approvals_carried_over)
+foreach(name hash IN ZIP_LISTS review_files review_hashes)
+  if(NOT name MATCHES "other.review.json$")
+    file(SHA256 "${name}" now)
+    cp_assert_eq("${now}" "${hash}" "reviews: ${name}")
+  endif()
+endforeach()
+
+# A review that cannot be read does not stop a preview, and the list says so. When
+# somebody corrects it, the preview is stale.
+file(REMOVE_RECURSE "${copy}")
+file(RENAME "${places}/amp.decisions/0001.json" "${places}/one.json")
+file(RENAME "${places}/evidence/nominal.json" "${places}/nominal.json")
+file(MAKE_DIRECTORY "${places}/evidence/nominal.json")
+file(WRITE "${places}/bad.review.json" "{\"project\":")
+make_preview("bad reviews")
+cp_json_length("${out}" count affected_approvals)
+cp_assert_eq("${count}" "7" "bad reviews: ${out}")
+foreach(entry IN ITEMS "4 amp unreadable_evidence" "5 second unreadable_evidence"
+    "6 bad invalid_review")
+  separate_arguments(entry)
+  list(GET entry 0 at)
+  list(GET entry 1 name)
+  list(GET entry 2 reason)
+  cp_json_assert_eq("${out}" "${name}.review.json" "bad reviews"
+    affected_approvals ${at} review)
+  cp_json_assert_eq("${out}" "${reason}" "bad reviews" affected_approvals ${at}
+    problem)
+  cp_json_assert_eq("${out}" "not_known" "bad reviews" affected_approvals ${at}
+    result)
+endforeach()
+cp_json_assert_match("${out}" "must examine.*: 3\\." "bad reviews" summary)
+file(RENAME "${places}/one.json" "${places}/amp.decisions/0001.json")
+refuse_upgrade("bad reviews: repaired history" 4 stale_preview --adopt
+  "${digest}")
+file(REMOVE_RECURSE "${places}/evidence/nominal.json")
+file(RENAME "${places}/nominal.json" "${places}/evidence/nominal.json")
+file(RENAME "${places}/amp.decisions/0001.json" "${places}/one.json")
+make_preview("damaged history")
+cp_json_assert_eq("${out}" "history_damaged" "damaged history"
+  affected_approvals 4 problem)
+cp_json_assert_type("${out}" NULL "damaged history" affected_approvals 5 problem)
+file(RENAME "${places}/one.json" "${places}/amp.decisions/0001.json")
+refuse_upgrade("damaged history: repaired" 4 stale_preview --adopt "${digest}")
+file(REMOVE "${places}/bad.review.json")
+
+# 15. Usage, and the command of the product with its own profile data.
 foreach(options IN ITEMS "" "amp;amp" "amp;--to" "amp;--to;1.2.3;--to;1.2.3"
     "amp;--output;x" "amp;--reviewed" "amp;--back;--reviewed" "amp;--none"
     "amp;--adopt;${zeros};--to;10.0.30" "amp;--back;--back")

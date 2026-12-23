@@ -5,6 +5,7 @@ cmake_policy(SET CMP0054 NEW)
 set(real_case "upgrade-real")
 set(NETS_EXE none)
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/review_helpers.cmake" NO_POLICY_SCOPE)
 set(amp "${base}/amp")
 
 function(unchanged label)
@@ -38,7 +39,11 @@ endfunction()
 
 file(COPY "${FIXTURES}/schematic-check/project/" DESTINATION "${amp}")
 cp_snapshot("${amp}" original)
+cp_review_place("${base}" amp amp)
+cp_review_decide("${base}/amp.review.json" approve part-u1 schematic)
 tool("no record" 0 upgrade "${amp}")
+cp_review_effects(found "${out}" 4 decisions)
+cp_assert_eq("${found}" "part-u1=unchanged;schematic=obsolete" "no record: review")
 complete_upgrade("no record" bias.kicad_sch)
 
 # Nested sheets, a sheet with several instances and a library of the project (K3).

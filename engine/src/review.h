@@ -128,6 +128,11 @@ typedef struct {
  * stack. */
 bool cp_review_read(const char *path, const CpAuthoritySource *source,
                     CpReview *review);
+/* The same review for other project files, for example the staged project of a
+ * preview: design is the canonical directory that gives the digests of the
+ * inputs "design" and "toolchain". All other files are those of the review. */
+bool cp_review_read_with(const char *path, const char *design,
+                         const CpAuthoritySource *source, CpReview *review);
 bool cp_review_report(const CpReview *review, CpSink *sink);
 
 /* True if the row blocks the schematic approval. */
@@ -135,14 +140,32 @@ bool cp_review_row_blocks(const CpReviewRow *row);
 size_t cp_review_find_item(const CpReview *review, const char *id);
 size_t cp_review_find_row(const CpReview *review, const char *key);
 
-/* Find each review file next to the canonical project directory that names this
- * project. */
 enum { CP_REVIEW_MAX_FILES = 16 };
+
+/* A review file next to a project. problem is empty when the file names this
+ * project. Else the file cannot be read, so it can be for each project. */
+typedef struct {
+    char path[CP_PATH_CAP];
+    char problem[40];
+} CpReviewFound;
+
+/* Find each review file next to the canonical project directory that names this
+ * project, and then each one that cannot be read. After a failure the list has
+ * the files that were found, and it is not complete. */
 bool cp_review_find(const char *project,
-                    char files[CP_REVIEW_MAX_FILES][CP_PATH_CAP], size_t *count,
+                    CpReviewFound files[CP_REVIEW_MAX_FILES], size_t *count,
                     CpError *error);
+
+typedef struct {
+    /* The records in the history before the reopening. */
+    size_t earlier;
+    /* The new records. There is none when each decision was open already. */
+    size_t added;
+} CpReviewReopening;
+
 /* Add a reopening of each item and waiver with a decision. A review without a
  * decision gets no record. */
-bool cp_review_reopen_all(const char *file, const char *reason, CpError *error);
+bool cp_review_reopen_all(const char *file, const char *reason,
+                          CpReviewReopening *result, CpError *error);
 
 #endif

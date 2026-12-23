@@ -482,7 +482,7 @@ cp_assert_unchanged("${before}" "${after}" "sign")
 if(result EQUAL 0 OR EXISTS "${work}/amp.decisions/0002.json.sig")
   cp_fail("sign: a signature without a key and a terminal")
 endif()
-cp_json_assert_match("${out}" "^(no_terminal|key_missing|invalid_key|unreadable_key)$"
+cp_json_assert_match("${out}" "^(no_terminal|key_unreadable|no_approvers)$"
   "sign" error reason)
 foreach(line IN ITEMS "WAIVER" "Manifest:     \"${seen}\""
     "Row:        \"${worst}\"" "Result:   \"fail\"" "Measured: \"5.31 V\""

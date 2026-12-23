@@ -181,6 +181,43 @@ static void test_record(const char *directory)
     (void)cp_platform_unlink(path);
 }
 
+/* The digest of the request covers the reviews, and the report lists them after
+ * the four fixed kinds. */
+static void test_reviews(void)
+{
+    static char text[65536];
+    static CpCheck work;
+    static const CpUpgradeRequest request = {CP_UPGRADE_PREVIEW, "amp", NULL,
+        NULL, NULL, NULL, NULL, false};
+    CpPreviewTool tool;
+    CpSink sink;
+    char first[CP_SHA256_CAP];
+    char second[CP_SHA256_CAP];
+    cp_zero_bytes(&tool, sizeof tool);
+    set_tool(&tool, "10.0.9");
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "a", first);
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "b", second);
+    check((bool)!cp_text_is(first, second), "reviews", "digest");
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "a", second);
+    check(cp_text_is(first, second), "reviews", "same digest");
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    upgrade.request = &request;
+    upgrade.check = &work;
+    (void)cp_copy(upgrade.state, sizeof upgrade.state, "adopted");
+    upgrade.affected.review_count = 1U;
+    (void)cp_copy(upgrade.affected.reviews[0].problem,
+                  sizeof upgrade.affected.reviews[0].problem,
+                  "history_damaged");
+    cp_sink_buffer(&sink, text, sizeof text - 1U);
+    check(cp_upgrade_report_write(&upgrade, false, &sink), "reviews",
+          "write");
+    text[sink.len] = '\0';
+    const char *human = strstr(text, "\"kind\":\"human_approval\"");
+    check((bool)(human != NULL && strstr(human, "\"kind\":\"review\",\"result\":\"not_known\"") != NULL
+                 && strstr(human, "\"problem\":\"history_damaged\"") != NULL),
+          "reviews", text);
+}
+
 int main(void)
 {
     test_argument();
@@ -197,6 +234,7 @@ int main(void)
     test_versions();
     test_relative();
     test_record(path);
+    test_reviews();
     check(cp_platform_rmdir(path), "cleanup", path);
     if (failures == 0 && printf("PASS unit_upgrade\n") < 0) {
         return 1;

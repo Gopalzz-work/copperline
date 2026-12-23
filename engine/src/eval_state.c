@@ -139,6 +139,7 @@ CpStatus cp_eval_summarize(CpEval *e)
         return e->error.status;
     }
     add_state(&text, e);
+    cp_review_affected_summary(&e->affected, &text);
     return e->state == CP_EVAL_READY || e->state == CP_EVAL_NO_CHANGE
         || e->state == CP_EVAL_APPLIED ? CP_STATUS_OK : CP_STATUS_GATE;
 }
