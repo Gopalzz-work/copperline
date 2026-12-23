@@ -214,13 +214,19 @@ static size_t cut_length(const CpProofReports *reports, size_t check)
     return length;
 }
 
-/* True if the board has objects that KiCad does not examine in this check. Many
- * usual boards have them, so this is not a problem of the board. */
+/* True if the board has objects, or the rules have thermal values, that KiCad
+ * does not examine in this check. Many usual boards have them, so this is not a
+ * problem of the board. */
 static bool with_gap(const CpProofInput *input, const char *key)
 {
     const CpProofCopyFacts *copy = input->copy;
     if (cp_text_is(key, "hole_to_hole")) {
         return (bool)(copy->slots > 0U);
+    }
+    if (cp_text_is(key, "starved_thermal")) {
+        return (bool)(input->objects.fills > 0U
+                      && (cp_proof_uses_type(input->rules, "thermal_relief_gap")
+                          || cp_proof_uses_type(input->rules, "thermal_spoke_width")));
     }
     if (copy->no_courtyard == 0U) {
         return false;

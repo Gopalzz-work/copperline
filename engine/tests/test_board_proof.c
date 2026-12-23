@@ -1525,6 +1525,32 @@ static void test_not_examined(void)
     check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "a rule for footprints");
 }
 
+/* KiCad uses the thermal values to fill a zone and does not check the result. */
+static void test_fill_values(void)
+{
+    static const struct {
+        const char *constraint;
+        CpProofCheckState state;
+    } cases[] = {{"thermal_relief_gap (min 1mm)", CP_PROOF_CHECK_UNPROVEN},
+                 {"thermal_spoke_width (min 1mm)", CP_PROOF_CHECK_UNPROVEN},
+                 {"min_resolved_spokes 2", CP_PROOF_CHECK_PASSED},
+                 {"zone_connection solid", CP_PROOF_CHECK_PASSED}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        input.objects.fills = 1U;
+        const int len = snprintf(scratch, sizeof scratch, V "(rule a (constraint %s))\n",
+                                 cases[i].constraint);
+        check(len > 0 && (size_t)len < sizeof scratch, "rules");
+        set_rules(scratch);
+        judge_needs();
+        check(result.verdict == CP_PROOF_PASS
+              && state("starved_thermal") == cases[i].state, cases[i].constraint);
+        input.objects.fills = 0U;
+        judge_needs();
+        check(state("starved_thermal") == CP_PROOF_CHECK_NO_OBJECTS, "no filled area");
+    }
+}
+
 static void test_microvia(void)
 {
     static const struct {
@@ -2060,6 +2086,7 @@ int main(void)
     test_class_order();
     test_silk_range();
     test_not_examined();
+    test_fill_values();
     test_mask_range();
     test_microvia();
     test_pair_clearance();

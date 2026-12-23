@@ -710,6 +710,23 @@ elseif(PART STREQUAL "not-examined")
       expect(mask-0.1 fail "violations|solder_mask_bridge|1||")
     endif()
   endforeach()
+  # A pad in a zone. The pad or a later rule can make the gap smaller, and KiCad
+  # does not check it. The left side of the filled area is then at another place.
+  set(zone "\t(zone (net \"OUT\") (layer \"F.Cu\") ${id}90\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.5) (island_removal_mode 1) (island_area_min 0)) (polygon (pts (xy 26 5) (xy 38 5) (xy 38 15) (xy 26 15))))\n")
+  set(gap "${rule_start}(rule \"gap\" (condition \"A.NetName == 'OUT'\") (constraint thermal_relief_gap (min 1mm)))\n")
+  make_project(thermal BOARD "${zone}" RULES "${gap}")
+  make_project(thermal-weak BOARD "${zone}" RULES
+    "${gap}(rule \"all\" (constraint thermal_relief_gap (min 0.3mm)))\n")
+  foreach(name thermal thermal-weak)
+    prove(${name})
+    expect(${name} pass)
+    expect_unproven(${name} starved_thermal)
+    file(READ "${base}/${name}/saved/proof.kicad_pcb" text)
+    string(REGEX MATCH "\\(filled_polygon.*" ${name} "${text}")
+  endforeach()
+  if(thermal STREQUAL "" OR thermal STREQUAL thermal-weak)
+    message(FATAL_ERROR "The rule for the thermal gap did not change the fill")
+  endif()
   # A length as a time. The net has no tuning profile, so its delay is 0.
   foreach(length 1mm 1ps "\"1ps + 1ps\"")
     string(MAKE_C_IDENTIFIER "${length}" suffix)

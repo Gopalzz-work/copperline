@@ -50,7 +50,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `ignored` | The project gives it the severity `ignore`. |
 | `no_objects` | The board has no object for it. |
 | `no_rule` | KiCad does it only with a custom rule, and there is none. |
-| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out. |
+| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out, or if a rule gives a thermal gap or a spoke width. |
 | `not_checked` | Its list is cut, the canary did not fire, a stricter check is missing, or one of the problems above is about its limit. |
 
 A check is mandatory if KiCad gives it the severity `error` by default. Some older projects, and some templates of KiCad, have the severity `ignore` for `npth_inside_courtyard` and `pth_inside_courtyard`. Give them the severity `error`, or the result is `fail`. The checks for a missing, extra or duplicate footprint and for a different net or symbol are mandatory too. A finding of a mandatory check blocks a release with each severity. A check that Copperline does not know is mandatory.
@@ -163,6 +163,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
 | A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
 | Copper near an opening of the solder mask, if an opening is larger than its copper and the clearance from the mask to copper is more than this difference plus the minimum width of a web | `solder_mask_bridge` | `not_examined` |
+| Two objects that both have an opening of the solder mask, for example two pads: KiCad compares them with the minimum width of a web, not with the clearance from the mask to copper | `solder_mask_bridge` | Not reported |
+| The thermal gap and the spoke width in a filled zone, see [Values that KiCad does not check](#values-that-kicad-does-not-check) | `starved_thermal` | `unproven` with a rule for one of them |
 | Silkscreen on an opening but not on the copper of its pad, if the minimum width of a web is 0 | `silk_over_copper`, also with a rule for `silk_clearance` | Not reported |
 | A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
@@ -175,6 +177,17 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 A custom rule does not turn on a check that has the severity `ignore` in the project. The check is then in the list `ignored`.
 
 Many boards have slots and footprints without a courtyard, so `unproven` does not change the verdict. KiCad ignores a missing courtyard by default. To examine all footprints, give `missing_courtyard` the severity `error` and add the courtyards.
+
+## Values that KiCad does not check
+
+KiCad uses the constraints in this table to make the filled zones and the openings of the board. They are settings, not limits: no check compares the result with the value, also if a rule writes it as `min`. So `pass` does not say that the board has these values, and Copperline does not compare two of these rules.
+
+| Constraint | What can replace the value of a rule |
+| --- | --- |
+| `thermal_relief_gap`, `thermal_spoke_width`, `zone_connection` | The value of the pad or its footprint, or a later rule. A spoke is also not wider than its pad. |
+| `solder_mask_expansion`, `solder_paste_abs_margin`, `solder_paste_rel_margin` | The value of the object or its footprint, or a later rule |
+
+KiCad checks only the number of the spokes of a pad, with `starved_thermal`. If the current needs a minimum width of a spoke, measure the filled copper.
 
 ## Limits of the lists
 
@@ -244,6 +257,7 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 - A design can permit a violation, and KiCad then reports nothing: the footprint attribute `allow_soldermask_bridges`, the same setting of the board for all footprints, a net tie, or a castellated pad. Copperline does not report these permissions.
 - The gap that a person gave to a net class or to a tuning profile is the clearance between the tracks of its pairs, also if it is smaller than the clearance of the class.
 - For a net with two classes, `A.NetClass == 'HV'` is false. Write `A.hasNetclass('HV')`. The property `A.Net_Class` can have the name of `Default` too, for example `HV,Default`, if a value of the class is empty.
+- For a board, KiCad reads the net classes of a net from the project file only. If a schematic gives a net a class, but the project was not saved after that, the limits of this class are not in the proof.
 - KiCad does not say that it examined a pair, so these checks are `unproven`.
 - The proof is for the board after KiCad filled its zones again. The result does not say if the saved filled areas of the user are different. That check is part of the export.
 - KiCad gives a track without a connection to a pad the net of the copper that it touches. It reports such a track as `track_dangling`, not as a short.
