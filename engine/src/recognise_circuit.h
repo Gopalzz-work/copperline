@@ -43,6 +43,9 @@ void cp_rc_circuit_classify(CpRcCircuit *c);
 
 /* Fill the identities and the table of the parts by UUID. */
 void cp_rc_circuit_identify(CpRcCircuit *c);
+/* The identity of a part, and of a pad as a pin. */
+uint64_t cp_rc_part_identity(const CpRcCircuit *c, uint32_t part);
+uint64_t cp_rc_pin_identity(const CpRcCircuit *c, uint32_t pad);
 uint64_t cp_rc_net_identity(const CpRcCircuit *c, uint32_t net, CpOblRole role);
 /* CP_BOARD_NONE if there is no part with this UUID. */
 uint32_t cp_rc_part_by_uuid(const CpRcCircuit *c, const char *uuid);

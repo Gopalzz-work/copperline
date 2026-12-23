@@ -478,7 +478,7 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
     uint32_t part = part_of_item(c, item);
     note_part(c->drawn, &c->drawn_count, part);
     object->kind = pin ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_PART;
-    object->identity = c->r->part_identity[part];
+    object->identity = pin ? cp_rc_pin_identity(c, item.index) : cp_rc_part_identity(c, part);
     item_label(c, item, name);
     if (!copy_whole(c, cp_rc_part_of(c, part)->source.uuid, object->uuid, sizeof object->uuid)
         || (pin && !copy_whole(c, cp_rc_pad_of(c, item.index)->number, object->pin,

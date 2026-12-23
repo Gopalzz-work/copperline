@@ -35,12 +35,13 @@ The same board gives the same matches, obligations and texts on every run. If a 
 
 ## Identity of an object
 
-A decision about C12 must end if C12 is another part. So each object of an obligation has an identity: a hash of what the object is in the design. `cp_recog_identity` gives it, also for the obligations of an agent. Use no other method, because two methods give two hashes.
+A decision about C12 must end if C12 is another part, is not fitted or moves to another net. So each object of an obligation has an identity: a hash of what the object is in the design and of its nets. `cp_recog_identity` gives it, also for the obligations of an agent. Use no other method, because two methods give two hashes.
 
 | Object | The identity covers |
 | --- | --- |
-| Part or pin | The footprint name with its library, the value, and the fields with a part number, such as `MPN` |
-| Net | Its name, and its pins with the identities of their parts |
+| Part | Its data: the footprint name with its library, the value, the fields with a part number such as `MPN`, and the mark "do not populate". Also the net of each pin |
+| Pin | The data of its part, and the net of this pin |
+| Net | Its name, and its pins with the data of their parts |
 | Net as a reference, such as ground | Only its name |
 | Zone, track or via | The name of its net |
 
@@ -71,6 +72,7 @@ A check that measures an obligation gets its objects by role:
 - **Protection** counts only if the part is directly on the net of a connector. A part after a filter or resistor is a possible match. So is a varistor between line and neutral, because no rule applies without a ground.
 - **Old memories** without a strobe give a possible memory lane, because no length rule applies without one.
 - **Two transistors in one part** are separate only if their pins have a digit, such as S1 and S2, or S1/D2 for a joined pin. Without digits, all pins count as one transistor.
+- **Parts that are not fitted:** a resistor, capacitor, inductor, ferrite bead or diode with the mark "do not populate" does not count. An IC or connector with this mark keeps its obligations, because somebody can fit it later.
 - **Several amplifiers in one IC** with equal pin names, such as two pins `+` and two pins `-`: if two equal pins are on one end of a sense resistor, the match is only possible.
 - **Other names of switch pins:** a converter with a name that the rules do not know, such as `DCC`, is not found.
 - **Isolated modules** without a name such as "converter" or "isolated" are not known to isolate. If only such a module connects two grounds, an isolator between them is a possible match.
@@ -88,7 +90,7 @@ A check that measures an obligation gets its objects by role:
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 
-These boards were made for the rules, so they do not show the error rate on other boards. The 19 KiCad demonstration boards are a better test, because other people made them. The rules give 905 matches and 36 possible matches there. An agent read the list of matches and compared the doubtful ones with the nets of the board. No engineer did this. Missed circuits were not counted. The work found these causes of false matches. Each one is now corrected and has a look-alike or name test:
+These boards were made for the rules, so they do not show the error rate on other boards. The 19 KiCad demonstration boards are a better test, because other people made them. The rules give 902 matches and 38 possible matches there. An agent read the list of matches and compared the doubtful ones with the nets of the board. No engineer did this. Missed circuits were not counted. The work found these causes of false matches. Each one is now corrected and has a look-alike or name test:
 
 - the package in a value, such as `R1206_10K`, read as a resistance;
 - clock requests, debug clocks and I2C clocks taken as fast clocks;

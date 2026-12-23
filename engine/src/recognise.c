@@ -37,7 +37,7 @@ static uint64_t hash_part(const CpRcCircuit *c, uint32_t part)
     cp_rc_hash_text(c, &hash, fp->reference);
     cp_rc_hash_text(c, &hash, fp->library_id);
     cp_rc_hash_text(c, &hash, fp->value);
-    cp_rc_hash_word(&hash, (uint32_t)(c->r->part_identity[part] & UINT32_MAX));
+    cp_rc_hash_word(&hash, (uint32_t)(c->r->part_data[part] & UINT32_MAX));
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         const CpBoardPad *pad = cp_rc_pad_of(c, fp->first_pad + i);
         cp_rc_hash_text(c, &hash, pad->number);

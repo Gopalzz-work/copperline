@@ -469,6 +469,25 @@ static void test_incomplete(void)
           "incomplete", "the source of another transistor is used");
 }
 
+/* A capacitor that is not fitted is no evidence and gets no obligation. */
+static void test_not_fitted(void)
+{
+    char found[LIST_CAP];
+    check(run(find_case("buck converter")->board, NULL), "not fitted", error.message);
+    for (uint32_t i = 0U; i < board.index.counts.footprints; ++i) {
+        char name[16];
+        CpBoardFootprint *part = &board.index.footprints[i];
+        if (cp_board_text_copy(&board.index, part->reference, name, sizeof name)
+            && strcmp(name, "C1") == 0) {
+            part->attributes |= (uint32_t)CP_BOARD_FOOTPRINT_DNP;
+        }
+    }
+    check(cp_recognise(&result, &board.index, NULL, &error), "not fitted", error.message);
+    list_matches(&result, found);
+    check(strcmp(found, "converter U1;?decoupling U1;") == 0
+              && strstr(result.matches[0].missing, "loop") != NULL, "not fitted", found);
+}
+
 /* ---- Identities -------------------------------------------------------- */
 
 static uint64_t identity_of(CpOblObjectKind kind, CpOblRole role, const char *uuid, const char *name)
@@ -520,21 +539,24 @@ static void test_identity(void)
     static const struct {
         const char *source;
         bool part;
+        bool pin;
         bool net;
     } items[] = {
-        {"C1|Capacitor_SMD:C_0402|100n|s1|7000|90|90\n.1||passive|+3V3\n.2||passive|GND\n", true, true},
-        {"C1|Capacitor_SMD:C_0402|10u|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false},
-        {"C1|Capacitor_SMD:C_0805|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|7000|90|90\n.1||passive|+3V3\n.2||passive|GND\n", true, true, true},
+        {"C1|Capacitor_SMD:C_0402|10u|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false, false},
+        {"C1|Capacitor_SMD:C_0805|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false, false},
         {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
-         "R1|Resistor_SMD:R_0402|1k|s1|0|0|0\n.1||passive|+3V3\n.2||passive|A\n", true, false},
-        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.2||passive|+3V3\n.1||passive|GND\n", true, false}
+         "R1|Resistor_SMD:R_0402|1k|s1|0|0|0\n.1||passive|+3V3\n.2||passive|A\n", true, true, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.2||passive|+3V3\n.1||passive|GND\n", false, false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GNDA\n", false, true, true}
     };
     Identities start = identities_of(first);
-    check(start.part != 0U && start.pin == start.part && start.net != 0U
+    check(start.part != 0U && start.pin != 0U && start.pin != start.part && start.net != 0U
               && start.reference != 0U && start.reference != start.net, "identity", "one is not known");
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         Identities now = identities_of(items[i].source);
         check((now.part == start.part) == items[i].part, "identity of a part", items[i].source);
+        check((now.pin == start.pin) == items[i].pin, "identity of a pin", items[i].source);
         check((now.net == start.net) == items[i].net, "identity of a net", items[i].source);
         check(now.reference == start.reference, "identity of a reference", items[i].source);
     }
@@ -546,6 +568,13 @@ static void test_identity(void)
               && identity_of(CP_OBL_OBJECT_TRACK, CP_OBL_ROLE_SUBJECT, "none", "T") == 0U,
           "identity", "an object that is not there has one");
     char uuid[CP_OBL_UUID_CAP];
+    first_uuid(uuid);
+    board.index.footprints[0].attributes |= (uint32_t)CP_BOARD_FOOTPRINT_DNP;
+    check(cp_recognise(&result, &board.index, NULL, &error)
+              && identity_of(CP_OBL_OBJECT_PART, CP_OBL_ROLE_SUBJECT, uuid, "C1") != start.part
+              && identity_of(CP_OBL_OBJECT_PIN, CP_OBL_ROLE_SUBJECT, uuid, "C1.1") != start.pin
+              && identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_SUBJECT, "", "+3V3") != start.net,
+          "identity", "a part that is not fitted has the same one");
     check(run(items[3].source, NULL), "identity", error.message);
     first_uuid(uuid);
     board.index.footprints[1].source.uuid = board.index.footprints[0].source.uuid;
@@ -1032,6 +1061,7 @@ int main(int argc, char **argv)
     test_shared();
     test_other_value();
     test_incomplete();
+    test_not_fitted();
     test_identity();
     test_copper_identity(argv[1]);
     test_round();

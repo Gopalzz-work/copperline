@@ -66,7 +66,8 @@ typedef enum {
     CP_RC_PART_RELAY = 13,
     CP_RC_PART_VARISTOR = 14,
     CP_RC_PART_FUSE = 15,
-    CP_RC_PART_SWITCH = 16
+    CP_RC_PART_SWITCH = 16,
+    CP_RC_PART_NOT_FITTED = 17 /* A passive part with the mark "do not populate". */
 } CpRcPartClass;
 
 typedef enum {
@@ -143,7 +144,7 @@ typedef struct {
     uint32_t work[CP_RECOG_MAX_NETS];
     uint32_t more[CP_RECOG_MAX_NETS];
     uint32_t part_table[CP_RECOG_PART_TABLE]; /* By UUID: the part + 1, or 0. */
-    uint64_t part_identity[CP_RECOG_MAX_PARTS]; /* 0 if it is not known. */
+    uint64_t part_data[CP_RECOG_MAX_PARTS]; /* A hash, or 0 if it is not known. */
     uint64_t net_identity[CP_RECOG_MAX_NETS];
     CpRecogDraft draft;
     CpRecogSeen seen[CP_RECOG_SEEN];
@@ -162,7 +163,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
                   CpError *error);
 
 /* The identity of an object of an obligation: a hash of what it is in the
- * design. See CpOblObject. All callers use this function, because two methods
+ * design and of its nets. See CpOblObject. All callers use this function, because two methods
  * give two hashes. result must be from cp_recognise for the same board. Return
  * 0 for an object that is not on the board, for two parts with one UUID and for
  * a symbol. */

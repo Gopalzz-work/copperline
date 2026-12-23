@@ -374,7 +374,8 @@ static bool conducts(const CpRcCircuit *c, uint32_t part)
     char value[CP_NAME_CAP];
     uint64_t micro = 0U;
     CpRcPartClass type = cp_rc_class_of(c, part);
-    if (type == CP_RC_PART_CAPACITOR || type == CP_RC_PART_CONNECTOR) {
+    if (type == CP_RC_PART_CAPACITOR || type == CP_RC_PART_CONNECTOR
+        || type == CP_RC_PART_NOT_FITTED) {
         return false;
     }
     return (bool)(type != CP_RC_PART_RESISTOR || !cp_rc_part_value(c, part, value)

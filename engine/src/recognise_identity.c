@@ -23,12 +23,14 @@ static bool is_part_number(const CpRcCircuit *c, CpBoardText field)
                           || cp_rc_name_contains(name, "#"))));
 }
 
-static uint64_t identify_part(const CpRcCircuit *c, uint32_t part)
+/* The data of a part, without its nets. */
+static uint64_t hash_data(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     uint64_t hash = cp_board_hash_start();
     cp_rc_hash_text(c, &hash, fp->library_id);
     cp_rc_hash_text(c, &hash, fp->value);
+    cp_rc_hash_word(&hash, fp->attributes & (uint32_t)CP_BOARD_FOOTPRINT_DNP);
     for (uint32_t i = 0U; i < fp->label_count; ++i) {
         const CpBoardLabel *label = &c->board->labels[fp->first_label + i];
         if (label->name.len > 0U && is_part_number(c, label->name)) {
@@ -46,6 +48,60 @@ static uint64_t name_identity(const CpRcCircuit *c, uint32_t net)
     return not_zero(hash);
 }
 
+/* Add the data of a part to a hash. */
+static void hash_part_data(const CpRcCircuit *c, uint64_t *hash, uint32_t part)
+{
+    uint64_t data = c->r->part_data[part];
+    cp_rc_hash_word(hash, (uint32_t)(data & UINT32_MAX));
+    cp_rc_hash_word(hash, (uint32_t)(data >> 32U));
+}
+
+/* One pin with its net. */
+static uint64_t hash_pin(const CpRcCircuit *c, uint32_t pad)
+{
+    static const CpBoardText none = {0U, 0U};
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    uint64_t hash = cp_board_hash_start();
+    cp_rc_hash_text(c, &hash, item->number);
+    cp_rc_hash_text(c, &hash, item->net < c->board->net_count ? c->board->nets[item->net].name
+                                                               : none);
+    return hash;
+}
+
+/* The data of the part, and the pins with their nets in any order. */
+uint64_t cp_rc_part_identity(const CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint64_t sum = 0U;
+    if (c->r->part_data[part] == 0U) {
+        return 0U;
+    }
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        sum += hash_pin(c, fp->first_pad + i);
+    }
+    hash_part_data(c, &sum, part);
+    return not_zero(sum);
+}
+
+/* The data of the part and the net of the pin. More than one pad can have the
+ * number of the pin. */
+uint64_t cp_rc_pin_identity(const CpRcCircuit *c, uint32_t pad)
+{
+    uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+    if (part >= c->board->counts.footprints || c->r->part_data[part] == 0U) {
+        return 0U;
+    }
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint64_t sum = 0U;
+    for (uint32_t i = fp->first_pad; i < fp->first_pad + fp->pad_count; ++i) {
+        if (cp_board_text_equal(c->board, cp_rc_pad_of(c, i)->number, cp_rc_pad_of(c, pad)->number)) {
+            sum += hash_pin(c, i);
+        }
+    }
+    hash_part_data(c, &sum, part);
+    return not_zero(sum);
+}
+
 /* The name and the pins of a net. The order of the pins has no meaning. */
 static uint64_t identify_net(const CpRcCircuit *c, uint32_t net)
 {
@@ -53,15 +109,13 @@ static uint64_t identify_net(const CpRcCircuit *c, uint32_t net)
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
         const CpBoardPad *pad = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i));
-        uint64_t part = pad->footprint == CP_BOARD_NONE ? 0U : c->r->part_identity[pad->footprint];
-        if (part == 0U) {
+        if (pad->footprint == CP_BOARD_NONE || c->r->part_data[pad->footprint] == 0U) {
             return 0U;
         }
         uint64_t hash = cp_board_hash_start();
         cp_rc_hash_text(c, &hash, cp_rc_part_of(c, pad->footprint)->source.uuid);
         cp_rc_hash_text(c, &hash, pad->number);
-        cp_rc_hash_word(&hash, (uint32_t)(part & UINT32_MAX));
-        cp_rc_hash_word(&hash, (uint32_t)(part >> 32U));
+        hash_part_data(c, &hash, pad->footprint);
         sum += hash;
     }
     return not_zero(sum);
@@ -121,10 +175,10 @@ void cp_rc_circuit_identify(CpRcCircuit *c)
         CpBoardText uuid = cp_rc_part_of(c, part)->source.uuid;
         uint32_t *place = uuid.len == 0U ? NULL
             : uuid_place(c, c->board->text + uuid.start, (size_t)uuid.len);
-        c->r->part_identity[part] = place == NULL ? 0U : identify_part(c, part);
+        c->r->part_data[part] = place == NULL ? 0U : hash_data(c, part);
         if (place != NULL && *place != 0U) {
-            c->r->part_identity[*place - 1U] = 0U;
-            c->r->part_identity[part] = 0U;
+            c->r->part_data[*place - 1U] = 0U;
+            c->r->part_data[part] = 0U;
         } else if (place != NULL) {
             *place = part + 1U;
         }
@@ -159,12 +213,15 @@ static uint64_t object_identity(const CpRcCircuit *c, const CpOblObject *object)
         uint32_t net = cp_board_net_find(c->board, object->name);
         return net < c->board->net_count ? cp_rc_net_identity(c, net, object->role) : 0U;
     }
-    if (object->kind == CP_OBL_OBJECT_PART || object->kind == CP_OBL_OBJECT_PIN) {
+    if (object->kind == CP_OBL_OBJECT_PART) {
         uint32_t part = cp_rc_part_by_uuid(c, object->uuid);
-        bool there = (bool)(part != CP_BOARD_NONE
-                            && (object->kind == CP_OBL_OBJECT_PART
-                                || cp_board_pad_find(c->board, part, object->pin, 0U) != CP_BOARD_NONE));
-        return there ? c->r->part_identity[part] : 0U;
+        return part == CP_BOARD_NONE ? 0U : cp_rc_part_identity(c, part);
+    }
+    if (object->kind == CP_OBL_OBJECT_PIN) {
+        uint32_t part = cp_rc_part_by_uuid(c, object->uuid);
+        uint32_t pad = part == CP_BOARD_NONE ? CP_BOARD_NONE
+            : cp_board_pad_find(c->board, part, object->pin, 0U);
+        return pad == CP_BOARD_NONE ? 0U : cp_rc_pin_identity(c, pad);
     }
     if (object->kind == CP_OBL_OBJECT_ZONE || object->kind == CP_OBL_OBJECT_TRACK
         || object->kind == CP_OBL_OBJECT_VIA) {

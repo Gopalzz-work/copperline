@@ -245,11 +245,26 @@ static void count_pads(CpRcCircuit *c)
     examined->nets = c->board->net_count;
 }
 
+/* A passive part that is not fitted does not connect its nets. An IC or a
+ * connector that is not fitted keeps its obligations, because the layout must be
+ * correct if somebody fits it later. */
+static bool is_passive(CpRcPartClass type)
+{
+    return (bool)(type == CP_RC_PART_RESISTOR || type == CP_RC_PART_CAPACITOR
+                  || type == CP_RC_PART_INDUCTOR || type == CP_RC_PART_BEAD
+                  || type == CP_RC_PART_DIODE);
+}
+
 void cp_rc_circuit_classify(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
         CpRecogPart *item = &c->r->parts[part];
         item->type = classify_part(c, part);
+        bool fitted = (bool)((cp_rc_part_of(c, part)->attributes
+                              & (uint32_t)CP_BOARD_FOOTPRINT_DNP) == 0U);
+        if (!fitted && is_passive(item->type)) {
+            item->type = CP_RC_PART_NOT_FITTED;
+        }
         bool joins = find_ends(c, part, item->ends);
         if (joins && item->type == CP_RC_PART_OTHER) {
             c->r->examined.parts_unknown++;
@@ -264,7 +279,7 @@ const char *cp_rc_part_class_name(CpRcPartClass type)
     static const char *const names[] = {
         "other", "ic", "resistor", "capacitor", "inductor", "ferrite_bead", "diode", "led",
         "transistor", "crystal", "connector", "choke", "transformer", "relay", "varistor",
-        "fuse", "switch"
+        "fuse", "switch", "not_fitted"
     };
     size_t at = (size_t)type;
     return at < sizeof names / sizeof names[0] ? names[at] : "other";
