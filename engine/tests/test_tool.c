@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../src/board.h"
 #include "../src/board_args.h"
 #include "../src/board_request.h"
 #include "../src/command_storage.h"
@@ -16,6 +17,7 @@
 #include "../src/tool_run.h"
 #include "../src/tool_server.h"
 #include "../src/tool_table.h"
+#include "../src/view_canvas.h"
 #include "../src/view_report.h"
 
 /* The tools of the parts in the MCP server, with scripted streams and a
@@ -654,6 +656,53 @@ static void test_stopped(void)
           "stopped", "IDs");
 }
 
+/* The reader of a board and the drawing stop too. */
+static void test_long_loops(void)
+{
+    static char text[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static CpCanvas canvas; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    CpBoardInfo info;
+    CpError error;
+    static const char start[] = "(kicad_pcb (version 20260206) (generator \"pcbnew\") ";
+    memcpy(text, start, sizeof start - 1U);
+    text[sizeof start - 1U] = ' ';
+    for (size_t i = sizeof start; i < sizeof text; ++i) {
+        static const char item[] = "(net 1 \"\") ";
+        text[i] = item[(i - sizeof start) % (sizeof item - 1U)];
+    }
+    cp_platform_set_interrupt(stop, NULL);
+    check(!cp_board_read(text, sizeof text, NULL, &info, &error)
+          && strstr(error.message, "The read was stopped.") != NULL, "stopped", "the reader");
+    canvas.work = 0U;
+    cp_canvas_add_work(&canvas, 1U);
+    check(!cp_canvas_too_much_work(&canvas), "stopped", "a small amount of work");
+    cp_canvas_add_work(&canvas, 50000000U);
+    check(cp_canvas_too_much_work(&canvas), "stopped", "the drawing");
+    cp_platform_set_interrupt(NULL, NULL);
+}
+
+static void test_long_texts(void)
+{
+    static char text[8192]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char out[8192]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static const size_t lengths[] = {0U, 1023U, 1024U, 1025U, 4095U, 4096U, 4097U, 5000U};
+    for (size_t i = 0U; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        CpSink sink;
+        CpBoardJson json;
+        bool whole = lengths[i] <= 4096U;
+        size_t kept = whole ? lengths[i] : 4096U;
+        memset(text, 'x', sizeof text);
+        text[lengths[i]] = '\0';
+        cp_sink_buffer(&sink, out, sizeof out);
+        cp_board_json_init(&json, &sink);
+        cp_board_json_string(&json, text);
+        check(sink.len == kept + (whole ? 2U : 5U) && json.bytes == sink.len
+              && memcmp(&out[1], text, kept) == 0
+              && memcmp(&out[kept + 1U], whole ? "\"" : "...\"", whole ? 1U : 4U) == 0,
+              "long texts", "complete or marked");
+    }
+}
+
 static void test_board_arguments(void)
 {
     char path[CP_PATH_CAP];
@@ -695,6 +744,8 @@ int main(int argc, char **argv)
     test_refusals();
     test_findings();
     test_stopped();
+    test_long_loops();
+    test_long_texts();
     test_board_arguments();
     if (failures != 0) {
         return 1;

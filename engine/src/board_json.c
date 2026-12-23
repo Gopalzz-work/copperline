@@ -41,11 +41,14 @@ void cp_board_json_string(CpBoardJson *json, const char *text)
     while (len < (size_t)TEXT_MAX && text[len] != '\0') {
         len++;
     }
+    /* No field of a board report is longer. If one is, its end is visible. */
+    const char *end = text[len] == '\0' ? "" : "...";
     put_char(json, '"');
     for (size_t at = 0U; at < len && used > 0U; at += used) {
         used = cp_json_char(&text[at], len - at, part);
         cp_board_json_raw(json, part);
     }
+    cp_board_json_raw(json, end);
     put_char(json, '"');
 }
 
