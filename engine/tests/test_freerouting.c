@@ -371,7 +371,7 @@ static void test_real_classes(int32_t width)
             at.x = MM(21);
             at.y = MM(16);
         }
-        CpDsnPad pad = {pad_nets[i], at, i, 1U};
+        CpDsnPad pad = {pad_nets[i], at, i, 1U, 0};
         CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}};
         CpDsnComponent part = {i, 1U};
         for (uint32_t k = 0U; k < 4U; ++k) {
@@ -384,7 +384,7 @@ static void test_real_classes(int32_t width)
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
-    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true};
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,

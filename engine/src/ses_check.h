@@ -50,7 +50,11 @@ typedef struct {
  * are from the copper, not from the report of the router. The outline of a zone
  * counts as connected copper. by_zones is the number of connections that only a
  * zone makes. A slot, or a zone of a different net, can cut a zone. So KiCad
- * must confirm these connections after it fills the zones again. */
+ * must confirm these connections after it fills the zones again.
+ *
+ * outside is the number of tracks and vias that are not used, because they leave
+ * the board outline or enter a hole. They have added = false, and the counts are
+ * without them. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -59,6 +63,7 @@ typedef struct {
     uint32_t by_zones;
     uint32_t nets;
     uint32_t skipped_nets;
+    uint32_t outside;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused
@@ -71,7 +76,6 @@ typedef struct {
  *   - uses a layer without routing (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
  *     session_width), and the net has no unlocked via or track like it,
- *   - leaves the board outline (session_outline),
  *   - goes through an area without tracks or vias (session_keepout).
  * The last rules are not for an unlocked track or via that stays at its place.
  * A locked track that has no length on the grid can be missing: the router

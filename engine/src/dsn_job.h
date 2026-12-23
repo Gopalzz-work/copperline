@@ -68,12 +68,14 @@ typedef struct {
 
 /* A pad with copper. All its shapes are one piece for the connections. On each
  * layer with copper of the pad, the position must be in one of the shapes. net
- * is CP_BOARD_NONE for a pad without a net. */
+ * is CP_BOARD_NONE for a pad without a net. clearance is for a pad that needs more
+ * than its net class, and 0 for all others. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
     uint32_t first_copper;
     uint32_t copper_count;
+    int32_t clearance;
 } CpDsnPad;
 
 /* The copper of a pad on the layers of the set, in its place on the board. */
@@ -100,12 +102,14 @@ typedef struct {
     bool locked;
 } CpDsnVia;
 
-/* An area without new tracks, vias or both. */
+/* An area without new tracks, vias or both. New copper has the clearance of its
+ * net class to the area, or clearance if that is larger. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;
     bool tracks;
     bool vias;
+    int32_t clearance;
 } CpDsnKeepout;
 
 /* A closed line of the board outline, or of a hole in the board. */

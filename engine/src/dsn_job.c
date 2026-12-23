@@ -158,7 +158,8 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
 {
     if ((pad->net != CP_BOARD_NONE && !net_ok(job, pad->net))
         || !point_ok(job, pad->position) || pad->copper_count == 0U
-        || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)) {
+        || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)
+        || !length_ok(pad->clearance)) {
         return false;
     }
     return true;
@@ -244,20 +245,45 @@ static bool lock_ok(const CpDsnJob *job, uint32_t net, bool locked)
                   && (locked || job->classes[job->nets[net].net_class].routed));
 }
 
+/* The box of the board outline. */
+static CpBoardBox outline_box(const CpDsnJob *job)
+{
+    CpBoardBox box = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        for (uint32_t k = 0U; k < job->contours[i].point_count; ++k) {
+            CpBoardPoint point = job->points[job->contours[i].first_point + k];
+            box.min.x = point.x < box.min.x ? point.x : box.min.x;
+            box.min.y = point.y < box.min.y ? point.y : box.min.y;
+            box.max.x = point.x > box.max.x ? point.x : box.max.x;
+            box.max.y = point.y > box.max.y ? point.y : box.max.y;
+        }
+    }
+    return box;
+}
+
+/* Freerouting ignores a track that has an end beyond the box of the outline. Then
+ * a locked track is not in its session. */
+static bool place_ok(const CpDsnJob *job, const CpBoardBox *box, CpBoardPoint point)
+{
+    return (bool)(point_ok(job, point) && point.x >= box->min.x && point.x <= box->max.x
+                  && point.y >= box->min.y && point.y <= box->max.y);
+}
+
 static bool tracks_ok(const CpDsnJob *job)
 {
+    const CpBoardBox box = outline_box(job);
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
         const CpDsnWire *wire = &job->wires[i];
         if (!lock_ok(job, wire->net, wire->locked) || !width_ok(wire->width)
             || wire->layer >= job->layer_count
-            || !point_ok(job, wire->ends[0]) || !point_ok(job, wire->ends[1])) {
+            || !place_ok(job, &box, wire->ends[0]) || !place_ok(job, &box, wire->ends[1])) {
             return false;
         }
     }
     for (uint32_t i = 0U; i < job->via_count; ++i) {
         const CpDsnVia *via = &job->vias[i];
         if (!lock_ok(job, via->net, via->locked) || via->type >= job->via_type_count
-            || !point_ok(job, via->position)) {
+            || !place_ok(job, &box, via->position)) {
             return false;
         }
     }
@@ -269,7 +295,7 @@ static bool areas_ok(const CpDsnJob *job)
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
         const CpDsnKeepout *area = &job->keepouts[i];
         if (!layers_ok(job, &area->layers) || !shape_ok(job, &area->shape)
-            || (!area->tracks && !area->vias)) {
+            || (!area->tracks && !area->vias) || !length_ok(area->clearance)) {
             return false;
         }
     }

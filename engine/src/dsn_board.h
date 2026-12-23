@@ -17,8 +17,8 @@
  *
  * The job is accepted by cp_dsn_job_check. It never permits copper that the
  * board or the net classes forbid, but it can forbid more. It does not know the
- * custom rules (.kicad_dru), the clearance values of single pads and
- * footprints, and the layer "Margin". Thus always check the routed board with
+ * custom rules (.kicad_dru), the layer "Margin", the openings of the solder mask
+ * and the distance between two new holes. Thus always check the routed board with
  * KiCad. */
 
 /* The reason that the router gets a net or not. The router never gets a net
@@ -31,7 +31,8 @@ typedef enum {
     CP_DSN_NET_DRAWN = 2,
     /* A footprint connects this net to another net. */
     CP_DSN_NET_TIED = 3,
-    /* A pad of the net has no position that the router can use. */
+    /* A pad of the net has no position that the router can use, or a locked track
+     * or via of the net is outside the board. */
     CP_DSN_NET_PAD = 4,
     /* The last net of the job: the tracks and vias without a net. */
     CP_DSN_NET_NONE = 5
@@ -50,7 +51,7 @@ typedef struct {
 } CpDsnBoardRequest;
 
 /* The caller gives the memory. It must be aligned for a pointer. The arrays of
- * the job are in it. A board with 5,000 pads needs about 8 MiB. */
+ * the job are in it. A board with 5,000 pads needs about 6 MiB. */
 typedef struct {
     void *bytes;
     size_t size;

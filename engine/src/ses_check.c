@@ -434,10 +434,13 @@ static bool mark_added(const Check *check)
     return true;
 }
 
-static bool outside(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
+/* Freerouting can put copper over the edge near a pad at the edge, or in a zone that
+ * is larger than the board. That copper is not used. */
+static void leave_out(const Check *check, bool *added, uint32_t *count)
 {
-    return refuse_at(check, line, net, "session_outline",
-        "The router session has copper outside the board outline.");
+    *added = false;
+    *count -= 1U;
+    check->result->outside++;
 }
 
 static bool foreign_net(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
@@ -496,7 +499,7 @@ static bool old_via(const Check *check, const CpSesVia *via, bool *same_place)
     return found;
 }
 
-static bool check_wire(const Check *check, const CpSesWire *wire)
+static bool check_wire(const Check *check, CpSesWire *wire)
 {
     const CpDsnJob *job = check->job;
     const CpDsnClass *rule = &job->classes[job->nets[wire->net].net_class];
@@ -520,10 +523,13 @@ static bool check_wire(const Check *check, const CpSesWire *wire)
     if (in_keepout(check, &shape, &layers, FOR_TRACKS)) {
         return kept_out(check, wire->line, wire->net);
     }
-    return cp_ses_on_board(check->job, &shape) ? true : outside(check, wire->line, wire->net);
+    if (!cp_ses_on_board(check->job, &shape)) {
+        leave_out(check, &wire->added, &check->result->wires);
+    }
+    return true;
 }
 
-static bool check_via(const Check *check, const CpSesVia *via)
+static bool check_via(const Check *check, CpSesVia *via)
 {
     const CpDsnJob *job = check->job;
     const CpDsnClass *rule = &job->classes[job->nets[via->net].net_class];
@@ -543,19 +549,22 @@ static bool check_via(const Check *check, const CpSesVia *via)
     if (in_keepout(check, &shape, &type->layers, FOR_VIAS)) {
         return kept_out(check, via->line, via->net);
     }
-    return cp_ses_on_board(check->job, &shape) ? true : outside(check, via->line, via->net);
+    if (!cp_ses_on_board(check->job, &shape)) {
+        leave_out(check, &via->added, &check->result->vias);
+    }
+    return true;
 }
 
 static bool check_added(const Check *check)
 {
     for (uint32_t i = 0U; i < check->session->wire_count; ++i) {
-        const CpSesWire *wire = &check->session->wires[i];
+        CpSesWire *wire = &check->session->wires[i];
         if (wire->added && !check_wire(check, wire)) {
             return false;
         }
     }
     for (uint32_t i = 0U; i < check->session->via_count; ++i) {
-        const CpSesVia *via = &check->session->vias[i];
+        CpSesVia *via = &check->session->vias[i];
         if (via->added && !check_via(check, via)) {
             return false;
         }
@@ -868,7 +877,7 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
     *check->result = empty;
     if (fits(check)) {
         count_nets(check);
