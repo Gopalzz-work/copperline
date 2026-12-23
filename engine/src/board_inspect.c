@@ -29,7 +29,7 @@ static bool out_found(CpBoardReply *reply, bool found)
 static bool without_copper(const CpBoardIndex *index, uint32_t pad)
 {
     const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
-    if (index->missing_layers > 0U) {
+    if (index->missing_layers > 0U || index->copper_count == 0U) {
         return false;
     }
     for (uint32_t i = 0U; i < index->copper_count; ++i) {

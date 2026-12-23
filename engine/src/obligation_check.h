@@ -20,7 +20,8 @@ enum {
     CP_OBL_FINDING_CAP = 16384
 };
 
-/* Give the measurement of one obligation, or NULL if no checker measured it.
+/* Give the measurement of one obligation, or NULL if this version has no checker
+ * for it. A checker that did not run for another reason must not give NULL.
  * The result must stay valid until the next call. */
 typedef const CpOblMeasurement *(*CpOblMeasure)(void *context, const CpOblSet *set,
                                                 const CpObligation *item);
