@@ -952,11 +952,11 @@ static void test_diode_names(void)
         {"D1", "STPS3L60", false}, {"D1", "US1M", false}, {"D1", "BYV27-200", false}, {"D1", "SBR3U60", false}
     };
     static char source[LINES_CAP];
-    const char *board = find_case("a switch for a load with an output diode and a filter is not a certain converter")->board;
-    const char *diode = strstr(board, "D1|D_SMB|B360A");
+    const char *circuit = find_case("a switch for a load with an output diode and a filter is not a certain converter")->board;
+    const char *diode = strstr(circuit, "D1|D_SMB|B360A");
     check(diode != NULL, "diode names", "the circuit has no diode");
     for (size_t i = 0U; diode != NULL && i < sizeof items / sizeof items[0]; ++i) {
-        (void)snprintf(source, sizeof source, "%.*s%s|D_SMF|%s%s", (int)(diode - board), board,
+        (void)snprintf(source, sizeof source, "%.*s%s|D_SMF|%s%s", (int)(diode - circuit), circuit,
                        items[i].reference, items[i].value, strchr(diode, '\n'));
         check(run(source, NULL) && has_kind(CP_RECOG_CONVERTER) == !items[i].limits, "diode names",
               items[i].value);
