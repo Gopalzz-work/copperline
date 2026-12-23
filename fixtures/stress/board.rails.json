@@ -1,0 +1,491 @@
+{
+  "schema": "copperline.rail-model.v1",
+  "plan": "board.plan.json",
+  "requirements": "requirements.json",
+  "cases": ["nominal", "worst_case"],
+  "rails": [
+    {
+      "net": "VIN",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:971e374d0cbf5f72"}
+    },
+    {
+      "net": "V5",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:0af470fd3f0ccc3d"}
+    },
+    {
+      "net": "V3V3",
+      "return": "GND",
+      "requirements": ["PWR-01"],
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:ad9d3f663a3c1080"}
+    },
+    {
+      "net": "V3V3A",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:93a7b01393cc44aa"}
+    }
+  ],
+  "returns": [
+    {
+      "net": "GND",
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Connector page 2: one contact of 1 A"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:11cc3188f16b26ef"}
+    }
+  ],
+  "sources": [
+    {
+      "id": "adapter",
+      "component": "c_j1",
+      "kind": "external",
+      "pins": ["1"],
+      "voltage": [
+        {"cases": ["nominal"], "value": 5, "unit": "V", "evidence": "Adapter note, revision A"},
+        {
+          "cases": ["worst_case"],
+          "min": 4.75,
+          "max": 5.25,
+          "unit": "V",
+          "evidence": "Adapter note, revision A"
+        }
+      ],
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Adapter note, revision A"
+      },
+      "evidence": "Adapter note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:918bcd8c3e43d816"}
+    },
+    {
+      "id": "polarity",
+      "component": "c_q1",
+      "kind": "pass",
+      "pins": ["3"],
+      "input_pins": ["1"],
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 50,
+        "unit": "mV",
+        "evidence": "Transistor page 2: 0.1 ohm at 500 mA"
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Transistor page 1"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Transistor page 1"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "min": 1000,
+        "unit": "mA",
+        "evidence": "Transistor page 1"
+      },
+      "evidence": "Transistor page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:ecef78da85347cec"}
+    },
+    {
+      "id": "ldo",
+      "component": "c_u1",
+      "kind": "linear",
+      "pins": ["3"],
+      "input_pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "input voltage", "conditions": "full load"}
+      },
+      "voltage": [
+        {
+          "cases": ["nominal"],
+          "min": 3.2,
+          "max": 3.4,
+          "unit": "V",
+          "evidence": "Divider calculation of README.md"
+        },
+        {
+          "cases": ["worst_case"],
+          "min": 3.15,
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Divider calculation of README.md"
+        }
+      ],
+      "dropout": {"cases": ["nominal", "worst_case"], "max": 300, "unit": "mV", "evidence": "Regulator page 4"},
+      "quiescent": {"cases": ["nominal", "worst_case"], "max": 5, "unit": "mA", "evidence": "Regulator page 3"},
+      "continuous": {"cases": ["nominal", "worst_case"], "min": 300, "unit": "mA", "evidence": "Regulator page 3"},
+      "startup": {"cases": ["nominal", "worst_case"], "min": 350, "unit": "mA", "evidence": "Regulator page 3"},
+      "peak": {"cases": ["nominal", "worst_case"], "min": 350, "unit": "mA", "evidence": "Regulator page 3"},
+      "evidence": "Regulator page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:da4f9c0f26c921f9"}
+    },
+    {
+      "id": "filter",
+      "component": "c_fb1",
+      "kind": "pass",
+      "pins": ["2"],
+      "input_pins": ["1"],
+      "drop": {"cases": ["nominal", "worst_case"], "max": 20, "unit": "mV", "evidence": "Ferrite page 1"},
+      "continuous": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "startup": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "peak": {"cases": ["nominal", "worst_case"], "min": 200, "unit": "mA", "evidence": "Ferrite page 1"},
+      "evidence": "Ferrite page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:b8457f755a5214ea"}
+    }
+  ],
+  "loads": [
+    {
+      "id": "controller",
+      "components": ["c_u2"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 80,
+        "unit": "mA",
+        "evidence": "Controller page 22"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 100,
+        "unit": "mA",
+        "evidence": "Controller page 22"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 120,
+        "unit": "mA",
+        "evidence": "Controller page 22"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:e73f31cc75cb588b"}
+    },
+    {
+      "id": "sensor",
+      "components": ["c_u3"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+      },
+      "continuous": {"cases": ["nominal", "worst_case"], "max": 10, "unit": "mA", "evidence": "Sensor page 6"},
+      "startup": {"cases": ["nominal", "worst_case"], "max": 15, "unit": "mA", "evidence": "Sensor page 6"},
+      "peak": {"cases": ["nominal", "worst_case"], "max": 20, "unit": "mA", "evidence": "Sensor page 6"},
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:8df53a4bc8a3cec1"}
+    },
+    {
+      "id": "driver",
+      "components": ["c_u4"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+      },
+      "continuous": {"cases": ["nominal", "worst_case"], "max": 100, "unit": "mA", "evidence": "Driver page 3"},
+      "startup": {"cases": ["nominal", "worst_case"], "max": 100, "unit": "mA", "evidence": "Driver page 3"},
+      "peak": {"cases": ["nominal", "worst_case"], "max": 100, "unit": "mA", "evidence": "Driver page 3"},
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:c6fb5d21ba617c53"}
+    },
+    {
+      "id": "bleeder",
+      "components": ["c_r4"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 18,
+        "unit": "mA",
+        "evidence": "5.25 V across 297 ohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 18,
+        "unit": "mA",
+        "evidence": "5.25 V across 297 ohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 18,
+        "unit": "mA",
+        "evidence": "5.25 V across 297 ohm, rounded up"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:32aed1e96ed6e200"}
+    },
+    {
+      "id": "network",
+      "components": ["c_r1"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.1,
+        "unit": "mA",
+        "evidence": "3.45 V across 43 kohm, rounded up"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:58ff4c4745f7b829"}
+    },
+    {
+      "id": "pull-up",
+      "components": ["c_r3"],
+      "pins": ["1"],
+      "supply": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"parameter": "working voltage", "conditions": "any"}
+      },
+      "continuous": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "startup": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "peak": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "mA",
+        "evidence": "3.45 V across 10 kohm, rounded up"
+      },
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:9da4137008e404d3"}
+    },
+    {
+      "id": "passive",
+      "components": ["c_c1", "c_c2", "c_d1"],
+      "pins": ["1"],
+      "no_load": "These parts take no steady current",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:d26dc6abffe2f645"}
+    }
+  ],
+  "interfaces": [
+    {
+      "net": "HOST_TX",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:356a81b278455aa5"}
+    },
+    {
+      "net": "IRQ",
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:4169d819b343e12c"}
+    }
+  ],
+  "ports": [
+    {
+      "id": "host-tx",
+      "components": ["c_j1"],
+      "pins": ["3"],
+      "role": "output",
+      "voh": {
+        "cases": ["nominal", "worst_case"],
+        "min": 2.8,
+        "max": 3.4,
+        "unit": "V",
+        "evidence": "Interface note, revision A"
+      },
+      "vol": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.4,
+        "unit": "V",
+        "evidence": "Interface note, revision A"
+      },
+      "evidence": "Interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:d6192539b38598ef"}
+    },
+    {
+      "id": "controller-rx",
+      "components": ["c_u2"],
+      "pins": ["3"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:13977a076be2d2aa"}
+    },
+    {
+      "id": "controller-irq",
+      "components": ["c_u2"],
+      "pins": ["4"],
+      "role": "input",
+      "supply_pin": "1",
+      "vih": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.7,
+        "min": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "vil": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 0.3,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "of_supply": 1,
+        "max": 0.3,
+        "unit": "V",
+        "evidence": "Controller page 21"
+      },
+      "unpowered_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Controller page 21: tolerant input without supply"
+      },
+      "evidence": "Controller page 21",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:8c9a8def23ac9786"}
+    },
+    {
+      "id": "sensor-int",
+      "components": ["c_u3"],
+      "pins": ["3"],
+      "role": "open_drain",
+      "supply_pin": "1",
+      "vol": {"cases": ["nominal", "worst_case"], "max": 0.4, "unit": "V", "evidence": "Sensor page 6"},
+      "input_max": {
+        "cases": ["nominal", "worst_case"],
+        "max": 3.6,
+        "unit": "V",
+        "evidence": "Sensor page 6: 3.6 V tolerant output"
+      },
+      "unpowered_max": {"cases": ["nominal", "worst_case"], "max": 3.6, "unit": "V", "evidence": "Sensor page 6"},
+      "evidence": "Sensor page 6",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:130b984af0b63e2a"}
+    },
+    {
+      "id": "irq-pull-up",
+      "components": ["c_r3"],
+      "pins": ["2"],
+      "role": "pull_up",
+      "supply_pin": "1",
+      "drop": {
+        "cases": ["nominal", "worst_case"],
+        "max": 0.05,
+        "unit": "V",
+        "evidence": "Leakage of 5 uA across 10 kohm"
+      },
+      "evidence": "Schematic note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:75dab6a87216a5c7"}
+    }
+  ],
+  "connectors": [
+    {
+      "component": "c_j1",
+      "mating_part": "Adapter and host cable, synthetic",
+      "contacts": [
+        {"pin": "1", "net": "VIN", "role": "power_in", "mate_pin": "1", "mate_role": "power_out"},
+        {"pin": "2", "net": "GND", "role": "return", "mate_pin": "2", "mate_role": "return"},
+        {
+          "pin": "3",
+          "net": "HOST_TX",
+          "role": "signal_in",
+          "mate_pin": "3",
+          "mate_role": "signal_out"
+        }
+      ],
+      "evidence": "Connector page 1 and interface note, revision A",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:3c38d0e5254fe914"}
+    }
+  ],
+  "out_of_scope": [
+    {
+      "check": "sequence",
+      "reason": "No part of this board needs a sequence",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:44234415cd123868"}
+    }
+  ]
+}

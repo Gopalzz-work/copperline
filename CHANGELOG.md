@@ -39,6 +39,7 @@
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
 - Added the read-only, offline `copperline check rails <model.json>` command and the MCP tool `check_rails`. They join the circuit, the requirements and the part records with a reviewed rail model, and they check current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences for each operating case. Each result has its margin, limiting pin, requirements, assumptions and inputs. A missing, unreviewed or stale statement does not pass, and an absolute maximum never replaces an operating limit. [Issue #18](https://github.com/Gopalzz-work/copperline/issues/18).
+- Added the read-only, offline `copperline check stress <model.json>` command. It compares the voltage, current, loss and temperature of each part with its derated limits, calculates resistor network tolerances, and follows open, short, reverse-input, surge and ESD faults to each pin that they reach. The report separates what the calculation shows from missing statements and necessary physical tests. A loss below a nominal rating without thermal data does not pass. [Issue #19](https://github.com/Gopalzz-work/copperline/issues/19).
 
 ### Changed
 

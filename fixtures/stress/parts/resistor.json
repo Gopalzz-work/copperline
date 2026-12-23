@@ -1,0 +1,83 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS-R-0603",
+  "source": {
+    "title": "Copperline synthetic thick-film resistor, not a data sheet",
+    "locator": "docs/stress-check.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000005709"
+  },
+  "package": {
+    "name": "TEST-2",
+    "terminal_count": 2,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "two_terminal",
+    "evidence": "Page 9"
+  },
+  "libraries": {"symbols": "10.0.8", "footprints": "10.0.8"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:resistor",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 8",
+  "pins": [
+    {
+      "number": "1",
+      "function": "1",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "2",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "power",
+        "conditions": "ambient up to 70 degC",
+        "max": 125,
+        "unit": "mW",
+        "evidence": "Page 1, table 1"
+      },
+      {
+        "parameter": "working voltage",
+        "conditions": "any",
+        "min": -50,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Page 1, table 1"
+      },
+      {
+        "parameter": "ambient temperature",
+        "conditions": "derated",
+        "min": -55,
+        "max": 155,
+        "unit": "degC",
+        "evidence": "Page 1, table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "storage temperature",
+        "conditions": "any",
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}

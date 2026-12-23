@@ -1,0 +1,76 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS-C-0603",
+  "source": {
+    "title": "Copperline synthetic ceramic capacitor, not a data sheet",
+    "locator": "docs/stress-check.md",
+    "revision": "A",
+    "sha256": "000000000000000000000000000000000000000000000000000000000000570a"
+  },
+  "package": {
+    "name": "TEST-2",
+    "terminal_count": 2,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "two_terminal",
+    "evidence": "Page 9"
+  },
+  "libraries": {"symbols": "10.0.8", "footprints": "10.0.8"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:capacitor",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 8",
+  "pins": [
+    {
+      "number": "1",
+      "function": "1",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "2",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "rated voltage",
+        "conditions": "up to 125 degC",
+        "min": -16,
+        "max": 16,
+        "unit": "V",
+        "evidence": "Page 1"
+      },
+      {
+        "parameter": "ambient temperature",
+        "conditions": "rated voltage",
+        "min": -55,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "storage temperature",
+        "conditions": "any",
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}

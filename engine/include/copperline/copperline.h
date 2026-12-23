@@ -9,6 +9,8 @@
 #define COPPERLINE_PART_SCHEMA "copperline.part.v1"
 #define COPPERLINE_RAIL_MODEL_SCHEMA "copperline.rail-model.v1"
 #define COPPERLINE_RAIL_REPORT_SCHEMA "copperline.rail-check.v1"
+#define COPPERLINE_STRESS_MODEL_SCHEMA "copperline.stress-model.v1"
+#define COPPERLINE_STRESS_REPORT_SCHEMA "copperline.stress-check.v1"
 
 /* Run the command line entry point. Returns the process exit code. */
 int copperline_main(int argc, char **argv);

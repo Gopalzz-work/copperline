@@ -1,0 +1,77 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS-CON-3",
+  "source": {
+    "title": "Copperline synthetic connector, not a data sheet",
+    "locator": "docs/stress-check.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000005700"
+  },
+  "package": {
+    "name": "TEST-3",
+    "terminal_count": 3,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "other",
+    "evidence": "Page 9"
+  },
+  "libraries": {"symbols": "10.0.8", "footprints": "10.0.8"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:connector",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 8",
+  "pins": [
+    {
+      "number": "1",
+      "function": "VIN",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "GND",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    },
+    {
+      "number": "3",
+      "function": "TX",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["3"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "contact current",
+        "conditions": "85 degC",
+        "max": 1,
+        "unit": "A",
+        "evidence": "Page 2"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "storage temperature",
+        "conditions": "any",
+        "max": 150,
+        "unit": "degC",
+        "evidence": "Page 1"
+      }
+    ]
+  }
+}
