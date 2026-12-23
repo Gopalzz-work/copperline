@@ -76,6 +76,7 @@ static bool add_row(CpReview *review, size_t requirement, size_t point, // NOLIN
         return false;
     }
     CpReviewRow *row = &review->rows[review->row_count];
+    cp_zero_bytes(row, sizeof *row);
     row->requirement = requirement;
     row->point = source->cases[point].point;
     row->method = method;

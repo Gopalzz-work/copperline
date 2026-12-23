@@ -357,8 +357,13 @@ static bool hash_inputs(CpReview *review)
 
 static void reset(CpReview *review)
 {
-    /* The entries of the history are large, and its reader sets them. */
-    cp_zero_bytes(review, offsetof(CpReview, log));
+    /* The rows and the entries of the history are large. The code that adds one
+     * of them sets it. */
+    cp_zero_bytes(review, offsetof(CpReview, rows));
+    review->row_count = 0U;
+    cp_zero_bytes(review->items, sizeof review->items);
+    review->item_count = 0U;
+    review->manifest[0] = '\0';
     review->log.count = 0U;
     review->log.damaged = false;
     review->log.problem[0] = '\0';

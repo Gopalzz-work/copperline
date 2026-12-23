@@ -234,8 +234,6 @@ static void make_long(CpCheck *work, const LongSummary *item)
     static const char first[] = "The comparison is not complete, so the upgrade stays blocked. ";
     static CpUpgradeRequest request;
     CpText text;
-    cp_zero_bytes(&upgrade, sizeof upgrade);
-    cp_zero_bytes(work, sizeof *work);
     request.project = "amp";
     upgrade.request = &request;
     upgrade.check = work;
@@ -251,23 +249,18 @@ static void make_long(CpCheck *work, const LongSummary *item)
     for (size_t i = 0U; i < item->fill; ++i) {
         cp_text_char(&text, 'x');
     }
-    if (item->untested) {
-        upgrade.tools.candidate_count = 1U;
-        (void)cp_copy(upgrade.tools.candidates[0].version,
-                      sizeof upgrade.tools.candidates[0].version, version);
-    } else {
-        upgrade.untested_index = 1U;
-    }
+    upgrade.tools.candidate_count = item->untested ? 1U : 0U;
+    upgrade.untested_index = item->untested ? 0U : 1U;
+    (void)cp_copy(upgrade.tools.candidates[0].version,
+                  sizeof upgrade.tools.candidates[0].version, version);
     upgrade.affected.review_count = 1U;
     upgrade.affected.reviews[0].decisions[CP_EFFECT_OBSOLETE] =
         (size_t)item->decisions;
     upgrade.affected.reviews[0].decisions[CP_EFFECT_CURRENT_AGAIN] =
         (size_t)item->decisions;
-    if (item->unknown) {
-        (void)cp_copy(upgrade.affected.reviews[0].problem,
-                      sizeof upgrade.affected.reviews[0].problem,
-                      "history_damaged");
-    }
+    (void)cp_copy(upgrade.affected.reviews[0].problem,
+                  sizeof upgrade.affected.reviews[0].problem,
+                  item->unknown ? "history_damaged" : "");
 }
 
 /* The sentences about reviews are always in the summary. The part about the
@@ -277,6 +270,9 @@ static void test_long_summary(void)
     static CpCheck work;
     const size_t fill_step = ((size_t)CP_SUMMARY_CAP - 64U) / 7U;
     size_t shortened = 0U;
+    /* The two objects are large. make_long sets each member that changes. */
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    cp_zero_bytes(&work, sizeof work);
     for (size_t i = 0U; i < (size_t)128U; ++i) {
         const LongSummary item = {(i / 16U) * fill_step,
             (i & 1U) != 0U, (i & 2U) != 0U,
