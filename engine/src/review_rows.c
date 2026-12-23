@@ -118,6 +118,7 @@ static bool place_result(CpReview *review, const CpReviewRow *result)
     }
     CpReviewRow *row = &review->rows[at];
     if (!cp_text_is(row->reason, "missing_result")) {
+        row->duplicate = true;
         return cp_copy(row->reason, sizeof row->reason, "duplicate_result");
     }
     const CpReviewRow place = *row;
@@ -236,6 +237,12 @@ static CpCaseResult evaluate(const CpReview *review, const CpReviewRow *row)
     return found;
 }
 
+bool cp_review_requirement_is_stale(const CpReviewRow *row)
+{
+    return (bool)!cp_text_is(row->requirement_hash, row->claimed
+        ? row->requirement_claim : row->requirement_current);
+}
+
 /* Why the result of the row is not current evidence, or NULL. */
 static const char *evidence_problem(const CpReview *review,
                                     const CpReviewRow *row)
@@ -256,8 +263,7 @@ static const char *evidence_problem(const CpReview *review,
         && cp_review_row_uses(row, (size_t)CP_REVIEW_IN_TOOLCHAIN)) {
         return "toolchain_not_recorded";
     }
-    if (!cp_text_is(row->requirement_hash, row->claimed
-                    ? row->requirement_claim : row->requirement_current)) {
+    if (cp_review_requirement_is_stale(row)) {
         return "stale_requirement";
     }
     for (size_t i = 0U; i < row->use_count; ++i) {
@@ -293,6 +299,8 @@ static void decide(const CpReview *review, CpReviewRow *row)
 
 /* Digest of a row */
 
+/* It has each value of the result: the ones that the file states, and the
+ * current ones. Thus no change of the result keeps a decision about it. */
 static void row_digest(const CpReview *review, CpReviewRow *row)
 {
     CpSha256 hash;
@@ -304,10 +312,15 @@ static void row_digest(const CpReview *review, CpReviewRow *row)
     cp_sha256_line(&hash, row->reason);
     cp_sha256_line(&hash, row->note);
     quantity_line(&hash, row->has_measured, &row->measured);
+    cp_sha256_line(&hash, row->tool);
+    cp_sha256_line(&hash, row->requirement_hash);
+    cp_sha256_line(&hash, row->evidence);
+    cp_sha256_line(&hash, row->evidence_hash);
     cp_sha256_line(&hash, row->evidence_current);
     for (size_t i = 0U; i < row->use_count; ++i) {
         const CpReviewInput *input = &review->inputs[row->uses[i].input];
         cp_sha256_line(&hash, input->id);
+        cp_sha256_line(&hash, row->uses[i].hash);
         cp_sha256_line(&hash, input->hash);
     }
     cp_sha256_final(&hash, row->digest);

@@ -202,16 +202,23 @@ cp_json_assert_eq("${out}" "${hot_conditions}" "requirement of row 4"
   rows 3 requirement_sha256)
 cp_json_assert_eq("${out}" "${nominal}" "claim of row 1" rows 0 claim_sha256)
 cp_json_assert_eq("${out}" "${input}" "claim of row 5" rows 4 claim_sha256)
-lines(row1 row "${sim}" "${nominal}" pass "" "" "5.01 V" "${h_nominal.json}"
-  design "${design}" model-u1 "${h_u1.lib}" toolchain "${toolchain}")
+# After the measured value: what the review file recorded, and what is there now.
+# The two values of each hash are equal in this example.
+set(simulated design "${design}" "${design}" model-u1 "${h_u1.lib}"
+  "${h_u1.lib}" toolchain "${toolchain}" "${toolchain}")
+lines(row1 row "${sim}" "${nominal}" pass "" "" "5.01 V" "ngspice 42"
+  "${nominal_conditions}" evidence/nominal.json "${h_nominal.json}"
+  "${h_nominal.json}" ${simulated})
 lines(row2 row "PWR-1/nominal/bench:dc-load" "${nominal}" not_checked
-  missing_result "" "" "")
-lines(row3 row "${worst}" "${hot}" fail above_max "" "5.31 V" "${h_worst.json}"
-  design "${design}" model-u1 "${h_u1.lib}")
+  missing_result "" "" "" "" "" "" "")
+lines(row3 row "${worst}" "${hot}" fail above_max "" "5.31 V" "ngspice 42"
+  "${hot_conditions}" evidence/worst.json "${h_worst.json}" "${h_worst.json}"
+  ${simulated})
 lines(row4 row "PWR-1/worst_case/bench:dc-load" "${hot}" not_checked
-  missing_result "" "" "")
+  missing_result "" "" "" "" "" "" "")
 lines(row5 row "${polarity}" "${input}" pass claimed "The connector has a key."
-  "" "${h_polarity.txt}" part-u1 "${h_u1.json}")
+  "" "" "${input}" evidence/polarity.txt "${h_polarity.txt}" "${h_polarity.txt}"
+  part-u1 "${h_u1.json}" "${h_u1.json}")
 lines(item1 item part-u1 "Use this regulator" "No second source" inputs
   part-u1 "${h_u1.json}" rows "${row5}" after)
 lines(item2 item power-stage "Accept the power stage"
@@ -241,17 +248,26 @@ cp_json_assert_eq("${out}" "${worst}" "gate" blocking rows 0)
 cp_json_assert_eq("${out}" "schematic" "gate" blocking items 2)
 cp_json_assert_eq("${out}" "${manifest}" "gate" manifest)
 
-# 4. Another patch of KiCad changes only the row that used the toolchain (K2).
+# 4. Another patch of KiCad changes each row that used the design, and no other
+# row (K2).
 edit(amp/copperline-toolchain.json 10.0.8 10.0.9)
 review("patch" 0 amp.review.json)
 expect_row("patch" "${sim}" not_checked stale_input)
-expect_row("patch" "${worst}" fail above_max)
-cp_json_assert_eq("${out}" "${row3}" "patch" rows 2 digest)
+expect_row("patch" "${worst}" not_checked stale_input)
+expect_row("patch" "${polarity}" pass claimed)
 cp_json_assert_eq("${out}" "${row5}" "patch" rows 4 digest)
 cp_json_assert_eq("${out}" "${item1}" "patch" items 0 digest)
 cp_json_assert_eq("${out}" "${design}" "patch" rows 0 inputs 0 current)
 cp_json_assert_off("${out}" "patch" rows 0 inputs 0 stale)
 cp_json_assert_on("${out}" "patch" rows 0 inputs 2 stale)
+cp_json_assert_on("${out}" "patch" rows 2 inputs 2 stale)
+fresh()
+file(READ "${work}/amp.review.json" text)
+string(JSON text REMOVE "${text}" results 1 inputs 2)
+file(WRITE "${work}/amp.review.json" "${text}")
+refuse("no toolchain" 2 invalid_review)
+cp_json_assert_match("${out}" "Add the input 'toolchain'" "no toolchain" error
+  message)
 
 # 5. Evidence that is not there, and a project without a recorded toolchain.
 fresh()
@@ -265,6 +281,7 @@ fresh()
 file(REMOVE "${work}/amp/copperline-toolchain.json")
 review("no record" 0 amp.review.json)
 expect_row("no record" "${sim}" not_checked toolchain_not_recorded)
+expect_row("no record" "${worst}" not_checked toolchain_not_recorded)
 
 # 6. An open question of the requirements gives the command that shows it.
 fresh()
@@ -333,6 +350,35 @@ if(NOT WIN32)
   cp_require_symlink("${work}/other" "${work}/amp" "link")
   refuse("link of the project" 2 path_escape)
 endif()
+
+# A sheet that the digest of the design cannot cover. A sheet in a normal
+# directory of the project is covered.
+foreach(sheet IN ITEMS "../psu.kicad_sch|path_escape"
+    ".history/psu.kicad_sch|unsupported_sheet_name"
+    ".git/psu.kicad_sch|unsupported_sheet_name" "sub/psu.kicad_sch|none")
+  string(REPLACE "|" ";" sheet "${sheet}")
+  list(GET sheet 0 name)
+  list(GET sheet 1 reason)
+  fresh()
+  file(WRITE "${work}/amp/${name}" "(kicad_sch (version 20260306)
+  (generator \"copperline-fixture\")
+  (uuid \"b1111111-1111-4111-8111-111111111111\"))\n")
+  file(READ "${work}/amp/amp.kicad_sch" text)
+  string(REGEX REPLACE "\\)[ \n]*$" "
+  (sheet (at 10 10) (size 20 20)
+    (uuid \"c1111111-1111-4111-8111-111111111111\")
+    (property \"Sheetname\" \"PSU\")
+    (property \"Sheetfile\" \"${name}\")))\n"
+    text "${text}")
+  file(WRITE "${work}/amp/amp.kicad_sch" "${text}")
+  if(reason STREQUAL "none")
+    review("sheet ${name}" 0 amp.review.json)
+  else()
+    refuse("sheet ${name}" 2 "${reason}")
+    cp_json_assert_match("${out}" "cannot be approved" "sheet ${name}" error
+      message)
+  endif()
+endforeach()
 
 # 9. An interrupted change comes first.
 fresh()

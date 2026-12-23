@@ -11,6 +11,16 @@
 /* Too large for the stack. The engine has one thread. */
 static CpReview work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+/* Each item, and each row with its waiver and its result. */
+enum { MAX_LIST = CP_REVIEW_MAX_ITEMS + 2 * CP_REVIEW_MAX_ROWS };
+
+/* All entries of one review. The report has places for a part of them, but the
+ * statements about the review are for all. */
+static struct {
+    CpAffectedEntry entries[MAX_LIST];
+    size_t count;
+} list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 /* What must be equal in both readings. */
 typedef struct {
     char file[CP_SHA256_CAP];
@@ -118,14 +128,12 @@ static bool is_current(const CpAffectedEntry *entry)
 
 /* List */
 
-static void add_entry(CpAffected *a, CpAffectedReview *review, const char *id,
-                      const CpDecisionEntry *record)
+static void add_entry(const char *id, const CpDecisionEntry *record)
 {
-    if (a->entry_count >= (size_t)CP_AFFECTED_MAX_ENTRIES) {
-        review->omitted++;
+    if (list.count >= (size_t)MAX_LIST) {
         return;
     }
-    CpAffectedEntry *entry = &a->entries[a->entry_count];
+    CpAffectedEntry *entry = &list.entries[list.count];
     cp_zero_bytes(entry, sizeof *entry);
     (void)cp_copy(entry->id, sizeof entry->id, id);
     if (record != NULL) {
@@ -135,38 +143,36 @@ static void add_entry(CpAffected *a, CpAffectedReview *review, const char *id,
     }
     entry->effect = is_current(entry) ? CP_EFFECT_UNCHANGED
                                       : CP_EFFECT_NOT_CURRENT;
-    a->entry_count++;
-    review->count++;
+    list.count++;
 }
 
-/* The decisions of a review are before its results, so a full list omits its
- * results first. */
-static void list_entries(CpAffected *a, CpAffectedReview *review)
+/* The decisions of a review are before its results. Thus the report omits a
+ * decision only when it omits each result of this review. */
+static void list_entries(void)
 {
-    review->first = a->entry_count;
     for (size_t i = 0U; i < work.item_count; ++i) {
         const CpDecisionEntry *record = find_decision(work.items[i].id);
         if (record != NULL) {
-            add_entry(a, review, work.items[i].id, record);
+            add_entry(work.items[i].id, record);
         }
     }
     for (size_t i = 0U; i < work.row_count; ++i) {
         const CpDecisionEntry *record = find_decision(work.rows[i].key);
         if (record != NULL && record->decision.action == CP_DECISION_WAIVE) {
-            add_entry(a, review, work.rows[i].key, record);
+            add_entry(work.rows[i].key, record);
         }
     }
     for (size_t i = 0U; i < work.row_count; ++i) {
         if (!cp_text_is(work.rows[i].reason, "missing_result")) {
-            add_entry(a, review, work.rows[i].key, NULL);
+            add_entry(work.rows[i].key, NULL);
         }
     }
 }
 
-static void compare_entries(CpAffected *a, const CpAffectedReview *review)
+static void compare_entries(void)
 {
-    for (size_t i = 0U; i < review->count; ++i) {
-        CpAffectedEntry *entry = &a->entries[review->first + i];
+    for (size_t i = 0U; i < list.count; ++i) {
+        CpAffectedEntry *entry = &list.entries[i];
         const bool before = (bool)(entry->effect == CP_EFFECT_UNCHANGED);
         const bool after = is_current(entry);
         if (before != after) {
@@ -176,13 +182,27 @@ static void compare_entries(CpAffected *a, const CpAffectedReview *review)
     }
 }
 
-static void set_problem(CpAffected *a, CpAffectedReview *review,
-                        const char *problem)
+/* Count all entries, and copy those that have a place in the report. */
+static void store_entries(CpAffected *a, CpAffectedReview *review)
+{
+    review->first = a->entry_count;
+    for (size_t i = 0U; i < list.count; ++i) {
+        const CpAffectedEntry *entry = &list.entries[i];
+        review->decisions[entry->effect] += entry->sequence > 0U ? 1U : 0U;
+        if (a->entry_count >= (size_t)CP_AFFECTED_MAX_ENTRIES) {
+            review->omitted++;
+            continue;
+        }
+        a->entries[a->entry_count] = *entry;
+        a->entry_count++;
+        review->count++;
+    }
+}
+
+static void set_problem(CpAffectedReview *review, const char *problem)
 {
     (void)cp_copy(review->problem, sizeof review->problem, problem);
-    a->entry_count -= review->count;
-    review->count = 0U;
-    review->omitted = 0U;
+    list.count = 0U;
 }
 
 /* A review without a good reading can still have a history that changes. */
@@ -206,7 +226,7 @@ static void hash_unread(const char *path, Reading *r)
 
 /* Read the review two times. The result is the problem, or an empty text. */
 static const char *read_two(const char *path, const char *changed, // NOLINT(bugprone-easily-swappable-parameters)
-                            const CpAuthoritySource *source, CpAffected *a,
+                            const CpAuthoritySource *source,
                             CpAffectedReview *review, Reading r[2])
 {
     if (!cp_review_read(path, source, &work)) {
@@ -216,7 +236,7 @@ static const char *read_two(const char *path, const char *changed, // NOLINT(bug
     if (work.log.damaged) {
         return "history_damaged";
     }
-    list_entries(a, review);
+    list_entries();
     if (!cp_review_read_with(path, changed, source, &work)) {
         return work.error.reason;
     }
@@ -226,15 +246,15 @@ static const char *read_two(const char *path, const char *changed, // NOLINT(bug
         || !cp_text_is(r[0].history, r[1].history)) {
         return "review_changed";
     }
-    compare_entries(a, review);
+    compare_entries();
     review->design_changed = (bool)!cp_text_is(r[0].design, r[1].design);
     review->toolchain_changed = (bool)!cp_text_is(r[0].toolchain,
                                                   r[1].toolchain);
     return "";
 }
 
-static void hash_review(CpSha256 *hash, const CpAffected *a,
-                        const CpAffectedReview *review, const Reading r[2])
+static void hash_review(CpSha256 *hash, const CpAffectedReview *review,
+                        const Reading r[2])
 {
     cp_sha256_line(hash, review->file);
     cp_sha256_line(hash, review->problem);
@@ -243,9 +263,9 @@ static void hash_review(CpSha256 *hash, const CpAffected *a,
     cp_sha256_line(hash, r[0].manifest);
     cp_sha256_line(hash, r[1].manifest);
     number_line(hash, review->omitted);
-    number_line(hash, review->count);
-    for (size_t i = 0U; i < review->count; ++i) {
-        const CpAffectedEntry *entry = &a->entries[review->first + i];
+    number_line(hash, list.count);
+    for (size_t i = 0U; i < list.count; ++i) {
+        const CpAffectedEntry *entry = &list.entries[i];
         cp_sha256_line(hash, entry->id);
         number_line(hash, (size_t)entry->effect);
         number_line(hash, (size_t)entry->sequence);
@@ -261,18 +281,20 @@ static void add_review(CpAffected *a, const CpReviewFound *found,
     Reading readings[2];
     const char *problem = found->problem;
     cp_zero_bytes(readings, sizeof readings);
+    list.count = 0U;
     a->review_count++;
     if (cp_path_basename(review->file, found->path) != CP_PATH_NAME_OK) {
         problem = "invalid_path";
     }
     if (problem[0] == '\0') {
-        problem = read_two(found->path, changed, source, a, review, readings);
+        problem = read_two(found->path, changed, source, review, readings);
     }
     if (problem[0] != '\0') {
-        set_problem(a, review, problem);
+        set_problem(review, problem);
         hash_unread(found->path, &readings[0]);
     }
-    hash_review(hash, a, review, readings);
+    store_entries(a, review);
+    hash_review(hash, review, readings);
 }
 
 void cp_review_affected(const char *project, const char *changed, // NOLINT(bugprone-easily-swappable-parameters)
@@ -296,7 +318,7 @@ void cp_review_affected(const char *project, const char *changed, // NOLINT(bugp
     }
     if (!complete) {
         CpAffectedReview *rest = &affected->reviews[affected->review_count];
-        set_problem(affected, rest, error.reason);
+        set_problem(rest, error.reason);
         cp_sha256_line(&hash, rest->problem);
         affected->review_count++;
     }
@@ -305,22 +327,11 @@ void cp_review_affected(const char *project, const char *changed, // NOLINT(bugp
 
 /* Report */
 
-static size_t count_effect(const CpAffected *a, const CpAffectedReview *review,
-                           CpEffect effect)
-{
-    size_t count = 0U;
-    for (size_t i = 0U; i < review->count; ++i) {
-        const CpAffectedEntry *entry = &a->entries[review->first + i];
-        count += entry->sequence > 0U && entry->effect == effect ? 1U : 0U;
-    }
-    return count;
-}
-
 size_t cp_review_affected_count(const CpAffected *affected, CpEffect effect)
 {
     size_t count = 0U;
     for (size_t i = 0U; affected != NULL && i < affected->review_count; ++i) {
-        count += count_effect(affected, &affected->reviews[i], effect);
+        count += affected->reviews[i].decisions[effect];
     }
     return count;
 }
@@ -367,7 +378,7 @@ static void write_review(CpJsonWriter *w, const CpAffected *a,
 {
     const bool known = (bool)(review->problem[0] == '\0');
     const bool obsolete =
-        (bool)(count_effect(a, review, CP_EFFECT_OBSOLETE) > 0U);
+        (bool)(review->decisions[CP_EFFECT_OBSOLETE] > 0U);
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "kind", "review");
     cp_json_write_text(w, "result", !known ? "not_known"
@@ -397,6 +408,8 @@ void cp_review_affected_summary(const CpAffected *affected, CpText *out)
 {
     const size_t obsolete = cp_review_affected_count(affected,
                                                      CP_EFFECT_OBSOLETE);
+    const size_t again = cp_review_affected_count(affected,
+                                                  CP_EFFECT_CURRENT_AGAIN);
     size_t unknown = 0U;
     for (size_t i = 0U; affected != NULL && i < affected->review_count; ++i) {
         unknown += affected->reviews[i].problem[0] != '\0'
@@ -405,6 +418,11 @@ void cp_review_affected_summary(const CpAffected *affected, CpText *out)
     if (obsolete > 0U) {
         cp_text_add(out, " Decisions of reviews that become obsolete: ");
         cp_text_uint(out, (unsigned long long)obsolete);
+        cp_text_char(out, '.');
+    }
+    if (again > 0U) {
+        cp_text_add(out, " Decisions of reviews that apply again: ");
+        cp_text_uint(out, (unsigned long long)again);
         cp_text_char(out, '.');
     }
     if (unknown > 0U) {

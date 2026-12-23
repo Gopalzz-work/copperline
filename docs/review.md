@@ -34,6 +34,7 @@ All paths are relative to the directory of the review file and stay in it. Links
      "tool": "ngspice 42", "requirement_sha256": "<64 digits>",
      "evidence": {"path": "evidence/dc-load.json", "sha256": "<64 digits>"},
      "inputs": [{"id": "design", "sha256": "<64 digits>"},
+                {"id": "toolchain", "sha256": "<64 digits>"},
                 {"id": "model-u1", "sha256": "<64 digits>"}]}
   ],
   "items": [
@@ -44,10 +45,11 @@ All paths are relative to the directory of the review file and stay in it. Links
 ```
 
 - `kind` is `part`, `profile`, `model`, `library`, `file` or `evidence`.
-- Three inputs always exist. `requirements` is the requirements file. `design` is each project file except `copperline-toolchain.json` and `copperline-upgrade.json`. `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
+- Three inputs always exist. `requirements` is the requirements file. `design` is each project file except those in [Files that `design` does not have](#files-that-design-does-not-have). `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
-- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. A claim has no value to compare, so an `outcome` needs `claim_sha256` of the report in this member. It also covers the limits. An `outcome` stays after a changed limit, but the row gets another digest, so its approvals and waivers are obsolete.
-- The hashes in `inputs` of a result are those at the time of the evidence.
+- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. A claim has no value to compare, so an `outcome` needs `claim_sha256` of the report in this member. It also covers the limits. Thus an `outcome` gives `stale_requirement` after a changed limit, and a person must state it again.
+- The hashes in `inputs` of a result are those at the time of the evidence. The report shows the current hash of each input that a result names.
+- A result with the input `design` also needs the input `toolchain`, because KiCad reads the design. The same applies to a result with `KiCad` in the name of its `tool`, in capital or small letters. If `toolchain` is not there, the review file is refused (`invalid_review`), and the message says what to add. Thus a KiCad patch makes each such result stale, and a result of a datasheet stays.
 - `after` names earlier items only.
 - `project` is a directory next to the review file, not a link, with a KiCad project file. `copperline tx --recover` finds the review there.
 - The names `requirements`, `design`, `toolchain`, `schematic` and `all` are reserved. The name of an input or item has letters, digits, `.`, `_` and `-` only.
@@ -55,6 +57,30 @@ All paths are relative to the directory of the review file and stay in it. Links
 - Each result and each item needs 1 to 16 inputs. Without an input, a change cannot make it obsolete.
 - `title` and `risk` cannot be empty. A result that no requirement, case and method has is an error (`unknown_result`).
 - The file of an input must exist (`missing_input`). The limits are 125 inputs, 768 results, 63 items, 256 KiB for the review file and 16 MiB for each other file.
+
+### Files that `design` does not have
+
+| File | Why this is safe |
+| --- | --- |
+| `copperline-toolchain.json` | The input `toolchain` covers it. |
+| `copperline-upgrade.json` | It names the origin of an upgraded copy. KiCad does not read it. |
+| `*.kicad_prl` | The local state of the window, for example the visible layers. It has no design data. |
+| `~*.lck` | It shows that an editor is open. |
+| `fp-info-cache` | A list of footprints that KiCad makes again. |
+| `<name>-backups/*.zip` | Backups. KiCad does not read them as a part of the design. Each other file in this directory is in `design`. |
+| `.history`, `.git` | Earlier revisions, in the first level of the project directory only. |
+
+A sheet could have such a name or place, or be in another directory. Its change would not change `design`. Therefore Copperline reads each sheet of the hierarchy, and refuses the review when `design` cannot cover one of them. The message says that the review cannot be approved.
+
+| `reason` | Condition |
+| --- | --- |
+| `path_escape` | A sheet is not in the project directory, for example `../psu.kicad_sch`. |
+| `unsupported_sheet_name` | A sheet is one of the files in the table above. |
+| `unsupported_top_level_sheet` | `schematic.top_level_sheets` of the project file names a sheet that is not `<project>.kicad_sch`. Copperline does not read these sheets. |
+| A reason of [`copperline inspect`](inspect-cli.md) | Copperline cannot read the project file or a sheet. |
+
+A sheet in a normal directory of the project, for example `sub/psu.kicad_sch`, is in `design`.
+A library, a 3D model or a drawing sheet that is not in the project directory is not in `design`. If a decision depends on such a file, copy it to the directory of the review file and make it an input. The fingerprints in `toolchain` cover the installed libraries of KiCad.
 
 ## Rows
 
@@ -85,7 +111,7 @@ A row of a mandatory requirement with a method for the schematic stage blocks th
 
 SHA-256 with one line for each value (`cp_sha256_line`).
 
-- **Row:** `row`, key, requirement digest, original state, reason, `reason` of the outcome, measured value, current evidence hash, and the name and current hash of each input of the result.
+- **Row:** `row`, key, requirement digest, original state, reason, `reason` of the outcome, measured value, `tool`, the recorded `requirement_sha256`, the path of the evidence, its recorded hash and its current hash. Then for each input of the result its name, its recorded hash and its current hash. Thus a change of what a result states also makes its approvals and waivers obsolete.
 - **Requirement digest:** subject, measurement, minimum, maximum, and for each condition of the case its name, minimum, maximum and load mode. Thus a waiver for old limits or conditions does not accept a result for new ones.
 - **`requirement_sha256`:** the same lines without the minimum and the maximum of the requirement.
 - **Item:** `item`, name, title, risk, `inputs`, each input with its current hash, `rows`, the digest of each row that depends on one of these inputs, `after`, and the digest of each item in `after`.
@@ -184,13 +210,18 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 
 - A waiver is for a row only. Therefore a damaged history, a refused path, an open transaction or a missing proof of a person cannot be waived.
 - An approval without a valid proof stays in the history, and the report lists it in `refused`. It never changes the state of an item.
-- A waiver of a row with `missing_result` or `stale_requirement` has `expires` = `revision`. A row without evidence has no input that a change can make stale, so a date is not permitted (`date_not_permitted`). The same applies to each other row without a result. The rule applies when the command makes the record and when the review uses it.
+- A waiver with a date stays when other files change. Therefore the row digest must cover all that the waiver is about. A date is not permitted (`date_not_permitted`), and `expires` must be `revision`, in these cases:
+  - The row has no result, for example with `missing_result`. There is no input that a change can make stale.
+  - The row has two or more results (`duplicate_result`). The row digest does not show the values of the other results.
+  - The evidence is for other conditions (`stale_requirement`).
+
+  This applies also when the row has another `reason` that comes first, for example `ambiguous_load_mode`. The rule applies when the command makes the record and when the review uses it.
 - A reopening does not change project files.
 - An approval is for exact bytes. If a file changes and then gets its old bytes back, the old approval is valid again. After a reopening it is not, and the item needs a new approval.
 - An interrupted command can leave `0003.new-0`. The history ignores it, and the next record removes it.
 - Git can change the line ends of a record on Windows, and the history is then damaged. Put `*.decisions/** -text` in `.gitattributes`.
 - `copperline tx --recover` and the undo of a checkpoint first add a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
-- A review or a history that cannot be read does not stop the recovery of files. The report lists it in `approvals_not_reopened` with its reason, and the summary says that a person must examine it.
+- If a review with decisions cannot be reopened, the undo of a finished change does not start. The recovery of an interrupted change continues, because the project needs a way back. See [Reviews](transactions.md#reviews) for the reasons and the next step.
 
 ## Affected decisions
 
@@ -205,7 +236,7 @@ The previews of [`copperline upgrade`](upgrade.md) and [`copperline eval`](edits
 | `changed_inputs` | `design`, `toolchain`, both or none |
 | `decisions` | Each item and waiver with a decision: `id`, `effect`, `action`, `record` (its number) and `proved` |
 | `results` | Each result: `id` and `effect` |
-| `omitted` | The entries that have no place in the report. All reviews together can have 2048. |
+| `omitted` | The entries that have no place in the report. All reviews together can have 2048. `result` and the numbers in `summary` also count these entries. |
 
 | `effect` | It applies now | It applies after the change |
 | --- | --- | --- |
@@ -216,6 +247,7 @@ The previews of [`copperline upgrade`](upgrade.md) and [`copperline eval`](edits
 
 - `effect` compares the digest and the end of a waiver only. A record with `"proved": false` has no authority, also when it is `unchanged`.
 - An item with a reopening as its last record has no decision, so it is not in the list.
+- `summary` has the number of the decisions that become obsolete, of those that apply again, and of the reviews that a person must examine. It does not name a kind without an entry.
 - The list transfers no decision and changes no file.
 
 ## Authority
@@ -298,7 +330,7 @@ The list applies at the time of the check. After an administrator removes a key,
 
 | Test | Evidence |
 | --- | --- |
-| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, each refusal of a decision, the signature with a source and a signer of the test, and a bounded random dependency graph with its own oracle. The list of affected decisions before a random change is equal to the state after it. An undo does not give a proved approval back |
+| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, each refusal of a decision, the signature with a source and a signer of the test, and a bounded random dependency graph with its own oracle. The list of affected decisions before a random change is equal to the state after it. An undo does not give a proved approval back, also when a history cannot take a record. A sheet outside `design` never gives an approval. For each reason, a waiver with a date ends when its result changes |
 | `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. A command without a decision leaves all files as they were, and a decision adds one record only |
 | `unit_decision`, `unit_decision_faults` | The form of a record, the rules for its action, a damaged history, and each interruption while a record is added |
 | `unit_authority` | The product uses only the list and the `ssh-keygen` of the system. The rights of the list on this computer |

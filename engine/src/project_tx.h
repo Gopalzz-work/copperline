@@ -112,9 +112,10 @@ bool cp_tx_checkpoints(const char *project,
 bool cp_tx_view(const char *project, const char *name, CpTxView *view,
                 CpError *error);
 /* A work before the first file moves. The recovery has the lock, its digest is
- * good, and view has the transaction. The work cannot stop the recovery. */
+ * good, and view has the transaction. If the work returns false with an error,
+ * the recovery stops, and nothing moved. */
 typedef struct {
-    void (*before)(void *context, const CpTxView *view);
+    bool (*before)(void *context, const CpTxView *view, CpError *error);
     void *context;
 } CpTxNotice;
 

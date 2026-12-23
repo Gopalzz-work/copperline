@@ -50,6 +50,9 @@ bool cp_review_row_uses(const CpReviewRow *row, size_t input);
 /* True when the input has another hash than this result recorded. */
 bool cp_review_use_is_stale(const CpReview *review, const CpReviewUse *use);
 
+/* True when the result is for other conditions, or a claim is for other limits. */
+bool cp_review_requirement_is_stale(const CpReviewRow *row);
+
 /* True when a result recorded another hash for this input. */
 bool cp_review_input_changed(const CpReview *review, size_t input);
 
@@ -61,8 +64,11 @@ void cp_review_apply(CpReview *review);
 const char *cp_review_waiver_problem(const CpReview *review,
                                      const CpReviewRow *row,
                                      const CpDecisionEntry *entry);
-/* A result that no change can make stale can have a waiver for this revision
- * only: there is no result, or its evidence is for other conditions. */
+/* A waiver can have a date only if the digest of the row covers everything that
+ * the waiver is about. It is for this revision only when there is no result, when
+ * there are two results, or when the evidence is for other conditions. An open
+ * question of the requirement can hide each of these, so the reason of the row is
+ * not enough. */
 bool cp_review_waiver_date_ok(const CpReviewRow *row, const char *expires);
 /* True when the digest of the item has this row. The last item has each row. */
 bool cp_review_item_has_row(const CpReview *review, size_t item, size_t row);

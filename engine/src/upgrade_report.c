@@ -122,7 +122,20 @@ static void add_missing_evidence(const CpUpgrade *u, CpText *out)
     }
 }
 
-static void add_preview(const CpUpgrade *u, CpText *out)
+/* The complete check stays in the report, so its first sentence is sufficient
+ * when the summary is too long. The sentences about reviews are never left out. */
+static void add_check(const CpUpgrade *u, bool brief, CpText *out)
+{
+    const char *text = u->check->summary;
+    for (size_t i = 0U; i < sizeof u->check->summary && text[i] != '\0'; ++i) {
+        cp_text_char(out, text[i]);
+        if (brief && text[i] == '.' && text[i + 1U] == ' ') {
+            return;
+        }
+    }
+}
+
+static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
 {
     cp_text_add(out, "KiCad ");
     cp_text_add(out, u->source_tool.version[0] == '\0'
@@ -130,7 +143,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " to ");
     cp_text_add(out, u->target_tool.version);
     cp_text_add(out, ". ");
-    cp_text_add(out, u->check->summary);
+    add_check(u, brief, out);
     const size_t count = rewritten_files(u);
     if (count == 0U) {
         cp_text_add(out, " No design file is rewritten.");
@@ -176,13 +189,12 @@ static void add_success(const CpUpgrade *u, CpText *out)
     }
 }
 
-void cp_upgrade_describe(CpUpgrade *u)
+static bool write_summary(CpUpgrade *u, bool brief)
 {
     CpText out;
-    write_commands(u);
     cp_text_init(&out, u->summary, sizeof u->summary);
     if (u->checked) {
-        add_preview(u, &out);
+        add_preview(u, brief, &out);
     } else if (u->error.status != CP_STATUS_OK) {
         cp_text_add(&out, u->error.message);
     } else {
@@ -191,7 +203,13 @@ void cp_upgrade_describe(CpUpgrade *u)
     if (u->error.status == CP_STATUS_OK || u->checked) {
         add_untested(u, &out);
     }
-    if (out.failed) {
+    return (bool)!out.failed;
+}
+
+void cp_upgrade_describe(CpUpgrade *u)
+{
+    write_commands(u);
+    if (!write_summary(u, false) && !write_summary(u, true)) {
         (void)cp_copy(u->summary, sizeof u->summary, u->checked
             ? u->check->summary : u->error.message);
     }

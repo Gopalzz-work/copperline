@@ -134,9 +134,9 @@ If you decided about a wire, a symbol or a complete file, a pin can also have th
 
 ### Reviews
 
-`affected_approvals` has one object for each review next to the project, with the decisions and results that the change makes obsolete and those that stay ([format](review.md#affected-decisions)). `summary` has the number of the obsolete decisions. The list is `null` if the command stopped before it.
+`affected_approvals` has one object for each review next to the project, with the decisions and results that the change makes obsolete and those that stay ([format](review.md#affected-decisions)). `summary` has the numbers of the decisions that become obsolete or apply again. The list is `null` if the command stopped before it.
 
-The apply adds no record to a review, because the changed files have other digests. It does not read the reviews again: `copperline review` shows their state after it. The undo of the checkpoint [reopens each decision](transactions.md#reviews), so the old files do not get their old approval back.
+The apply adds no record to a review, because the changed files have other digests. It does not read the reviews again: `copperline review` shows their state after it. The undo of the checkpoint [reopens each decision](transactions.md#reviews), so the old files do not get their old approval back. If it cannot do this, the undo does not start.
 
 An edit that puts approved files back is different. These are the exact bytes that the person approved, so the approval applies again. The list shows it as `current_again`.
 

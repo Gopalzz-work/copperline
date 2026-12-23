@@ -32,7 +32,7 @@
       "inputs": [
         {
           "id": "design",
-          "sha256": "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+          "sha256": "521bbadb19c32cd7eb0864d938304d0596881e52b4828dc53c4e6438087bdca6"
         },
         {
           "id": "model-u1",
@@ -61,11 +61,15 @@
       "inputs": [
         {
           "id": "design",
-          "sha256": "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+          "sha256": "521bbadb19c32cd7eb0864d938304d0596881e52b4828dc53c4e6438087bdca6"
         },
         {
           "id": "model-u1",
           "sha256": "1e4da40db7acf584126fc2842fb5058bc342a42a99a815776eb798880b3006e5"
+        },
+        {
+          "id": "toolchain",
+          "sha256": "e874afa6636851499ccfd37fce608aa6b5e40576524438946b08828150fa1a15"
         }
       ]
     },

@@ -16,7 +16,7 @@ function(cp_review_place directory name project)
   string(JSON design GET "${report}" rows 0 inputs 0 current)
   string(JSON tool GET "${report}" rows 0 inputs 2 current)
   string(REPLACE
-    "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+    "521bbadb19c32cd7eb0864d938304d0596881e52b4828dc53c4e6438087bdca6"
     "${design}" text "${text}")
   string(REPLACE
     "e874afa6636851499ccfd37fce608aa6b5e40576524438946b08828150fa1a15"

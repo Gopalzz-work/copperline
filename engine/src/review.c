@@ -1,5 +1,6 @@
 #include "review_internal.h"
 #include "inspect.h"
+#include "json_pull.h"
 #include "project_files.h"
 #include "project_tx.h"
 #include "text.h"
@@ -11,6 +12,8 @@
 static CpReviewFile review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpProjectFiles project_files; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char file_text[CP_REVIEW_MAX_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpContext sheets; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpJsonPull project_text; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool refuse(CpReview *review, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *name)
@@ -129,6 +132,112 @@ static bool find_project(CpReview *review, const char *name)
     return true;
 }
 
+/* The digest of the design covers only the files of the project directory. A
+ * sheet at another place could change without a change of the digest, and an
+ * approval would stay. */
+static bool refuse_sheets(CpReview *review, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *message)
+{
+    char text[CP_ERROR_CAP];
+    CpText out;
+    cp_text_init(&out, text, sizeof text);
+    cp_text_add(&out, "The digest of the design cannot cover each sheet, so this review cannot be approved. ");
+    cp_text_add(&out, message);
+    cp_error_set(&review->error, CP_STATUS_INPUT, "invalid_input", reason,
+        out.failed ? message : text,
+        "Put each sheet in the project directory, not in '.history' or '.git', with a name that ends with '.kicad_sch'. Correct the project in KiCad, save it, and run the command again.");
+    return false;
+}
+
+/* One entry of the list of top-level sheets: true for the root sheet only. */
+static bool is_root_entry(void)
+{
+    bool found = false;
+    bool same = true;
+    if (!cp_json_pull_object(&project_text)) {
+        return false;
+    }
+    while (cp_json_pull_member(&project_text)) {
+        const bool name = cp_text_is(project_text.text, "filename");
+        if (!cp_json_pull_value(&project_text)
+            || (name && !cp_json_pull_string(&project_text))) {
+            return false;
+        }
+        found = (bool)(found || name);
+        same = (bool)(same && (!name || cp_text_is(project_text.text,
+                                                   sheets.root_file)));
+        if (!cp_json_pull_skip(&project_text)) {
+            return false;
+        }
+    }
+    return (bool)(found && same && !project_text.failed);
+}
+
+static bool root_entries_only(void)
+{
+    bool good = cp_json_pull_array(&project_text);
+    while (good && cp_json_pull_item(&project_text)) {
+        good = is_root_entry();
+    }
+    return (bool)(good && !project_text.failed);
+}
+
+/* Go to the value of the next member with this name in the open object. */
+static bool next_member(const char *key)
+{
+    while (cp_json_pull_member(&project_text)) {
+        const bool found = cp_text_is(project_text.text, key);
+        if (!cp_json_pull_value(&project_text) || found) {
+            return (bool)!project_text.failed;
+        }
+        if (!cp_json_pull_skip(&project_text)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+/* A program can read the first or the last of two members with one name, so each
+ * one must be good. */
+static bool root_sheet_only(void)
+{
+    bool good = cp_json_pull_object(&project_text);
+    while (good && next_member("schematic")) {
+        good = cp_json_pull_object(&project_text);
+        while (good && next_member("top_level_sheets")) {
+            good = root_entries_only();
+        }
+    }
+    return (bool)(good && !project_text.failed);
+}
+
+/* KiCad 10 can read more top-level sheets than the root sheet. Copperline does
+ * not read them, so it does not know the files of their sheets. */
+static bool check_top_level(CpReview *review)
+{
+    size_t length = 0U;
+    return (bool)((cp_project_read_bounded(sheets.root_dir, sheets.project_path,
+                       file_text, (size_t)CP_MAX_PROJECT_BYTES, &length)
+                       == CP_READ_OK
+                   && cp_json_pull_init(&project_text, file_text, length)
+                   && root_sheet_only())
+        || refuse_sheets(review, "unsupported_top_level_sheet",
+            "The project file lists another top-level sheet than the root sheet, or this list cannot be read."));
+}
+
+static bool check_sheets(CpReview *review, const char *directory)
+{
+    CpError error;
+    cp_error_clear(&error);
+    cp_context_init(&sheets);
+    if (!cp_project_open_files(&sheets, directory, CP_SHEET_FORMATS_UPGRADE,
+                               &error)
+        || !cp_project_files_have_sheets(&project_files, &sheets, &error)) {
+        return refuse_sheets(review, error.reason, error.message);
+    }
+    return check_top_level(review);
+}
+
 /* The files of the design. The two records of the toolchain are not in it. */
 static bool hash_design(CpReview *review, const char *directory)
 {
@@ -148,9 +257,12 @@ static bool hash_design(CpReview *review, const char *directory)
         cp_sha256_line(&hash, name);
     }
     cp_sha256_final(&hash, review->inputs[CP_REVIEW_IN_DESIGN].hash);
-    return (bool)(found || refuse(review, "invalid_project",
-        "The directory of the project has no KiCad project file.",
-        review->inputs[CP_REVIEW_IN_DESIGN].path));
+    if (!found) {
+        return refuse(review, "invalid_project",
+            "The directory of the project has no KiCad project file.",
+            review->inputs[CP_REVIEW_IN_DESIGN].path);
+    }
+    return check_sheets(review, directory);
 }
 
 /* The path stays empty for a project without a record. */

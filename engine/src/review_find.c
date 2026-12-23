@@ -194,6 +194,43 @@ static bool add_records(const char *directory, const Targets *t, size_t *added,
     return good;
 }
 
+/* Read the history into log_work and the last decisions into target_work. */
+static bool read_decisions(const char *directory, CpError *error)
+{
+    target_work.count = 0U;
+    if (!cp_decision_log_read(directory, NULL, &log_work, error)) {
+        return false;
+    }
+    if (log_work.damaged) {
+        return refuse(error, "history_damaged",
+            "The decision history is damaged, so its decisions cannot be reopened.",
+            log_work.problem);
+    }
+    return (bool)(list_targets(&log_work, &target_work)
+        || refuse(error, "limit_exceeded",
+            "The decision history has too many different items and results.",
+            NULL));
+}
+
+bool cp_review_can_reopen(const char *file, CpError *error)
+{
+    char directory[CP_PATH_CAP];
+    size_t open = 0U;
+    if (file == NULL || error == NULL || !cp_decision_directory(file, directory)
+        || !read_decisions(directory, error)) {
+        return false;
+    }
+    for (size_t i = 0U; i < target_work.count; ++i) {
+        open += target_work.open[i] ? 1U : 0U;
+    }
+    const size_t records = (open + (size_t)CP_DECISION_TARGETS - 1U)
+        / (size_t)CP_DECISION_TARGETS;
+    return (bool)(log_work.count + records <= (size_t)CP_DECISION_MAX
+        || refuse(error, "limit_exceeded",
+            "The history of the decisions has no place for another record.",
+            NULL));
+}
+
 bool cp_review_reopen_all(const char *file, const char *reason,
                           CpReviewReopening *result, CpError *error)
 {
@@ -203,22 +240,12 @@ bool cp_review_reopen_all(const char *file, const char *reason,
         return false;
     }
     *result = (CpReviewReopening){0U, 0U};
-    if (!cp_decision_log_read(directory, NULL, &log_work, error)) {
+    if (!read_decisions(directory, error)) {
         return false;
-    }
-    if (log_work.damaged) {
-        return refuse(error, "history_damaged",
-            "The decision history is damaged, so its decisions cannot be reopened.",
-            log_work.problem);
     }
     result->earlier = log_work.count;
     if (log_work.count == 0U) {
         return true;
-    }
-    if (!list_targets(&log_work, &target_work)) {
-        return refuse(error, "limit_exceeded",
-            "The decision history has too many different items and results.",
-            NULL);
     }
     if (!start_record(file, reason, &reopening)) {
         cp_error_set(error, CP_STATUS_INTERNAL, "internal", "internal",
