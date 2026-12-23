@@ -554,12 +554,17 @@ static void test_time_left(void)
                      && spawn_timeout == cases[i].timeout), "time left",
               "the smaller limit");
     }
+    (void)run_after(599900U);
+    check(!cp_sim_tool_expired(&tool), "time left", "a rest of one run");
+    (void)run_after(599901U);
+    check(cp_sim_tool_expired(&tool), "time left", "no rest");
     check((bool)(run_after(599901U) == CP_SPAWN_TIMEOUT && spawn_count == 0U
                  && run_after(700000U) == CP_SPAWN_TIMEOUT
                  && spawn_count == 0U), "time left", "no start");
     clock_works = false;
     check((bool)(run_after(0U) == CP_SPAWN_TIMEOUT && spawn_count == 0U),
           "time left", "no clock");
+    check(cp_sim_tool_expired(&tool), "time left", "no clock, no rest");
     clock_works = true;
 }
 
