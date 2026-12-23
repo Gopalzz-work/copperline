@@ -88,6 +88,9 @@ typedef struct {
 
 bool cp_sim_tool_find(CpSimTool *tool, const char *variable,
                       const char *program, CpError *error);
+/* True if the time of all runs is used, so the next run cannot start. Ask
+ * before a run: a run that was too slow can also use the rest of the time. */
+bool cp_sim_tool_expired(CpSimTool *tool);
 /* Run argv, whose first item is tool->path. print has what the program wrote
  * to its standard output. The time limit is the smaller of timeout_ms and the
  * rest of CP_SIM_TOTAL_MS for all calls. With a rest of less than
