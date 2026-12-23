@@ -97,4 +97,21 @@ CpSchemBox cp_layout_text_box(const CpLayoutText *text);
 bool cp_layout_check(const CpSchematic *design, size_t sheet,
                      const CpLayout *layout, CpSchemError *error);
 
+/* The areas and the pins that this check compares with the wires, for a router.
+ * bodies is true for the body of a symbol or a sheet. labels is the index of the
+ * first label: the areas of all labels come one after the other. */
+enum { CP_LAYOUT_MAX_AREAS = 16384, CP_LAYOUT_MAX_PINS = 65536 };
+
+typedef struct {
+    CpSchemBox areas[CP_LAYOUT_MAX_AREAS];
+    bool bodies[CP_LAYOUT_MAX_AREAS];
+    size_t area_count;
+    size_t labels;
+    CpLayoutPoint pins[CP_LAYOUT_MAX_PINS];
+    size_t pin_count;
+} CpLayoutObstacles;
+
+bool cp_layout_obstacles(const CpSchematic *design, size_t sheet,
+                         const CpLayout *layout, CpLayoutObstacles *out);
+
 #endif

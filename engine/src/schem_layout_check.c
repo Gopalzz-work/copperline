@@ -12,8 +12,8 @@ enum {
     FIELD_STEP = 1905000,
     PIN_TEXT = 1524000,
     PIN_HALF = 254000,
-    MAX_AREAS = 16384,
-    MAX_CONTACTS = 65536
+    MAX_AREAS = CP_LAYOUT_MAX_AREAS,
+    MAX_CONTACTS = CP_LAYOUT_MAX_PINS
 };
 
 typedef enum { AREA_BODY = 0, AREA_PIN = 1, AREA_TEXT = 2 } AreaKind;
@@ -677,4 +677,37 @@ bool cp_layout_check(const CpSchematic *design, size_t sheet,
     return (bool)(collect(c) && collect_contacts(c) && check_page(c)
                   && check_areas(c) && check_wire_areas(c) && check_points(c)
                   && check_wires(c) && check_nodes(c));
+}
+
+bool cp_layout_obstacles(const CpSchematic *design, size_t sheet,
+                         const CpLayout *layout, CpLayoutObstacles *out)
+{
+    CpSchemError error;
+    if (design == NULL || layout == NULL || out == NULL
+        || sheet >= design->sheet_count) {
+        return false;
+    }
+    Checker *c = &checker_state;
+    cp_zero_bytes(&error, sizeof error);
+    c->design = design;
+    c->layout = layout;
+    c->error = &error;
+    c->sheet = sheet;
+    c->area_count = 0U;
+    c->contact_count = 0U;
+    const bool good = (bool)(collect(c) && collect_contacts(c));
+    c->error = NULL;
+    out->area_count = c->area_count;
+    out->labels = c->area_count - layout->text_count - layout->label_count;
+    out->pin_count = c->contact_count;
+    for (size_t i = 0U; i < c->area_count; ++i) {
+        out->areas[i] = c->areas[i].box;
+        out->bodies[i] = (bool)(c->areas[i].kind == AREA_BODY);
+    }
+    for (size_t i = 0U; i < c->contact_count; ++i) {
+        const CpLayoutPoint pin = {{c->contacts[i].item, 0U, 0U},
+            c->contacts[i].x, c->contacts[i].y};
+        out->pins[i] = pin;
+    }
+    return good;
 }

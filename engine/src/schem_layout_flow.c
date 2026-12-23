@@ -43,8 +43,10 @@ static CpPathPin take_pin(const CpPathSet *s, size_t component, size_t index) //
     const int net = graph < 0 ? CP_SCHEM_NONE : d->graph.pins[graph].net_index;
     out.net = net < 0 ? CP_SCHEM_NONE
         : cp_schem_local_net(d, &d->sheets[s->sheet], (size_t)net);
-    out.signal = (bool)(out.net >= 0 && !s->rails[net]);
-    out.drives = drives(out.pin->type);
+    /* The output of a regulator is a supply, and its wire goes to the port. */
+    const bool source = (bool)(out.pin->type == CP_PIN_POWER_OUT);
+    out.signal = (bool)(out.net >= 0 && (source || !s->rails[net]));
+    out.drives = (bool)(source || drives(out.pin->type));
     return out;
 }
 
@@ -71,14 +73,15 @@ void cp_flow_start(CpPathSet *set)
     }
 }
 
-void cp_flow_add_unit(CpPathSet *set, size_t component, unsigned unit)
+void cp_flow_add_unit(CpPathSet *set, size_t component, unsigned unit, // NOLINT(bugprone-easily-swappable-parameters)
+                      bool side)
 {
     const size_t count = part_of(set, component)->symbol_pin_count;
     if (set->unit_count >= sizeof set->units / sizeof set->units[0]
         || count > sizeof set->pins / sizeof set->pins[0] - set->pin_count) {
         return;
     }
-    CpPathUnit own = {component, unit, false, set->pin_count, 0U};
+    CpPathUnit own = {component, unit, side, false, set->pin_count, 0U};
     for (size_t i = 0U; i < count; ++i) {
         const CpPathPin pin = take_pin(set, component, i);
         if (pin.pin->unit == 0U || pin.pin->unit == unit) {

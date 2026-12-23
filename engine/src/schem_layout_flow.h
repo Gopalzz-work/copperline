@@ -9,7 +9,8 @@
  * input. */
 void cp_flow_start(CpPathSet *set);
 /* Add one unit. A unit without space in the lists stays free. */
-void cp_flow_add_unit(CpPathSet *set, size_t component, unsigned unit);
+void cp_flow_add_unit(CpPathSet *set, size_t component, unsigned unit,
+                      bool side);
 /* Find the net where the signal comes into each set of the banks. Use this after
  * cp_bank_join and before cp_bank_columns. */
 void cp_flow_entries(CpPathSet *set);

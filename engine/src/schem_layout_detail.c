@@ -330,8 +330,8 @@ static bool put_banks(Detail *t)
 
 /* Paths */
 
-/* A set with a signal can be a stage of a path. One part between a supply and a
- * signal is a bias, and it stays in its group. */
+/* A set with a signal can be a stage of a path. One part on a supply comes to the
+ * side of a path. */
 static void add_range(Detail *t, size_t column)
 {
     CpPathSet *paths = &t->paths;
@@ -340,8 +340,9 @@ static void add_range(Detail *t, size_t column)
         cp_bank_whole(set, t->design, t->rails, column);
     const CpBankPart *part = &set->parts[set->order[set->columns[column].first]];
     const Role role = role_in_set(t, part);
-    if (range.count > 0U && role == ROLE_CHANNEL) {
+    if (range.count > 0U && role != ROLE_OTHER) {
         paths->ranges[paths->range_count] = range;
+        paths->range_side[paths->range_count] = (bool)(role != ROLE_CHANNEL);
         paths->range_used[paths->range_count] = false;
         paths->range_count++;
     }
@@ -352,7 +353,8 @@ static void add_units(Detail *t, size_t component)
     const size_t part = t->design->components[component].part;
     for (unsigned u = 1U; u <= t->design->parts[part].unit_count; ++u) {
         if (!t->unit_done[component][u]) {
-            cp_flow_add_unit(&t->paths, component, u);
+            cp_flow_add_unit(&t->paths, component, u,
+                (bool)(t->roles[component] != ROLE_DEVICE));
         }
     }
 }
@@ -365,7 +367,7 @@ static void find_paths(Detail *t)
     paths->pin_count = 0U;
     for (size_t i = 0U; i < t->order_count; ++i) {
         const size_t at = t->order[i];
-        if (t->member[at] && !t->passive[at] && t->roles[at] == ROLE_DEVICE) {
+        if (t->member[at] && !t->passive[at]) {
             add_units(t, at);
         }
     }
@@ -692,8 +694,7 @@ static bool put_free_paths(Detail *t)
     const size_t first = t->block_count;
     for (size_t i = 0U; i < t->order_count; ++i) {
         const size_t at = t->order[i];
-        t->member[at] = (bool)(t->design->components[at].group < 0
-            && (t->roles[at] == ROLE_CHANNEL || t->roles[at] == ROLE_DEVICE));
+        t->member[at] = (bool)(t->design->components[at].group < 0);
     }
     const char *const parts[3] = {"auto/path", "", "Signal paths"};
     if (!put_paths(t) || !end_section(t, first, parts)) {
