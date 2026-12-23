@@ -37,10 +37,17 @@ cp_assert_eq("${nets}" "${expected}" "detail: nets of the input")
 # The headings, and the state of the part that is not fitted.
 file(READ "${base}/detail/inputs.kicad_sch" text)
 foreach(heading IN ITEMS "Four input channels" "Signal paths" "Reference voltage"
-    "Interface" "Supply pins and bypass" "Bias" "Test points")
+    "Interface" "Supply pins and bypass")
   string(FIND "${text}" "(text \"${heading}\"" at)
   if(at EQUAL -1)
     cp_fail("detail: no heading ${heading}")
+  endif()
+endforeach()
+# The pull resistor and the test points are on the wires of the channels.
+foreach(heading IN ITEMS "Bias" "Test points")
+  string(FIND "${text}" "(text \"${heading}\"" at)
+  if(NOT at EQUAL -1)
+    cp_fail("detail: a heading without a part: ${heading}")
   endif()
 endforeach()
 string(REGEX MATCHALL "\\(dnp yes\\)" absent "${text}")
