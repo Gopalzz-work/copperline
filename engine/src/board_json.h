@@ -7,7 +7,8 @@
 #include <stdio.h>
 
 /* A small JSON writer for the board reports. A failed write stays recorded.
- * bytes is the length of the text up to now. */
+ * bytes is the length of the text up to now. Without a file, the writer only
+ * counts the bytes: this measures a part before it is written. */
 typedef struct {
     FILE *out;
     bool failed;

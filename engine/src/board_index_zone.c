@@ -181,6 +181,12 @@ static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
     }
 }
 
+static bool on_copper(const CpBoardIndex *index, CpBoardLayerSet layers)
+{
+    return cp_board_layer_overlap(layers, cp_board_layer_range(0U, index->copper_count));
+}
+
+/* KiCad gives a net only to a zone with copper. */
 void cp_board_read_zone(CpBoardBuilder *builder, uint32_t footprint)
 {
     static const CpBoardZone empty = {0};
@@ -200,5 +206,8 @@ void cp_board_read_zone(CpBoardBuilder *builder, uint32_t footprint)
         field = cp_board_field_next(builder);
     }
     zone.source.end = (uint32_t)builder->lexer.pos;
+    if (zone.rule_area || !on_copper(builder->index, zone.layers)) {
+        zone.net_name = empty.net_name;
+    }
     cp_board_put_zone(builder, &zone);
 }

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "../src/board.h"
 #include "../src/board_index.h"
 #include "../src/cp_limits.h"
@@ -230,17 +231,23 @@ static void test_copper_states(void)
         "(pad 10 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers *.Cu) (remove_unused_layers yes) (zone_layer_connections In1.Cu) (uuid \"p4\"))\n"
         "(pad 11 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers *.Cu) (remove_unused_layers no) (keep_end_layers yes) (uuid \"p5\"))\n"
         "(pad 12 smd rect (at 0 0) (size 2 2) (layers F.Cu F.Mask) (remove_unused_layers yes) (uuid \"p6\"))\n"
-        "(pad 13 smd rect (at 0 0) (size 2 2) (layers F.Paste) (uuid \"p7\")))\n"
+        "(pad 13 smd rect (at 0 0) (size 2 2) (layers F.Paste) (uuid \"p7\"))\n"
+        "(pad 14 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers *.Cu) (keep_end_layers yes) (remove_unused_layers yes) (uuid \"p8\"))\n"
+        "(pad 15 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers *.Cu) (backdrill (size 1.2) (layers B.Cu In2.Cu)) (uuid \"p9\")))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (uuid \"v1\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (remove_unused_layers yes) (keep_end_layers yes) (uuid \"v2\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (remove_unused_layers yes) (start_end_only yes) (uuid \"v3\"))\n"
         "(via blind (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu B.Cu) (remove_unused_layers yes) (keep_end_layers yes) (uuid \"v4\"))\n"
-        "(via buried (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu In2.Cu) (remove_unused_layers yes) (zone_layer_connections In2.Cu) (uuid \"v5\"))\n";
+        "(via buried (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu In2.Cu) (remove_unused_layers yes) (zone_layer_connections In2.Cu) (uuid \"v5\"))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (uuid \"v6\"))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (tertiary_drill (size 0.8) (layers F.Cu F.Cu)) (uuid \"v7\"))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (layers B.Cu In2.Cu)) (remove_unused_layers no) (uuid \"v8\"))\n";
     static const char *const expected[][2] = {
         {"h1", "----"}, {"h2", "++++"}, {"h3", "++++"}, {"h4", "----"}, {"h5", "++++"},
         {"h6", "++++"}, {"p1", "++++"}, {"p2", "????"}, {"p3", "+??+"}, {"p4", "?+??"},
-        {"p5", "++++"}, {"p6", "+---"}, {"p7", "----"}, {"v1", "++++"}, {"v2", "+??+"},
-        {"v3", "+--+"}, {"v4", "-+?+"}, {"v5", "-?+-"}
+        {"p5", "+??+"}, {"p6", "+---"}, {"p7", "----"}, {"v1", "++++"}, {"v2", "+??+"},
+        {"v3", "+--+"}, {"v4", "-+?+"}, {"v5", "-?+-"}, {"p8", "????"}, {"p9", "++--"},
+        {"v6", "++--"}, {"v7", "-+--"}, {"v8", "++++"}
     };
     CpBoardFacts facts;
     if (!open_body(body)) {
@@ -250,6 +257,10 @@ static void test_copper_states(void)
     for (size_t i = 0U; i < sizeof expected / sizeof expected[0]; ++i) {
         expect_states(expected[i][0], expected[i][1]);
     }
+    static const int32_t drilled[4] = {600000, 600000, 1400000, 1400000};
+    const CpBoardVia *via = &board_index.vias[object("v7").index];
+    check((bool)(via->drills.size == 800000 && box_is(via->box, drilled)),
+          "the box contains a back drill that is larger than the via");
     check(state_of("p6", 4U) == CP_BOARD_COPPER_NONE, "a mask layer has no copper");
     check(cp_board_copper_at(&board_index, object("p6"), 4U) != NULL,
           "a mask opening has the outline of the pad");
@@ -494,7 +505,7 @@ static void test_updates(void)
         "(pad 1 smd custom (at 0 0) (size 1 1) (layers F.Cu) (net GND)\n"
         "(primitives (gr_line (start 0 0) (end 3 0) (width 0.2))))\n"
         "(zone (layer F.Cu) (keepout (tracks not_allowed)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))\n"
-        "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net 1) (uuid \"first\"))\n"
+        "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net GND) (uuid \"first\"))\n"
         "(gr_text hello (at 1 1) (layer F.Cu))\n"
         "(footprint b (layer F.Cu) (at 5 5) (fp_text user x (at 0 0) (layer F.Cu))\n"
         "(fp_text_box x (start 0 0) (end 1 1) (layer F.Cu))\n"
@@ -519,8 +530,10 @@ static void test_updates(void)
     edit("(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (net N$1))\n", "\n");
     edit("(segment (start 5 5) (end 6 5)", "(arc (start 5 5) (mid 6 6) (end 7 5)");
     check(board_index.capacity.tracks == space, "an update keeps the arrays");
+    edit("(arc (start 5 5) (mid 6 6)", "(segment (start 5 5) (end 6 5) (width 0.3) (layer F.Cu) (net 1))\n(arc (start 5 5) (mid 6 6)");
+    check(board_index.capacity.tracks != space, "a net number needs a new build");
     edit("(net 1 GND)", "(net 1 PWR)");
-    check(net_is(board_index.tracks[1].net, "PWR"), "a net list changes other objects");
+    check(net_is(board_index.tracks[0].net, "PWR"), "a net list changes other objects");
     edit("\"B.Cu\" signal", "\"B.Cu\" power");
     check(board_index.layers[3].type == CP_BOARD_LAYER_POWER, "a change of the layer table");
     edit("(footprint a", "(net 2 X)\n(footprint a");
@@ -750,6 +763,154 @@ static void test_dense_boards(void)
     }
 }
 
+/* Build again in memory with old content. The result must not depend on it. */
+static bool same_in_used_memory(void)
+{
+    static CpBoardIndex second;
+    static _Alignas(16) unsigned char memory[1048576];
+    CpBoardWorkspace other = board;
+    other.index = memory;
+    other.index_size = sizeof memory;
+    memset(memory, 0xAA, sizeof memory);
+    return (bool)(cp_board_index_build(&second, &other, &error)
+                  && index_difference(&board_index, &second) == NULL);
+}
+
+/* A list that occurs two times adds its points or primitives to the first. */
+static void test_repeated_lists(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd custom (at 0 0) (size 1 1) (layers F.Cu) (options (anchor circle))\n"
+        "(primitives (gr_line (start 0 0) (end 3 0) (width 0.2)))\n"
+        "(primitives (gr_line (start 0 0) (end 0 4) (width 0.2)) (gr_line (start 0 0) (end 1 1) (width 0.2))))\n"
+        "(pad 2 thru_hole custom (at 0 0) (size 1 1) (drill 0.5) (layers *.Cu) (options (anchor circle))\n"
+        "(padstack (mode front_inner_back) (layer Inner (shape custom) (size 1 1) (options (anchor circle))\n"
+        "(primitives (gr_line (start 0 0) (end 5 0) (width 0.2)))\n"
+        "(primitives (gr_line (start 0 0) (end 0 6) (width 0.2))))))\n"
+        "(fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (pts (xy 7 7) (xy 8 7) (xy 8 8)) (width 0) (layer F.Cu)))\n"
+        "(zone (layer F.Cu) (polygon (pts (xy 0 0) (xy 9 0)) (pts (xy 9 9) (arc (start 9 9) (mid 5 10) (end 1 9)))))\n";
+    static const int32_t first[4] = {-500000, -500000, 3100000, 4100000};
+    static const int32_t inner[4] = {-500000, -500000, 5100000, 6100000};
+    static const int32_t poly[4] = {0, 0, 8000000, 8000000};
+    if (!open_body(body)) {
+        check(false, "open the board with repeated lists");
+        return;
+    }
+    const CpBoardIndex *index = &board_index;
+    CpBoardRef stack = {CP_BOARD_KIND_PAD, 1U};
+    const CpBoardCopper *copper = cp_board_copper_at(index, stack, 1U);
+    check((bool)(index->copper[0].primitive_count == 3U && box_is(index->pads[0].box, first)),
+          "two lists of primitives in a pad");
+    check((bool)(copper != NULL && copper->primitive_count == 2U && box_is(copper->box, inner)),
+          "two lists of primitives in a pad stack");
+    check((bool)(index->counts.shapes == 6U && index->shapes[5].point_count == 6U
+                 && box_is(index->shapes[5].box, poly)), "two lists of points in a polygon");
+    check((bool)(index->polygons[0].point_count == 6U && index->polygons[0].arc_count == 1U),
+          "two lists of points in a zone");
+    check(same_in_used_memory(), "the index does not depend on the old content of its memory");
+    cp_board_workspace_release(&board);
+}
+
+/* cp_board_read accepts these boards, but KiCad does not write them. */
+static void test_unsupported(void)
+{
+    static const char *const bodies[] = {
+        "(footprint a (layer F.Cu) (at 0 0) (pad 1 thru_hole custom (at 0 0) (size 1 1) (drill 0.5)\n"
+        "(layers *.Cu) (primitives (gr_line (start 0 0) (end 3 0) (width 0.2)))\n"
+        "(padstack (layer B.Cu (shape custom) (primitives (gr_line (start 0 0) (end 5 0)))))\n"
+        "(primitives (gr_line (start 0 0) (end 0 4) (width 0.2)))))\n",
+        "(gr_curve (pts (xy 0 0) (xy 1 1) (xy 2 0)) (layer F.Cu))\n",
+        "(gr_curve (pts (xy 0 0) (xy 1 1) (xy 2 0) (xy 3 0) (xy 4 0)) (layer F.Cu))\n"
+    };
+    for (size_t i = 0U; i < sizeof bodies / sizeof bodies[0]; ++i) {
+        check((bool)(!open_body(bodies[i]) && cp_text_is(error.reason, "unsupported_object")
+                     && error.status == CP_STATUS_INPUT), "an object that KiCad does not write");
+    }
+}
+
+/* KiCad 10.0.9 gives these nets, sizes and ratios. */
+static void test_corrections(void)
+{
+    static const char body[] =
+        "(zone (net GND) (layer F.Cu) (keepout (tracks not_allowed)) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n"
+        "(zone (net GND) (layer F.Mask) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n"
+        "(zone (net VCC) (layers F.Cu F.Mask) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n"
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd roundrect (at 0 0) (size 0 1) (layers F.Cu) (roundrect_rratio 0.8))\n"
+        "(pad 2 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio 1e500))\n"
+        "(pad 3 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio -1) (chamfer_ratio 0e500)))\n";
+    if (!open_body(body)) {
+        check(false, "open the board with corrected values");
+        return;
+    }
+    const CpBoardCopper *copper = board_index.copper;
+    check((bool)(board_index.net_count == 1U && net_is(board_index.zones[2].net, "VCC")
+                 && board_index.zones[0].net == CP_BOARD_NONE
+                 && board_index.zones[1].net == CP_BOARD_NONE), "a zone without copper has no net");
+    check((bool)(point_is(copper[0].size, 1000, 1000) && copper[0].round_ratio == 0.5
+                 && copper[1].round_ratio == 0.5 && copper[2].round_ratio == 0.0
+                 && copper[2].chamfer_ratio == 0.0), "sizes and ratios stay in their limits");
+    cp_board_workspace_release(&board);
+}
+
+/* KiCad 10.0.9 shows a board text with the word "hide". */
+static void test_unmeasured(void)
+{
+    static const char body[] =
+        "(gr_text x (at 0 0) (layer F.Cu) (effects (font (size 1 1)) (hide yes)))\n"
+        "(footprint a (layer F.Cu) (at 0 0) (fp_text user x (at 0 0) (layer F.Cu) (hide yes))\n"
+        "(pad 1 thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers *.Cu) (back_post_machining countersink (size 1.5) (angle 90))))\n"
+        "(gr_text_box x (start 0 0) (end 9 9) (layer B.Cu))\n"
+        "(generated (uuid \"g\") (type tuning_pattern) (layer F.Cu))\n"
+        "(point (at 0 0) (layer F.Cu))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (front_post_machining counterbore (size 1) (depth 0.1)))\n"
+        "(gr_text x (at 0 0) (layer F.Mask))\n";
+    static const CpBoardLayerSet front = {{1U, 0U}};
+    static const CpBoardLayerSet inner = {{2U, 0U}};
+    static const CpBoardLayerSet mask = {{16U, 0U}};
+    if (!open_body(body)) {
+        check(false, "open the board with copper without an outline");
+        return;
+    }
+    check((bool)(board_index.unmeasured_copper == 4U
+                 && cp_board_unmeasured(&board_index, front) == 3U
+                 && cp_board_unmeasured(&board_index, inner) == 2U
+                 && cp_board_unmeasured(&board_index, mask) == 0U),
+          "the number of objects without an outline");
+    check((bool)(board_index.pads[0].drills.machined && board_index.vias[0].drills.machined),
+          "a counterbore and a countersink");
+    cp_board_workspace_release(&board);
+}
+
+/* A board of another tool can name each net by its number. The time must grow
+ * with the size of the board, and not with its square. */
+static void test_numbered_nets(void)
+{
+    enum { NUMBERS = 30000 };
+    size_t len = dense_board("", 0U) - 2U;
+    for (int i = 0; i < 2 * (int)NUMBERS; ++i) {
+        int number = i < (int)NUMBERS ? i + 1 : 2 * (int)NUMBERS - i;
+        int written = snprintf(panel + len, sizeof panel - len, i < (int)NUMBERS
+            ? "(net %d \"N%d\")\n"
+            : "(segment (start 0 0) (end 1 0) (width 0.2) (layer F.Cu) (net %d))\n",
+            number, number);
+        len += written > 0 ? (size_t)written : 0U;
+    }
+    memcpy(panel + len, ")\n", 2U);
+    clock_t start = clock();
+    if (!file_write(work_path, panel, len + 2U) || !open_path(work_path, 0U)) {
+        check(false, "open the board with net numbers");
+        return;
+    }
+    double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    check((bool)(board_index.net_count == (uint32_t)NUMBERS
+                 && net_is(board_index.tracks[0].net, "N30000")
+                 && net_is(board_index.tracks[NUMBERS - 1].net, "N1")), "nets with numbers");
+    check(seconds < 5.0, "the time for nets with numbers");
+    cp_board_workspace_release(&board);
+}
+
 static void test_panel(void)
 {
     size_t len = panel_write(panel, sizeof panel);
@@ -787,6 +948,11 @@ int main(int argc, char **argv)
     test_updates();
     test_rotation();
     test_dense_boards();
+    test_repeated_lists();
+    test_unsupported();
+    test_corrections();
+    test_unmeasured();
+    test_numbered_nets();
     test_panel();
     random_updates(fixture_path, (uint32_t)EDITS, 1U);
     if (file_write(work_path, panel, panel_write(panel, sizeof panel))) {

@@ -14,9 +14,11 @@ void cp_board_json_init(CpBoardJson *json, FILE *out)
     json->bytes = 0U;
 }
 
+/* Without a file, only count the bytes. */
 static void put_char(CpBoardJson *json, char value)
 {
-    if (!json->failed && fputc((int)(unsigned char)value, json->out) == EOF) {
+    if (json->out != NULL && !json->failed
+        && fputc((int)(unsigned char)value, json->out) == EOF) {
         json->failed = true;
     }
     json->bytes++;

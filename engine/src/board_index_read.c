@@ -176,6 +176,16 @@ static void read_footprint(CpBoardBuilder *builder)
     }
 }
 
+static void read_setting(CpBoardBuilder *builder)
+{
+    bool net = cp_board_token_is(builder, "net");
+    read_other(builder, CP_BOARD_NONE);
+    if (net) {
+        builder->shared = true;
+        cp_board_declare_net(builder);
+    }
+}
+
 /* Read one child list of the board and return the kind of its first record. */
 static CpBoardKind read_object(CpBoardBuilder *builder)
 {
@@ -212,8 +222,7 @@ static CpBoardKind read_object(CpBoardBuilder *builder)
         cp_board_read_layer_table(builder);
         return CP_BOARD_KIND_NONE;
     default:
-        builder->shared = (bool)(builder->shared || cp_board_token_is(builder, "net"));
-        read_other(builder, CP_BOARD_NONE);
+        read_setting(builder);
         return CP_BOARD_KIND_OTHER;
     }
 }

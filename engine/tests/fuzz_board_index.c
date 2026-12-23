@@ -55,8 +55,9 @@ int cp_fuzz_board_index(const CpFuzzInput *input, unsigned *sink)
     CpError error;
     CpBoardWorkspace board = {input->data, input->capacity, input->len, 0U,
                               first_memory, sizeof first_memory};
-    if (!cp_board_read(board.data, board.len, NULL, &info, &error)
-        || !cp_board_index_build(&index, &board, &error)) {
+    /* The index must be safe with a text that the reader refuses. */
+    if (!cp_board_index_build(&index, &board, &error)
+        || !cp_board_read(board.data, board.len, NULL, &info, &error)) {
         return 0;
     }
     uint32_t seed = seed_of(input->data, input->len);

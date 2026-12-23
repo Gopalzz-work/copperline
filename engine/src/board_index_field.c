@@ -167,6 +167,9 @@ static double read_number(const CpBoardBuilder *builder)
         }
     }
     exponent += minus ? -written : written;
+    if (mantissa == 0U) {
+        return 0.0;
+    }
     double value = (double)mantissa;
     value = exponent < 0 ? value / power_of_ten(-exponent)
         : value * power_of_ten(exponent);
@@ -218,11 +221,21 @@ void cp_board_field_length(CpBoardBuilder *builder, int32_t *length)
     }
 }
 
+/* No number of a board is near this limit. */
+static double limit_number(double number)
+{
+    static const double most = 1.0e12;
+    if (number > most) {
+        return most;
+    }
+    return number < -most ? -most : number;
+}
+
 void cp_board_field_number(CpBoardBuilder *builder, double *number)
 {
     if (cp_board_next_value(builder)) {
         if (builder->token.kind == CP_BOARD_NUMBER) {
-            *number = read_number(builder);
+            *number = limit_number(read_number(builder));
         }
         cp_board_field_skip(builder);
     }
@@ -255,44 +268,6 @@ void cp_board_field_flag(CpBoardBuilder *builder, bool *flag)
     }
 }
 
-/* Read the name after a number in a legacy net list: (net 1 "GND"). */
-static bool declared_net(const CpBoardBuilder *builder, const CpBoardOther *other,
-                         const CpBoardToken *number, CpBoardText *name)
-{
-    CpBoardBuilder reader = *builder;
-    const char *text = builder->lexer.text;
-    cp_board_lex_init(&reader.lexer, text, other->source.end);
-    reader.lexer.pos = other->type.start + other->type.len;
-    bool same = (bool)(cp_board_field_next(&reader) == CP_BOARD_FIELD_VALUE
-                       && reader.token.len == number->len);
-    for (size_t i = 0U; same && i < number->len; ++i) {
-        same = (bool)(text[reader.token.start + i] == text[number->start + i]);
-    }
-    if (!same || cp_board_field_next(&reader) != CP_BOARD_FIELD_VALUE) {
-        return false;
-    }
-    *name = cp_board_token_text(&reader);
-    return true;
-}
-
-/* A current board has only names. An older one declares each net with a number
- * at its start. */
-static void numbered_net(const CpBoardBuilder *builder, const CpBoardToken *number,
-                         CpBoardText *name)
-{
-    static const char type[] = "net";
-    const CpBoardIndex *index = builder->index;
-    uint32_t count = cp_board_stored(builder) ? builder->counts.others : 0U;
-    for (uint32_t i = 0U; i < count; ++i) {
-        const CpBoardOther *other = &index->others[i];
-        if (other->type.len == (uint32_t)(sizeof type - 1U)
-            && cp_board_text_is(index, other->type, type)
-            && declared_net(builder, other, number, name)) {
-            return;
-        }
-    }
-}
-
 void cp_board_field_net(CpBoardBuilder *builder, CpBoardText *name)
 {
     static const CpBoardText empty = {0U, 0U};
@@ -310,10 +285,12 @@ void cp_board_field_net(CpBoardBuilder *builder, CpBoardText *name)
         *name = cp_board_token_text(builder);
         cp_board_field_skip(builder);
     } else if (builder->counting) {
-        /* The names are not in the index yet, and the count needs none. */
+        /* The names are not in the index yet, and the count needs none. An
+         * update has no table with the numbers, so it needs a new build. */
+        builder->shared = true;
         name->start = (uint32_t)number.start;
         name->len = (uint32_t)number.len;
     } else {
-        numbered_net(builder, &number, name);
+        cp_board_declared_net(builder, &number, name);
     }
 }

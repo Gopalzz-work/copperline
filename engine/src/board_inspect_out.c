@@ -5,10 +5,8 @@ enum {
     /* The longest text of a board in a reply, with its null byte. */
     TEXT_SHOWN = 129,
     TEXT_CAP = TEXT_SHOWN + 3,
-    /* A page ends when less than this is left for the next entry. */
-    ENTRY_BYTES = 400,
-    /* The space for one long entry at the end of the largest reply. */
-    LAST_ENTRY_BYTES = 4000
+    /* The space for the end of a page and of the reply. */
+    END_BYTES = 40
 };
 
 static size_t length(const char *text)
@@ -33,23 +31,45 @@ static void remove_part(char *text)
     }
 }
 
-/* Copy a text of the board. JSON needs valid UTF-8, but an escape can give any
- * byte. */
-static void copy_text(const CpBoardReply *reply, CpBoardText value, char out[TEXT_CAP])
+/* The number of bytes of a character in the JSON text. */
+static size_t shown_bytes(char value)
+{
+    if ((unsigned char)value < 32U) {
+        return sizeof "\\u0000" - 1U;
+    }
+    return value == '"' || value == '\\' ? 2U : 1U;
+}
+
+/* Cut a text that is too long in JSON, and make it valid UTF-8: an escape in a
+ * board can give any byte. complete is false for a text that is cut already. */
+static void limit_text(char text[TEXT_CAP], bool complete)
 {
     static const char dots[] = "...";
-    if (!cp_board_text_copy(reply->index, value, out, (size_t)TEXT_SHOWN)) {
-        remove_part(out);
-        size_t end = length(out);
+    size_t end = 0U;
+    size_t shown = 0U;
+    while (text[end] != '\0' && shown + shown_bytes(text[end]) < (size_t)TEXT_SHOWN) {
+        shown += shown_bytes(text[end]);
+        end++;
+    }
+    if (!complete || text[end] != '\0') {
+        text[end] = '\0';
+        remove_part(text);
+        end = length(text);
         for (size_t i = 0U; i < sizeof dots; ++i) {
-            out[end + i] = dots[i];
+            text[end + i] = dots[i];
         }
     }
-    size_t len = length(out);
-    bool valid = cp_utf8_valid(out, len);
+    size_t len = length(text);
+    bool valid = cp_utf8_valid(text, len);
     for (size_t i = 0U; !valid && i < len; ++i) {
-        out[i] = (char)((unsigned char)out[i] < 0x80U ? out[i] : '?');
+        text[i] = (char)((unsigned char)text[i] < 0x80U ? text[i] : '?');
     }
+}
+
+static void copy_text(const CpBoardReply *reply, CpBoardText value, char out[TEXT_CAP])
+{
+    bool complete = cp_board_text_copy(reply->index, value, out, (size_t)TEXT_SHOWN);
+    limit_text(out, complete);
 }
 
 void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value)
@@ -57,6 +77,21 @@ void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value)
     char text[TEXT_CAP];
     copy_text(reply, value, text);
     cp_board_json_field(&reply->json, name);
+    cp_board_json_string(&reply->json, text);
+}
+
+void cp_board_out_query(CpBoardReply *reply)
+{
+    const char *value = reply->question->text;
+    char text[TEXT_CAP];
+    size_t len = 0U;
+    while (len + 1U < (size_t)TEXT_SHOWN && value[len] != '\0') {
+        text[len] = value[len];
+        len++;
+    }
+    text[len] = '\0';
+    limit_text(text, (bool)(value[len] == '\0'));
+    cp_board_json_field(&reply->json, "query");
     cp_board_json_string(&reply->json, text);
 }
 
@@ -121,11 +156,27 @@ static void layer_name(CpBoardReply *reply, CpBoardLayer layer)
     cp_board_json_string(&reply->json, text);
 }
 
+static void out_layer_count(CpBoardReply *reply, const char *name, CpBoardLayerSet layers)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < reply->index->layer_count; ++i) {
+        count += cp_board_layer_has(layers, (CpBoardLayer)i) ? 1U : 0U;
+    }
+    cp_board_json_raw(&reply->json, ",\"");
+    cp_board_json_raw(&reply->json, name);
+    cp_board_json_raw(&reply->json, "_count\":");
+    cp_board_json_uint(&reply->json, count);
+}
+
 void cp_board_out_layers(CpBoardReply *reply, const char *name, CpBoardLayerSet layers)
 {
     const CpBoardIndex *index = reply->index;
     uint32_t first = 0U;
     bool comma = false;
+    if (reply->brief) {
+        out_layer_count(reply, name, layers);
+        return;
+    }
     while (first < index->copper_count && cp_board_layer_has(layers, (CpBoardLayer)first)) {
         first++;
     }
@@ -201,6 +252,7 @@ void cp_board_page_start(CpBoardReply *reply, CpBoardPage *page, const char *nam
     page->total = total;
     page->first = from < total ? from : total;
     page->position = page->first;
+    page->measuring = false;
     page->started = false;
     cp_board_json_field(&reply->json, name);
     cp_board_json_first(&reply->json, "total");
@@ -210,21 +262,46 @@ void cp_board_page_start(CpBoardReply *reply, CpBoardPage *page, const char *nam
     cp_board_json_raw(&reply->json, "[");
 }
 
+void cp_board_page_single(CpBoardPage *page)
+{
+    static const CpBoardPage one = {1U, 0U, 0U, {NULL, false, 0U}, false, false};
+    *page = one;
+}
+
+/* The entry was measured. Return true if the reply has space for it. */
+static bool entry_fits(CpBoardReply *reply, CpBoardPage *page)
+{
+    size_t most = reply->question->limit == 0U ? (size_t)CP_BOARD_REPLY_BYTES
+        : (size_t)CP_BOARD_REPLY_MAX_BYTES;
+    size_t end = reply->json.bytes;
+    reply->json = page->before;
+    page->measuring = false;
+    return (bool)(end + (size_t)END_BYTES <= most);
+}
+
 bool cp_board_page_open(CpBoardReply *reply, CpBoardPage *page)
 {
     uint32_t limit = reply->question->limit;
-    uint32_t next = page->started ? page->position + 1U : page->first;
-    size_t end = limit == 0U ? (size_t)CP_BOARD_REPLY_BYTES - (size_t)ENTRY_BYTES
-        : (size_t)CP_BOARD_REPLY_MAX_BYTES - (size_t)LAST_ENTRY_BYTES;
-    bool more = (bool)(next < page->total
-        && (!page->started || reply->json.bytes < end)
-        && (limit == 0U || next - page->first < limit));
-    if (more) {
+    if (page->measuring) {
+        bool fits = entry_fits(reply, page);
+        if (!fits && page->started) {
+            return false;
+        }
+        reply->brief = (bool)!fits;
         cp_board_json_raw(&reply->json, page->started ? "," : "");
+        page->started = true;
+        return true;
     }
-    page->started = true;
-    page->position = next;
-    return more;
+    reply->brief = false;
+    page->position += page->started ? 1U : 0U;
+    if (page->position >= page->total
+        || (limit != 0U && page->position - page->first >= limit)) {
+        return false;
+    }
+    page->before = reply->json;
+    page->measuring = true;
+    reply->json.out = NULL;
+    return true;
 }
 
 void cp_board_page_end(CpBoardReply *reply, CpBoardPage *page)

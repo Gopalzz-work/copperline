@@ -177,34 +177,148 @@ static void link_primitives(CpBoardIndex *index)
     }
 }
 
-/* Count the copper that has no outline in the index. A point is only a mark. */
-static void count_unmeasured(CpBoardIndex *index)
+/* An object has copper on these layers, but the index does not have its outline.
+ * A point is only a mark, and a generated object is a set of tracks that have
+ * their own records. */
+static bool unmeasured(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayerSet layers)
 {
-    uint32_t copper = index->copper_count;
-    uint32_t count = 0U;
-    for (uint32_t i = 0U; i < index->counts.labels; ++i) {
-        const CpBoardLabel *label = &index->labels[i];
-        count += label->layer < copper && !label->hidden ? 1U : 0U;
+    if (ref.kind == CP_BOARD_KIND_PAD) {
+        const CpBoardPad *pad = &index->pads[ref.index];
+        return (bool)(pad->drills.machined && cp_board_layer_overlap(pad->layers, layers));
     }
-    for (uint32_t i = 0U; i < index->counts.others; ++i) {
-        const CpBoardOther *other = &index->others[i];
-        count += other->layer < copper
-            && !cp_board_text_is(index, other->type, "point") ? 1U : 0U;
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardVia *via = &index->vias[ref.index];
+        return (bool)(via->drills.machined && cp_board_layer_overlap(via->layers, layers));
     }
-    for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
-        const CpBoardShape *shape = &index->shapes[i];
-        count += shape->layer < copper && shape->fill == CP_BOARD_FILL_HATCH ? 1U : 0U;
+    if (ref.kind == CP_BOARD_KIND_LABEL) {
+        const CpBoardLabel *label = &index->labels[ref.index];
+        return (bool)(!label->hidden && cp_board_layer_has(layers, label->layer));
     }
-    index->unmeasured_copper = count;
+    if (ref.kind == CP_BOARD_KIND_SHAPE) {
+        const CpBoardShape *shape = &index->shapes[ref.index];
+        return (bool)(shape->fill == CP_BOARD_FILL_HATCH
+                      && cp_board_layer_has(layers, shape->layer));
+    }
+    const CpBoardOther *other = &index->others[ref.index];
+    return (bool)(cp_board_layer_has(layers, other->layer)
+                  && !cp_board_text_is(index, other->type, "point")
+                  && !cp_board_text_is(index, other->type, "generated"));
 }
 
-bool cp_board_index_link(CpBoardIndex *index)
+uint32_t cp_board_unmeasured(const CpBoardIndex *index, CpBoardLayerSet layers)
+{
+    static const CpBoardKind kinds[] = {
+        CP_BOARD_KIND_PAD, CP_BOARD_KIND_VIA, CP_BOARD_KIND_SHAPE, CP_BOARD_KIND_LABEL,
+        CP_BOARD_KIND_OTHER
+    };
+    CpBoardLayerSet copper = cp_board_layer_range(0U, index->copper_count);
+    uint32_t total = 0U;
+    copper.bits[0] &= layers.bits[0];
+    copper.bits[1] &= layers.bits[1];
+    for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        uint32_t count = cp_board_kind_count(index, kinds[i]);
+        for (uint32_t j = 0U; j < count; ++j) {
+            CpBoardRef ref = {kinds[i], j};
+            total += unmeasured(index, ref, copper) ? 1U : 0U;
+        }
+    }
+    return total;
+}
+
+/* A current board has only the names of nets. An older one declares each net
+ * with a number at its start: (net 1 "GND"). While the records are stored, the
+ * table finds these declarations by their number. The table has the names of
+ * the nets after that. */
+
+/* Move a reader to the number in a net declaration. */
+static bool open_number(const CpBoardBuilder *builder, uint32_t other, CpBoardBuilder *reader)
+{
+    const CpBoardOther *net = &builder->index->others[other];
+    *reader = *builder;
+    cp_board_lex_init(&reader->lexer, builder->lexer.text, net->source.end);
+    reader->lexer.pos = net->type.start + net->type.len;
+    return (bool)(cp_board_field_next(reader) == CP_BOARD_FIELD_VALUE
+                  && reader->token.kind == CP_BOARD_NUMBER);
+}
+
+static uint32_t hash_number(const char *text, const CpBoardToken *number)
+{
+    uint32_t hash = hash_start;
+    for (size_t i = 0U; i < number->len; ++i) {
+        hash = hash_byte(hash, (int)(unsigned char)text[number->start + i]);
+    }
+    return hash;
+}
+
+static bool same_number(const char *text, const CpBoardToken *left, const CpBoardToken *right)
+{
+    bool same = (bool)(left->len == right->len);
+    for (size_t i = 0U; same && i < left->len; ++i) {
+        same = (bool)(text[left->start + i] == text[right->start + i]);
+    }
+    return same;
+}
+
+/* Find the entry of a number, or its free entry. Return the table size if there
+ * is no entry. reader is then at the number of the found declaration. */
+static uint32_t find_number(const CpBoardBuilder *builder, const CpBoardToken *number,
+                            CpBoardBuilder *reader)
+{
+    const CpBoardIndex *index = builder->index;
+    uint32_t mask = index->net_table_size - 1U;
+    uint32_t hash = hash_number(index->text, number);
+    for (uint32_t step = 0U; step <= mask; ++step) {
+        uint32_t slot = (hash + step) & mask;
+        uint32_t entry = index->net_table[slot];
+        if (entry == 0U || (open_number(builder, entry - 1U, reader)
+                            && same_number(index->text, number, &reader->token))) {
+            return slot;
+        }
+    }
+    return index->net_table_size;
+}
+
+void cp_board_declare_net(CpBoardBuilder *builder)
+{
+    CpBoardBuilder net;
+    CpBoardBuilder reader;
+    if (!cp_board_stored(builder) || !open_number(builder, builder->counts.others - 1U, &net)) {
+        return;
+    }
+    uint32_t slot = find_number(builder, &net.token, &reader);
+    /* The first declaration of a number is the valid one. */
+    if (slot < builder->index->net_table_size && builder->index->net_table[slot] == 0U) {
+        builder->index->net_table[slot] = builder->counts.others;
+    }
+}
+
+void cp_board_declared_net(const CpBoardBuilder *builder, const CpBoardToken *number,
+                           CpBoardText *name)
+{
+    CpBoardBuilder reader;
+    if (!cp_board_stored(builder)) {
+        return;
+    }
+    uint32_t slot = find_number(builder, number, &reader);
+    if (slot < builder->index->net_table_size && builder->index->net_table[slot] != 0U
+        && cp_board_field_next(&reader) == CP_BOARD_FIELD_VALUE) {
+        *name = cp_board_token_text(&reader);
+    }
+}
+
+void cp_board_clear_nets(CpBoardIndex *index)
 {
     index->net_count = 0U;
     index->net_item_count = 0U;
     for (uint32_t i = 0U; i < index->net_table_size; ++i) {
         index->net_table[i] = 0U;
     }
+}
+
+bool cp_board_index_link(CpBoardIndex *index)
+{
+    static const CpBoardLayerSet every = {{UINT64_MAX, UINT64_MAX}};
+    cp_board_clear_nets(index);
     for (size_t i = 0U; i < sizeof linked_kinds / sizeof linked_kinds[0]; ++i) {
         if (!link_kind(index, linked_kinds[i])) {
             return false;
@@ -212,6 +326,6 @@ bool cp_board_index_link(CpBoardIndex *index)
     }
     list_items(index);
     link_primitives(index);
-    count_unmeasured(index);
+    index->unmeasured_copper = cp_board_unmeasured(index, every);
     return true;
 }

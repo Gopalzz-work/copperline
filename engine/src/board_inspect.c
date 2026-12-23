@@ -4,8 +4,7 @@
 #include "text.h"
 
 enum {
-    UUIDS_SHOWN = 8,
-    REFERENCE_CAP = 128
+    UUIDS_SHOWN = 8
 };
 
 /* Start the answer: the question, and if there is something to show. */
@@ -17,8 +16,7 @@ static bool out_found(CpBoardReply *reply, bool found)
     cp_board_json_field(&reply->json, "selection");
     cp_board_json_first(&reply->json, "kind");
     cp_board_json_string(&reply->json, kinds[reply->question->ask]);
-    cp_board_json_field(&reply->json, "query");
-    cp_board_json_string(&reply->json, reply->question->text);
+    cp_board_out_query(reply);
     cp_board_out_bool(reply, "found", found);
     return found;
 }
@@ -72,64 +70,72 @@ static void answer_part(CpBoardReply *reply)
     out_part_pads(reply, &index->footprints[first]);
 }
 
-/* A search for all pads with a reference and a number. */
+/* A search for all pads with a reference and a number. A reference or a number
+ * can have a dot too, so the text can name different pads: "U3.1.2" is the pad
+ * "1.2" of "U3" and the pad "2" of "U3.1". next is the text after the last dot
+ * that was a separator. */
 typedef struct {
-    char reference[REFERENCE_CAP];
-    const char *number;
+    char reference[CP_PATH_CAP];
+    const char *text;
+    size_t next;
     uint32_t footprint;
     uint32_t pad;
 } PadSearch;
+
+static void start_search(PadSearch *search, const char *text)
+{
+    search->text = text;
+    search->next = 0U;
+    search->footprint = CP_BOARD_NONE;
+    search->pad = CP_BOARD_NONE;
+}
+
+/* Split the text at the next dot. */
+static bool next_split(const CpBoardIndex *index, PadSearch *search)
+{
+    size_t i = search->next;
+    while (i < sizeof search->reference && search->text[i] != '.' && search->text[i] != '\0') {
+        search->reference[i] = search->text[i];
+        i++;
+    }
+    if (i >= sizeof search->reference || search->text[i] == '\0') {
+        return false;
+    }
+    search->reference[i] = '\0';
+    search->next = i + 1U;
+    search->pad = CP_BOARD_NONE;
+    search->footprint = cp_board_footprint_find(index, search->reference, 0U);
+    /* The next split has this dot in its reference. */
+    search->reference[i] = '.';
+    return true;
+}
 
 /* Move to the next pad, also in the next footprint with the same reference. */
 static bool next_pad(const CpBoardIndex *index, PadSearch *search)
 {
     uint32_t first = search->pad == CP_BOARD_NONE ? 0U : search->pad + 1U;
-    if (search->footprint == CP_BOARD_NONE) {
-        search->footprint = cp_board_footprint_find(index, search->reference, 0U);
-    }
     while (search->footprint != CP_BOARD_NONE) {
-        search->pad = cp_board_pad_find(index, search->footprint, search->number, first);
+        search->pad = cp_board_pad_find(index, search->footprint,
+                                        search->text + search->next, first);
         if (search->pad != CP_BOARD_NONE) {
             return true;
         }
         first = 0U;
+        search->reference[search->next - 1U] = '\0';
         search->footprint = cp_board_footprint_find(index, search->reference,
                                                     search->footprint + 1U);
+        search->reference[search->next - 1U] = '.';
     }
     return false;
 }
 
-/* Split the text at the dot at position dot. */
-static bool start_search(PadSearch *search, const char *text, size_t dot)
+static bool next_match(const CpBoardIndex *index, PadSearch *search)
 {
-    if (dot >= sizeof search->reference) {
-        return false;
+    bool found = next_pad(index, search);
+    while (!found && next_split(index, search)) {
+        found = next_pad(index, search);
     }
-    for (size_t i = 0U; i < dot; ++i) {
-        search->reference[i] = text[i];
-    }
-    search->reference[dot] = '\0';
-    search->number = text + dot + 1U;
-    search->footprint = CP_BOARD_NONE;
-    search->pad = CP_BOARD_NONE;
-    return true;
-}
-
-/* A reference or a number can have a dot too, so try each one. */
-static uint32_t count_pads(const CpBoardIndex *index, const char *text,
-                           PadSearch *search, size_t *dot)
-{
-    uint32_t count = 0U;
-    for (size_t i = 0U; text[i] != '\0' && count == 0U; ++i) {
-        if (text[i] != '.' || !start_search(search, text, i)) {
-            continue;
-        }
-        *dot = i;
-        while (next_pad(index, search)) {
-            count++;
-        }
-    }
-    return count;
+    return found;
 }
 
 static void answer_pad(CpBoardReply *reply)
@@ -138,14 +144,18 @@ static void answer_pad(CpBoardReply *reply)
     PadSearch search;
     CpBoardPage page;
     uint32_t position = 0U;
-    size_t dot = 0U;
-    uint32_t count = count_pads(reply->index, text, &search, &dot);
-    if (!out_found(reply, (bool)(count > 0U)) || !start_search(&search, text, dot)) {
+    uint32_t count = 0U;
+    start_search(&search, text);
+    while (next_match(reply->index, &search)) {
+        count++;
+    }
+    if (!out_found(reply, (bool)(count > 0U))) {
         return;
     }
+    start_search(&search, text);
     cp_board_page_start(reply, &page, "pads", count);
     while (cp_board_page_open(reply, &page)) {
-        while (position <= page.position && next_pad(reply->index, &search)) {
+        while (position <= page.position && next_match(reply->index, &search)) {
             position++;
         }
         CpBoardRef ref = {CP_BOARD_KIND_PAD, search.pad};
@@ -216,10 +226,10 @@ static void answer_layer(CpBoardReply *reply)
 {
     static const CpBoardKind kinds[] = {
         CP_BOARD_KIND_PAD, CP_BOARD_KIND_TRACK, CP_BOARD_KIND_VIA, CP_BOARD_KIND_ZONE,
-        CP_BOARD_KIND_SHAPE, CP_BOARD_KIND_LABEL
+        CP_BOARD_KIND_SHAPE, CP_BOARD_KIND_LABEL, CP_BOARD_KIND_OTHER
     };
     static const char *const names[] = {
-        "pads", "tracks", "vias", "zones", "shapes", "texts"
+        "pads", "tracks", "vias", "zones", "shapes", "texts", "others"
     };
     CpBoardLayer layer = cp_board_layer_find(reply->index, reply->question->text);
     if (!out_found(reply, (bool)(layer != (CpBoardLayer)CP_BOARD_NO_LAYER))) {
@@ -230,16 +240,25 @@ static void answer_layer(CpBoardReply *reply)
     for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
         cp_board_out_uint(reply, names[i], count_on(kinds[i], reply->index, layer));
     }
+    if (layer < reply->index->copper_count) {
+        CpBoardLayerSet one = {{0U, 0U}};
+        cp_board_layer_add(&one, layer);
+        cp_board_out_uint(reply, "unmeasured_copper", cp_board_unmeasured(reply->index, one));
+    }
 }
 
 static void answer_object(CpBoardReply *reply)
 {
+    CpBoardPage page;
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     size_t matches = cp_board_uuid_find(reply->index, reply->question->text, &ref);
     if (out_found(reply, (bool)(matches > 0U))) {
         cp_board_out_uint(reply, "matches", (uint32_t)matches);
         cp_board_json_field(&reply->json, "object");
-        cp_board_out_object(reply, ref);
+        cp_board_page_single(&page);
+        while (cp_board_page_open(reply, &page)) {
+            cp_board_out_object(reply, ref);
+        }
     }
 }
 
@@ -362,6 +381,7 @@ bool cp_board_answer(const CpBoardResult *result, const CpBoardIndex *index,
     cp_board_json_init(&reply.json, out);
     reply.index = index;
     reply.question = question;
+    reply.brief = false;
     if (cp_board_report_heading(&reply.json, &heading, result)) {
         answer(&reply);
     }

@@ -47,23 +47,27 @@ A question reads the board, builds an index in memory and writes one JSON docume
 | Option | Answer |
 | --- | --- |
 | `--part U3` | Position, side, box and attributes of the part, and its pads with their nets |
-| `--pad U3.12` | Position, size, drill, layers and net of each pad with this number |
+| `--pad U3.12` | Position, size, drill, layers and net of each pad with this number. A reference or a number can have a dot too: `U3.1.2` finds the pad `1.2` of `U3` and the pad `2` of `U3.1` |
 | `--net GND` | Number of pads, tracks, vias, zones and shapes, and each of these objects |
-| `--layer F.Cu` | Type of the layer and the number of objects on it. The name of the user is accepted too |
+| `--layer F.Cu` | Type of the layer and the number of objects on it. `others` counts text boxes, tables, dimensions, barcodes and images. The name of the user is accepted too |
 | `--object <UUID>` | The object with this UUID |
 | `--list parts` | All parts. The other lists are `nets`, `layers` and `zones` |
 
 If the object is not on the board, the command succeeds with `"found": false`. If a UUID or a reference occurs more than one time, `matches` gives the number, and the answer describes the first object.
 
-A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is less than 1,500 tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes.
+A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is less than 1,500 tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes. Only a very long path of the board file can make a reply longer.
 
-**Copper on a layer.** KiCad can remove the unused copper of a pad or via from inner layers. `copper_on` lists the layers that always have copper. `copper_if_connected` lists the layers that have copper only if a track or zone connects there. The index does not calculate that connection.
+A page always has at least one entry. If the first entry is too long, for example a pad with an outline for each of 32 layers, it has a short form with `"shortened": true`. The short form gives the number of outlines and layers (`outlines_count`, `copper_on_count`) and not their content. The same applies to `--object`. Repeat the question with `--limit 1` to get the complete entry. A name that needs more than 128 bytes in JSON is cut and ends with `...`.
 
-**Not in the index.** Copper texts, tables, barcodes, images, dimensions and hatched shapes have no outline. The index counts them in `unmeasured_copper`, so a clearance check cannot treat such a board as complete.
+**Copper on a layer.** KiCad can remove the unused copper of a pad or via from inner layers. `copper_on` lists the layers that always have copper. `copper_if_connected` lists the layers that have copper only if a track or zone connects there. The index does not calculate that connection. A back drill removes the copper of its layers: they are not in these lists, and `back_drill_nm` gives the diameter of the hole on `back_drill_layers`.
+
+**Not in the index.** Copper texts, text boxes, tables, barcodes, images, dimensions and hatched shapes have no outline. A pad or via with a counterbore or a countersink (`"countersunk": true`) loses copper on layers that the index does not know. The index counts all these objects in `unmeasured_copper`, so a clearance check cannot treat such a board as complete. `--layer` gives the number for one copper layer.
 
 ### The index in C
 
-`board_index.h` is the interface for other engine code. The index is a set of arrays in the one allocation of the board. `cp_board_index_build` reads the board two times: it counts the records, and then it stores them. After an edit, `cp_board_index_update` reads only the changed objects. It builds a new index if the change is in the layer table or in a `net` list, or if there is no space. Both functions give the same index.
+`board_index.h` is the interface for other engine code. The index is a set of arrays in the one allocation of the board. `cp_board_index_build` reads the board two times: it counts the records, and then it stores them. After an edit, `cp_board_index_update` reads only the changed objects. It builds a new index if the change is in the layer table or in a `net` list, if a changed object names its net only by a number, or if there is no space. Both functions give the same index.
+
+The index refuses some boards that KiCad does not write, with the reason `unsupported_object`: more than 128 layers, a curve without four points, more than 33 outlines in one pad, or two lists of primitives of one outline with another list of primitives between them.
 
 ### Speed
 
@@ -240,8 +244,8 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
 - `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
 - `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
-- `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused copper, memory limits, and 300 random changes with an update and a new index.
+- `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 300 random changes with an update and a new index.
 - `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
 - `unit_board_speed`: the speed limits for the panel.
-- Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for 18 of the 19 demonstration boards. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
+- Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for all 19 demonstration boards, apart from the differences below. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.

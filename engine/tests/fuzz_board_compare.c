@@ -49,6 +49,13 @@ static void mix_flags(bool first, bool second, bool third)
     mix(flags, sizeof flags);
 }
 
+static void mix_drills(const CpBoardDrills *drills)
+{
+    mix(&drills->layers, sizeof drills->layers);
+    mix(&drills->size, sizeof drills->size);
+    mix_flags(drills->machined, false, false);
+}
+
 static void mix_ref(CpBoardRef ref)
 {
     mix(&ref.kind, sizeof ref.kind);
@@ -126,6 +133,7 @@ static void mix_pads(const CpBoardIndex *index)
         mix(&pad->unused, sizeof pad->unused);
         mix(&pad->zone_layers, sizeof pad->zone_layers);
         mix(&pad->box, sizeof pad->box);
+        mix_drills(&pad->drills);
         mix_flags(pad->drill_oval, false, false);
     }
 }
@@ -184,6 +192,7 @@ static void mix_vias(const CpBoardIndex *index)
         mix(&via->unused, sizeof via->unused);
         mix(&via->zone_layers, sizeof via->zone_layers);
         mix(&via->box, sizeof via->box);
+        mix_drills(&via->drills);
         mix_flags(via->locked, false, false);
     }
 }
