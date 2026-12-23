@@ -551,6 +551,39 @@ static void test_reused_parent(TestState *state)
     check_text(state, harness_run(), "no_child_sheets", "sheet without blocks");
 }
 
+/* The style of a sheet without an entry depends on the entries of the others. */
+static void test_default_style(TestState *state)
+{
+    static const struct {
+        const char *member;
+        CpLayoutStyle filter;
+    } cases[] = {
+        {"\"no_connects\"", CP_STYLE_SIMPLE},
+        {"\"layouts\": [{\"sheet\":\"channel\",\"style\":\"detail\"}], \"no_connects\"",
+         CP_STYLE_SIMPLE},
+        {"\"layouts\": [{\"sheet\":\"channel\",\"style\":\"overview\"}], \"no_connects\"",
+         CP_STYLE_DETAIL},
+        {"\"layouts\": [{\"sheet\":\"filter\",\"style\":\"simple\"}, {\"sheet\":\"channel\",\"style\":\"overview\"}], \"no_connects\"",
+         CP_STYLE_SIMPLE}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpSchematic *d = &harness.design;
+        bool found = false;
+        check_cond(state, (bool)(harness_fixture("dual-switch.plan.json",
+                                                 "dual-switch.json")
+                       && edit_plan("\"no_connects\"", cases[i].member)),
+                   "style plan");
+        check_text(state, harness_run(), "", cases[i].member);
+        for (size_t n = 0U; n < d->sheet_count; ++n) {
+            if (strcmp(d->sheets[n].file, "filter.kicad_sch") == 0) {
+                found = true;
+                check_cond(state, (bool)(d->sheets[n].style
+                                         == cases[i].filter), cases[i].member);
+            }
+        }
+        check_cond(state, found, "filter sheet");
+    }
+}
+
 /* The motor example */
 
 static void test_motor(TestState *state)
@@ -1711,6 +1744,7 @@ int main(void)
     TestState state = {0, 0};
     test_plan(&state);
     test_reused_parent(&state);
+    test_default_style(&state);
     test_motor(&state);
     test_supply_sides(&state);
     test_lanes(&state);

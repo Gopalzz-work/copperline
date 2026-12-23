@@ -104,8 +104,11 @@ static void check_regions(TestState *state, const char *label)
                 && text->size == CP_LAYOUT_TEXT_SIZE));
         check_cond(state, (bool)(text->size >= CP_LAYOUT_TEXT_SIZE), label);
         check_cond(state, (bool)(!index || inside(&box, &f->index)), label);
+        /* The text about the direction of the signals is below the title. */
+        const CpSchemBox *own = strcmp(text->key, "flow") == 0
+            ? &f->heading : &f->notes;
         check_cond(state, (bool)(text->role != CP_TEXT_NOTE
-                                 || inside(&box, &f->notes)), label);
+                                 || inside(&box, own)), label);
     }
     check_cond(state, (bool)(f->body.right < f->index.left
         && f->body.bottom < f->notes.top

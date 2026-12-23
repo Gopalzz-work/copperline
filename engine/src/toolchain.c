@@ -625,9 +625,14 @@ static void set_library_error(const CpCandidate *candidate, CpError *error)
         message[0] = '\0';
     }
     char recovery[CP_ERROR_CAP];
-    format_tested_version(recovery,
-        "Install the official KiCad ",
-        " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    CpText rec;
+    cp_text_init(&rec, recovery, sizeof recovery);
+    cp_text_add(&rec, "Install the official KiCad ");
+    cp_text_add(&rec, candidate->version);
+    cp_text_add(&rec, " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    if (rec.failed) {
+        recovery[0] = '\0';
+    }
     set_env_error(error, library_reason(primary), message, recovery);
 }
 
@@ -805,9 +810,7 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     char recovery[CP_ERROR_CAP];
     CpText rec;
     cp_text_init(&rec, recovery, sizeof recovery);
-    cp_text_add(&rec, "Install a tested KiCad ");
-    cp_text_add(&rec, cp_adapter_tested_version());
-    cp_text_add(&rec, " build (");
+    cp_text_add(&rec, "Install a tested KiCad build (");
     append_tested_builds(&rec);
     cp_text_add(&rec, ") or use a qualified profile.");
     if (rec.failed) {

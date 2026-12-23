@@ -1,11 +1,12 @@
 #include "schem_arrange.h"
-#include "schem_layout_bank.h"
+#include "schem_layout_flow.h"
 #include "text.h"
 
 /* The detail style. The sheet has functional sections with a heading in the
  * central region: the groups of the plan, and automatic sections for the other
- * components. Parts with two vertical pins are in banks, and each other unit
- * is one block with labels. The regions for the pin index and for the notes
+ * components. A channel is one connected path from the left to the right. The
+ * other parts with two vertical pins are in banks, and each other unit is one
+ * block with labels. The regions for the pin index and for the notes
  * stay free. No text becomes smaller: the paper becomes larger. */
 
 enum {
@@ -13,6 +14,7 @@ enum {
     HEADING_SIZE = 1778000,
     HEADING_SPACE = 2 * CP_LAYOUT_PITCH,
     PATH_PLACE = 2 * CP_LAYOUT_PITCH,
+    NOTE_PLACE = 3 * CP_LAYOUT_PITCH,
     BLOCK_GAP = 2 * CP_LAYOUT_PITCH,
     PORT_STEP = 2 * CP_LAYOUT_PITCH,
     PORT_ROWS = 16
@@ -62,8 +64,14 @@ typedef struct {
     CpLayoutMark starts[CP_LAYOUT_MAX_ITEMS + 1];
     size_t block_count;
     CpArrangeSection sections[CP_ARRANGE_MAX_SECTIONS];
+    /* The text of the heading of each section. */
+    size_t headings[CP_ARRANGE_MAX_SECTIONS];
     size_t section_count;
-    size_t first_heading;
+    /* The units of a component and the parts that are in a path. */
+    bool unit_done[CP_CIRCUIT_MAX_COMPONENTS][CP_CIRCUIT_MAX_UNITS + 1];
+    CpPathSet paths;
+    bool has_path;
+    bool supply_units;
 } Detail;
 
 /* Too large for the stack. One process runs one command. */
@@ -266,6 +274,9 @@ static bool put_units(Detail *t, size_t component)
     const size_t part = t->design->components[component].part;
     CpSchemBox box;
     for (unsigned u = 1U; u <= t->design->parts[part].unit_count; ++u) {
+        if (t->unit_done[component][u]) {
+            continue;
+        }
         uint64_t signature = 1U
             + (uint64_t)part * (uint64_t)(CP_CIRCUIT_MAX_UNITS + 1) + u;
         if (!put_item(t, CP_ITEM_UNIT, component, u, &box)
@@ -276,20 +287,27 @@ static bool put_units(Detail *t, size_t component)
     return true;
 }
 
-static bool put_banks(Detail *t)
+/* Load the free parts of the members and find their sets. */
+static void load_parts(Detail *t)
 {
     CpBankSet *set = &t->bank;
     set->part_count = 0U;
     set->sheet = t->sheet;
     for (size_t i = 0U; i < t->order_count; ++i) {
         size_t at = t->order[i];
-        if (t->member[at] && t->passive[at]
+        if (t->member[at] && t->passive[at] && !t->unit_done[at][1]
             && cp_bank_part(t->design, t->sheet, at,
                             &set->parts[set->part_count])) {
             set->part_count++;
         }
     }
     cp_bank_join(set, t->design, t->rails);
+}
+
+static bool put_banks(Detail *t)
+{
+    CpBankSet *set = &t->bank;
+    load_parts(t);
     cp_bank_columns(set, t->design, t->rails);
     size_t count = 0U;
     for (size_t column = 0U; column < set->column_count;
@@ -310,6 +328,109 @@ static bool put_banks(Detail *t)
     return true;
 }
 
+/* Paths */
+
+/* A set with a signal can be a stage of a path. One part on a supply comes to the
+ * side of a path. */
+static void add_range(Detail *t, size_t column)
+{
+    CpPathSet *paths = &t->paths;
+    const CpBankSet *set = &t->bank;
+    const CpBankRange range =
+        cp_bank_whole(set, t->design, t->rails, column);
+    const CpBankPart *part = &set->parts[set->order[set->columns[column].first]];
+    const Role role = role_in_set(t, part);
+    if (range.count > 0U && role != ROLE_OTHER) {
+        paths->ranges[paths->range_count] = range;
+        paths->range_side[paths->range_count] = (bool)(role != ROLE_CHANNEL
+            || cp_flow_loads(paths, &range));
+        paths->range_used[paths->range_count] = false;
+        paths->range_count++;
+    }
+}
+
+static void add_units(Detail *t, size_t component)
+{
+    const size_t part = t->design->components[component].part;
+    for (unsigned u = 1U; u <= t->design->parts[part].unit_count; ++u) {
+        if (!t->unit_done[component][u]) {
+            cp_flow_add_unit(&t->paths, component, u,
+                (bool)(t->roles[component] != ROLE_DEVICE));
+        }
+    }
+}
+
+static void find_paths(Detail *t)
+{
+    CpPathSet *paths = &t->paths;
+    paths->range_count = 0U;
+    paths->unit_count = 0U;
+    paths->pin_count = 0U;
+    for (size_t i = 0U; i < t->order_count; ++i) {
+        const size_t at = t->order[i];
+        if (t->member[at] && !t->passive[at]) {
+            add_units(t, at);
+        }
+    }
+    load_parts(t);
+    cp_flow_entries(paths);
+    cp_bank_columns(&t->bank, t->design, t->rails);
+    for (size_t column = 0U; column < t->bank.column_count;
+         column += cp_bank_set_size(&t->bank, column)) {
+        add_range(t, column);
+    }
+    cp_bank_measure(&t->bank, paths->ranges, paths->range_count, t->design);
+    cp_path_find(paths);
+}
+
+static void take_range(Detail *t, const CpBankRange *range)
+{
+    for (size_t c = 0U; c < range->count; ++c) {
+        const CpBankColumn *column = &t->bank.columns[range->first + c];
+        for (size_t k = 0U; k < column->count; ++k) {
+            const size_t part = t->bank.order[column->first + k];
+            t->unit_done[t->bank.parts[part].component][1] = true;
+        }
+    }
+}
+
+/* The parts of the paths are not free for the other blocks. */
+static void take_parts(Detail *t)
+{
+    const CpPathSet *paths = &t->paths;
+    for (size_t i = 0U; i < paths->unit_count; ++i) {
+        if (paths->units[i].used) {
+            t->unit_done[paths->units[i].component][paths->units[i].unit] = true;
+        }
+    }
+    for (size_t i = 0U; i < paths->range_count; ++i) {
+        if (paths->range_used[i]) {
+            take_range(t, &paths->ranges[i]);
+        }
+    }
+}
+
+/* The signal paths of the members. Equal paths are below each other. */
+static bool put_paths(Detail *t)
+{
+    find_paths(t);
+    size_t count = 0U;
+    for (size_t i = 0U; i < t->paths.path_count; i += count) {
+        CpSchemBox box = {0, 0, 0, 0};
+        count = cp_path_rows(&t->paths, i);
+        if (!cp_path_draw(&t->paths, i, count, t->out, &box)) {
+            return limit(t);
+        }
+        if (!end_block(t, &box, t->paths.paths[i].signature + count)) {
+            return false;
+        }
+        t->has_path = true;
+    }
+    take_parts(t);
+    cp_path_keep_ports(&t->paths);
+    return true;
+}
+
 static bool put_units_of_role(Detail *t, Role role)
 {
     for (size_t i = 0U; i < t->order_count; ++i) {
@@ -322,7 +443,7 @@ static bool put_units_of_role(Detail *t, Role role)
     return true;
 }
 
-/* The members of the section: connectors, devices, banks, the other parts and
+/* The free members of the section: connectors, devices, banks, the other parts and
  * test points. */
 static bool put_members(Detail *t)
 {
@@ -374,7 +495,7 @@ static bool add_text(const Detail *t, CpLayoutTextRole role,
     }
     text.role = role;
     text.size = size;
-    text.bold = (bool)(role != CP_TEXT_PATH);
+    text.bold = (bool)(role != CP_TEXT_PATH && role != CP_TEXT_NOTE);
     return (bool)((!key.failed && cp_copy(text.text, sizeof text.text, parts[2])
                    && cp_layout_add_text(t->out, &text)) || limit(t));
 }
@@ -400,6 +521,7 @@ static bool end_section(Detail *t, size_t first, const char *const parts[3])
     s->count = t->block_count - first;
     s->title_width = box.right - box.left;
     s->title_height = HEADING_SPACE;
+    t->headings[t->section_count] = t->out->text_count - 1U;
     t->section_count++;
     return true;
 }
@@ -436,7 +558,8 @@ static bool put_ports(Detail *t)
     size_t rows = 0U;
     for (size_t i = 0U; i < sheet->net_count; ++i) {
         const size_t net = sheet->net_start + i;
-        if (t->design->nets[net].port && !put_port(t, net, &rows, &area)) {
+        if (t->design->nets[net].port && t->paths.ports[net] == 0
+            && !put_port(t, net, &rows, &area)) {
             return false;
         }
     }
@@ -491,7 +614,8 @@ static bool put_groups(Detail *t)
         const char *const parts[3] = {"group",
             d->graph.components[group->first].source_component_id,
             group->heading};
-        if (!put_members(t) || !end_section(t, first, parts)) {
+        if (!put_paths(t) || !put_members(t)
+            || !end_section(t, first, parts)) {
             return false;
         }
     }
@@ -514,6 +638,73 @@ static bool put_device(Detail *t, size_t device)
     return (bool)(put_members(t) && end_section(t, first, parts));
 }
 
+/* A part of the device is in a path, and all its free pins are on supplies. */
+static bool only_supplies(const Detail *t, size_t device)
+{
+    const CpSchematic *d = t->design;
+    const CpSchemPart *part = &d->parts[d->components[device].part];
+    bool done = false;
+    for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
+        const CpSchemSymbolPin *pin = &d->symbol_pins[part->symbol_pin_start + i];
+        const int graph = cp_schem_graph_pin(d, device,
+            d->record_pins[pin->record].number);
+        const int net = graph < 0 ? CP_SCHEM_NONE
+                                  : d->graph.pins[graph].net_index;
+        done = (bool)(done || t->unit_done[device][pin->unit]);
+        if (!t->unit_done[device][pin->unit] && net >= 0 && !t->rails[net]) {
+            return false;
+        }
+    }
+    return done;
+}
+
+static bool has_free_unit(const Detail *t, size_t device)
+{
+    const size_t part = t->design->components[device].part;
+    unsigned u = 1U;
+    while (u <= t->design->parts[part].unit_count && t->unit_done[device][u]) {
+        u++;
+    }
+    return (bool)(u <= t->design->parts[part].unit_count);
+}
+
+/* The supply units of the devices in the paths come together with the bypass
+ * parts. */
+static void move_supplies(Detail *t)
+{
+    const CpSchematic *d = t->design;
+    for (size_t i = 0U; i < t->order_count; ++i) {
+        const size_t at = t->order[i];
+        if (t->roles[at] != ROLE_DEVICE || d->components[at].group >= 0
+            || !only_supplies(t, at)) {
+            continue;
+        }
+        t->roles[at] = ROLE_BYPASS;
+        t->supply_units = (bool)(t->supply_units || has_free_unit(t, at));
+        for (size_t k = 0U; k < t->order_count; ++k) {
+            const size_t other = t->order[k];
+            t->owner[other] = t->owner[other] == (int)at ? CP_SCHEM_NONE
+                                                         : t->owner[other];
+        }
+    }
+}
+
+/* The paths of the components without a group. */
+static bool put_free_paths(Detail *t)
+{
+    const size_t first = t->block_count;
+    for (size_t i = 0U; i < t->order_count; ++i) {
+        const size_t at = t->order[i];
+        t->member[at] = (bool)(t->design->components[at].group < 0);
+    }
+    const char *const parts[3] = {"auto/path", "", "Signal paths"};
+    if (!put_paths(t) || !end_section(t, first, parts)) {
+        return false;
+    }
+    move_supplies(t);
+    return true;
+}
+
 static bool put_role(Detail *t, Role role)
 {
     const CpSchematic *d = t->design;
@@ -527,15 +718,38 @@ static bool put_role(Detail *t, Role role)
         t->member[at] = (bool)(own && t->owner[at] < 0);
     }
     const char *const parts[3] = {role_names[role].key, "",
-                                  role_names[role].heading};
+        role == ROLE_BYPASS && t->supply_units ? "Supply pins and bypass"
+                                               : role_names[role].heading};
     return (bool)(role == ROLE_DEVICE
                   || (put_members(t) && end_section(t, first, parts)));
 }
 
+/* Without a path, the ports and the child sheets come first. */
+static void move_to_front(Detail *t, size_t from)
+{
+    for (size_t i = from; i < t->section_count; ++i) {
+        const CpArrangeSection section = t->sections[i];
+        const size_t heading = t->headings[i];
+        for (size_t k = i; k > i - from; --k) {
+            t->sections[k] = t->sections[k - 1U];
+            t->headings[k] = t->headings[k - 1U];
+        }
+        t->sections[i - from] = section;
+        t->headings[i - from] = heading;
+    }
+}
+
 static bool put_sections(Detail *t)
 {
-    if (!put_ports(t) || !put_children(t) || !put_groups(t)) {
+    if (!put_free_paths(t) || !put_groups(t)) {
         return false;
+    }
+    const size_t before = t->section_count;
+    if (!put_ports(t) || !put_children(t)) {
+        return false;
+    }
+    if (!t->has_path) {
+        move_to_front(t, before);
     }
     for (int r = 0; r < (int)ROLE_COUNT; ++r) {
         if (!put_role(t, (Role)r)) {
@@ -579,9 +793,14 @@ static void move_all(const Detail *t)
     out->texts[0].y = out->frame.heading.top;
     out->texts[1].x = out->frame.heading.left;
     out->texts[1].y = out->frame.heading.top + PATH_PLACE;
+    if (t->has_path) {
+        out->texts[out->text_count - 1U].x = out->frame.heading.left;
+        out->texts[out->text_count - 1U].y =
+            out->frame.heading.top + NOTE_PLACE;
+    }
     for (size_t i = 0U; i < t->section_count; ++i) {
-        out->texts[t->first_heading + i].x = t->sections[i].box.left;
-        out->texts[t->first_heading + i].y = t->sections[i].box.top;
+        out->texts[t->headings[i]].x = t->sections[i].box.left;
+        out->texts[t->headings[i]].y = t->sections[i].box.top;
     }
     for (size_t i = 0U; i < t->block_count; ++i) {
         cp_layout_shift(out, &t->starts[i], &t->starts[i + 1U],
@@ -609,6 +828,42 @@ static bool select_paper(Detail *t)
         "The detail layout does not fit on the permitted paper at the normal text size. Select a larger paper, or divide the group into smaller groups.");
 }
 
+/* The size of the paths in one trial: the stages in one path, and the parts at
+ * its side. */
+typedef struct {
+    size_t stages;
+    bool sides;
+} Trial;
+
+static bool put_detail(Detail *t, const CpSchematic *design, size_t sheet, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpLayout *layout, CpSchemError *error,
+                       const Trial *trial)
+{
+    static const char *const note[3] = {"flow", "",
+        "Signals go from left to right. Wires with the same name are connected."};
+    cp_zero_bytes(t, sizeof *t);
+    t->design = design;
+    t->sheet = sheet;
+    t->out = layout;
+    t->error = error;
+    t->paths.design = design;
+    t->paths.sheet = sheet;
+    t->paths.rails = t->rails;
+    t->paths.bank = &t->bank;
+    t->paths.max_stages = trial->stages;
+    t->paths.with_sides = trial->sides;
+    cp_layout_start(layout, 0U);
+    find_rails(t);
+    cp_flow_start(&t->paths);
+    find_order(t);
+    find_roles(t);
+    return (bool)(put_title(t) && put_sections(t)
+                  && (!t->has_path
+                      || add_text(t, CP_TEXT_NOTE, note, CP_LAYOUT_TEXT_SIZE))
+                  && select_paper(t)
+                  && cp_layout_check(design, sheet, layout, error));
+}
+
 bool cp_layout_detail(const CpSchematic *design, size_t sheet,
                       CpLayout *layout, CpSchemError *error)
 {
@@ -616,20 +871,18 @@ bool cp_layout_detail(const CpSchematic *design, size_t sheet,
         || sheet >= design->sheet_count) {
         return false;
     }
-    Detail *t = &detail_state;
-    cp_zero_bytes(t, sizeof *t);
-    t->design = design;
-    t->sheet = sheet;
-    t->out = layout;
-    t->error = error;
-    cp_layout_start(layout, 0U);
-    find_rails(t);
-    find_order(t);
-    find_roles(t);
-    if (!put_title(t)) {
-        return false;
+    /* Long paths need a wide paper, so the next trials have smaller ones, and the
+     * last one has no path. */
+    static const Trial trials[] = {
+        {CP_PATH_MAX_STAGES, true}, {3U, true}, {CP_PATH_MAX_STAGES, false},
+        {3U, false}, {1U, true}, {1U, false}, {0U, false}};
+    const size_t count = sizeof trials / sizeof trials[0];
+    for (size_t i = 0U; i < count; ++i) {
+        cp_zero_bytes(error, sizeof *error);
+        if (put_detail(&detail_state, design, sheet, layout, error,
+                       &trials[i])) {
+            return true;
+        }
     }
-    t->first_heading = layout->text_count;
-    return (bool)(put_sections(t) && select_paper(t)
-                  && cp_layout_check(design, sheet, layout, error));
+    return false;
 }

@@ -269,6 +269,20 @@ file(COPY "${base}/switch" DESTINATION "${base}/cwd")
 generate("relative" 0 switch/plan.json --output out)
 cp_schem_same_files("${base}/switch-1" "${base}/cwd/out" "relative output")
 
+# The staging directory has the name of the output and a suffix of 17 bytes, and
+# a name has at most 127 bytes. The path limit of Windows can stop a shorter one.
+if(NOT CMAKE_HOST_WIN32)
+  string(REPEAT "n" 110 name)
+  generate("name of 110 bytes" 0 "${plan}" --output "${base}/${name}")
+  cp_schem_same_files("${base}/switch-1" "${base}/${name}" "name of 110 bytes")
+  foreach(bytes IN ITEMS 111 127)
+    string(REPEAT "n" ${bytes} name)
+    refuse("name of ${bytes} bytes" 2 limit_exceeded "${base}/${name}"
+      "${plan}")
+    cp_assert_absent("${base}/${name}" "name of ${bytes} bytes")
+  endforeach()
+endif()
+
 # Inputs that cannot be joined.
 macro(changed_input name)
   file(COPY "${base}/switch/" DESTINATION "${base}/${name}")
@@ -551,5 +565,47 @@ foreach(command IN ITEMS "check;schematic" "check;upgrade" "generate;expectation
     ${command} --help)
   cp_assert_eq("${result}" "0" "help of ${command}")
   cp_assert_match("${out}" "^Usage: copperline" "help of ${command}")
+endforeach()
+# Ticket #13: the report has each overview with the kind of each path, and a
+# reason for each path with labels. The real KiCad case proves the drawing.
+file(COPY "${base}/switch/" DESTINATION "${base}/overview")
+cp_schem_edit("${base}/overview/plan.json" "\"no_connects\""
+  "\"layouts\": [{\"sheet\": \"dual-switch\", \"style\": \"overview\"}, {\"sheet\": \"channel\", \"style\": \"overview\"}],\n  \"no_connects\"")
+generate("overview" 0 "${base}/overview/plan.json" --output
+  "${base}/overview-1")
+cp_json_assert_eq("${out}" "equal" "overview" readback status)
+cp_json_length("${out}" count overviews)
+cp_assert_eq("${count}" "2" "two overviews")
+set(kinds "")
+foreach(overview RANGE 1)
+  cp_json_assert_eq("${out}" "complete" "overview order" overviews ${overview}
+    order_search)
+  cp_json_length("${out}" count overviews ${overview} paths)
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    string(JSON path GET "${out}" overviews ${overview} paths ${index} path)
+    string(JSON type TYPE "${out}" overviews ${overview} paths ${index} reason)
+    if(path STREQUAL "labels")
+      cp_assert_eq("${type}" "STRING" "overview: a reason for the labels")
+    else()
+      cp_assert_eq("${type}" "NULL" "overview: a wire without a reason")
+    endif()
+    list(APPEND kinds "${path}")
+  endforeach()
+endforeach()
+foreach(kind IN ITEMS labels power_lane straight_wire)
+  if(NOT kind IN_LIST kinds)
+    message(FATAL_ERROR "overview: no path is a ${kind}: ${kinds}")
+  endif()
+endforeach()
+# The notes give zones of the page, so a layout change refuses both sheets.
+foreach(sheet IN ITEMS dual-switch channel)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    relayout "${base}/overview-1" --sheet "${sheet}.kicad_sch" --output
+    "${base}/overview-moved")
+  cp_assert_eq("${result}" "2" "relayout ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "relayout ${sheet}" error
+    reason)
+  cp_assert_absent("${base}/overview-moved" "relayout ${sheet}: output")
 endforeach()
 message(STATUS "PASS installed_schematic")

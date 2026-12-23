@@ -66,6 +66,9 @@ static size_t mixed_rows;
 static size_t wrong_rows;
 static size_t stated_controllers;
 static IndexSheet index_sheet;
+/* Wires that join two stages of a signal path, and feedback wires. */
+static size_t joints;
+static size_t loops;
 static char first_store[HARNESS_STORE_CAP];
 /* What the design says that KiCad must read, for both orders of the input. */
 static CpSnapshot expected;
@@ -445,6 +448,49 @@ static size_t linked_parts(void)
     return count;
 }
 
+static size_t wires_of(unsigned part)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < harness.layout.wire_count; ++i) {
+        count += harness.layout.wires[i].owner.part == part ? 1U : 0U;
+    }
+    return count;
+}
+
+static bool has_item(CpItemKind kind, size_t index, unsigned unit) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t count = 0U;
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        count += l->items[i].kind == kind && l->items[i].index == index
+            && (kind != CP_ITEM_UNIT || l->items[i].unit == unit) ? 1U : 0U;
+    }
+    return (bool)(count == 1U);
+}
+
+/* Each unit and each port of the sheet is on it once. */
+static bool drawn_once(size_t sheet)
+{
+    const CpSchematic *d = &harness.design;
+    const CpSchemSheet *s = &d->sheets[sheet];
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        const unsigned units = d->components[i].instance == s->first
+            ? d->parts[d->components[i].part].unit_count : 0U;
+        for (unsigned u = 1U; u <= units; ++u) {
+            if (!has_item(CP_ITEM_UNIT, i, u)) {
+                return false;
+            }
+        }
+    }
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        const size_t net = s->net_start + i;
+        if (d->nets[net].port && !has_item(CP_ITEM_PORT, net, 0U)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Each sheet obeys the rules of the layout. They come from another file than the
  * placement. */
 static bool rules_obeyed(void)
@@ -453,10 +499,13 @@ static bool rules_obeyed(void)
         if (!cp_layout_sheet(&harness.design, i, &harness.layout,
                              &harness.error)
             || !cp_layout_check(&harness.design, i, &harness.layout,
-                                &harness.error)) {
+                                &harness.error)
+            || !drawn_once(i)) {
             return false;
         }
         links += linked_parts();
+        joints += wires_of(40U);
+        loops += wires_of(41U);
     }
     return true;
 }
@@ -733,7 +782,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[11] = {0U};
+    size_t totals[13] = {0U};
     size_t routes[ROUTE_KINDS] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         /* The detail style, the simple style, and overviews with sheets in the
@@ -758,8 +807,10 @@ int main(int argc, char **argv)
     totals[8] = mixed_rows;
     totals[9] = wrong_rows;
     totals[10] = stated_controllers;
+    totals[11] = joints;
+    totals[12] = loops;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 11U; ++i) {
+    for (size_t i = 0U; i < 13U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
@@ -773,9 +824,9 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "FAIL no overview\n");
         return 1;
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes, %zu of them with a supply in some instances only, %zu wrong names in an index, %zu stated controllers\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes, %zu of them with a supply in some instances only, %zu wrong names in an index, %zu stated controllers, %zu joints, %zu feedback wires\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
                  totals[5], totals[6], totals[7], totals[8], totals[9],
-                 totals[10]);
+                 totals[10], totals[11], totals[12]);
     return 0;
 }

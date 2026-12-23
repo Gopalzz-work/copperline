@@ -94,6 +94,18 @@ static bool join_layout(CpSchematic *d, const CpSchemPlan *plan,
     return join_notes(d, plan, sheet, layout, error);
 }
 
+/* The style of each sheet without a layout. A person follows a wire from an
+ * overview into its child sheets, so these sheets have wires too. */
+static CpLayoutStyle default_style(const CpSchemPlan *plan)
+{
+    for (size_t i = 0U; i < plan->layout_count; ++i) {
+        if (plan->layouts[i].style == CP_STYLE_OVERVIEW) {
+            return CP_STYLE_DETAIL;
+        }
+    }
+    return CP_STYLE_SIMPLE;
+}
+
 bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
                            CpSchemError *error)
 {
@@ -104,6 +116,10 @@ bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
     design->note_count = 0U;
     for (size_t i = 0U; i < design->graph.component_count; ++i) {
         design->components[i].group = CP_SCHEM_NONE;
+    }
+    const CpLayoutStyle style = default_style(plan);
+    for (size_t i = 0U; i < design->sheet_count; ++i) {
+        design->sheets[i].style = style;
     }
     for (size_t i = 0U; i < plan->layout_count; ++i) {
         if (!join_layout(design, plan, &plan->layouts[i], error)) {

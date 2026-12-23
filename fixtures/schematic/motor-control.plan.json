@@ -158,6 +158,30 @@
     {
       "sheet": "motor-control",
       "style": "overview"
+    },
+    {
+      "sheet": "power",
+      "style": "detail"
+    },
+    {
+      "sheet": "control",
+      "style": "detail"
+    },
+    {
+      "sheet": "interlock",
+      "style": "detail"
+    },
+    {
+      "sheet": "driver",
+      "style": "detail"
+    },
+    {
+      "sheet": "motor",
+      "style": "detail"
+    },
+    {
+      "sheet": "sense",
+      "style": "detail"
     }
   ],
   "overview": {

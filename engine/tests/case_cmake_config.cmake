@@ -303,6 +303,72 @@ if(WIN32)
   execute_process(COMMAND "${attrib_exe}" -R "${native}")
 endif()
 
+# A cleanup that cannot remove all files must report a failure. On Windows an
+# open file stops the deletion. On POSIX a directory without write permission
+# stops it, but not for root. An rm that fails covers the report for each user.
+set(stuck "${refuse}/cleanup-stuck")
+copperline_test_root_guard(create "${stuck}" "${multi_build}")
+file(MAKE_DIRECTORY "${stuck}/nested")
+file(WRITE "${stuck}/nested/keep.txt" "keep\n")
+function(cp_expect_cleanup_failure label cause)
+  execute_process(COMMAND ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result EQUAL 0)
+    message(FATAL_ERROR "${label}: the cleanup reported success: ${output}")
+  endif()
+  if(NOT EXISTS "${stuck}/nested/keep.txt")
+    message(FATAL_ERROR "${label}: the file was removed, so this proves nothing")
+  endif()
+  # CMake and PowerShell divide long lines.
+  string(REGEX REPLACE "[ \r\n]+" " " text "${output}${error}")
+  if(NOT text MATCHES "Test root guard remove failed"
+     OR NOT text MATCHES "${cause}")
+    message(FATAL_ERROR "${label}: another failure: ${output}${error}")
+  endif()
+endfunction()
+set(stuck_cleanup "${CMAKE_COMMAND}" "-DROOT=${stuck}"
+  "-DBUILD_DIR=${multi_build}" -P "${fixture_cleanup}")
+if(WIN32)
+  file(WRITE "${refuse}/hold.ps1" "
+$held = [System.IO.File]::Open('${stuck}/nested/keep.txt', 'Open', 'Read', 'None')
+& '${CMAKE_COMMAND}' '-DROOT=${stuck}' '-DBUILD_DIR=${multi_build}' -P '${fixture_cleanup}'
+$code = $LASTEXITCODE
+$held.Close()
+exit $code
+")
+  cp_expect_cleanup_failure("cleanup with an open file" "keep.txt"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${refuse}/hold.ps1")
+  # The failed cleanup can have removed the marker, so the guard refuses the
+  # rest of the root.
+  file(REMOVE_RECURSE "${stuck}")
+else()
+  set(failing_bin "${refuse}/failing-bin")
+  file(WRITE "${failing_bin}/rm"
+    "#!/bin/sh\necho 'rm: test failure' >&2\nexit 1\n")
+  file(CHMOD "${failing_bin}/rm" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  cp_expect_cleanup_failure("cleanup with a failing rm" "rm: test failure"
+    "${CMAKE_COMMAND}" -E env "PATH=${failing_bin}:$ENV{PATH}"
+    ${stuck_cleanup})
+  execute_process(COMMAND id -u OUTPUT_VARIABLE user_id
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(user_id STREQUAL "0")
+    message(STATUS "SKIP cleanup of a locked directory as root; hosted non-root jobs cover it")
+    copperline_test_root_guard(remove "${stuck}" "${multi_build}")
+    if(EXISTS "${stuck}")
+      message(FATAL_ERROR "The control cleanup did not remove the root")
+    endif()
+  else()
+    file(CHMOD "${stuck}/nested" PERMISSIONS OWNER_READ OWNER_EXECUTE)
+    cp_expect_cleanup_failure("cleanup of a locked directory" "nested"
+      ${stuck_cleanup})
+    file(CHMOD "${stuck}/nested" PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(REMOVE_RECURSE "${stuck}")
+  endif()
+endif()
+
 if(WIN32)
   set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
   set(guard_probe "${work}/guard-probe")

@@ -1534,8 +1534,8 @@ static void prepare(const CpPartBinding *reviewed)
     cp_zero_bytes(&g_check, sizeof g_check);
     g_check.record = g_record;
     g_check.toolchain.candidate_count = 1U;
-    (void)strcpy(g_check.toolchain.candidates[0].version, "10.0.8");
-    (void)strcpy(g_check.toolchain.candidates[0].exact_build, "10.0.8+test");
+    (void)strcpy(g_check.toolchain.candidates[0].version, "10.0.9");
+    (void)strcpy(g_check.toolchain.candidates[0].exact_build, "10.0.9+test");
     g_check.review.substitution = -1;
     if (reviewed != NULL) {
         g_check.review.binding = *reviewed;
