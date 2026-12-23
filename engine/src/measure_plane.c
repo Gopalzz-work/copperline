@@ -1,0 +1,356 @@
+#include "measure_work.h"
+#include <math.h>
+#include "geom_math.h"
+
+/* The planes of the board, and the vias that reach them. */
+
+enum {
+    PLANE_PARTS = 4 /* A plane layer has copper on one of four parts of the board. */
+};
+
+/* ---- Filled copper of a layer --------------------------------------------------- */
+
+static double polygon_area(const CpBoardIndex *index, const CpBoardPolygon *polygon)
+{
+    const CpBoardPoint *points = &index->points[polygon->first_point];
+    double sum = 0.0;
+    for (uint32_t i = 0U; i < polygon->point_count; ++i) {
+        const CpBoardPoint from = points[i];
+        const CpBoardPoint to = points[i + 1U < polygon->point_count ? i + 1U : 0U];
+        const double x = (double)from.x - (double)points[0].x;
+        const double y = (double)from.y - (double)points[0].y;
+        sum += x * ((double)to.y - (double)points[0].y) - y * ((double)to.x - (double)points[0].x);
+    }
+    return 0.5 * fabs(sum);
+}
+
+/* The holes are in the outline of a filled polygon. */
+static void add_fills(CpMeasure *m, const CpBoardZone *zone)
+{
+    const uint32_t first = zone->first_polygon + zone->outline_count;
+    for (uint32_t i = 0U; i < zone->fill_count; ++i) {
+        const CpBoardPolygon *polygon = &m->index->polygons[first + i];
+        if (polygon->layer < (CpBoardLayer)m->index->copper_count) {
+            m->filled[polygon->layer] += polygon_area(m->index, polygon);
+        }
+    }
+    /* KiCad fills all layers of a zone together, and a layer can stay empty. */
+    if (zone->fill_count > 0U || zone->outline_count == 0U || zone->teardrop) {
+        return;
+    }
+    const double area = polygon_area(m->index, &m->index->polygons[zone->first_polygon]);
+    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+        m->unfilled[i] += cp_board_layer_has(zone->layers, (CpBoardLayer)i) ? area : 0.0;
+    }
+}
+
+void cp_measure_read_fills(CpMeasure *m)
+{
+    cp_measure_zero(m->filled, sizeof m->filled);
+    cp_measure_zero(m->unfilled, sizeof m->unfilled);
+    for (uint32_t i = 0U; i < m->index->counts.zones; ++i) {
+        const CpBoardZone *zone = &m->index->zones[i];
+        if (!zone->rule_area) {
+            add_fills(m, zone);
+        }
+    }
+}
+
+/* The area is sufficient for a plane layer. */
+static bool is_plane(const CpMeasure *m, double area)
+{
+    return (bool)(m->outline.area > 0 && area * (double)PLANE_PARTS >= (double)m->outline.area);
+}
+
+uint32_t cp_measure_plane_layers(CpMeasure *m)
+{
+    uint32_t layers = 0U;
+    cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ZONES | (unsigned)CP_MEASURE_READ_EDGE);
+    m->answer->fills = true;
+    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+        layers |= is_plane(m, m->filled[i]) ? 1U << i : 0U;
+    }
+    return layers;
+}
+
+bool cp_measure_plane_known(CpMeasure *m, CpBoardLayer layer)
+{
+    const uint32_t planes = cp_measure_plane_layers(m);
+    if (m->outline.area <= 0) {
+        cp_measure_incomplete(m, "The board has no edge, so its plane layers are not known.");
+        return false;
+    }
+    if ((planes & (1U << layer)) == 0U && is_plane(m, m->filled[layer] + m->unfilled[layer])) {
+        cp_measure_incomplete(m, "A zone on ");
+        cp_measure_say_layer(m, layer);
+        cp_measure_say(m, " has no fill. Fill the zones in KiCad first.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_measure_planes_known(CpMeasure *m)
+{
+    bool known = true;
+    for (uint32_t i = 0U; known && i < m->index->copper_count; ++i) {
+        known = cp_measure_plane_known(m, (CpBoardLayer)i);
+    }
+    return known;
+}
+
+/* ---- Areas that count together --------------------------------------------------- */
+
+static uint32_t root_of(const CpMeasurePlanes *planes, uint32_t area)
+{
+    while (planes->group[area] != area) {
+        area = planes->group[area];
+    }
+    return area;
+}
+
+static void join(CpMeasurePlanes *planes, uint32_t one, uint32_t two)
+{
+    const uint32_t first = root_of(planes, one);
+    const uint32_t second = root_of(planes, two);
+    /* The smaller number stays, so the order of the vias has no effect. */
+    if (first < second) {
+        planes->group[second] = first;
+    } else {
+        planes->group[first] = second;
+    }
+}
+
+/* The place in group of the filled copper at a point, or CP_BOARD_NONE. */
+static uint32_t area_at(const CpMeasurePlanes *planes, const CpGeomMesh *mesh, uint32_t layer,
+                        CpBoardPoint at)
+{
+    int32_t part = 0;
+    if (cp_geom_part_at(mesh, at, &part) != CP_GEOM_OK || part <= 0) {
+        return CP_BOARD_NONE;
+    }
+    const uint32_t area = planes->first[layer] + (uint32_t)part - 1U;
+    return planes->filled[area] ? area : CP_BOARD_NONE;
+}
+
+/* A via joins the areas of all planes that it touches. */
+static void join_link(CpMeasurePlanes *planes, const CpGeomNet *net, const CpGeomLink *link)
+{
+    uint32_t last = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < net->layer_count; ++i) {
+        if ((planes->planes & link->layers & (1U << i)) == 0U) {
+            continue;
+        }
+        const uint32_t area = area_at(planes, &net->layers[i], i, link->at);
+        if (area != CP_BOARD_NONE && last != CP_BOARD_NONE) {
+            join(planes, last, area);
+        }
+        last = area != CP_BOARD_NONE ? area : last;
+    }
+}
+
+static uint32_t largest_area(CpMeasurePlanes *planes, const CpGeomMesh *mesh, uint32_t layer)
+{
+    int64_t *sizes = &planes->sizes[planes->first[layer]];
+    uint32_t best = CP_BOARD_NONE;
+    cp_measure_zero(sizes, mesh->piece_count * sizeof sizes[0]);
+    for (uint32_t i = 0U; i < mesh->triangle_count; ++i) {
+        const CpGeomTriangle *triangle = &mesh->triangles[i];
+        const CpGeomSide side = {mesh->vertices[triangle->vertex[0]].at,
+                                 mesh->vertices[triangle->vertex[1]].at};
+        if (triangle->part > 0) {
+            sizes[triangle->part - 1] +=
+                cp_geom_side_of(side, mesh->vertices[triangle->vertex[2]].at);
+        }
+    }
+    for (uint32_t i = 0U; i < mesh->piece_count; ++i) {
+        const bool filled = planes->filled[planes->first[layer] + i];
+        best = filled && (best == CP_BOARD_NONE || sizes[i] > sizes[best]) ? i : best;
+    }
+    return planes->first[layer] + best;
+}
+
+static uint32_t reach_of(const CpMeasurePlanes *planes, const CpGeomNet *net,
+                         const CpGeomLink *link)
+{
+    uint32_t reach = 0U;
+    for (uint32_t i = 0U; i < net->layer_count; ++i) {
+        if ((planes->planes & link->layers & (1U << i)) == 0U) {
+            continue;
+        }
+        const uint32_t area = area_at(planes, &net->layers[i], i, link->at);
+        const bool main = (bool)(area != CP_BOARD_NONE
+                                 && root_of(planes, area) == planes->main[i]);
+        reach |= main ? 1U << i : 0U;
+    }
+    return reach;
+}
+
+/* The number of each piece of copper on the plane layers of the board. */
+static bool number_areas(CpMeasurePlanes *planes, const CpGeomNet *net, uint32_t layers)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < net->layer_count; ++i) {
+        const uint32_t pieces = (layers & (1U << i)) != 0U ? net->layers[i].piece_count : 0U;
+        planes->first[i] = count;
+        if (pieces > (uint32_t)CP_MEASURE_AREAS - count) {
+            return false;
+        }
+        count += pieces;
+    }
+    planes->first[net->layer_count] = count;
+    for (uint32_t i = 0U; i < count; ++i) {
+        planes->group[i] = i;
+        planes->filled[i] = false;
+    }
+    return true;
+}
+
+/* The piece with this filled copper is an area of a plane. */
+static void mark_polygon(CpMeasure *m, const CpGeomNet *net, const CpBoardPolygon *polygon)
+{
+    int32_t part = 0;
+    for (uint32_t i = 0U; part <= 0 && i < polygon->point_count; ++i) {
+        const CpBoardPoint at = m->index->points[polygon->first_point + i];
+        part = cp_geom_part_at(&net->layers[polygon->layer], at, &part) == CP_GEOM_OK ? part : 0;
+    }
+    if (part > 0) {
+        m->planes.filled[m->planes.first[polygon->layer] + (uint32_t)part - 1U] = true;
+        m->planes.planes |= 1U << polygon->layer;
+    }
+}
+
+static void mark_zone(CpMeasure *m, const CpGeomNet *net, const CpBoardZone *zone, uint32_t layers)
+{
+    const CpBoardPolygon *fills = &m->index->polygons[zone->first_polygon + zone->outline_count];
+    for (uint32_t i = 0U; !zone->teardrop && i < zone->fill_count; ++i) {
+        const CpBoardLayer layer = fills[i].layer;
+        if (layer < (CpBoardLayer)net->layer_count && (layers & (1U << layer)) != 0U) {
+            mark_polygon(m, net, &fills[i]);
+        }
+    }
+}
+
+/* Find the filled copper of the zones of a net on the plane layers of the board. The layers with
+ * it are the planes of the net. */
+static void mark_filled(CpMeasure *m, const CpGeomNet *net, const CpBoardNet *record,
+                        uint32_t layers)
+{
+    const uint32_t first = record->first_item + record->pad_count + record->track_count
+        + record->via_count;
+    m->planes.planes = 0U;
+    for (uint32_t i = 0U; i < record->zone_count; ++i) {
+        mark_zone(m, net, &m->index->zones[m->index->net_items[first + i].index], layers);
+    }
+}
+
+/* The answer needs the copper on each plane layer of the board. */
+static const CpGeomNet *read_net(CpMeasure *m, uint32_t net, uint32_t layers)
+{
+    const bool alone = m->alone;
+    for (uint32_t i = 0U; net < m->index->net_count && i < m->index->copper_count; ++i) {
+        if ((layers & (1U << i)) != 0U) {
+            cp_measure_reads_layer(m, net, (CpBoardLayer)i);
+        }
+    }
+    m->alone = true;
+    const CpGeomNet *geom = cp_measure_plane_net(m, net, cp_measure_layer_set(layers));
+    m->alone = alone;
+    return geom;
+}
+
+static const CpGeomNet *read_planes(CpMeasure *m, uint32_t net)
+{
+    CpMeasurePlanes *planes = &m->planes;
+    const uint32_t layers = cp_measure_plane_layers(m);
+    const CpGeomNet *geom = read_net(m, net, layers);
+    if (geom == NULL) {
+        cp_measure_reads_net(m, net);
+        return NULL;
+    }
+    const CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
+    /* An edit of another net can give the same objects other numbers. */
+    for (uint32_t i = 0U; i < geom->link_count; ++i) {
+        planes->refs[i] = cp_measure_link_ref(m, net, i);
+    }
+    if (planes->text == copper->text && planes->name == copper->name
+        && planes->layers == layers && planes->text != 0U) {
+        return geom;
+    }
+    planes->text = 0U;
+    if (!number_areas(planes, geom, layers)) {
+        cp_measure_geom_failed(m, CP_GEOM_FULL);
+        return NULL;
+    }
+    mark_filled(m, geom, &m->index->nets[net], layers);
+    for (uint32_t i = 0U; i < geom->link_count; ++i) {
+        join_link(planes, geom, &geom->links[i]);
+    }
+    for (uint32_t i = 0U; i < geom->layer_count; ++i) {
+        const bool plane = (bool)((planes->planes & (1U << i)) != 0U);
+        planes->main[i] = plane
+            ? root_of(planes, largest_area(planes, &geom->layers[i], i)) : CP_BOARD_NONE;
+    }
+    for (uint32_t i = 0U; i < geom->link_count; ++i) {
+        planes->reach[i] = reach_of(planes, geom, &geom->links[i]);
+    }
+    planes->text = copper->text;
+    planes->name = copper->name;
+    planes->layers = layers;
+    return geom;
+}
+
+bool cp_measure_ground_vias(CpMeasure *m, uint32_t net, CpMeasureGround *ground)
+{
+    cp_measure_reads_net(m, net);
+    if (!cp_measure_ground_planes(m, net, ground)) {
+        return false;
+    }
+    ground->net = cp_measure_net(m, net);
+    return (bool)(ground->net != NULL);
+}
+
+bool cp_measure_ground_planes(CpMeasure *m, uint32_t net, CpMeasureGround *ground)
+{
+    ground->net = read_planes(m, net);
+    ground->reach = m->planes.reach;
+    ground->refs = m->planes.refs;
+    ground->planes = m->planes.planes;
+    return (bool)(ground->net != NULL);
+}
+
+bool cp_measure_on_main_area(CpMeasure *m, uint32_t net, CpBoardPoint at, CpBoardLayer layer)
+{
+    const CpGeomNet *geom = read_planes(m, net);
+    if (geom == NULL || (m->planes.planes & (1U << layer)) == 0U) {
+        return false;
+    }
+    const uint32_t area = area_at(&m->planes, &geom->layers[layer], layer, at);
+    return (bool)(area != CP_BOARD_NONE && root_of(&m->planes, area) == m->planes.main[layer]);
+}
+
+uint32_t cp_measure_area_count(CpMeasure *m, uint32_t net, CpBoardLayer layer)
+{
+    uint32_t count = 0U;
+    if (read_planes(m, net) == NULL || (m->planes.planes & (1U << layer)) == 0U) {
+        return 0U;
+    }
+    /* Count the first area of each group on this layer. A group has at most as many
+     * areas as the layer. */
+    const uint32_t first = m->planes.first[layer];
+    const uint32_t end = m->planes.first[layer + 1U];
+    for (uint32_t i = first; i < end; ++i) {
+        bool seen = (bool)!m->planes.filled[i];
+        for (uint32_t k = first; !seen && k < i; ++k) {
+            seen = (bool)(m->planes.filled[k]
+                          && root_of(&m->planes, k) == root_of(&m->planes, i));
+        }
+        count += seen ? 0U : 1U;
+    }
+    return count;
+}
+
+uint32_t cp_measure_area_group(const CpMeasure *m, CpBoardLayer layer, uint32_t piece)
+{
+    const uint32_t area = m->planes.first[layer] + piece - 1U;
+    return m->planes.filled[area] ? root_of(&m->planes, area) : CP_BOARD_NONE;
+}

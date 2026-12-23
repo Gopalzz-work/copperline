@@ -1,0 +1,446 @@
+#include "measure_work.h"
+#include <math.h>
+#include "geom_math.h"
+
+/* Planes without the clearance holes and thermal reliefs of single vias and pins.
+ *
+ * KiCad keeps the same distance on all sides of a via or pin. So a hole in the plane belongs
+ * to one via or pin if nothing else is in it, and if its edge has about the same distance to
+ * this object everywhere. Holes that overlap, and a slot with a via in it, are different. */
+
+enum {
+    /* Two curves with their errors can be this far apart where they touch. */
+    TOUCH = 2500,
+    /* The gap of a thermal relief is not larger than this. The gap is not in the index. */
+    RELIEF_MAX = 1500000,
+    EVEN = 50000,
+    LOOK_MORE = 500000,
+    /* More objects than this are never one via or one pair. */
+    OBJECTS_MAX = 3
+};
+
+/* The edge has at least this part of its largest distance everywhere. */
+static const double even_part = 0.6;
+
+static const CpGeomGap no_gap = {0, {0, 0}, {0, 0}};
+
+/* ---- The holes of a mesh ------------------------------------------------------------- */
+
+static void add_corner(CpBoardBox *box, CpBoardPoint at)
+{
+    box->min.x = at.x < box->min.x ? at.x : box->min.x;
+    box->min.y = at.y < box->min.y ? at.y : box->min.y;
+    box->max.x = at.x > box->max.x ? at.x : box->max.x;
+    box->max.y = at.y > box->max.y ? at.y : box->max.y;
+}
+
+static void read_triangle(CpMeasureHoles *holes, int32_t index)
+{
+    const CpGeomTriangle *triangle = &holes->mesh->triangles[index];
+    const int32_t hole = -(triangle->part + 1);
+    if (triangle->part >= 0) {
+        return;
+    }
+    holes->next[index] = holes->first[hole];
+    holes->first[hole] = index;
+    for (int32_t i = 0; i < 3; ++i) {
+        add_corner(&holes->boxes[hole], holes->mesh->vertices[triangle->vertex[i]].at);
+    }
+}
+
+static bool read_holes(CpMeasure *m, const CpMeasureCover *cover)
+{
+    static const CpBoardBox empty = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    CpMeasureHoles *holes = &m->holes;
+    if (cover->mesh->hole_count > (uint32_t)CP_MEASURE_HOLES
+        || cover->mesh->triangle_count > 2U * (uint32_t)CP_MEASURE_VERTICES) {
+        cp_measure_incomplete(m, "A plane has too many holes.");
+        return false;
+    }
+    holes->mesh = cover->mesh;
+    for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
+        holes->boxes[i] = empty;
+        holes->first[i] = -1;
+        holes->known[i] = 0U;
+        holes->closed[i] = 0U;
+    }
+    for (uint32_t i = 0U; i < cover->mesh->triangle_count; ++i) {
+        read_triangle(holes, (int32_t)i);
+    }
+    return true;
+}
+
+bool cp_measure_cover(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpMeasureCover *cover)
+{
+    CpMeasureHoles *holes = &m->holes;
+    cover->net = net;
+    cover->layer = layer;
+    cover->mesh = cp_measure_mesh(m, net, layer);
+    if (cover->mesh == NULL) {
+        return false;
+    }
+    const CpMeasureCopper *copper = &m->coppers[m->copper_of[net] - 1U];
+    if (holes->mesh == cover->mesh && holes->text == copper->text && holes->name == copper->name
+        && holes->layer == layer && holes->round == m->history.round
+        && holes->pair[0] == cover->pair[0] && holes->pair[1] == cover->pair[1]) {
+        return true;
+    }
+    holes->text = copper->text;
+    holes->name = copper->name;
+    holes->layer = layer;
+    holes->round = m->history.round;
+    holes->pair[0] = cover->pair[0];
+    holes->pair[1] = cover->pair[1];
+    if (!read_holes(m, cover)) {
+        holes->mesh = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* ---- The objects in a hole ----------------------------------------------------------- */
+
+/* The look at one hole. The shapes of its objects are in CpMeasure.others. */
+typedef struct {
+    const CpMeasureCover *cover;
+    int32_t hole;
+    uint32_t objects;
+    uint32_t nets[OBJECTS_MAX];
+    bool strange; /* Copper that is not a pad or a via. */
+    bool own;     /* An object of the net of the plane. */
+} Look;
+
+static bool is_in_hole(const Look *look, CpBoardPoint at)
+{
+    int32_t part = 0;
+    return (bool)(cp_geom_part_at(look->cover->mesh, at, &part) == CP_GEOM_OK
+                  && part == -(look->hole + 1));
+}
+
+/* The side of a triangle on the edge of the hole. */
+static bool is_rim(const CpGeomMesh *mesh, const CpGeomTriangle *triangle, int32_t side)
+{
+    const int32_t next = triangle->next[side];
+    return (bool)(next < 0 || mesh->triangles[next].part != triangle->part);
+}
+
+static double list_gap(const CpGeomShapes *list, uint32_t first, const CpGeomShape *line)
+{
+    double best = -1.0;
+    for (uint32_t i = first; i < list->shape_count; ++i) {
+        CpGeomGap gap = no_gap;
+        if (cp_geom_distance(line, &list->shapes[i], &gap) == CP_GEOM_OK
+            && (best < 0.0 || (double)gap.distance < best)) {
+            best = (double)gap.distance;
+        }
+    }
+    return best;
+}
+
+/* The distances from the shapes to the edge of the hole. Sides that touch an object of the
+ * plane net do not count for low: they are the ends of the spokes. */
+typedef struct {
+    double low;
+    double high;
+    bool touched;
+} Rim;
+
+static void add_side(const CpMeasure *m, uint32_t first, CpGeomSide side, Rim *rim)
+{
+    const CpGeomShape line = {&side.from, 1U, 0, false};
+    const CpBoardPoint ends[2] = {side.from, side.to};
+    const CpGeomShape edge = {ends, 2U, 0, false};
+    const double low = list_gap(&m->others, first, &edge);
+    const double high = list_gap(&m->others, first, &line);
+    if (low >= 0.0 && low <= (double)TOUCH) {
+        rim->touched = true;
+    } else if (low >= 0.0) {
+        rim->low = rim->low < 0.0 ? low : fmin(rim->low, low);
+    }
+    rim->high = fmax(rim->high, high);
+}
+
+static void add_triangle(const CpMeasure *m, const CpGeomMesh *mesh,
+                         const CpGeomTriangle *triangle, uint32_t first, Rim *rim)
+{
+    for (int32_t i = 0; i < 3; ++i) {
+        const CpGeomSide side = {mesh->vertices[triangle->vertex[i]].at,
+                                 mesh->vertices[triangle->vertex[cp_geom_after(i)]].at};
+        if (is_rim(mesh, triangle, i)) {
+            add_side(m, first, side, rim);
+        }
+    }
+}
+
+static Rim rim_of(const CpMeasure *m, const Look *look, uint32_t first)
+{
+    const CpGeomMesh *mesh = look->cover->mesh;
+    Rim rim = {-1.0, 0.0, false};
+    for (int32_t index = m->holes.first[look->hole]; index >= 0; index = m->holes.next[index]) {
+        add_triangle(m, mesh, &mesh->triangles[index], first, &rim);
+    }
+    return rim;
+}
+
+/* The copper of a pad or via on the layer, or else its drilled hole. */
+static bool add_shapes(CpMeasure *m, const Look *look, CpBoardRef ref, CpMeasureHole *hole)
+{
+    const uint32_t first = m->others.shape_count;
+    if (!cp_measure_shapes(m, ref, look->cover->layer, &m->others)) {
+        return false;
+    }
+    if (m->others.shape_count > first) {
+        return true;
+    }
+    if (ref.kind == CP_BOARD_KIND_VIA) {
+        const CpBoardVia *via = &m->index->vias[ref.index];
+        const CpGeomShape shape = {hole->points, 1U, via->drill / 2, false};
+        hole->points[0] = via->position;
+        hole->shape = shape;
+    } else if (!cp_measure_hole(m, ref.index, hole)) {
+        return false;
+    }
+    return cp_measure_add_shape(&m->others, &hole->shape);
+}
+
+/* A via or a pad belongs to the hole if it is in it, or if it is a part of the plane and
+ * touches the hole. */
+static void look_at_drill(CpMeasure *m, Look *look, CpBoardRef ref, uint32_t net)
+{
+    const CpGeomShapes mark = m->others;
+    CpMeasureHole hole;
+    bool belongs = add_shapes(m, look, ref, &hole);
+    const bool own = (bool)(net == look->cover->net
+                            && cp_board_copper_state(m->index, ref, look->cover->layer)
+                                   != CP_BOARD_COPPER_NONE);
+    if (belongs && own) {
+        belongs = rim_of(m, look, mark.shape_count).touched;
+    } else if (belongs) {
+        belongs = is_in_hole(look, m->others.shapes[mark.shape_count].points[0]);
+    }
+    if (!belongs) {
+        m->others = mark;
+        return;
+    }
+    if (look->objects < (uint32_t)OBJECTS_MAX) {
+        look->nets[look->objects] = net;
+        look->objects++;
+    }
+    look->own = (bool)(look->own || own);
+}
+
+/* A fill of another zone, for example an island in the hole. */
+static bool has_fill(const CpMeasure *m, const Look *look, uint32_t zone)
+{
+    const CpBoardZone *record = &m->index->zones[zone];
+    const uint32_t first = record->first_polygon + record->outline_count;
+    const CpBoardBox box = m->holes.boxes[look->hole];
+    for (uint32_t i = 0U; !record->rule_area && i < record->fill_count; ++i) {
+        const CpBoardPolygon *polygon = &m->index->polygons[first + i];
+        if (polygon->layer != look->cover->layer || polygon->point_count == 0U) {
+            continue;
+        }
+        const CpBoardPoint at = m->index->points[polygon->first_point];
+        /* To find the hole of a point takes time, so look at the box first. */
+        if (at.x >= box.min.x && at.x <= box.max.x && at.y >= box.min.y && at.y <= box.max.y
+            && is_in_hole(look, at)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void look_at(CpMeasure *m, Look *look, CpBoardRef ref)
+{
+    CpBoardFacts facts;
+    if (!cp_board_facts(m->index, ref, &facts)) {
+        return;
+    }
+    const bool drilled = (bool)(ref.kind == CP_BOARD_KIND_PAD
+                                && m->index->pads[ref.index].drill.x > 0);
+    if (!drilled && !cp_board_layer_has(facts.layers, look->cover->layer)) {
+        return;
+    }
+    if (ref.kind == CP_BOARD_KIND_PAD || ref.kind == CP_BOARD_KIND_VIA) {
+        look_at_drill(m, look, ref, facts.net);
+    } else if (ref.kind == CP_BOARD_KIND_TRACK) {
+        const CpBoardSegment *track = &m->index->tracks[ref.index];
+        look->strange = (bool)(look->strange || is_in_hole(look, track->start)
+                               || is_in_hole(look, track->end));
+    } else if (ref.kind == CP_BOARD_KIND_ZONE) {
+        look->strange = (bool)(look->strange || has_fill(m, look, ref.index));
+    }
+}
+
+/* One object, or one of each net of the pair. */
+static bool is_single(const Look *look)
+{
+    const uint32_t *pair = look->cover->pair;
+    if (look->strange) {
+        return false;
+    }
+    return (bool)(look->objects == 1U
+                  || (look->objects == 2U && pair[0] != CP_BOARD_NONE
+                      && ((look->nets[0] == pair[0] && look->nets[1] == pair[1])
+                          || (look->nets[0] == pair[1] && look->nets[1] == pair[0]))));
+}
+
+static bool is_even(const Look *look, Rim rim)
+{
+    return (bool)(rim.low >= 0.0 && rim.low + (double)EVEN >= even_part * rim.high
+                  && (!look->own || rim.high <= (double)RELIEF_MAX));
+}
+
+static void look_into(CpMeasure *m, const CpMeasureCover *cover, int32_t hole)
+{
+    CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    const CpBoardSearch search = {all, m->holes.boxes[hole]};
+    Look look = {.cover = cover, .hole = hole};
+    CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
+    cp_measure_reads_area(m, all, search.area);
+    cp_geom_shapes_clear(&m->others);
+    while (!look.strange && look.objects < (uint32_t)OBJECTS_MAX
+           && cp_board_search_next(m->index, &search, &ref)) {
+        look_at(m, &look, ref);
+    }
+    m->holes.known[hole] = 1U;
+    m->holes.closed[hole] = is_single(&look) && is_even(&look, rim_of(m, &look, 0U)) ? 1U : 0U;
+}
+
+/* ---- Questions ------------------------------------------------------------------------- */
+
+bool cp_measure_is_closed(CpMeasure *m, const CpMeasureCover *cover, int32_t part)
+{
+    const int32_t hole = -(part + 1);
+    if (part >= 0 || hole >= (int32_t)cover->mesh->hole_count) {
+        return false;
+    }
+    if (m->holes.known[hole] == 0U) {
+        look_into(m, cover, hole);
+    } else {
+        const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+        cp_measure_reads_area(m, all, m->holes.boxes[hole]);
+    }
+    return (bool)(m->holes.closed[hole] != 0U);
+}
+
+bool cp_measure_is_covered(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
+{
+    int32_t part = 0;
+    return (bool)(cp_geom_part_at(cover->mesh, at, &part) == CP_GEOM_OK
+                  && (part > 0 || cp_measure_is_closed(m, cover, part)));
+}
+
+/* The copper beside a triangle of the hole at the left end of its box, or 0. */
+static int32_t outer_piece(const CpGeomMesh *mesh, const CpGeomTriangle *triangle, int32_t left)
+{
+    for (int32_t i = 0; i < 3; ++i) {
+        const int32_t next = triangle->next[i];
+        const int32_t part = next < 0 ? 0 : mesh->triangles[next].part;
+        if (part > 0
+            && (mesh->vertices[triangle->vertex[i]].at.x == left
+                || mesh->vertices[triangle->vertex[cp_geom_after(i)]].at.x == left)) {
+            return part;
+        }
+    }
+    return 0;
+}
+
+/* The piece of copper around a closed hole. A ring of the via itself is not at the end of the
+ * box. */
+static uint32_t piece_around(const CpMeasure *m, const CpGeomMesh *mesh, int32_t hole)
+{
+    int32_t piece = 0;
+    for (int32_t index = m->holes.first[hole]; piece == 0 && index >= 0;
+         index = m->holes.next[index]) {
+        piece = outer_piece(mesh, &mesh->triangles[index], m->holes.boxes[hole].min.x);
+    }
+    return (uint32_t)piece;
+}
+
+uint32_t cp_measure_cover_piece(CpMeasure *m, const CpMeasureCover *cover, CpBoardPoint at)
+{
+    int32_t part = 0;
+    if (cp_geom_part_at(cover->mesh, at, &part) != CP_GEOM_OK) {
+        return 0U;
+    }
+    if (part > 0) {
+        return (uint32_t)part;
+    }
+    return cp_measure_is_closed(m, cover, part) ? piece_around(m, cover->mesh, -(part + 1)) : 0U;
+}
+
+bool cp_measure_openings(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *line,
+                         CpGeomCover *openings)
+{
+    const CpGeomStatus status = cp_geom_cover(cover->mesh, line->points, line->count, openings);
+    uint32_t kept = 0U;
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status == CP_GEOM_CUT ? CP_GEOM_FULL : status);
+        return false;
+    }
+    openings->open_length = 0;
+    for (uint32_t i = 0U; i < openings->count; ++i) {
+        if (!cp_measure_is_closed(m, cover, openings->openings[i].part)) {
+            openings->openings[kept] = openings->openings[i];
+            openings->open_length += openings->openings[kept].length;
+            kept++;
+        }
+    }
+    openings->count = kept;
+    return true;
+}
+
+/* Look into all holes that are not farther than the nearest edge. */
+static void look_near(CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box, int64_t distance)
+{
+    for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
+        if (m->holes.known[i] == 0U
+            && cp_measure_boxes_near(box, m->holes.boxes[i], distance + (int64_t)LOOK_MORE)) {
+            look_into(m, cover, (int32_t)i);
+        }
+    }
+}
+
+/* The place that has an effect on the distance. An object that comes into one of the closed
+ * holes can open it. */
+static CpBoardBox near_box(const CpMeasure *m, const CpMeasureCover *cover, CpBoardBox box,
+                           int64_t distance)
+{
+    CpBoardBox result = cp_measure_larger_box(box, distance);
+    for (uint32_t i = 0U; i < cover->mesh->hole_count; ++i) {
+        if (m->holes.closed[i] != 0U && cp_measure_boxes_near(box, m->holes.boxes[i], distance)) {
+            add_corner(&result, m->holes.boxes[i].min);
+            add_corner(&result, m->holes.boxes[i].max);
+        }
+    }
+    return result;
+}
+
+bool cp_measure_plane_edge(CpMeasure *m, const CpMeasureCover *cover, const CpGeomShape *shape,
+                           CpGeomGap *gap, bool *found)
+{
+    const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    CpGeomStatus status = cp_geom_box(shape, &box);
+    *found = false;
+    /* Each round looks into the hole with the nearest edge, or it is the last one. */
+    for (uint32_t i = 0U; status == CP_GEOM_OK && i <= cover->mesh->hole_count; ++i) {
+        int32_t beside = 0;
+        status = cp_geom_plane_edge(cover->mesh, shape, m->holes.closed, gap, &beside);
+        if (status != CP_GEOM_OK || beside == 0 || m->holes.known[-(beside + 1)] != 0U) {
+            break;
+        }
+        look_near(m, cover, box, gap->distance);
+    }
+    if (status == CP_GEOM_NOT_CONNECTED) {
+        return true;
+    }
+    if (status != CP_GEOM_OK) {
+        cp_measure_geom_failed(m, status);
+        return false;
+    }
+    cp_measure_reads_area(m, all, near_box(m, cover, box, gap->distance));
+    *found = true;
+    return true;
+}
