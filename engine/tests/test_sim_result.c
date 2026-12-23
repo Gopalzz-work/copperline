@@ -524,6 +524,13 @@ static void test_mixed_units(void)
                  && report.runs[0].measured.unit == CP_UNIT_UA
                  && report.runs[0].measured.value_micro == INT64_C(1200000000)),
           "mixed units", "above");
+    /* The value rounds to the limit in the larger unit. */
+    cp_sim_judge(&report, 0U, 1.1e-3 + 2e-13);
+    check((bool)(report.runs[0].reason == CP_SIM_REASON_ABOVE_MAX
+                 && report.runs[0].measured.unit == CP_UNIT_UA
+                 && report.runs[0].measured.value_micro == INT64_C(1100000001)
+                 && report.runs[0].margin.value_micro == INT64_C(-1)),
+          "mixed units", "just above");
 }
 
 /* Each change of the environment has a place, and one more is refused. */
