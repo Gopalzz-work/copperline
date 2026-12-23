@@ -369,7 +369,8 @@ review("missing" 2 none.review.json)
 cp_json_assert_eq("${out}" "missing_file" "missing" error reason)
 review("help" 0 --help)
 foreach(option IN ITEMS "--require approved" "--approve all" "--waive <row>"
-    "--reject <item>" "--reopen <item-or-row>" "--sign <number> --key")
+    "--reject <item>" "--reopen <item-or-row>" "--sign <number> --key"
+    "5 ssh-keygen gave no good" "6 no password in time")
   string(FIND "${out}" "${option}" at)
   if(at EQUAL -1)
     cp_fail("help: no ${option}: ${out}")
@@ -474,7 +475,9 @@ refuse_decision("name" 2 name_not_permitted --approve part-u1 --manifest
 refuse_decision("no record" 2 unknown_record --sign 6 --key k)
 refuse_decision("signature" 2 signature_not_necessary --sign 3 --key k)
 
-# 14. The text for the person is on standard error only.
+# 14. The text for the person is at the terminal only. This test has no key, so
+# there is no signature, also if it runs in a terminal. The text itself is in
+# unit_review and unit_authority_faults.
 source_files(before)
 cp_run("${work}" out err result "${CLI}" review amp.review.json --sign 2 --key k)
 source_files(after)
@@ -482,17 +485,11 @@ cp_assert_unchanged("${before}" "${after}" "sign")
 if(result EQUAL 0 OR EXISTS "${work}/amp.decisions/0002.json.sig")
   cp_fail("sign: a signature without a key and a terminal")
 endif()
-cp_json_assert_match("${out}" "^(no_terminal|key_unreadable|no_approvers)$"
+cp_json_assert_match("${out}" "^(display_failed|key_unreadable|no_approvers)$"
   "sign" error reason)
-foreach(line IN ITEMS "WAIVER" "Manifest:     \"${seen}\""
-    "Row:        \"${worst}\"" "Result:   \"fail\"" "Measured: \"5.31 V\""
-    "Expected: \"4.75..5.25 V\"" "Reason:   \"A test\""
-    "Risk:     \"The part gets hot\"" "Until:    \"2999-12-31\"")
-  string(FIND "${err}" "${line}" at)
-  if(at EQUAL -1)
-    cp_fail("sign: no '${line}' in: ${err}")
-  endif()
-endforeach()
+if(NOT "${err}" STREQUAL "")
+  cp_fail("sign: the text is not at the terminal only: ${err}")
+endif()
 
 # 15. The race: a file changes after the report.
 file(APPEND "${work}/models/u1.lib" "* changed\n")

@@ -1369,7 +1369,12 @@ typedef enum {
     SIGNER_FAILS = 1,
     SIGNER_NO_PROOF = 2,
     /* Another program changes the record while the person reads. */
-    SIGNER_CHANGED = 3
+    SIGNER_CHANGED = 3,
+    /* Another program removes an input, or damages the history. */
+    SIGNER_NO_INPUT = 4,
+    SIGNER_DAMAGED = 5,
+    /* The signature was not good, and it could not be removed. */
+    SIGNER_STAYS = 6
 } SignerMode;
 
 static struct {
@@ -1389,6 +1394,17 @@ static bool sign_test(const char *file, const char *key, const char *hash, // NO
         cp_error_set(error, CP_STATUS_TOOL, "tool", "test_failed", "Test.",
                      "Test.");
         return false;
+    }
+    if (signer.mode == SIGNER_STAYS) {
+        cp_error_set(error, CP_STATUS_INTERNAL, "internal",
+                     "signature_not_removed", "Test.", "Test.");
+        return false;
+    }
+    if (signer.mode == SIGNER_NO_INPUT) {
+        remove_file("in1.json");
+    }
+    if (signer.mode == SIGNER_DAMAGED) {
+        write_file("amp.decisions/0009.json", "{}");
     }
     if (signer.mode == SIGNER_CHANGED) {
         FILE *out = fopen(file, "rb");
@@ -1486,6 +1502,30 @@ static void test_sign(void)
     expect_shown("\"" R("0") "\" is not_checked, stale_input");
 }
 
+/* The error and the report say that this record has a signature now. */
+static void after_signature(const char *number)
+{
+    static char report[16384]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char name[64];
+    char sequence[64];
+    CpSink sink;
+    const bool ready = (bool)(
+        snprintf(name, sizeof name, "Record %s has a signature now", number) > 0
+        && snprintf(sequence, sizeof sequence, "\"record\":{\"sequence\":%s,",
+                    number) > 0);
+    check((bool)(ready && strstr(review.error.message, name)
+                              == review.error.message), "after", name);
+    check((bool)(strstr(review.error.recovery, ".json.sig") != NULL), "after",
+          "recovery");
+    cp_zero_bytes(report, sizeof report);
+    cp_sink_buffer(&sink, report, sizeof report - 1U);
+    check((bool)(cp_review_record_report(&review, &added, &sink)
+                 && strstr(report, sequence) != NULL
+                 && strstr(report, "\"signature\":\"not_checked\"") != NULL
+                 && strstr(report, "\"has_effect\":false") != NULL), "after",
+          report);
+}
+
 static void test_not_signed(void)
 {
     start_failure();
@@ -1502,7 +1542,8 @@ static void test_not_signed(void)
                  && cp_text_is(review.error.reason, "display_failed")),
           "sign", "a display that is not complete");
     check((bool)(!sign_with("1", SIGNER_FAILS, sizeof shown - 1U)
-                 && cp_text_is(review.error.reason, "test_failed")), "sign",
+                 && cp_text_is(review.error.reason, "test_failed")
+                 && added.file[0] == '\0'), "sign",
           "the error of the signer");
     /* The newer rejection stays, and the person can see this. */
     expect_shown("NO EFFECT HERE: a newer record decides: record 2 (reject)");
@@ -1522,8 +1563,41 @@ static void test_not_signed(void)
     proof = false;
     accepted(CP_DECISION_APPROVE, "part", NULL);
     check((bool)(!sign_with("1", SIGNER_CHANGED, sizeof shown - 1U)
-                 && cp_text_is(review.error.reason, "record_changed")
-                 && added.file[0] == '\0'), "sign", "a changed record");
+                 && cp_text_is(review.error.reason, "record_changed")),
+          "sign", "a changed record");
+    after_signature("1");
+}
+
+/* A failure after the signature. The person must know that the signature is
+ * there: it has effect when the files are as they were. */
+static void test_late_failures(void)
+{
+    static const struct {
+        const char *reason;
+        SignerMode mode;
+        CpStatus status;
+    } cases[] = {{"missing_input", SIGNER_NO_INPUT, CP_STATUS_INPUT},
+        {"history_damaged", SIGNER_DAMAGED, CP_STATUS_GATE},
+        {"record_changed", SIGNER_CHANGED, CP_STATUS_SCOPE},
+        {"signature_refused", SIGNER_NO_PROOF, CP_STATUS_GATE},
+        {"signature_not_removed", SIGNER_STAYS, CP_STATUS_INTERNAL}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        start_failure();
+        proof = false;
+        accepted(CP_DECISION_APPROVE, "part", NULL);
+        check((bool)(!sign_with("1", cases[i].mode, sizeof shown - 1U)
+                     && signer.calls == 1U
+                     && cp_text_is(review.error.reason, cases[i].reason)
+                     && review.error.status == cases[i].status), "late",
+              cases[i].reason);
+        after_signature("1");
+        if (cases[i].mode == SIGNER_NO_INPUT) {
+            write_file("in1.json", numbered("input ", 1U, ""));
+            read_good("late");
+            check((bool)(review.items[0].state == CP_ITEM_APPROVED), "late",
+                  "effect");
+        }
+    }
 }
 
 /* A text cannot look like another line or change its direction. */
@@ -2034,6 +2108,7 @@ int main(void)
     test_open_date();
     test_sign();
     test_not_signed();
+    test_late_failures();
     test_hidden();
     test_affected();
     test_affected_again();

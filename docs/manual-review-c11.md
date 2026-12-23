@@ -207,9 +207,10 @@ This section records the additions of ticket #25. It does not claim approval.
 
 - **New sources:** 2 `decision_*.c`, 11 `review*.c` and `authority_ssh.c`. The engine has 136 owned C sources now.
 - **Authority:** `authority_ssh.c` is the only method that proves a person, and `review_sign.c` is the only place that selects it. No option, variable or file of a project can select another list or another program. The program checks the owner, the rights and the links of the list each time.
-- **OS calls:** they are only in `platform/`: a child process with a file as its input, a child process at the terminal, the system paths, and the check of the rights. No shell is used.
+- **OS calls:** they are only in `platform/`: a child process that gets bytes as its input, a child process at the terminal, a text for the terminal, the system paths, and the check of the rights. No shell is used.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The history of 999 records is one static object of about 17 MB.
 - **Test hooks:** only a build with `COPPERLINE_TEST_FAULTS` can select another list, another program or another date. `unit_authority` tests that the product library ignores such variables.
+- **Input of `ssh-keygen`:** it asks for the password before it reads standard input. `strace` showed this with OpenSSH 9.6p1 on Linux. So the bytes stay unchanged in that time: sealed memory on Linux, a pipe on other POSIX systems, and a file without sharing on Windows. The tests on Linux run the seal and the pipe.
 - **Accepted risk:** an agent with administrator rights, or one that reads the password, can sign. The history does not show that somebody removed its newest records. See the limits in [review](review.md#authority).
 - **Not run locally:** Windows and macOS. `platform/win32.c` was compiled with MinGW-w64. Human review is pending.
 

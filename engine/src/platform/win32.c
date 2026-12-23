@@ -3186,6 +3186,31 @@ bool cp_platform_has_terminal(void)
     return ready;
 }
 
+/* A write to a console waits while a person holds its output. */
+bool cp_platform_terminal_write(const char *data, size_t len)
+{
+    enum { CONSOLE_CHUNK = 4096 };
+    DWORD mode = 0U;
+    size_t offset = 0U;
+    if (data == NULL || !cp_platform_has_terminal()) {
+        return false;
+    }
+    HANDLE console = open_console("CONOUT$");
+    bool good = (bool)(console != INVALID_HANDLE_VALUE
+                       && GetConsoleMode(console, &mode) != 0);
+    while (good && offset < len) {
+        const size_t rest = len - offset;
+        DWORD part = 0U;
+        good = (bool)(WriteFile(console, data + offset,
+                          (DWORD)(rest > (size_t)CONSOLE_CHUNK
+                                      ? (size_t)CONSOLE_CHUNK : rest),
+                          &part, NULL) != 0 && part > 0U);
+        offset += (size_t)part;
+    }
+    close_quiet(console);
+    return good;
+}
+
 CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeout_ms,
     const char *input, size_t input_len,
     char *out, size_t out_cap, size_t *out_len, int *exit_code)
@@ -3321,12 +3346,35 @@ static bool entry_protected(const char *path, HANDLE token, DWORD rights,
     return (bool)(checked && closed && (allowed == 0 || (granted & rights) == 0U));
 }
 
-bool cp_platform_protected(const char *path)
+/* Check the file, and then each directory up to the root of the volume. The
+ * check also ends at base, which a test trusts. base is NULL in the product. */
+static bool path_protected(const char *path, const char *base, HANDLE token) // NOLINT(bugprone-easily-swappable-parameters)
 {
     enum { MAX_LEVELS = 32 };
     char part[CP_PATH_CAP];
-    char base[CP_NAME_CAP];
+    char name[CP_NAME_CAP];
     char above[CP_PATH_CAP];
+    to_win_path(part, path);
+    bool good = entry_protected(part, token, (DWORD)WIN_CHANGE_FILE, false);
+    bool root = false;
+    bool trusted = false;
+    for (unsigned level = 0U; level < (unsigned)MAX_LEVELS && good && !root
+                              && !trusted; ++level) {
+        good = cp_path_split_parent(above, name, part);
+        good = (bool)(good && cp_copy(part, sizeof part, above));
+        /* "C:\", because the root of a volume keeps its separator. */
+        root = (bool)(good && part[3] == '\0');
+        trusted = (bool)(good && base != NULL && cp_text_is(part, base));
+        const int rights = root ? WIN_CHANGE_ROOT
+            : (level == 0U ? WIN_CHANGE_DIRECTORY : WIN_CHANGE_PARENT);
+        good = (bool)(good && (trusted
+            || entry_protected(part, token, (DWORD)rights, true)));
+    }
+    return (bool)(good && (root || trusted));
+}
+
+bool cp_platform_protected(const char *path)
+{
     if (path == NULL || !cp_platform_is_absolute(path) || path[1] != ':') {
         return false;
     }
@@ -3334,19 +3382,27 @@ bool cp_platform_protected(const char *path)
     if (token == NULL) {
         return false;
     }
-    to_win_path(part, path);
-    bool good = entry_protected(part, token, (DWORD)WIN_CHANGE_FILE, false);
-    bool root = false;
-    for (unsigned level = 0U; level < (unsigned)MAX_LEVELS && good && !root;
-         ++level) {
-        good = cp_path_split_parent(above, base, part);
-        good = (bool)(good && cp_copy(part, sizeof part, above));
-        /* "C:\", because the root of a volume keeps its separator. */
-        root = (bool)(good && part[3] == '\0');
-        const int rights = root ? WIN_CHANGE_ROOT
-            : (level == 0U ? WIN_CHANGE_DIRECTORY : WIN_CHANGE_PARENT);
-        good = (bool)(good && entry_protected(part, token, (DWORD)rights, true));
-    }
+    const bool good = path_protected(path, NULL, token);
     close_quiet(token);
-    return (bool)(good && root);
+    return good;
 }
+
+#ifdef COPPERLINE_TEST_FAULTS
+bool cp_test_path_protected(const char *base, const char *path, HANDLE token);
+bool cp_test_create_junction(const char *link_path, const char *target_path);
+
+bool cp_test_create_junction(const char *link_path, const char *target_path)
+{
+    return test_create_junction(link_path, target_path);
+}
+
+/* The rules for another token. With base, only below this directory. */
+bool cp_test_path_protected(const char *base, const char *path, HANDLE token)
+{
+    char trusted[CP_PATH_CAP];
+    if (base != NULL) {
+        to_win_path(trusted, base);
+    }
+    return path_protected(path, base == NULL ? NULL : trusted, token);
+}
+#endif

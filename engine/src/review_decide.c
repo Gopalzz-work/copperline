@@ -395,37 +395,93 @@ static bool signable(CpReview *review, size_t number)
     return rules_ok(review, &entry->decision);
 }
 
-/* The signature must be for the bytes that the person saw. */
-static bool confirm(CpReview *review, const CpAuthoritySource *source,
-                    size_t number, const char *hash, CpReviewRecord *record)
+/* The signature exists from now on. It stays after a failure, and it can have
+ * effect later. So the error and the report name the record. */
+static bool signed_failure(CpReview *review, CpReviewRecord *record, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *file, const char *recovery)
+{
+    char text[CP_ERROR_CAP];
+    CpText out;
+    cp_text_init(&out, text, sizeof text);
+    cp_text_add(&out, "Record ");
+    cp_text_uint(&out, record->decision.sequence);
+    cp_text_add(&out, " has a signature now. ");
+    const size_t start = out.len;
+    cp_text_add(&out, review->error.message);
+    if (out.failed) {
+        text[start] = '\0';
+    }
+    (void)cp_copy(review->error.message, sizeof review->error.message, text);
+    (void)cp_copy(review->error.recovery, sizeof review->error.recovery,
+                  recovery);
+    (void)cp_copy(record->file, sizeof record->file, file);
+    record->signature = CP_SIGNATURE_NOT_CHECKED;
+    return false;
+}
+
+/* The signature must be for the bytes that the person saw. NULL after a
+ * success. After a failure, the error is in review and the result says what the
+ * person must do. */
+static const char *confirm(CpReview *review, const CpAuthoritySource *source,
+                           size_t number, const char *hash)
 {
     char path[CP_PATH_CAP];
     if (!cp_copy(path, sizeof path, review->file)
         || !read_review(path, source, review)) {
-        return false;
+        return "Correct the problem and read the review again. The decision has effect when the files are as they were. If you do not want this, delete the file of the signature (<number>.json.sig).";
     }
     if (number > review->log.count
         || !cp_text_is(review->log.entries[number - 1U].hash, hash)) {
         (void)refuse(review, CP_STATUS_SCOPE, "record_changed",
             "The record changed after it was shown, so the signature is not for the text that you read.",
             NULL);
-        (void)cp_copy(review->error.recovery, sizeof review->error.recovery,
-            "Delete the file of the signature (<number>.json.sig) now. Find out which program changed the record.");
-        return false;
+        return "Delete the file of the signature (<number>.json.sig) now. Find out which program changed the record.";
     }
     const CpAuthority *authority =
         &review->log.entries[number - 1U].authority;
     if (source != NULL && !authority->proved) {
         (void)refuse(review, CP_STATUS_GATE, "signature_refused",
-            "The record has a signature now, but it is not a valid proof of this person.",
-            authority->reason);
-        (void)cp_copy(review->error.recovery, sizeof review->error.recovery,
-            "The decision has no effect. Check the name in the record and the list of approvers.");
+            "It is not a valid proof of this person.", authority->reason);
+        return "The decision has no effect now. It can get effect when the list of approvers changes. Check the name in the record and the list, or delete the file of the signature (<number>.json.sig).";
+    }
+    return NULL;
+}
+
+/* Find the record and check it. hash and file get its digest and its path. */
+static bool find_record(const CpReviewSigning *signing, // NOLINT(bugprone-easily-swappable-parameters)
+                        const CpAuthoritySource *source, CpReview *review,
+                        size_t *number, char hash[CP_SHA256_CAP],
+                        char file[CP_PATH_CAP])
+{
+    if (!read_review(signing->input, source, review)) {
         return false;
     }
-    record->signature = source == NULL ? CP_SIGNATURE_NOT_CHECKED
-                                       : CP_SIGNATURE_VALID;
-    return true;
+    if (!read_number(signing->number, number)) {
+        *number = 0U;
+    }
+    if (!signable(review, *number)) {
+        return false;
+    }
+    return (bool)((record_path(review, *number, file)
+                   && cp_copy(hash, CP_SHA256_CAP,
+                              review->log.entries[*number - 1U].hash))
+        || refuse(review, CP_STATUS_INPUT, "limit_exceeded",
+                  "The path of the record is too long.", NULL));
+}
+
+static bool show_record(CpReview *review, const CpDecisionEntry *entry,
+                        const char *file, CpSink *display)
+{
+    cp_review_show_record(review, entry, file, display);
+    if (cp_sink_flush(display) && !cp_sink_overflowed(display)) {
+        return true;
+    }
+    (void)refuse(review, CP_STATUS_ENV, "display_failed",
+        "The decision cannot be shown in a terminal, so it is not signed.",
+        NULL);
+    (void)cp_copy(review->error.recovery, sizeof review->error.recovery,
+        "Run this command yourself in a terminal, in its foreground.");
+    return false;
 }
 
 bool cp_review_sign_record(const CpReviewSigning *signing,
@@ -442,30 +498,22 @@ bool cp_review_sign_record(const CpReviewSigning *signing,
     }
     cp_zero_bytes(record, sizeof *record);
     record->signature = CP_SIGNATURE_MISSING;
-    if (!read_review(signing->input, source, review)) {
+    if (!find_record(signing, source, review, &number, hash, file)
+        || !show_record(review, &review->log.entries[number - 1U], file,
+                        display)) {
         return false;
     }
-    if (!read_number(signing->number, &number)) {
-        number = 0U;
+    record->decision = review->log.entries[number - 1U].decision;
+    if (!signer(file, signing->key, hash, &review->error)) {
+        return (bool)(cp_text_is(review->error.reason, "signature_not_removed")
+            && signed_failure(review, record, file,
+                "Delete the file of the signature (<number>.json.sig) now. It can have effect later."));
     }
-    if (!signable(review, number)) {
-        return false;
+    const char *recovery = confirm(review, source, number, hash);
+    if (recovery != NULL) {
+        return signed_failure(review, record, file, recovery);
     }
-    const CpDecisionEntry *entry = &review->log.entries[number - 1U];
-    if (!record_path(review, number, file)
-        || !cp_copy(hash, sizeof hash, entry->hash)) {
-        return refuse(review, CP_STATUS_INPUT, "limit_exceeded",
-                      "The path of the record is too long.", NULL);
-    }
-    cp_review_show_record(review, entry, file, display);
-    if (!cp_sink_flush(display) || cp_sink_overflowed(display)) {
-        return refuse(review, CP_STATUS_ENV, "display_failed",
-            "The decision cannot be shown, so it is not signed.", NULL);
-    }
-    record->decision = entry->decision;
-    if (!signer(file, signing->key, hash, &review->error)
-        || !confirm(review, source, number, hash, record)) {
-        return false;
-    }
+    record->signature = source == NULL ? CP_SIGNATURE_NOT_CHECKED
+                                       : CP_SIGNATURE_VALID;
     return cp_copy(record->file, sizeof record->file, file);
 }

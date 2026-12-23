@@ -577,7 +577,8 @@ if(BUILD_TESTING)
   add_test(NAME unit_authority_faults
     COMMAND $<TARGET_FILE:copperline-authority-fault-tests>)
   set_tests_properties(unit_authority_faults PROPERTIES
-    TIMEOUT 300 LABELS "production;unit;mandatory")
+    TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES

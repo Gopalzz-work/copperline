@@ -228,7 +228,9 @@ enum {
     CP_TEST_FS_CREATE_DISPOSE = 1,
     CP_TEST_FS_CLEANUP_CHILD = 2,
     CP_TEST_FS_CLEANUP_ROOT = 3,
-    CP_TEST_FS_CLEANUP_FINAL = 4
+    CP_TEST_FS_CLEANUP_FINAL = 4,
+    /* The input of a child is written, but not sealed yet (Linux). */
+    CP_TEST_FS_INPUT_SEAL = 5
 };
 void cp_test_set_fs_hook(void (*hook)(int event));
 /* The next flush of a file or a directory fails. */
@@ -289,9 +291,14 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     const char *project_root, const char *library_root,
     char *out, size_t out_cap, size_t *out_len, int *exit_code);
 
-/* The same, and the child gets the bytes as its standard input. They are in a
- * temporary file that no other program can open by a name (POSIX) or at all
- * (Windows), so the child reads exactly these bytes. */
+/* The same, and the child gets the bytes as its standard input. It reads exactly
+ * these bytes, also if another program of the same user runs:
+ *   Linux          a file in memory with seals against each change. If the
+ *                  system cannot make it, the child does not start.
+ *   other POSIX    a pipe, which has no name. This process writes the bytes
+ *                  while it waits.
+ *   Windows        a temporary file that no other program can open.
+ * A debugger can still change a process of its user. */
 CpSpawnResult cp_platform_spawn_input(const char *const *argv, unsigned timeout_ms,
     const char *input, size_t input_len,
     char *out, size_t out_cap, size_t *out_len, int *exit_code);
@@ -302,6 +309,10 @@ enum { CP_TERMINAL_TIMEOUT_MS = 300000 };
 /* True if a person can answer: this process has a terminal and is in its
  * foreground. */
 bool cp_platform_has_terminal(void);
+/* Write all bytes to this terminal itself, not to a standard stream that can go
+ * to another place. Return false without such a terminal, and when it takes no
+ * byte for CP_TERMINAL_TIMEOUT_MS. */
+bool cp_platform_terminal_write(const char *data, size_t len);
 /* The same as cp_platform_spawn_input, for a child that asks a person at the
  * terminal. Its messages also go there. timeout_ms is at most
  * CP_TERMINAL_TIMEOUT_MS. The child must not start other programs, because

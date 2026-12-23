@@ -51,6 +51,8 @@ typedef struct {
     unsigned terminal_timeout_ms;
 } CpAuthoritySshTest;
 void cp_authority_ssh_test(const CpAuthoritySshTest *test);
+/* Each reason for which there is no signature, or NULL after the last one. */
+const char *cp_authority_ssh_test_reason(size_t index, CpStatus *status);
 #endif
 
 #endif

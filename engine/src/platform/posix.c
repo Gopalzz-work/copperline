@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef COPPERLINE_PLATFORM_LINUX
+#include <sys/mman.h>
 #include <sys/resource.h>
 #endif
 #include <sys/stat.h>
@@ -28,7 +29,14 @@ extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variab
 enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
-       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8 };
+       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
+       POSIX_FEED_MAX = 256, POSIX_COMPARE_MAX = 4096 };
+
+/* Linux gives a child its input in sealed memory. Each other system uses a
+ * pipe. The tests on Linux can also select the pipe. */
+#if !defined(COPPERLINE_PLATFORM_LINUX) || defined(COPPERLINE_TEST_FAULTS)
+#define POSIX_INPUT_PIPE 1
+#endif
 
 #ifdef COPPERLINE_TEST_FAULTS
 enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
@@ -45,6 +53,15 @@ static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-no
 static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#ifdef COPPERLINE_PLATFORM_LINUX
+static bool cp_test_input_pipe; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void cp_test_use_input_pipe(bool use);
+
+void cp_test_use_input_pipe(bool use)
+{
+    cp_test_input_pipe = use;
+}
+#endif
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
@@ -2129,13 +2146,22 @@ static void limit_child(pid_t pid)
 #endif
 }
 
-/* input_fd is -1 for an empty input. With terminal, the child stays in the
+/* The bytes that a pipe did not take yet. fd is -1 after the last one. */
+typedef struct {
+    int fd;
+    const char *bytes;
+    size_t left;
+} ChildFeed;
+
+/* input_fd is -1 for an empty input. feed is NULL if the input is complete
+ * before the child starts. With terminal, the child stays in the
  * process group of this process, because only the group in the foreground can
  * read from the terminal, and it writes its messages there. */
 typedef struct {
     int input_fd;
     int output_fd;
     bool terminal;
+    ChildFeed *feed;
 } ChildFiles;
 
 static bool child_files(posix_spawn_file_actions_t *actions,
@@ -2545,11 +2571,34 @@ typedef struct {
     int output_fd;
     size_t out_cap;
     bool terminal;
+    ChildFeed *feed;
 } WaitState;
+
+/* Give the pipe as many bytes as it can take now. This process keeps the other
+ * end of the pipe open, so there is no signal when the child ends first. */
+static void feed_child(ChildFeed *feed)
+{
+    for (unsigned i = 0U; i < (unsigned)POSIX_FEED_MAX && feed != NULL
+                          && feed->fd >= 0; ++i) {
+        const ssize_t got = feed->left == 0U ? 0
+            : write(feed->fd, feed->bytes, feed->left);
+        if (got > 0) {
+            feed->bytes += got;
+            feed->left -= (size_t)got;
+        } else if (feed->left > 0U && errno == EAGAIN) {
+            return;
+        } else if (feed->left == 0U || errno != EINTR) {
+            /* The child finds the end of its input. */
+            close_quiet(feed->fd);
+            feed->fd = -1;
+        }
+    }
+}
 
 static int wait_tick(const WaitState *wait)
 {
     struct stat info = {0};
+    feed_child(wait->feed);
     if (fstat(wait->output_fd, &info) != 0 || !S_ISREG(info.st_mode)
         || info.st_size < 0) {
         return -1;
@@ -2698,7 +2747,7 @@ static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
     }
     guard_start(&guard);
     WaitState wait = {pid, r->timeout_ms, 0U, 0, files->output_fd, r->out_cap,
-                      files->terminal};
+                      files->terminal, files->feed};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }
@@ -2728,24 +2777,105 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     if (fd < 0) {
         return CP_SPAWN_FAILED;
     }
-    const ChildFiles files = {-1, fd, false};
+    const ChildFiles files = {-1, fd, false, NULL};
     CpSpawnResult result = run_child(&request, &files);
     close_quiet(fd);
     return result;
 }
 
-/* A temporary file without a name that has the bytes, at its start. */
-static int create_input_fd(const char *input, size_t length)
+/* Move the file away from the standard streams. No child gets it by accident. */
+static int private_fd(int fd)
 {
+    const int moved = fd < 0
+        ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    close_quiet(fd);
+    return moved;
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The file has exactly these bytes. */
+static bool same_content(int fd, const char *bytes, size_t length)
+{
+    char block[POSIX_COMPARE_MAX];
+    struct stat info = {0};
+    size_t at = 0U;
+    bool same = (bool)(fstat(fd, &info) == 0
+                       && (unsigned long long)info.st_size == length);
+    while (same && at < length) {
+        const size_t rest = length - at;
+        const size_t part = rest < sizeof block ? rest : sizeof block;
+        same = (bool)(pread(fd, block, part, (off_t)at) == (ssize_t)part
+                      && memcmp(block, &bytes[at], part) == 0);
+        at += part;
+    }
+    return same;
+}
+
+/* A file in memory that has the bytes, at its start. Each program of this user
+ * can open it below /proc, also while this function runs. So nobody can change
+ * the file after the seal, and the function reads it again after the seal. */
+static int create_sealed_fd(const char *input, size_t length)
+{
+    const int seals = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
     CpPlatformFile file = {-1, NULL, true, {0}};
-    file.fd = create_capture_fd(NULL, NULL);
-    if (file.fd >= 0
-        && (cp_platform_file_write(&file, input, length) != CP_FILE_OK
-            || lseek(file.fd, 0, SEEK_SET) != 0)) {
+    file.fd = private_fd(memfd_create("copperline-input",
+                                      MFD_CLOEXEC | MFD_ALLOW_SEALING));
+    if (file.fd < 0) {
+        return -1;
+    }
+    bool good = (bool)(cp_platform_file_write(&file, input, length) == CP_FILE_OK
+                       && lseek(file.fd, 0, SEEK_SET) == 0);
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_INPUT_SEAL);
+#endif
+    good = (bool)(good && fcntl(file.fd, F_ADD_SEALS, seals) == 0
+                  && fcntl(file.fd, F_GET_SEALS) == seals
+                  && same_content(file.fd, input, length));
+    if (!good) {
         close_quiet(file.fd);
         return -1;
     }
     return file.fd;
+}
+#endif
+
+#ifdef POSIX_INPUT_PIPE
+/* A pipe has no name. feed gets the end that takes the bytes. */
+static int create_input_pipe(const char *input, size_t length, ChildFeed *feed)
+{
+    int ends[2] = {-1, -1};
+    if (pipe(ends) != 0) {
+        return -1;
+    }
+    ends[0] = private_fd(ends[0]);
+    ends[1] = private_fd(ends[1]);
+    const int flags = ends[1] < 0 ? -1 : fcntl(ends[1], F_GETFL);
+    if (ends[0] < 0 || flags < 0
+        || fcntl(ends[1], F_SETFL, flags | O_NONBLOCK) != 0) {
+        close_quiet(ends[0]);
+        close_quiet(ends[1]);
+        return -1;
+    }
+    feed->fd = ends[1];
+    feed->bytes = input;
+    feed->left = length;
+    return ends[0];
+}
+#endif
+
+static int create_input(const char *input, size_t length, ChildFeed *feed)
+{
+#ifdef COPPERLINE_PLATFORM_LINUX
+#ifdef POSIX_INPUT_PIPE
+    if (cp_test_input_pipe) {
+        return create_input_pipe(input, length, feed);
+    }
+#endif
+    (void)feed;
+    return create_sealed_fd(input, length);
+#else
+    return create_input_pipe(input, length, feed);
+#endif
 }
 
 static CpSpawnResult run_with_input(const SpawnRequest *r, const char *input,
@@ -2755,14 +2885,16 @@ static CpSpawnResult run_with_input(const SpawnRequest *r, const char *input,
         return CP_SPAWN_FAILED;
     }
     CpSpawnResult result = CP_SPAWN_FAILED;
-    ChildFiles files = {-1, -1, terminal};
-    files.input_fd = create_input_fd(input, length);
+    ChildFeed feed = {-1, NULL, 0U};
+    ChildFiles files = {-1, -1, terminal, &feed};
+    files.input_fd = create_input(input, length, &feed);
     if (files.input_fd >= 0) {
         files.output_fd = create_capture_fd(NULL, NULL);
         if (files.output_fd >= 0) {
             result = run_child(r, &files);
         }
     }
+    close_quiet(feed.fd);
     close_quiet(files.input_fd);
     close_quiet(files.output_fd);
     return result;
@@ -2790,6 +2922,33 @@ bool cp_platform_has_terminal(void)
     const bool ready = (bool)(fd >= 0 && tcgetpgrp(fd) == getpgrp());
     close_quiet(fd);
     return ready;
+}
+
+/* The terminal can take no bytes while a person holds its output. */
+bool cp_platform_terminal_write(const char *data, size_t len)
+{
+    enum { PAUSE_MS = 10, PAUSES = CP_TERMINAL_TIMEOUT_MS / PAUSE_MS };
+    size_t offset = 0U;
+    unsigned pauses = 0U;
+    if (data == NULL || !cp_platform_has_terminal()) {
+        return false;
+    }
+    const int fd = open("/dev/tty", O_WRONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    bool good = (bool)(fd >= 0);
+    while (good && offset < len) {
+        const ssize_t part = write_chunk_retry(fd, data + offset, len - offset);
+        if (part > 0) {
+            offset += (size_t)part;
+            pauses = 0U;
+        } else {
+            good = (bool)((part == 0 || errno == EAGAIN)
+                          && pauses < (unsigned)PAUSES);
+            pauses++;
+            cp_platform_sleep_ms((unsigned)PAUSE_MS);
+        }
+    }
+    close_quiet(fd);
+    return good;
 }
 
 CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeout_ms,

@@ -62,11 +62,12 @@ static const char *const help_text =
     "  --waive    Accept one result that is 'fail' or 'not_checked'. It stays in the report.\n"
     "  --reject   Refuse items. This has effect immediately.\n"
     "  --reopen   Remove the effect of earlier decisions. This has effect immediately.\n"
-    "  --sign     Show one record and sign it. Only the person does this.\n"
+    "  --sign     Show one record in the terminal and sign it. Only the person does this.\n"
     "\nExits: 0 the report is complete, also for a draft, or the record is written,\n"
     "       1 internal error, 2 invalid input, 3 a draft with --require approved, an open\n"
-    "       transaction, a damaged history or a blocked approval, 4 another manifest or\n"
-    "       history than the one that was seen, 7 environment.\n";
+    "       transaction, a damaged history, a blocked approval or a refused key, 4 another\n"
+    "       manifest or history than the one that was seen, 5 ssh-keygen gave no good\n"
+    "       signature, 6 no password in time, 7 environment.\n";
 
 /* Arguments */
 
@@ -217,13 +218,22 @@ static bool add(const Arguments *a)
     return cp_review_add(&request, cp_review_authority(), &review, &record);
 }
 
-/* The text for the person is not a part of the report. */
+static bool to_terminal(void *context, const char *data, size_t len)
+{
+    (void)context;
+    return cp_platform_terminal_write(data, len);
+}
+
+/* The text for the person goes to the terminal that ssh-keygen also uses. The
+ * caller can send standard error to another place, and then the person sees
+ * only the question for the password. */
 static bool sign(const Arguments *a)
 {
+    static char block[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const CpReviewSigning signing = {a->input, a->targets[0],
                                      a->values[OPTION_KEY]};
     CpSink display;
-    cp_sink_file(&display, stderr);
+    cp_sink_blocks(&display, block, sizeof block, to_terminal, NULL);
     return cp_review_sign_record(&signing, cp_review_authority(),
                                  cp_review_sign, &display, &review, &record);
 }

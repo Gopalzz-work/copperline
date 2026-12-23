@@ -38,6 +38,7 @@ typedef enum {
 } CpSignatureState;
 
 /* One record of the history. file is empty when nothing was written or signed.
+ * After a failure, file has a value only if the record has a signature now.
  * The object is large for a stack. */
 typedef struct {
     CpDecision decision;
@@ -57,7 +58,8 @@ bool cp_review_add(const CpReviewRequest *request,
                    CpReviewRecord *record);
 
 /* Check the record again, show it on display and call signer. The signer does
- * not run when a check fails or when the text cannot be shown. */
+ * not run when a check fails or when the text cannot be shown. A failure after
+ * the signature names the record in its message and in record. */
 bool cp_review_sign_record(const CpReviewSigning *signing,
                            const CpAuthoritySource *source,
                            CpReviewSigner signer, CpSink *display,

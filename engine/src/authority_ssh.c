@@ -404,11 +404,25 @@ static const Refusal refusals[] = {
      "The signature cannot be written.",
      "Make the '.decisions' directory writable, and sign again."},
     {"signature_not_removed", CP_STATUS_INTERNAL, "internal",
-     "The new signature is not valid, and it cannot be removed.",
+     "Copperline did not confirm the new signature, and it cannot remove it.",
      "Delete the '.sig' file of this record."},
+    {"signature_invalid", CP_STATUS_TOOL, "tool",
+     "ssh-keygen made a signature that is not for the record that you read. Copperline removed it, but another program can have a signature of other content with your key.",
+     "Do not use this key again. Ask the administrator to remove it from the list of approvers, and make a new key. Find out which program changed the content."},
     {"verifier_failed", CP_STATUS_TOOL, "tool",
      "ssh-keygen did not confirm the signature. The record has no signature.",
      "Run the command again. If it fails again, install OpenSSH 8.2 or later."}};
+
+#ifdef COPPERLINE_TEST_FAULTS
+const char *cp_authority_ssh_test_reason(size_t index, CpStatus *status)
+{
+    if (index >= sizeof refusals / sizeof refusals[0]) {
+        return NULL;
+    }
+    *status = refusals[index].status;
+    return refusals[index].reason;
+}
+#endif
 
 static bool refuse(CpError *error, const char *reason)
 {

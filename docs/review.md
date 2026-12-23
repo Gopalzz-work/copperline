@@ -142,19 +142,24 @@ The first four read the review again, check the rules and add exactly one record
 - `--manifest` is the digest in the report that the person saw. If a file changed after that, the command stops with exit 4 (`stale_manifest`).
 - `all` is each item. It never includes a waiver.
 - An approval and a waiver have no effect until the person signs them: `has_effect` is false and `signature` is `missing`.
-- `--sign` checks the record again with the same rules. It writes the text for the person to standard error: the manifest, each target with its risk, each result that is not a calculated pass, and what changed after the last signed decision. Control characters and characters that change the direction of a text are visible as `\u` escapes.
-- `--sign` stops with `signing_not_available` until the method in [Authority](#authority) is there. Until then no record has a proof, and each revision is a draft.
+- `--sign` checks the record again with the same rules. It writes the text for the person to the terminal itself (`/dev/tty`, or `CONOUT$` on Windows), also if standard error goes to a file: the manifest, each target with its risk, each result that is not a calculated pass, and what changed after the last signed decision. Control characters and characters that change the direction of a text are visible as `\u` escapes.
+- `--sign` stops with `display_failed` before the question for the password if the terminal does not take the complete text, or if there is no terminal. Then nothing is signed.
+- After the signature, `--sign` reads the review again. If this fails, the signature stays. The message then starts with the number of the record, for example "Record 3 has a signature now", and `record` in the report has `"signature": "not_checked"`. The decision has effect when the files are as they were. To prevent this, delete `<number>.json.sig`.
 - The MCP server has no tool that adds a decision.
 
 | Exit | `reason` |
 | --- | --- |
-| 1 | `write_failed`: the history is as it was. `not_confirmed`: the record is in the history, but the storage did not confirm it. |
-| 2 | `usage`, `unknown_target`, `name_not_permitted`, `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded` |
-| 3 | `approval_blocked`: a result blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`, `signature_refused` |
+| 1 | `write_failed`: the history is as it was, and there is no new signature. `not_confirmed`: the record is in the history, but the storage did not confirm it. `signature_not_removed`: Copperline did not confirm the new signature and cannot remove it, so delete `<number>.json.sig`. `internal` |
+| 2 | `usage`, `unknown_target`, `name_not_permitted` (`--approve`, `--waive`), `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `other_review`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded`. For the signature: `record_unreadable`, `signature_exists`, `key_unreadable`. Also each reason for a review that cannot be read, for example `missing_input`. |
+| 3 | `approval_blocked`: a result blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`. For the signature: `key_without_password`, `name_not_permitted`, `signature_refused` |
 | 4 | `stale_manifest`, `target_changed`, `history_changed`, `record_changed`: the record changed while the person read it |
-| 7 | `signing_not_available`, `display_failed` |
+| 5 | `signing_failed`: `ssh-keygen` made no signature, for example after a wrong password. `verifier_failed`: it did not confirm the signature, and Copperline removed it. `signature_invalid`: see below. |
+| 6 | `signing_timeout`: the password did not arrive in 5 minutes. |
+| 7 | `display_failed`, `no_terminal`, `no_approvers`, `approvers_not_protected`, `verifier_missing` |
 
-With an exit of 2, 3 or 4, no record was added. `signature_refused` and `record_changed` come after the signature.
+- With an exit of 2, 3 or 4, no record was added.
+- `record_changed` and `signature_refused` can come after the signature. The message then says that the record has a signature now.
+- `signature_invalid` after `--sign`: the new signature is not for the record that the person read. Copperline removes the file. But a signature of other content can exist, and another program can have a copy. Do not use the key again. The administrator must remove it from the list of approvers. Then make a new key.
 
 ## History
 
@@ -263,8 +268,8 @@ Run Copperline itself as a normal user. Keep a copy of the key file and its pass
 | The format is that of `allowed_signers` of OpenSSH. The namespace is `copperline-decision`. | A signature for another purpose, for example a Git commit, is not an approval. |
 | The program is `/usr/bin/ssh-keygen`, or `OpenSSH\ssh-keygen.exe` in the system directory of Windows. `PATH` has no effect. OpenSSH 8.2 or later is necessary. | An agent cannot put another program in its place. |
 | The name in the signature must be the `reviewer` of the record. A name has no white space, does not start with `-`, and has none of these characters: `*`, `?`, `!`, `,`, `#`, `\`, `'` and `"`. On Windows, it has ASCII characters only. | The record cannot name another person, and the list cannot read the name as a pattern. |
-| `ssh-keygen` gets the exact bytes that Copperline parsed, not the path of the record. | A change of the file at the same time has no effect. |
-| `--sign` signs only the record that it showed (`record_changed`), and never changes an existing signature. | The person signs what is on the screen. |
+| `ssh-keygen` gets the exact bytes that Copperline parsed, not the path of the record. On Linux, they are in a file in memory with seals, so no program can change them. On other POSIX systems, they come through a pipe, which has no name. On Windows, they are in a temporary file that no other program can open. | `ssh-keygen` asks for the password first and reads the bytes after that. A change of the record or of these bytes in this time has no effect. |
+| `--sign` signs only the record that it showed (`record_changed`), and never changes an existing signature. The text goes to the terminal in which `ssh-keygen` asks for the password (`display_failed`). | The person signs what is on the screen. |
 | `--sign` refuses a key without a password (`key_without_password`). It does not use `ssh-agent` or a program that gives the password, and it needs a terminal (`no_terminal`). | An agent could use them. |
 
 A record without a proof has one of these reasons:
@@ -285,6 +290,7 @@ The list applies at the time of the check. After an administrator removes a key,
 - Do not add the key to `ssh-agent`, and do not give the password to an agent: each program of the person can then sign.
 - A signature does not show if its key has a password. A person can sign with `ssh-keygen` directly, and then Copperline cannot refuse a key without a password. The administrator must ask for this before the key goes into the list.
 - An agent with administrator rights can change the list or Copperline itself. This includes `sudo` without a password.
+- On Linux, the system must permit a file in memory with seals (`memfd_create`). If it does not, there is no signature (`signing_failed`) and no proof (`verifier_failed`).
 - An agent that runs as the same user can change how Copperline starts, for example with a debugger, `LD_PRELOAD` or a container, or record the password while the person types. Check the approval on another computer if this is a risk.
 - The signature shows that somebody knew the password. It does not show that the person read the design.
 
@@ -294,5 +300,8 @@ The list applies at the time of the check. After an administrator removes a key,
 | --- | --- |
 | `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, each refusal of a decision, the signature with a source and a signer of the test, and a bounded random dependency graph with its own oracle. The list of affected decisions before a random change is equal to the state after it. An undo does not give a proved approval back |
 | `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. A command without a decision leaves all files as they were, and a decision adds one record only |
+| `unit_decision`, `unit_decision_faults` | The form of a record, the rules for its action, a damaged history, and each interruption while a record is added |
+| `unit_authority` | The product uses only the list and the `ssh-keygen` of the system. The rights of the list on this computer |
+| `unit_authority_faults` | The method with the real `ssh-keygen` and a list of the test: each reason, each answer of the program that is not exact, and the rights of the list with a restricted token on Windows. On POSIX also a session in a terminal: the text before the password, a signature, a time limit, an interruption. On Linux another program that tries to change the bytes while the child waits. Each reason of `--sign` and of the commands is in the table of the exits |
 | `unit_mcp` | No tool and no parameter of the MCP server can add a decision |
-| `fuzz_replay` | The reader of the review file (`review-json`) |
+| `fuzz_replay` | The readers of the review file (`review-json`) and of a record (`decision-json`) |

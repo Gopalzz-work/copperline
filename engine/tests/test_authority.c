@@ -1,6 +1,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <sddl.h>
 #else
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
@@ -20,6 +21,8 @@
 #include <string.h>
 #include "../src/authority_ssh.h"
 #include "../src/platform/platform.h"
+#include "../src/review_cli.h"
+#include "../src/review_decide.h"
 #include "../src/sha256.h"
 #include "../src/text.h"
 
@@ -33,6 +36,8 @@
  * ssh-keygen or of a program that asks for the password. */
 
 #define FAKE "COPPERLINE_TEST_FAKE"
+/* The directory in which a child and another program wait for each other. */
+#define MEET "COPPERLINE_TEST_MEET"
 #define DIGEST "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define PRINT "SHA256:0123456789012345678901234567890123456789+/a"
 #define GOOD "Good \"copperline-decision\" signature for r.example with ED25519 key " PRINT "\n"
@@ -86,6 +91,50 @@ static int forge(int argc, char **argv)
     return print("no signature\n") ? 0 : 3;
 }
 
+/* Wait at most 20 seconds for a file of the other program. */
+static bool wait_for(const char *directory, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char path[CP_PATH_CAP];
+    bool there = false;
+    const bool good = cp_path_join(path, directory, name);
+    for (unsigned i = 0U; good && i < 2000U && !there; ++i) {
+        there = (bool)(cp_platform_entry_kind(path) == CP_ENTRY_FILE);
+        if (!there) {
+            cp_platform_sleep_ms(10U);
+        }
+    }
+    return there;
+}
+
+static bool leave(const char *directory, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char path[CP_PATH_CAP];
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    return (bool)(cp_path_join(path, directory, name)
+        && cp_platform_file_create(&file, NULL, path) == CP_FILE_OK
+        && cp_platform_file_close(&file));
+}
+
+/* Copy the standard input to the standard output. With MEET, first wait until
+ * the other program had its time, as ssh-keygen waits for the password. */
+static int copy_input(void)
+{
+    static char block[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char meet[CP_PATH_CAP];
+    size_t got = 1U;
+    if (cp_platform_env_get(MEET, meet, sizeof meet) == CP_ENV_OK
+        && (!leave(meet, "waits") || !wait_for(meet, "done"))) {
+        return 4;
+    }
+    for (size_t i = 0U; i < 1000U && got > 0U; ++i) {
+        got = fread(block, 1U, sizeof block, stdin);
+        if (fwrite(block, 1U, got, stdout) != got) {
+            return 5;
+        }
+    }
+    return ferror(stdin) == 0 && fflush(stdout) == 0 ? 0 : 6;
+}
+
 typedef struct {
     const char *mode;
     const char *output;
@@ -108,6 +157,9 @@ static int run_fake(const char *mode, int argc, char **argv)
     if (cp_text_is(mode, "hang")) {
         cp_platform_sleep_ms(20000U);
         return 0;
+    }
+    if (cp_text_is(mode, "copy")) {
+        return copy_input();
     }
     if (cp_text_is(mode, "forge")) {
         return forge(argc, argv);
@@ -778,6 +830,274 @@ static void test_arguments(void)
           "arguments", "sign");
 }
 
+/* The input of a child */
+
+enum { INPUT_CAP = 200000 };
+static char sent[INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char came[INPUT_CAP + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* The child gets exactly these bytes and then the end of its input. */
+static void copy_case(size_t length, const char *label)
+{
+    const char *const argv[] = {self, NULL};
+    size_t got = 0U;
+    int code = 0;
+    const CpSpawnResult result = cp_platform_spawn_input(argv, 30000U, sent,
+        length, came, sizeof came, &got, &code);
+    check((bool)(result == CP_SPAWN_OK && got == length
+                 && memcmp(sent, came, length) == 0), "input", label);
+}
+
+static void copy_cases(const char *label)
+{
+    static const size_t lengths[] = {0U, 1U, 4096U, 65535U, 65536U, 65537U,
+                                     INPUT_CAP - 1};
+    const char *const argv[] = {self, NULL};
+    size_t got = 0U;
+    int code = 0;
+    check(cp_platform_env_set(FAKE, "copy"), "fake", "copy");
+    for (size_t i = 0U; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        copy_case(lengths[i], label);
+    }
+    /* A child that does not read its input. */
+    check(cp_platform_env_set(FAKE, "refuse"), "fake", "refuse");
+    check((bool)(cp_platform_spawn_input(argv, 30000U, sent, INPUT_CAP - 1U,
+                     came, sizeof came, &got, &code) == CP_SPAWN_EXIT
+                 && code == 255), "input", "not read");
+    check(cp_platform_env_set(FAKE, "hang"), "fake", "hang");
+    check((bool)(cp_platform_spawn_input(argv, 300U, sent, INPUT_CAP - 1U,
+                     came, sizeof came, &got, &code) == CP_SPAWN_TIMEOUT),
+          "input", "time limit");
+    check(cp_platform_env_set(FAKE, NULL), "fake", "none");
+}
+
+#ifdef __linux__
+void cp_test_use_input_pipe(bool use);
+
+/* Try each way to change the file. Return true if one of them worked. */
+static bool change_file(const char *path)
+{
+    static const char other[] = "OTHER BYTES";
+    bool changed = false;
+    static const int flags[] = {O_RDWR, O_WRONLY, O_WRONLY | O_APPEND,
+                                O_WRONLY | O_TRUNC};
+    for (size_t i = 0U; i < sizeof flags / sizeof flags[0]; ++i) {
+        const int fd = open(path, flags[i]);
+        if (fd >= 0) {
+            changed = (bool)(write(fd, other, sizeof other - 1U) > 0 || changed);
+            changed = (bool)(ftruncate(fd, 3) == 0 || changed);
+            changed = (bool)(close(fd) != 0 || changed);
+        }
+    }
+    return changed;
+}
+
+/* The kind of change that arrives before the seal. */
+static const char *early; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned early_changes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* Find the input of the next child among the open files of this program. */
+static void change_early(int event)
+{
+    char path[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    for (int i = 0; event == CP_TEST_FS_INPUT_SEAL && i < 64; ++i) {
+        if (snprintf(path, sizeof path, "/proc/self/fd/%d", i) < 0) {
+            return;
+        }
+        const ssize_t length = readlink(path, target, sizeof target - 1U);
+        target[length > 0 ? length : 0] = '\0';
+        const int fd = strstr(target, "copperline-input") == NULL
+            ? -1 : open(path, early[0] == '+' ? O_WRONLY | O_APPEND : O_WRONLY);
+        if (fd >= 0) {
+            early_changes += write(fd, early, 1U) == 1 && close(fd) == 0;
+        }
+    }
+}
+
+/* A change before the seal stops the start of the child. */
+static void test_early_change(void)
+{
+    static const char *const changes[] = {"X", "+"};
+    const char *const argv[] = {self, NULL};
+    size_t got = 0U;
+    int code = 0;
+    check(cp_platform_env_set(FAKE, "copy"), "fake", "copy");
+    for (size_t i = 0U; i < 2U; ++i) {
+        early = changes[i];
+        early_changes = 0U;
+        cp_test_set_fs_hook(change_early);
+        const CpSpawnResult result = cp_platform_spawn_input(argv, 30000U,
+            sent, 100U, came, sizeof came, &got, &code);
+        cp_test_set_fs_hook(NULL);
+        check((bool)(result == CP_SPAWN_FAILED && early_changes == 1U),
+              "change before the seal", early);
+    }
+    check(cp_platform_env_set(FAKE, NULL), "fake", "none");
+}
+
+/* The other program: it finds the child by its open files, as each program of
+ * this user can. Return 0 if it found the child and could not change it. */
+static int intrude(pid_t parent)
+{
+    char path[CP_PATH_CAP];
+    long child = 0L;
+    if (!wait_for(root, "waits")
+        || snprintf(path, sizeof path, "/proc/%ld/task/%ld/children",
+                    (long)parent, (long)parent) < 0) {
+        return 2;
+    }
+    FILE *const list_file = fopen(path, "rb");
+    bool changed = false;
+    bool found = false;
+    while (list_file != NULL && fscanf(list_file, "%ld", &child) == 1) { // NOLINT(cert-err34-c)
+        if (child != (long)getpid()
+            && snprintf(path, sizeof path, "/proc/%ld/fd/0", child) > 0) {
+            found = true;
+            changed = (bool)(change_file(path) || changed);
+        }
+    }
+    if (list_file != NULL && fclose(list_file) != 0) {
+        return 3;
+    }
+    return !leave(root, "done") || !found ? 4 : (changed ? 1 : 0);
+}
+
+/* Another program of this user cannot change the input of a child that waits,
+ * for example for a password. */
+static void test_intruder(void)
+{
+    int status = -1;
+    const pid_t parent = getpid();
+    drop("waits");
+    drop("done");
+    check((bool)(cp_platform_env_set(MEET, root)
+                 && cp_platform_env_set(FAKE, "copy")), "intruder", "start");
+    const pid_t other = fork();
+    if (other == 0) {
+        _exit(intrude(parent));
+    }
+    copy_case(1000U, "the bytes after another program tried to change them");
+    check((bool)(other > 0 && waitpid(other, &status, 0) == other), "intruder",
+          "end");
+    check((bool)(WIFEXITED(status) && WEXITSTATUS(status) == 0), "intruder",
+          WIFEXITED(status) && WEXITSTATUS(status) == 1
+              ? "it changed the input" : "it did not run");
+    check((bool)(cp_platform_env_set(MEET, NULL)
+                 && cp_platform_env_set(FAKE, NULL)), "intruder", "variables");
+}
+#endif
+
+static void test_input(void)
+{
+    for (size_t i = 0U; i < sizeof sent; ++i) {
+        sent[i] = (char)('a' + (char)(i % 23U));
+    }
+    copy_cases("bytes");
+#ifdef __linux__
+    test_early_change();
+    test_intruder();
+    /* The method of the other POSIX systems. */
+    cp_test_use_input_pipe(true);
+    copy_cases("pipe");
+    cp_test_use_input_pipe(false);
+#endif
+}
+
+/* The document */
+
+static char document[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char source_text[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool read_source(const char *path, char *out, size_t cap)
+{
+    FILE *const file = fopen(path, "rb");
+    size_t length = 0U;
+    if (file != NULL) {
+        length = fread(out, 1U, cap - 1U, file);
+    }
+    out[length] = '\0';
+    const bool closed = (bool)(file != NULL && fclose(file) == 0);
+    check((bool)(closed && length > 0U && length < cap - 1U), "source", path);
+    return (bool)(closed && length > 0U);
+}
+
+/* The table of the exits has the reason in the line of its status. */
+static void documented(const char *table, unsigned status, const char *reason)
+{
+    char start[16];
+    char name[64];
+    const bool ready = (bool)(
+        snprintf(start, sizeof start, "\n| %u |", status) > 0
+        && snprintf(name, sizeof name, "`%s`", reason) > 0);
+    const char *const line = ready ? strstr(table, start) : NULL;
+    const char *const end = line == NULL ? NULL : strchr(line + 1, '\n');
+    const char *const place = line == NULL ? NULL : strstr(line, name);
+    check((bool)(end != NULL && place != NULL && place < end),
+          "docs/review.md, table of the exits", reason);
+}
+
+/* The number of the status whose name starts here, or 8. */
+static unsigned status_of(const char *start)
+{
+    static const char *const names[] = {"OK,", "INTERNAL,", "INPUT,", "GATE,",
+                                        "SCOPE,", "TOOL,", "TIMEOUT,", "ENV,"};
+    unsigned i = 0U;
+    while (i < 8U && strncmp(start, names[i], strlen(names[i])) != 0) {
+        i++;
+    }
+    return i;
+}
+
+/* Each 'refuse(review, CP_STATUS_<name>, "<reason>"' of the commands. */
+static size_t documented_refusals(const char *table)
+{
+    static const char start[] = "refuse(review, CP_STATUS_";
+    size_t count = 0U;
+    char *place = strstr(source_text, start);
+    while (place != NULL) {
+        place += sizeof start - 1U;
+        const unsigned status = status_of(place);
+        char *const reason = strchr(place, '"');
+        char *const end = reason == NULL ? NULL : strchr(reason + 1, '"');
+        if (end == NULL) {
+            return 0U;
+        }
+        *end = '\0';
+        documented(table, status, reason + 1);
+        count++;
+        place = strstr(end + 1, start);
+    }
+    return count;
+}
+
+/* The working directory is the root of the sources. */
+static void test_document(void)
+{
+    if (!read_source("docs/review.md", document, sizeof document)
+        || !read_source("engine/src/review_decide.c", source_text,
+                        sizeof source_text)) {
+        return;
+    }
+    const char *const table = strstr(document, "| Exit | `reason` |");
+    CpStatus status = CP_STATUS_OK;
+    size_t count = 0U;
+    check((bool)(table != NULL), "docs/review.md", "table of the exits");
+    if (table == NULL) {
+        return;
+    }
+    for (const char *reason = cp_authority_ssh_test_reason(0U, &status);
+         reason != NULL;
+         reason = cp_authority_ssh_test_reason(count, &status)) {
+        documented(table, (unsigned)status, reason);
+        count++;
+    }
+    check((bool)(count > 10U && documented_refusals(table) > 20U),
+          "docs/review.md", "the reasons of the program");
+    check((bool)(strstr(document, "signing_not_available") == NULL),
+          "docs/review.md", "a reason that does not exist");
+}
+
 /* The signing */
 
 static void hash_text(char out[CP_SHA256_CAP])
@@ -798,6 +1118,12 @@ static const char *sign_record(const char *key)
                                             &error);
     if (good != (error.reason[0] == '\0')) {
         return "result and error do not agree";
+    }
+    /* The person must know that this key made a signature of other bytes. */
+    if (cp_text_is(error.reason, "signature_invalid")
+        && (strstr(error.message, "signature of other content") == NULL
+            || strstr(error.recovery, "Do not use this key again") == NULL)) {
+        return "no warning about the key";
     }
     return error.reason;
 }
@@ -860,13 +1186,255 @@ static void test_refused(void)
 }
 
 #ifdef _WIN32
+/* The rights of the list of approvers for a token that this test makes. The
+ * token of the process can have the full rights of an administrator, and the
+ * product then accepts no file. */
+
+bool cp_test_path_protected(const char *base, const char *path, HANDLE token);
+bool cp_test_create_junction(const char *link_path, const char *target_path);
+
+enum {
+    OBJECT_ABOVE = 0,
+    OBJECT_DIRECTORY = 1,
+    OBJECT_LIST = 2,
+    OBJECT_LINK = 3,
+    OBJECTS = 4
+};
+
+static HANDLE objects[OBJECTS]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* "<label>: right 0x..., error ..." */
+static void check_right(bool condition, const char *label, DWORD right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char detail[80] = "";
+    const DWORD code = GetLastError();
+    if (!condition && snprintf(detail, sizeof detail,
+                          "right 0x%lx, last error %lu", (unsigned long)right,
+                          (unsigned long)code) < 0) {
+        detail[0] = '\0';
+    }
+    check(condition, label, detail);
+}
+
+static void close_handle(HANDLE handle)
+{
+    if (handle != NULL && handle != INVALID_HANDLE_VALUE) {
+        check((bool)(CloseHandle(handle) != 0), "handle", "close");
+    }
+}
+
+/* The token of this user for AccessCheck. With limited, it has no privilege,
+ * and the group of the administrators only counts against it. */
+static HANDLE make_token(bool limited)
+{
+    union {
+        SID align;
+        BYTE bytes[SECURITY_MAX_SID_SIZE];
+    } administrators;
+    HANDLE own = NULL;
+    HANDLE used = NULL;
+    HANDLE copy = NULL;
+    DWORD size = (DWORD)sizeof administrators.bytes;
+    bool good = (bool)(OpenProcessToken(GetCurrentProcess(),
+                           TOKEN_QUERY | TOKEN_DUPLICATE, &own) != 0
+        && CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL,
+                              administrators.bytes, &size) != 0);
+    if (good && limited) {
+        SID_AND_ATTRIBUTES disabled = {NULL, 0U};
+        disabled.Sid = administrators.bytes;
+        good = (bool)(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1U,
+                          &disabled, 0U, NULL, 0U, NULL, &used) != 0);
+    }
+    good = (bool)(good && DuplicateToken(limited ? used : own,
+                              SecurityIdentification, &copy) != 0);
+    check_right(good, limited ? "limited token" : "full token", 0U);
+    close_handle(used);
+    close_handle(own);
+    return good ? copy : NULL;
+}
+
+static bool is_elevated(void)
+{
+    HANDLE own = NULL;
+    TOKEN_ELEVATION elevation = {0};
+    DWORD size = 0U;
+    const bool known = (bool)(
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own) != 0
+        && GetTokenInformation(own, TokenElevation, &elevation,
+                               (DWORD)sizeof elevation, &size) != 0);
+    check_right(known, "elevation", 0U);
+    close_handle(own);
+    return (bool)(elevation.TokenIsElevated != 0U);
+}
+
+/* Use this list of rights for the object. */
+static bool apply_rights(HANDLE object, const char *rights,
+                         SECURITY_INFORMATION kind)
+{
+    PSECURITY_DESCRIPTOR security = NULL;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorA(rights,
+            SDDL_REVISION_1, &security, NULL) == 0) {
+        return false;
+    }
+    const bool good = (bool)(SetKernelObjectSecurity(object, kind, security)
+                             != 0);
+    return (bool)(LocalFree(security) == NULL && good);
+}
+
+/* The administrators have all rights. Each user can read, and has the rights
+ * in more. S-1-3-4 is the owner: without this entry, the owner can always
+ * change the rights. */
+static void give(size_t object, DWORD more)
+{
+    char rights[160];
+    const DWORD each = (DWORD)(FILE_GENERIC_READ | FILE_GENERIC_EXECUTE) | more;
+    const bool good = (bool)(snprintf(rights, sizeof rights,
+            "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x%lx;;;WD)(A;;RC;;;S-1-3-4)",
+            (unsigned long)each) > 0
+        && apply_rights(objects[object], rights, DACL_SECURITY_INFORMATION));
+    check_right(good, "give", more);
+}
+
+/* The handle can restore the rights, also when the user lost them. */
+static bool open_object(size_t object, const char *name)
+{
+    objects[object] = CreateFileA(at(name),
+        READ_CONTROL | WRITE_DAC | WRITE_OWNER,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
+    const bool good = (bool)(objects[object] != INVALID_HANDLE_VALUE);
+    check_right(good, name, 0U);
+    if (good) {
+        /* Only an administrator can do this. A user stays the owner. */
+        (void)apply_rights(objects[object], "O:BA", OWNER_SECURITY_INFORMATION);
+        give(object, 0U);
+    }
+    return good;
+}
+
+static bool make_objects(void)
+{
+    bool good = (bool)(cp_platform_mkdir(at("etc")) == CP_DIR_OK
+        && cp_platform_mkdir(at("etc/top")) == CP_DIR_OK
+        && cp_platform_mkdir(at("etc/top/copperline")) == CP_DIR_OK
+        && cp_platform_mkdir(at("etc/link")) == CP_DIR_OK);
+    put("etc/top/copperline/approvers", "x\n", 2U);
+    good = (bool)(good && cp_test_create_junction(at("etc/link"), at("etc/top"))
+        && GetFileAttributesA(at("etc/link/copperline/approvers"))
+               != INVALID_FILE_ATTRIBUTES);
+    check_right(good, "objects", 0U);
+    return (bool)(good && open_object(OBJECT_LIST, "etc/top/copperline/approvers")
+        && open_object(OBJECT_DIRECTORY, "etc/top/copperline")
+        && open_object(OBJECT_ABOVE, "etc/top")
+        && open_object(OBJECT_LINK, "etc/link"));
+}
+
+/* The answer for the list below the directory "etc". */
+static bool list_ok(const char *name, HANDLE token)
+{
+    return cp_test_path_protected(at("etc"), at(name), token);
+}
+
+/* One right more on one object, and nothing else. */
+static void test_each_right(HANDLE token)
+{
+    static const struct {
+        size_t object;
+        DWORD right;
+        bool good;
+    } cases[] = {
+        {OBJECT_LIST, FILE_WRITE_DATA, false},
+        {OBJECT_LIST, FILE_APPEND_DATA, false},
+        {OBJECT_LIST, FILE_WRITE_EA, false},
+        {OBJECT_LIST, FILE_WRITE_ATTRIBUTES, false},
+        {OBJECT_LIST, DELETE, false}, {OBJECT_LIST, WRITE_DAC, false},
+        {OBJECT_LIST, WRITE_OWNER, false},
+        {OBJECT_DIRECTORY, FILE_ADD_FILE, false},
+        {OBJECT_DIRECTORY, FILE_ADD_SUBDIRECTORY, false},
+        {OBJECT_DIRECTORY, FILE_DELETE_CHILD, false},
+        {OBJECT_DIRECTORY, DELETE, false}, {OBJECT_DIRECTORY, WRITE_DAC, false},
+        {OBJECT_DIRECTORY, WRITE_OWNER, false},
+        {OBJECT_ABOVE, FILE_DELETE_CHILD, false},
+        {OBJECT_ABOVE, DELETE, false}, {OBJECT_ABOVE, WRITE_DAC, false},
+        {OBJECT_ABOVE, WRITE_OWNER, false},
+        /* A new entry in a directory above does no harm. */
+        {OBJECT_ABOVE, FILE_ADD_FILE, true},
+        {OBJECT_ABOVE, FILE_ADD_SUBDIRECTORY, true}};
+    static const char *const names[] = {"above", "directory", "list"};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        give(cases[i].object, cases[i].right);
+        check_right((bool)(list_ok("etc/top/copperline/approvers", token)
+                           == cases[i].good), names[cases[i].object],
+                    cases[i].right);
+        give(cases[i].object, 0U);
+        check_right(list_ok("etc/top/copperline/approvers", token),
+                    names[cases[i].object], 0U);
+    }
+}
+
+/* The complete path of a file of the system. */
+static void test_system_file(HANDLE token, bool elevated)
+{
+    char system[CP_PATH_CAP];
+    char file[CP_PATH_CAP];
+    const UINT length = GetSystemDirectoryA(system, (UINT)sizeof system);
+    check((bool)(length > 0U && length < (UINT)sizeof system
+                 && cp_path_join(file, system, "kernel32.dll")), "system",
+          "path");
+    check_right(cp_test_path_protected(NULL, file, token), "file of the system",
+                0U);
+    check_right((bool)(cp_platform_protected(file) == !elevated),
+                elevated ? "file of the system for an administrator"
+                         : "file of the system for this user", 0U);
+    check_right((bool)(!cp_test_path_protected(NULL, at("approvers"), token)
+                       && !cp_test_path_protected(NULL, system, token)),
+                "file of this user, and a directory", 0U);
+}
+
+static void test_rights(void)
+{
+    const bool elevated = is_elevated();
+    HANDLE token = make_token(true);
+    HANDLE full = make_token(false);
+    normal_list();
+    if (token != NULL && full != NULL && make_objects()) {
+        check_right(list_ok("etc/top/copperline/approvers", token),
+                    "protected list", 0U);
+        test_each_right(token);
+        /* The same objects for an administrator, who can change them. */
+        check_right((bool)(!elevated
+                           || !list_ok("etc/top/copperline/approvers", full)),
+                    "administrator", 0U);
+        check_right((bool)!list_ok("etc/link/copperline/approvers", token),
+                    "junction", 0U);
+        check_right((bool)(!list_ok("etc/top/copperline", token)
+                           && !list_ok("etc/top/copperline/none", token)),
+                    "directory or no file", 0U);
+        test_system_file(token, elevated);
+    }
+    for (size_t i = 0U; i < (size_t)OBJECTS; ++i) {
+        if (objects[i] != NULL && objects[i] != INVALID_HANDLE_VALUE) {
+            check_right(apply_rights(objects[i], "D:(A;;FA;;;WD)",
+                                     DACL_SECURITY_INFORMATION), "restore", 0U);
+        }
+        close_handle(objects[i]);
+        objects[i] = NULL;
+    }
+    close_handle(full);
+    close_handle(token);
+    /* The cleanup of a tree does not follow a junction and does not remove it. */
+    check_right((bool)(RemoveDirectoryA(at("etc/link")) != 0), "link", 0U);
+}
+
 /* A person cannot type in this test, so only the case without a console runs. */
 static void test_terminal(void)
 {
     prepare();
     drop("0001.json.sig");
     (void)FreeConsole();
-    check((bool)!cp_platform_has_terminal(), "terminal", "none");
+    check((bool)(!cp_platform_has_terminal()
+                 && !cp_platform_terminal_write("x", 1U)), "terminal", "none");
     refuses("first", "no_terminal", "no terminal");
 }
 
@@ -883,14 +1451,44 @@ typedef struct {
     Terminal terminal;
     const char *key;
     const char *typed;
+    /* Use the command of the product, with its standard error in a file. */
+    bool command;
 } Session;
 
 typedef struct {
     char reason[64];
-    char screen[2048];
+    char screen[16384];
     size_t used;
     bool echo;
 } Outcome;
+
+/* "copperline review amp.review.json --sign 1 --key <key>" with its report in
+ * a file. */
+static const char *run_command(const char *key)
+{
+    char file[CP_PATH_CAP];
+    char key_file[CP_PATH_CAP];
+    char program[] = "copperline";
+    char command[] = "review";
+    char option_sign[] = "--sign";
+    char one[] = "1";
+    char option_key[] = "--key";
+    char *argv[] = {program, command, file, option_sign, one, option_key,
+                    key_file, NULL};
+    const int errors = open(at("errors.txt"), O_WRONLY | O_CREAT | O_TRUNC,
+                            0600);
+    FILE *const report = fopen(at("report.json"), "wb");
+    if (errors < 0 || report == NULL || dup2(errors, STDERR_FILENO) < 0
+        || !cp_copy(file, sizeof file, at("amp.review.json"))
+        || !cp_copy(key_file, sizeof key_file, at(key))) {
+        return "no command";
+    }
+    const int code = cp_review_cli_run(7, argv, report);
+    if (fclose(report) != 0) {
+        return "no report";
+    }
+    return code == 0 ? "" : "refused";
+}
 
 /* In the child: get the terminal, sign, and send the reason. */
 static void session_child(const Session *s, const char *name, int result)
@@ -910,9 +1508,10 @@ static void session_child(const Session *s, const char *name, int result)
         }
         ready = (bool)(ready && worker == 0 && setpgid(0, 0) == 0);
     }
-    const char *const reason = ready ? sign_record(s->key) : "no session";
-    const char *const sent = reason[0] == '\0' ? "signed" : reason;
-    _exit(write(result, sent, strlen(sent)) > 0 ? 0 : 1);
+    const char *const reason = !ready ? "no session"
+        : (s->command ? run_command(s->key) : sign_record(s->key));
+    const char *const answer = reason[0] == '\0' ? "signed" : reason;
+    _exit(write(result, answer, strlen(answer)) > 0 ? 0 : 1);
 }
 
 /* Show the screen and type the text once after the question. The last step is
@@ -974,7 +1573,7 @@ static void run_session(const Session *s, Outcome *o)
 static void in_session(Terminal terminal, const char *key, const char *typed, // NOLINT(bugprone-easily-swappable-parameters)
                        const char *reason, const char *label)
 {
-    const Session s = {terminal, key, typed};
+    const Session s = {terminal, key, typed, false};
     static Outcome o; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     run_session(&s, &o);
     check(cp_text_is(o.reason, reason), label, o.reason);
@@ -1000,6 +1599,13 @@ static void test_terminal(void)
     in_session(TERMINAL_FRONT, "first", "secret\n", "signed", "signed");
     expect_good("r.example", "signed");
     drop("0001.json.sig");
+#ifdef __linux__
+    cp_test_use_input_pipe(true);
+    in_session(TERMINAL_FRONT, "first", "secret\n", "signed", "pipe");
+    expect_good("r.example", "pipe");
+    drop("0001.json.sig");
+    cp_test_use_input_pipe(false);
+#endif
 
     tools.terminal_timeout_ms = 1500U;
     in_session(TERMINAL_FRONT, "first", NULL, "signing_timeout", "no answer");
@@ -1011,6 +1617,100 @@ static void test_terminal(void)
                "signature that is not good");
     check(cp_platform_env_set(FAKE, NULL), "fake", "none");
     tools.verifier = keygen;
+}
+
+static CpReview review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* A small review and one prepared approval of the item "part". */
+static bool make_review(void)
+{
+    static const char requirements[] =
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{\"id\":\"R0\","
+        "\"sources\":[{\"reference\":\"brief\"}],\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"limits\":{\"max\":5.25,\"unit\":\"V\"},"
+        "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{\"name\":\"input\","
+        "\"value\":24,\"unit\":\"V\"},{\"name\":\"load\",\"value\":2,\"unit\":\"A\"},"
+        "{\"name\":\"ambient\",\"value\":25,\"unit\":\"degC\"},{\"name\":\"load_mode\","
+        "\"kind\":\"load_mode\",\"mode\":\"continuous\"}]}],\"verification\":[{\"name\":"
+        "\"sim:a/b\",\"kind\":\"simulation\",\"required_at\":[\"schematic\"]}],"
+        "\"mandatory\":true}]}";
+    static const char tool[] =
+        "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":"
+        "\"kicad-10\",\"build\":{\"version\":\"10.0.8\",\"commit\":"
+        "\"e432beac2668303194ba2040274f9e5efe773fc0\"},\"libraries\":{\"symbols\":"
+        "{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
+        "\"fnv1a64:ac4e8c6b11d70a54\"}}}";
+    static const char file[] =
+        "{\"schema\":\"copperline.review.v1\",\"project\":\"amp\",\"requirements\":"
+        "\"req.json\",\"inputs\":[{\"id\":\"in0\",\"kind\":\"part\",\"path\":\"in0.json\"}],"
+        "\"results\":[],\"items\":[{\"id\":\"part\",\"title\":\"Use this part\",\"risk\":"
+        "\"No second source\",\"inputs\":[\"in0\"],\"after\":[]}]}";
+    static CpReviewRecord added; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const CpAuthoritySource *const none = NULL;
+    char path[CP_PATH_CAP];
+    char manifest[CP_SHA256_CAP];
+    check((bool)(cp_platform_mkdir(at("amp")) == CP_DIR_OK), "review", "make");
+    put("amp/amp.kicad_pro", "{}", 2U);
+    put("amp/amp.kicad_sch", "(kicad_sch 1)", 13U);
+    put("amp/copperline-toolchain.json", tool, sizeof tool - 1U);
+    put("req.json", requirements, sizeof requirements - 1U);
+    put("in0.json", "part", 4U);
+    put("amp.review.json", file, sizeof file - 1U);
+    check((bool)(cp_copy(path, sizeof path, at("amp.review.json"))
+                 && cp_review_read(path, none, &review)
+                 && cp_copy(manifest, sizeof manifest, review.manifest)),
+          "review", review.error.message);
+    const CpReviewRequest request = {path, CP_DECISION_APPROVE, {"part"}, 1U,
+        manifest, "r.example", NULL, NULL, NULL};
+    const bool good = cp_review_add(&request, none, &review, &added);
+    check(good, "review", review.error.message);
+    return good;
+}
+
+/* The person sees the text at the terminal, also if another program sent the
+ * standard error to a file. Without the text there is no question. */
+static void test_command(void)
+{
+    static const char *const lines[] = {"sign an APPROVAL", "\"r.example\"",
+        "\"Use this part\"", "\"No second source\"", "Do not give the password"};
+    static const Terminal hidden[] = {TERMINAL_NONE, TERMINAL_BACK};
+    static Outcome o; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char report[8192]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const Session s = {TERMINAL_FRONT, "first", "secret\n", true};
+    prepare();
+    if (exists("amp.decisions")) {
+        drop("amp.decisions/0001.json.sig");
+        drop("amp.decisions/0001.json");
+        drop("amp.decisions");
+    }
+    if (!make_review()) {
+        return;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        const Session none = {hidden[i], "first", NULL, true};
+        run_session(&none, &o);
+        cp_zero_bytes(report, sizeof report);
+        (void)get("report.json", report, sizeof report - 1U);
+        check((bool)(cp_text_is(o.reason, "refused") && o.used == 0U
+                     && strstr(report, "\"display_failed\"") != NULL
+                     && !exists("amp.decisions/0001.json.sig")),
+              "command without a terminal", report);
+    }
+    run_session(&s, &o);
+    check(cp_text_is(o.reason, "signed"), "command", o.reason);
+    const char *const question = strstr(o.screen, "assphrase");
+    for (size_t i = 0U; i < sizeof lines / sizeof lines[0]; ++i) {
+        const char *const place = strstr(o.screen, lines[i]);
+        check((bool)(place != NULL && question != NULL && place < question),
+              "text before the question", lines[i]);
+    }
+    check((bool)(strstr(o.screen, review.manifest) != NULL), "command",
+          "the manifest at the terminal");
+    check((bool)(get("errors.txt", report, sizeof report) == 0U), "command",
+          "standard error is empty");
+    check((bool)(exists("amp.decisions/0001.json.sig")
+                 && strstr(o.screen, "secret") == NULL && o.echo), "command",
+          "the end");
 }
 
 /* A program that knows the password must not answer for the person. */
@@ -1123,10 +1823,16 @@ static int run_tests(void)
     test_no_verifier();
     test_history();
     test_arguments();
+    test_input();
+    test_document();
     test_refused();
+#ifdef _WIN32
+    test_rights();
+#endif
 #ifndef _WIN32
     test_askpass();
     test_modes();
+    test_command();
 #endif
     test_terminal();
     cp_authority_ssh_test(NULL);
