@@ -91,11 +91,15 @@ static void write_cache(CpJsonWriter *w)
     cp_json_write_text(w, "cacheScope", "private");
 }
 
-static void write_capabilities(CpJsonWriter *w)
+static void write_capabilities(CpJsonWriter *w, CpMcpEra era,
+                               const CpMcpExtension *extension)
 {
     cp_json_write_object(w, "capabilities");
     cp_json_write_object(w, "tools");
     cp_json_write_end(w);
+    if (extension != NULL) {
+        extension->write_capabilities(w, era);
+    }
     cp_json_write_end(w);
 }
 
@@ -108,15 +112,22 @@ void cp_mcp_write_empty(CpSink *sink, const CpMcpId *id)
     message_close(&w, sink);
 }
 
-void cp_mcp_write_initialize(CpSink *sink, const CpMcpId *id, CpMcpEra era)
+static void write_instructions(CpJsonWriter *w, const CpMcpExtension *extension)
+{
+    cp_json_write_text(w, "instructions",
+                       extension == NULL ? instructions : extension->instructions);
+}
+
+void cp_mcp_write_initialize(CpSink *sink, const CpMcpId *id, CpMcpEra era,
+                             const CpMcpExtension *extension)
 {
     CpJsonWriter w;
     message_open(&w, sink, id);
     cp_json_write_object(&w, "result");
     cp_json_write_text(&w, "protocolVersion", cp_mcp_era_version(era));
-    write_capabilities(&w);
+    write_capabilities(&w, era, extension);
     write_server(&w, "serverInfo");
-    cp_json_write_text(&w, "instructions", instructions);
+    write_instructions(&w, extension);
     cp_json_write_end(&w);
     message_close(&w, sink);
 }
@@ -132,14 +143,15 @@ static void write_versions(CpJsonWriter *w, const char *key)
     cp_json_write_end(w);
 }
 
-void cp_mcp_write_discover(CpSink *sink, const CpMcpId *id)
+void cp_mcp_write_discover(CpSink *sink, const CpMcpId *id,
+                           const CpMcpExtension *extension)
 {
     CpJsonWriter w;
     message_open(&w, sink, id);
     result_open(&w, CP_MCP_ERA_MODERN);
     write_versions(&w, "supportedVersions");
-    write_capabilities(&w);
-    cp_json_write_text(&w, "instructions", instructions);
+    write_capabilities(&w, CP_MCP_ERA_MODERN, extension);
+    write_instructions(&w, extension);
     write_cache(&w);
     cp_json_write_end(&w);
     message_close(&w, sink);
@@ -382,7 +394,8 @@ static void write_tool(CpJsonWriter *w, const CpMcpTool *tool)
     cp_json_write_end(w);
 }
 
-void cp_mcp_write_tools(CpSink *sink, const CpMcpId *id, CpMcpEra era)
+void cp_mcp_write_tools(CpSink *sink, const CpMcpId *id, CpMcpEra era,
+                        const CpMcpExtension *extension)
 {
     CpJsonWriter w;
     message_open(&w, sink, id);
@@ -390,6 +403,9 @@ void cp_mcp_write_tools(CpSink *sink, const CpMcpId *id, CpMcpEra era)
     cp_json_write_array(&w, "tools");
     for (size_t i = 0U; i < (size_t)CP_MCP_TOOL_COUNT; ++i) {
         write_tool(&w, cp_mcp_tool_at(i));
+    }
+    if (extension != NULL) {
+        extension->write_tools(&w);
     }
     cp_json_write_end(&w);
     if (era == CP_MCP_ERA_MODERN) {
@@ -569,4 +585,28 @@ void cp_mcp_write_result(CpSink *sink, const CpMcpId *id, CpMcpEra era,
                        (bool)(view->error.status != CP_STATUS_OK));
     cp_json_write_end(&w);
     message_close(&w, sink);
+}
+
+/* The parts of an answer, for an extension */
+
+void cp_mcp_message_open(CpJsonWriter *w, CpSink *sink, const CpMcpId *id)
+{
+    message_open(w, sink, id);
+}
+
+void cp_mcp_message_close(CpJsonWriter *w, CpSink *sink)
+{
+    message_close(w, sink);
+}
+
+void cp_mcp_result_meta(CpJsonWriter *w)
+{
+    cp_json_write_object(w, "_meta");
+    write_server(w, "io.modelcontextprotocol/serverInfo");
+    cp_json_write_end(w);
+}
+
+bool cp_mcp_emit_escaped(void *context, const char *data, size_t len)
+{
+    return emit_escaped(context, data, len);
 }

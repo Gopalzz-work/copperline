@@ -73,13 +73,13 @@ static void send_fixed(CpMcpServer *s, SendKind kind, CpMcpEra era)
     cp_sink_blocks(&sink, block, sizeof block, send_block, s);
     switch (kind) {
     case SEND_INITIALIZE:
-        cp_mcp_write_initialize(&sink, &s->message.id, era);
+        cp_mcp_write_initialize(&sink, &s->message.id, era, s->config.extension);
         break;
     case SEND_DISCOVER:
-        cp_mcp_write_discover(&sink, &s->message.id);
+        cp_mcp_write_discover(&sink, &s->message.id, s->config.extension);
         break;
     case SEND_TOOLS:
-        cp_mcp_write_tools(&sink, &s->message.id, era);
+        cp_mcp_write_tools(&sink, &s->message.id, era, s->config.extension);
         break;
     case SEND_EMPTY:
     default:
@@ -170,12 +170,47 @@ static void refuse_tool(CpMcpServer *s, const char *name)
     if (cp_mcp_tool_unsupported(name)) {
         cp_text_add(&text, "Unsupported operation: ");
         cp_text_add(&text, name);
-        cp_text_add(&text, ". This server has read-only inspections and checks only.");
+        cp_text_add(&text, s->config.extension == NULL
+            ? ". This server has read-only inspections and checks only."
+            : s->config.extension->not_offered);
     } else {
         cp_text_add(&text, "Unknown tool: ");
         cp_text_add(&text, name);
     }
     refuse(s, CP_MCP_INVALID_PARAMS, message);
+}
+
+static bool queue_add(CpMcpServer *s, const CpMcpCall *call)
+{
+    if (s->queue_count >= (size_t)CP_MCP_MAX_PENDING) {
+        refuse(s, CP_MCP_TOO_MANY_PENDING,
+               "Too many pending tool calls. Send this call again after an answer.");
+        return false;
+    }
+    s->queue[s->queue_count] = *call;
+    s->queue_count++;
+    return true;
+}
+
+/* Call a tool of the server. */
+static void own_call(CpMcpServer *s, CpMcpEra era, const CpMcpTool *tool, int arguments) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpMcpCall *call = &s->decoded;
+    CpError error;
+    call->id = s->message.id;
+    call->era = era;
+    call->extra.tool = NULL;
+    if (!cp_mcp_arguments_read(&s->tree, arguments, tool, &call->arguments,
+                               &error)) {
+        /* The 2025-06-18 revision gives a protocol error for this. */
+        if (era == CP_MCP_ERA_OLD) {
+            refuse(s, CP_MCP_INVALID_PARAMS, error.message);
+        } else {
+            reject_call(s, call, &error);
+        }
+        return;
+    }
+    (void)queue_add(s, call);
 }
 
 static void tools_call(CpMcpServer *s, CpMcpEra era)
@@ -192,38 +227,23 @@ static void tools_call(CpMcpServer *s, CpMcpEra era)
         refuse(s, CP_MCP_INVALID_PARAMS, "The tool name must be a string.");
         return;
     }
-    const CpMcpTool *tool = cp_mcp_tool_find(cp_json_tree_text(&s->tree, name));
-    if (tool == NULL) {
-        refuse_tool(s, cp_json_tree_text(&s->tree, name));
+    const char *wanted = cp_json_tree_text(&s->tree, name);
+    const CpMcpTool *tool = cp_mcp_tool_find(wanted);
+    int arguments = parameter(s, "arguments");
+    if (tool == NULL && s->config.extension == NULL) {
+        refuse_tool(s, wanted);
         return;
     }
-    int arguments = parameter(s, "arguments");
     if (arguments != CP_JSON_TREE_NONE
         && !has_kind(s, arguments, CP_JSON_TOKEN_OBJECT_BEGIN)) {
         refuse(s, CP_MCP_INVALID_PARAMS, "The arguments must be an object.");
         return;
     }
-    CpMcpCall *call = &s->decoded;
-    CpError error;
-    call->id = s->message.id;
-    call->era = era;
-    if (!cp_mcp_arguments_read(&s->tree, arguments, tool, &call->arguments,
-                               &error)) {
-        /* The 2025-06-18 revision gives a protocol error for this. */
-        if (era == CP_MCP_ERA_OLD) {
-            refuse(s, CP_MCP_INVALID_PARAMS, error.message);
-        } else {
-            reject_call(s, call, &error);
-        }
-        return;
+    if (tool != NULL) {
+        own_call(s, era, tool, arguments);
+    } else if (!s->config.extension->call(s, era, wanted, arguments)) {
+        refuse_tool(s, wanted);
     }
-    if (s->queue_count >= (size_t)CP_MCP_MAX_PENDING) {
-        refuse(s, CP_MCP_TOO_MANY_PENDING,
-               "Too many pending tool calls. Send this call again after an answer.");
-        return;
-    }
-    s->queue[s->queue_count] = *call;
-    s->queue_count++;
 }
 
 static void tools_list(CpMcpServer *s, CpMcpEra era)
@@ -289,7 +309,7 @@ static void modern_request(CpMcpServer *s, int meta)
         tools_list(s, CP_MCP_ERA_MODERN);
     } else if (cp_text_is(method, "tools/call")) {
         tools_call(s, CP_MCP_ERA_MODERN);
-    } else {
+    } else if (s->config.extension == NULL || !s->config.extension->request(s)) {
         refuse(s, CP_MCP_METHOD_NOT_FOUND, "Method not found");
     }
 }
@@ -528,6 +548,9 @@ static bool must_stop(void *context)
                || now - s->started_at >= (uint64_t)s->config.time_limit_ms) {
         s->stop = CP_MCP_STOP_TIME;
     }
+    if (s->config.extension != NULL) {
+        s->config.extension->poll(s, now);
+    }
     return (bool)(s->stop != CP_MCP_STOP_NONE);
 }
 
@@ -546,25 +569,24 @@ static void answer_time_limit(CpMcpServer *s)
     reject_call(s, &s->current, &error);
 }
 
-static void run_next(CpMcpServer *s)
+/* Run the current call. */
+static void execute(CpMcpServer *s)
 {
-    s->current = s->queue[0];
-    queue_remove(s, 0U);
-    s->stop = CP_MCP_STOP_NONE;
-    s->started_at = now_ms(s);
-    s->running = true;
-    if (closing(s)) {
-        refuse_closing(s, &s->current.id);
-        s->running = false;
-        return;
-    }
-    cp_zero_bytes(&s->view, sizeof s->view);
     const CpMcpReport report = {s->report, s->config.report_limit};
     cp_platform_set_interrupt(must_stop, s);
-    cp_mcp_tool_run(s->config.root, &s->current.arguments, &report, &s->view);
+    if (s->current.extra.tool != NULL) {
+        s->config.extension->execute(s);
+    } else {
+        cp_zero_bytes(&s->view, sizeof s->view);
+        cp_mcp_tool_run(s->config.root, &s->current.arguments, &report, &s->view);
+    }
     cp_platform_set_interrupt(NULL, NULL);
     /* A cancellation can arrive after the last step of the operation. */
     take_ready_input(s);
+}
+
+static void finish(CpMcpServer *s)
+{
     switch (s->stop) {
     case CP_MCP_STOP_NONE:
         send_result(s, &s->current, &s->view);
@@ -580,6 +602,25 @@ static void run_next(CpMcpServer *s)
     default:
         break;
     }
+}
+
+static void run_next(CpMcpServer *s)
+{
+    s->current = s->queue[0];
+    queue_remove(s, 0U);
+    s->stop = CP_MCP_STOP_NONE;
+    s->started_at = now_ms(s);
+    s->running = true;
+    if (closing(s)) {
+        s->stop = CP_MCP_STOP_CLOSING;
+    } else {
+        execute(s);
+    }
+    if (s->current.extra.tool != NULL) {
+        s->config.extension->finish(s);
+    } else {
+        finish(s);
+    }
     s->running = false;
 }
 
@@ -593,6 +634,9 @@ int cp_mcp_server_run(CpMcpServer *server, const CpMcpConfig *config,
     cp_zero_bytes(server, sizeof *server);
     server->config = *config;
     server->io = *io;
+    if (config->extension != NULL) {
+        config->extension->start(server);
+    }
     /* The loop ends with the input. Each pass handles one block or one call. */
     while (!server->output_failed
            && (!server->ended || server->queue_count > 0U)) {
@@ -605,4 +649,52 @@ int cp_mcp_server_run(CpMcpServer *server, const CpMcpConfig *config,
     }
     return server->output_failed ? (int)CP_STATUS_INTERNAL
                                  : (int)CP_STATUS_OK;
+}
+
+/* The functions for an extension */
+
+bool cp_mcp_server_send(void *context, const char *data, size_t len)
+{
+    return send_block(context, data, len);
+}
+
+void cp_mcp_server_sent(CpMcpServer *s, CpSink *sink)
+{
+    send_finish(s, sink);
+}
+
+void cp_mcp_server_error(CpMcpServer *s, const CpMcpId *id, int code, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *problem)
+{
+    send_error(s, id, code, problem);
+}
+
+void cp_mcp_server_refuse(CpMcpServer *s, int code, const char *problem) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    refuse(s, code, problem);
+}
+
+int cp_mcp_server_parameter(const CpMcpServer *s, const char *key)
+{
+    return parameter(s, key);
+}
+
+bool cp_mcp_server_known(CpMcpServer *s, const char *const names[5])
+{
+    return parameters_known(s, names);
+}
+
+uint64_t cp_mcp_server_now(CpMcpServer *s)
+{
+    return now_ms(s);
+}
+
+bool cp_mcp_server_queue(CpMcpServer *s, const CpMcpCall *call)
+{
+    return queue_add(s, call);
+}
+
+void cp_mcp_server_unqueue(CpMcpServer *s, size_t index)
+{
+    queue_remove(s, index);
 }

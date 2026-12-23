@@ -18,7 +18,7 @@ if(NOT COPPERLINE_BOARD_PARTS)
   list(LENGTH CP_PART_FUZZ_MODES _cp_mode_count)
   list(JOIN _cp_left_out " " _cp_left_out)
   message(STATUS "Board parts NOT BUILT and NOT TESTED: ${_cp_source_count} sources, ${_cp_case_count} tests, ${_cp_mode_count} fuzz modes (COPPERLINE_BOARD_PARTS=OFF): ${_cp_left_out}")
-  foreach(_cp_list SOURCES CONFIGURES PROGRAMS CASES FUZZ_MODES COMMANDS)
+  foreach(_cp_list SOURCES CONFIGURES PROGRAMS CASES FUZZ_MODES COMMANDS TOOLS)
     set(CP_PART_${_cp_list} "")
   endforeach()
 endif()
@@ -124,6 +124,51 @@ static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
 #endif
 ")
 target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
+
+# The MCP server offers the tools of the parts after its own tools. A build
+# without tools has only its own.
+set(_cp_headers "")
+set(_cp_rows "")
+foreach(_cp_name IN LISTS CP_PART_TOOLS)
+  get_filename_component(_cp_header "${CP_TOOL_${_cp_name}_HEADER}" NAME)
+  list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
+  string(APPEND _cp_rows "    &${CP_TOOL_${_cp_name}_DATA},\n")
+endforeach()
+list(REMOVE_DUPLICATES _cp_headers)
+list(JOIN _cp_headers "" _cp_headers)
+set(_cp_extension "NULL")
+set(_cp_header "")
+if(CP_PART_TOOLS)
+  set(_cp_extension "(&cp_tool_extension)")
+  set(_cp_header "#include \"tool_server.h\"\n")
+endif()
+file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_tools.h" @ONLY CONTENT
+"/* Generated from engine/parts by CopperlinePartsBuild.cmake. */
+#ifndef COPPERLINE_PARTS_TOOLS_H
+#define COPPERLINE_PARTS_TOOLS_H
+
+#include \"tool.h\"
+@_cp_headers@
+/* The table ends with NULL. */
+static const CpTool *const cp_parts_tools[] = {
+@_cp_rows@    NULL
+};
+
+#endif
+")
+file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_mcp.h" @ONLY CONTENT
+"/* Generated from engine/parts by CopperlinePartsBuild.cmake. */
+#ifndef COPPERLINE_PARTS_MCP_H
+#define COPPERLINE_PARTS_MCP_H
+
+#include <stddef.h>
+@_cp_header@
+/* The CpMcpExtension that offers the tools of the parts, or NULL. */
+#define CP_PARTS_MCP @_cp_extension@
+
+#endif
+")
+target_include_directories(copperline_core PRIVATE "${_cp_generated}")
 
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)

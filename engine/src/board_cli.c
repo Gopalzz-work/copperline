@@ -12,7 +12,10 @@ typedef struct {
     const char *width;
     const char *from;
     const char *limit;
+    /* The problem, the argument that has it, and the value that is there. */
     const char *problem;
+    const char *argument;
+    const char *given;
     CpBoardQuestion question;
     bool roundtrip;
 } BoardArgs;
@@ -145,18 +148,29 @@ static bool parse_count(const char *text, uint32_t *value)
     return (bool)(text == NULL || (pos > 0U && pos < 10U && text[pos] == '\0'));
 }
 
+static void set_problem(BoardArgs *args, const char *problem, const char *argument, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *given)
+{
+    args->problem = problem;
+    args->argument = argument;
+    args->given = given == NULL ? "no value" : given;
+}
+
 static void check_question(BoardArgs *args)
 {
     CpBoardQuestion *question = &args->question;
-    bool numbers = (bool)(parse_count(args->from, &question->from)
-                          && parse_count(args->limit, &question->limit));
-    if (!numbers || (args->limit != NULL && question->limit == 0U)) {
-        args->problem = "--from needs a number, and --limit needs a number from 1.";
+    bool from = parse_count(args->from, &question->from);
+    bool limit = parse_count(args->limit, &question->limit);
+    if (!from || !limit || (args->limit != NULL && question->limit == 0U)) {
+        set_problem(args, "--from needs a number, and --limit needs a number from 1.",
+                    from ? "--limit" : "--from", from ? args->limit : args->from);
     } else if (question->ask == CP_BOARD_ASK_NOTHING
                && (args->from != NULL || args->limit != NULL)) {
-        args->problem = "--from and --limit need a question, such as --net.";
+        set_problem(args, "--from and --limit need a question, such as --net.",
+                    args->from != NULL ? "--from" : "--limit", "no question");
     } else if (question->ask == CP_BOARD_ASK_LIST && !cp_board_list_name(question->text)) {
-        args->problem = "--list accepts parts, nets, layers or zones.";
+        set_problem(args, "--list accepts parts, nets, layers or zones.", "--list",
+                    question->text);
     }
 }
 
@@ -173,8 +187,10 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
     args->roundtrip = cp_text_is(argv[1], "roundtrip");
     for (int i = 2; i < argc && args->problem == NULL; ++i) {
         const char **slot = option_slot(args, argv[i]);
+        const char *name = argv[i][0] == '-' ? argv[i] : "<board.kicad_pcb>";
         if (slot == NULL) {
-            args->problem = "This option does not apply to a board file.";
+            set_problem(args, "This option does not apply to a board file.", name,
+                        "an option that this command does not have");
             return;
         }
         if (argv[i][0] == '-') {
@@ -182,16 +198,18 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
         }
         if (i >= argc || *slot != NULL || !value_valid(argv[i], (bool)(slot == &args->question.text))
             || !sign_valid(args, slot, argv[i])) {
-            args->problem = "A path or option value is missing, repeated or not valid.";
+            set_problem(args, "A path or option value is missing, repeated or not valid.", name,
+                        i >= argc ? NULL : argv[i]);
             return;
         }
         *slot = argv[i];
     }
     if (args->roundtrip && args->problem == NULL && args->copy == NULL) {
-        args->problem = "A --copy file is required.";
+        set_problem(args, "A --copy file is required.", "--copy", NULL);
     }
     if ((args->track == NULL) != (args->width == NULL)) {
-        args->problem = "Provide --edit-track and --edit-width together.";
+        set_problem(args, "Provide --edit-track and --edit-width together.",
+                    args->track == NULL ? "--edit-track" : "--edit-width", NULL);
     }
     if (args->problem == NULL) {
         check_question(args);
@@ -199,7 +217,7 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
 }
 
 static int finish(const BoardArgs *args, const CpBoardResult *result,
-                  const CpBoardIndex *index, FILE *out)
+                  const CpBoardIndex *index, CpSink *out)
 {
     bool written = args->roundtrip ? cp_board_copy_report(result, out)
         : (args->question.ask == CP_BOARD_ASK_NOTHING
@@ -208,12 +226,14 @@ static int finish(const BoardArgs *args, const CpBoardResult *result,
     return written ? (int)result->error.status : (int)CP_STATUS_INTERNAL;
 }
 
-static int usage_error(const BoardArgs *args, CpBoardResult *result, FILE *out)
+static int usage_error(const BoardArgs *args, CpBoardResult *result, CpSink *out)
 {
     cp_error_set(&result->error, CP_STATUS_INPUT, "invalid_input", "usage",
         args->problem, args->roundtrip
         ? "Usage: copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb> [--edit-track UUID --edit-width MM]"
         : "Usage: copperline inspect <board.kicad_pcb> [--part REF | --pad REF.PAD | --net NAME | --layer NAME | --object UUID | --list parts|nets|layers|zones] [--from N] [--limit N]");
+    result->refusal.argument = args->argument;
+    result->refusal.measured = args->given;
     return finish(args, result, NULL, out);
 }
 
@@ -235,8 +255,12 @@ static bool edit_track(const BoardArgs *args, CpBoardWorkspace *board,
                 : "Inspect it or copy it without an edit. To edit it, save a copy with a supported KiCad version first.");
         return false;
     }
-    if (!cp_board_width_parse(args->width, &width, &result->error)
-        || !cp_board_track_read(board->data, &before, &result->before, &result->error)) {
+    if (!cp_board_width_parse(args->width, &width, &result->error)) {
+        result->refusal.argument = "--edit-width";
+        result->refusal.measured = args->width;
+        return false;
+    }
+    if (!cp_board_track_read(board->data, &before, &result->before, &result->error)) {
         return false;
     }
     CpBoardEdit edit = {result->before.width_start, result->before.width_end, args->width};
@@ -290,7 +314,7 @@ static void run_board(const BoardArgs *args, CpBoardWorkspace *board,
 
 /* Answer one question about a board. The index is in the memory of the
  * workspace, so write the answer before the release. */
-static int run_question(const BoardArgs *args, CpBoardResult *result, FILE *out)
+static int run_question(const BoardArgs *args, CpBoardResult *result, CpSink *out)
 {
     /* Too large for the stack. */
     static CpBoardIndex index;
@@ -309,7 +333,7 @@ static int run_question(const BoardArgs *args, CpBoardResult *result, FILE *out)
     return status;
 }
 
-int cp_board_cli_run(int argc, char **argv, FILE *out)
+int cp_board_cli_write(int argc, char **argv, CpSink *out)
 {
     static const CpBoardResult empty = {0};
     static const BoardArgs none = {0};
@@ -325,6 +349,8 @@ int cp_board_cli_run(int argc, char **argv, FILE *out)
     }
     result.path = args.path;
     result.uuid = args.track;
+    result.refusal.output = args.copy;
+    result.refusal.query = args.track != NULL ? args.track : args.question.text;
     if (args.question.ask != CP_BOARD_ASK_NOTHING) {
         return run_question(&args, &result, out);
     }
@@ -337,4 +363,11 @@ int cp_board_cli_run(int argc, char **argv, FILE *out)
         cp_board_workspace_release(&board);
     }
     return finish(&args, &result, NULL, out);
+}
+
+int cp_board_cli_run(int argc, char **argv, FILE *out)
+{
+    CpSink sink;
+    cp_sink_file(&sink, out);
+    return cp_board_cli_write(argc, argv, &sink);
 }
