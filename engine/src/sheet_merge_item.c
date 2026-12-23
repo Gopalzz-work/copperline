@@ -33,6 +33,9 @@ bool cp_merge_is_electrical(CpMergeClass class_of)
 /* A definition that only the person has says nothing: the symbol says it. */
 bool cp_merge_needs_decision(const CpMergeItem *item)
 {
+    if (item->overruled) {
+        return false;
+    }
     if (item->source == CP_MERGE_CONFLICT) {
         return true;
     }
@@ -265,4 +268,12 @@ CpMergeDecision cp_merge_record(CpMergeWork *work, const CpMergeTriple *at,
     }
     list->count++;
     return item->decision;
+}
+
+void cp_merge_overrule(CpMergeWork *work)
+{
+    CpMergeList *list = work->list;
+    if (list->count > 0U && list->omitted == 0U) {
+        list->items[list->count - 1U].overruled = true;
+    }
 }

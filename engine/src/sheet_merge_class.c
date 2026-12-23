@@ -310,6 +310,7 @@ void cp_merge_classify(CpMergeSide *s, CpMergeObject *object)
     for (size_t i = end; i > (size_t)object->first; --i) {
         add_sums(s, object, &s->nodes[i - 1U]);
     }
+    object->essence += object->kind;
 }
 
 /* Weights */

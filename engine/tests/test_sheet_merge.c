@@ -268,8 +268,19 @@ static const Case cases[] = {
      ONE("(hide yes)", "(hide no)"), CP_MERGE_UNDECIDED, 1U, CP_MERGE_CURRENT,
      CP_MERGE_DEFINITION, CP_MERGE_CHANGED, "", true, false},
     {"definition that a symbol uses", ONE(R2, R2 R3("Device:R")),
-     ONE(DEF_R, ""), ONE(R2, R2 R3("Device:R")), CP_MERGE_UNDECIDED, 1U,
+     ONE(DEF_R, ""), ONE(R2, R2 R3("Device:R")), CP_MERGE_UNDECIDED, 2U,
      CP_MERGE_CURRENT, CP_MERGE_SYMBOL, CP_MERGE_ADDED, "", true, false},
+    {"kind of a label", ONE("(label \"OUT\"", "(global_label \"OUT\""), NONE,
+     ONE("(label \"OUT\"", "(global_label \"OUT\""), CP_MERGE_UNDECIDED, 1U,
+     CP_MERGE_CURRENT, CP_MERGE_WIRING, CP_MERGE_CHANGED, "", false, false},
+    {"kind of a label, take",
+     ONE("(label \"OUT\"", "(global_label \"OUT\""), NONE, NONE, CP_MERGE_TAKE,
+     1U, CP_MERGE_CURRENT, CP_MERGE_WIRING, CP_MERGE_CHANGED, "", false,
+     false},
+    {"kind and text of a label", ONE("(label \"OUT\"", "(global_label \"OUT\""),
+     ONE("(label \"OUT\"", "(label \"IN\""),
+     ONE("(label \"OUT\"", "(label \"IN\""), CP_MERGE_TAKE, 1U,
+     CP_MERGE_CONFLICT, CP_MERGE_WIRING, CP_MERGE_CHANGED, "", true, false},
     {"wire of the person", ONE("(xy 120 50)", "(xy 120 60)"), NONE,
      ONE("(xy 120 50)", "(xy 120 60)"), CP_MERGE_UNDECIDED, 1U,
      CP_MERGE_CURRENT, CP_MERGE_WIRING, CP_MERGE_CHANGED, "pts", false,
@@ -408,6 +419,28 @@ static void test_positions(void)
                   list.items[0].id);
     check(merge(base, texts[1], base, &choices), "positions", error.reason);
     check((bool)(strcmp(output, base) == 0), "positions", "text");
+}
+
+/* The person removed a symbol and its definition. A taken symbol needs the
+ * definition, although nobody decided about it. */
+static void test_definition(void)
+{
+    static const Edit both[2] = {{"\t(sheet\n", R3("Device:C") "\t(sheet\n"},
+                                 {DEF_R, DEF_R DEF_C}};
+    apply(texts[0], base, both, "definition");
+    check(merge(texts[0], base, texts[0], NULL), "definition", error.reason);
+    check((bool)(strcmp(output, base) == 0 && list.count == 2U), "definition",
+          "keep");
+    choices.count = 1U;
+    choices.items[0].decision = CP_MERGE_TAKE;
+    (void)cp_copy(choices.items[0].id, sizeof choices.items[0].id,
+                  list.items[0].id);
+    check(merge(texts[0], base, texts[0], &choices), "definition",
+          error.reason);
+    check((bool)(strcmp(output, texts[0]) == 0), "definition", output);
+    check((bool)(list.items[1].overruled
+                 && !cp_merge_needs_decision(&list.items[1])), "definition",
+          "overruled");
 }
 
 typedef struct {
@@ -660,6 +693,7 @@ int main(int argc, char **argv)
     test_new_file();
     test_new_uuids();
     test_positions();
+    test_definition();
     test_refusals();
     test_random();
     if (failures != 0) {

@@ -6,7 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet
- *   netlist-xml rules-json expectation sheet-marks
+ *   netlist-xml rules-json expectation sheet-marks sheet-merge
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -20,6 +20,8 @@
  * netlist-xml and rules-json read an export and a rules report of KiCad for a
  * fixed small project. expectation and sheet-marks read those files and compare
  * them with themselves.
+ * sheet-merge merges three sheets. The byte 0x1E is between two of them, and a
+ * missing one is equal to the one before it.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -47,6 +49,7 @@
 #include "../src/schem_run.h"
 #include "../src/sexpr.h"
 #include "../src/sheet_marks.h"
+#include "../src/sheet_merge.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
 
@@ -87,6 +90,8 @@ static CpExpectWork fuzz_expect; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 static CpCompareWork fuzz_compare; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpComparison fuzz_result; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMarks fuzz_marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -555,6 +560,50 @@ static void fuzz_sheet_marks(size_t len, unsigned *sink)
     *sink ^= (unsigned)status;
 }
 
+/* Divide the input into three sheets. */
+static void divide_input(size_t len, CpMergeText part[3])
+{
+    size_t start = 0U;
+    for (size_t i = 0U; i < 3U; ++i) {
+        size_t end = start;
+        while (end < len && fuzz_input[end] != '\x1e') {
+            end++;
+        }
+        if (i > 0U && start > len) {
+            part[i] = part[i - 1U];
+        } else {
+            part[i] = (CpMergeText){&fuzz_input[start], end - start};
+        }
+        start = end + 1U;
+    }
+}
+
+/* The merge must not fail its own check. A proposal without a change must keep
+ * each byte of the current file. */
+static void fuzz_sheet_merge(size_t len, unsigned *sink)
+{
+    CpMergeText part[3];
+    CpError error;
+    size_t length = 0U;
+    divide_input(len, part);
+    for (size_t proposal = 0U; proposal < 3U; proposal += 2U) {
+        fuzz_merge_list.count = 0U;
+        fuzz_merge_list.omitted = 0U;
+        cp_error_clear(&error);
+        const bool good = cp_sheet_merge("a", &part[0], &part[1],
+            &part[proposal], NULL, cp_merge_work(), &fuzz_merge_list,
+            fuzz_merged, sizeof fuzz_merged, &length, &error);
+        const bool kept = (bool)(good && length == part[1].length
+            && memcmp(fuzz_merged, part[1].text, length) == 0);
+        if ((!good && cp_text_is(error.reason, "merge_failed"))
+            || (good && proposal == 0U && !kept)) {
+            *sink = 0xFFFFFFFFU;
+            return;
+        }
+        *sink ^= (unsigned)good;
+    }
+}
+
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -570,7 +619,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"netlist-xml", fuzz_netlist_xml},
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
-        {"sheet-marks", fuzz_sheet_marks}};
+        {"sheet-marks", fuzz_sheet_marks},
+        {"sheet-merge", fuzz_sheet_merge}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

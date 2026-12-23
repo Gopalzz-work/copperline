@@ -130,6 +130,8 @@ static void note_taken(CpMergeWork *work, const CpMergeTriple *at)
         *taken = (uint8_t)(*taken | (uint8_t)CP_TAKEN_LIBRARY);
     } else if (cp_merge_span_is(sides[side], word, "lib_name")) {
         *taken = (uint8_t)(*taken | (uint8_t)CP_TAKEN_NAME);
+    } else if (at->node[side]->class_of == (uint8_t)CP_MERGE_REFERENCE) {
+        *taken = (uint8_t)(*taken | (uint8_t)CP_TAKEN_REFERENCE);
     }
 }
 
@@ -140,13 +142,32 @@ static void merge_node(CpMergeWork *work, const CpMergeTriple *at)
     if (!compare(work, at, &finding)) {
         return;
     }
-    /* A silent statement follows the proposal if the person did not touch
-     * it. */
-    const CpMergeDecision decision = is_silent(at) ? CP_MERGE_UNDECIDED
-        : cp_merge_record(work, at, &finding);
+    /* An object that both added is one item, or none in a new file. */
+    if (finding.source == CP_MERGE_AGREED
+        && at->object[CP_SIDE_BASELINE] == NULL) {
+        return;
+    }
+    if (is_silent(at)) {
+        work->silent = *at;
+        return;
+    }
+    const CpMergeDecision decision = cp_merge_record(work, at, &finding);
     if (finding.source != CP_MERGE_AGREED && takes(&finding, decision)) {
         take_node(work, at);
         note_taken(work, at);
+    }
+}
+
+/* The reference field shows the reference of one instance. It follows the
+ * proposal only together with an instance. */
+static void merge_silent(CpMergeWork *work)
+{
+    const CpMergeTriple *at = &work->silent;
+    const CpMergeNode *current = at->node[CP_SIDE_CURRENT];
+    if (current != NULL && at->node[CP_SIDE_PROPOSED] != NULL
+        && (work->taken[at->object[CP_SIDE_CURRENT] - work->current.objects]
+            & (unsigned)CP_TAKEN_REFERENCE) != 0U) {
+        cp_merge_replace_node(work, at);
     }
 }
 
@@ -209,15 +230,16 @@ static bool is_default(const CpMergeTriple *at)
     return true;
 }
 
-/* A symbol of the result needs its definition in one of the files. */
-static void need_definition(CpMergeWork *work, uint64_t library)
+/* A symbol of the result needs its definition in one of the files. The merge
+ * adds one only for a symbol that it changes. */
+static void need_definition(CpMergeWork *work, uint64_t library, bool changed)
 {
     const uint64_t id = cp_merge_mix(library, 6U);
     const int current = cp_merge_find(&work->current, id);
     const int proposed = cp_merge_find(&work->proposed, id);
     if (current >= 0) {
         work->used[current] = true;
-    } else if (proposed >= 0) {
+    } else if (proposed >= 0 && changed) {
         work->needed[proposed] = true;
     }
 }
@@ -227,59 +249,70 @@ static void take_object(CpMergeWork *work, const CpMergeTriple *at)
     const CpMergeObject *current = at->object[CP_SIDE_CURRENT];
     const CpMergeObject *proposed = at->object[CP_SIDE_PROPOSED];
     if (current != NULL) {
-        cp_merge_remove_object(work, current);
         work->taken[current - work->current.objects] =
             (uint8_t)CP_TAKEN_OBJECT;
+    }
+    if (current != NULL && proposed != NULL) {
+        cp_merge_replace_object(work, current, proposed);
+    } else if (current != NULL) {
+        cp_merge_remove_object(work, current);
     } else if (proposed != NULL) {
         cp_merge_insert_object(work, proposed);
+    }
+    if (proposed != NULL) {
         need_definition(work, proposed->library_name != 0U
-            ? proposed->library_name : proposed->library);
+            ? proposed->library_name : proposed->library, true);
     }
 }
 
 /* One file does not have the object, so the position alone is no change. */
+static bool is_changed(const CpMergeObject *object,
+                       const CpMergeObject *baseline)
+{
+    return (bool)(object != NULL && object->essence != baseline->essence);
+}
+
+/* The files have the object in different kinds, or some do not have it. */
 static CpMergeSource source_of(const CpMergeWork *work,
                                const CpMergeTriple *at)
 {
     const CpMergeObject *baseline = at->object[CP_SIDE_BASELINE];
     const CpMergeObject *current = at->object[CP_SIDE_CURRENT];
     const CpMergeObject *proposed = at->object[CP_SIDE_PROPOSED];
-    const CpMergeObject *rest = current != NULL ? current : proposed;
-    if (rest == NULL) {
+    if (current == NULL && proposed == NULL) {
         return CP_MERGE_AGREED;
     }
     if (baseline == NULL) {
-        if (work->baseline.length == 0U) {
+        if (work->baseline.length == 0U
+            || (current != NULL && proposed != NULL)) {
             return CP_MERGE_CONFLICT;
         }
         return current != NULL ? CP_MERGE_CURRENT : CP_MERGE_PROPOSED;
     }
-    if (rest->essence != baseline->essence
-        || (current != NULL && current->locked)) {
+    const bool person = (bool)(current == NULL
+                               || is_changed(current, baseline));
+    const bool other = (bool)(proposed == NULL
+                              || is_changed(proposed, baseline));
+    if ((person && other) || (!person && current != NULL && current->locked)) {
         return CP_MERGE_CONFLICT;
     }
-    return current != NULL ? CP_MERGE_PROPOSED : CP_MERGE_CURRENT;
+    return person ? CP_MERGE_CURRENT : CP_MERGE_PROPOSED;
 }
 
-/* Remove a definition only if no symbol of the person uses it, and add it if
- * a symbol of the proposal needs it. */
-static bool settle_definition(CpMergeWork *work, const CpMergeTriple *at,
-                              CpMergeFinding *finding)
+/* A definition stays if a symbol of the result uses it, and it comes with a
+ * symbol of the proposal that needs it. No decision can change that. */
+static bool settle(const CpMergeWork *work, const CpMergeTriple *at, bool take)
 {
     const CpMergeObject *current = at->object[CP_SIDE_CURRENT];
     const CpMergeObject *proposed = at->object[CP_SIDE_PROPOSED];
-    if (current != NULL && work->used[current - work->current.objects]) {
-        return false;
+    if (current != NULL && current->definition) {
+        return (bool)(take && !work->used[current - work->current.objects]);
     }
-    if (current == NULL && proposed != NULL
-        && work->needed[proposed - work->proposed.objects]) {
-        cp_merge_insert_object(work, proposed);
-        finding->source = CP_MERGE_PROPOSED;
-        finding->action = CP_MERGE_ADDED;
-        (void)cp_merge_record(work, at, finding);
-        return false;
+    if (current == NULL && proposed != NULL && proposed->definition) {
+        return (bool)(take
+                      || work->needed[proposed - work->proposed.objects]);
     }
-    return true;
+    return take;
 }
 
 static void merge_rest(CpMergeWork *work, const CpMergeTriple *at)
@@ -301,11 +334,13 @@ static void merge_rest(CpMergeWork *work, const CpMergeTriple *at)
         finding.action = at->object[CP_SIDE_BASELINE] == NULL
             ? CP_MERGE_ADDED : CP_MERGE_CHANGED;
     }
-    if (any->definition && !settle_definition(work, at, &finding)) {
-        return;
-    }
-    if (takes(&finding, cp_merge_record(work, at, &finding))) {
+    const bool wanted = takes(&finding, cp_merge_record(work, at, &finding));
+    const bool take = settle(work, at, wanted);
+    if (take) {
         take_object(work, at);
+    }
+    if (take != wanted) {
+        cp_merge_overrule(work);
     }
 }
 
@@ -325,14 +360,28 @@ static void merge_object(CpMergeWork *work, const CpMergeObject *object)
          ++i) {
         work->places[i] = SIZE_MAX;
     }
-    if (at.object[CP_SIDE_CURRENT] == NULL
-        || at.object[CP_SIDE_PROPOSED] == NULL) {
+    cp_zero_bytes(&work->silent, sizeof work->silent);
+    const CpMergeObject *current = at.object[CP_SIDE_CURRENT];
+    const CpMergeObject *proposed = at.object[CP_SIDE_PROPOSED];
+    if (current == NULL || proposed == NULL
+        || current->kind != proposed->kind) {
         merge_rest(work, &at);
         return;
+    }
+    if (at.object[CP_SIDE_BASELINE] != NULL
+        && at.object[CP_SIDE_BASELINE]->kind != current->kind) {
+        at.object[CP_SIDE_BASELINE] = NULL;
+    }
+    if (at.object[CP_SIDE_BASELINE] == NULL && work->baseline.length != 0U
+        && current->hash == proposed->hash) {
+        const CpMergeFinding finding = {CP_MERGE_AGREED,
+            (CpMergeClass)object->class_of, CP_MERGE_ADDED, false};
+        (void)cp_merge_record(work, &at, &finding);
     }
     merge_nodes(work, &at, CP_SIDE_CURRENT);
     merge_nodes(work, &at, CP_SIDE_PROPOSED);
     merge_nodes(work, &at, CP_SIDE_BASELINE);
+    merge_silent(work);
 }
 
 /* The objects of one revision that no earlier one has. */
@@ -376,7 +425,9 @@ static void note_definitions(CpMergeWork *work)
         const uint64_t library = other != NULL
             && (taken & (unsigned)CP_TAKEN_LIBRARY) != 0U
             ? other->library : object->library;
-        need_definition(work, name != 0U ? name : library);
+        need_definition(work, name != 0U ? name : library,
+                        (bool)((taken & ((unsigned)CP_TAKEN_LIBRARY
+                                         | (unsigned)CP_TAKEN_NAME)) != 0U));
     }
 }
 
@@ -457,6 +508,7 @@ static void reset(CpMergeWork *work, const char *file, CpMergeChoices *choices,
 {
     work->splice_count = 0U;
     work->overflow = false;
+    work->inserted = NULL;
     work->file = file;
     work->choices = choices;
     work->list = list;

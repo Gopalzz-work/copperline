@@ -91,6 +91,9 @@ typedef struct {
     /* True when the proposal also changed this position. The position of the
      * person stays, and this is no conflict. source is then CURRENT. */
     bool position_kept;
+    /* True for a symbol definition when the result does not follow the source
+     * or the decision, because a symbol of the result needs the definition. */
+    bool overruled;
     char file[CP_SHEET_FILE_CAP];
     char object[CP_WALK_WORD_CAP];
     char uuid[CP_UUID_CAP];
