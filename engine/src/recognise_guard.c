@@ -1,6 +1,8 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
 
+#include <string.h>
+
 /* Protection parts, common-mode chokes and isolation. */
 
 enum {
@@ -25,9 +27,33 @@ enum {
 /* The names of protection parts and of the common series of such parts. */
 bool cp_rc_protection_name(const CpRcCircuit *c, uint32_t part)
 {
+    if (cp_rc_reference_has(c, part, " TVS ESD ")) {
+        return true;
+    }
     return cp_rc_part_has(c, part,
         " TVS* ESD* VARISTOR* MOV SUPPRESSOR* SURGE* GDT SMAJ* SMBJ* SMCJ* SMDJ* P6KE* P4KE*"
-        " P6SMB* PESD* USBLC* TPD* RCLAMP* PRTR* SRV05* SP05* NUP* IP42* PUSB* SM712* CDSOT* ");
+        " P6SMB* P4SMA* SM4T* SM6T* SM15T* SMLJ* 5KE* 5SMC* 5KP* 1N62XX* 1N627* 1N628*"
+        " 1N629* 1N630* BZW* PTVS* UCLAMP* CDNBS* CM1213* ECMF* PESD* USBLC* TPD* RCLAMP* PRTR* SRV05*"
+        " SP05* NUP* SZNUP* IP42* PUSB* SM712* CDSOT* SN6524* SP7538* DT1240* ");
+}
+
+/* A diode that limits the voltage: a protection part or a Zener diode. It never
+ * carries the current of a converter. */
+bool cp_rc_limits_voltage(const CpRcCircuit *c, uint32_t part)
+{
+    char value[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
+    /* "D_SMF" is also a package, so the series SMF counts only in the value, with
+     * its voltage. */
+    bool series = (bool)(strncmp(value, "SMF", 3U) == 0 && value[3] >= '0' && value[3] <= '9');
+    return (bool)(series || cp_rc_protection_name(c, part)
+                  || cp_rc_reference_has(c, part, " ZD DZ VZ ")
+                  || cp_rc_part_has(c, part, " ZEN* DZ* ZD~ 1N437* 1N47* 1N52* 1N53* 1N59* 1N74* 1N75*"
+                                    " 1N96* 1N97* 1N98* 2BZX* BZX* BZT* BZV* BZG* BZD* BZM* BZY*"
+                                    " MM3Z* MM5Z* MMSZ* MMBZ* SMZ* SMAZ* CMZ* Z1SMA* Z2SMB* Z3SMC*"
+                                    " ZMD* ZMM* ZMY* ZPD* ZPY* ZY* PZU* PZM* PDZ* UDZ* TZM* TZX* TZS*"
+                                    " DDZ* KDZ* EDZ* GDZ* RLZ* PLZ* 1SMA* 1SMB* 3EZ* 1PMT* SZBZ* SZMM*"
+                                    " SZ1SM* SZESD* SZSMF* SM5908* SD05* SD12C* SD15C* SD24C* SD36C* TSM24* "));
 }
 
 /* Add the pins of the connectors on a net. Return their number. */

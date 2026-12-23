@@ -103,6 +103,9 @@ uint64_t cp_rc_pad_area(const CpRcCircuit *c, uint32_t pad);
  * none. */
 uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad);
 
+/* The names of the pins where the current of a high-side gate drive returns. */
+extern const char cp_rc_high_returns[];
+
 /* True if the value of a resistor is above zero and at most 1 ohm. */
 bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part);
 /* The first pad of the part on a ground net, or CP_BOARD_NONE. */
@@ -110,6 +113,8 @@ uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 /* True if the reference is that of a connector for each check: J1, P1, CN1,
  * CON1, CONN1, USB1 or JST1. X1 can also be a crystal. */
 bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part);
+/* True if the letters before the number of the reference are in the list. */
+bool cp_rc_reference_has(const CpRcCircuit *c, uint32_t part, const char *list);
 /* The return net of a signal: the ground net with the most pads of an IC on the
  * net, or else of a connector, or else of the board. CP_BOARD_NONE if the board
  * has no ground net. */
@@ -188,6 +193,7 @@ bool cp_rc_part_value(const CpRcCircuit *c, uint32_t part, char out[CP_NAME_CAP]
 
 /* True for the name of a protection part, such as "USBLC6-2". */
 bool cp_rc_protection_name(const CpRcCircuit *c, uint32_t part);
+bool cp_rc_limits_voltage(const CpRcCircuit *c, uint32_t part);
 
 /* ---- Matches ----------------------------------------------------------- */
 

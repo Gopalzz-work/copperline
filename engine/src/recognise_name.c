@@ -636,7 +636,8 @@ static int lane_at(const char *name, size_t from, size_t at)
         next++; /* The polarity comes first: "DQS_P2". */
     }
     int number = read_number(name, &next);
-    return number < 0 ? 0 : number;
+    bool voltage = (bool)(name[next] == 'V' || (name[next] == '.' && is_digit(name[next + 1U])));
+    return number < 0 || voltage ? 0 : number; /* "DQS_3V3" */
 }
 
 /* The length of the word of a strobe or a mask, or 0. */
@@ -654,6 +655,9 @@ static size_t lane_word(const char *name)
 int cp_rc_name_lane(const char *name, size_t *start)
 {
     int channel = second_channel(name) ? CHANNEL_BITS / LANE_BITS : 0;
+    if (cp_rc_name_contains(name, "USB")) {
+        return -1; /* "USB_DM" is the negative line of a pair. */
+    }
     for (size_t i = 0U; name[i] != '\0'; ++i) {
         size_t len = lane_word(name + i);
         if (len > 0U) {

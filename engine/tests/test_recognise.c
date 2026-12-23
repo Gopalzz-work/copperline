@@ -877,6 +877,12 @@ static void test_sentences(void)
          "The return pin of the driver for Q2.4 was not found"},
         {"memory lane with a short circuit", "One net connects to two lines of the lane at U2.", ""},
         {"optocoupler with two outputs on two grounds", "U1 connects to more than two circuits.", ""},
+        {"an eight-line memory without a mask beside a USB pair", "No mask line was found for the data lines of U1.", ""},
+        {"an eight-line memory beside a pair that its nets call OTG", "No mask line was found for the data lines of U1.", ""},
+        {"a switch for a load with an output diode and a filter is not a certain converter",
+         "The name of U1.6 does not say that it is a switch pin.", ""},
+        {"a P-channel switch for a load with a diode and a filter is not a certain converter",
+         "No IC with the pins of a converter drives Q1, so Q1 can switch a load.", ""},
         {"relay with two contact sets", "LINE is also at the contacts.", "LOAD_L is also at the contacts."}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
@@ -901,10 +907,60 @@ static void test_facts(void)
         check(run(find_case(items[i][0])->board, NULL) && a_match_shows(items[i][1])
                   && a_match_shows(items[i][2]), items[i][0], "a fact is missing");
     }
+    check(run(find_case("regulator with a tab")->board, NULL)
+              && !a_match_shows("It is between the other pads."),
+          "regulator with a tab", "a tab is not between the other pads");
     /* An IC with one ground connects the two sides. An unknown one only can. */
     check(run(find_case("a driver between the two sides makes an isolator only possible")->board, NULL)
               && a_match_says("Other parts connect the two sides of U1."),
           "driver between the two sides", "the text is wrong");
+}
+
+static bool has_kind(CpRecogKind kind)
+{
+    bool found = false;
+    for (size_t i = 0U; i < result.match_count; ++i) {
+        found = (bool)(found || result.matches[i].kind == kind);
+    }
+    return found;
+}
+
+/* A Zener or protection diode at an output is not the diode of a converter. The
+ * names are from all diodes of KiCad's libraries, one or more for each series. */
+static void test_diode_names(void)
+{
+    static const struct {
+        const char *reference;
+        const char *value;
+        bool limits;
+    } items[] = {
+        {"D1", "1N4728A", true}, {"D1", "1N4745A", true}, {"D1", "1N5231B", true}, {"D1", "1N5349B", true},
+        {"D1", "1N5913B", true}, {"D1", "1N746A", true}, {"D1", "1N751A", true}, {"D1", "1N967B", true},
+        {"D1", "1N4370A", true}, {"D1", "BZX84C15", true}, {"D1", "BZT52C15", true}, {"D1", "BZV55C15", true},
+        {"D1", "BZD27C15P", true}, {"D1", "MM3Z15VT1G", true}, {"D1", "MM5Z15V", true}, {"D1", "MMSZ5245B", true},
+        {"D1", "MMBZ5245B", true}, {"D1", "SZMMSZ5245B", true}, {"D1", "ZMM15", true}, {"D1", "ZPD15", true},
+        {"D1", "ZPY15", true}, {"D1", "PDZ15B", true}, {"D1", "PZU15B", true}, {"D1", "UDZS15B", true},
+        {"D1", "SMAZ15", true}, {"D1", "SMZJ3797B", true}, {"D1", "1SMA5929B", true}, {"D1", "1SMB5929B", true},
+        {"D1", "Z1SMA15", true}, {"D1", "SMF15A", true}, {"D1", "SMAJ15A", true}, {"D1", "SMBJ15A", true},
+        {"D1", "SM6T15A", true}, {"D1", "SM15T15A", true}, {"D1", "1.5KE18A", true}, {"D1", "1.5SMC18A", true},
+        {"D1", "P4SMA18A", true}, {"D1", "P6SMB18A", true}, {"D1", "PTVS15VS1UR", true}, {"D1", "SM5908", true},
+        {"D1", "1N6277A", true}, {"D1", "ZEN056V130A24LS", true}, {"D1", "Zener 15V", true}, {"D1", "ZD15", true},
+        {"ZD1", "15V", true}, {"DZ1", "15V", true}, {"TVS1", "15V", true}, {"ESD1", "15V", true},
+        {"D1", "B360A", false}, {"D1", "SS34", false}, {"D1", "1N4007", false}, {"D1", "1N5819", false},
+        {"D1", "1N5822", false}, {"D1", "1N5408", false}, {"D1", "1N6263", false}, {"D1", "1N4148", false},
+        {"D1", "MBRS340", false}, {"D1", "SMF", false}, {"D1", "ES1D", false}, {"D1", "SK54", false},
+        {"D1", "STPS3L60", false}, {"D1", "US1M", false}, {"D1", "BYV27-200", false}, {"D1", "SBR3U60", false}
+    };
+    static char source[LINES_CAP];
+    const char *board = find_case("a switch for a load with an output diode and a filter is not a certain converter")->board;
+    const char *diode = strstr(board, "D1|D_SMB|B360A");
+    check(diode != NULL, "diode names", "the circuit has no diode");
+    for (size_t i = 0U; diode != NULL && i < sizeof items / sizeof items[0]; ++i) {
+        (void)snprintf(source, sizeof source, "%.*s%s|D_SMF|%s%s", (int)(diode - board), board,
+                       items[i].reference, items[i].value, strchr(diode, '\n'));
+        check(run(source, NULL) && has_kind(CP_RECOG_CONVERTER) == !items[i].limits, "diode names",
+              items[i].value);
+    }
 }
 
 /* No limit removes an object without a text. */
@@ -1298,7 +1354,8 @@ static void test_lanes(void)
     } items[] = {
         {"DQ5", 5, -1}, {"DDR_DQ31", 31, -1}, {"DQU3", 11, -1}, {"DQL7", 7, -1}, {"DQ3_B", 67, -1},
         {"DQS1_N", -1, 1}, {"DQSU", -1, 1}, {"LDQS", -1, 0}, {"PS_DDR_DQS_P2", -1, 2},
-        {"DM3", -1, 3}, {"DM/TDQS", -1, 0}, {"TDQS", -1, -1}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, 0}, {"A5", -1, -1}, {"", -1, -1}
+        {"DM3", -1, 3}, {"DM/TDQS", -1, 0}, {"TDQS", -1, -1}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, -1},
+        {"OSPI_DQS_3V3", -1, 0}, {"DM1_1V8", -1, 1}, {"A5", -1, -1}, {"", -1, -1}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         size_t start = 0U;
@@ -1612,6 +1669,7 @@ int main(int argc, char **argv)
     test_incomplete();
     test_facts();
     test_sentences();
+    test_diode_names();
     test_voltage_names();
     test_changed_pads();
     test_crowded();

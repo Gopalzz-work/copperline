@@ -556,6 +556,26 @@ static uint32_t lane_partner(const CpRcCircuit *c, uint32_t part, const Lane *la
     return best;
 }
 
+/* Keep only the strobes and the mask that go to the other part of the lane. A
+ * line of another interface, such as "OTG_DM", can have the name of a mask. */
+static void keep_lane_lines(const CpRcCircuit *c, Lane *lane, uint32_t partner)
+{
+    size_t strobes = 0U;
+    for (size_t i = 0U; i < lane->strobes; ++i) {
+        uint32_t net = lane->extra[i];
+        lane->extra[i] = CP_BOARD_NONE;
+        if (cp_rc_part_pad_on(c, partner, net) != CP_BOARD_NONE) {
+            lane->extra[strobes] = net;
+            strobes++;
+        }
+    }
+    lane->strobes = strobes;
+    if (lane->extra[2] != CP_BOARD_NONE
+        && cp_rc_part_pad_on(c, partner, lane->extra[2]) == CP_BOARD_NONE) {
+        lane->extra[2] = CP_BOARD_NONE;
+    }
+}
+
 static void propose_lane(CpRcCircuit *c, const Lane *lane)
 {
     cp_rc_draft_begin(c);
@@ -604,7 +624,7 @@ static const char *lane_missing(const Lane *lane, uint32_t partner)
 
 /* Write the match of a lane. A lane without all evidence waits, because the
  * names on the other IC can be better. */
-static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane, bool last)
+static void check_lane(CpRcCircuit *c, uint32_t part, Lane *lane, bool last)
 {
     for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
         if (lane->data[bit] == CP_BOARD_NONE || marked(c, lane->data[bit])) {
@@ -612,6 +632,9 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane, bool las
         }
     }
     uint32_t partner = lane_partner(c, part, lane);
+    if (partner != CP_BOARD_NONE) {
+        keep_lane_lines(c, lane, partner);
+    }
     bool complete = (bool)(partner != CP_BOARD_NONE && lane->strobes > 0U && !lane->crowded
                            && !lane_shares_net(lane));
     if ((!complete && !last) || !cp_rc_match_begin(c, CP_RECOG_MEMORY_LANE, part, lane->data[0])) {

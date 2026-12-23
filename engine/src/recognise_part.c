@@ -28,7 +28,7 @@ static const PrefixRule prefix_rules[] = {
     {" C ", CP_RC_PART_CAPACITOR},
     {" L ", CP_RC_PART_INDUCTOR},
     {" FB ", CP_RC_PART_BEAD},
-    {" D CR ZD TVS ESD VD ", CP_RC_PART_DIODE},
+    {" D CR ZD DZ TVS ESD VD ", CP_RC_PART_DIODE},
     {" LED ", CP_RC_PART_LED},
     {" Q ", CP_RC_PART_TRANSISTOR},
     {" Y XTAL ", CP_RC_PART_CRYSTAL},
@@ -166,11 +166,17 @@ static bool find_ends(const CpRcCircuit *c, uint32_t part, uint32_t ends[2])
     return (bool)(count >= 2U);
 }
 
-bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_rc_reference_has(const CpRcCircuit *c, uint32_t part, const char *list)
 {
     char letters[CP_NAME_CAP];
     reference_letters(c, part, letters);
-    return cp_rc_name_has(letters, " J P CN CON CONN USB JST ");
+    return cp_rc_name_has(letters, list);
+}
+
+bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part)
+{
+    return cp_rc_reference_has(c, part, " J P CN CON CONN USB JST ");
 }
 
 static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *start)
@@ -198,6 +204,8 @@ static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
     return false;
 }
 
+const char cp_rc_high_returns[] = " VS~ HS~ VSA VSB VSC ";
+
 /* True for a pin that takes or gives the power of its net, and not for the switch
  * pin of a converter or the return of a high-side gate driver. filtered: the net
  * has a capacitor to ground. */
@@ -208,6 +216,11 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
     char name[CP_NAME_CAP];
     cp_rc_pad_function(c, pad, name);
     if ((bits & ((uint32_t)CP_RC_PIN_SWITCH | (uint32_t)CP_RC_PIN_GROUND)) != 0U) {
+        return false;
+    }
+    if (cp_rc_name_has(name, cp_rc_high_returns)
+        && cp_rc_part_pin(c, cp_rc_pad_of(c, pad)->footprint, (uint32_t)CP_RC_PIN_DRIVE, 0U)
+            != CP_BOARD_NONE) {
         return false;
     }
     if (filtered) {

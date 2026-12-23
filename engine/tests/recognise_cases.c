@@ -1436,7 +1436,97 @@ const RecogniseCase recognise_circuits[] = {
      "R1|R_0402|10k\n.1||passive|+3V3\n.2||passive|3V3_RST\nC1|C_0402|100n\n"
      ".1||passive|3V3_RST\n.2||passive|GND\nC2|C_0402|100n\n.1||passive|+3V3\n"
      ".2||passive|GND\n",
-     "reset 3V3_RST;decoupling U1;"}
+     "reset 3V3_RST;decoupling U1;"},
+    {"an eight-line memory without a mask beside a USB pair",
+     "U1|LQFP-144|MCU\n.1|PA2|bidirectional|OSPI_DQ0\n.2|PB3|bidirectional|OSPI_DQ1\n"
+     ".3|PC4|bidirectional|OSPI_DQ2\n.4|PD5|bidirectional|OSPI_DQ3\n"
+     ".5|PE6|bidirectional|OSPI_DQ4\n.6|PF7|bidirectional|OSPI_DQ5\n"
+     ".7|PG8|bidirectional|OSPI_DQ6\n.8|PH9|bidirectional|OSPI_DQ7\n"
+     ".9|PF12|bidirectional|OSPI_DQS\n.10|PF10|bidirectional|OSPI_CLK\n"
+     ".11|PG6|bidirectional|OSPI_NCS\n.12|PA11|bidirectional|USB_DM\n"
+     ".13|PA12|bidirectional|USB_DP\n.14|VSS|power_in|GND\n.15|VDD|power_in|+3V3\n"
+     "U2|BGA-24|PART\n.1|DQ0|bidirectional|OSPI_DQ0\n.2|DQ1|bidirectional|OSPI_DQ1\n"
+     ".3|DQ2|bidirectional|OSPI_DQ2\n.4|DQ3|bidirectional|OSPI_DQ3\n"
+     ".5|DQ4|bidirectional|OSPI_DQ4\n.6|DQ5|bidirectional|OSPI_DQ5\n"
+     ".7|DQ6|bidirectional|OSPI_DQ6\n.8|DQ7|bidirectional|OSPI_DQ7\n"
+     ".9|DQS/DM|bidirectional|OSPI_DQS\n.10|CLK|bidirectional|OSPI_CLK\n"
+     ".11|CE#|bidirectional|OSPI_NCS\n.12|VSS|power_in|GND\n.13|VDD|power_in|+3V3\n"
+     "J1|USB_Micro|USB\n.1|VBUS|passive|VBUS\n.2|D-|passive|USB_DM\n.3|D+|passive|USB_DP\n"
+     ".5|GND|passive|GND\nC1|C|1u\n.1||passive|+3V3\n.2||passive|GND\n",
+     "memory_lane U1;pair USB_DP;clock OSPI_CLK;decoupling U1;decoupling U2;"},
+    {"an eight-line memory beside a pair that its nets call OTG",
+     "U1|LQFP-144|MCU\n.1|PA2|bidirectional|OSPI_DQ0\n.2|PB3|bidirectional|OSPI_DQ1\n"
+     ".3|PC4|bidirectional|OSPI_DQ2\n.4|PD5|bidirectional|OSPI_DQ3\n"
+     ".5|PE6|bidirectional|OSPI_DQ4\n.6|PF7|bidirectional|OSPI_DQ5\n"
+     ".7|PG8|bidirectional|OSPI_DQ6\n.8|PH9|bidirectional|OSPI_DQ7\n"
+     ".9|PF12|bidirectional|OSPI_DQS\n.10|PF10|bidirectional|OSPI_CLK\n"
+     ".11|PG6|bidirectional|OSPI_NCS\n.12|PA11|bidirectional|OTG_DM\n"
+     ".13|PA12|bidirectional|OTG_DP\n.14|VSS|power_in|GND\n.15|VDD|power_in|+3V3\n"
+     "U2|BGA-24|PART\n.1|DQ0|bidirectional|OSPI_DQ0\n.2|DQ1|bidirectional|OSPI_DQ1\n"
+     ".3|DQ2|bidirectional|OSPI_DQ2\n.4|DQ3|bidirectional|OSPI_DQ3\n"
+     ".5|DQ4|bidirectional|OSPI_DQ4\n.6|DQ5|bidirectional|OSPI_DQ5\n"
+     ".7|DQ6|bidirectional|OSPI_DQ6\n.8|DQ7|bidirectional|OSPI_DQ7\n"
+     ".9|DQS/DM|bidirectional|OSPI_DQS\n.10|CLK|bidirectional|OSPI_CLK\n"
+     ".11|CE#|bidirectional|OSPI_NCS\n.12|VSS|power_in|GND\n.13|VDD|power_in|+3V3\n"
+     "J1|USB_Micro|USB\n.1|VBUS|passive|VBUS\n.2|D-|passive|OTG_DM\n.3|D+|passive|OTG_DP\n"
+     ".5|GND|passive|GND\nC1|C|1u\n.1||passive|+3V3\n.2||passive|GND\n",
+     "memory_lane U1;pair OTG_DP;clock OSPI_CLK;decoupling U1;decoupling U2;"},
+    {"a step-up converter with a Zener diode at its switch",
+     "U1|SOT-23-6|CONVERTER\n.1|SW|passive|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n"
+     ".4|EN|input|+5V\n.5|IN|power_in|+5V\nL1|L|22u\n.1||passive|+5V\n.2||passive|SW\n"
+     "D1|D_SMA|SS34\n.1|K|passive|+12V\n.2|A|passive|SW\nD2|D_SOD-123|1N4745A\n"
+     ".1|K|passive|SW\n.2|A|passive|GND\nC1|C|22u\n.1||passive|+5V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+12V\n.2||passive|GND\nR1|R|100k\n.1||passive|+12V\n"
+     ".2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"a half bridge with a small capacitor at the VS pin of its driver",
+     "U1|SOIC-8|DRIVER\n.1|VCC|power_in|+12V\n.2|IN|input|PWM\n.3|~{SD}|input|EN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LO\n.6|VS|passive|OUTA\n.7|HO|output|HO\n"
+     ".8|VB|passive|VB\nQ1|TO-220|DRIVER\n.1|G|input|GH\n.2|D|passive|+24V\n"
+     ".3|S|passive|OUTA\nQ2|TO-220|DRIVER\n.1|G|input|GL\n.2|D|passive|OUTA\n"
+     ".3|S|passive|GND\nR1|R|22\n.1||passive|HO\n.2||passive|GH\nR2|R|22\n.1||passive|LO\n"
+     ".2||passive|GL\nC1|C|100u\n.1||passive|+24V\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|+12V\n.2||passive|GND\nC3|C|100n\n.1||passive|VB\n.2||passive|OUTA\n"
+     "C4|C|10n\n.1||passive|OUTA\n.2||passive|GND\nJ1|Conn|MOTOR\n.1||passive|OUTA\n"
+     ".2||passive|OUTB\n",
+     "converter OUTA;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"a half bridge with a small capacitor at the HS pin of its driver",
+     "U1|SOIC-16|DRIVER\n.1|LO|output|LO1\n.2|COM|power_in|GND\n.3|VCC|power_in|+12V\n"
+     ".5|HS|passive|SW\n.6|VB|passive|VB\n.7|HO|output|HO1\n.9|VDD|power_in|+5V\n"
+     ".10|HIN|input|HIN\n.11|SD|input|GND\n.12|LIN|input|LIN\n.13|VSS|power_in|GND\n"
+     "R1|R_0603|10\n.1||passive|HO1\n.2||passive|GH\nR2|R_0603|10\n.1||passive|LO1\n"
+     ".2||passive|GL\nQ1|TO-247|DRIVER\n.1|G|input|GH\n.2|D|passive|+48V\n"
+     ".3|S|passive|SW\nQ2|TO-247|DRIVER\n.1|G|input|GL\n.2|D|passive|SW\n"
+     ".3|S|passive|GND\nC1|C|1u\n.1||passive|+48V\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|+12V\n.2||passive|GND\nJ1|Conn|M\n.1|P|passive|SW\n.2|P|passive|GND\n"
+     "C7|C|10n\n.1||passive|SW\n.2||passive|GND\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;?decoupling U1;"},
+    {"a half bridge with a small capacitor at the SW pin of its driver",
+     "U1|SOIC-8|DRIVER\n.1|VCC|power_in|+12V\n.2|IN|input|PWM\n.3|~{SD}|input|EN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LO\n.6|SW|passive|OUTA\n.7|HO|output|HO\n"
+     ".8|VB|passive|VB\nQ1|TO-220|DRIVER\n.1|G|input|GH\n.2|D|passive|+24V\n"
+     ".3|S|passive|OUTA\nQ2|TO-220|DRIVER\n.1|G|input|GL\n.2|D|passive|OUTA\n"
+     ".3|S|passive|GND\nR1|R|22\n.1||passive|HO\n.2||passive|GH\nR2|R|22\n.1||passive|LO\n"
+     ".2||passive|GL\nC1|C|100u\n.1||passive|+24V\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|+12V\n.2||passive|GND\nC3|C|100n\n.1||passive|VB\n.2||passive|OUTA\n"
+     "C4|C|10n\n.1||passive|OUTA\n.2||passive|GND\nJ1|Conn|MOTOR\n.1||passive|OUTA\n"
+     ".2||passive|OUTB\n",
+     "converter OUTA;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"a step-down converter with an output pin and a pin to compensate its loop",
+     "U1|SOIC-8|LT0001\n.1|GND|power_in|GND\n.2|IN|input|CTL\n.3|COMP|passive|CL\n"
+     ".5|OUT|power_out|OUT\n.6|OUT|power_out|OUT\n.7|VIN|power_in|+24V\n.8|CS|output|CS\n"
+     "D1|D_SMB|B360A\n.1|K|passive|OUT\n.2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n"
+     ".2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"a step-up converter with a clamp diode of an unknown series at its switch",
+     "U1|SOT-23-6|CONVERTER\n.1|SW|passive|SW\n.2|GND|power_in|GND\n.3|FB|input|FB\n"
+     ".4|EN|input|+5V\n.5|IN|power_in|+5V\nL1|L|22u\n.1||passive|+5V\n.2||passive|SW\n"
+     "D1|D_SMA|SS34\n.1|K|passive|+12V\n.2|A|passive|SW\nD2|D_SOD-123|CLAMP\n"
+     ".1|K|passive|SW\n.2|A|passive|GND\nC1|C|22u\n.1||passive|+5V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+12V\n.2||passive|GND\nR1|R|100k\n.1||passive|+12V\n"
+     ".2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -1821,7 +1911,38 @@ const RecogniseCase recognise_decoys[] = {
      ".2||passive|GND\nD1|D_SMB|SS34\n.1|K|passive|BUSF\n.2|A|passive|GND\nQ1|SO-8|PMOS\n"
      ".1|S|passive|BUSF\n.4|G|input|GX\n.5|D|passive|LAMP\nC3|C_1210|10u\n"
      ".1||passive|LAMP\n.2||passive|GND\nR3|R_0402|100k\n.1||passive|GX\n.2||passive|GND\n",
-     ""}
+     ""},
+    {"a switch for a load with an output diode and a filter is not a certain converter",
+     "U1|SOIC-8|SWITCH\n.1|GND|power_in|GND\n.2|IN|input|CTL\n.3|CL|passive|CL\n"
+     ".5|OUT|power_out|OUT\n.6|OUT|power_out|OUT\n.7|VS|power_in|+24V\n.8|CS|output|CS\n"
+     "D1|D_SMB|B360A\n.1|K|passive|OUT\n.2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n"
+     ".2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "?converter L1;decoupling U1;"},
+    {"a switch for a load with a Zener diode is not a converter",
+     "U1|SOIC-8|SWITCH\n.1|GND|power_in|GND\n.2|IN|input|CTL\n.3|CL|passive|CL\n"
+     ".5|OUT|power_out|OUT\n.6|OUT|power_out|OUT\n.7|VS|power_in|+24V\n.8|CS|output|CS\n"
+     "D1|D_SMB|MM3Z15\n.1|K|passive|OUT\n.2|A|passive|GND\nL1|L_1210|10u\n"
+     ".1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\n"
+     "C1|C|10u\n.1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n"
+     ".2||passive|GND\n",
+     "decoupling U1;"},
+    {"an audio amplifier with two clamp diodes is not a certain converter",
+     "U1|TO-220-5|SWITCH\n.1|+|input|INP\n.2|-|input|INN\n.3|V-|power_in|GND\n"
+     ".4|OUT|output|AOUT\n.5|V+|power_in|VCC\nD1|D_DO-41|1N4001\n.1|K|passive|VCC\n"
+     ".2|A|passive|AOUT\nD2|D_DO-41|1N4001\n.1|K|passive|AOUT\n.2|A|passive|GND\n"
+     "L1|L|2u2\n.1||passive|AOUT\n.2||passive|SPK\nC2|C|100n\n.1||passive|SPK\n"
+     ".2||passive|GND\nC1|C|10u\n.1||passive|VCC\n.2||passive|GND\nJ1|Conn|OUT\n"
+     ".1||passive|SPK\n.2||passive|GND\n",
+     "?converter L1;decoupling U1;"},
+    {"a P-channel switch for a load with a diode and a filter is not a certain converter",
+     "Q1|SO-8|PART\n.1|S|passive|+24V\n.4|G|input|GP\n.5|D|passive|VSOL\nQ2|SOT-23|NMOS\n"
+     ".1|G|input|CTL\n.2|S|passive|GND\n.3|D|passive|GP\nR1|R|100k\n.1||passive|+24V\n"
+     ".2||passive|GP\nD1|D_SMA|SS34\n.1|K|passive|VSOL\n.2|A|passive|GND\nL1|L_1210|10u\n"
+     ".1||passive|VSOL\n.2||passive|LOAD\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "C2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nU1|QFN|MCU\n.1|PA0|output|CTL\n"
+     ".2|VSS|power_in|GND\n",
+     "?converter L1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
