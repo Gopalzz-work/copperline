@@ -6,7 +6,9 @@
  * The times are in microseconds. The check uses the processor time, so that the
  * other work of a test machine does not change the result. The C library of
  * Windows gives the elapsed time instead. The limits are those of the Phase 2
- * specification: 1 s to open the panel, and 10 ms for an answer. */
+ * specification: 1 s to open the panel, and 10 ms for an answer. A sanitizer
+ * makes each access to memory slower, so a build with one has limits that are
+ * ten times larger. It asks fewer questions. The check prints its limits. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,12 +20,29 @@
 #include "../src/text.h"
 #include "board_index_helpers.h"
 
+/* GCC and MSVC define a name for a sanitizer. Clang has __has_feature. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) \
+    || __has_feature(memory_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+#define SANITIZER 1
+#endif
+#endif
+
 enum {
     MAX_SAMPLES = 24000,
+#ifdef SANITIZER
+    MAX_EACH = 500,
+    OPENS = 10,
+    LIMIT_FACTOR = 10,
+#else
     MAX_EACH = 4000,
     OPENS = 20,
-    OPEN_LIMIT_US = 1000000,
-    ANSWER_LIMIT_US = 10000
+    LIMIT_FACTOR = 1,
+#endif
+    OPEN_LIMIT_US = 1000000 * LIMIT_FACTOR,
+    ANSWER_LIMIT_US = 10000 * LIMIT_FACTOR
 };
 
 /* The answers of one kind of question. */
@@ -138,7 +157,7 @@ static bool name_object(CpBoardAsk ask, uint32_t i, char *text, size_t cap)
     return cp_board_text_copy(&board_index, pad->number, text + len + 1U, cap - len - 1U);
 }
 
-/* Ask about each object, or about 4,000 objects of a large board. */
+/* Ask about each object, or about MAX_EACH objects of a large board. */
 static bool ask_all(CpBoardAsk ask, uint32_t limit, FILE *out)
 {
     static const char *const names[] = {"", "part", "pad", "net"};
@@ -189,6 +208,8 @@ static int check_all(const char *directory)
     char reply[CP_PATH_CAP];
     Samples samples = {"open the panel", 0U, 0L};
     processor_time = true;
+    printf("{\"what\": \"limits\", \"build\": \"%s\", \"open_us\": %d, \"answer_us\": %d}\n",
+           LIMIT_FACTOR == 1 ? "normal" : "sanitizer", OPEN_LIMIT_US, ANSWER_LIMIT_US);
     if (snprintf(path, sizeof path, "%s/board-speed.kicad_pcb", directory) <= 0
         || snprintf(reply, sizeof reply, "%s/board-speed.json", directory) <= 0
         || write_panel(path) != 0) {

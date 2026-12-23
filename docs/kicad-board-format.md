@@ -247,6 +247,6 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 - `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
 - `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 200 random changes with an update and a new index.
 - `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
-- `unit_board_speed`: the speed limits for the panel.
+- `unit_board_speed`: the speed limits for the panel. In a build with a sanitizer, the limits are ten times larger (10 s to open the panel and 100 ms for an answer), and the test asks fewer questions. The test prints the limits that it used.
 - Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for all 19 demonstration boards, apart from the differences below. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.
