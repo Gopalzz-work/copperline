@@ -52,4 +52,10 @@ typedef struct {
 bool cp_arrange(const CpArrangePage *page, CpArrangeSection *sections,
                 size_t section_count, CpArrangeBlock *blocks);
 
+/* The same, but the sections are in rows. The upper edges of a row are at one
+ * height, and the next row is below all sections of the row. So the heading of a
+ * section is the nearest one above and to the left of its blocks. */
+bool cp_arrange_rows(const CpArrangePage *page, CpArrangeSection *sections,
+                     size_t section_count, CpArrangeBlock *blocks);
+
 #endif

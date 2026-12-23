@@ -127,6 +127,8 @@ bool cp_blocks_place(CpBlocks *b);
 bool cp_blocks_check(const CpBlocks *b);
 
 /* Shared steps. */
+/* The rest of a division by a positive step, also below zero. */
+int64_t cp_block_rest(int64_t value, int64_t step);
 /* The box around both. A box with right below left has no area. */
 CpSchemBox cp_block_joined(const CpSchemBox *a, const CpSchemBox *b);
 CpSchemBox cp_block_area_box(const CpBlocks *b, const CpBlockArea *area);

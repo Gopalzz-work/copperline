@@ -199,8 +199,8 @@ static void sign(const CpBlocks *b, CpBlock *block)
         top = core.top < top ? core.top : top;
     }
     uint64_t sum = 14695981039346656037ULL;
-    hash_number(&sum, left % (int64_t)CP_BLOCK_GRID);
-    hash_number(&sum, top % (int64_t)CP_BLOCK_GRID);
+    hash_number(&sum, cp_block_rest(left, CP_BLOCK_GRID));
+    hash_number(&sum, cp_block_rest(top, CP_BLOCK_GRID));
     for (size_t i = 0U; i < block->count; ++i) {
         const size_t element = b->member[block->first + i];
         const CpMoveElement *e = &b->map->elements[element];
@@ -281,18 +281,27 @@ static bool within(const CpSchemBox *a, const CpSchemBox *b, int64_t space)
                   && a->top < b->bottom + space && b->top < a->bottom + space);
 }
 
-/* No other heading is between the heading and the block. heads are the blocks
- * with a heading. */
+/* The heading, from the left edge of the space for the block directly below
+ * it. */
+static CpSchemBox heading_area(const CpBlock *head)
+{
+    CpSchemBox area = head->title;
+    area.left = head->reach.left < area.left ? head->reach.left : area.left;
+    return area;
+}
+
+/* The heading is above and to the left of the block, and no other heading is
+ * between them. heads are the blocks with a heading. */
 static bool sees(const CpBlocks *b, const size_t *heads, size_t head_count,
                  size_t head, size_t block) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpSchemBox *title = &b->blocks[head].title;
+    const CpSchemBox area = heading_area(&b->blocks[head]);
     const CpSchemBox *box = &b->blocks[block].box;
-    if (title->bottom > box->top
-        || title->left >= box->left + (int64_t)CP_BLOCK_GAP) {
+    if (area.bottom > box->top
+        || area.left >= box->left + (int64_t)CP_BLOCK_GAP) {
         return false;
     }
-    const CpSchemBox both = cp_block_joined(title, box);
+    const CpSchemBox both = cp_block_joined(&area, box);
     size_t i = 0U;
     while (i < head_count
            && (heads[i] == head
@@ -302,32 +311,26 @@ static bool sees(const CpBlocks *b, const size_t *heads, size_t head_count,
     return (bool)(i == head_count);
 }
 
-/* A heading above a block of the same role is better. Then the lowest one is
- * better, and then the one that is more to the right. */
-static bool better_heading(const CpBlocks *b, size_t block, size_t head, // NOLINT(bugprone-easily-swappable-parameters)
-                           int best)
-{
-    if (best == CP_SCHEM_NONE) {
-        return true;
-    }
-    const CpBlock *one = &b->blocks[head];
-    const CpBlock *two = &b->blocks[best];
-    const bool same = (bool)(one->role == b->blocks[block].role);
-    if (same != (bool)(two->role == b->blocks[block].role)) {
-        return same;
-    }
-    if (one->title.bottom != two->title.bottom) {
-        return (bool)(one->title.bottom > two->title.bottom);
-    }
-    return (bool)(one->title.left > two->title.left);
-}
-
+/* The heading of a block is in the lowest row of headings above it. In this
+ * row, it is the last one from the left that is not to the right of the block.
+ * Headings with a small difference of height are in one row. */
 static int heading_of(const CpBlocks *b, const size_t *heads,
                       size_t head_count, size_t block) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    int best = CP_SCHEM_NONE;
+    int lowest = CP_SCHEM_NONE;
     for (size_t i = 0U; i < head_count; ++i) {
-        if (better_heading(b, block, heads[i], best)
+        if ((lowest == CP_SCHEM_NONE || b->blocks[heads[i]].title.top
+                 > b->blocks[lowest].title.top)
+            && sees(b, heads, head_count, heads[i], block)) {
+            lowest = (int)heads[i];
+        }
+    }
+    int best = lowest;
+    for (size_t i = 0U; i < head_count && best != CP_SCHEM_NONE; ++i) {
+        const CpBlock *head = &b->blocks[heads[i]];
+        if (head->title.top + (int64_t)CP_BLOCK_HEADING
+                > b->blocks[lowest].title.top
+            && heading_area(head).left > heading_area(&b->blocks[best]).left
             && sees(b, heads, head_count, heads[i], block)) {
             best = (int)heads[i];
         }

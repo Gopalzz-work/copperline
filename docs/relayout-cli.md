@@ -40,13 +40,13 @@ A field that covers its own symbol stays there, because this is the choice of th
 
 ### Groups with a heading
 
-A heading names the block directly below it. The other blocks below and to the right of the heading are in the same group if each is less than 20.32 mm from another block of a group. If a block is below more than one heading, a heading above a block with the same function comes first, and then the nearest one. No other heading can be between a heading and its block.
+A heading names the block directly below it. The other blocks below and to the right of the heading are in the same group if each is less than 20.32 mm from another block of a group. If a block is below more than one heading, the lowest row of headings comes first, and in this row the nearest heading to the left. No other heading can be between a heading and its block.
 
-The group stays together, with the heading at its left upper corner. The block directly below the heading stays first, so a note above one part does not go to another part.
+The group stays together. The block directly below the heading stays first, and all texts of the heading keep their places above it. So a note above one part does not go to another part.
 
 ### Order on the page
 
-The blocks without a heading come first, and the groups with a heading come below them. If the page is too small for this, a group can be next to these blocks.
+The blocks without a heading come first. The groups with a heading come below them in rows. If the page is too small for this, a group can be at each free place.
 
 The blocks stay in groups by function in this order. A group with a heading is at the place of the block directly below its heading. The reference prefixes select the group. If a block has more than one symbol, a device comes before a connector, and a connector comes before all others.
 
@@ -62,11 +62,11 @@ The blocks stay in groups by function in this order. A group with a heading is a
 | Power flags | References that start with `#` |
 | Test points | `TP` |
 
-A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The blocks of a row have their upper edges at one height.
+A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The upper edges of the blocks of a row have a difference of less than 5.08 mm.
 
 The command uses the regions of a [generated sheet](schematic-generation.md): first the space for the circuit, then the page below the heading, and then the full page. If the groups do not fit, each block gets its own place. The title block stays free. The paper and the sizes of the texts do not change.
 
-The same input gives the same bytes. A second change of the result moves nothing.
+The same input gives the same bytes. A second change of the result moves nothing if the page has space for the rows of groups.
 
 ## Checks before the publication
 
@@ -110,7 +110,7 @@ Only then does the directory get its final name. The command never replaces an e
 | Elements of the sheet, visible texts, text areas with bodies and pins | 16,384 each |
 | Definitions in the sheet | 1,024 |
 | Headings | 256 |
-| Length of one visible text | 4,096 bytes |
+| Length of one visible text | 4,095 bytes |
 
 ## Report
 

@@ -13,7 +13,6 @@ typedef struct {
     /* The grid step that a block gets before it moves in full steps. */
     CpMovePoint steps[CP_MOVE_MAX_ELEMENTS];
     CpArrangeSection sections[CP_ARRANGE_MAX_SECTIONS];
-    size_t section_count;
     CpSchemBox obstacles[MAX_OBSTACLES];
     size_t obstacle_count;
 } Placer;
@@ -34,30 +33,45 @@ static int64_t larger(int64_t a, int64_t b)
     return a > b ? a : b;
 }
 
-/* The rest of a division by the full step of a block, also below zero. */
-static int64_t rest(int64_t value)
+/* The smallest multiple of the step that is not below the value. */
+static int64_t up(int64_t value)
 {
     const int64_t step = CP_ARRANGE_STEP;
-    const int64_t part = value % step;
-    return part < 0 ? part + step : part;
+    const int64_t steps = value / step;
+    return (steps * step < value ? steps + 1 : steps) * step;
 }
 
-/* Load the equal blocks from first, and return the position after them. Each
+/* The steps that a heading moves up from its place above the block, so that it
+ * covers no text of the equal blocks. */
+static int64_t heading_lift(const CpBlock *block)
+{
+    return larger(up(block->title.bottom - block->reach.top), 0);
+}
+
+/* A heading that starts to the left of its block needs space there.
+ *
+ * Load the equal blocks from first, and return the position after them. Each
  * one has the space for the longest texts of all, so repeated channels are in
  * one line and at equal distances. A block that is one grid step beside the
  * full steps of the first one gets this step. */
 static size_t load_equal(const CpBlocks *b, Placer *p, size_t first)
 {
     const CpBlock *one = block_at(b, first);
+    /* With this the block goes to the next full step above the other blocks of
+     * the row and not below, so its heading covers none of them. */
+    const int64_t higher = one->titled ? (int64_t)CP_ARRANGE_STEP - 1 : 0;
     size_t end = first;
     while (end < b->order_count && cp_block_equal(one, block_at(b, end))) {
         const CpBlock *block = block_at(b, end);
-        const CpMovePoint step = {rest(one->corner.x - block->corner.x),
-                                  rest(one->corner.y - block->corner.y)};
+        const CpMovePoint step = {
+            cp_block_rest(one->corner.x - block->corner.x, CP_ARRANGE_STEP),
+            cp_block_rest(one->corner.y - block->corner.y, CP_ARRANGE_STEP)};
         const CpSchemBox *reach = &block->reach;
-        const CpArrangeBlock item = {{reach->left + step.x, reach->top + step.y,
+        const int64_t left = block->titled && block->title.left < reach->left
+            ? block->title.left : reach->left;
+        const CpArrangeBlock item = {{left + step.x, reach->top + step.y,
             reach->right + step.x, reach->bottom + step.y}, block->signature,
-            reach->top + step.y, 0, 0};
+            reach->top + step.y + higher, 0, 0};
         p->blocks[end] = item;
         p->steps[end] = step;
         end++;
@@ -106,18 +120,18 @@ static bool same_section(const CpBlocks *b, size_t index, bool grouped)
             || (grouped && one->role == two->role)));
 }
 
-/* The heading moves in full steps, so it needs one more step of space. There is
- * one step between the heading and the blocks. */
-static CpArrangeSection new_section(const CpBlocks *b, size_t first)
+/* The heading keeps its place above the block, so the section has the space
+ * between them. */
+static CpArrangeSection new_section(const CpBlocks *b, const Placer *p,
+                                    size_t first)
 {
     const CpBlock *block = block_at(b, first);
     CpArrangeSection section = {first, 1U, 0, 0, {0, 0, 0, 0}};
     if (block->titled) {
-        section.title_width = block->box.left - block->reach.left
-            + block->title.right - block->title.left
-            + (int64_t)CP_ARRANGE_STEP;
-        section.title_height = block->title.bottom - block->title.top
-            + 2 * (int64_t)CP_ARRANGE_STEP;
+        section.title_width = block->title.right + p->steps[first].x
+            - p->blocks[first].box.left + (int64_t)CP_ARRANGE_STEP;
+        section.title_height = block->reach.top - block->title.top
+            + heading_lift(block);
     }
     return section;
 }
@@ -133,21 +147,24 @@ static size_t make_sections(const CpBlocks *b, Placer *p, bool grouped)
         if (count >= (size_t)CP_ARRANGE_MAX_SECTIONS) {
             return 0U;
         }
-        p->sections[count] = new_section(b, i);
+        p->sections[count] = new_section(b, p, i);
         count++;
     }
     return count;
 }
 
-/* Place the sections. With apart, each section with a heading is below all
- * sections without one. */
+/* Place the sections. With apart, the sections with a heading are in rows below
+ * all sections without one. */
 static bool arrange_sections(const CpBlocks *b, Placer *p, size_t count,
                              CpArrangePage page, bool apart)
 {
     size_t plain = 0U;
-    while (apart && plain < count
+    while (plain < count
            && !block_at(b, p->sections[plain].first)->titled) {
         plain++;
+    }
+    if (!apart) {
+        return cp_arrange(&page, p->sections, count, p->blocks);
     }
     if (!cp_arrange(&page, p->sections, plain, p->blocks)) {
         return false;
@@ -156,7 +173,8 @@ static bool arrange_sections(const CpBlocks *b, Placer *p, size_t count,
         page.region.top = larger(page.region.top,
                                  p->sections[i].box.bottom + page.gap);
     }
-    return cp_arrange(&page, &p->sections[plain], count - plain, p->blocks);
+    return cp_arrange_rows(&page, &p->sections[plain], count - plain,
+                           p->blocks);
 }
 
 /* First the region for the circuit, then the page below its heading, and then
@@ -174,7 +192,6 @@ static bool arrange(const CpBlocks *b, Placer *p)
         const size_t count = make_sections(b, p, (bool)(i % 2U == 0U));
         if (count > 0U
             && arrange_sections(b, p, count, page, (bool)(i % 4U < 2U))) {
-            p->section_count = count;
             return true;
         }
     }
@@ -212,22 +229,13 @@ static void apply(CpBlocks *b, const Placer *p, size_t index)
     }
 }
 
-/* The smallest multiple of the step that is not below the value. */
-static int64_t up(int64_t value)
+/* Move the heading with the first block of its section. */
+static void apply_heading(CpBlocks *b, const Placer *p, size_t first)
 {
-    const int64_t step = CP_ARRANGE_STEP;
-    const int64_t steps = value / step;
-    return (steps * step < value ? steps + 1 : steps) * step;
-}
-
-/* Put the heading at the upper edge of its section, above the first block. */
-static void apply_heading(CpBlocks *b, const CpArrangeSection *section)
-{
-    const CpBlock *block = block_at(b, section->first);
-    const int64_t left = section->box.left + block->box.left
-        - block->reach.left;
-    const CpMovePoint by = {up(left - block->title.left),
-                            up(section->box.top - block->title.top)};
+    const CpBlock *block = block_at(b, first);
+    const CpMovePoint by = {p->blocks[first].dx + p->steps[first].x,
+                            p->blocks[first].dy + p->steps[first].y
+                                - heading_lift(block)};
     for (size_t k = 0U; k < b->map->element_count; ++k) {
         if (b->heading[k] && b->block[k] == block->group) {
             shift_element(&b->map->elements[k], &by);
@@ -256,9 +264,9 @@ bool cp_blocks_place(CpBlocks *b)
     for (size_t i = 0U; i < b->order_count; ++i) {
         apply(b, p, i);
     }
-    for (size_t i = 0U; i < p->section_count; ++i) {
-        if (block_at(b, p->sections[i].first)->titled) {
-            apply_heading(b, &p->sections[i]);
+    for (size_t i = 0U; i < b->order_count; ++i) {
+        if (block_at(b, i)->titled) {
+            apply_heading(b, p, i);
         }
     }
     return true;

@@ -509,6 +509,73 @@ static void test_heights(TestState *state)
     }
 }
 
+/* Two texts above one part: side by side, and one above the other. */
+static void test_two_texts(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    note("Channel", 36, 40);
+    note("Note about R1", 46, 40);
+    divider("R1", "10k", 42, 50);
+    divider("R2", "10k", 60, 50);
+    finish();
+    check_owners(state, "texts side by side");
+    begin(" (paper \"A4\")");
+    note("Title", 42, 37);
+    note("Line two", 42, 42);
+    divider("R1", "10k", 42, 52);
+    divider("R2", "10k", 60, 52);
+    finish();
+    check_owners(state, "texts in two lines");
+}
+
+/* The last parts of a lower group are below the heading of another group with
+ * the same function. */
+static void test_three_groups(TestState *state)
+{
+    char name[16];
+    begin(" (paper \"A4\")");
+    note("Input dividers", 20, 40);
+    note("Output dividers", 110, 40);
+    note("Amplifier", 20, 90);
+    for (int i = 0; i < 8; ++i) {
+        (void)snprintf(name, sizeof name, "R%d", i + 1);
+        divider(name, "10k", (i < 4 ? 21 : 47) + i * 16, 51);
+    }
+    symbol("U", "U1", "Device", 30, 102);
+    for (int i = 0; i < 6; ++i) {
+        (void)snprintf(name, sizeof name, "R%d", i + 9);
+        divider(name, "10k", 46 + i * 16, 101);
+    }
+    finish();
+    check_owners(state, "three groups");
+    const CpMovePoint words = heading_place("Amplifier");
+    bool below = true;
+    for (int i = 9; i <= 14; ++i) {
+        (void)snprintf(name, sizeof name, "R%d", i);
+        below = (bool)(below && place(name).y > words.y
+                       && place(name).y == place("R9").y);
+    }
+    check_cond(state, below && place("R8").y < words.y,
+               "three groups: the amplifier keeps its parts");
+}
+
+/* Equal parts on both sides of the zero line of the page. */
+static void test_left_of_page(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 0, 60);
+    divider("R2", "10k", 18, 60);
+    divider("R3", "100k 0.1% 25ppm", 36, 60);
+    divider("R4", "10k", 60, 60);
+    finish();
+    check_cond(state, relayout(), "zero line: change");
+    const int64_t pitch = place("R2").x - place("R1").x;
+    check_cond(state, pitch > 0 && place("R3").x - place("R2").x == pitch
+               && place("R4").x - place("R3").x == pitch,
+               "zero line: distances");
+    check_cond(state, settled(), "zero line: a second change is equal");
+}
+
 /* One of four equal channels is one grid step beside the full steps. */
 static void test_odd_channel(TestState *state)
 {
@@ -900,20 +967,38 @@ static void random_cell(unsigned *seed, unsigned *number, int x, int y) // NOLIN
                        next_random(seed) % 2U == 0U ? "Note" : "A longer note",
                        *number);
         note(name, x, y - 11);
+        if (next_random(seed) % 3U == 0U) {
+            note("Line", x + (int)(next_random(seed) % 5U), y - 14);
+        }
+        if (next_random(seed) % 4U == 0U) {
+            note("More", x + 18 + (int)(next_random(seed) % 9U), y - 11);
+        }
+    }
+    if (next_random(seed) % 6U == 0U) {
+        wire(x + 1, y - 5, x + 1, y + 9);
+        return;
     }
     const unsigned count = 1U + next_random(seed) % 4U;
     int at = x + 1;
     for (unsigned i = 0U; i < count; ++i) {
         const bool device = (bool)(next_random(seed) % 4U == 0U);
         const int odd = (int)(next_random(seed) % 2U);
-        (void)snprintf(name, sizeof name, "%s%u", device ? "U" : "R", *number);
+        (void)snprintf(name, sizeof name, "%s%u", device ? "U"
+                       : (next_random(seed) % 4U == 0U ? "C" : "R"), *number);
         (*number)++;
         if (device) {
             const int height = 4 + (int)(next_random(seed) % 12U);
             symbol("U", name, "Device", at + 8, y + height + 2);
             wire(at + 2, y + height, at + 2, y);
         } else {
-            divider(name, values[next_random(seed) % 3U], at, y + odd);
+            const int up = next_random(seed) % 4U == 0U ? 90 : 0;
+            const char *const net = next_random(seed) % 2U == 0U ? "VERY_LONG"
+                                                                 : "N";
+            symbol("R", name, values[next_random(seed) % 3U], at, y + odd);
+            wire(at, y + odd - 3, at, y + odd - 5);
+            wire(at, y + odd + 5, at, y + odd + 3);
+            label(net, at, y + odd - 5, up);
+            label("LOW", at, y + odd + 5, 0);
         }
         at += device ? 22 : 18;
     }
@@ -927,8 +1012,10 @@ static void test_groups_random(TestState *state)
         unsigned number = 1U;
         begin(" (paper \"A1\")");
         for (int cell = 0; cell < 9; ++cell) {
-            random_cell(&seed, &number, 20 + (cell % 3) * 110,
-                        60 + (cell / 3) * 60);
+            random_cell(&seed, &number,
+                        (int)(design % 3U) * 10 + (cell % 3) * 110,
+                        60 + (cell / 3) * 60
+                            + (int)(next_random(&seed) % 6U));
         }
         finish();
         char name[64];
@@ -1016,6 +1103,9 @@ int main(void)
     test_free_text(&state);
     test_many_headings(&state);
     test_heights(&state);
+    test_two_texts(&state);
+    test_three_groups(&state);
+    test_left_of_page(&state);
     test_odd_channel(&state);
     test_crossings(&state);
     test_groups_random(&state);

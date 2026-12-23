@@ -18,6 +18,12 @@ enum {
 
 static const CpSchemBox no_box = {1, 1, 0, 0};
 
+int64_t cp_block_rest(int64_t value, int64_t step) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int64_t part = value % step;
+    return part < 0 ? part + step : part;
+}
+
 CpSchemBox cp_block_joined(const CpSchemBox *a, const CpSchemBox *b)
 {
     if (a->left > a->right || b->left > b->right) {
@@ -848,14 +854,39 @@ static bool space_block(CpBlocks *b, CpBlock *block)
     return true;
 }
 
+/* The left upper corner of the block moves when its first text moves. Each text
+ * of the heading stays above the block at the same distance. */
+static void follow_corner(CpBlocks *b, size_t block, const CpSchemBox *before)
+{
+    const CpSchemBox *box = &b->blocks[block].box;
+    for (size_t i = 0U; i < b->area_count; ++i) {
+        const size_t element = b->areas[i].element;
+        if (!b->heading[element] || (size_t)b->block[element] != block) {
+            continue;
+        }
+        const CpSchemBox text = cp_block_area_box(b, &b->areas[i]);
+        CpMovePoint *shift = &b->map->elements[element].shift[0];
+        shift->x += text.right <= box->left ? box->left - text.left : 0;
+        shift->y += box->top - before->top;
+    }
+}
+
 bool cp_blocks_space(CpBlocks *b)
 {
     if (b == NULL) {
         return false;
     }
     for (size_t i = 0U; i < b->block_count; ++i) {
-        if (!b->blocks[i].locked && !space_block(b, &b->blocks[i])) {
+        const CpSchemBox before = b->blocks[i].box;
+        if (b->blocks[i].locked) {
+            continue;
+        }
+        if (!space_block(b, &b->blocks[i])) {
             return false;
+        }
+        if (before.left != b->blocks[i].box.left
+            || before.top != b->blocks[i].box.top) {
+            follow_corner(b, i, &before);
         }
     }
     return true;
