@@ -1,5 +1,6 @@
 # Shared steps of the installed schematic cases.
 include("${CMAKE_CURRENT_LIST_DIR}/test_helpers.cmake" NO_POLICY_SCOPE)
+cmake_policy(SET CMP0053 NEW)
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 
@@ -56,7 +57,8 @@ function(cp_schem_read file text_out style_out)
   set(${style_out} "${style}" PARENT_SCOPE)
 endfunction()
 
-# Replace a text. No other byte of the file changes.
+# Replace a text. No other byte of the file changes, but a file without a line
+# end at its end gets one.
 function(cp_schem_edit file from to)
   cp_schem_read("${file}" text style)
   string(FIND "${text}" "${from}" at)
@@ -64,6 +66,9 @@ function(cp_schem_edit file from to)
     message(FATAL_ERROR "${file} has no text: ${from}")
   endif()
   string(REPLACE "${from}" "${to}" text "${text}")
+  if(NOT text MATCHES "\n$")
+    string(APPEND text "\n")
+  endif()
   cp_schem_write("${file}" "${text}" "${style}")
 endfunction()
 

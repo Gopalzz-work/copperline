@@ -103,23 +103,58 @@ static bool save_files(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
-/* The private directory must not be in a project, so this is before it exists. */
-static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
+/* Copperline does not use a relative directory for temporary files, but KiCad
+ * does, and it reads these three variables on each system. */
+static bool has_temporary(const char *root)
 {
-    const char *const projects[2] = {request->project, request->second};
-    for (size_t i = 0U; i < 2U; ++i) {
+    static const char *const names[] = {"TMPDIR", "TMP", "TEMP"};
+    char value[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    if (cp_platform_temp_directory(path) && cp_guard_is_inside(root, path)) {
+        return true;
+    }
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (cp_platform_env_get(names[i], value, sizeof value) == CP_ENV_OK
+            && value[0] != '\0' && cp_platform_canonical(path, value)
+            && cp_guard_is_inside(root, path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_check_temporary(const char *root, CpError *error)
+{
+    if (has_temporary(root)) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "temporary_in_project",
+            "The directory for temporary files is in the project directory.",
+            "Set TMPDIR, TMP and TEMP to a directory outside the project.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_check_open_kicad(CpCheck *c, const char *const projects[],
+                         size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
         if (projects[i] == NULL) {
             continue;
         }
         cp_context_init(c->context);
-        if (!cp_project_locate(c->context, projects[i], &c->error)) {
-            return false;
-        }
-        if (!cp_kicad_outside(c->context->root_dir, &c->error)) {
+        if (!cp_project_locate(c->context, projects[i], &c->error)
+            || !cp_check_temporary(c->context->root_dir, &c->error)) {
             return false;
         }
     }
     return cp_kicad_open(&c->kicad, &c->error);
+}
+
+static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
+{
+    const char *const projects[2] = {request->project, request->second};
+    return cp_check_open_kicad(c, projects, 2U);
 }
 
 /* Check of a design */
@@ -624,14 +659,21 @@ static bool describe_origin(CpCheck *c)
         "The origin of the expectation exceeds a documented budget."));
 }
 
+static bool read_netlist(CpCheck *c, const CpCheckRequest *request)
+{
+    CpCheckSide *side = &c->sides[0];
+    return (bool)(open_kicad(c, request)
+        && cp_side_copy(c, side, request->project, CP_RT_MODE_ROUND_TRIP,
+                        false)
+        && cp_side_open(c, side) && cp_kicad_configure(&c->kicad, &c->error)
+        && cp_side_netlist(c, side, "netlist"));
+}
+
 static bool read_baseline(CpCheck *c, const CpCheckRequest *request)
 {
     CpCheckSide *side = &c->sides[0];
-    if (!open_kicad(c, request)
-        || !cp_side_copy(c, side, request->project, CP_RT_MODE_ROUND_TRIP,
-                         false)
-        || !cp_side_open(c, side) || !cp_kicad_configure(&c->kicad, &c->error)
-        || !read_side(c, side)) {
+    if (!read_netlist(c, request) || !cp_side_rules(c, side, "rules")
+        || !cp_side_draw(c, side, "drawings")) {
         return false;
     }
     if (side->snapshot.component_count == 0U
@@ -642,8 +684,8 @@ static bool read_baseline(CpCheck *c, const CpCheckRequest *request)
     return describe_origin(c);
 }
 
-CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
-                           CpCheck *c)
+static CpStatus read_project(const CpCheckRequest *request, CpContext *context,
+                             CpCheck *c, bool baseline)
 {
     if (request == NULL || context == NULL || c == NULL
         || request->project == NULL) {
@@ -651,11 +693,24 @@ CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
     }
     cp_toolchain_reuse(true);
     start(c, request, context);
-    const bool good = read_baseline(c, request);
+    const bool good = baseline ? read_baseline(c, request)
+                               : read_netlist(c, request);
     (void)cp_kicad_close(&c->kicad, &c->error);
     cp_toolchain_reuse(false);
     if (!good && c->error.status == CP_STATUS_OK) {
         return CP_STATUS_INTERNAL;
     }
     return c->error.status;
+}
+
+CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
+                           CpCheck *c)
+{
+    return read_project(request, context, c, true);
+}
+
+CpStatus cp_check_netlist(const CpCheckRequest *request, CpContext *context,
+                          CpCheck *c)
+{
+    return read_project(request, context, c, false);
 }

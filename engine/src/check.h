@@ -127,6 +127,11 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
 /* Read a project with KiCad and state it as an expectation. */
 CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
                            CpCheck *check);
+/* Read only the netlist of a project. After success, sides[0] has the digest
+ * and the parts with their nets, text has the exported netlist and its null
+ * byte, and kicad.tool is the KiCad that exported it. */
+CpStatus cp_check_netlist(const CpCheckRequest *request, CpContext *context,
+                          CpCheck *check);
 
 /* Compare the units of each part of the first side. states has the CpMarkState
  * bits to compare. The comparison has the differences. False when the state of
@@ -147,6 +152,12 @@ bool cp_side_marks(CpCheck *check, const CpCheckSide *side, const char *file,
                    CpMarks *marks);
 /* Save one sheet file again with KiCad. */
 bool cp_side_resave(CpCheck *check, const CpCheckSide *side, const char *file);
+/* False with an error if the directory for temporary files is in this project. */
+bool cp_check_temporary(const char *root, CpError *error);
+/* Start the run of KiCad with a private directory. It must not be in one of the
+ * projects, so this is before the directory exists. A project can be NULL. */
+bool cp_check_open_kicad(CpCheck *check, const char *const projects[],
+                         size_t count);
 /* True when the project has a file with this name. */
 bool cp_side_has_file(const CpCheckSide *side, const char *file);
 /* True for the file with the local state of the KiCad window. It is not part of

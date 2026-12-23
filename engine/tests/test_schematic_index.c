@@ -502,7 +502,7 @@ static const char *many_notes(unsigned count, unsigned words) // NOLINT(bugprone
 
 static const CpLayoutText *note_text(const char *key)
 {
-    static const CpLayoutText none;
+    static const CpLayoutText none = {.key = ""};
     for (size_t i = 0U; i < harness.layout.text_count; ++i) {
         const CpLayoutText *text = &harness.layout.texts[i];
         if (text->role == CP_TEXT_NOTE && strcmp(text->key, key) == 0) {

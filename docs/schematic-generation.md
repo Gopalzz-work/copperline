@@ -190,7 +190,7 @@ File names use the letters, digits, `-` and `_` that all systems accept. Names t
 
 ## Later revisions
 
-Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new project** ([issue #17](https://github.com/Gopalzz-work/copperline/issues/17)).
+Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new directory.** To put the new design into the edited project and keep the edits, use [`copperline eval`](edits.md#put-a-new-design-into-an-edited-project).
 
 An editor or Git on Windows can change the line ends of the project library. That is not an edit: Copperline compares symbols without white space, the edits of a person stay, and the new library has line feeds.
 

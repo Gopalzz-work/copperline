@@ -14,6 +14,8 @@ typedef struct {
     CpReadSheet *file;
     CpSexprReader reader;
     CpSchemError *error;
+    bool child_name;
+    bool child_file;
 } Reader;
 
 static bool malformed(const Reader *r)
@@ -517,6 +519,40 @@ static bool read_sheet_pin(Reader *r)
     return read_place(r, 3U, point);
 }
 
+/* KiCad finds the two fields of a child sheet without the case of the letters,
+ * also with their old names "Sheet name" and "Sheet file". expected is in small
+ * letters without a space. */
+/* NOLINTNEXTLINE(bugprone-easily-swappable-parameters) */
+static bool is_child_field(const char *name, const char *expected)
+{
+    size_t length = 0U;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        char c = name[i];
+        if (c == ' ') {
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if (expected[length] == '\0' || c != expected[length]) {
+            return false;
+        }
+        ++length;
+    }
+    return expected[length] == '\0';
+}
+
+/* KiCad uses the first field, thus a second one is not a correct sheet. */
+static CpKlibStatus read_once(Reader *r, bool exact, bool *seen, char *text,
+                              size_t capacity)
+{
+    if (!exact || *seen) {
+        return CP_KLIB_MALFORMED;
+    }
+    *seen = true;
+    return cp_walk_text(&r->reader, text, capacity);
+}
+
 static CpKlibStatus read_child_field(Reader *r, const char *word,
                                      CpReadChild *child)
 {
@@ -528,10 +564,12 @@ static CpKlibStatus read_child_field(Reader *r, const char *word,
     }
     char name[CP_NAME_CAP];
     CpKlibStatus status = cp_walk_text(&r->reader, name, sizeof name);
-    if (status == CP_KLIB_OK && cp_text_is(name, "Sheetname")) {
-        status = cp_walk_text(&r->reader, child->name, sizeof child->name);
-    } else if (status == CP_KLIB_OK && cp_text_is(name, "Sheetfile")) {
-        status = cp_walk_text(&r->reader, child->file, sizeof child->file);
+    if (status == CP_KLIB_OK && is_child_field(name, "sheetname")) {
+        status = read_once(r, cp_text_is(name, "Sheetname"), &r->child_name,
+                           child->name, sizeof child->name);
+    } else if (status == CP_KLIB_OK && is_child_field(name, "sheetfile")) {
+        status = read_once(r, cp_text_is(name, "Sheetfile"), &r->child_file,
+                           child->file, sizeof child->file);
     }
     return status;
 }
@@ -570,6 +608,8 @@ static bool read_child(Reader *r)
     cp_zero_bytes(child, sizeof *child);
     p->child_count++;
     r->file->children.count++;
+    r->child_name = false;
+    r->child_file = false;
     for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_PINS; ++i) {
         CpKlibStatus status = cp_walk_child(&r->reader, word);
         if (status == CP_KLIB_END) {
@@ -656,6 +696,8 @@ static void start_file(CpReadProject *p, CpReadSheet *file, const char *name)
     file->points.start = p->point_count;
     file->wires.start = p->wire_count;
     file->children.start = p->child_count;
+    file->uuids.start = p->uuid_count;
+    file->from = CP_SCHEM_NONE;
 }
 
 bool cp_read_sheet(CpReadProject *project, const char *file, size_t length,
@@ -683,6 +725,7 @@ bool cp_read_sheet(CpReadProject *project, const char *file, size_t length,
         char word[CP_WALK_WORD_CAP];
         CpKlibStatus status = cp_walk_child(&r.reader, word);
         if (status == CP_KLIB_END) {
+            r.file->uuids.count = project->uuid_count - r.file->uuids.start;
             return good(&r, cp_walk_close(&r.reader));
         }
         if (!good(&r, status) || !read_element(&r, word)) {
@@ -703,7 +746,8 @@ static bool file_known(const CpReadProject *p, const char *name)
 }
 
 static bool load_file(CpReadProject *p, const char *name,
-                      const CpReadSource *source, CpSchemError *error)
+                      const CpReadSource *source,
+                      const CpReadPrevious *previous, CpSchemError *error)
 {
     size_t length = 0U;
     if (!source->read(source->context, name, p->text,
@@ -711,7 +755,11 @@ static bool load_file(CpReadProject *p, const char *name,
         return cp_schem_refuse(error, "sheet_missing", name,
                                "A sheet of the project cannot be read.");
     }
-    return cp_read_sheet(p, name, length, error);
+    const int index = previous == NULL ? CP_SCHEM_NONE
+        : previous->same(previous->context, name, p->text, length);
+    return index == CP_SCHEM_NONE
+        ? cp_read_sheet(p, name, length, error)
+        : cp_read_reuse(p, previous->project, index, error);
 }
 
 static void clear(CpReadProject *p)
@@ -733,6 +781,13 @@ static void clear(CpReadProject *p)
 bool cp_read_project(CpReadProject *project, const char *name,
                      const CpReadSource *source, CpSchemError *error)
 {
+    return cp_read_project_again(project, name, source, NULL, error);
+}
+
+bool cp_read_project_again(CpReadProject *project, const char *name,
+                           const CpReadSource *source,
+                           const CpReadPrevious *previous, CpSchemError *error)
+{
     if (project == NULL || name == NULL || source == NULL || error == NULL) {
         return false;
     }
@@ -746,13 +801,13 @@ bool cp_read_project(CpReadProject *project, const char *name,
                                 name)) {
         return cp_schem_limit(error, name);
     }
-    if (!load_file(project, root, source, error)) {
+    if (!load_file(project, root, source, previous, error)) {
         return false;
     }
     for (size_t i = 0U; i < project->child_count; ++i) {
         const char *file = project->children[i].file;
         if (!file_known(project, file)
-            && !load_file(project, file, source, error)) {
+            && !load_file(project, file, source, previous, error)) {
             return false;
         }
     }

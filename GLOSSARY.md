@@ -98,6 +98,17 @@ The distance from a value to its limit in the worst case. A negative margin is a
 **Limiting part**:
 The part and pin that set the limit of a result.
 
+**Stress model**:
+The input that states the ambient temperature, the derating policy, the limits of each part, the protection parts and the faults of a circuit, with evidence and a review for each statement.
+_Avoid_: Simulation model
+
+**Derated limit**:
+The limit of a part after its manufacturer curve and the project policy. It is not above the nominal rating.
+_Avoid_: Absolute maximum
+
+**Withstand voltage**:
+The voltage that a pin survives during a fault. It is not an operating limit.
+
 **Coincident peaks**:
 Peak currents that occur at the same time. Each rail states whether its peaks can coincide.
 
@@ -106,6 +117,21 @@ Current that a signal pin gives to a part that has no supply.
 
 **Stale review**:
 A review of a statement that changed later. It does not support a result.
+
+**Constraint model**:
+The input that states the net classes, the budgets, the calculation methods, the distances and the obligations of a layout, with evidence and a review for each statement.
+_Avoid_: Design rules, rule file
+
+**Process profile**:
+The limits and the price preferences of one revision of a board process.
+_Avoid_: Fabrication rules
+
+**Price preference**:
+A value that costs less. It has an effect on the defaults of the router and is never a limit.
+
+**Obligation**:
+A requirement for the layout that the engine records and does not check. It names the check or the person that closes it.
+_Avoid_: Rule, constraint
 
 **Part binding**:
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
@@ -151,3 +177,20 @@ A change of one pin in one instance of a reference circuit. The circuit review d
 **Reference binding**:
 The digests of one accepted check of a design with reference circuits. A later check uses it to name the items that need a new review.
 _Avoid_: Approval
+
+**Review file**:
+The file that joins the requirements of a design to its inputs, its evidence and the decisions that a person must make.
+
+**Manifest**:
+The digest of all inputs, all evidence and the state of each result of one revision. An approval is for exactly one manifest.
+_Avoid_: Version, preview digest
+
+**Review item**:
+One decision that a person must make about a revision, for example about one part. It has its own digest.
+
+**Decision record**:
+One entry in the history of a review: an approval, a rejection, a waiver or a reopening. It never changes.
+
+**Approver**:
+A person whose public key an administrator put in the list of approvers of a computer.
+_Avoid_: Reviewer, for a name without a proof

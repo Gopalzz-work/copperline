@@ -7,7 +7,11 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
- *   netlist-xml rules-json expectation sheet-marks
+ *   netlist-xml rules-json expectation sheet-marks constraint-model
+ *   circuit-bench spice-model spice-raw stress-model
+ *   system-scenario system-model system-variables system-series
+ *   variation-study variation-samples
+ *   sheet-merge review-json decision-json
  *   drawings-sheet drawings-facts
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
@@ -29,6 +33,18 @@
  * fixed small project. rules-json also reads the settings of the rules check
  * from the same text. expectation and sheet-marks read those files and compare
  * them with themselves.
+ * constraint-model loads the input as a constraint model or as a process
+ * profile, with fixed files for the rest. It accepts each review, evaluates all
+ * rules, and writes the report and both KiCad files.
+ * stress-model does the same for a stress model, with the fixed rail model of
+ * fuzz_stress.h.
+ * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
+ * sheet-merge merges three sheets. The byte 0x1E is between two of them, and a
+ * missing one is equal to the one before it.
+ * review-json calls the reader of a review file. An accepted file must have only
+ * inputs and earlier items that exist.
+ * decision-json calls the reader of one record of the decisions. An accepted
+ * record is written again, and the reader and the writer must agree about it.
  * drawings-sheet reads a sheet for a review and does all checks of its drawing.
  * drawings-facts reads a facts file and compares it with a small netlist.
  * Library modes write the input under the supplied work directory and call the
@@ -41,6 +57,7 @@
 #include <string.h>
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
+#include "../src/decision.h"
 #include "../src/erc_report.h"
 #include "../src/expectation.h"
 #include "../src/json_parse.h"
@@ -56,20 +73,29 @@
 #include "../src/part_import_report.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
+#include "../src/pcb.h"
 #include "../src/rail.h"
 #include "../src/relayout.h"
 #include "../src/requirements.h"
 #include "../src/drawings.h"
+#include "../src/review_internal.h"
 #include "../src/schem_plan.h"
 #include "../src/schem_run.h"
 #include "../src/sexpr.h"
 #include "../src/sheet_marks.h"
+#include "../src/sheet_merge.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
 #include "../src/sink.h"
+#include "fuzz_pcb_board.h"
 #include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
+#include "fuzz_stress.h"
+#include "../src/text.h"
+#include "fuzz_system.h"
+#include "fuzz_simulate.h"
+#include "fuzz_vary.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -100,6 +126,7 @@ static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-gl
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static CpRailRun fuzz_rail; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPcbRun fuzz_pcb; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_report[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -116,6 +143,12 @@ static CpExpectWork fuzz_expect; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 static CpCompareWork fuzz_compare; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpComparison fuzz_result; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMarks fuzz_marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReviewFile fuzz_review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpDecision fuzz_decision; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_again[CP_DECISION_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -545,6 +578,26 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(unsigned char)error.error.reason[0];
 }
 
+static void fuzz_scenario_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_scenario(fuzz_input, len, sink);
+}
+
+static void fuzz_model_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_model(fuzz_input, len, sink);
+}
+
+static void fuzz_variables_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_variables(fuzz_input, len, sink);
+}
+
+static void fuzz_series_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_series(fuzz_input, len, sink);
+}
+
 static bool keep_changed(void *context, const char *data, size_t length)
 {
     size_t *used = context;
@@ -614,17 +667,17 @@ static void fuzz_relayout_sheet(size_t len, unsigned *sink)
 }
 
 /* The fixed sources are valid, so a failure here is an error of the harness. */
-static bool rail_sources(void)
+static bool rail_sources(CpRailRun *run)
 {
     CpPlanError error;
-    CpRailFacts *facts = &fuzz_rail.facts;
-    cp_circuit_workspace_init(&fuzz_rail.work.circuit);
+    CpRailFacts *facts = &run->facts;
+    cp_circuit_workspace_init(&run->work.circuit);
     cp_circuit_graph_init(&facts->graph);
     return (bool)(cp_schem_plan_load(rail_plan, sizeof rail_plan - 1U,
                                      &fuzz_tree, &facts->plan, &error)
         && cp_circuit_import_json(rail_circuit, sizeof rail_circuit - 1U,
-                                  &fuzz_rail.work.circuit, &facts->graph,
-                                  &fuzz_rail.error.error)
+                                  &run->work.circuit, &facts->graph,
+                                  &run->error.error)
         && cp_requirements_load(rail_requirements,
                                 sizeof rail_requirements - 1U,
                                 &facts->requirements) == CP_REQ_LOAD_OK);
@@ -640,7 +693,7 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
         *sink ^= (unsigned)(unsigned char)error.reason[0];
         return;
     }
-    if (!rail_sources()) {
+    if (!rail_sources(&fuzz_rail)) {
         abort();
     }
     if (!cp_rail_bind(facts, &fuzz_rail.error)) {
@@ -655,6 +708,76 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
     *sink ^= (unsigned)(fuzz_rail.check.counts.pass & 0xFFU);
     cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
     *sink ^= (unsigned)cp_rail_report_write_sink(&fuzz_rail, &report);
+}
+
+/* The rail check of the fixed files. A failure here is an error of the harness,
+ * and a constraint without a rail result is a valid state. */
+static bool pcb_rail_check(void)
+{
+    CpPlanError error;
+    CpRailRun *rail = &fuzz_pcb.rail;
+    if (!cp_rail_model_load(pcb_rails, sizeof pcb_rails - 1U, &fuzz_tree,
+                            &rail->facts.model, &error)
+        || !rail_sources(rail) || !cp_rail_bind(&rail->facts, &rail->error)) {
+        return false;
+    }
+    cp_rail_bind_finish(&rail->facts);
+    for (size_t i = 0U; i < rail->facts.model.count; ++i) {
+        rail->facts.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_rail_evaluate(&rail->facts, NULL, &rail->check);
+    return true;
+}
+
+/* The input is the model, or the profile for the fixed model. */
+static bool pcb_input(size_t len, CpPlanError *error)
+{
+    CpPcbModel *model = &fuzz_pcb.model;
+    if (cp_pcb_model_load(fuzz_input, len, &fuzz_tree, model, error)) {
+        return cp_pcb_profile_load(pcb_profile, sizeof pcb_profile - 1U,
+                                   &fuzz_tree, model, error);
+    }
+    if (!cp_pcb_model_load(pcb_model, sizeof pcb_model - 1U, &fuzz_tree, model,
+                           error)) {
+        abort();
+    }
+    return cp_pcb_profile_load(fuzz_input, len, &fuzz_tree, model, error);
+}
+
+static void fuzz_constraint_model(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    CpText out;
+    CpSink report;
+    if (!pcb_input(len, &error)) {
+        *sink ^= (unsigned)(unsigned char)error.reason[0];
+        return;
+    }
+    if (!pcb_rail_check()) {
+        abort();
+    }
+    if (!cp_pcb_bind(&fuzz_pcb)) {
+        *sink ^= (unsigned)(unsigned char)fuzz_pcb.path[0];
+        return;
+    }
+    for (size_t i = 0U; i < fuzz_pcb.model.item_count; ++i) {
+        fuzz_pcb.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_pcb_evaluate(&fuzz_pcb);
+    *sink ^= (unsigned)(fuzz_pcb.check.counts.pass & 0xFFU);
+    cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
+    *sink ^= (unsigned)cp_pcb_report_write_sink(&fuzz_pcb, &report);
+    if (fuzz_pcb.check.ok) {
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_rules(&fuzz_pcb, &out);
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_project(&fuzz_pcb, &out);
+    }
+}
+
+static void fuzz_stress_model(size_t len, unsigned *sink)
+{
+    fuzz_stress_text(fuzz_input, len, &fuzz_tree, sink);
 }
 
 typedef struct {
@@ -775,6 +898,146 @@ static void fuzz_sheet_marks(size_t len, unsigned *sink)
     *sink ^= (unsigned)status;
 }
 
+/* Divide the input into three sheets. */
+static void divide_input(size_t len, CpMergeText part[3])
+{
+    size_t start = 0U;
+    for (size_t i = 0U; i < 3U; ++i) {
+        size_t end = start;
+        while (end < len && fuzz_input[end] != '\x1e') {
+            end++;
+        }
+        if (i > 0U && start > len) {
+            part[i] = part[i - 1U];
+        } else {
+            part[i] = (CpMergeText){&fuzz_input[start], end - start};
+        }
+        start = end + 1U;
+    }
+}
+
+/* The merge must not fail its own check. A proposal without a change must keep
+ * each byte of the current file. */
+static void fuzz_sheet_merge(size_t len, unsigned *sink)
+{
+    CpMergeText part[3];
+    CpError error;
+    size_t length = 0U;
+    divide_input(len, part);
+    for (size_t proposal = 0U; proposal < 3U; proposal += 2U) {
+        fuzz_merge_list.count = 0U;
+        fuzz_merge_list.omitted = 0U;
+        cp_error_clear(&error);
+        const bool good = cp_sheet_merge("a", &part[0], &part[1],
+            &part[proposal], NULL, cp_merge_work(), &fuzz_merge_list,
+            fuzz_merged, sizeof fuzz_merged, &length, &error);
+        const bool kept = (bool)(good && length == part[1].length
+            && memcmp(fuzz_merged, part[1].text, length) == 0);
+        if ((!good && cp_text_is(error.reason, "merge_failed"))
+            || (good && proposal == 0U && !kept)) {
+            *sink = 0xFFFFFFFFU;
+            return;
+        }
+        *sink ^= (unsigned)good;
+    }
+}
+
+/* True when the accepted file points only to things that exist. */
+static bool review_is_closed(void)
+{
+    bool good = (bool)(fuzz_review.input_count <= (size_t)CP_REVIEW_MAX_INPUTS
+        && fuzz_review.item_count < (size_t)CP_REVIEW_MAX_ITEMS);
+    for (size_t i = 0U; good && i < fuzz_review.item_count; ++i) {
+        const CpReviewItem *item = &fuzz_review.items[i];
+        for (size_t k = 0U; k < item->after_count; ++k) {
+            good = (bool)(good && item->after[k] < i);
+        }
+        for (size_t k = 0U; k < item->input_count; ++k) {
+            good = (bool)(good && item->inputs[k] < fuzz_review.input_count);
+        }
+        good = (bool)(good && item->input_count > 0U);
+    }
+    for (size_t i = 0U; good && i < fuzz_review_file.result_count; ++i) {
+        const CpReviewRow *result = &fuzz_review_file.results[i];
+        for (size_t k = 0U; k < result->use_count; ++k) {
+            good = (bool)(good
+                && result->uses[k].input < fuzz_review.input_count);
+        }
+        good = (bool)(good && result->use_count > 0U
+                      && result->has_measured == !result->claimed);
+    }
+    return good;
+}
+
+static void fuzz_review_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    char project[CP_NAME_CAP];
+    cp_error_clear(&error);
+    const bool good = cp_review_parse(fuzz_input, len, &fuzz_review,
+                                      &fuzz_review_file, &error);
+    const bool named = cp_review_parse_project(fuzz_input, len, project);
+    /* An accepted file has a name, and a refused file has a reason. */
+    if ((good && (!review_is_closed() || !named
+                  || !cp_text_is(project, fuzz_review_file.project)))
+        || (!good && error.reason[0] == '\0')) {
+        *sink = 0xFFFFFFFFU;
+        return;
+    }
+    *sink ^= (unsigned)good;
+}
+
+/* True for a text that has an end and is not empty. */
+static bool decision_text_ok(const char *text, size_t cap)
+{
+    return (bool)(text[0] != '\0' && memchr(text, '\0', cap) != NULL);
+}
+
+/* True when the accepted record follows the rules of docs/review.md. */
+static bool decision_is_complete(const CpDecision *d)
+{
+    const bool waiver = (bool)(d->action == CP_DECISION_WAIVE);
+    bool good = (bool)(d->sequence >= 1U && d->target_count >= 1U
+        && d->target_count <= (size_t)CP_DECISION_TARGETS
+        && (!waiver || d->target_count == 1U)
+        && cp_sha256_text_ok(d->manifest) && cp_decision_date_ok(d->date)
+        && decision_text_ok(d->reviewer, sizeof d->reviewer)
+        && (d->action == CP_DECISION_APPROVE
+            || decision_text_ok(d->reason, sizeof d->reason))
+        && (!waiver || decision_text_ok(d->risk, sizeof d->risk))
+        && waiver == (d->expires[0] != '\0'));
+    for (size_t i = 0U; good && i < d->target_count; ++i) {
+        good = (bool)(cp_sha256_text_ok(d->targets[i].digest)
+            && decision_text_ok(d->targets[i].id, sizeof d->targets[i].id));
+    }
+    return good;
+}
+
+static void fuzz_decision_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    size_t first = 0U;
+    size_t second = 0U;
+    cp_error_clear(&error);
+    if (!cp_decision_parse(fuzz_input, len, &fuzz_decision, &error)) {
+        /* A refused record has a reason, and nothing of it stays. */
+        *sink = error.reason[0] == '\0' || fuzz_decision.target_count != 0U
+            ? 0xFFFFFFFFU : 0U;
+        return;
+    }
+    bool good = decision_is_complete(&fuzz_decision);
+    /* A file with other escapes can be shorter than the bytes of the writer. */
+    if (good && cp_decision_write(&fuzz_decision, fuzz_merged,
+                    (size_t)CP_DECISION_BYTES + 1U, &first, &error)) {
+        good = (bool)(cp_decision_parse(fuzz_merged, first, &fuzz_decision,
+                                        &error)
+            && cp_decision_write(&fuzz_decision, fuzz_again, sizeof fuzz_again,
+                                 &second, &error)
+            && first == second && memcmp(fuzz_merged, fuzz_again, first) == 0);
+    }
+    *sink = good ? 1U : 0xFFFFFFFFU;
+}
+
 /* A review of one sheet. Its netlist has U1 with four pins and R1. */
 static bool start_drawings(void)
 {
@@ -888,6 +1151,15 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
+        {"constraint-model", fuzz_constraint_model},
+        {"stress-model", fuzz_stress_model},
+        {"system-scenario", fuzz_scenario_mode},
+        {"system-model", fuzz_model_mode},
+        {"system-variables", fuzz_variables_mode},
+        {"system-series", fuzz_series_mode},
+        {"sheet-merge", fuzz_sheet_merge},
+        {"review-json", fuzz_review_json},
+        {"decision-json", fuzz_decision_json},
         {"drawings-sheet", fuzz_drawings_sheet},
         {"drawings-facts", fuzz_drawings_facts}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
@@ -937,7 +1209,9 @@ int main(int argc, char **argv)
         fuzz_reference_design(fuzz_input, len, &sink);
     } else if (mode_is(mode, "reference-binding")) {
         fuzz_reference_binding(fuzz_input, len, &sink);
-    } else if (!fuzz_part_mode(mode, len, &sink)) {
+    } else if (!fuzz_part_mode(mode, len, &sink)
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)
+               && !fuzz_vary(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {

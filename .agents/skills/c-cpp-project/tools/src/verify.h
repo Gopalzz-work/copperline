@@ -10,7 +10,7 @@
 /* Internal interfaces. Pointers are borrowed for the call. The main thread
  * owns all storage. JSON references expire at the next load or decode. */
 enum { CAP = 1024, MAX_INPUT_BYTES = 4194304, TOKENS = 32768, DEPTH = 32,
-       MAX_ARGS = 32, BOARDS = 8, OBJECTS = 8, STEPS = 48, SOURCES = 256 };
+       MAX_ARGS = 32, BOARDS = 8, OBJECTS = 8, STEPS = 48, SOURCES = 512 };
 typedef char Path[CAP];
 typedef struct {
     char kind;

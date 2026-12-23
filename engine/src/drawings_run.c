@@ -610,7 +610,7 @@ CpStatus cp_drawings_run(CpContext *context, const CpDrawingsRequest *request,
     cp_toolchain_reuse(true);
     start(drawings, request, context);
     if (read_source(drawings, request)
-        && cp_kicad_outside(drawings->root_dir, &drawings->error)
+        && cp_check_temporary(drawings->root_dir, &drawings->error)
         && cp_kicad_open(&drawings->check.kicad, &drawings->error)) {
         (void)make_review(drawings);
     }
