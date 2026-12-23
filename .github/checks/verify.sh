@@ -138,6 +138,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  decision_record.c decision_log.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -263,6 +264,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  decision_record.c decision_log.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -310,6 +312,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_project_tx unit_tx_faults installed_tx \
   unit_kicad_readers unit_sheet_merge \
   unit_upgrade installed_upgrade \
+  unit_decision unit_decision_faults \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_check
   installed_eval_real_kicad installed_upgrade_real_kicad)
@@ -350,6 +353,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
   upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  decision_record.c decision_log.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

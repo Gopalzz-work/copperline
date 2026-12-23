@@ -78,6 +78,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_sheet_merge
   unit_upgrade
   installed_upgrade
+  unit_decision
+  unit_decision_faults
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

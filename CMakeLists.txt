@@ -161,6 +161,8 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/decision_record.c
+  engine/src/decision_log.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -486,7 +488,7 @@ if(BUILD_TESTING)
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
       snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade)
+      eval upgrade decision)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -521,6 +523,24 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:copperline-tx-fault-tests>)
   set_tests_properties(unit_tx_faults PROPERTIES
     TIMEOUT 300 LABELS "production;unit;mandatory")
+
+  # The same source with the test faults: each interruption of an added record.
+  add_executable(copperline-decision-fault-tests
+    engine/tests/test_decision.c
+    engine/src/decision_record.c
+    engine/src/decision_log.c
+    engine/src/tx_run.c)
+  target_include_directories(copperline-decision-fault-tests PRIVATE
+    engine/include engine/src)
+  target_compile_definitions(copperline-decision-fault-tests
+    PRIVATE COPPERLINE_TEST_FAULTS=1)
+  target_link_libraries(copperline-decision-fault-tests PRIVATE copperline_core)
+  set_target_properties(copperline-decision-fault-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_decision_faults
+    COMMAND $<TARGET_FILE:copperline-decision-fault-tests>)
+  set_tests_properties(unit_decision_faults PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
