@@ -9,8 +9,13 @@
 enum {
     MICROMETRE = 1000,
     ROUNDING = 10,
-    SHORT = 1000000 /* 1/30 of a wavelength at 5 GHz. */
+    SHORT = 1000000, /* 1/30 of a wavelength at 5 GHz. */
+    TOUCH = 20000,   /* The calculator has no result for copper that almost touches. */
+    SPLITS = 16
 };
+
+/* A split of a group removes the sections with a gap that is so near to the largest one. */
+static const double split_part = 0.95;
 
 /* ---- Groups of equal cross-sections ------------------------------------------------------- */
 
@@ -20,28 +25,6 @@ static bool same_key(const CpMeasureSection *one, const CpMeasureSection *two)
                   && one->close == two->close && one->far == two->far
                   && one->narrow == two->narrow && one->wide == two->wide
                   && one->bare == two->bare);
-}
-
-static CpMeasureGroup *group_of(CpMeasure *m, uint32_t section)
-{
-    CpMeasureField *field = &m->field;
-    const CpMeasureSection *own = &field->sections[section];
-    for (uint32_t i = 0U; i < field->group_count; ++i) {
-        if (same_key(&field->groups[i].key, own)) {
-            return &field->groups[i];
-        }
-    }
-    if (field->group_count >= (uint32_t)CP_MEASURE_GROUPS) {
-        cp_measure_incomplete(m, "The traces have more than 64 different cross-sections.");
-        return NULL;
-    }
-    const CpMeasureGroup group = {.key = *own, .beside_least = own->beside,
-                                  .ground_most = own->ground, .gap_least = own->gap,
-                                  .gap_most = own->gap, .edge_most = own->edge, .low = section,
-                                  .high = section};
-    field->groups[field->group_count] = group;
-    field->group_count++;
-    return &field->groups[field->group_count - 1U];
 }
 
 /* The gap of a pair comes from rounded points. */
@@ -65,31 +48,132 @@ static bool is_higher(const CpMeasureSection *one, const CpMeasureSection *two)
     return (bool)(first > second || (first == second && one->beside > two->beside));
 }
 
+/* The first number that differs decides. */
+static bool is_before(const double one[3], const double two[3])
+{
+    uint32_t i = 0U;
+    while (i < 2U && !(one[i] < two[i]) && !(one[i] > two[i])) {
+        i++;
+    }
+    return (bool)(one[i] < two[i]);
+}
+
+/* The lowest bound is where the gap and the distance to any other copper are the smallest. */
+static bool is_lowest(const CpMeasureSection *one, const CpMeasureSection *two)
+{
+    const double first[3] = {(double)whole_gap(one), one->beside, one->ground};
+    const double second[3] = {(double)whole_gap(two), two->beside, two->ground};
+    return is_before(first, second);
+}
+
+/* The highest bound is where the gap and the distance to the ground copper are the largest, and
+ * the plane has the nearest edges. */
+static bool is_highest(const CpMeasureSection *one, const CpMeasureSection *two)
+{
+    const double first[3] = {(double)-whole_gap(one), -one->ground, -one->edge};
+    const double second[3] = {(double)-whole_gap(two), -two->ground, -two->edge};
+    return (bool)(is_before(first, second)
+                  || (!is_before(second, first) && one->beside > two->beside));
+}
+
+/* Add the section to a group with the same layers and widths. */
+static void add_to_group(const CpMeasureField *field, CpMeasureGroup *group, uint32_t section)
+{
+    const CpMeasureSection *own = &field->sections[section];
+    group->beside_least = fmin(group->beside_least, own->beside);
+    group->ground_most = fmax(group->ground_most, own->ground);
+    group->edge_most = fmax(group->edge_most, own->edge);
+    group->gap_least = own->gap < group->gap_least ? own->gap : group->gap_least;
+    group->gap_most = own->gap > group->gap_most ? own->gap : group->gap_most;
+    group->low = is_lower(own, &field->sections[group->low]) ? section : group->low;
+    group->high = is_higher(own, &field->sections[group->high]) ? section : group->high;
+    group->lowest = is_lowest(own, &field->sections[group->lowest]) ? section : group->lowest;
+    group->highest = is_highest(own, &field->sections[group->highest]) ? section : group->highest;
+}
+
+/* A group with one section. */
+static CpMeasureGroup start_group(const CpMeasureField *field, uint32_t section)
+{
+    const CpMeasureSection *own = &field->sections[section];
+    const CpMeasureGroup group = {.key = *own, .beside_least = own->beside,
+                                  .ground_most = own->ground, .gap_least = own->gap,
+                                  .gap_most = own->gap, .edge_most = own->edge, .low = section,
+                                  .high = section, .lowest = section, .highest = section};
+    return group;
+}
+
 static bool make_groups(CpMeasure *m)
 {
     CpMeasureField *field = &m->field;
     field->group_count = 0U;
     for (uint32_t i = 0U; i < field->count; ++i) {
         const CpMeasureSection *own = &field->sections[i];
+        uint32_t group = 0U;
         if (own->state != CP_MEASURE_SECTION_GOOD) {
             continue;
         }
-        CpMeasureGroup *group = group_of(m, i);
-        if (group == NULL) {
+        while (group < field->group_count && !same_key(&field->groups[group].key, own)) {
+            group++;
+        }
+        if (group >= (uint32_t)CP_MEASURE_GROUPS) {
+            cp_measure_incomplete(m, "The traces have more than 64 different cross-sections.");
             return false;
         }
-        group->beside_least = fmin(group->beside_least, own->beside);
-        group->ground_most = fmax(group->ground_most, own->ground);
-        group->edge_most = fmax(group->edge_most, own->edge);
-        group->gap_least = own->gap < group->gap_least ? own->gap : group->gap_least;
-        group->gap_most = own->gap > group->gap_most ? own->gap : group->gap_most;
-        group->low = is_lower(own, &field->sections[group->low]) ? i : group->low;
-        group->high = is_higher(own, &field->sections[group->high]) ? i : group->high;
+        if (group == field->group_count) {
+            field->groups[group] = start_group(field, i);
+            field->group_count++;
+        }
+        add_to_group(field, &field->groups[group], i);
     }
     return true;
 }
 
-/* A group that the calculator refuses. */
+/* The distance of a section to the nearest other copper on its layer, also of its pair. */
+static double nearest_of(double beside, int32_t gap)
+{
+    return gap > 0 ? fmin(beside, (double)gap) : beside;
+}
+
+/* The calculator refuses the group. Remove the sections where copper almost touches. Without
+ * them, remove those with the largest gap of the pair, or all sections of one trace. Return false
+ * if no section stays. */
+static bool split_group(CpMeasureField *field, CpMeasureGroup *group)
+{
+    const CpMeasureSection key = group->key;
+    const bool touch = (bool)(nearest_of(group->beside_least, group->gap_least) < (double)TOUCH);
+    const double most = (double)group->gap_most * split_part;
+    bool found = false;
+    for (uint32_t i = 0U; i < field->count; ++i) {
+        CpMeasureSection *own = &field->sections[i];
+        if (own->state != CP_MEASURE_SECTION_GOOD || !same_key(own, &key)) {
+            continue;
+        }
+        if (touch ? nearest_of(own->beside, own->gap) < (double)TOUCH
+                  : (double)own->gap >= most) {
+            own->state = CP_MEASURE_SECTION_MODEL;
+        } else if (found) {
+            add_to_group(field, group, i);
+        } else {
+            *group = start_group(field, i);
+            found = true;
+        }
+    }
+    return found;
+}
+
+/* Solve the group, or the part of it that the calculator accepts. */
+static bool solve_group(CpMeasure *m, CpMeasureGroup *group)
+{
+    bool solved = cp_measure_group_solve(m, group);
+    bool left = true;
+    for (uint32_t i = 0U; !solved && left && i < (uint32_t)SPLITS; ++i) {
+        left = split_group(&m->field, group);
+        solved = (bool)(left && cp_measure_group_solve(m, group));
+    }
+    return solved;
+}
+
+/* A group that the calculator refuses also after the splits. */
 static void refuse_group(CpMeasureField *field, const CpMeasureGroup *group)
 {
     for (uint32_t i = 0U; i < field->count; ++i) {
@@ -121,7 +205,7 @@ static void solve_groups(CpMeasure *m, Extremes *all)
     *all = none;
     for (uint32_t i = 0U; i < m->field.group_count; ++i) {
         CpMeasureGroup *group = &m->field.groups[i];
-        if (!cp_measure_group_solve(m, group)) {
+        if (!solve_group(m, group)) {
             refuse_group(&m->field, group);
             continue;
         }
@@ -155,13 +239,17 @@ static void say_length(CpMeasure *m, double length)
     cp_measure_say_mm(m, (int64_t)llround(length / (double)MICROMETRE) * MICROMETRE);
 }
 
-/* One end of the range, with its cross-section. */
-static void say_section(CpMeasure *m, uint32_t section, const char *name, double impedance)
+/* One end of the range, or both, with its cross-section. */
+static void say_section(CpMeasure *m, uint32_t section, const char *name, const double range[2])
 {
     const CpMeasureSection *own = &m->field.sections[section];
     cp_measure_say(m, name);
     cp_measure_say(m, " impedance is ");
-    say_ohm(m, impedance);
+    say_ohm(m, range[0]);
+    if (llround(range[0] * 10.0) != llround(range[1] * 10.0)) {
+        cp_measure_say(m, " to ");
+        say_ohm(m, range[1]);
+    }
     cp_measure_say(m, " on ");
     cp_measure_say_layer(m, (CpBoardLayer)own->layer);
     cp_measure_say(m, ": the trace is ");
@@ -273,19 +361,16 @@ static bool stack_is_known(CpMeasure *m)
     return known;
 }
 
-/* Each net has the other net of its pair. */
-static bool has_pairs(CpMeasure *m, const CpMeasureTraces *traces)
+/* The obligation has more than one net. */
+static bool has_pair(CpMeasure *m, const CpMeasureTraces *traces)
 {
-    bool pairs = true;
-    for (uint32_t i = 0U; pairs && i < traces->count; ++i) {
-        pairs = (bool)(traces->list[i].pair[0] != CP_BOARD_NONE);
-        if (!pairs) {
-            cp_measure_incomplete(m, "The obligation does not name the net beside ");
-            cp_measure_say_net(m, traces->list[i].net);
-            cp_measure_say(m, ", so there is no pair to compare.");
-        }
+    if (traces->count > 1U) {
+        return true;
     }
-    return pairs;
+    cp_measure_incomplete(m, "The obligation does not name the net beside ");
+    cp_measure_say_net(m, traces->list[0].net);
+    cp_measure_say(m, ", so there is no pair to compare.");
+    return false;
 }
 
 static void answer(CpMeasure *m, const CpMeasureTraces *traces)
@@ -311,16 +396,17 @@ static void answer(CpMeasure *m, const CpMeasureTraces *traces)
                                   llround(ceil(error * (double)CP_OBL_SCALE)) + 1};
     cp_measure_examined(m, good);
     cp_measure_value(m, range);
-    if (all.low->low == all.high->high) {
-        say_section(m, all.low->low, "The", low);
+    const uint32_t places[2] = {all.low->lowest, all.high->highest};
+    if (places[0] == places[1]) {
+        say_section(m, places[0], "The", (const double[2]){low, high});
     } else {
-        say_section(m, all.low->low, "The smallest", low);
-        say_section(m, all.high->high, "The largest", high);
+        say_section(m, places[0], "The smallest", (const double[2]){low, low});
+        say_section(m, places[1], "The largest", (const double[2]){high, high});
     }
     cp_measure_say(m, "This is for signals of 200 MHz to 5 GHz.");
-    place_section(m, all.low->low);
-    if (all.low->low != all.high->high) {
-        place_section(m, all.high->high);
+    place_section(m, places[0]);
+    if (places[0] != places[1]) {
+        place_section(m, places[1]);
     }
     add_invalid(m, traces);
 }
@@ -329,7 +415,7 @@ void cp_measure_impedances(CpMeasure *m, bool pair)
 {
     CpMeasureTraces traces;
     CpMeasureReference reference;
-    if (!cp_measure_traces(m, &traces) || (pair && !has_pairs(m, &traces))) {
+    if (!cp_measure_traces(m, &traces) || (pair && !has_pair(m, &traces))) {
         return;
     }
     for (uint32_t i = 0U; i < traces.count; ++i) {

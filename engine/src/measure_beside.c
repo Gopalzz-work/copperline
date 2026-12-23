@@ -83,6 +83,23 @@ static bool is_start(const CpMeasureBeside *beside, const CpMeasureSpan *span)
     return false;
 }
 
+/* KiCad takes two straight tracks as parallel if their middle lines do not meet at a point that
+ * has whole nanometres in 32 bits: within 2.1 m of the origin of the board. With exact products,
+ * parallel lines have a turn of 0. See SEG::Intersect in KiCad 10.0.9. */
+static bool lines_meet(const CpMeasureStretch *one, const CpMeasureStretch *two)
+{
+    const double x1 = (double)one->ends[1].x - (double)one->ends[0].x;
+    const double y1 = (double)one->ends[1].y - (double)one->ends[0].y;
+    const double x2 = (double)two->ends[1].x - (double)two->ends[0].x;
+    const double y2 = (double)two->ends[1].y - (double)two->ends[0].y;
+    const double turn = x2 * y1 - x1 * y2;
+    const double apart = x1 * ((double)two->ends[0].y - (double)one->ends[0].y)
+        - y1 * ((double)two->ends[0].x - (double)one->ends[0].x);
+    return (bool)(!one->arc && !two->arc && fabs(turn) > 0.0
+                  && fabs((double)two->ends[0].x + apart / turn * x2) <= (double)INT32_MAX
+                  && fabs((double)two->ends[0].y + apart / turn * y2) <= (double)INT32_MAX);
+}
+
 /* ---- The nearest pieces -------------------------------------------------------------------- */
 
 /* Put a value into the list, in order. */
@@ -106,15 +123,39 @@ static bool is_double(const CpMeasureStretch *one, const CpMeasureStretch *two,
                   && fabs(face->side[1]) < small);
 }
 
+/* Another piece that is not parallel can be between the own piece and a third one. */
+static void add_slope(CpMeasureBeside *beside, const CpMeasureStretch *own, uint32_t slope)
+{
+    const CpMeasureStretch *one = &beside->pieces[slope];
+    if (own->layer != one->layer || cp_measure_stretch_parallel(own, one)) {
+        return;
+    }
+    const CpMeasurePosition last = cp_measure_stretch_at(one, one->length);
+    const double ends[2] = {cp_measure_stretch_sees(own, cp_measure_stretch_at(one, 0.0)).x,
+                            cp_measure_stretch_sees(own, last).x};
+    if (own->arc || one->arc
+        || (fmax(ends[0], ends[1]) > 0.0 && fmin(ends[0], ends[1]) < own->length)) {
+        beside->slopes[beside->slope_count] = slope;
+        beside->slope_count++;
+    }
+}
+
 static void find_near(CpMeasureBeside *beside, uint32_t piece)
 {
     const CpMeasureStretch *own = &beside->pieces[piece];
     beside->near_count = 0U;
+    beside->slope_count = 0U;
     beside->cut_count = 0U;
     for (uint32_t i = 0U; i < beside->piece_count; ++i) {
         CpMeasureNeighbour one = {.piece = i};
-        if (i == piece || !cp_measure_stretch_face(own, &beside->pieces[i], &one.face)
-            || is_double(own, &beside->pieces[i], &one.face)) {
+        if (i == piece) {
+            continue;
+        }
+        if (!cp_measure_stretch_face(own, &beside->pieces[i], &one.face)) {
+            add_slope(beside, own, i);
+            continue;
+        }
+        if (is_double(own, &beside->pieces[i], &one.face)) {
             continue;
         }
         if (beside->near_count >= (uint32_t)CP_MEASURE_BESIDE_FACES) {
@@ -135,21 +176,30 @@ static double between(const CpMeasureFace *face, const double values[2], double 
     return values[0] + (values[1] - values[0]) * part;
 }
 
-/* The nearest piece at this position on one side, or NULL. */
-static const CpMeasureNeighbour *nearest(const CpMeasureBeside *beside, double at, bool above)
+/* The piece is opposite to this part. */
+static bool is_opposite(const CpMeasureNeighbour *one, const double part[2])
 {
-    const CpMeasureNeighbour *best = NULL;
-    double least = 0.0;
+    const double middle = (part[0] + part[1]) / 2.0;
+    return (bool)(middle >= one->face.at[0] && middle <= one->face.at[1]);
+}
+
+/* The distance of the first piece on this side, above or below, that hides all pieces behind it
+ * along the complete part, or HUGE_VAL. Its middle line is outside of the copper of this piece. */
+static double nearest_wall(const CpMeasureBeside *beside, uint32_t piece, const double part[2],
+                           bool above)
+{
+    const double copper = (double)beside->pieces[piece].width / 2.0;
+    const double sign = above ? 1.0 : -1.0;
+    double least = HUGE_VAL;
     for (uint32_t i = 0U; i < beside->near_count; ++i) {
         const CpMeasureNeighbour *one = &beside->near[i];
-        const double side = between(&one->face, one->face.side, at);
-        if (at >= one->face.at[0] && at <= one->face.at[1] && (side >= 0.0) == above
-            && (best == NULL || fabs(side) < least)) {
-            best = one;
-            least = fabs(side);
+        if (is_opposite(one, part)) {
+            const double first = sign * between(&one->face, one->face.side, part[0]);
+            const double last = sign * between(&one->face, one->face.side, part[1]);
+            least = fmin(first, last) > copper ? fmin(least, fmax(first, last)) : least;
         }
     }
-    return best;
+    return least;
 }
 
 /* ---- Spans ------------------------------------------------------------------------------ */
@@ -161,12 +211,14 @@ static double gap_at(const CpMeasureBeside *beside, const CpMeasureSpan *span, d
     return fmax(0.0, fabs(side) - copper);
 }
 
-/* The span goes on behind the last one with the same two pieces. */
+/* The span goes on behind the last one with the same two pieces. The spans of one piece of line 0
+ * follow each other. */
 static bool extend(CpMeasureBeside *beside, const CpMeasureSpan *span)
 {
-    for (uint32_t i = beside->span_count; i > 0U && i + 2U > beside->span_count; --i) {
+    for (uint32_t i = beside->span_count;
+         i > 0U && beside->spans[i - 1U].pieces[0] == span->pieces[0]; --i) {
         CpMeasureSpan *last = &beside->spans[i - 1U];
-        if (last->pieces[0] == span->pieces[0] && last->pieces[1] == span->pieces[1]
+        if (last->pieces[1] == span->pieces[1]
             && span->at[0][0] - last->at[0][1] < ROUNDED) {
             last->at[0][1] = span->at[0][1];
             last->at[1][1] = span->at[1][1];
@@ -181,6 +233,9 @@ static bool extend(CpMeasureBeside *beside, const CpMeasureSpan *span)
 static void add_span(CpMeasureBeside *beside, uint32_t piece, const CpMeasureNeighbour *other,
                      const double part[2])
 {
+    if (part[1] - part[0] < 1.0) {
+        return;
+    }
     const CpMeasureFace *face = &other->face;
     const double sides[2] = {between(face, face->side, part[0]),
                              between(face, face->side, part[1])};
@@ -203,16 +258,162 @@ static void add_span(CpMeasureBeside *beside, uint32_t piece, const CpMeasureNei
     beside->span_count++;
 }
 
-/* If the nearest piece on this side is on the other line, the two are beside each other. */
-static void add_side(CpMeasureBeside *beside, uint32_t piece, const double part[2], bool above)
+/* ---- Pieces between two others ------------------------------------------------------------- */
+
+/* A piece and the one beside it. */
+typedef struct {
+    const CpMeasureStretch *own;
+    const CpMeasureStretch *other;
+    const CpMeasureFace *face;
+    const double *part;
+} Facing;
+
+/* Join the part with the parts in the list that it touches. */
+static void add_block(CpMeasureBeside *beside, const double block[2])
 {
-    const CpMeasureNeighbour *other = nearest(beside, (part[0] + part[1]) / 2.0, above);
-    if (other != NULL && beside->pieces[other->piece].line == 1U) {
-        add_span(beside, piece, other, part);
+    double joined[2] = {block[0], block[1]};
+    uint32_t kept = 0U;
+    for (uint32_t i = 0U; i < beside->block_count; ++i) {
+        const double *old = beside->blocks[i];
+        if (old[0] > joined[1] + ROUNDED || old[1] < joined[0] - ROUNDED) {
+            beside->blocks[kept][0] = old[0];
+            beside->blocks[kept][1] = old[1];
+            kept++;
+        } else {
+            joined[0] = fmin(joined[0], old[0]);
+            joined[1] = fmax(joined[1], old[1]);
+        }
+    }
+    if (kept >= (uint32_t)CP_MEASURE_BESIDE_FACES) {
+        beside->full = true;
+        return;
+    }
+    uint32_t at = kept;
+    while (at > 0U && beside->blocks[at - 1U][0] > joined[0]) {
+        beside->blocks[at][0] = beside->blocks[at - 1U][0];
+        beside->blocks[at][1] = beside->blocks[at - 1U][1];
+        at--;
+    }
+    beside->blocks[at][0] = joined[0];
+    beside->blocks[at][1] = joined[1];
+    beside->block_count = kept + 1U;
+}
+
+/* Keep the part where a value is above 0. It grows evenly from values[0] to values[1]. */
+static void keep_above(double part[2], const double values[2])
+{
+    const uint32_t under = values[0] <= 0.0 ? 0U : 1U;
+    if (values[0] <= 0.0 && values[1] <= 0.0) {
+        part[0] = part[1];
+    } else if (values[under] <= 0.0) {
+        part[under] = part[0] + (part[1] - part[0]) * values[0] / (values[0] - values[1]);
     }
 }
 
-/* Between two cuts, the nearest piece on each side is always the same one. */
+/* Add the part where the line between two points is between the two pieces. ends has the points as
+ * the first piece sees them. */
+static void block_line(CpMeasureBeside *beside, const Facing *facing,
+                       const CpMeasurePosition ends[2])
+{
+    const uint32_t first = ends[0].x < ends[1].x ? 0U : 1U;
+    const CpMeasurePosition from = ends[first];
+    const CpMeasurePosition to = ends[1U - first];
+    double block[2] = {fmax(from.x, facing->part[0]), fmin(to.x, facing->part[1])};
+    if (block[1] - block[0] < 1.0) {
+        return;
+    }
+    const double slope = (to.y - from.y) / (to.x - from.x);
+    const double middle = (facing->part[0] + facing->part[1]) / 2.0;
+    const double above = between(facing->face, facing->face->side, middle) >= 0.0 ? 1.0 : -1.0;
+    double values[2];
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        values[i] = above * (from.y + (block[i] - from.x) * slope)
+                    - (double)facing->own->width / 2.0;
+    }
+    keep_above(block, values);
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        values[i] = above * (between(facing->face, facing->face->side, block[i]) - from.y
+                             - (block[i] - from.x) * slope)
+                    - (double)facing->other->width / 2.0;
+    }
+    keep_above(block, values);
+    if (block[1] - block[0] >= 1.0) {
+        add_block(beside, block);
+    }
+}
+
+/* Add the parts where this piece is between the two others. If there is an arc, the piece counts as
+ * some straight lines. */
+static void block_piece(CpMeasureBeside *beside, const Facing *facing, const CpMeasureStretch *one)
+{
+    const uint32_t steps = facing->own->arc || one->arc ? 16U : 1U;
+    CpMeasurePosition ends[2];
+    ends[1] = cp_measure_stretch_sees(facing->own, cp_measure_stretch_at(one, 0.0));
+    for (uint32_t i = 1U; i <= steps; ++i) {
+        const double at = one->length * (double)i / (double)steps;
+        ends[0] = ends[1];
+        ends[1] = cp_measure_stretch_sees(facing->own, cp_measure_stretch_at(one, at));
+        /* Behind a full circle, the position starts again. */
+        if (!facing->own->arc || fabs(ends[1].x - ends[0].x) < facing->own->radius) {
+            block_line(beside, facing, ends);
+        }
+    }
+}
+
+/* Add the parts where a parallel piece is between the two. */
+static void block_near(CpMeasureBeside *beside, const Facing *facing, uint32_t other)
+{
+    for (uint32_t i = 0U; i < beside->near_count && !beside->full; ++i) {
+        const CpMeasureNeighbour *one = &beside->near[i];
+        if (one->piece != other && is_opposite(one, facing->part)) {
+            const CpMeasurePosition ends[2] = {{one->face.at[0], one->face.side[0]},
+                                               {one->face.at[1], one->face.side[1]}};
+            block_line(beside, facing, ends);
+        }
+    }
+}
+
+/* Add the parts that have no other piece between the two. */
+static void add_free(CpMeasureBeside *beside, uint32_t piece, const CpMeasureNeighbour *other,
+                     const double part[2])
+{
+    const Facing facing = {&beside->pieces[piece], &beside->pieces[other->piece], &other->face,
+                           part};
+    double free[2] = {part[0], part[1]};
+    beside->block_count = 0U;
+    block_near(beside, &facing, other->piece);
+    for (uint32_t i = 0U; i < beside->slope_count && !beside->full; ++i) {
+        block_piece(beside, &facing, &beside->pieces[beside->slopes[i]]);
+    }
+    const uint32_t count = beside->block_count;
+    for (uint32_t i = 0U; i < count; ++i) {
+        free[1] = beside->blocks[i][0];
+        add_span(beside, piece, other, free);
+        free[0] = beside->blocks[i][1];
+    }
+    free[1] = part[1];
+    add_span(beside, piece, other, free);
+}
+
+/* All pieces of the other line that no third piece hides are beside this one. The other line can
+ * have more than one track there: tracks that overlap, or a track on each side. */
+static void add_side(CpMeasureBeside *beside, uint32_t piece, const double part[2], bool above)
+{
+    const double wall = nearest_wall(beside, piece, part, above);
+    for (uint32_t i = 0U; i < beside->near_count && !beside->full; ++i) {
+        const CpMeasureNeighbour *other = &beside->near[i];
+        const CpMeasureStretch *one = &beside->pieces[other->piece];
+        const double sides[2] = {between(&other->face, other->face.side, part[0]),
+                                 between(&other->face, other->face.side, part[1])};
+        const double copper = (double)one->width / 2.0;
+        if (one->line == 1U && is_opposite(other, part) && (sides[0] + sides[1] >= 0.0) == above
+            && fmin(fabs(sides[0]), fabs(sides[1])) - copper <= wall) {
+            add_free(beside, piece, other, part);
+        }
+    }
+}
+
+/* Between two cuts, the pieces opposite to this one are always the same. */
 static void add_spans(CpMeasureBeside *beside, uint32_t piece)
 {
     for (uint32_t i = 0U; i + 1U < beside->cut_count; ++i) {
@@ -225,6 +426,11 @@ static void add_spans(CpMeasureBeside *beside, uint32_t piece)
 }
 
 /* ---- Groups ----------------------------------------------------------------------------- */
+
+static uint32_t net_of(const CpMeasureBeside *beside, const CpMeasureSpan *span, uint32_t line)
+{
+    return beside->pieces[span->pieces[line]].net;
+}
 
 /* One end of the first span is near an end of the second one on this line. */
 static bool touches(const CpMeasureBeside *beside, const CpMeasureSpan *const spans[2],
@@ -243,16 +449,34 @@ static bool touches(const CpMeasureBeside *beside, const CpMeasureSpan *const sp
     return false;
 }
 
-static bool is_group(const CpMeasureBeside *beside, uint32_t one, uint32_t two)
+/* The length of the part of one piece that is in both spans: a track of one line has two tracks of
+ * the other line beside it. */
+static double shared_length(const CpMeasureSpan *const spans[2])
 {
-    const CpMeasureSpan *const spans[2] = {&beside->spans[one], &beside->spans[two]};
+    double most = 0.0;
+    for (uint32_t line = 0U; line < 2U; ++line) {
+        const double *one = spans[0]->at[line];
+        const double *two = spans[1]->at[line];
+        if (spans[0]->pieces[line] == spans[1]->pieces[line]) {
+            most = fmax(most, fmin(fmax(one[0], one[1]), fmax(two[0], two[1]))
+                                  - fmax(fmin(one[0], one[1]), fmin(two[0], two[1])));
+        }
+    }
+    return most > ROUNDED ? most : 0.0;
+}
+
+static bool is_group(const CpMeasureBeside *beside, const CpMeasureSpan *const spans[2],
+                     double shared)
+{
     const double large = fmax(spans[0]->distance, spans[1]->distance);
     const double small = fmin(spans[0]->distance, spans[1]->distance);
     return (bool)(spans[0]->starts == spans[1]->starts
+                  && net_of(beside, spans[0], 0U) == net_of(beside, spans[1], 0U)
+                  && net_of(beside, spans[0], 1U) == net_of(beside, spans[1], 1U)
                   && beside->pieces[spans[0]->pieces[0]].layer
                          == beside->pieces[spans[1]->pieces[0]].layer
                   && large - small <= SAME_DISTANCE * large
-                  && (touches(beside, spans, 0U) || touches(beside, spans, 1U)));
+                  && (shared > 0.0 || touches(beside, spans, 0U) || touches(beside, spans, 1U)));
 }
 
 /* The first span of the group. */
@@ -265,14 +489,18 @@ static uint32_t group_of(const CpMeasureBeside *beside, uint32_t span)
     return at;
 }
 
-/* Join the span to the groups of the spans before it. */
+/* Join the span to the groups of the spans before it. The part that it has together with one of
+ * them counts only one time for the length of the group. */
 static void join_groups(CpMeasureBeside *beside, uint32_t span)
 {
     for (uint32_t i = 0U; i < span; ++i) {
-        if (is_group(beside, i, span)) {
+        const CpMeasureSpan *const spans[2] = {&beside->spans[i], &beside->spans[span]};
+        const double shared = shared_length(spans);
+        if (is_group(beside, spans, shared)) {
             const uint32_t one = group_of(beside, i);
             const uint32_t two = group_of(beside, span);
             beside->spans[one > two ? one : two].group = one > two ? two : one;
+            beside->spans[span].shared = fmax(beside->spans[span].shared, shared);
         }
     }
 }
@@ -281,32 +509,65 @@ static void find_groups(CpMeasureBeside *beside)
 {
     for (uint32_t i = 0U; i < beside->span_count; ++i) {
         beside->spans[i].group = i;
+        beside->spans[i].shared = 0.0;
         beside->totals[i] = 0.0;
         beside->widest[i] = 0.0;
         join_groups(beside, i);
     }
     for (uint32_t i = 0U; i < beside->span_count; ++i) {
-        const CpMeasureSpan *span = &beside->spans[i];
+        CpMeasureSpan *span = &beside->spans[i];
         const uint32_t group = group_of(beside, i);
-        beside->totals[group] += fmax(span->at[0][1] - span->at[0][0],
-                                      fabs(span->at[1][1] - span->at[1][0]));
+        span->group = group;
+        const double length = fmax(span->at[0][1] - span->at[0][0],
+                                   fabs(span->at[1][1] - span->at[1][0]));
+        beside->totals[group] += fmax(0.0, length - span->shared);
         beside->widest[group] = fmax(beside->widest[group], span->distance);
     }
 }
 
-/* The parts from two pads or two vias only count if there are no others. */
+/* The net of the other line with the longest part beside this net, or CP_BOARD_NONE. */
+static uint32_t partner_of(const CpMeasureBeside *beside, uint32_t line, uint32_t net)
+{
+    uint32_t partner = CP_BOARD_NONE;
+    double most = 0.0;
+    for (uint32_t i = 0U; i < beside->span_count; ++i) {
+        const CpMeasureSpan *span = &beside->spans[i];
+        const double length = beside->totals[span->group];
+        if (net_of(beside, span, line) == net && length > most) {
+            most = length;
+            partner = net_of(beside, span, 1U - line);
+        }
+    }
+    return partner;
+}
+
+bool cp_measure_beside_only_starts(const CpMeasureBeside *beside, const uint32_t nets[2])
+{
+    for (uint32_t i = 0U; i < beside->span_count; ++i) {
+        const CpMeasureSpan *span = &beside->spans[i];
+        if (span->counts && !span->starts && net_of(beside, span, 0U) == nets[0]
+            && net_of(beside, span, 1U) == nets[1]) {
+            return false;
+        }
+    }
+    return (bool)(partner_of(beside, 0U, nets[0]) == nets[1]
+                  || partner_of(beside, 1U, nets[1]) == nets[0]);
+}
+
+/* A group that is shorter than its distance does not count, and a part from two pads or two vias
+ * only if its nets have no other part. */
 static void choose(CpMeasureBeside *beside)
 {
-    bool others = false;
     for (uint32_t i = 0U; i < beside->span_count; ++i) {
         CpMeasureSpan *span = &beside->spans[i];
-        const uint32_t group = group_of(beside, i);
-        span->counts = (bool)(beside->totals[group] + ROUNDED >= beside->widest[group]);
-        others = (bool)(others || (span->counts && !span->starts));
+        span->counts = (bool)(beside->totals[span->group] + ROUNDED
+                              >= beside->widest[span->group]);
     }
     for (uint32_t i = 0U; i < beside->span_count; ++i) {
         CpMeasureSpan *span = &beside->spans[i];
-        span->counts = (bool)(span->counts && !(others && span->starts));
+        const uint32_t nets[2] = {net_of(beside, span, 0U), net_of(beside, span, 1U)};
+        span->counts = (bool)(span->counts
+                              && (!span->starts || cp_measure_beside_only_starts(beside, nets)));
     }
 }
 
@@ -325,7 +586,10 @@ void cp_measure_beside_find(CpMeasureBeside *beside, bool starts)
         }
     }
     for (uint32_t i = 0U; i < beside->span_count; ++i) {
-        beside->spans[i].starts = (bool)(starts && is_start(beside, &beside->spans[i]));
+        CpMeasureSpan *span = &beside->spans[i];
+        span->starts = (bool)(starts && is_start(beside, span));
+        span->turned = (bool)(starts && lines_meet(&beside->pieces[span->pieces[0]],
+                                                   &beside->pieces[span->pieces[1]]));
     }
     find_groups(beside);
     choose(beside);
@@ -372,7 +636,8 @@ static void next_covered(const CpMeasureBeside *beside, uint32_t piece, double p
         const CpMeasureSpan *span = &beside->spans[i];
         const double low = fmin(span->at[line][0], span->at[line][1]);
         const double high = fmax(span->at[line][0], span->at[line][1]);
-        if (span->counts && span->pieces[line] == piece && high > at && low < part[0]) {
+        if (span->counts && !span->turned && span->pieces[line] == piece && high > at
+            && low < part[0]) {
             part[0] = low;
             part[1] = high;
         }

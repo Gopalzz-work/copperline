@@ -18,6 +18,7 @@ typedef struct {
  * straight line. ends are the points at 0 and at length. */
 typedef struct {
     CpBoardRef ref;
+    uint32_t net;
     uint32_t line; /* The number of its line: 0 or 1. */
     CpBoardLayer layer;
     int32_t width;
@@ -36,6 +37,9 @@ CpBoardPoint cp_measure_position_point(CpMeasurePosition position);
 double cp_measure_position_distance(CpMeasurePosition one, CpMeasurePosition two);
 /* The place on the piece that is the nearest one to a point. */
 double cp_measure_stretch_nearest(const CpMeasureStretch *piece, CpMeasurePosition point);
+/* A point as the piece sees it: x is the position at a right angle to the point, and y is the
+ * distance to the side, with the sign of CpMeasureFace.side. x can be outside of the piece. */
+CpMeasurePosition cp_measure_stretch_sees(const CpMeasureStretch *piece, CpMeasurePosition point);
 /* Keep only the part between two positions. They can also be outside the piece: it then gets
  * longer. */
 void cp_measure_stretch_cut(CpMeasureStretch *piece, const double part[2]);
@@ -50,7 +54,8 @@ CpGeomShape cp_measure_stretch_shape(const CpMeasureStretch *piece, CpBoardPoint
 bool cp_measure_stretch_parallel(const CpMeasureStretch *piece, const CpMeasureStretch *other);
 
 /* The part of a piece that has another one opposite to it, at a right angle, with the same
- * direction to 1 degree. at is on the piece, and other is on the other one. side is the
+ * direction to 1 degree. For two arcs it is enough that the middles of their circles are nearer
+ * than the width. at is on the piece, and other is on the other one. side is the
  * distance of the middle lines at both ends. Its sign gives the side. Between the ends it
  * differs from a straight line by at most error. */
 typedef struct {
@@ -61,5 +66,15 @@ typedef struct {
 } CpMeasureFace;
 bool cp_measure_stretch_face(const CpMeasureStretch *piece, const CpMeasureStretch *other,
                            CpMeasureFace *face);
+
+/* The length of an arc in KiCad 10.0.9. It can differ by up to 100 nm from the exact length,
+ * because KiCad rounds the middle of the circle. */
+double cp_measure_arc_length(const CpBoardSegment *track);
+
+/* The part of the second arc that KiCad 10.0.9 counts as coupled with the first one for its check
+ * diff_pair_uncoupled, or 0. In KiCad, the first arc is on the net P and the second one on the
+ * net N. It rounds each point and each middle to whole nanometres. If the arc of N then starts
+ * some nanometres before that of P, no part of the two arcs counts. */
+double cp_measure_arcs_coupled(const CpBoardSegment *one, const CpBoardSegment *two);
 
 #endif

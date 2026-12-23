@@ -1,5 +1,6 @@
 #include <math.h>
 #include "measure_pair.h"
+#include "measure_return.h"
 
 /* The traces of a pair: CP_OBL_FAMILY_PAIR. measure_beside.c finds where they run beside each
  * other. A pair has two lines, and each line has one net, or more with parts in series. */
@@ -20,6 +21,17 @@ bool cp_measure_lines_ready(CpMeasure *m, const CpMeasureLineNets lines[2])
         good = (bool)(cp_measure_net_ready(m, net) && good);
     }
     return good;
+}
+
+void cp_measure_lines_areas(CpMeasure *m, const CpMeasureLineNets lines[2])
+{
+    CpMeasureTraces traces = {.count = 0U};
+    for (uint32_t i = 0U; i < lines[0].count + lines[1].count; ++i) {
+        traces.list[i].net = i < lines[0].count ? lines[0].nets[i]
+                                                : lines[1].nets[i - lines[0].count];
+    }
+    traces.count = lines[0].count + lines[1].count;
+    cp_measure_skip_areas(m, &traces);
 }
 
 /* The point is in one of the shapes of CpMeasure.shapes. */
@@ -70,7 +82,7 @@ static void add_net(CpMeasure *m, const CpBoardNet *record, uint32_t line)
     }
 }
 
-static bool find_pieces(CpMeasure *m, const CpMeasureLineNets lines[2])
+bool cp_measure_lines_beside(CpMeasure *m, const CpMeasureLineNets lines[2])
 {
     cp_measure_beside_clear(&m->beside);
     for (uint32_t line = 0U; line < 2U; ++line) {
@@ -132,7 +144,8 @@ static void pair_gap(CpMeasure *m)
         return;
     }
     (void)cp_measure_lines_ready(m, lines);
-    if (!find_pieces(m, lines)) {
+    cp_measure_lines_areas(m, lines);
+    if (!cp_measure_lines_beside(m, lines)) {
         return;
     }
     for (uint32_t i = 0U; i < 2U * m->beside.span_count; ++i) {
@@ -205,25 +218,143 @@ double cp_measure_line_length(const CpMeasure *m, uint32_t line, double *error)
     return sum;
 }
 
+/* The net has the name of the line N in KiCad, such as USB_N, D- or CK_N_1. As in KiCad, digits
+ * and "_" at the end have no effect. */
+static bool is_negative(const CpMeasure *m, uint32_t net)
+{
+    const CpBoardText name = m->index->nets[net].name;
+    const char *text = m->index->text + name.start;
+    uint32_t last = name.len;
+    while (last > 0U && ((text[last - 1U] >= '0' && text[last - 1U] <= '9')
+                         || text[last - 1U] == '_')) {
+        last--;
+    }
+    return (bool)(last > 0U && (text[last - 1U] == 'N' || text[last - 1U] == '-'));
+}
+
+/* The coupled length of two arcs. KiCad gives that of the arc on the net N. Without such names,
+ * KiCad does not check the pair, and the shorter length counts. */
+static double arcs_coupled(const CpMeasure *m, const CpMeasureSpan *span)
+{
+    const CpMeasureStretch *one = &m->beside.pieces[span->pieces[0]];
+    const CpMeasureStretch *two = &m->beside.pieces[span->pieces[1]];
+    const CpBoardSegment *tracks[2] = {&m->index->tracks[one->ref.index],
+                                       &m->index->tracks[two->ref.index]};
+    const bool negative[2] = {is_negative(m, one->net), is_negative(m, two->net)};
+    const double lengths[2] = {cp_measure_arcs_coupled(tracks[1], tracks[0]),
+                               cp_measure_arcs_coupled(tracks[0], tracks[1])};
+    if (negative[0] == negative[1]) {
+        return fmin(lengths[0], lengths[1]);
+    }
+    return lengths[negative[0] ? 0 : 1];
+}
+
+/* An earlier span has the same two pieces. */
+static bool is_repeated(const CpMeasureBeside *beside, uint32_t span)
+{
+    const CpMeasureSpan *own = &beside->spans[span];
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < span; ++i) {
+        found = (bool)(beside->spans[i].counts && beside->spans[i].pieces[0] == own->pieces[0]
+                       && beside->spans[i].pieces[1] == own->pieces[1]);
+    }
+    return found;
+}
+
+/* The part of the span, from 0 to 1, where an earlier span already has another piece beside the
+ * piece of this line. */
+static double shared_part(const CpMeasureBeside *beside, const CpMeasureSpan *own, uint32_t line)
+{
+    const double length = fabs(own->at[line][1] - own->at[line][0]);
+    double most = 0.0;
+    for (const CpMeasureSpan *one = beside->spans; one < own; ++one) {
+        if (one->counts && one->pieces[line] == own->pieces[line]) {
+            const double from = fmax(fmin(one->at[line][0], one->at[line][1]),
+                                     fmin(own->at[line][0], own->at[line][1]));
+            const double to = fmin(fmax(one->at[line][0], one->at[line][1]),
+                                   fmax(own->at[line][0], own->at[line][1]));
+            most = fmax(most, to - from);
+        }
+    }
+    return fmin(1.0, most / fmax(length, 1.0));
+}
+
+/* The track is an arc in the file, also with less than 1 degree. */
+static bool is_curve(const CpMeasure *m, uint32_t piece)
+{
+    return m->index->tracks[m->beside.pieces[piece].ref.index].arc;
+}
+
+/* Add the coupled length of two arcs to the sum of each line. */
+static bool add_arcs(const CpMeasure *m, const CpMeasureSpan *span, double sums[2])
+{
+    const double length = arcs_coupled(m, span);
+    for (uint32_t line = 0U; length > 0.0 && line < 2U; ++line) {
+        sums[line] += length * (1.0 - shared_part(&m->beside, span, line));
+    }
+    return (bool)(length > 0.0);
+}
+
+/* The coupled length of all arcs of each line. The spans that KiCad does not count do not count
+ * here: some of two arcs, and all of an arc of less than 1 degree and a straight track. If one line
+ * has two arcs on each other, the arc of the other line is coupled only one time. */
+static void couple_arcs(CpMeasure *m, double sums[2])
+{
+    CpMeasureBeside *beside = &m->beside;
+    for (uint32_t i = 0U; i < beside->span_count; ++i) {
+        CpMeasureSpan *span = &beside->spans[i];
+        const bool curves[2] = {is_curve(m, span->pieces[0]), is_curve(m, span->pieces[1])};
+        if (span->counts && (curves[0] || curves[1]) && !is_repeated(beside, i)) {
+            span->counts = (bool)(curves[0] && curves[1] && add_arcs(m, span, sums));
+        }
+    }
+}
+
+/* The length of a line, and the part of it without the other line beside it. All arcs belong to
+ * that part. */
+static double open_length(CpMeasure *m, uint32_t line, double *length)
+{
+    double sum = cp_measure_beside_open(&m->beside, line);
+    *length = 0.0;
+    for (uint32_t i = 0U; i < m->beside.piece_count; ++i) {
+        const CpMeasureStretch *piece = &m->beside.pieces[i];
+        const bool curve = is_curve(m, i);
+        const double own = curve ? cp_measure_arc_length(&m->index->tracks[piece->ref.index])
+                                 : piece->length;
+        *length += piece->line == line ? own : 0.0;
+        sum += piece->line == line && curve ? own - m->beside.open[i] : 0.0;
+    }
+    return sum;
+}
+
 static void uncoupled_length(CpMeasure *m)
 {
     CpMeasureLineNets lines[2];
     if (!cp_measure_two_lines(m, lines) || !cp_measure_lines_ready(m, lines)
-        || !find_pieces(m, lines)) {
+        || !cp_measure_lines_beside(m, lines)) {
         return;
     }
-    const double open[2] = {cp_measure_beside_open(&m->beside, 0U),
-                            cp_measure_beside_open(&m->beside, 1U)};
+    cp_measure_lines_areas(m, lines);
+    /* As in KiCad, the length of both lines gets smaller by the same coupled length. So a line
+     * outside of the other one in a bend has some length without it. */
+    double coupled[2] = {0.0, 0.0};
+    double lengths[2] = {0.0, 0.0};
+    couple_arcs(m, coupled);
+    const double open[2] = {open_length(m, 0U, &lengths[0]) - coupled[0],
+                            open_length(m, 1U, &lengths[1]) - coupled[1]};
     const uint32_t line = open[1] > open[0] ? 1U : 0U;
+    const double value = fmax(0.0, open[line]);
     double error = 0.0;
-    const double length = cp_measure_line_length(m, line, &error);
-    const CpMeasureRange range = {rounded(open[line]), rounded(open[line]),
-                                  (int64_t)ceil(error) + (int64_t)ROUNDING};
+    (void)cp_measure_line_length(m, line, &error);
+    /* KiCad rounds the length of each piece. */
+    const CpMeasureRange range = {rounded(value), rounded(value),
+                                  (int64_t)ceil(error) + (int64_t)ROUNDING
+                                      + (int64_t)m->beside.piece_count};
     cp_measure_value(m, range);
     cp_measure_open_places(m, line);
     cp_measure_say_line(m, &lines[line]);
     cp_measure_say(m, " is ");
-    cp_measure_say_mm(m, rounded(length));
+    cp_measure_say_mm(m, rounded(lengths[line]));
     cp_measure_say(m, " long. The other line is not parallel beside it for ");
     cp_measure_say_mm(m, range.low);
     cp_measure_say(m, ".");
@@ -361,7 +492,7 @@ static void pair_spacing(CpMeasure *m)
     const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
     CpMeasureLineNets lines[2];
     CpMeasureGap gap = {.found = false};
-    size_t compared = 0U;
+    size_t searched = 0U;
     uint32_t layers = 0U;
     if (!cp_measure_two_lines(m, lines)) {
         return;
@@ -371,11 +502,14 @@ static void pair_spacing(CpMeasure *m)
         const uint32_t net = i < lines[0].count ? lines[0].nets[i]
                                                 : lines[1].nets[i - lines[0].count];
         const CpMeasureNetSearch search = {net, all, all, true, 1U << CP_MEASURE_NET_SIGNAL};
-        compared += cp_measure_nearest_net(m, &search, &gap);
+        (void)cp_measure_nearest_net(m, &search, &gap);
+        searched += m->index->nets[net].item_count;
         layers |= cp_measure_used_layers(m, net);
     }
     find_plane_height(m, layers);
-    cp_measure_examined(m, compared);
+    /* Not the objects that the search compared: their number depends on copper that is too far away
+     * to change the answer, so the answer of an older revision would have another count. */
+    cp_measure_examined(m, searched);
     if (!gap.found) {
         cp_measure_none_found(m, "There is no other signal on the layers of the pair.");
         return;

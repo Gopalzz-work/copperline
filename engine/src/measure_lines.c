@@ -1,5 +1,6 @@
 #include "measure_return.h"
 #include <math.h>
+#include <stdlib.h>
 #include "text.h"
 
 /* The impedance of a group of cross-sections, from calc_field.h.
@@ -173,6 +174,15 @@ static int32_t round_gap(int side, Beside beside)
     return (int32_t)(fmax(count, 1.0) * (double)step);
 }
 
+/* The gap of a pair on a diagonal differs by some nanometres from that of the other parts, because
+ * the points are rounded. */
+static int32_t round_pair(int32_t gap)
+{
+    const int32_t near = (gap + (int32_t)MICROMETRE / 2) / (int32_t)MICROMETRE
+        * (int32_t)MICROMETRE;
+    return near > 0 && abs(gap - near) <= (int32_t)ROUNDING ? near : gap;
+}
+
 static bool set_trace(const CpMeasureStack *stack, const CpMeasureSection *key, const Gaps *gaps,
                       int side, CpFieldTrace *trace)
 {
@@ -184,7 +194,7 @@ static bool set_trace(const CpMeasureStack *stack, const CpMeasureSection *key, 
     trace->width_lower_nm = gaps->width;
     trace->width_upper_nm = gaps->width;
     trace->thickness_nm = stack->copper[key->layer];
-    trace->pair_gap_nm = gaps->gap;
+    trace->pair_gap_nm = round_pair(gaps->gap);
     trace->ground_gap_nm = round_gap(side, beside);
     return (bool)(add_way(stack, way, side, trace->lower, &trace->lower_count)
                   && set_upper(stack, key, side, trace));
@@ -298,7 +308,9 @@ static void calculate(CpMeasure *m, const CpFieldTrace *trace, CpMeasureLine *li
     *line = empty;
     signal.frequency_low_hz = frequency_low;
     signal.frequency_high_hz = frequency_high;
-    if (cp_field_line(&signal, &m->field.work, &result)) {
+    /* The common impedance of a pair has a smaller range, and it is not necessary here. */
+    if (cp_field_line(&signal, &m->field.work, &result)
+        || result.impedance.state == CP_CALC_CALCULATED) {
         line->valid = true;
         line->low = result.impedance.low;
         line->high = result.impedance.high;

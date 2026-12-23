@@ -5,11 +5,9 @@
 /* The copper beneath, above and beside each cross-section of a trace.
  *
  * Lines across the trace on each layer find the openings of the planes and the other copper.
- * What is beside the trace for less than three sections has no effect: it is shorter than
- * about 1 mm, which is 1/30 of a wavelength at 5 GHz in the board. */
+ * What is shorter than about 1 mm along the trace has no effect: see measure_window.c. */
 
 enum {
-    WINDOW = 3,
     /* A line that only touches a round hole can have such an opening: see measure_crossing.c. */
     SHORT = 25000
 };
@@ -22,58 +20,6 @@ static const double beside_reach = 5.0;
 static const double edge_least = 1.0;
 
 /* ---- Lists with one number for each section ----------------------------------------------- */
-
-/* The sections of one track. */
-typedef struct {
-    uint32_t first;
-    uint32_t end;
-} Run;
-
-static Run run_from(const CpMeasureField *field, uint32_t first)
-{
-    Run run = {first, first + 1U};
-    while (run.end < field->count
-           && field->sections[run.end].track == field->sections[first].track) {
-        run.end++;
-    }
-    return run;
-}
-
-/* The largest of some values. */
-static double most_of(const double *values, uint32_t first, uint32_t count)
-{
-    double most = values[first];
-    for (uint32_t i = 1U; i < count; ++i) {
-        most = fmax(most, values[first + i]);
-    }
-    return most;
-}
-
-/* The value of a section without the small values that fewer than three sections of the track
- * have, one after the other: each of them is in a group of three with a larger value. */
-static double value_at(const double *values, Run run, uint32_t section)
-{
-    const uint32_t count = run.end - run.first;
-    const uint32_t size = count < (uint32_t)WINDOW ? count : (uint32_t)WINDOW;
-    uint32_t first = section - run.first < size ? run.first : section - size + 1U;
-    double value = most_of(values, first, size);
-    for (++first; first <= section && first + size <= run.end; ++first) {
-        value = fmin(value, most_of(values, first, size));
-    }
-    return value;
-}
-
-static void drop_short(CpMeasureField *field, double *values)
-{
-    Run run = {0U, 0U};
-    for (uint32_t i = 0U; i < field->count; ++i) {
-        field->saved[i] = values[i];
-    }
-    for (uint32_t i = 0U; i < field->count; ++i) {
-        run = i >= run.end ? run_from(field, i) : run;
-        values[i] = value_at(field->saved, run, i);
-    }
-}
 
 static void fill(CpMeasureField *field, double *values, double value)
 {
@@ -103,21 +49,21 @@ static bool is_wanted(const CpMeasureSection *section, uint32_t layer)
 static void add_opening(CpMeasureField *field, const CpMeasureOpen *open, double reach)
 {
     const CpMeasureSection *section = &field->sections[open->track];
-    const double middle = reach + section->half;
+    const double middle = reach + section->reach[0];
     if (open->end - open->begin < (double)SHORT) {
         return;
     }
-    const double left = open->end <= middle ? middle - open->end : -1.0 - section->half;
-    const double right = open->begin >= middle ? open->begin - middle : -1.0 - section->half;
+    const double left = open->end <= middle ? middle - open->end : -1.0;
+    const double right = open->begin >= middle ? open->begin - middle : -1.0;
     if (left < 0.0 && right < 0.0) {
         field->sides[0][open->track] = -1.0;
         field->sides[1][open->track] = -1.0;
     } else if (left >= 0.0) {
         field->sides[0][open->track] = fmin(field->sides[0][open->track],
-                                            fmax(left - section->half, 0.0));
+                                            fmax(left - section->reach[0], 0.0));
     } else {
         field->sides[1][open->track] = fmin(field->sides[1][open->track],
-                                            fmax(right - section->half, 0.0));
+                                            fmax(right - section->reach[1], 0.0));
     }
 }
 
@@ -133,10 +79,11 @@ static bool find_sides(CpMeasure *m, const CpMeasureTraces *traces, uint32_t lay
     m->opens.count = 0U;
     for (uint32_t i = 0U; i < field->count; ++i) {
         const CpMeasureSection *section = &field->sections[i];
-        const double half = reach + section->half;
+        const double from = reach + section->reach[0];
+        const double to = reach + section->reach[1];
         const CpMeasureOpen open = {.track = i, .trace = section->trace, .plane = level->plane,
-                                    .from = across(section, -half), .to = across(section, half),
-                                    .end = 2.0 * half};
+                                    .from = across(section, -from), .to = across(section, to),
+                                    .end = from + to};
         if (is_wanted(section, layer) && !cp_measure_open_add(m, &open)) {
             return false;
         }
@@ -147,8 +94,8 @@ static bool find_sides(CpMeasure *m, const CpMeasureTraces *traces, uint32_t lay
     for (uint32_t i = 0U; i < m->opens.count; ++i) {
         add_opening(field, &m->opens.list[i], reach);
     }
-    drop_short(field, field->sides[0]);
-    drop_short(field, field->sides[1]);
+    double *const lists[2] = {field->sides[0], field->sides[1]};
+    cp_measure_drop_short(field, lists, reach);
     return true;
 }
 
@@ -221,6 +168,29 @@ static void add_ray(CpMeasureField *field, uint32_t section, double from, double
     }
 }
 
+/* The index has no outline of a text on copper, so the rays cannot find it. The first layer is that
+ * of the trace, and the second one is that of the text. */
+static void look_for_text(CpMeasure *m, const uint32_t layers[2], double reach)
+{
+    const CpBoardLayerSet other = cp_measure_layer_set(1U << layers[1]);
+    bool found = false;
+    for (uint32_t i = 0U; !found && !m->field.text && i < m->field.own_count; ++i) {
+        const CpMeasureWall *wall = &m->field.walls[i];
+        const CpBoardBox box = cp_measure_larger_box(wall->box, (int64_t)ceil(reach));
+        if (wall->ref.kind == CP_BOARD_KIND_TRACK && wall->layer == layers[0]) {
+            cp_measure_reads_area(m, other, box);
+            found = cp_measure_text_near(m, other, box);
+        }
+    }
+    if (found) {
+        m->field.text = true;
+        cp_measure_incomplete(m, "A text or another drawing on ");
+        cp_measure_say_layer(m, (CpBoardLayer)layers[1]);
+        cp_measure_say(m, " is possibly near the trace. Its copper has no outline here, so this "
+                          "check does not include it.");
+    }
+}
+
 /* Look for any copper on a layer that is not a plane, not farther from the trace than the layer
  * itself. The result is in the first list: the distance, or HUGE_VAL without copper. */
 static bool find_copper(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layer,
@@ -230,11 +200,13 @@ static bool find_copper(CpMeasure *m, const CpMeasureTraces *traces, uint32_t la
     const CpMeasureLevel level = {other, CP_BOARD_NONE};
     const double more = (double)cp_measure_stack_between(&m->stack, layer, other);
     fill(field, field->sides[0], HUGE_VAL);
+    fill(field, field->sides[1], HUGE_VAL);
+    look_for_text(m, (const uint32_t[2]){layer, other}, more);
     field->ray_count = 0U;
     for (uint32_t i = 0U; i < field->count; ++i) {
         if (is_wanted(&field->sections[i], layer)) {
-            const double half = field->sections[i].half + more;
-            add_ray(field, i, -half, half);
+            add_ray(field, i, -field->sections[i].reach[0] - more,
+                    field->sections[i].reach[1] + more);
         }
     }
     if (!cp_measure_rays(m, traces, &level)) {
@@ -242,8 +214,10 @@ static bool find_copper(CpMeasure *m, const CpMeasureTraces *traces, uint32_t la
     }
     for (uint32_t i = 0U; i < field->ray_count; ++i) {
         field->sides[0][field->rays[i].section] = field->rays[i].hit;
+        field->sides[1][field->rays[i].section] = field->rays[i].hit;
     }
-    drop_short(field, field->sides[0]);
+    double *const lists[2] = {field->sides[0], field->sides[1]};
+    cp_measure_drop_short(field, lists, HUGE_VAL);
     return true;
 }
 
@@ -351,12 +325,13 @@ static bool find_beside(CpMeasure *m, const CpMeasureTraces *traces, uint32_t la
     for (uint32_t i = 0U; i < 4U; ++i) {
         fill(field, field->sides[i], HUGE_VAL);
     }
+    look_for_text(m, (const uint32_t[2]){layer, layer}, reach);
     field->ray_count = 0U;
     for (uint32_t i = 0U; i < field->count; ++i) {
-        const double half = field->sections[i].half;
+        const double *edges = field->sections[i].reach;
         if (is_wanted(&field->sections[i], layer)) {
-            add_ray(field, i, -half, -half - reach);
-            add_ray(field, i, half, half + reach);
+            add_ray(field, i, -edges[0], -edges[0] - reach);
+            add_ray(field, i, edges[1], edges[1] + reach);
         }
     }
     if (!cp_measure_rays(m, traces, &level)) {
@@ -367,9 +342,10 @@ static bool find_beside(CpMeasure *m, const CpMeasureTraces *traces, uint32_t la
         field->sides[i % 2U][ray->section] = ray->hit;
         field->sides[2U + i % 2U][ray->section] = ray->ground;
     }
-    for (uint32_t i = 0U; i < 4U; ++i) {
-        drop_short(field, field->sides[i]);
-    }
+    double *const nearest[2] = {field->sides[0], field->sides[1]};
+    double *const grounds[2] = {field->sides[2], field->sides[3]};
+    cp_measure_drop_short(field, nearest, HUGE_VAL);
+    cp_measure_drop_short(field, grounds, HUGE_VAL);
     for (uint32_t i = 0U; i < field->count; ++i) {
         if (is_wanted(&field->sections[i], layer)) {
             field->sections[i].beside = fmin(field->sides[0][i], field->sides[1][i]);
@@ -420,6 +396,7 @@ bool cp_measure_levels(CpMeasure *m, const CpMeasureTraces *traces,
     int64_t margin = 0;
     uint32_t wanted = 0U;
     const uint32_t layers = find_layers(m, reference, &margin);
+    m->field.text = false;
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         wanted |= (layers & (1U << i)) != 0U ? layers_to_read(m, reference, i) : 0U;
     }

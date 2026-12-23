@@ -144,14 +144,8 @@ uint32_t cp_measure_via_count(CpMeasure *m, uint32_t net)
     if (net >= m->index->net_count) {
         return 0U;
     }
-    const CpBoardNet *record = &m->index->nets[net];
-    uint32_t count = record->via_count;
     cp_measure_reads_net(m, net);
-    for (uint32_t i = 0U; i < record->pad_count; ++i) {
-        count += cp_measure_pad_is_via(m, net, m->index->net_items[record->first_item + i]) ? 1U
-                                                                                         : 0U;
-    }
-    return count;
+    return m->index->nets[net].via_count;
 }
 
 /* ---- Layers and places --------------------------------------------------------------------- */

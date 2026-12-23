@@ -246,7 +246,7 @@ static uint32_t main_piece(CpMeasure *m)
                 cp_measure_set_of(graph->area, (uint32_t)step->left);
         }
     }
-    cp_measure_zero(graph->mark, graph->node_count * sizeof graph->mark[0]);
+    cp_measure_clear(graph->mark, graph->node_count);
     for (uint32_t i = 0U; i < graph->end_count; ++i) {
         const uint32_t piece = piece_of(graph, &graph->ends[i]);
         if (piece != CP_BOARD_NONE) {
@@ -287,9 +287,10 @@ static void find_open_ends(CpMeasure *m, uint32_t net)
     }
 }
 
-bool cp_measure_current_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom)
+static bool find_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom, bool thick)
 {
-    if (!cp_measure_passages(m, geom) || !add_ends(m, net) || !cp_measure_passages_ready(m)) {
+    if (!cp_measure_passages(m, geom, thick) || !add_ends(m, net)
+        || !cp_measure_passages_ready(m)) {
         return false;
     }
     if (m->passages.end_count < 2U) {
@@ -300,4 +301,14 @@ bool cp_measure_current_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom)
     find_open_ends(m, net);
     cp_measure_examined(m, m->passages.join_count);
     return (bool)(m->passages.join_count > 0U);
+}
+
+bool cp_measure_current_ways(CpMeasure *m, uint32_t net, CpGeomNet *geom)
+{
+    return find_ways(m, net, geom, false);
+}
+
+bool cp_measure_current_sections(CpMeasure *m, uint32_t net, CpGeomNet *geom)
+{
+    return find_ways(m, net, geom, true);
 }

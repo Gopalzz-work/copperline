@@ -1,4 +1,5 @@
 #include "measure_testing.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 /* Lengths, vias and distances of single nets and objects. */
@@ -172,6 +173,31 @@ static void test_arcs_of_kicad(void)
     }
 }
 
+/* A via in a pad on the top and one on the bottom, with a trace on In1.Cu. KiCad takes the height
+ * to the pad that has the smaller address in its memory, so the error has the difference. */
+static void test_via_of_two_pads(void)
+{
+    enum { TOP = 243750, BOTTOM = 1570 * UM - TOP };
+    const CpBoardPoint both = {10 * MM, 10 * MM};
+    const CpBoardPoint end = {20 * MM, 10 * MM};
+    mt_board();
+    mt_heights(CP_MEASURE_HEIGHTS_COUNT);
+    pin("A1", both, MM, "TWO");
+    mt_add("(footprint \"T:P1\" (layer \"B.Cu\") (uuid A2) (at 10 10)\n"
+           "(property \"Reference\" \"A2\" (at 0 0) (layer \"B.SilkS\"))\n"
+           "(pad \"1\" smd circle (at 0 0) (size 1 1) (layers \"B.Cu\") (net \"TWO\")"
+           " (uuid A2_1)))\n");
+    mt_via("a", both, "TWO");
+    mt_track("In1.Cu", both, end, 200 * UM, "TWO");
+    mt_via("b", end, "TWO");
+    pin("B1", end, MM, "TWO");
+    CHECK(mt_open(), "open a via with two pads");
+    const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, "S:=TWO", 0, 50 * MM);
+    const CpOblMeasurement *measured = &mt_judge(item)->measured;
+    CHECK(measured->low - measured->error <= 10 * MM + 2 * TOP, "the height to the top");
+    CHECK(measured->low + measured->error >= 10 * MM + TOP + BOTTOM, "the height to the bottom");
+}
+
 /* A rectangle that is larger than pin(). */
 static void plate(const char *name, CpBoardPoint at, CpBoardPoint size, const char *angle,
                   const char *net)
@@ -261,6 +287,159 @@ static void test_edges_of_kicad(void)
     }
 }
 
+/* A pad with a turned shape, for example an oval or a rectangle with round corners. */
+static void turned_pad(const char *name, const char *at, const char *shape, const char *net)
+{
+    mt_add("(footprint \"T:P1\" (layer \"F.Cu\") (uuid %s) (at %s)\n"
+           "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(pad \"1\" smd %s (layers \"F.Cu\" \"F.Mask\") (net \"%s\") (uuid %s_1)))\n",
+           name, at, name, shape, net, name);
+}
+
+/* An arc crosses the round edge of a pad beside one of the points that KiCad has for the arc. The
+ * point is not on the arc, and KiCad goes to the edge first and then to this point. The length is
+ * then up to 0.5 um larger. It depends on the lines of KiCad for the edge, so it is a part of the
+ * error. */
+static void test_arcs_at_round_edges(void)
+{
+    static const KicadLength lengths[] = {
+        {"S:=NEAR", 3359123, 0}, {"S:=OVAL", 2398246, 0}, {"S:=RECT", 8609514, 0}};
+    mt_board();
+    pin("A1", (CpBoardPoint){76638606, 4624025}, 647966, "NEAR");
+    turned_pad("A2", "77.983519 1.892594",
+               "roundrect (at 0 0 285) (size 0.675669 0.920127) (roundrect_rratio 0.25)", "NEAR");
+    mt_add("(arc (start 76.638606 4.624025) (mid 76.764776 2.989327) (end 77.983519 1.892594)"
+           " (width 0.2) (layer \"F.Cu\") (net \"NEAR\") (uuid a3))\n");
+    pin("B1", (CpBoardPoint){28127218, 65851514}, 400 * UM, "OVAL");
+    turned_pad("B2", "29.794633 64.250431", "oval (at 0 0 300) (size 0.957214 1.270333)", "OVAL");
+    mt_add("(arc (start 28.127218 65.851514) (mid 28.768796 64.850883) (end 29.794633 64.250431)"
+           " (width 0.2) (layer \"F.Cu\") (net \"OVAL\") (uuid b3))\n");
+    /* RECT: a point is in the pad, and the arc beside it is not. */
+    turned_pad("C1", "30.748566 2.503386", "rect (at 0 0 345) (size 0.620824 0.517982)", "RECT");
+    mt_via("c4", (CpBoardPoint){33297549, 4955865}, "RECT");
+    mt_track("In2.Cu", (CpBoardPoint){33297549, 4955865}, (CpBoardPoint){35093513, 4338690},
+             300 * UM, "RECT");
+    mt_via("c5", (CpBoardPoint){35093513, 4338690}, "RECT");
+    turned_pad("C2", "35.093513 4.338690",
+               "roundrect (at 0 0 60) (size 1.424940 1.212982) (roundrect_rratio 0.25)", "RECT");
+    mt_add("(arc (start 30.748566 2.503386) (mid 32.611652 3.117870) (end 33.297549 4.955865)"
+           " (width 0.2) (layer \"F.Cu\") (net \"RECT\") (uuid c3))\n");
+    CHECK(mt_open(), "open arcs that end in pads with round edges");
+    for (size_t i = 0U; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, lengths[i].object, 0,
+                                            50 * MM);
+        const CpOblMeasurement *measured = &mt_judge(item)->measured;
+        CHECK(llabs(measured->low - lengths[i].with_height) <= measured->error,
+              "inside the error");
+        CHECK(measured->error < 4 * UM, "an error of a known size");
+    }
+}
+
+/* Three vias cut one arc: two at its start and one at its end. The length depends on their order,
+ * and KiCad took the last one of the file first. */
+static void test_orders_of_vias(void)
+{
+    static const int64_t kicad = 13817841;
+    const CpBoardPoint points[4] = {
+        {18160467, 8501598}, {20820304, 9198117}, {22597720, 8774598}, {24037334, 9546731}};
+    mt_board();
+    turned_pad("A1", "17.002421 9.478713", "oval (at 0 0 300) (size 1.303045 0.463890)", "THREE");
+    turned_pad("A2", "24.037334 9.546731", "oval (at 0 0 75) (size 1.251964 0.669913)", "THREE");
+    turned_pad("A3", "18.160467 9.303801",
+               "roundrect (at 0 0 75) (size 0.756427 1.308687) (roundrect_rratio 0.25)", "THREE");
+    mt_track("F.Cu", (CpBoardPoint){17002421, 9478713}, points[0], 300 * UM, "THREE");
+    mt_via("a4", points[0], "THREE");
+    mt_add("(arc (start 18.160467 8.501598) (mid 19.692376 8.078505) (end 20.820304 9.198117)"
+           " (width 0.2) (layer \"B.Cu\") (net \"THREE\") (uuid a5))\n");
+    mt_via("a6", points[1], "THREE");
+    mt_track("In2.Cu", points[1], points[2], 400 * UM, "THREE");
+    mt_track("In2.Cu", points[2], points[3], 200 * UM, "THREE");
+    mt_via("a7", points[3], "THREE");
+    mt_track("F.Cu", (CpBoardPoint){18160467, 9303801}, points[0], 200 * UM, "THREE");
+    mt_add("(via (at 18.160467 8.501598) (size 0.5) (drill 0.25) (layers \"F.Cu\" \"B.Cu\")"
+           " (net \"THREE\") (uuid a8))\n");
+    CHECK(mt_open(), "open an arc with three vias");
+    const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, "S:=THREE", 0, 50 * MM);
+    const CpOblMeasurement *measured = &mt_judge(item)->measured;
+    CHECK(llabs(measured->low - kicad) <= measured->error, "inside the error");
+    CHECK(measured->error < 200, "a small error");
+}
+
+/* A pad with one arc from its middle. The length is from KiCad. */
+typedef struct {
+    const char *net;
+    const char *shape;
+    const char *more; /* What comes behind the layers. */
+    const char *at;
+    const char *points; /* The middle and the end of the arc. */
+    int64_t length;
+    int64_t error;      /* The largest one that is permitted for this shape. */
+} PadArc;
+
+#define SIDE_AT "67.249908 66.803"
+#define SIDE_TO "(mid 67.757817 72.601304) (end 73.413465 73.976784)"
+#define ROUND_AT "37.757373 28.92449"
+#define ROUND_TO "(mid 36.424601 27.455311) (end 36.936189 25.538792)"
+#define ROUND_MORE "(roundrect_rratio 0.4719)"
+#define ROUND_SHAPE(x) \
+    "roundrect (at 0 0 261.3) (size 1.848882 1.827524) (drill (offset " x " 0))"
+#define FREE_SHAPE "custom (at 0 0) (size 0.3 0.3)"
+#define FREE_MORE "(options (clearance outline) (anchor circle)) (primitives (gr_poly (pts" \
+    " (xy -0.5 -0.4) (xy 0.7 -0.3) (xy 0.4 0.6) (xy -0.3 0.5)) (width 0) (fill yes)))"
+
+/* KiCad gives an arc points that are up to 0.5 um beside it. It takes the place where the arc
+ * crosses the edge of the pad, and goes to the first of these points outside. */
+static void test_arcs_at_pads(void)
+{
+    static const PadArc arcs[] = {
+        /* The place is behind the point, by a few nanometres more or less. */
+        {"SIDE0", "rect (at 0 0 17) (size 1.5898 0.985) (drill (offset 0.318 0.098))", "",
+         SIDE_AT, SIDE_TO, 12429694, 100},
+        {"SIDE1", "rect (at 0 0 17) (size 1.5898 0.985) (drill (offset 0.3181 0.098))", "",
+         SIDE_AT, SIDE_TO, 12429435, 100},
+        {"SIDE2", "rect (at 0 0 17) (size 1.5898 0.985) (drill (offset 0.3177 0.098))", "",
+         SIDE_AT, SIDE_TO, 12428482, 100},
+        /* KiCad has lines for a round edge, so the place is not known better than to 5 um. */
+        {"ROUND0", ROUND_SHAPE("0"), ROUND_MORE, ROUND_AT, ROUND_TO, 4129739, 3 * UM},
+        {"ROUND1", ROUND_SHAPE("0.0011"), ROUND_MORE, ROUND_AT, ROUND_TO, 4129473, 3 * UM},
+        {"ROUND2", ROUND_SHAPE("-0.001"), ROUND_MORE, ROUND_AT, ROUND_TO, 4129215, 3 * UM},
+        /* One corner of four is round, and the arc crosses this one. */
+        {"CUT", "roundrect (at 0 0 120) (size 1.04719 1.455591)",
+         "(roundrect_rratio 0.241) (chamfer_ratio 0.378)"
+         " (chamfer top_left bottom_left bottom_right)",
+         "82.532758 37.800276", "(mid 81.138087 38.223117) (end 81.025704 39.676139)", 3084576,
+         3 * UM},
+        {"FREE0", FREE_SHAPE, FREE_MORE, "35.745 53.053203",
+         "(mid 38.103514 50.899318) (end 40.874114 52.488527)", 6832365, 3 * UM},
+        {"FREE1", FREE_SHAPE, FREE_MORE, "45.761 56.869177",
+         "(mid 44.604207 57.935355) (end 44.786 59.498)", 3266194, 3 * UM},
+        {"OVAL", "oval (at 0 0 17) (size 0.8336 0.6468)", "", "66.111981 17.094733",
+         "(mid 66.448924 16.417023) (end 67.174468 16.632445)", 1640232, 4 * UM},
+        {"SLOPE", "trapezoid (at 0 0 45) (size 1.5417 1.0052)", "(rect_delta 0 0.302)",
+         "11.973 13.665", "(mid 11.592234 9.343709) (end 15.409 7.281952)", 9185947, 100}};
+    const size_t count = sizeof arcs / sizeof arcs[0];
+    mt_board();
+    for (size_t i = 0U; i < count; ++i) {
+        const PadArc *one = &arcs[i];
+        mt_add("(footprint \"T:P1\" (layer \"F.Cu\") (uuid %s) (at %s)\n"
+               "(property \"Reference\" \"%s\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" smd %s (layers \"F.Cu\") %s (net \"%s\") (uuid %s_1)))\n",
+               one->net, one->at, one->net, one->shape, one->more, one->net, one->net);
+        mt_add("(arc (start %s) %s (width 0.1) (layer \"F.Cu\") (net \"%s\") (uuid %s_2))\n",
+               one->at, one->points, one->net, one->net);
+    }
+    CHECK(mt_open(), "open the pads with an arc");
+    for (size_t i = 0U; i < count; ++i) {
+        char object[16];
+        (void)snprintf(object, sizeof object, "S:=%s", arcs[i].net);
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, object, 0, 50 * MM);
+        const CpOblMeasurement *measured = &mt_judge(item)->measured;
+        CHECK(llabs(measured->low - arcs[i].length) <= measured->error, arcs[i].net);
+        CHECK(measured->error <= arcs[i].error, "the error is not larger than necessary");
+        CHECK(measured->error >= 3 + 4, "a part for the edge of the pad and one for the arc");
+    }
+}
+
 /* ---- Length and vias ---------------------------------------------------------------------- */
 
 static void two_nets(int32_t length)
@@ -309,6 +488,49 @@ static void test_range(void)
     two_nets(24 * MM);
     CHECK(mt_open(), "open a shorter net");
     mt_expect(one, CP_OBL_PASS, 24 * MM, 0);
+}
+
+/* A pin with a plated hole where the net changes its layer, and a via at this distance. */
+static void pin_and_via(const char *net, int32_t y, bool hole, int32_t distance)
+{
+    const CpBoardPoint middle = {20 * MM, y};
+    char name[16];
+    (void)snprintf(name, sizeof name, "%s1", net);
+    pin(name, (CpBoardPoint){10 * MM, y}, MM, net);
+    if (hole) {
+        mt_add("(footprint \"T:H1\" (layer \"F.Cu\") (uuid %sh) (at 20 %.6f)\n"
+               "(property \"Reference\" \"%sh\" (at 0 0) (layer \"F.SilkS\"))\n"
+               "(pad \"1\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8)"
+               " (layers \"*.Cu\" \"*.Mask\") (net \"%s\") (uuid %sh_1)))\n",
+               net, (double)y / 1e6, net, net, net);
+    }
+    if (distance >= 0) {
+        (void)snprintf(name, sizeof name, "%sv", net);
+        mt_via(name, (CpBoardPoint){middle.x + distance, y}, net);
+    }
+    mt_track("F.Cu", (CpBoardPoint){10 * MM, y}, middle, 200 * UM, net);
+    mt_track("B.Cu", middle, (CpBoardPoint){30 * MM, y}, 200 * UM, net);
+    mt_add("(footprint \"T:P1\" (layer \"B.Cu\") (uuid %s2) (at 30 %.6f)\n"
+           "(property \"Reference\" \"%s2\" (at 0 0) (layer \"B.SilkS\"))\n"
+           "(pad \"1\" smd circle (at 0 0) (size 1 1) (layers \"B.Cu\") (net \"%s\")"
+           " (uuid %s2_1)))\n", net, (double)y / 1e6, net, net, net);
+}
+
+/* The numbers of KiCad 10.0.9 for "via_count": a pin is no via, also with traces on two layers. */
+static void test_vias_of_pins(void)
+{
+    static const char *const nets[3] = {"S:=PIN", "S:=BOTH", "S:=ALONE"};
+    static const int64_t counts[3] = {0, 1, 1};
+    mt_board();
+    pin_and_via("PIN", 10 * MM, true, -1);
+    pin_and_via("BOTH", 20 * MM, true, 600 * UM);
+    pin_and_via("ALONE", 30 * MM, false, 0);
+    CHECK(mt_open(), "open the pins and vias");
+    for (size_t i = 0U; i < 3U; ++i) {
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_VIA_COUNT, nets[i], 0,
+                                            9 * CP_OBL_SCALE);
+        mt_expect(item, CP_OBL_PASS, counts[i] * CP_OBL_SCALE, 0);
+    }
 }
 
 static void test_open_nets(void)
@@ -488,16 +710,115 @@ static void test_distance_of_nets(void)
     mt_expect(pads, CP_OBL_FAIL, 800 * UM, 2);
 }
 
+/* An antenna: pad 1 with a line and then a polygon to x + 11 mm. Pad 2 is alone. */
+static void antenna(int32_t x, const char *more)
+{
+    mt_add("(footprint \"T:ANT\" (layer \"F.Cu\") (uuid AE1) (at %.6f 40)\n"
+           "(property \"Reference\" \"AE1\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(fp_poly (pts (xy 9 -2) (xy 11 -2) (xy 11 2) (xy 9 2)) (stroke (width 0) (type solid))"
+           " (fill solid) (layer \"F.Cu\") (uuid AE1_p))\n"
+           "(fp_line (start 0 0) (end 10 0) (stroke (width 0.5) (type solid)) (layer \"F.Cu\")"
+           " (uuid AE1_l))\n%s"
+           "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"ANT\")"
+           " (uuid AE1_1))\n"
+           "(pad \"2\" smd rect (at 0 5) (size 1 1) (layers \"F.Cu\") (net \"B\")"
+           " (uuid AE1_2)))\n", (double)x / 1e6, more);
+}
+
+/* Drawn copper of a footprint is copper of the part, of the pin that it touches, and of the net of
+ * this pin. The polygon ends at 31 mm, and the pads of R1 start at 31.8 mm. */
+static void test_distance_of_drawn_copper(void)
+{
+    static const char *const objects[] = {"S:AE1 A:R1", "S:AE1.1 A:R1", "S:=ANT A:=A",
+                                          "S:R1.1 A:AE1.1", "S:=A A:=ANT", "S:AE1.2 A:R1.1"};
+    for (size_t i = 0U; i < 6U; ++i) {
+        mt_board();
+        antenna(20 * MM, "");
+        mt_two_pads("R1", "33", (CpBoardPoint){33 * MM, 40 * MM}, 0, "A", "D");
+        CHECK(mt_open(), "open an antenna");
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_DISTANCE, objects[i], 5 * MM, -1);
+        if (i < 5U) {
+            mt_expect(item, CP_OBL_FAIL, 800 * UM, 2);
+        } else {
+            CHECK(mt_judge(item)->state == CP_OBL_PASS, "the other pin has no drawn copper");
+        }
+        mt_again();
+        antenna(15 * MM, "");
+        mt_two_pads("R1", "33", (CpBoardPoint){33 * MM, 40 * MM}, 0, "A", "D");
+        CHECK(mt_open(), "move the antenna");
+        CHECK(i == 5U || mt_judge(item)->measured.low == 5800 * UM, "the new distance");
+    }
+}
+
+/* A part with both nets has a fan-out. Its drawn copper can be in it, so a distance from there is
+ * not certain. Drawn copper on pads of both nets connects them, as in a net tie. */
+static void test_distance_of_shared_part(void)
+{
+    static const int32_t places[] = {40, 60};
+    for (size_t i = 0U; i < 4U; ++i) {
+        const bool tie = (bool)(i >= 2U);
+        mt_board();
+        antenna(20 * MM, tie ? "(fp_line (start 0 0) (end 0 5) (stroke (width 0.5) (type solid))"
+                               " (layer \"F.Cu\") (uuid AE1_n))\n" : "");
+        mt_two_pads("R1", "33", (CpBoardPoint){places[i % 2U] * MM, 40 * MM}, 0, "B", "D");
+        mt_two_pads("R2", "33", (CpBoardPoint){51 * MM, 40 * MM}, 0, "ANT", "E");
+        CHECK(mt_open(), "open an antenna with two nets, and two parts");
+        const uint32_t nets = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:=ANT A:=B", 5 * MM, -1);
+        /* From R2 to R1: 10.2 mm, or 8.2 mm on the other side. From the polygon to R1: 7.8 mm. */
+        if (i == 0U) {
+            CHECK(mt_judge(nets)->state == CP_OBL_NOT_CHECKED, "the polygon is nearer");
+            CHECK(mt_note_has(nets, "ANT and B could not be compared."), "the note");
+        } else {
+            mt_expect(nets, CP_OBL_PASS, i == 2U ? 10200 * UM : 8200 * UM, 2);
+        }
+    }
+}
+
+/* A text on copper has no outline in the index, so it makes the result uncertain if it can be
+ * nearer. */
+static void test_distance_of_text(void)
+{
+    static const char *const places[] = {"-9 0", "11 0"};
+    for (size_t i = 0U; i < 4U; ++i) {
+        char text[256];
+        (void)snprintf(text, sizeof text, "(fp_text user \"ABCD\" (at %s) (layer \"%s\")"
+                       " (uuid AE1_t) (effects (font (size 1 1) (thickness 0.15))))\n",
+                       places[i % 2U], i < 2U ? "F.Cu" : "F.SilkS");
+        mt_board();
+        antenna(20 * MM, text);
+        mt_two_pads("R1", "33", (CpBoardPoint){33 * MM, 40 * MM}, 0, "A", "D");
+        CHECK(mt_open(), "open an antenna with a text");
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:R1 A:AE1", 500 * UM, -1);
+        CHECK(mt_judge(item)->state == (i == 1U ? CP_OBL_NOT_CHECKED : CP_OBL_PASS),
+              "only a near text on copper has an effect");
+    }
+    mt_board();
+    antenna(20 * MM, "(fp_text_box \"ABCD\" (start -9 0) (end -5 2) (layer \"F.Cu\") (uuid AE1_t)"
+                     " (effects (font (size 1 1) (thickness 0.15))))\n");
+    mt_two_pads("R1", "33", (CpBoardPoint){33 * MM, 40 * MM}, 0, "A", "D");
+    CHECK(mt_open(), "open an antenna with a text box");
+    const uint32_t box = mt_obligation(CP_OBL_GENERAL_DISTANCE, "S:R1 A:AE1", 500 * UM, -1);
+    CHECK(mt_judge(box)->state == CP_OBL_NOT_CHECKED, "the place of the box is not known");
+}
+
 void test_measure_general(void)
 {
     test_length_of_kicad();
     test_arcs_of_kicad();
+    test_via_of_two_pads();
     test_edges_of_kicad();
+    test_arcs_at_round_edges();
+    test_orders_of_vias();
+    test_arcs_at_pads();
     test_range();
+    test_vias_of_pins();
     test_open_nets();
     test_distance();
     test_distance_around();
     test_distance_errors();
     test_distance_open();
     test_distance_of_nets();
+    test_distance_of_drawn_copper();
+    test_distance_of_shared_part();
+    test_distance_of_text();
 }

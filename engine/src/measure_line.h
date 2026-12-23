@@ -30,7 +30,8 @@ void cp_measure_say_line(CpMeasure *m, const CpMeasureLineNets *line);
 
 /* Tracks on two or more layers end in this plated hole of a pad, so it is a via. */
 bool cp_measure_pad_is_via(CpMeasure *m, uint32_t net, CpBoardRef pad);
-/* The vias of a net, and each plated hole of a pad where the net changes its layer. */
+/* The vias of a net. As in KiCad, a pin with a plated hole is no via, also if the net changes its
+ * layer there. */
 uint32_t cp_measure_via_count(CpMeasure *m, uint32_t net);
 
 /* The traces of a net, and other copper that is no pad and no via. One bit for each layer. */

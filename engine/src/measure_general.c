@@ -1,4 +1,4 @@
-#include "measure_line.h"
+#include "measure_pair.h"
 
 /* Rules without a family of their own: CP_OBL_FAMILY_GENERAL.
  *
@@ -124,7 +124,19 @@ static void via_count(CpMeasure *m)
     }
 }
 
-/* ---- The distance of two objects ------------------------------------------------------------ */
+/* ---- The distance of two objects: what they are --------------------------------------------- */
+
+/* The copper of a footprint that is no pad: its shapes and zones on copper layers. A layout can
+ * have an antenna or a coil there. Often it has no net. */
+enum {
+    DRAWN = 512
+};
+typedef struct {
+    const CpMeasureObject *object;
+    uint32_t drawn_count;
+    CpBoardRef drawn[DRAWN]; /* Such copper that belongs to the object. */
+    bool full;
+} Copper;
 
 typedef struct {
     const CpMeasureObject *one;
@@ -132,10 +144,101 @@ typedef struct {
     CpMeasureGap gap;
 } Pair;
 
-/* Step through the copper of an object: the pads of a part or pin, the items of a net, or
- * the object itself. */
-static bool copper_next(const CpMeasure *m, const CpMeasureObject *object, uint32_t *i,
-                        CpBoardRef *ref)
+/* ---- The distance of two objects: drawn copper ----------------------------------------------- */
+
+/* The shapes of a footprint have the first numbers, and its zones the next ones. Return false
+ * after the last one. ref has no kind for something that is no copper. */
+static bool drawn_next(const CpMeasure *m, const CpBoardFootprint *part, uint32_t i,
+                       CpBoardRef *ref)
+{
+    const CpBoardRef none = {CP_BOARD_KIND_NONE, 0U};
+    *ref = none;
+    if (i < part->shape_count) {
+        const CpBoardShape *shape = &m->index->shapes[part->first_shape + i];
+        if ((uint32_t)shape->layer < m->index->copper_count) {
+            ref->kind = CP_BOARD_KIND_SHAPE;
+            ref->index = part->first_shape + i;
+        }
+        return true;
+    }
+    const uint32_t zone = i - part->shape_count;
+    if (zone < part->zone_count && !m->index->zones[part->first_zone + zone].rule_area) {
+        ref->kind = CP_BOARD_KIND_ZONE;
+        ref->index = part->first_zone + zone;
+    }
+    return (bool)(zone < part->zone_count);
+}
+
+static bool is_drawn(const Copper *copper, CpBoardRef ref)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < copper->drawn_count; ++i) {
+        found = (bool)(copper->drawn[i].kind == ref.kind && copper->drawn[i].index == ref.index);
+    }
+    return found;
+}
+
+/* Add the drawn copper of a part: that which touches this object, or all of it for no object. */
+static void add_drawn(CpMeasure *m, Copper *copper, uint32_t part, CpBoardRef from)
+{
+    CpBoardRef ref;
+    for (uint32_t i = 0U; drawn_next(m, &m->index->footprints[part], i, &ref); ++i) {
+        if (ref.kind == CP_BOARD_KIND_NONE || is_drawn(copper, ref)
+            || (from.kind != CP_BOARD_KIND_NONE && !cp_measure_refs_touch(m, from, ref))) {
+            continue;
+        }
+        if (copper->drawn_count >= (uint32_t)DRAWN) {
+            copper->full = true;
+            return;
+        }
+        copper->drawn[copper->drawn_count] = ref;
+        copper->drawn_count++;
+    }
+}
+
+/* Drawn copper belongs to a pin or a net if it touches one of its pads, also through other drawn
+ * copper. */
+static void add_drawn_of_pad(CpMeasure *m, Copper *copper, uint32_t pad)
+{
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    const uint32_t part = m->index->pads[pad].footprint;
+    uint32_t next = copper->drawn_count;
+    if (part == CP_BOARD_NONE) {
+        return;
+    }
+    add_drawn(m, copper, part, ref);
+    while (next < copper->drawn_count) {
+        add_drawn(m, copper, part, copper->drawn[next]);
+        next++;
+    }
+}
+
+static void find_drawn(CpMeasure *m, const CpMeasureObject *object, Copper *copper)
+{
+    copper->object = object;
+    copper->drawn_count = 0U;
+    copper->full = false;
+    if (object->object->kind == CP_OBL_OBJECT_PART && object->part != CP_BOARD_NONE) {
+        const CpBoardRef none = {CP_BOARD_KIND_NONE, 0U};
+        add_drawn(m, copper, object->part, none);
+    } else if (object->object->kind == CP_OBL_OBJECT_PIN) {
+        for (uint32_t pad = 0U; cp_measure_pad_next(m, object, &pad); ++pad) {
+            add_drawn_of_pad(m, copper, pad);
+        }
+    } else if (object->object->kind == CP_OBL_OBJECT_NET) {
+        const CpBoardNet *net = &m->index->nets[object->net];
+        for (uint32_t i = 0U; i < net->pad_count; ++i) {
+            add_drawn_of_pad(m, copper, m->index->net_items[net->first_item + i].index);
+        }
+    }
+}
+
+/* ---- The distance of two objects: compare --------------------------------------------------- */
+
+/* The first copper of an object: the pads of a part or pin, the items of a net, or the object
+ * itself. */
+static bool own_next(const CpMeasure *m, const CpMeasureObject *object, uint32_t *i,
+                     CpBoardRef *ref)
 {
     if (object->object->kind == CP_OBL_OBJECT_NET) {
         const CpBoardNet *record = &m->index->nets[object->net];
@@ -152,6 +255,25 @@ static bool copper_next(const CpMeasure *m, const CpMeasureObject *object, uint3
     return (bool)(*i == 0U);
 }
 
+/* Step through all copper of an object. Start with both fields 0. */
+typedef struct {
+    uint32_t own;
+    uint32_t drawn;
+} CopperStep;
+
+static bool copper_next(const CpMeasure *m, const Copper *copper, CopperStep *step,
+                        CpBoardRef *ref)
+{
+    if (step->drawn == 0U && own_next(m, copper->object, &step->own, ref)) {
+        step->own++;
+        return true;
+    }
+    const bool found = (bool)(step->drawn < copper->drawn_count);
+    *ref = found ? copper->drawn[step->drawn] : *ref;
+    step->drawn++;
+    return found;
+}
+
 /* The other object is not nearer than the result that is there. Boxes are quick to compare. */
 static bool is_far(const CpBoardBox *one, const CpBoardBox *two, const CpMeasureGap *gap)
 {
@@ -163,17 +285,20 @@ static bool is_far(const CpBoardBox *one, const CpBoardBox *two, const CpMeasure
                                  || above >= gap->distance || below >= gap->distance));
 }
 
-/* One piece of copper with all copper of the other object. */
-static bool piece_gap(CpMeasure *m, CpBoardRef piece, const CpMeasureObject *object,
+/* One piece of copper with all copper of the other object, but not with the copper of the part
+ * skip. It can be CP_BOARD_NONE. */
+static bool piece_gap(CpMeasure *m, CpBoardRef piece, const Copper *copper, uint32_t skip,
                       CpMeasureGap *gap)
 {
     CpBoardRef next = {CP_BOARD_KIND_NONE, 0U};
+    CopperStep step = {0U, 0U};
     CpBoardFacts facts;
     CpBoardFacts other;
     bool good = cp_board_facts(m->index, piece, &facts);
-    for (uint32_t i = 0U; good && copper_next(m, object, &i, &next); ++i) {
+    while (good && copper_next(m, copper, &step, &next)) {
         good = cp_board_facts(m->index, next, &other);
-        if (good && !is_far(&facts.box, &other.box, gap)) {
+        if (good && (skip == CP_BOARD_NONE || other.footprint != skip)
+            && !is_far(&facts.box, &other.box, gap)) {
             good = cp_measure_gap(m, piece, next, gap);
         }
     }
@@ -181,14 +306,116 @@ static bool piece_gap(CpMeasure *m, CpBoardRef piece, const CpMeasureObject *obj
 }
 
 /* All copper of one object with all copper of the other one. */
-static bool copper_gap(CpMeasure *m, Pair *pair)
+static bool copper_gap(CpMeasure *m, const Copper coppers[2], CpMeasureGap *gap)
 {
     CpBoardRef piece = {CP_BOARD_KIND_NONE, 0U};
+    CopperStep step = {0U, 0U};
     bool good = true;
-    for (uint32_t i = 0U; good && copper_next(m, pair->one, &i, &piece); ++i) {
-        good = piece_gap(m, piece, pair->two, &pair->gap);
+    while (good && copper_next(m, &coppers[0], &step, &piece)) {
+        good = piece_gap(m, piece, &coppers[1], (uint32_t)CP_BOARD_NONE, gap);
     }
     return good;
+}
+
+/* The part of this drawn copper if it also has a pad of the other net, or CP_BOARD_NONE. */
+static uint32_t shared_part(const CpMeasure *m, CpBoardRef drawn, uint32_t net)
+{
+    CpBoardFacts facts;
+    if (!cp_board_facts(m->index, drawn, &facts) || facts.footprint == CP_BOARD_NONE) {
+        return CP_BOARD_NONE;
+    }
+    const CpBoardFootprint *part = &m->index->footprints[facts.footprint];
+    for (uint32_t i = 0U; i < part->pad_count; ++i) {
+        if (m->index->pads[part->first_pad + i].net == net) {
+            return facts.footprint;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+/* Drawn copper of one net with the other net. If a part has both nets, a trace can be in its
+ * fan-out or behind it, so a smaller distance is then not certain, and the result is false. Drawn
+ * copper that touches pads of both nets connects them, as in a net tie. */
+static bool drawn_gap(CpMeasure *m, CpBoardRef drawn, const Copper *other, CpMeasureGap *gap)
+{
+    const uint32_t part = shared_part(m, drawn, other->object->net);
+    CpMeasureGap next = *gap;
+    if (part != CP_BOARD_NONE && is_drawn(other, drawn)) {
+        return true;
+    }
+    if (!piece_gap(m, drawn, other, part, &next)) {
+        return false;
+    }
+    const bool nearer = (bool)(next.found && (!gap->found || next.distance < gap->distance));
+    *gap = next;
+    return (bool)(part == CP_BOARD_NONE || !nearer);
+}
+
+/* Two nets. The fan-out of a part does not count between them. */
+static bool net_gap(CpMeasure *m, const Copper coppers[2], CpMeasureGap *gap)
+{
+    const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
+    const CpMeasureNetSearch search = {coppers[0].object->net, all, all, false, 0U};
+    bool good = true;
+    (void)cp_measure_net_gap(m, &search, coppers[1].object->net, gap);
+    for (uint32_t i = 0U; good && i < coppers[0].drawn_count; ++i) {
+        good = drawn_gap(m, coppers[0].drawn[i], &coppers[1], gap);
+    }
+    for (uint32_t i = 0U; good && i < coppers[1].drawn_count; ++i) {
+        good = drawn_gap(m, coppers[1].drawn[i], &coppers[0], gap);
+    }
+    return good;
+}
+
+/* ---- The distance of two objects: text on copper -------------------------------------------- */
+
+/* The index has no outline of a text or a text box on copper. If one can be nearer than the result,
+ * the result is not certain. */
+
+/* The place of a text box or a table is not in the index. */
+static bool has_text_box(const CpMeasure *m, uint32_t part)
+{
+    bool found = false;
+    for (uint32_t i = 0U; !found && i < m->index->counts.others; ++i) {
+        const CpBoardOther *other = &m->index->others[i];
+        found = (bool)(other->footprint == part && cp_measure_has_copper(m->index, other));
+    }
+    return found;
+}
+
+/* The letters of this text can be nearer to the object than the gap. */
+static bool is_label_near(const CpMeasure *m, const CpBoardLabel *label, const Copper *other,
+                          const CpMeasureGap *gap)
+{
+    const CpBoardBox box = cp_measure_text_box(m->index, label);
+    CpBoardRef next = {CP_BOARD_KIND_NONE, 0U};
+    CopperStep step = {0U, 0U};
+    CpBoardFacts facts;
+    bool near = false;
+    if (label->hidden || (uint32_t)label->layer >= m->index->copper_count) {
+        return false;
+    }
+    while (!near && copper_next(m, other, &step, &next)) {
+        near = (bool)(cp_board_facts(m->index, next, &facts) && !is_far(&box, &facts.box, gap));
+    }
+    return near;
+}
+
+/* The object with this number is a part with such a text. */
+static bool is_text_near(const CpMeasure *m, const Copper coppers[2], uint32_t number,
+                         const CpMeasureGap *gap)
+{
+    const Copper *part = &coppers[number];
+    const Copper *other = &coppers[1U - number];
+    if (part->object->object->kind != CP_OBL_OBJECT_PART) {
+        return false;
+    }
+    const CpBoardFootprint *record = &m->index->footprints[part->object->part];
+    bool near = has_text_box(m, part->object->part);
+    for (uint32_t i = 0U; !near && i < record->label_count; ++i) {
+        near = is_label_near(m, &m->index->labels[record->first_label + i], other, gap);
+    }
+    return near;
 }
 
 static void say_name(CpMeasure *m, const CpMeasureObject *object)
@@ -200,17 +427,18 @@ static void say_name(CpMeasure *m, const CpMeasureObject *object)
     }
 }
 
-/* The fan-out of a part does not count between two nets. */
 static bool find_gap(CpMeasure *m, Pair *pair)
 {
     const bool incomplete = m->answer->value.incomplete;
+    const bool nets = (bool)(pair->one->object->kind == CP_OBL_OBJECT_NET
+                             && pair->two->object->kind == CP_OBL_OBJECT_NET);
+    Copper coppers[2];
     m->answer->value.incomplete = false;
-    if (pair->one->object->kind == CP_OBL_OBJECT_NET
-        && pair->two->object->kind == CP_OBL_OBJECT_NET) {
-        const CpBoardLayerSet all = {{UINT64_MAX, UINT64_MAX}};
-        const CpMeasureNetSearch search = {pair->one->net, all, all, false, 0U};
-        (void)cp_measure_net_gap(m, &search, pair->two->net, &pair->gap);
-    } else if (!copper_gap(m, pair)) {
+    find_drawn(m, pair->one, &coppers[0]);
+    find_drawn(m, pair->two, &coppers[1]);
+    if (coppers[0].full || coppers[1].full
+        || !(nets ? net_gap(m, coppers, &pair->gap) : copper_gap(m, coppers, &pair->gap))
+        || is_text_near(m, coppers, 0U, &pair->gap) || is_text_near(m, coppers, 1U, &pair->gap)) {
         pair->gap.found = false;
     }
     /* With missing copper, the real distance can be smaller. */

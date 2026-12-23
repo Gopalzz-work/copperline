@@ -1,11 +1,8 @@
+#include "measure_pair.h"
 #include "measure_return.h"
 
 /* Traces with a controlled impedance: CP_OBL_FAMILY_IMPEDANCE. The impedances are in
  * measure_groups.c. */
-
-enum {
-    ROOM = 1000000 /* More than the clearance of new copper. */
-};
 
 /* ---- The width ---------------------------------------------------------------------------- */
 
@@ -118,43 +115,8 @@ static int32_t width_to_use(const CpMeasure *m, const CpMeasureTraces *traces,
     return width;
 }
 
-/* A track can always be narrower. A wider one needs free space. */
-static bool has_room(CpMeasure *m, uint32_t track, const CpMeasureEdit *edit)
-{
-    const CpBoardSegment *record = &m->index->tracks[track];
-    const CpBoardRef ref = {CP_BOARD_KIND_TRACK, track};
-    if (edit->width <= record->width) {
-        return true;
-    }
-    cp_geom_shapes_clear(&m->shapes);
-    if (!cp_measure_shapes(m, ref, record->layer, &m->shapes) || m->shapes.shape_count != 1U
-        || !cp_measure_room_read(m, cp_measure_larger_box(record->box, (int64_t)edit->width + ROOM),
-                                 CP_BOARD_NONE)) {
-        return false;
-    }
-    CpGeomShape wider = m->shapes.shapes[0];
-    wider.radius = (edit->width + 1) / 2;
-    CpMeasureNew copper = {.shape = &wider, .net = record->net,
-                           .keepout = (unsigned)CP_BOARD_KEEPOUT_TRACKS};
-    copper.layers.bits[0] = 1ULL << record->layer;
-    return cp_measure_room_copper(m, &copper);
-}
-
-static bool add_edit(CpMeasure *m, uint32_t track, const CpMeasureEdit *start)
-{
-    if (m->fix.count >= (uint32_t)CP_MEASURE_EDITS || m->index->tracks[track].locked
-        || !has_room(m, track, start)) {
-        return false;
-    }
-    CpMeasureEdit *edit = &m->fix.edits[m->fix.count];
-    *edit = *start;
-    m->fix.count++;
-    return cp_board_text_copy(m->index, m->index->tracks[track].source.uuid, edit->uuid,
-                              sizeof edit->uuid);
-}
-
-/* Give one or two tracks outside the limit the width of the others. The prediction is for the
- * end of the range that was outside, and for the smaller end if both were. */
+/* Give the tracks outside the limit the width of the others: up to CP_MEASURE_EDITS of them. The
+ * prediction is for the end of the range that was outside, and for the smaller end if both were. */
 static void fix_width(CpMeasure *m, const CpOblLimit *limit)
 {
     CpMeasureTraces traces;
@@ -164,7 +126,7 @@ static void fix_width(CpMeasure *m, const CpOblLimit *limit)
     }
     const Widths before = find_widths(m, &traces);
     const int32_t width = width_to_use(m, &traces, limit);
-    const CpMeasureEdit edit = {.kind = CP_MEASURE_EDIT_WIDTH, .width = width};
+    CpMeasureWidths widths = {.count = 0U};
     int32_t low = width;
     int32_t high = width;
     bool good = (bool)(width > 0);
@@ -175,12 +137,14 @@ static void fix_width(CpMeasure *m, const CpOblLimit *limit)
             low = own < low ? own : low;
             high = own > high ? own : high;
         } else {
-            good = add_edit(m, i, &edit);
+            const CpBoardRef track = {CP_BOARD_KIND_TRACK, i};
+            good = cp_measure_widths_add(m, &widths, track, width);
         }
     }
-    m->fix.count = good ? m->fix.count : 0U;
-    m->fix.predicted = good && limit->has_min
-            && m->index->tracks[before.narrow].width < limit->min ? low : high;
+    if (good && cp_measure_widths_fix(m, &widths)) {
+        m->fix.predicted = limit->has_min
+                && m->index->tracks[before.narrow].width < limit->min ? low : high;
+    }
 }
 
 /* ---- The rules ---------------------------------------------------------------------------- */

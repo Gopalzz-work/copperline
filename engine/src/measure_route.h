@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "board_types.h"
+#include "geom_board.h"
 
 /* The line of a trace, for the length that KiCad gives for its rule "length".
  *
@@ -103,6 +104,10 @@ void cp_measure_route_cut(CpMeasureRoute *route, const CpMeasureRouteCut *cut);
 /* The length of the line, in nanometres. arc_count is the number of its arcs. */
 int64_t cp_measure_route_length(const CpMeasureRoute *route, uint32_t *arc_count);
 
+/* Add the line of points that KiCad makes from an arc, or from a full circle with the same start
+ * and end. error is the largest distance between the arc and its points. Return false without
+ * memory. */
+bool cp_measure_route_round(const CpMeasureRouteTrack *track, int32_t error, CpGeomShapes *list);
 /* The point of an arc at a part of its angle, from 0 to 1. */
 CpBoardPoint cp_measure_route_arc_at(const CpMeasureRouteArc *arc, double part);
 /* The angle of a point along the arc, from 0 for its start to 1 for its end. */

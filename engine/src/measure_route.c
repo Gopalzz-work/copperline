@@ -7,8 +7,6 @@
  * cp_measure_route_cut. */
 
 enum {
-    /* KiCad makes a straight line from an arc that is nearer than this to its chord. */
-    FLAT = CP_MEASURE_ROUTE_ERROR / 2,
     FEWEST_SIDES = 8,
     FEWEST_ARC_SIDES = 2,
     FEWEST_CORNERS = 3,
@@ -197,13 +195,16 @@ static bool arc_through(const CpMeasureRouteTrack *track, CpMeasureRouteArc *arc
     return (bool)(near && side != 0);
 }
 
-/* The arc of a track. Return false for an arc that is a straight line for KiCad. */
-static bool find_arc(const CpMeasureRouteTrack *track, CpMeasureRouteArc *arc)
+/* The arc of a track. Return false for an arc that is a straight line for KiCad: it is nearer to
+ * its chord than half of the largest error of its points. */
+static bool find_arc(const CpMeasureRouteTrack *track, int32_t error, CpMeasureRouteArc *arc)
 {
     const CpGeomSide chord = {track->start, track->end};
+    const int32_t half = error / 2;
+    const double flat = (double)half;
     return (bool)(track->arc && arc_through(track, arc)
-                  && line_length(cp_geom_nearest(chord, track->mid), track->mid) >= (double)FLAT
-                  && arc->radius + arc->width / 2.0 >= (double)FLAT);
+                  && line_length(cp_geom_nearest(chord, track->mid), track->mid) >= flat
+                  && arc->radius + arc->width / 2.0 >= flat);
 }
 
 static double arc_length(const CpMeasureRouteArc *arc)
@@ -217,10 +218,11 @@ typedef struct {
     double radius;
 } Sides;
 
-static Sides find_sides(const CpMeasureRouteArc *arc)
+/* error is the largest distance between the arc and its points. */
+static Sides find_sides(const CpMeasureRouteArc *arc, int32_t error)
 {
     const double outer = floor(arc->radius + arc->width / 2.0);
-    const double part = 1.0 - (double)CP_MEASURE_ROUTE_ERROR / outer;
+    const double part = 1.0 - (double)error / outer;
     const double turn = fabs(arc->angle);
     const double step = fmin(2.0 * acos(fmax(part, -1.0)) / RADIAN,
                              FULL / (double)FEWEST_SIDES);
@@ -229,8 +231,8 @@ static Sides find_sides(const CpMeasureRouteArc *arc)
     /* The points are outside the arc by half of the largest distance to it. */
     const double corners = fmax(floor(count * FULL / turn), (double)FEWEST_CORNERS);
     const double half = cos(FULL / 2.0 / corners * RADIAN);
-    const double error = floor(fabs(outer * (1.0 - 1.0 / half)) + 0.5);
-    const Sides sides = {count, arc->radius + error / 2.0};
+    const double most = floor(fabs(outer * (1.0 - 1.0 / half)) + 0.5);
+    const Sides sides = {count, arc->radius + most / 2.0};
     return sides;
 }
 
@@ -255,6 +257,28 @@ static CpBoardPoint arc_point(const CpMeasureRouteArc *arc, const Sides *sides, 
     CpMeasureRouteArc outer = *arc;
     outer.radius = sides->radius;
     return cp_measure_route_arc_at(&outer, (2.0 * i - 1.0) / (2.0 * sides->count));
+}
+
+bool cp_measure_route_round(const CpMeasureRouteTrack *track, int32_t error, CpGeomShapes *list)
+{
+    CpMeasureRouteArc arc = {.start = track->start, .end = track->end};
+    Sides sides = {0, 0.0};
+    if (find_arc(track, error, &arc)) {
+        sides = find_sides(&arc, error);
+    }
+    const uint32_t count = (uint32_t)sides.count + 2U;
+    if (list->shape_count >= list->shape_capacity
+        || count > list->point_capacity - list->point_count) {
+        return false;
+    }
+    const CpGeomShape shape = {&list->points[list->point_count], count, 0, false};
+    for (uint32_t i = 0U; i < count; ++i) {
+        list->points[list->point_count] = arc_point(&arc, &sides, (int32_t)i);
+        list->point_count++;
+    }
+    list->shapes[list->shape_count] = shape;
+    list->shape_count++;
+    return true;
 }
 
 double cp_measure_route_arc_part(const CpMeasureRouteArc *arc, CpBoardPoint point)
@@ -328,7 +352,7 @@ static void share_point(CpMeasureRoutePoint *point, int32_t arc, bool before)
 static void add_arc(CpMeasureRoute *route, CpMeasureRouteLine *line, int32_t number, bool before)
 {
     const CpMeasureRouteArc *arc = &route->arcs[number];
-    const Sides sides = find_sides(arc);
+    const Sides sides = find_sides(arc, (int32_t)CP_MEASURE_ROUTE_ERROR);
     const uint32_t last = line->first + (before ? 0U : line->count - 1U);
     if (line->count > 0U && same(line->points[last].at, before ? arc->end : arc->start)) {
         share_point(&line->points[last], number, before);
@@ -365,7 +389,7 @@ static bool keep_arc(CpMeasureRoute *route, const CpMeasureRouteTrack *track, bo
     }
     *number = (int32_t)route->arc_count;
     CpMeasureRouteArc *arc = &route->arcs[route->arc_count];
-    if (!find_arc(track, arc)) {
+    if (!find_arc(track, (int32_t)CP_MEASURE_ROUTE_ERROR, arc)) {
         return false;
     }
     if (turned) {

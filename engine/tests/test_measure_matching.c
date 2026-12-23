@@ -33,6 +33,12 @@ static void wire(unsigned number, CpBoardPoint from, int32_t length)
     mt_track("F.Cu", from, to, 200 * UM, net);
 }
 
+static CpBoardPoint at_um(int32_t x, int32_t y)
+{
+    const CpBoardPoint at = {x * UM, y * UM};
+    return at;
+}
+
 static CpBoardPoint row(unsigned number)
 {
     const CpBoardPoint at = {10 * MM, (int32_t)(number + 1U) * 5 * MM};
@@ -101,6 +107,40 @@ static void test_errors(void)
     CHECK(errors[0] > 0 && errors[0] == mt_judge(skew)->measured.error, "two equal errors");
     CHECK(errors[1] > errors[0], "an arc has a larger error");
     CHECK(errors[1] == errors[2] && errors[1] == errors[3], "the order has no effect");
+}
+
+/* A net with two parts of 3 mm in its middle. The first ones of them are arcs. */
+static void wire_with_arcs(int arcs)
+{
+    pin("J0", at_um(10000, 10000), "D0");
+    pin("K0", at_um(40000, 10000), "D0");
+    mt_track("F.Cu", at_um(10000, 10000), at_um(20000, 10000), 200 * UM, "D0");
+    mt_track("F.Cu", at_um(26000, 10000), at_um(40000, 10000), 200 * UM, "D0");
+    for (int i = 0; i < 2; ++i) {
+        const int x = 20 + 3 * i;
+        if (i < arcs) {
+            mt_add("(arc (start %d 10) (mid %d.5 9) (end %d 10) (width 0.2) (layer \"F.Cu\")"
+                   " (net \"D0\") (uuid curve%d))\n", x, x + 1, x + 3, i);
+        } else {
+            mt_track("F.Cu", at_um(x * 1000, 10000), at_um(x * 1000 + 3000, 10000), 200 * UM,
+                     "D0");
+        }
+    }
+}
+
+/* The length of each arc adds 4 nm to the error: KiCad rounds its middle in its own way, and a
+ * difference of 2 nm was found. */
+static void test_error_of_arcs(void)
+{
+    int64_t errors[3] = {0, 0, 0};
+    for (int arcs = 0; arcs < 3; ++arcs) {
+        mt_board();
+        wire_with_arcs(arcs);
+        CHECK(mt_open(), "open a net with arcs");
+        const uint32_t item = mt_obligation(CP_OBL_GENERAL_TRACE_LENGTH, "S:=D0", 0, 50 * MM);
+        errors[arcs] = mt_judge(item)->measured.error;
+    }
+    CHECK(errors[1] == errors[0] + 4 && errors[2] == errors[0] + 8, "each arc has an error");
 }
 
 /* The nets of a part object are members too. Two nets of equal length have no difference. */
@@ -338,8 +378,8 @@ static void vias_board(bool corrected)
     CHECK(mt_open(), "open the board with vias");
 }
 
-/* Two traces on two layers end in a pad with this type. */
-static void two_layers(const char *type, const char *layers)
+/* Two traces on two layers end in a pad with a plated hole. */
+static void two_layers(void)
 {
     const CpBoardPoint middle = {20 * MM, 20 * MM};
     wire(0U, row(0U), 20 * MM);
@@ -347,8 +387,8 @@ static void two_layers(const char *type, const char *layers)
     pin("K3", (CpBoardPoint){30 * MM, 20 * MM}, "D3");
     mt_add("(footprint \"T:H1\" (layer \"F.Cu\") (uuid H3) (at 20 20)\n"
            "(property \"Reference\" \"H3\" (at 0 0) (layer \"F.SilkS\"))\n"
-           "(pad \"1\" %s circle (at 0 0) (size 1.6 1.6)\n"
-           " (layers %s) (net \"D3\") (uuid H3_1)))\n", type, layers);
+           "(pad \"1\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8)\n"
+           " (layers \"*.Cu\" \"*.Mask\") (net \"D3\") (uuid H3_1)))\n");
     mt_track("F.Cu", (CpBoardPoint){10 * MM, 20 * MM}, middle, 200 * UM, "D3");
     mt_track("B.Cu", middle, (CpBoardPoint){28 * MM, 20 * MM}, 200 * UM, "D3");
     mt_via("up", (CpBoardPoint){28 * MM, 20 * MM}, "D3");
@@ -356,18 +396,18 @@ static void two_layers(const char *type, const char *layers)
              200 * UM, "D3");
 }
 
-/* Only a hole with copper is a layer change. */
+/* KiCad 10.0.9 does not count a pin with a plated hole as a via, also if the net changes its layer
+ * there. */
 static void test_vias_of_pads(void)
 {
     mt_board();
-    two_layers("thru_hole", "\"*.Cu\" \"*.Mask\") (drill 0.8");
+    two_layers();
     CHECK(mt_open(), "open a pin with a hole");
     const uint32_t item = mt_obligation(CP_OBL_MATCHING_VIA_DIFFERENCE, "S:=D0 S:=D3", -1, 0);
-    mt_expect(item, CP_OBL_FAIL, 2 * CP_OBL_SCALE, 0);
-    mt_again();
-    two_layers("np_thru_hole", "\"*.Cu\" \"*.Mask\") (drill 0.8");
-    CHECK(mt_open(), "open a hole without copper");
-    CHECK(mt_judge(item)->measured.low != 2 * CP_OBL_SCALE, "this hole connects no layers");
+    mt_expect(item, CP_OBL_FAIL, 1 * CP_OBL_SCALE, 0);
+    CHECK(mt_note_has(item, "D3 has 1 via, and D0 has 0 vias."), "the note");
+    const uint32_t count = mt_obligation(CP_OBL_GENERAL_VIA_COUNT, "S:=D3", -1, 1 * CP_OBL_SCALE);
+    mt_expect(count, CP_OBL_PASS, 1 * CP_OBL_SCALE, 0);
 }
 
 static void test_vias(void)
@@ -378,10 +418,9 @@ static void test_vias(void)
     mt_expect(item, CP_OBL_FAIL, 2 * CP_OBL_SCALE, 0);
     CHECK(mt_note_has(item, "D1 has 2 vias, and D0 has 0 vias."), "the note");
     CHECK(mt_place_near(item, row(1U), 0), "the net with the most vias");
-    /* The plated hole of K2 is a layer change, but not that of L2. */
+    /* The plated holes of K2 and L2 are no vias. */
     const uint32_t pins = mt_obligation(CP_OBL_MATCHING_VIA_DIFFERENCE, "S:=D0 S:=D2", -1, 0);
-    mt_expect(pins, CP_OBL_FAIL, CP_OBL_SCALE, 0);
-    CHECK(mt_note_has(pins, "D2 has 1 via, and D0 has 0 vias."), "one via");
+    mt_expect(pins, CP_OBL_PASS, 0, 0);
     const uint32_t layers = mt_obligation(CP_OBL_MATCHING_LAYERS, "S:=D0 S:=D1 S:=D2", -1,
                                           2 * CP_OBL_SCALE);
     CHECK(mt_judge(layers)->state == CP_OBL_FAIL, "three layers");
@@ -430,6 +469,7 @@ void test_measure_matching(void)
 {
     test_spread();
     test_errors();
+    test_error_of_arcs();
     test_spread_of_a_part();
     test_spread_open();
     test_heights();

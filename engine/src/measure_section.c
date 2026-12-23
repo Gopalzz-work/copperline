@@ -315,7 +315,7 @@ double cp_measure_section(CpMeasure *m, uint32_t net, const CpMeasureTie *ways)
     CpMeasurePassages *graph = &m->passages;
     Cuts cuts = {.count = 0U, .nodes = graph->node_count};
     CpMeasureTie way = *ways;
-    cp_measure_zero(graph->low, graph->node_count * sizeof graph->low[0]);
+    cp_measure_clear(graph->low, graph->node_count);
     way.passage = find_limit(m, ways, &cuts);
     while (way.passage != CP_BOARD_NONE) {
         if (!cut_way(m, net, &way, &cuts)) {

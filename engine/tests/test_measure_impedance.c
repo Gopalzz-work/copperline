@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "../src/measure_return.h"
 #include "measure_testing.h"
 
 /* Traces with a controlled impedance. The board of the harness has a mask of 10 um, copper of
@@ -46,22 +47,73 @@ static CpFieldTrace inner(int32_t width, int32_t gap)
     return trace;
 }
 
+static bool same_layers(const CpFieldLayer one[], const CpFieldLayer two[])
+{
+    bool same = true;
+    for (int i = 0; i < CP_FIELD_LAYER_CAP; ++i) {
+        same = (bool)(same && one[i].thickness_nm == two[i].thickness_nm
+                      && one[i].permittivity == two[i].permittivity);
+    }
+    return same;
+}
+
+static bool same_trace(const CpFieldTrace *one, const CpFieldTrace *two)
+{
+    return (bool)(one->width_lower_nm == two->width_lower_nm
+                  && one->width_upper_nm == two->width_upper_nm
+                  && one->thickness_nm == two->thickness_nm
+                  && one->pair_gap_nm == two->pair_gap_nm
+                  && one->ground_gap_nm == two->ground_gap_nm
+                  && same_layers(one->lower, two->lower) && one->lower_count == two->lower_count
+                  && same_layers(one->upper, two->upper) && one->upper_count == two->upper_count
+                  && one->upper_plane == two->upper_plane
+                  && one->side_permittivity == two->side_permittivity
+                  && one->coat.laminate_nm == two->coat.laminate_nm
+                  && one->coat.trace_nm == two->coat.trace_nm
+                  && one->coat.permittivity == two->coat.permittivity
+                  && one->frequency_low_hz == two->frequency_low_hz
+                  && one->frequency_high_hz == two->frequency_high_hz);
+}
+
+/* The calculator needs 50 ms or more, and many tests have the same cross-sections. */
+static CpCalcResult solved(CpFieldTrace trace)
+{
+    enum { KEPT = 64 };
+    static struct {
+        CpFieldTrace trace;
+        CpCalcResult impedance;
+    } kept[KEPT];
+    static CpFieldWork work;
+    static int count = 0;
+    CpFieldLine line;
+    for (int i = 0; i < count; ++i) {
+        if (same_trace(&kept[i].trace, &trace)) {
+            return kept[i].impedance;
+        }
+    }
+    /* Without the common impedance of a pair, the result is false. It has a smaller range. */
+    (void)cp_field_line(&trace, &work, &line);
+    CHECK(line.impedance.state == CP_CALC_CALCULATED, "the calculator has a result");
+    if (count < KEPT) {
+        kept[count].trace = trace;
+        kept[count].impedance = line.impedance;
+        count++;
+    }
+    return line.impedance;
+}
+
 static double ohm_of(CpFieldTrace trace)
 {
-    static CpFieldWork work;
-    CpFieldLine line;
-    CHECK(cp_field_line(&trace, &work, &line), "the calculator has a result");
+    const CpCalcResult impedance = solved(trace);
     /* The skin effect only increases the impedance, so the middle is not the static value. */
-    return (line.impedance.low + line.impedance.high) / 2.0;
+    return (impedance.low + impedance.high) / 2.0;
 }
 
 /* Half of the range of the calculator, in the unit of the answer. */
 static int64_t calculator_error(CpFieldTrace trace)
 {
-    static CpFieldWork work;
-    CpFieldLine line;
-    CHECK(cp_field_line(&trace, &work, &line), "the calculator has a range");
-    return (int64_t)((line.impedance.high - line.impedance.low) / 2.0 * (double)OHM);
+    const CpCalcResult impedance = solved(trace);
+    return (int64_t)((impedance.high - impedance.low) / 2.0 * (double)OHM);
 }
 
 /* The two ends of the range have these impedances within the error of the answer, and this error
@@ -125,17 +177,16 @@ static void straight(int32_t width)
 }
 
 /* The width decides. */
-static void test_outer(void)
+static void test_outer(uint32_t item)
 {
-    mt_board();
+    mt_again();
     straight(200 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double narrow = ohm_of(outer(200 * UM, 0, 0));
     expect_near(item, narrow, narrow, __LINE__);
-    CHECK(mt_judge(item)->state == CP_OBL_FAIL, "the trace is too narrow");
-    CHECK(mt_judge(item)->measured.error > calculator_error(outer(200 * UM, 0, 0))
+    CHECK(mt_judge_only(item)->state == CP_OBL_FAIL, "the trace is too narrow");
+    CHECK(mt_judge_only(item)->measured.error > calculator_error(outer(200 * UM, 0, 0))
               + (int64_t)(0.0065 * narrow * (double)OHM), "the error has the mask and far copper");
     CHECK(mt_place_near(item, (CpBoardPoint){11200 * UM, SIGNAL_Y}, 500 * UM), "the place");
     CHECK(mt_note_has(item, "ohm on F.Cu: the trace is 0.2 mm wide and 0.2 mm from In1.Cu."),
@@ -153,9 +204,9 @@ static void test_outer(void)
 }
 
 /* Two widths give the two ends of the range. The other side of the board has its own plane. */
-static void test_two_layers(void)
+static void test_two_layers(uint32_t item)
 {
-    mt_board();
+    mt_again();
     ends();
     mt_track("F.Cu", at_um(10800, 20000), at_um(25000, 20000), 350 * UM, "SIG");
     mt_via("V1", at_um(25000, 20000), "SIG");
@@ -165,12 +216,11 @@ static void test_two_layers(void)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_plane("GND", "In2.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     expect_near(item, ohm_of(outer(350 * UM, 0, 0)), ohm_of(outer(200 * UM, 0, 0)), __LINE__);
-    CHECK(mt_judge(item)->state == CP_OBL_FAIL, "one part is too narrow");
+    CHECK(mt_judge_only(item)->state == CP_OBL_FAIL, "one part is too narrow");
     CHECK(mt_note_has(item, "on B.Cu: the trace is 0.2 mm wide and 0.2 mm from In2.Cu."),
           "the note has the layer");
-    CHECK(mt_judge(item)->measured.place_count == 2U, "both ends have a place");
+    CHECK(mt_judge_only(item)->measured.place_count == 2U, "both ends have a place");
 }
 
 /* ---- Copper beside the trace ------------------------------------------------------------- */
@@ -191,19 +241,18 @@ static void ground_board(bool vias)
     }
 }
 
-static void test_ground_beside(void)
+static void test_ground_beside(uint32_t item)
 {
     const double with = ohm_of(outer(350 * UM, 0, 200 * UM));
     const double without = ohm_of(outer(350 * UM, 0, 0));
-    mt_board();
+    mt_again();
     ground_board(true);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(48, 54);
     expect_near(item, with, with, __LINE__);
     CHECK(with < without - 2.0, "the ground copper has an effect");
     CHECK(mt_note_has(item, ", with other copper at 0.2 mm."), "the note");
     /* The vias make the ground copper a little different from an ideal one. */
-    CHECK(mt_judge(item)->measured.error > calculator_error(outer(350 * UM, 0, 200 * UM))
+    CHECK(mt_judge_only(item)->measured.error > calculator_error(outer(350 * UM, 0, 200 * UM))
               + (int64_t)(0.0075 * with * (double)OHM), "the error has the effect of the vias");
     mt_again();
     ground_board(false);
@@ -211,7 +260,7 @@ static void test_ground_beside(void)
     /* The copper has an unknown potential, so both numbers are possible. */
     expect_ohm(item, (Expected){with, with, 0.08}, __LINE__);
     expect_ohm(item, (Expected){without, without, 0.08}, __LINE__);
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "not decided");
+    CHECK(mt_judge_only(single_rule(48, 54))->state == CP_OBL_NOT_CHECKED, "not decided");
     /* Ground copper with vias on one side only: the result is between the two numbers. */
     mt_again();
     straight(350 * UM);
@@ -230,7 +279,7 @@ static void test_ground_beside(void)
 
 /* Ground copper 0.2 mm beside the trace, with vias at 2 mm that do not connect it to the plane: a
  * gap is before the vias, or the plane has an opening there. */
-static void test_ground_without_via(void)
+static void test_ground_without_via(uint32_t item)
 {
     const CpBoardBox gaps[3] = {{{5 * MM, 19625 * UM}, {55 * MM, 20375 * UM}},
                                 {{5 * MM, 18700 * UM}, {55 * MM, 19 * MM}},
@@ -239,7 +288,7 @@ static void test_ground_without_via(void)
                                     {{MM, 21300 * UM}, {99 * MM, 24 * MM}}};
     const double with = ohm_of(outer(350 * UM, 0, 200 * UM));
     const double without = ohm_of(outer(350 * UM, 0, 0));
-    mt_board();
+    mt_again();
     for (int i = 0; i < 2; ++i) {
         mt_again();
         straight(350 * UM);
@@ -254,26 +303,46 @@ static void test_ground_without_via(void)
             mt_via(name, (CpBoardPoint){x * MM, 22 * MM}, "GND");
         }
         CHECK(mt_open(), "open");
-        const uint32_t item = single_rule(45, 55);
         expect_ohm(item, (Expected){with, without, 0.08}, __LINE__);
-        CHECK(mt_judge(item)->measured.error > 2 * OHM, "the potential is not known");
+        CHECK(mt_judge_only(item)->measured.error > 2 * OHM, "the potential is not known");
+    }
+}
+
+/* Ground copper has the potential of the plane only with a via 3 mm or less away. */
+static void test_far_vias(uint32_t item)
+{
+    static const int32_t away[] = {2500, 4500};
+    for (int i = 0; i < 2; ++i) {
+        const CpBoardBox gap = {{9 * MM, 19625 * UM}, {51 * MM, 20375 * UM}};
+        mt_again();
+        straight(350 * UM);
+        mt_plane("GND", "In1.Cu", most, NULL, 0U);
+        mt_plane("GND", "F.Cu", most, &gap, 1U);
+        for (int x = 6; x <= 54; x += 2) {
+            char name[8];
+            (void)snprintf(name, sizeof name, "T%d", x);
+            mt_via(name, at_um(x * 1000, 20000 - away[i]), "GND");
+            (void)snprintf(name, sizeof name, "B%d", x);
+            mt_via(name, at_um(x * 1000, 20000 + away[i]), "GND");
+        }
+        CHECK(mt_open(), "open with vias at a distance");
+        CHECK((mt_answer(item)->value.error > 2 * OHM) == (i == 1), "the potential of the copper");
     }
 }
 
 /* A trace of another net beside it, on one side only. Its potential is not known. */
-static void test_other_trace(void)
+static void test_other_trace(uint32_t item)
 {
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_track("F.Cu", at_um(20000, 20475), at_um(30000, 20475), 200 * UM, "OTHER");
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double with = ohm_of(outer(350 * UM, 0, 200 * UM));
     const double without = ohm_of(outer(350 * UM, 0, 0));
     expect_ohm(item, (Expected){with, without, 0.08}, __LINE__);
     expect_ohm(item, (Expected){without, without, 0.08}, __LINE__);
-    CHECK(mt_judge(item)->measured.error > 2 * OHM, "a wide error");
+    CHECK(mt_judge_only(item)->measured.error > 2 * OHM, "a wide error");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
@@ -285,7 +354,7 @@ static void test_other_trace(void)
 /* Two nets of one obligation that are no pair: each one is copper beside the other one. */
 static void test_two_subjects(void)
 {
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_two_pads("R3", "10k", at_um(10000, 24000), 0, "C", "OTHER");
     mt_two_pads("R4", "10k", at_um(50000, 24000), 0, "OTHER", "D");
@@ -299,54 +368,51 @@ static void test_two_subjects(void)
     const double with = ohm_of(outer(350 * UM, 0, 200 * UM));
     const double without = ohm_of(outer(350 * UM, 0, 0));
     expect_ohm(item, (Expected){with, without, 0.08}, __LINE__);
-    CHECK(mt_judge(item)->measured.error > 2 * OHM, "a wide error");
+    CHECK(mt_judge_only(item)->measured.error > 2 * OHM, "a wide error");
 }
 
 /* The closing side of a polygon is copper too. This one is nearest to the trace. */
-static void test_closing_side(void)
+static void test_closing_side(uint32_t item)
 {
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_add("(gr_poly (pts (xy 40 20.375) (xy 40 21) (xy 20 21) (xy 20 20.375))"
            " (stroke (width 0) (type solid)) (fill solid) (layer \"F.Cu\") (net \"OTHER\")"
            " (uuid poly))\n");
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double with = ohm_of(outer(350 * UM, 0, 200 * UM));
     const double without = ohm_of(outer(350 * UM, 0, 0));
     expect_ohm(item, (Expected){with, without, 0.08}, __LINE__);
-    CHECK(mt_judge(item)->measured.error > 2 * OHM, "the copper is near");
+    CHECK(mt_judge_only(item)->measured.error > 2 * OHM, "the copper is near");
 }
 
 /* A trace without the solder mask. */
-static void test_mask(void)
+static void test_mask(uint32_t item)
 {
     CpFieldTrace bare = outer(350 * UM, 0, 0);
     bare.coat = (CpFieldCoat){0, 0, 0.0};
-    mt_board();
+    mt_again();
     ends();
     mt_track("F.Cu", at_um(10800, 20000), at_um(30000, 20000), 350 * UM, "SIG");
     mt_add("(segment (start 30 20) (end 49.2 20) (width 0.35) (layers \"F.Cu\" \"F.Mask\")"
            " (net \"SIG\") (uuid open))\n");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double coated = ohm_of(outer(350 * UM, 0, 0));
     CHECK(ohm_of(bare) > 1.007 * coated, "the mask has an effect");
     expect_near(item, coated, ohm_of(bare), __LINE__);
 }
 
 /* A via and a pad beside the trace are shorter than 1 mm along it. */
-static void test_short_copper(void)
+static void test_short_copper(uint32_t item)
 {
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_via("V1", at_um(20000, 20600), "OTHER");
     mt_track("F.Cu", at_um(25000, 20400), at_um(25000, 25000), 200 * UM, "OTHER");
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double alone = ohm_of(outer(350 * UM, 0, 0));
     expect_near(item, alone, alone, __LINE__);
 }
@@ -363,17 +429,15 @@ static void inner_board(const CpBoardBox *hole)
 }
 
 /* The trace on In1.Cu is between the planes on F.Cu and In2.Cu. */
-static void test_inner(void)
+static void test_inner(uint32_t item)
 {
     const CpBoardBox pads[2] = {{{8 * MM, 19 * MM}, {11300 * UM, 21 * MM}},
                                 {{48700 * UM, 19 * MM}, {52 * MM, 21 * MM}}};
     const CpBoardBox hole = {{20 * MM, 19500 * UM}, {30 * MM, 20500 * UM}};
-    mt_board();
+    mt_again();
     inner_board(NULL);
     mt_plane("GND", "F.Cu", most, pads, 2U);
     CHECK(mt_open(), "open");
-    const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND", 50 * OHM,
-                                        60 * OHM);
     const double both = ohm_of(inner(150 * UM, 0));
     CpFieldTrace open = inner(150 * UM, 0);
     open.upper_plane = false;
@@ -425,7 +489,7 @@ static void four_layers(Build build)
 }
 
 /* In2.Cu has an opening along the complete trace, and B.Cu is a complete plane behind it. */
-static void test_broken_plane(void)
+static void test_broken_plane(uint32_t item)
 {
     const CpBoardBox pads[2] = {{{8 * MM, 19 * MM}, {11300 * UM, 21 * MM}},
                                 {{48700 * UM, 19 * MM}, {52 * MM, 21 * MM}}};
@@ -437,14 +501,12 @@ static void test_broken_plane(void)
     const double near = ohm_of(trace);
     trace.upper[0] = (CpFieldLayer){1017500, 4.4};
     const double far = ohm_of(trace);
-    mt_board();
+    mt_again();
     four_layers((Build){0.0, {0.2, 0.3, 0.7}, 0.0175, 4.4});
     inner_board(&hole);
     mt_plane("GND", "F.Cu", most, pads, 2U);
     mt_plane("GND", "B.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND", 50 * OHM,
-                                        60 * OHM);
     /* The rest of In2 is not known, so both are possible. */
     CHECK(far > near + 3.0, "In2 has an effect");
     const double middle = (near + far) / 2.0;
@@ -462,70 +524,237 @@ static void test_broken_plane(void)
     expect_ohm(item, (Expected){far, far, 0.1}, __LINE__);
 }
 
+/* ---- Copper around the trace -------------------------------------------------------------- */
+
+/* A filled rectangle on one layer. */
+static void filled(const char *layer, CpBoardBox box)
+{
+    const double left = (double)box.min.x / 1e6;
+    const double right = (double)box.max.x / 1e6;
+    const double top = (double)box.min.y / 1e6;
+    const double low = (double)box.max.y / 1e6;
+    mt_add("(gr_poly (pts (xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f))"
+           " (stroke (width 0) (type solid)) (fill solid) (layer \"%s\") (net \"OTHER\")"
+           " (uuid area))\n", left, top, right, top, right, low, left, low, layer);
+}
+
+/* A line across the trace meets no edge of copper that is wider than the line. */
+static void test_inside(uint32_t item)
+{
+    static const int32_t halves[] = {250 * UM, 600 * UM, 5 * MM};
+    CpOblMeasurement above[2];
+    for (size_t i = 0U; i < sizeof halves / sizeof halves[0]; ++i) {
+        mt_again();
+        straight(350 * UM);
+        mt_plane("GND", "In2.Cu", most, NULL, 0U);
+        filled("In1.Cu", (CpBoardBox){{20 * MM, SIGNAL_Y - halves[i]},
+                                      {40 * MM, SIGNAL_Y + halves[i]}});
+        CHECK(mt_open(), "open with copper between the trace and its plane");
+        CHECK(mt_judge_only(item)->measured.skipped >= 40U, "20 mm have no value");
+        CHECK(mt_note_has(item, "other copper is between the trace and its plane."), "the note");
+    }
+    /* The thermal pad of a part has the same effect as a zone. */
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        inner_board(NULL);
+        if (i == 0) {
+            mt_add("(footprint \"T:EP\" (layer \"F.Cu\") (uuid U9) (at 30 20)\n"
+                   "(property \"Reference\" \"U9\" (at 0 0) (layer \"F.SilkS\"))\n"
+                   "(pad \"1\" smd rect (at 0 0) (size 6 6) (layers \"F.Cu\" \"F.Mask\")"
+                   " (net \"GND\") (uuid U9_1)))\n");
+        } else {
+            mt_plane("GND", "F.Cu", (CpBoardBox){{27 * MM, 17 * MM}, {33 * MM, 23 * MM}}, NULL, 0U);
+        }
+        CHECK(mt_open(), "open with a thermal pad above the trace");
+        above[i] = mt_judge_only(item)->measured;
+    }
+    CHECK(above[0].low == above[1].low && above[0].high == above[1].high
+          && above[0].error == above[1].error && above[0].high > above[0].low + 20 * OHM,
+          "the pad has an effect");
+}
+
+/* The trace goes back beneath itself on In1.Cu, between its first part and the plane. */
+static void test_beneath_itself(uint32_t item)
+{
+    mt_again();
+    ends();
+    mt_track("F.Cu", at_um(10800, 20000), at_um(40000, 20000), 350 * UM, "SIG");
+    mt_via("V1", at_um(40000, 20000), "SIG");
+    mt_track("In1.Cu", at_um(40000, 20000), at_um(16000, 20000), 350 * UM, "SIG");
+    mt_track("In1.Cu", at_um(16000, 20000), at_um(16000, 30000), 350 * UM, "SIG");
+    mt_via("V2", at_um(16000, 30000), "SIG");
+    mt_track("F.Cu", at_um(16000, 30000), at_um(49200, 30000), 350 * UM, "SIG");
+    mt_track("F.Cu", at_um(49200, 30000), at_um(49200, 20000), 350 * UM, "SIG");
+    mt_plane("GND", "In2.Cu", most, NULL, 0U);
+    CHECK(mt_open(), "open");
+    CHECK(mt_judge_only(item)->measured.skipped >= 46U, "24 mm have no value");
+    CHECK(mt_note_has(item, "other copper is between the trace and its plane."), "the note");
+}
+
+/* ---- What is too short --------------------------------------------------------------------- */
+
+/* SIG at y = 20 mm with a joint at x = 25 mm. */
+typedef enum {
+    WAY_ONE = 0,       /* No joint. */
+    WAY_JOINT = 1,
+    WAY_TURNED = 2,    /* The second track goes to the joint. */
+    WAY_APART = 3,     /* The ends only touch. */
+    WAY_VIA = 4,       /* The ends are in one via. */
+    WAY_SHORT = 5,     /* Tracks of 0.2 mm. */
+    WAY_COUNT = 6
+} WayKind;
+
+static void joined(WayKind kind)
+{
+    static const int32_t starts[] = {49200, 25000, 25000, 24900, 24800, 24000};
+    static const int32_t nexts[] = {49200, 25000, 25000, 25100, 25200, 26000};
+    const CpBoardPoint next = at_um(nexts[kind], 20000);
+    ends();
+    mt_track("F.Cu", at_um(10800, 20000), at_um(starts[kind], 20000), 350 * UM, "SIG");
+    if (kind == WAY_TURNED) {
+        mt_track("F.Cu", at_um(49200, 20000), next, 350 * UM, "SIG");
+    } else if (kind != WAY_ONE) {
+        mt_track("F.Cu", next, at_um(49200, 20000), 350 * UM, "SIG");
+    }
+    if (kind == WAY_VIA) {
+        mt_via("V1", at_um(25000, 20000), "SIG");
+    }
+    for (int32_t x = 24000; kind == WAY_SHORT && x < 26000; x += 200) {
+        mt_track("F.Cu", at_um(x, 20000), at_um(x + 200, 20000), 350 * UM, "SIG");
+    }
+}
+
+/* Something that is longer than about 1 mm has an effect, also at the joint of two tracks. */
+static void test_length_of_effect(uint32_t item)
+{
+    static const int32_t halves[] = {450, 1100};
+    for (int i = 0; i < 2 * (int)WAY_COUNT; ++i) {
+        const int32_t half = halves[i % 2];
+        const CpBoardBox hole = {at_um(25000 - half, 15000), at_um(25000 + half, 25000)};
+        mt_again();
+        joined((WayKind)(i / 2));
+        mt_plane("GND", "In1.Cu", most, &hole, 1U);
+        CHECK(mt_open(), "open with an opening of the plane");
+        const size_t skipped = mt_answer(item)->value.skipped;
+        CHECK(i % 2 == 0 ? skipped == 0U : skipped >= 3U, "the length of the opening");
+        /* Copper of another net on one side of the trace. */
+        mt_again();
+        joined((WayKind)(i / 2));
+        mt_plane("GND", "In1.Cu", most, NULL, 0U);
+        filled("F.Cu", (CpBoardBox){at_um(25000 - half, 20375), at_um(25000 + half, 21000)});
+        CHECK(mt_open(), "open with copper beside the trace");
+        const int64_t error = mt_answer(item)->value.error;
+        CHECK(i % 2 == 0 ? error < 2 * OHM : error > 2 * OHM, "the length of the copper");
+    }
+}
+
+/* The opening is beneath 0.8 mm of the trace and 0.9 mm of a branch. */
+static void test_branch(uint32_t item)
+{
+    const CpBoardBox hole = {at_um(24600, 19700), at_um(25400, 21000)};
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        joined(WAY_ONE);
+        if (i == 1) {
+            mt_track("F.Cu", at_um(25000, 20000), at_um(25000, 30000), 350 * UM, "SIG");
+        }
+        mt_plane("GND", "In1.Cu", most, &hole, 1U);
+        CHECK(mt_open(), "open with an opening beneath a branch");
+        CHECK((mt_answer(item)->value.skipped >= 3U) == (i == 1), "the parts have one length");
+    }
+}
+
+/* ---- Text on copper ------------------------------------------------------------------------ */
+
+static void test_text(uint32_t item)
+{
+    static const struct {
+        const char *plane;
+        const char *layer; /* Of the text. */
+        double y;
+        bool near;
+    } cases[] = {{"In1.Cu", "F.Cu", 23.0, true}, {"In1.Cu", "F.Cu", 60.0, false},
+                 {"In1.Cu", "B.Cu", 20.0, false}, {"In2.Cu", "In1.Cu", 20.0, true},
+                 {"In1.Cu", "In1.Cu", 20.0, false}};
+    for (size_t i = 0U; i < 2U * sizeof cases / sizeof cases[0]; ++i) {
+        mt_again();
+        straight(350 * UM);
+        mt_plane("GND", cases[i / 2U].plane, most, NULL, 0U);
+        if (i % 2U == 1U) {
+            mt_add("(gr_text \"HELLO\" (at 30 %.1f) (layer \"%s\") (uuid text)"
+                   " (effects (font (size 1.5 1.5) (thickness 0.3))))\n", cases[i / 2U].y,
+                   cases[i / 2U].layer);
+        }
+        CHECK(mt_open(), "open with a text");
+        const bool near = (bool)(i % 2U == 1U && cases[i / 2U].near);
+        CHECK(mt_answer(item)->value.incomplete == near, "a text near the trace");
+        CHECK(mt_note_has(item, "A text or another drawing on ") == near, "the note of the text");
+    }
+    CHECK(mt_judge(item)->state == CP_OBL_PASS, "a text in the plane is a part of its fill");
+}
+
 /* ---- Planes --------------------------------------------------------------------------------- */
 
 /* An opening beneath the trace gives no value for this part, also if it is only near it. */
-static void test_openings(void)
+static void test_openings(uint32_t item)
 {
     const CpBoardBox wide = {{20 * MM, 18 * MM}, {24 * MM, 22 * MM}};
     const CpBoardBox near = {{20 * MM, 20325 * UM}, {24 * MM, 22 * MM}};
     const CpBoardBox narrow = {{20 * MM, 18 * MM}, {20600 * UM, 22 * MM}};
     const CpBoardBox beside = {{15 * MM, 20575 * UM}, {45 * MM, 22 * MM}};
     const double alone = ohm_of(outer(350 * UM, 0, 0));
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, &wide, 1U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "a part has no value");
-    CHECK(mt_judge(item)->reason == CP_OBL_REASON_INCOMPLETE, "incomplete");
+    CHECK(mt_judge_only(item)->state == CP_OBL_NOT_CHECKED, "a part has no value");
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "incomplete");
     expect_near(item, alone, alone, __LINE__);
-    CHECK(mt_judge(item)->measured.skipped >= 8U && mt_judge(item)->measured.skipped <= 10U,
-          "4 mm to 4.4 mm have no value");
+    const size_t skipped = mt_judge_only(item)->measured.skipped;
+    CHECK(skipped >= 8U && skipped <= 10U, "4 mm to 4.4 mm have no value");
     CHECK(mt_note_has(item, "mm of SIG have no value: the nearest plane has an opening"),
           "the note");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, &near, 1U);
     CHECK(mt_open(), "open with an opening 0.15 mm beside the trace");
-    CHECK(mt_judge(item)->measured.skipped > 0U, "less than one height is not valid");
+    CHECK(mt_judge_only(item)->measured.skipped > 0U, "less than one height is not valid");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, &narrow, 1U);
     CHECK(mt_open(), "open with an opening of 0.6 mm along the trace");
     expect_near(item, alone, alone, __LINE__);
-    CHECK(mt_judge(item)->state == CP_OBL_PASS, "too short for an effect");
+    CHECK(mt_judge_only(item)->state == CP_OBL_PASS, "too short for an effect");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, &beside, 1U);
     CHECK(mt_open(), "open with an opening at two heights");
     /* A separate calculation with line charges gives 1.3 % more impedance. */
     expect_ohm(item, (Expected){alone, alone * 1.013, 0.05}, __LINE__);
-    CHECK(mt_judge(item)->measured.skipped == 0U, "a valid part");
+    CHECK(mt_judge_only(item)->measured.skipped == 0U, "a valid part");
 }
 
 /* Without a plane beneath the complete trace there is no model. */
-static void test_no_plane(void)
+static void test_no_plane(uint32_t item)
 {
     const CpBoardBox half = {{MM, 40 * MM}, {99 * MM, 79 * MM}};
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", half, NULL, 0U);
     CHECK(mt_open(), "open with a plane at another place");
-    const uint32_t item = single_rule(45, 55);
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OUTSIDE_MODEL);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_OUTSIDE_MODEL, "no model");
     CHECK(mt_note_has(item, "The impedance cannot be calculated: the nearest plane has an "
                             "opening beneath the trace"), "the note");
     mt_again();
     straight(350 * UM);
     mt_via("V1", at_um(70000, 20000), "GND");
     CHECK(mt_open(), "open without a plane");
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OUTSIDE_MODEL);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_OUTSIDE_MODEL, "no model");
     CHECK(mt_note_has(item, "no other layer is a plane layer."), "the note without a plane");
 }
 
 /* The nearest plane is In2.Cu, and In1.Cu has a trace of another net beneath a part of SIG. */
-static void test_between(void)
+static void test_between(uint32_t item)
 {
     CpFieldTrace high = outer(350 * UM, 0, 0);
     high.lower[1] = (CpFieldLayer){17500, 4.5};
@@ -533,38 +762,36 @@ static void test_between(void)
     high.lower_count = 3U;
     high.frequency_high_hz = 4e9;
     const double alone = ohm_of(high);
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In2.Cu", most, NULL, 0U);
     mt_track("In1.Cu", at_um(20500, 10000), at_um(20500, 30000), 200 * UM, "OTHER");
     CHECK(mt_open(), "open with a trace across SIG");
-    const uint32_t item = single_rule(100, 140);
     expect_ohm(item, (Expected){alone, alone, 0.06}, __LINE__);
     /* The upper end of the band is not valid, so the error has a part for this. */
-    CHECK(mt_judge(item)->measured.error > calculator_error(high) / 2 * 3, "a larger error");
+    CHECK(mt_judge_only(item)->measured.error > calculator_error(high) / 2 * 3, "a larger error");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In2.Cu", most, NULL, 0U);
     mt_track("In1.Cu", at_um(20000, 20000), at_um(30000, 20000), 200 * UM, "OTHER");
     CHECK(mt_open(), "open with a trace along SIG");
-    CHECK(mt_judge(item)->measured.skipped > 18U, "10 mm have no value");
+    CHECK(mt_judge_only(item)->measured.skipped > 18U, "10 mm have no value");
     CHECK(mt_note_has(item, "other copper is between the trace and its plane."), "the note");
 }
 
 /* An opening at two heights on each side of the trace, one after the other. */
-static void test_edges(void)
+static void test_edges(uint32_t item)
 {
     const CpBoardBox both[2] = {{{15 * MM, 18 * MM}, {45 * MM, 19425 * UM}},
                                 {{15 * MM, 20575 * UM}, {45 * MM, 22 * MM}}};
     const CpBoardBox complete[2] = {{{5 * MM, 18 * MM}, {55 * MM, 19425 * UM}},
                                     {{5 * MM, 20575 * UM}, {55 * MM, 22 * MM}}};
     const double alone = ohm_of(outer(350 * UM, 0, 0));
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, both, 1U);
     CHECK(mt_open(), "open with one opening");
-    const uint32_t item = single_rule(45, 55);
-    const int64_t one = mt_judge(item)->measured.error;
+    const int64_t one = mt_judge_only(item)->measured.error;
     expect_ohm(item, (Expected){alone, alone * 1.013, 0.05}, __LINE__);
     mt_again();
     straight(350 * UM);
@@ -572,18 +799,37 @@ static void test_edges(void)
     CHECK(mt_open(), "open with two openings");
     /* A separate calculation with line charges gives 4.5 % more impedance. */
     expect_ohm(item, (Expected){alone, alone * 1.045, 0.05}, __LINE__);
-    CHECK(mt_judge(item)->measured.error > one + OHM / 2, "two edges have a larger error");
-    CHECK(mt_judge(item)->measured.skipped == 0U, "a valid part");
+    CHECK(mt_judge_only(item)->measured.error > one + OHM / 2, "two edges have a larger error");
+    CHECK(mt_judge_only(item)->measured.skipped == 0U, "a valid part");
     mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, complete, 2U);
     CHECK(mt_open(), "open with openings along the complete trace");
-    CHECK(mt_judge(item)->measured.low == mt_judge(item)->measured.high, "one cross-section");
+    CHECK(mt_answer(item)->value.low == mt_answer(item)->value.high, "one cross-section");
     expect_ohm(item, (Expected){alone * 1.045, alone * 1.045, 0.05}, __LINE__);
 }
 
+/* The edge of the far plane has a smaller effect than that of the near one: it is 0.4 % for 1.5
+ * heights here. */
+static void test_far_edge(uint32_t item)
+{
+    const CpBoardBox pads[2] = {{{8 * MM, 19 * MM}, {11300 * UM, 21 * MM}},
+                                {{48700 * UM, 19 * MM}, {52 * MM, 21 * MM}}};
+    const CpBoardBox beside = {{5 * MM, 21675 * UM}, {55 * MM, 30 * MM}};
+    int64_t highest[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        inner_board(i == 1 ? &beside : NULL);
+        mt_plane("GND", "F.Cu", most, pads, 2U);
+        CHECK(mt_open(), "open with an edge of the far plane");
+        highest[i] = mt_answer(item)->value.high + mt_answer(item)->value.error;
+    }
+    const double part = (double)(highest[1] - highest[0]) / (double)highest[0];
+    CHECK(part > 0.003 && part < 0.005, "the edge has an effect");
+}
+
 /* A trace of another net on the free side of an inner trace. */
-static void test_close_copper(void)
+static void test_close_copper(uint32_t item)
 {
     CpFieldTrace free = inner(150 * UM, 0);
     free.lower[0] = (CpFieldLayer){200 * UM, 4.4};
@@ -594,15 +840,13 @@ static void test_close_copper(void)
     CpFieldTrace covered = inner(150 * UM, 0);
     const double alone = ohm_of(free);
     const double both = ohm_of(covered);
-    mt_board();
+    mt_again();
     ends();
     mt_via("V1", at_um(10800, 20000), "SIG");
     mt_via("V2", at_um(49200, 20000), "SIG");
     mt_track("In1.Cu", at_um(10800, 20000), at_um(49200, 20000), 150 * UM, "SIG");
     mt_plane("GND", "F.Cu", most, &(CpBoardBox){{8 * MM, 19 * MM}, {11300 * UM, 21 * MM}}, 1U);
     CHECK(mt_open(), "open with one plane");
-    const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_SINGLE, "S:=SIG R:=GND", 50 * OHM,
-                                        80 * OHM);
     expect_near(item, alone, alone, __LINE__);
     mt_again();
     ends();
@@ -616,41 +860,54 @@ static void test_close_copper(void)
 }
 
 /* The calculator is for lengths to 10 mm. */
-static void test_model_range(void)
+static void test_model_range(uint32_t item)
 {
-    mt_board();
+    mt_again();
     ends();
     mt_track("F.Cu", at_um(10800, 20000), at_um(15000, 20000), 350 * UM, "SIG");
     mt_track("F.Cu", at_um(15000, 20000), at_um(45000, 20000), 11 * MM, "SIG");
     mt_track("F.Cu", at_um(45000, 20000), at_um(49200, 20000), 350 * UM, "SIG");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with a very wide part");
-    const uint32_t item = single_rule(45, 55);
     const double ohm = ohm_of(outer(350 * UM, 0, 0));
     expect_near(item, ohm, ohm, __LINE__);
-    CHECK(mt_judge(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
     CHECK(mt_note_has(item, "30 mm of SIG have no value: the cross-section is outside the range"),
           "the note");
 }
 
+/* Copper of another net that almost touches the trace has no result, but the rest of the trace has
+ * one. */
+static void test_touch(uint32_t item)
+{
+    const double ohm = ohm_of(outer(350 * UM, 0, 0));
+    mt_again();
+    straight(350 * UM);
+    mt_plane("GND", "In1.Cu", most, NULL, 0U);
+    filled("F.Cu", (CpBoardBox){at_um(20000, 20178), at_um(23000, 21000)});
+    CHECK(mt_open(), "open with copper that almost touches");
+    expect_near(item, ohm, ohm, __LINE__);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
+    CHECK(mt_judge_only(item)->measured.skipped >= 5U, "3 mm have no value");
+}
+
 /* ---- Boards that are not complete ------------------------------------------------------------ */
 
-static void test_not_known(void)
+static void test_not_known(uint32_t item)
 {
-    mt_board();
+    mt_again();
     straight(350 * UM);
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     mt_plane("SIG", "F.Cu", (CpBoardBox){{30 * MM, 19 * MM}, {33 * MM, 21 * MM}}, NULL, 0U);
     CHECK(mt_open(), "open with a zone on the trace");
-    const uint32_t item = single_rule(45, 55);
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "the zone has no width");
+    CHECK(mt_judge_only(item)->state == CP_OBL_NOT_CHECKED, "the zone has no width");
     CHECK(mt_note_has(item, "without a middle line"), "the note");
     mt_again();
     ends();
     mt_track("F.Cu", at_um(10800, 20000), at_um(30000, 20000), 350 * UM, "SIG");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with a trace that is not complete");
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "not completely routed");
+    CHECK(mt_judge_only(item)->state == CP_OBL_NOT_CHECKED, "not completely routed");
     CHECK(mt_note_has(item, "not completely routed"), "the note of the route");
     mt_again();
     straight(350 * UM);
@@ -658,7 +915,7 @@ static void test_not_known(void)
            "(connect_pads (clearance 0.2)) (min_thickness 0.2)\n"
            "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79))))\n");
     CHECK(mt_open(), "open with a zone that is not filled");
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "not filled");
+    CHECK(mt_judge_only(item)->state == CP_OBL_NOT_CHECKED, "not filled");
     CHECK(mt_answer(item)->value.incomplete, "incomplete");
 }
 
@@ -677,13 +934,12 @@ static void two_layers(const char *setup)
     mt_plane("GND", "B.Cu", most, NULL, 0U);
 }
 
-static void test_stackup(void)
+static void test_stackup(uint32_t item)
 {
-    mt_board();
+    mt_again();
     two_layers("");
     CHECK(mt_open(), "open without a stackup");
-    const uint32_t item = single_rule(45, 55);
-    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED && !mt_answer(item)->value.has_value,
+    CHECK(mt_judge_only(item)->state == CP_OBL_NOT_CHECKED && !mt_answer(item)->value.has_value,
           "no value without a stackup");
     CHECK(mt_note_has(item, "The board file has no stackup"), "the note");
     two_layers("(setup (stackup (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n"
@@ -710,7 +966,7 @@ static void test_stackup(void)
 
 /* The space between a trace and its plane has the thickness of the copper layer between them, which
  * is large here. The mask has no permittivity in the file, so its effect is a part of the error. */
-static void test_thick_layers(void)
+static void test_thick_layers(uint32_t item)
 {
     CpFieldTrace trace = outer(350 * UM, 0, 0);
     trace.lower[0] = (CpFieldLayer){305 * UM, 4.4};
@@ -718,15 +974,14 @@ static void test_thick_layers(void)
     const double low = ohm_of(trace);
     trace.coat.permittivity = 3.0;
     const double high = ohm_of(trace);
-    mt_board();
+    mt_again();
     four_layers((Build){0.06, {0.1, 0.1, 1.0}, 0.105, 4.4});
     straight(350 * UM);
     mt_plane("GND", "In2.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 80);
     CHECK(high > 1.01 * low, "the mask has an effect");
     expect_near(item, (low + high) / 2.0, (low + high) / 2.0, __LINE__);
-    CHECK(mt_judge(item)->measured.error > (int64_t)((high - low) / 2.0 * (double)OHM) + OHM / 4,
+    CHECK(mt_answer(item)->value.error > (int64_t)((high - low) / 2.0 * (double)OHM) + OHM / 4,
           "the error has the mask and the calculation");
     /* The resin beside the copper of In1 comes from the material above it or below it. */
     mt_again();
@@ -748,9 +1003,9 @@ static void test_thick_layers(void)
 }
 
 /* An arc has the same cross-section as a straight track, and a track in a pad has none. */
-static void test_arc_and_pad(void)
+static void test_arc_and_pad(uint32_t item)
 {
-    mt_board();
+    mt_again();
     ends();
     mt_track("F.Cu", at_um(10700, 20000), at_um(10900, 20000), 800 * UM, "SIG");
     mt_track("F.Cu", at_um(10800, 20000), at_um(20000, 20000), 350 * UM, "SIG");
@@ -759,7 +1014,6 @@ static void test_arc_and_pad(void)
     mt_track("F.Cu", at_um(40000, 20000), at_um(49200, 20000), 350 * UM, "SIG");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = single_rule(45, 55);
     const double ohm = ohm_of(outer(350 * UM, 0, 0));
     expect_near(item, ohm, ohm, __LINE__);
 }
@@ -789,20 +1043,19 @@ static void pair_board(int32_t gap, int32_t width)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
 }
 
-static void test_pair(void)
+static void test_pair(uint32_t item)
 {
-    mt_board();
+    mt_again();
     pair_board(400 * UM, 200 * UM);
     CHECK(mt_open(), "open");
-    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
     const double loose = ohm_of(outer(200 * UM, 400 * UM, 0));
     expect_near(item, loose, loose, __LINE__);
-    CHECK(mt_judge(item)->state == CP_OBL_FAIL, "the gap is too large");
+    CHECK(mt_judge_only(item)->state == CP_OBL_FAIL, "the gap is too large");
     CHECK(mt_note_has(item, "ohm on F.Cu: the trace is 0.2 mm wide and 0.2 mm from In1.Cu, with a "
                             "gap of 0.4 mm. This is for"), "the note");
     CHECK(mt_place_near(item, (CpBoardPoint){15250 * UM, SIGNAL_Y}, 300 * UM),
           "the middle of the pair");
-    CHECK(mt_judge(item)->measured.examined == 60U, "only the parallel part of 30 mm");
+    CHECK(mt_judge_only(item)->measured.examined == 60U, "only the parallel part of 30 mm");
     mt_again();
     pair_board(150 * UM, 200 * UM);
     CHECK(mt_open(), "open with a smaller gap");
@@ -813,12 +1066,11 @@ static void test_pair(void)
 }
 
 /* Two widths: the result is between that of two narrow and of two wide traces. */
-static void test_pair_widths(void)
+static void test_pair_widths(uint32_t item)
 {
-    mt_board();
+    mt_again();
     pair_board(150 * UM, 260 * UM);
     CHECK(mt_open(), "open");
-    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
     /* The gap is 0.03 mm smaller, because the wide trace has the same middle line. */
     expect_ohm(item, (Expected){ohm_of(outer(260 * UM, 120 * UM, 0)),
                                 ohm_of(outer(200 * UM, 120 * UM, 0)), 0.12}, __LINE__);
@@ -847,15 +1099,14 @@ static void pitch_board(bool bend)
     mt_track("F.Cu", at_um(49000, 20175), at_um(50000, 20800), 200 * UM, "D+");
 }
 
-static void test_pitch(void)
+static void test_pitch(uint32_t item)
 {
-    mt_board();
+    mt_again();
     pitch_board(true);
     CHECK(mt_open(), "open");
-    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
     const double tight = ohm_of(outer(200 * UM, 150 * UM, 0));
     expect_near(item, tight, tight, __LINE__);
-    CHECK(mt_judge(item)->measured.examined == 66U, "33 mm without the start");
+    CHECK(mt_judge_only(item)->measured.examined == 66U, "33 mm without the start");
     mt_again();
     pitch_board(false);
     CHECK(mt_open(), "open with only the straight part from the pads");
@@ -866,11 +1117,11 @@ static void test_pitch(void)
 /* Without a second trace beside the first one, there is no pair. */
 static void test_no_pair(void)
 {
-    mt_board();
+    mt_again();
     pair_board(150 * UM, 200 * UM);
     CHECK(mt_open(), "open");
     const uint32_t item = pair_rule("S:=D+ R:=GND", 90, 110);
-    mt_expect_reason(item, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_NOTHING_EXAMINED, "nothing examined");
     CHECK(mt_answer(item)->value.incomplete, "one net is no pair");
     CHECK(mt_note_has(item, "does not name the net beside D+"), "the note");
     mt_again();
@@ -882,7 +1133,7 @@ static void test_no_pair(void)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with traces at an angle");
     const uint32_t both = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
-    mt_expect_reason(both, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
+    CHECK(mt_judge_only(both)->reason == CP_OBL_REASON_NOTHING_EXAMINED, "no parallel part");
     CHECK(mt_note_has(both, "The two traces are parallel on no layer."), "the note without");
 }
 
@@ -891,14 +1142,14 @@ static void test_series(void)
 {
     static const char *const nets[2][2] = {{"A-", "B-"}, {"A+", "B+"}};
     static const char *const parts[2] = {"C1", "C2"};
-    mt_board();
+    mt_again();
     mt_two_pads("U1", "PHY", (CpBoardPoint){10 * MM, SIGNAL_Y}, 270, "A-", "A+");
     mt_two_pads("J1", "USB", (CpBoardPoint){70 * MM, SIGNAL_Y}, 270, "B-", "B+");
     for (int i = 0; i < 2; ++i) {
         const int32_t sign = i == 0 ? -1 : 1;
         const int32_t middle = SIGNAL_Y + sign * 175 * UM;
         const int32_t pad = SIGNAL_Y + sign * 800 * UM;
-        const int32_t second = SIGNAL_Y + sign * 200 * UM;
+        const int32_t second = SIGNAL_Y + sign * 300 * UM;
         mt_two_pads(parts[i], "100n", (CpBoardPoint){40 * MM, pad}, 0, nets[i][0], nets[i][1]);
         mt_track("F.Cu", (CpBoardPoint){10 * MM, pad}, (CpBoardPoint){12 * MM, middle}, 200 * UM,
                  nets[i][0]);
@@ -916,15 +1167,15 @@ static void test_series(void)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
     const uint32_t item = pair_rule("S1:=A- S1:=B- S2:=A+ S2:=B+ R:=GND", 90, 110);
-    expect_near(item, ohm_of(outer(200 * UM, 150 * UM, 0)), ohm_of(outer(200 * UM, 200 * UM, 0)),
+    expect_near(item, ohm_of(outer(200 * UM, 150 * UM, 0)), ohm_of(outer(200 * UM, 400 * UM, 0)),
                 __LINE__);
-    CHECK(mt_judge(item)->measured.examined == 100U, "25 mm on each side of the capacitors");
+    CHECK(mt_judge_only(item)->measured.examined == 100U, "25 mm on each side of the capacitors");
 }
 
 /* Two arcs with the same middle are parallel. */
-static void test_pair_arcs(void)
+static void test_pair_arcs(uint32_t item)
 {
-    mt_board();
+    mt_again();
     mt_two_pads("U1", "PHY", (CpBoardPoint){20 * MM, SIGNAL_Y}, 0, "D-", "D+");
     mt_two_pads("J1", "USB", (CpBoardPoint){40 * MM, SIGNAL_Y}, 180, "D-", "D+");
     mt_track("F.Cu", at_um(19200, 20000), at_um(19825, 25000), 200 * UM, "D-");
@@ -937,11 +1188,10 @@ static void test_pair_arcs(void)
     mt_track("F.Cu", at_um(39825, 25000), at_um(39200, 20000), 200 * UM, "D+");
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open");
-    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
     const double tight = ohm_of(outer(200 * UM, 150 * UM, 0));
     expect_near(item, tight, tight, __LINE__);
-    CHECK(mt_judge(item)->measured.examined >= 61U && mt_judge(item)->measured.examined <= 65U,
-          "the arcs of 31 mm");
+    const size_t examined = mt_judge_only(item)->measured.examined;
+    CHECK(examined >= 61U && examined <= 65U, "the arcs of 31 mm");
     /* The arcs have a radius of 1 and 1.35 mm, so their straight parts have larger angles. */
     mt_again();
     mt_two_pads("U1", "PHY", (CpBoardPoint){20 * MM, SIGNAL_Y}, 0, "D-", "D+");
@@ -953,7 +1203,157 @@ static void test_pair_arcs(void)
     mt_plane("GND", "In1.Cu", most, NULL, 0U);
     CHECK(mt_open(), "open with small arcs");
     expect_near(item, tight, tight, __LINE__);
-    CHECK(mt_judge(item)->measured.examined == 9U, "the outer arc of 4.24 mm");
+    CHECK(mt_judge_only(item)->measured.examined == 9U, "the outer arc of 4.24 mm");
+}
+
+/* ---- The places of a pair ------------------------------------------------------------------ */
+
+/* D- and D+ on F.Cu, with a gap of 0.15 mm at the start and at the end. Between them they have two
+ * bends of 90 or 45 degrees. The jog is in micrometres. */
+static void bent_pair(int32_t jog, bool square)
+{
+    const int32_t slant = square ? 0 : jog * UM;
+    /* 0.175 mm for 90 degrees, and 0.175 mm times the tangent of 22.5 degrees. */
+    const int32_t cut = square ? 175000 : 72487;
+    const int32_t top = 19825 * UM;
+    const int32_t low = 20175 * UM;
+    const int32_t end = jog * UM;
+    const CpBoardPoint one[] = {{10 * MM, 19200 * UM}, {15 * MM, top}, {30 * MM + cut, top},
+                                {30 * MM + slant + cut, top + end}, {45 * MM + slant, top + end},
+                                {50 * MM, 19200 * UM + end}};
+    const CpBoardPoint two[] = {{10 * MM, 20800 * UM}, {15 * MM, low}, {30 * MM - cut, low},
+                                {30 * MM + slant - cut, low + end}, {45 * MM + slant, low + end},
+                                {50 * MM, 20800 * UM + end}};
+    mt_two_pads("U1", "PHY", at_um(10000, 20000), 270, "D-", "D+");
+    mt_two_pads("J1", "USB", at_um(50000, 20000 + jog), 270, "D-", "D+");
+    for (int i = 0; i < 5; ++i) {
+        mt_track("F.Cu", one[i], one[i + 1], 200 * UM, "D-");
+        mt_track("F.Cu", two[i], two[i + 1], 200 * UM, "D+");
+    }
+    mt_plane("GND", "In1.Cu", most, NULL, 0U);
+}
+
+/* The impedance is for the same places as pair.gap. At a bend, a part of one trace is parallel to
+ * the part of the other one behind the bend, which is far away. */
+static void test_bends(uint32_t item)
+{
+    static const int32_t jogs[] = {1500, 4000};
+    const uint32_t gap = mt_obligation(CP_OBL_PAIR_GAP, "S:=D+ S:=D-", 100 * UM, 200 * UM);
+    const double tight = ohm_of(outer(200 * UM, 150 * UM, 0));
+    for (int i = 0; i < 4; ++i) {
+        mt_again();
+        bent_pair(jogs[i / 2], (bool)(i % 2 == 0));
+        CHECK(mt_open(), "open a pair with bends");
+        CHECK(mt_judge_only(gap)->measured.high <= 151 * UM, "the gap is the same everywhere");
+        expect_near(item, tight, tight, __LINE__);
+        CHECK(mt_judge_only(item)->state == CP_OBL_PASS, "the pair is good");
+    }
+}
+
+/* A pair with a gap of 0.15 mm, and with a larger gap for a part of its length. */
+static void spread_pair(int32_t gap, int32_t length)
+{
+    const int32_t half = (gap + 200) / 2;
+    const int32_t end = 28000 + length;
+    const CpBoardPoint one[] = {at_um(10000, 19200), at_um(12000, 19825), at_um(22000, 19825),
+                                at_um(28000, 20000 - half), at_um(end, 20000 - half),
+                                at_um(end + 3000, 19825), at_um(48000, 19825), at_um(50000, 19200)};
+    mt_two_pads("U1", "PHY", at_um(10000, 20000), 270, "D-", "D+");
+    mt_two_pads("J1", "USB", at_um(50000, 20000), 270, "D-", "D+");
+    for (int i = 0; i < 7; ++i) {
+        const CpBoardPoint two[2] = {{one[i].x, 40 * MM - one[i].y},
+                                     {one[i + 1].x, 40 * MM - one[i + 1].y}};
+        mt_track("F.Cu", one[i], one[i + 1], 200 * UM, "D-");
+        mt_track("F.Cu", two[0], two[1], 200 * UM, "D+");
+    }
+    mt_plane("GND", "In1.Cu", most, NULL, 0U);
+}
+
+/* With 3 mm, only the common impedance is outside the range of the calculator. With 12 mm there is
+ * no result for this part, and the rest of the pair has one. */
+static void test_wide_part(uint32_t item)
+{
+    const double tight = ohm_of(outer(200 * UM, 150 * UM, 0));
+    mt_again();
+    spread_pair(3000, 6000);
+    CHECK(mt_open(), "open with a part with a large gap");
+    expect_near(item, tight, ohm_of(outer(200 * UM, 3 * MM, 0)), __LINE__);
+    CHECK(mt_judge_only(item)->state == CP_OBL_FAIL, "the gap is too large");
+    mt_again();
+    spread_pair(12000, 13000);
+    CHECK(mt_open(), "open with a very large gap");
+    expect_near(item, tight, tight, __LINE__);
+    CHECK(mt_judge_only(item)->reason == CP_OBL_REASON_INCOMPLETE, "a part has no value");
+    CHECK(mt_note_has(item, "13 mm of D- have no value: the cross-section is outside the range"),
+          "the note");
+}
+
+/* A pair with resistors and capacitors in series. Its nets have no names of a pair. The first two
+ * sections are straight from pad to pad, with the pitch of the pads. */
+static void three_sections(void)
+{
+    static const char *const nets[2][3] = {{"A1", "B1", "E1"}, {"A2", "B2", "E2"}};
+    static const char *const parts[2][2] = {{"R1", "C1"}, {"R2", "C2"}};
+    mt_two_pads("U1", "PHY", at_um(10000, 20000), 270, "A1", "A2");
+    mt_two_pads("J1", "USB", at_um(60000, 20000), 270, "E1", "E2");
+    for (int i = 0; i < 2; ++i) {
+        const int32_t pad = i == 0 ? 19200 : 20800;
+        const int32_t near = i == 0 ? 19825 : 20175;
+        mt_two_pads(parts[i][0], "22", at_um(20000, pad), 0, nets[i][0], nets[i][1]);
+        mt_two_pads(parts[i][1], "100n", at_um(30000, pad), 0, nets[i][1], nets[i][2]);
+        mt_track("F.Cu", at_um(10000, pad), at_um(19200, pad), 200 * UM, nets[i][0]);
+        mt_track("F.Cu", at_um(20800, pad), at_um(29200, pad), 200 * UM, nets[i][1]);
+        mt_track("F.Cu", at_um(30800, pad), at_um(33000, near), 200 * UM, nets[i][2]);
+        mt_track("F.Cu", at_um(33000, near), at_um(57000, near), 200 * UM, nets[i][2]);
+        mt_track("F.Cu", at_um(57000, near), at_um(60000, pad), 200 * UM, nets[i][2]);
+    }
+    mt_plane("GND", "In1.Cu", most, NULL, 0U);
+}
+
+static void test_three_sections(void)
+{
+    mt_again();
+    three_sections();
+    CHECK(mt_open(), "open a pair with two parts in series on each line");
+    const uint32_t item = pair_rule("S1:=A1 S1:=B1 S1:=E1 S2:=A2 S2:=B2 S2:=E2 R:=GND", 90, 110);
+    expect_near(item, ohm_of(outer(200 * UM, 150 * UM, 0)), ohm_of(outer(200 * UM, 1400 * UM, 0)),
+                __LINE__);
+    CHECK(!mt_answer(item)->value.incomplete, "each net has the other one");
+    CHECK(mt_answer(item)->value.examined == 80U, "all three sections");
+}
+
+/* The pair of this trace is one of the three sections. */
+static bool has_partner(const CpMeasureTrace *trace)
+{
+    static const char *const nets[3][2] = {{"A1", "A2"}, {"B1", "B2"}, {"E1", "E2"}};
+    bool good = false;
+    for (int n = 0; n < 3; ++n) {
+        const uint32_t one = mt_net(nets[n][0]);
+        const uint32_t two = mt_net(nets[n][1]);
+        good = (bool)(good || ((trace->net == one || trace->net == two)
+                               && trace->pair[0] == (one < two ? one : two)
+                               && trace->pair[1] == (one < two ? two : one)));
+    }
+    return good;
+}
+
+/* Each net has the net of the other line that is beside it, for each order of the objects. */
+static void test_partners(void)
+{
+    static const char *const orders[] = {
+        "S1:=A1 S1:=B1 S1:=E1 S2:=A2 S2:=B2 S2:=E2", "S2:=E2 S2:=B2 S1:=A1 S1:=B1 S2:=A2 S1:=E1",
+        "S1:=B1 S2:=B2 S1:=E1 S2:=E2 S2:=A2 S1:=A1", "S1:=B1 S2:=E2 S2:=A2 S2:=B2 S1:=E1 S1:=A1"};
+    mt_again();
+    three_sections();
+    CHECK(mt_open(), "open the same pair");
+    for (size_t i = 0U; i < sizeof orders / sizeof orders[0]; ++i) {
+        CpMeasureTraces traces;
+        const uint32_t item = mt_obligation(CP_OBL_PAIR_GAP, orders[i], -1, MM);
+        CHECK(cp_measure_traces(mt_work(item), &traces) && traces.count == 6U, "the traces");
+        for (uint32_t k = 0U; k < traces.count; ++k) {
+            CHECK(has_partner(&traces.list[k]), "the net beside it");
+        }
+    }
 }
 
 /* ---- The width -------------------------------------------------------------------------- */
@@ -1048,6 +1448,78 @@ static void test_width_prediction(void)
     }
 }
 
+/* Two nets, each with a neck of three tracks. The two necks are beside each other. */
+static void necks(int32_t apart, int32_t wide, int32_t narrow, bool layers)
+{
+    static const char *const nets[2] = {"D+", "D-"};
+    for (int32_t i = 0; i < 2; ++i) {
+        const int32_t far = i == 0 ? 18000 : 26000;
+        const int32_t near = i == 0 ? 22000 - apart : 22000;
+        const char *layer = i == 1 && layers ? "B.Cu" : "F.Cu";
+        const CpBoardPoint at[] = {at_um(10800, far), at_um(18000, far), at_um(20000, near),
+                                   at_um(40000, near), at_um(42000, far), at_um(49200, far)};
+        for (size_t k = 0U; k < 5U; ++k) {
+            mt_track(layer, at[k], at[k + 1U], k == 0U || k == 4U ? wide : narrow, nets[i]);
+        }
+    }
+}
+
+/* All tracks of one fix keep 0.2 mm to each other, not only to the copper of now. */
+static void test_width_of_two_nets(void)
+{
+    static const int32_t apart[] = {550, 599, 600, 700};
+    for (size_t i = 0U; i < 4U; ++i) {
+        mt_board();
+        necks(apart[i], 400 * UM, 200 * UM, false);
+        CHECK(mt_open(), "open two necks beside each other");
+        const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=D+ S:=D-", 350 * UM,
+                                            450 * UM);
+        CHECK(mt_judge(item)->state == CP_OBL_FAIL, "the necks are too thin");
+        CHECK((mt_fix(item)[0] != '\0') == (apart[i] >= 600), "0.2 mm between the wider tracks");
+        const uint32_t one = mt_obligation(CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=D+", 350 * UM,
+                                           450 * UM);
+        CHECK(mt_fix(one)[0] != '\0', "only one of them has space");
+    }
+    mt_again();
+    necks(650, 700 * UM, 100 * UM, false);
+    CHECK(mt_open(), "open two thin necks");
+    const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=D+ S:=D-", 650 * UM,
+                                        750 * UM);
+    CHECK(mt_fix(item)[0] == '\0', "the wider tracks would touch");
+    mt_again();
+    necks(650, 700 * UM, 100 * UM, true);
+    CHECK(mt_open(), "open the necks on two layers");
+    CHECK(mt_fix(item)[0] != '\0', "one neck can be above the other one");
+}
+
+/* A narrower track must not lose a track, a via or other copper that is only in the part that goes
+ * away. */
+static void test_width_that_connects(void)
+{
+    static const char *const others[] = {
+        "(segment (start 30 20.35) (end 30 30) (width 0.35) (layer \"F.Cu\")",
+        "(segment (start 30 20.1) (end 30 30) (width 0.35) (layer \"F.Cu\")",
+        "(segment (start 20 20) (end 21 20.4) (width 0.35) (layer \"F.Cu\") (net \"SIG\"))"
+        "(segment (start 21 20.4) (end 30 30) (width 0.35) (layer \"F.Cu\")",
+        "(via (at 30 20.9) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")",
+        "(via (at 30 20.45) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")",
+        "(via (at 30 20.48) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")",
+        "(gr_poly (pts (xy 30 20.4) (xy 31 20.4) (xy 31 23) (xy 30 23)) (stroke (width 0))"
+        " (fill solid) (layer \"F.Cu\")",
+        "(gr_poly (pts (xy 30 20.1) (xy 31 20.1) (xy 31 23) (xy 30 23)) (stroke (width 0))"
+        " (fill solid) (layer \"F.Cu\")"};
+    static const bool stays[] = {false, true, true, true, true, false, false, true};
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        mt_board();
+        width_board(1000 * UM, false);
+        mt_add("%s (net \"SIG\") (uuid more))\n", others[i]);
+        CHECK(mt_open(), "open a wide track with other copper of its net");
+        const uint32_t item = mt_obligation(CP_OBL_IMPEDANCE_TRACE_WIDTH, "S:=SIG", 310 * UM,
+                                            420 * UM);
+        CHECK((mt_fix(item)[0] != '\0') == stays[i], "the fix keeps the other copper");
+    }
+}
+
 /* What the width does not know. */
 static void test_width_limits(void)
 {
@@ -1065,36 +1537,80 @@ static void test_width_limits(void)
     CHECK(mt_judge(gone)->reason == CP_OBL_REASON_OBJECT_MISSING, "a net that is not there");
 }
 
-void test_measure_impedance(void)
+/* The other tests keep the calculated impedances, so a wrong one could stay. Here each new
+ * measurement calculates them again. The corrected trace of these boards adds new
+ * cross-sections to the old ones. */
+static void test_without_store(void)
 {
-    test_outer();
-    test_two_layers();
-    test_ground_beside();
-    test_ground_without_via();
-    test_other_trace();
+    mt_forget_lines(true);
+    mt_board();
+    const uint32_t item = single_rule(45, 55);
+    test_outer(item);
+    test_two_layers(item);
+    mt_forget_lines(false);
+}
+
+/* The tests with the same obligation have one board, so that the measurement calculates each
+ * cross-section only one time. */
+static void test_single(void)
+{
+    mt_board();
+    const uint32_t item = single_rule(45, 55);
+    test_outer(item);
+    test_two_layers(item);
+    test_ground_beside(item);
+    test_ground_without_via(item);
+    test_far_vias(item);
+    test_other_trace(item);
     test_two_subjects();
-    test_closing_side();
-    test_mask();
-    test_short_copper();
-    test_inner();
-    test_broken_plane();
-    test_openings();
-    test_no_plane();
-    test_between();
-    test_edges();
-    test_close_copper();
-    test_model_range();
-    test_not_known();
-    test_stackup();
-    test_thick_layers();
-    test_arc_and_pad();
-    test_pair();
-    test_pair_widths();
-    test_pitch();
+    test_closing_side(item);
+    test_mask(item);
+    test_short_copper(item);
+    test_inner(item);
+    test_broken_plane(item);
+    test_inside(item);
+    test_beneath_itself(item);
+    test_length_of_effect(item);
+    test_branch(item);
+    test_text(item);
+    test_openings(item);
+    test_no_plane(item);
+    test_between(item);
+    test_edges(item);
+    test_far_edge(item);
+    test_close_copper(item);
+    test_model_range(item);
+    test_touch(item);
+    test_not_known(item);
+    test_stackup(item);
+    test_thick_layers(item);
+    test_arc_and_pad(item);
+}
+
+static void test_differential(void)
+{
+    mt_board();
+    const uint32_t item = pair_rule("S:=D+ S:=D- R:=GND", 90, 110);
+    test_pair(item);
+    test_pair_widths(item);
+    test_pitch(item);
     test_no_pair();
     test_series();
-    test_pair_arcs();
+    test_pair_arcs(item);
+    test_bends(item);
+    test_wide_part(item);
+    test_three_sections();
+    test_partners();
+}
+
+void test_measure_impedance(void)
+{
+    test_without_store();
+    test_single();
+    test_differential();
     test_width();
     test_width_prediction();
+    test_width_of_two_nets();
+    test_width_that_connects();
     test_width_limits();
 }

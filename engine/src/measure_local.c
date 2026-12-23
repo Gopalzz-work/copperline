@@ -398,18 +398,18 @@ static bool find_box(CpMeasure *m, const CpMeasureGroups *groups, CpBoardPoint a
 void cp_measure_reads_piece(CpMeasure *m, uint32_t net, CpBoardLayer layer, CpBoardPoint at)
 {
     const bool alone = m->alone;
+    const bool unchecked = m->unchecked;
     CpBoardBox box = {{0, 0}, {0, 0}};
     m->alone = true;
+    m->unchecked = true;
     const CpMeasureGroups *groups = groups_of(m, net, layer);
     const bool found = (bool)(groups != NULL && find_box(m, groups, at, &box));
     m->alone = alone;
-    if (found && (int64_t)box.max.x - box.min.x < (int64_t)LARGE
-        && (int64_t)box.max.y - box.min.y < (int64_t)LARGE) {
-        cp_measure_reads_area(m, cp_measure_layer_set(1U << layer),
-                              cp_measure_larger_box(box, (int64_t)BOX_MORE));
-        return;
-    }
-    cp_measure_reads_layer(m, net, layer);
+    m->unchecked = unchecked;
+    const bool small = (bool)(found && (int64_t)box.max.x - box.min.x < (int64_t)LARGE
+                              && (int64_t)box.max.y - box.min.y < (int64_t)LARGE);
+    box = small ? cp_measure_larger_box(box, (int64_t)BOX_MORE) : box;
+    cp_measure_reads_copper(m, net, cp_measure_layer_set(1U << layer), small ? &box : NULL);
 }
 
 void cp_measure_pieces_reset(CpMeasure *m)
@@ -417,6 +417,6 @@ void cp_measure_pieces_reset(CpMeasure *m)
     m->groups_count = 0U;
     m->piece_count = 0U;
     m->piece_item_count = 0U;
-    cp_measure_zero(m->groups_heads, sizeof m->groups_heads);
-    cp_measure_zero(m->piece_heads, sizeof m->piece_heads);
+    cp_measure_clear(m->groups_heads, sizeof m->groups_heads / sizeof m->groups_heads[0]);
+    cp_measure_clear(m->piece_heads, sizeof m->piece_heads / sizeof m->piece_heads[0]);
 }
