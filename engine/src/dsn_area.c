@@ -9,10 +9,15 @@ enum {
     TEXT_CAP = 4096
 };
 
-/* No letter of the KiCad font is wider than this part of the letter size, and no
- * line is higher. */
+/* Parts of the letter size in the KiCad font. No ASCII letter is wider than 1.34,
+ * and no other one is wider than 2.77. Half of a line is at least 0.85 for ASCII
+ * letters and 1.26 for all letters. */
 static const double LETTER_WIDTH = 1.5;
 static const double LINE_HEIGHT = 2.0;
+static const double HIGH_LINE = 2.6;
+/* The top of an italic letter moves by an eighth of its height, and a text with an
+ * inverted background has a margin of a ninth. */
+static const double SIDE_MARGIN = 0.25;
 
 /* ---- Zones ------------------------------------------------------------- */
 
@@ -96,36 +101,35 @@ static void add_drawing(CpDsnBuild *build, const CpBoardShape *shape)
     cp_dsn_graphic(build, &solid);
 }
 
-/* The number of letters in the longest line, and the number of lines. */
-static void measure_text(const char *text, uint32_t *letters, uint32_t *lines) // NOLINT(bugprone-easily-swappable-parameters)
+/* The size of a text. A letter that is not ASCII has the width of two letters. */
+typedef struct {
+    uint32_t letters;
+    uint32_t lines;
+    bool high;
+} TextSize;
+
+static TextSize measure_text(const char *text)
 {
     uint32_t count = 0U;
-    *letters = 0U;
-    *lines = 1U;
+    TextSize size = {0U, 1U, false};
     for (const char *at = text; *at != '\0'; ++at) {
         if (*at == '\n') {
             count = 0U;
-            ++*lines;
+            size.lines++;
         } else if (((unsigned char)*at & 0xC0U) != 0x80U) {
-            count++;
+            bool ascii = (bool)((unsigned char)*at < 0x80U);
+            size.high = (bool)(size.high || !ascii);
+            count += ascii ? 1U : 2U;
         }
-        *letters = count > *letters ? count : *letters;
+        size.letters = count > size.letters ? count : size.letters;
     }
+    return size;
 }
 
-/* The index has no outline of the letters. Close a box that contains the text for
- * each direction of the lines. */
-static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
+/* Copy the text. Refuse a text with a size that is not known. */
+static bool read_text(const CpDsnBuild *build, const CpBoardLabel *label, char text[TEXT_CAP])
 {
-    static const int32_t right[4] = {-1, 1, 1, -1};
-    static const int32_t down[4] = {-1, -1, 1, 1};
-    char text[TEXT_CAP];
-    uint32_t letters = 0U;
-    uint32_t lines = 0U;
-    if (label->layer >= build->index->copper_count || label->hidden) {
-        return true;
-    }
-    if (!cp_board_text_copy(build->index, label->text, text, sizeof text)
+    if (!cp_board_text_copy(build->index, label->text, text, (size_t)TEXT_CAP)
         || strstr(text, "${") != NULL) {
         return cp_dsn_refuse(build, "unsupported_board_copper",
             "A text on a copper layer is too long, or it has a variable.");
@@ -135,14 +139,36 @@ static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
         return cp_dsn_refuse(build, "unsupported_board_copper",
             "A text on a copper layer has a tab or its own line spacing.");
     }
-    measure_text(text, &letters, &lines);
-    if (letters == 0U) {
+    if (cp_dsn_has_list(build, &label->source, "face")) {
+        return cp_dsn_refuse(build, "unsupported_board_copper",
+            "A text on a copper layer has a font that is not the KiCad font.");
+    }
+    return true;
+}
+
+/* The index has no outline of the letters. Close a box that contains the text for
+ * each direction of the lines. */
+static bool add_text(CpDsnBuild *build, const CpBoardLabel *label)
+{
+    static const int32_t right[4] = {-1, 1, 1, -1};
+    static const int32_t down[4] = {-1, -1, 1, 1};
+    char text[TEXT_CAP];
+    if (label->layer >= build->index->copper_count || label->hidden) {
         return true;
     }
-    double wide = (double)letters * LETTER_WIDTH * (double)label->size.x;
-    double high = (double)lines * LINE_HEIGHT * (double)label->size.y;
+    if (!read_text(build, label, text)) {
+        return false;
+    }
+    const TextSize size = measure_text(text);
+    if (size.letters == 0U) {
+        return true;
+    }
+    double wide = (double)size.letters * LETTER_WIDTH * (double)label->size.x;
+    double line = size.high ? HIGH_LINE : LINE_HEIGHT;
+    double high = (double)size.lines * line * (double)label->size.y;
+    double side = (double)label->thickness + SIDE_MARGIN * (double)label->size.y;
     /* The position is in the middle of the text, or at one of its sides. */
-    wide = (label->left || label->right ? wide : wide / 2.0) + (double)label->thickness;
+    wide = (label->left || label->right ? wide : wide / 2.0) + side;
     high = (label->top || label->bottom ? high : high / 2.0) + (double)label->thickness;
     for (uint32_t i = 0U; i < 4U; ++i) {
         CpBoardPoint corner = {cp_dsn_whole((double)right[i] * wide),

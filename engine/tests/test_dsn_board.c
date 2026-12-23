@@ -51,6 +51,10 @@ static CpBoardIndex board_index;
 static CpDsnRules rules;
 static CpDsnBoard board;
 static CpError error;
+static CpSesItem board_items[ITEMS];
+static uint32_t board_order[ITEMS];
+static uint32_t board_open[ITEMS];
+static const CpSesWork board_work = {board_items, board_order, ITEMS, board_open, ITEMS};
 static int failures;
 
 static void check(bool ok, const char *label)
@@ -254,6 +258,15 @@ static void test_clearances(void)
         /* A slot without plating is an edge of the board. */
         {PAD("np_thru_hole oval (at 0 0) (size 3 1) (drill oval 3 1) (layers \"*.Cu\")"), -1,
          MM(0.5)},
+        /* The same with a ring of 0.2 mm. */
+        {PAD("np_thru_hole oval (at 0 0) (size 2.4 1.4) (drill oval 2 1) (layers \"*.Cu\")"),
+         MM(0.3), -1},
+        {PAD("thru_hole oval (at 0 0) (size 2.4 1.4) (drill oval 2 1) (layers \"*.Cu\")"), 0, -1},
+        /* The hole is 0.4 mm outside the copper, and it needs the clearance of the pad. */
+        {PAD("thru_hole rect (at 0 0) (size 1.6 1.2) (drill 1 (offset 0.5 0)) (clearance 0.8)"
+             " (layers \"*.Cu\")"), MM(1.2), -1},
+        {PART("20 10", "(clearance 0.8) (pad \"1\" thru_hole rect (at 0 0) (size 1.6 1.2)"
+              " (drill 1 (offset 0.5 0)) (layers \"*.Cu\"))"), MM(1.2), -1},
         /* The hole needs 0.25 mm. The ring is 0.05 mm and 0.02 mm, and then the hole
          * is 0.1 mm outside the copper. */
         {PAD("thru_hole circle (at 0 0) (size 1 1) (drill 0.9) (layers \"*.Cu\")"), 0, -1},
@@ -376,10 +389,11 @@ static void test_padstacks(void)
                " (layer \"B.Cu\" (size 0.9))) (net \"A\"))"
                "(via (at 12 9) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))"),
           "a via with three sizes");
-    check((bool)(board.job.via_count == 2U
-                 && board.job.via_types[board.job.vias[0].type].size == MM(1.1)
-                 && board.job.via_types[board.job.vias[1].type].size == MM(0.8)),
-          "the largest size of the via");
+    check((bool)(board.job.via_count == 1U && board.job.pad_count == 3U && board.kept_vias[0]
+                 && !board.kept_vias[1] && pad_has(2U, 0U, 9.39, 9) && !pad_has(2U, 0U, 9.41, 9)
+                 && pad_has(2U, 1U, 9.54, 9) && !pad_has(2U, 1U, 9.56, 9)
+                 && pad_has(2U, 3U, 9.44, 9) && !pad_has(2U, 3U, 9.46, 9)),
+          "each size of the via");
     /* A slot at 30 degrees: the ends are up on the right and down on the left. */
     check(make(OUTLINE PART("20 10 30", "(pad \"\" np_thru_hole oval (at 0 0 30) (size 3 1)"
                             " (drill oval 3 1) (layers \"*.Cu\"))")), "a turned slot");
@@ -774,11 +788,10 @@ static void test_texts(void)
                  && board.job.keepout_count == 0U), "a hidden text");
     check((bool)(make(OUTLINE COPPER_TEXT("ABC", "20 10", " (hide yes)"))
                  && board.job.keepout_count == 1U), "a text of the board");
-    /* The longest line gives the width, and a letter can have two bytes. */
+    /* The longest line gives the width. Other letters count as two ASCII letters. */
     static const char *const words[] = {
         OUTLINE COPPER_TEXT("ABC", "20 10", ""), OUTLINE COPPER_TEXT("A\\nABC", "20 10", ""),
-        OUTLINE COPPER_TEXT("ABC\\nA", "20 10", ""),
-        OUTLINE COPPER_TEXT("\xC3\x84\xC3\x96\xC3\x9C", "20 10", "")
+        OUTLINE COPPER_TEXT("ABC\\nA", "20 10", ""), OUTLINE COPPER_TEXT("A\xC3\x84", "20 10", "")
     };
     int32_t left = 0;
     for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
@@ -787,6 +800,22 @@ static void test_texts(void)
         check((bool)(i == 0U || x == left), words[i]);
         left = x;
     }
+    /* KiCad makes a line of 15.7 mm of this letter, and the other one is 1.25 mm high
+     * from its middle. */
+    check((bool)(make(OUTLINE COPPER_TEXT("\xE2\x89\xAB\xE2\x89\xAB\xE2\x89\xAB\xE2\x89\xAB"
+                                          "\xE2\x89\xAB\xE2\x89\xAB\xE2\x89\xAB\xE2\x89\xAB",
+                                          "20 10", ""))
+                 && areas_at(0U, 12.05, 10) == 1U && areas_at(0U, 27.95, 10) == 1U),
+          "a text with wide letters");
+    check((bool)(make(OUTLINE COPPER_TEXT("\xE1\xBA\xB2", "20 10", ""))
+                 && areas_at(0U, 20, 8.6) == 1U), "a text with a high letter");
+    /* KiCad puts the right side of this letter 1.17 mm from its middle. */
+    check((bool)(make(OUTLINE "(gr_text \"A\" (at 20 10) (layer \"F.Cu\" knockout) (effects (font"
+                      " (size 5 0.3) (thickness 0.05) (italic yes))))")
+                 && areas_at(0U, 21.1, 10) == 1U), "a high and narrow italic text");
+    expect_reason(OUTLINE "(gr_text \"W\" (at 20 10) (layer \"F.Cu\") (effects (font"
+                  " (face \"DejaVu Sans\") (size 1 1) (thickness 0.2))))",
+                  "unsupported_board_copper", "a text with an outline font");
     expect_reason(OUTLINE COPPER_TEXT("${REV}", "20 10", ""), "unsupported_board_copper",
                   "a text with a variable");
     expect_reason(OUTLINE COPPER_TEXT("A\tB", "20 10", ""), "unsupported_board_copper",
@@ -827,14 +856,10 @@ static void test_no_connection(void)
         {OUTLINE PADS("(zone_connect 0) (zone_connect 1)", "") POUR(""), 0U, 0U},
         {OUTLINE PADS("", "(zone_connect 2)") POUR(""), 0U, 0U}
     };
-    static CpSesItem items[ITEMS];
-    static uint32_t order[ITEMS];
-    static uint32_t open[ITEMS];
-    CpSesWork work = {items, order, ITEMS, open, ITEMS};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpSesResult result;
         check(make(cases[i].body), cases[i].body);
-        check(cp_ses_count(&board.job, &work, &result, &error), cases[i].body);
+        check(cp_ses_count(&board.job, &board_work, &result, &error), cases[i].body);
         check((bool)(board.left_out_zones == cases[i].left_out
                      && result.unrouted == cases[i].missing), cases[i].body);
     }
@@ -1062,6 +1087,111 @@ static void test_much_area(uint32_t tracks, bool accepted)
           "many tracks and areas");
 }
 
+/* The result of the router has only the size, drill and layers of a via. A via that
+ * has more stays, and it is a pad when its copper is not the same on all layers. */
+static void test_special_vias(void)
+{
+#define SPAN(kind, layers, more) "(via " kind " (at 9 9) (size 0.9) (drill 0.3) (layers " \
+    layers ") (net \"A\") " more ")"
+#define FULL "\"F.Cu\" \"B.Cu\""
+    static const struct {
+        const char *via;
+        bool kept;
+        bool pad;
+    } cases[] = {
+        {SPAN("", FULL, ""), false, false},
+        {SPAN("blind", "\"F.Cu\" \"In1.Cu\"", ""), false, false},
+        {SPAN("blind", "\"In2.Cu\" \"B.Cu\"", ""), false, false},
+        {SPAN("buried", "\"In1.Cu\" \"In2.Cu\"", ""), false, false},
+        {SPAN("blind", FULL, ""), true, false},
+        {SPAN("micro", "\"F.Cu\" \"In1.Cu\"", ""), true, false},
+        {SPAN("blind", "\"In1.Cu\" \"In2.Cu\"", ""), true, false},
+        {SPAN("buried", "\"F.Cu\" \"In1.Cu\"", ""), true, false},
+        {SPAN("", FULL, "(backdrill (size 0.6) (layers \"B.Cu\" \"In2.Cu\"))"), true, true},
+        {SPAN("", FULL, "(remove_unused_layers yes)"), true, true},
+        {SPAN("", FULL, "(remove_unused_layers yes) (keep_end_layers yes)"), true, true},
+        {SPAN("", FULL, "(remove_unused_layers yes) (start_end_only yes)"), true, true},
+        {SPAN("", FULL, "(padstack (mode front_inner_back) (layer \"Inner\" (size 0.9))"
+              " (layer \"B.Cu\" (size 0.5)))"), true, true}
+    };
+    char body[TEXT_CAP / 8];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(body, sizeof body, "%s%s", OUTLINE PAIR, cases[i].via);
+        check(make(body), cases[i].via);
+        check((bool)(board.kept_vias[0] == cases[i].kept
+                     && board.job.pad_count == (cases[i].pad ? 3U : 2U)
+                     && board.job.component_count == (cases[i].pad ? 2U : 1U)
+                     && board.job.via_count == (cases[i].pad ? 0U : 1U)
+                     && (cases[i].pad || board.job.vias[0].locked == cases[i].kept)),
+              cases[i].via);
+    }
+    /* The back drill has no copper, but a hole of 0.6 mm. */
+    check((bool)(make(OUTLINE PAIR SPAN("", FULL, "(backdrill (size 0.6)"
+                                        " (layers \"B.Cu\" \"In2.Cu\"))"))
+                 && pad_has(2U, 0U, 9.44, 9) && pad_has(2U, 1U, 9.44, 9)
+                 && !pad_has(2U, 2U, 9, 9) && !pad_has(2U, 3U, 9, 9)
+                 && areas_at(3U, 9.29, 9) == 1U && areas_at(3U, 9.31, 9) == 0U
+                 && areas_at(1U, 9, 9) == 0U && board.job.pads[2].net == 0U), "the back drill");
+    check((bool)(make(OUTLINE PAIR "(via (at 9 31) (size 0.9) (drill 0.3) (layers " FULL ")"
+                      " (net \"A\") (remove_unused_layers yes))")
+                 && board.uses[0] == CP_DSN_NET_PAD && board.kept_vias[0]
+                 && pad_has(2U, 0U, 9, 30.6)), "a special via over the edge");
+    check((bool)(make(OUTLINE PAIR "(via micro (at 9 31) (size 0.9) (drill 0.3)"
+                      " (layers \"F.Cu\" \"In1.Cu\") (net \"A\"))")
+                 && board.uses[0] == CP_DSN_NET_PAD && board.kept_vias[0]), "a far micro via");
+}
+
+/* The number of missing connections is that of the rules check of KiCad 10.0.9. */
+static void test_missing(void)
+{
+#define ENDS PART("5 5", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"A\"))" \
+        "(pad \"2\" thru_hole circle (at 10 0) (size 1 1) (drill 0.5) (layers \"*.Cu\") (net \"A\"))")
+#define FRONT "(segment (start 5 5) (end 10 5) (width 0.2) (locked yes) (layer \"F.Cu\") (net \"A\"))"
+#define BACK(start, layer) "(segment (start " start " 5) (end 15 5) (width 0.2) (locked yes)" \
+        " (layer \"" layer "\") (net \"A\"))"
+#define JOIN(more) "(via (at 10 5) (size 0.9) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (locked yes)" \
+        " (net \"A\") " more ")"
+#define STACK "(padstack (mode front_inner_back) (layer \"Inner\" (size 0.9))" \
+        " (layer \"B.Cu\" (size 0.5)))"
+#define UNUSED "(remove_unused_layers yes)"
+#define THROUGH "(pad \"2\" thru_hole circle (at 10 0) (size 2 2) (drill 0.6) (layers \"*.Cu\")" \
+        " (net \"A\") (remove_unused_layers yes))"
+    static const struct {
+        const char *copper;
+        uint32_t missing;
+    } cases[] = {
+        {ENDS, 1U}, {ENDS FRONT JOIN("") BACK("10", "B.Cu"), 0U},
+        {ENDS FRONT JOIN("") BACK("10.36", "B.Cu"), 0U},
+        /* The copper of the via is smaller on the last layer. */
+        {ENDS FRONT JOIN(STACK) BACK("10.36", "B.Cu"), 1U},
+        {ENDS FRONT JOIN(STACK) BACK("10.34", "B.Cu"), 0U},
+        {ENDS FRONT JOIN(STACK) BACK("10.36", "In1.Cu"), 0U},
+        /* KiCad removes this copper, because the track does not touch the hole. */
+        {ENDS FRONT JOIN(UNUSED) BACK("10.5", "In1.Cu"), 1U},
+        {ENDS FRONT JOIN(UNUSED) BACK("10.24", "In1.Cu"), 0U},
+        {ENDS FRONT JOIN("") BACK("10.5", "In1.Cu"), 0U},
+        {PART("5 5", "(pad \"1\" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers \"*.Cu\")"
+              " (net \"A\"))" THROUGH) "(segment (start 5 5) (end 14.2 5) (width 0.2) (locked yes)"
+              " (layer \"In1.Cu\") (net \"A\"))", 1U},
+        {PART("5 5", "(pad \"1\" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers \"*.Cu\")"
+              " (net \"A\"))" THROUGH) "(segment (start 5 5) (end 14.7 5) (width 0.2) (locked yes)"
+              " (layer \"In1.Cu\") (net \"A\"))", 0U},
+        /* A track or via that touches nothing is a missing connection too. */
+        {PAIR SEGMENT(5, 5, 35, 5, "(locked yes)"), 0U},
+        {PAIR SEGMENT(5, 5, 35, 5, "(locked yes)") SEGMENT(10, 20, 15, 20, "(locked yes)"), 1U},
+        {PAIR SEGMENT(5, 5, 35, 5, "(locked yes)") VIA("20 20", "(locked yes)"), 1U},
+        {PART("5 5", "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"A\"))")
+             SEGMENT(10, 20, 15, 20, "(locked yes)"), 1U}
+    };
+    char body[TEXT_CAP / 8];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpSesResult result = {0};
+        (void)snprintf(body, sizeof body, "%s%s", OUTLINE, cases[i].copper);
+        check((bool)(make(body) && cp_ses_count(&board.job, &board_work, &result, &error)
+                     && result.unrouted == cases[i].missing), cases[i].copper);
+    }
+}
+
 /* Each group is in the next one, and the last one is locked. */
 static void test_nested_groups(uint32_t groups, bool accepted)
 {
@@ -1217,6 +1347,18 @@ static void test_limits(void)
                  && cp_text_is(error.reason, "limit_exceeded")), "too much work for the lines");
     build.steps = 10U;
     check((bool)(cp_dsn_edges(&build) && build.steps == 1U), "sufficient work for the lines");
+    /* The search for an equal via type uses the work too. */
+    CpDsnViaType types[4] = {{0, {{0U, 0U}}}};
+    int32_t drills[4] = {0};
+    build.via_types = types;
+    build.drills = drills;
+    build.steps = 6U;
+    for (int32_t i = 1; i <= 4; ++i) {
+        const CpDsnViaType type = {i, {{3U, 0U}}};
+        check((bool)(cp_dsn_via_type(&build, type, 1) == (i < 4 ? (uint32_t)i - 1U : 0U)
+                     && build.via_type_count == (i < 4 ? (uint32_t)i : 3U)), "a new via type");
+    }
+    check(build.steps == 0U, "too much work for the via types");
     test_nested_groups(63U, true);
     test_nested_groups(70U, false);
 }
@@ -1301,6 +1443,10 @@ static void test_classes(void)
             check(board.job.keepouts[k].clearance == areas[i].clearance, areas[i].body);
         }
     }
+    /* The hole is 0.4 mm outside the copper, and it needs the clearance of the class. */
+    check((bool)(make(OUTLINE PAD("thru_hole rect (at 0 0) (size 1.6 1.2)"
+                                  " (drill 1 (offset 0.5 0)) (layers \"*.Cu\") (net \"B1\")"))
+                 && board.job.pads[0].clearance == MM(0.8)), "the hole of a pad in a net class");
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "a new project");
 }
 
@@ -1343,6 +1489,8 @@ int main(void)
     test_groups();
     test_kept();
     test_not_replaced();
+    test_special_vias();
+    test_missing();
     test_much_area(1U, true);
     test_much_area(700U, false);
     test_far_tracks();

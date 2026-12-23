@@ -118,7 +118,8 @@ static uint32_t find_class(CpDsnBuild *build, const CpDsnNetRule *rule, bool rou
         CpDsnViaType type = {rule->via_size, cp_dsn_all_layers(build)};
         wanted.via = cp_dsn_via_type(build, type, rule->via_drill);
     }
-    for (uint32_t i = 0U; i < build->class_count; ++i) {
+    const bool compare = cp_dsn_spend(build, build->class_count);
+    for (uint32_t i = 0U; compare && i < build->class_count; ++i) {
         const CpDsnClass *one = &build->classes[i];
         if (one->width == wanted.width && one->clearance == wanted.clearance
             && one->via == wanted.via && one->routed == routed) {
@@ -166,13 +167,16 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     /* A line on the edge can be nearer than an arc of the edge. */
     build->minimums.edge_clearance += build->has_arcs && build->lists[0].bytes != NULL
         ? (int32_t)CP_DSN_ARC_ERROR_NM : 0;
-    if (!cp_dsn_pads(build) || !cp_dsn_areas(build)) {
+    if (!cp_dsn_pads(build) || !cp_dsn_via_pads(build) || !cp_dsn_areas(build)) {
         return false;
     }
     (void)find_class(build, &build->default_rule, false);
     for (uint32_t i = 0U; i <= nets; ++i) {
         build->nets[i].net_class = find_class(build, &build->rules[i],
                                               (bool)(build->uses[i] == CP_DSN_NET_ROUTED));
+    }
+    if (build->steps == 0U) {
+        return cp_dsn_too_complex(build);
     }
     return cp_dsn_tracks(build);
 }

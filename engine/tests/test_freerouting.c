@@ -399,8 +399,8 @@ static void test_real_classes(int32_t width)
             at.x = MM(21);
             at.y = MM(16);
         }
-        CpDsnPad pad = {pad_nets[i], at, i, 1U, 0, false};
-        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}};
+        CpDsnPad pad = {pad_nets[i], at, i, 1U, 0, false, NO_HOLE};
+        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}, false};
         CpDsnComponent part = {i, 1U};
         for (uint32_t k = 0U; k < 4U; ++k) {
             CpBoardPoint corner = {at.x + (k == 0U || k == 3U ? -MM(0.175) : MM(0.175)),
