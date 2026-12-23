@@ -116,8 +116,7 @@ typedef enum {
  * Words in the definitions:
  * - A straight distance, or a distance without "along", is the smallest one
  *   from copper to copper in the plane of the board, also between two sides.
- *   The two distances of the isolation rules are through the air and along
- *   the surface, also around the board edge.
+ *   Creepage is different: it is along the surface, also around the board edge.
  * - The edge of a plane is its outer edge and the edge of a split or a slot.
  *   The clearance hole of one via or pin is no edge and no gap, and the via or
  *   pin in it is above the plane. Clearance holes that overlap are a slot.
@@ -129,13 +128,20 @@ typedef enum {
  * - The ground net is the net with CP_OBL_ROLE_REFERENCE. A ground plane is a
  *   plane of this net, so a board can have more than one. The ground plane of
  *   an oscillator is the nearest one on another layer.
+ * - A net of the obligation is a net object, the net of a pin object, or a net
+ *   of a part object with CP_OBL_ROLE_SUBJECT, but never one with
+ *   CP_OBL_ROLE_AWAY_FROM. The nets of a part with another role, such as the
+ *   chip of an oscillator, are not nets of the obligation.
  * - A signal is each net that is not a net of the obligation and not a supply
- *   net. A supply net has a pad with the KiCad pin type power_in, and a
- *   capacitor to the ground net, and no capacitor to a different net. The pin
- *   type alone is not sufficient, because a switch node or a motor output can
- *   also have a power pin type. Such a net is a signal. A capacitor is a part
- *   with two pads and a reference such as "C12". Without a ground
- *   net, no net is a supply net.
+ *   net. A net object with CP_OBL_ROLE_AWAY_FROM is always a signal, also if it
+ *   is a supply net.
+ * - A supply net has a pad with the KiCad pin type power_in, and a capacitor to
+ *   the ground net, and no capacitor to a different net. The pin type alone is
+ *   not sufficient, because a switch node or a motor output can also have a
+ *   power pin type. Such a net is a signal. A capacitor is a part with two pads
+ *   and a reference such as "C12". Without a ground net, no net is a supply
+ *   net. An obligation can name a supply that this text does not include, such
+ *   as one with a feed-forward capacitor, with CP_OBL_ROLE_SERVES.
  * - A ground via is a via or a plated hole that connects to a ground plane on
  *   another layer. A distance from a pad to it is along the copper of the layer
  *   of the pad, and never through another via. A part uses the ground via that
@@ -143,14 +149,19 @@ typedef enum {
  *   a hole itself, or is on the only ground plane, the distance is 0.
  * - In a thermal pad and at a layer change, a plated hole of a pad counts as a
  *   via, because a footprint can have its thermal vias as pads.
- * - A connector is a part with a reference such as J1, P1, X1, CN1 or CON1, or
- *   a part with CP_OBL_ROLE_AWAY_FROM.
- * - An isolation has two ground or supply nets with CP_OBL_ROLE_REFERENCE, one
- *   for each side. A part with a pad on one of these nets, but not on the
- *   other, adds all its nets to this side. Then each part with a net on one
- *   side only does the same, until nothing changes. A net of an isolating part
- *   that goes nowhere has the side of the nearest pad of this part with a side.
- *   If a net is then on both sides or on none, the check is incomplete.
+ * - A connector is a part with the letters J, P, CN, CON, CONN, USB or JST
+ *   before the number of its reference, or a part with CP_OBL_ROLE_AWAY_FROM.
+ *   The obligation lists each other connector, such as X1, because X1 can also
+ *   be a crystal. A part with another role is no connector.
+ * - An isolation has two nets with CP_OBL_ROLE_REFERENCE, one for each side:
+ *   its ground or supply net, or without one the net with the most pads. Its
+ *   subjects are all parts that go across this barrier. Each other part with a
+ *   net on a side adds all its nets to this side, until nothing changes. A
+ *   subject adds none, because an output of side 1 can drive one of its pins. A
+ *   net that then has no side, and has pads of subjects only, has the side of
+ *   the nearest pad of the same part with a side. If a net of a part here is on
+ *   both sides, or a net of a subject on none, the check is incomplete: a part
+ *   across the barrier is possibly not a subject.
  * - The fan-out of a part does not count for a distance between two nets that
  *   both connect to the part: its pads, and a trace from such a pad as long as
  *   its distance to the other net grows.
@@ -204,7 +215,8 @@ typedef enum {
      * If there is none, set none_found. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
     /* count, max: Gaps in the connected ground copper beneath the oscillator.
-     * No copper at all is one gap. */
+     * No copper at all is one gap. "Beneath" is here and below also the area
+     * between the pads of a part of the oscillator. */
     CP_OBL_OSCILLATOR_GROUND_GAPS,
     /* count, max: Other signals beneath the oscillator, on each layer from the
      * oscillator to its ground plane, with the layer of that plane. Without a
@@ -340,14 +352,20 @@ typedef enum {
     /* mm, max: Distance along the copper from the ground pad of the protection
      * part to its ground via. Without such a via, set absent. */
     CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
-    /* count, max: Copper areas that couple the input side and the output side
-     * of a filter or a common-mode choke. */
+    /* count, max: Areas of filled copper, on any layer, beneath or above the
+     * filter or the choke, and traces of the input side that go through the
+     * area of its output pads or the opposite. The area of a part is the
+     * smallest rectangle around its pads. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
-    /* mm, min: Smallest distance through air between the two sides. */
+    /* mm, min: Smallest distance between copper of the two sides: through the
+     * air for the outer layers, and on each inner layer also from copper to
+     * copper of that layer. */
     CP_OBL_ISOLATION_CLEARANCE,
     /* mm, min: Smallest distance along the surface between the two sides. */
     CP_OBL_ISOLATION_CREEPAGE,
-    /* count, max: Copper on any layer in the space between the two sides. */
+    /* count, max: Pieces of copper without a side, on any layer, in the space
+     * between the two sides. The copper of the sides belongs to
+     * CP_OBL_ISOLATION_CLEARANCE. */
     CP_OBL_ISOLATION_BRIDGES,
     /* count, max: Sense lines that do not start on the pad of the sense
      * resistor. */
@@ -400,8 +418,10 @@ typedef enum {
 
 /* A value that a checker needs in addition to the board. */
 typedef enum {
-    CP_OBL_INPUT_CURRENT = 0,    /* A, the total through the subject. With more
-                                  * than one load, use it for each path. */
+    CP_OBL_INPUT_CURRENT = 0,    /* A, the total through the subject. With pins
+                                  * as subjects, the path is between them. With
+                                  * a net only, use it for each path from pad to
+                                  * pad, also to a load without much current. */
     CP_OBL_INPUT_POWER = 1,      /* W, of the subject. */
     CP_OBL_INPUT_AMBIENT = 2,    /* degC */
     CP_OBL_INPUT_POSITION_X = 3, /* mm, in the coordinates of the board. */
@@ -474,17 +494,19 @@ typedef enum {
  * needs it, and it is 0 for all other objects.
  *
  * identity is a hash of what the object is in the current design, so that
- * another part in the same place ends the decisions about the old one. The
- * data of a part are its value, library identifier, footprint, part number and
- * if it is fitted. For a part or a symbol, identity covers these data and the
- * net name of each pin. For a pin, it covers the data of its part and the net
- * name of this pin. For a net, it covers the name, and each pin with the data
- * of its part, but only the name if the role is CP_OBL_ROLE_REFERENCE. For a
- * zone, a track or a via, it covers the net name. One function of the engine
- * must give it for all callers, because two methods give two hashes. 0 is "not
- * known" or "not in the design": the result then stays advisory, also after an
- * engineer accepts the obligation. cp_obl_add copies both texts into the set,
- * and the pointers of a stored object end there. Do not copy a set by value. */
+ * another part in the same place ends the decisions about the old one. The data
+ * of a part are its value, library identifier, footprint, part number and if it
+ * is fitted. For a part or a symbol, identity covers these data and the net
+ * name of each pin. For a pin, it covers the data of its part and the net name
+ * of this pin. For a net, it covers the name, and each pin with the data of its
+ * part, but only the name if the role is CP_OBL_ROLE_REFERENCE. For a track, a
+ * via or a zone with copper, it covers the net name. For a rule area, it covers
+ * the name, the outline, the layers and the keepout settings, because a smaller
+ * area is a weaker rule. One function of the engine must give it for all
+ * callers, because two methods give two hashes. 0 is "not known" or "not in the
+ * design": the result then stays advisory, also after an engineer accepts the
+ * obligation. cp_obl_add copies both texts into the set, and the pointers of a
+ * stored object end there. Do not copy a set by value. */
 typedef struct {
     CpOblObjectKind kind;
     CpOblRole role;
