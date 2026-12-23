@@ -66,7 +66,7 @@ In the smallest project, most of the time of a full run is the start of KiCad, w
 | Options | `Release`: `-O3 -DNDEBUG -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wformat=2 -Werror -Wstrict-prototypes -Wvla` |
 | KiCad | 10.0.9 from the official packages |
 
-The host changes the times much more than the code. An earlier run of the same day on a slower host (`f3820e5`, a 2.80 GHz Xeon) took about three times as long. The project of 500 parts met all targets there too: 755 ms, 5.6 ms, 17.5 ms and 37.7 ms (p95). The project of 1,924 parts missed the lookup target with 21.9 ms, and the project of 5,000 parts missed the targets for the lookup (123 ms) and the cold opening (1,438 ms). Hosted runners give other times again.
+The host changes the times very much. An earlier run of the same day at `f3820e5` on another host (a 2.80 GHz Xeon) took about three times as long, and the command `inspect` of the build before this change was also about three times slower there. The project of 500 parts met all targets there too: 755 ms, 5.6 ms, 17.5 ms and 37.7 ms (p95). The project of 1,924 parts missed the lookup target with 21.9 ms, and the project of 5,000 parts missed the targets for the lookup (123 ms) and the cold opening (1,438 ms). Hosted runners give other times again.
 
 ## Projects
 
