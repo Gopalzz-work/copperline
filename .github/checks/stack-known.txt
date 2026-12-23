@@ -1,0 +1,9 @@
+# Call paths that are above the limit of docs/requirements.md, with their bytes.
+# stack-use.sh permits them up to this size. Do not add a path: correct it.
+#
+# The Phase 1 branch has smaller frames for all four. Remove these lines when it
+# is merged into integration/phase-2 again.
+cp_mcp_tool_run 36528
+cp_schem_publish 35456
+cp_upgrade_preview 34792
+upgrade_adopt.c:check_preview 33624
