@@ -11,7 +11,7 @@ copperline generate schematic <plan.json> --output <new-directory> --previous <p
   --local-symbols keep|replace --review <digest>
 ```
 
-The command uses the same toolchain discovery and trusted machine settings as [the inspection CLI](inspect-cli.md): `KICAD_CLI`, `KICAD_SHARE` and `COPPERLINE_KICAD_TIMEOUT_MS`. It is not available through [MCP](mcp-server.md), because that server is read-only.
+The command uses the same toolchain discovery and trusted machine settings as [the inspection CLI](inspect-cli.md): `KICAD_CLI`, `KICAD_SHARE` and `COPPERLINE_KICAD_TIMEOUT_MS`. It is not available through [MCP](mcp-server.md), because no MCP tool changes a design or makes a project.
 
 | Exit | Meaning |
 | ---: | --- |

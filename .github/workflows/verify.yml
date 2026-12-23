@@ -296,7 +296,8 @@ jobs:
           - os: macos-15
             compiler: gcc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # macOS Debug needs up to 20 minutes with the tests of engine/parts.
+    timeout-minutes: 30
     env:
       CC: ${{ matrix.compiler }}
       CANDIDATE_REVISION: >-
@@ -560,7 +561,7 @@ jobs:
 
   production:
     runs-on: ubuntu-24.04
-    # Phase 1 needs 17 minutes. The tests of engine/parts run two times.
+    # Phase 1 needs up to 14 minutes. With the parts, the job needed 21 minutes.
     timeout-minutes: 40
     env:
       CC: gcc
