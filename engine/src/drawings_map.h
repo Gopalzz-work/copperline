@@ -1,5 +1,5 @@
-#ifndef COPPERLINE_REVIEW_MAP_H
-#define COPPERLINE_REVIEW_MAP_H
+#ifndef COPPERLINE_DRAWINGS_MAP_H
+#define COPPERLINE_DRAWINGS_MAP_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -159,7 +159,7 @@ typedef struct {
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
-/* Shapes, in review_shape.c. */
+/* Shapes, in drawings_shape.c. */
 
 /* How a text is drawn. horizontal is -1 when the text starts at its place, 0
  * when its middle is there and 1 when it ends there. vertical is -1 when the

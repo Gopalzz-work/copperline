@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* The pins as KiCad connects them, and where each pin is on the sheets. */
@@ -16,7 +16,7 @@ static size_t name_step(const char *text, char *out)
     return token[i] == '\0' ? i : (size_t)(text[0] == '\0' ? 0U : 1U);
 }
 
-bool cp_review_same_name(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+bool cp_drawings_same_name(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char a = ' ';
     char b = ' ';
@@ -29,12 +29,12 @@ bool cp_review_same_name(const char *left, const char *right) // NOLINT(bugprone
     return (bool)(a == b);
 }
 
-bool cp_review_net_is(const char *name, const char *stated) // NOLINT(bugprone-easily-swappable-parameters)
+bool cp_drawings_net_is(const char *name, const char *stated) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    bool found = cp_review_same_name(name, stated);
+    bool found = cp_drawings_same_name(name, stated);
     for (size_t i = 0U; name[i] != '\0' && !found; ++i) {
         found = (bool)(name[i] == '/'
-                       && cp_review_same_name(&name[i + 1U], stated));
+                       && cp_drawings_same_name(&name[i + 1U], stated));
     }
     return found;
 }
@@ -49,32 +49,32 @@ static bool same_spot(const CpRvSpot *a, const CpRvSpot *b)
 
 /* One point of a symbol can have several pins. KiCad gives them one net also
  * when nothing else is there. */
-bool cp_review_net_alone(const CpReview *review, size_t net)
+bool cp_drawings_net_alone(const CpDrawings *drawings, size_t net)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    const size_t start = review->net_start[net];
-    for (size_t k = start + 1U; k < review->net_start[net + 1U]; ++k) {
-        const size_t first = review->net_pins[start];
-        const size_t pin = review->net_pins[k];
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    const size_t start = drawings->net_start[net];
+    for (size_t k = start + 1U; k < drawings->net_start[net + 1U]; ++k) {
+        const size_t first = drawings->net_pins[start];
+        const size_t pin = drawings->net_pins[k];
         if (s->pins[pin].component != s->pins[first].component
-            || !same_spot(&review->spots[pin], &review->spots[first])) {
+            || !same_spot(&drawings->spots[pin], &drawings->spots[first])) {
             return false;
         }
     }
     return true;
 }
 
-bool cp_review_pin_open(const CpReview *review, size_t pin)
+bool cp_drawings_pin_open(const CpDrawings *drawings, size_t pin)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
-    if (!cp_review_net_alone(review, net)) {
+    if (!cp_drawings_net_alone(drawings, net)) {
         return false;
     }
     /* A mark is for all pins at its point. */
-    for (size_t k = review->net_start[net]; k < review->net_start[net + 1U];
+    for (size_t k = drawings->net_start[net]; k < drawings->net_start[net + 1U];
          ++k) {
-        const CpSnapPin *p = &s->pins[review->net_pins[k]];
+        const CpSnapPin *p = &s->pins[drawings->net_pins[k]];
         if (p->no_connect
             || cp_text_is(cp_snap_text(s, p->type), "no_connect")) {
             return false;
@@ -83,10 +83,10 @@ bool cp_review_pin_open(const CpReview *review, size_t pin)
     return true;
 }
 
-const char *cp_review_net_label(const CpReview *review, size_t net)
+const char *cp_drawings_net_label(const CpDrawings *drawings, size_t net)
 {
     static const char *const made[] = {"unconnected-(", "Net-("};
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
     const char *name = cp_snap_text(s, s->nets[net].name);
     for (size_t i = 0U; i < sizeof made / sizeof made[0]; ++i) {
         size_t k = 0U;
@@ -100,10 +100,10 @@ const char *cp_review_net_label(const CpReview *review, size_t net)
     return name;
 }
 
-void cp_review_function(const CpReview *review, size_t pin,
-                        char out[CP_NAME_CAP])
+void cp_drawings_function(const CpDrawings *drawings, size_t pin,
+                          char out[CP_NAME_CAP])
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
     const char *function = cp_snap_text(s, s->pins[pin].function);
     const char *number = cp_snap_text(s, s->pins[pin].number);
     size_t length = 0U;
@@ -174,7 +174,7 @@ static int order_net_pins(const void *context, size_t left, size_t right)
     return order != 0 ? order : order_numbers(s, left, right);
 }
 
-static void find_starts(CpReview *r)
+static void find_starts(CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     size_t at = 0U;
@@ -193,48 +193,48 @@ static void find_starts(CpReview *r)
     }
 }
 
-static void list_open(CpReview *r, size_t component)
+static void list_open(CpDrawings *r, size_t component)
 {
     for (size_t k = r->pin_start[component]; k < r->pin_start[component + 1U];
          ++k) {
-        if (cp_review_pin_open(r, r->pin_order[k])) {
+        if (cp_drawings_pin_open(r, r->pin_order[k])) {
             r->open_list[r->open_pins] = r->pin_order[k];
             r->open_pins++;
         }
     }
 }
 
-void cp_review_nets(CpReview *review)
+void cp_drawings_nets(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    cp_index_order(review->component_order, s->component_count,
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    cp_index_order(drawings->component_order, s->component_count,
                    order_components, s);
-    cp_index_order(review->net_order, s->net_count, order_nets, s);
-    cp_index_order(review->pin_order, s->pin_count, order_pins, s);
-    cp_index_order(review->net_pins, s->pin_count, order_net_pins, s);
-    find_starts(review);
-    review->unfitted = 0U;
-    review->net_name_count = 0U;
-    for (size_t i = 0U; i < review->file_count; ++i) {
-        review->files[i].name_start = 0U;
-        review->files[i].name_count = 0U;
+    cp_index_order(drawings->net_order, s->net_count, order_nets, s);
+    cp_index_order(drawings->pin_order, s->pin_count, order_pins, s);
+    cp_index_order(drawings->net_pins, s->pin_count, order_net_pins, s);
+    find_starts(drawings);
+    drawings->unfitted = 0U;
+    drawings->net_name_count = 0U;
+    for (size_t i = 0U; i < drawings->file_count; ++i) {
+        drawings->files[i].name_start = 0U;
+        drawings->files[i].name_count = 0U;
     }
     for (size_t i = 0U; i < s->pin_count; ++i) {
-        review->spots[i].instance = CP_RV_NONE;
-        review->spots[i].placed = false;
-        review->spots[i].net = 0U;
+        drawings->spots[i].instance = CP_RV_NONE;
+        drawings->spots[i].placed = false;
+        drawings->spots[i].net = 0U;
     }
     for (size_t i = 0U; i < s->component_count; ++i) {
-        review->unfitted += s->components[i].fitted ? 0U : 1U;
+        drawings->unfitted += s->components[i].fitted ? 0U : 1U;
     }
 }
 
-void cp_review_open_pins(CpReview *review)
+void cp_drawings_open_pins(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    review->open_pins = 0U;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    drawings->open_pins = 0U;
     for (size_t i = 0U; i < s->component_count; ++i) {
-        list_open(review, review->component_order[i]);
+        list_open(drawings, drawings->component_order[i]);
     }
 }
 
@@ -264,7 +264,7 @@ static const CpRvPin *find_place(const CpRvMap *map, size_t item,
     return NULL;
 }
 
-static void place_pins(CpReview *r, size_t component, size_t item, // NOLINT(bugprone-easily-swappable-parameters)
+static void place_pins(CpDrawings *r, size_t component, size_t item, // NOLINT(bugprone-easily-swappable-parameters)
                        int instance)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
@@ -275,13 +275,13 @@ static void place_pins(CpReview *r, size_t component, size_t item, // NOLINT(bug
                                         cp_snap_text(s, s->pins[at].number));
         if (pin != NULL && !r->spots[at].placed) {
             const CpRvSpot spot = {instance, pin->x, pin->y, true,
-                cp_review_joined((size_t)(pin - r->map.pins))};
+                cp_drawings_joined((size_t)(pin - r->map.pins))};
             r->spots[at] = spot;
         }
     }
 }
 
-static void place_unit(CpReview *r, size_t component, const char *path,
+static void place_unit(CpDrawings *r, size_t component, const char *path,
                        size_t file)
 {
     char folder[CP_INSTANCE_CAP];
@@ -296,7 +296,7 @@ static void place_unit(CpReview *r, size_t component, const char *path,
         folder[i] = path[i];
     }
     folder[split] = '\0';
-    const int instance = cp_review_instance(r, folder);
+    const int instance = cp_drawings_instance(r, folder);
     if (instance < 0 || r->instances[instance].file != file) {
         return;
     }
@@ -334,7 +334,7 @@ static bool has_word(const char *text, const char *word) // NOLINT(bugprone-easi
 
 /* The only use of the sheet in which the object has the reference that KiCad
  * writes in the text, or CP_RV_NONE. */
-static int use_of(const CpReview *r, size_t item, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
+static int use_of(const CpDrawings *r, size_t item, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRvMap *map = &r->map;
     int found = CP_RV_NONE;
@@ -342,7 +342,7 @@ static int use_of(const CpReview *r, size_t item, const char *text) // NOLINT(bu
     for (size_t i = 0U; i < map->use_count; ++i) {
         const CpRvUse *use = &map->uses[i];
         const int instance = use->item != item ? CP_RV_NONE
-            : cp_review_instance(r, cp_rv_word(map, use->path));
+            : cp_drawings_instance(r, cp_rv_word(map, use->path));
         if (instance >= 0 && map->items[item].kind == CP_RV_SYMBOL
             && has_word(text, cp_rv_word(map, use->text))) {
             found = instance;
@@ -352,23 +352,23 @@ static int use_of(const CpReview *r, size_t item, const char *text) // NOLINT(bu
     return count == 1U ? found : CP_RV_NONE;
 }
 
-void cp_review_rules_start(CpReview *review)
+void cp_drawings_rules_start(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
     for (size_t i = 0U; i < s->finding_count; ++i) {
-        review->rule_instance[i] = cp_review_instance(review,
+        drawings->rule_instance[i] = cp_drawings_instance(drawings,
             cp_snap_text(s, s->findings[i].sheet));
-        review->rule_settled[i] = false;
-        review->rule_shared[i] = false;
+        drawings->rule_settled[i] = false;
+        drawings->rule_shared[i] = false;
     }
 }
 
 /* KiCad can list a finding under the sheet above the sheet that has the object,
  * for example a label with one pin. A mark at that place would be wrong. The
  * sheet of the report is correct if it has the object. */
-void cp_review_place_rules(CpReview *review, size_t file)
+void cp_drawings_place_rules(CpDrawings *drawings, size_t file)
 {
-    CpReview *r = review;
+    CpDrawings *r = drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     size_t first = r->instance_count;
     size_t uses = 0U;
@@ -380,7 +380,7 @@ void cp_review_place_rules(CpReview *review, size_t file)
     }
     for (size_t i = 0U; i < s->finding_count && uses > 0U; ++i) {
         const CpSnapRange items = s->findings[i].items;
-        const int told = cp_review_instance(r,
+        const int told = cp_drawings_instance(r,
             cp_snap_text(s, s->findings[i].sheet));
         const size_t object = items.count == 0U || r->rule_settled[i]
             ? r->map.item_count
@@ -400,26 +400,26 @@ void cp_review_place_rules(CpReview *review, size_t file)
     }
 }
 
-bool cp_review_rule_here(const CpReview *review, size_t finding, // NOLINT(bugprone-easily-swappable-parameters)
-                         size_t instance)
+bool cp_drawings_rule_here(const CpDrawings *drawings, size_t finding, // NOLINT(bugprone-easily-swappable-parameters)
+                           size_t instance)
 {
-    const int first = review->rule_instance[finding];
+    const int first = drawings->rule_instance[finding];
     return (bool)(first == (int)instance
-        || (first >= 0 && review->rule_shared[finding]
-            && review->instances[first].file
-                == review->instances[instance].file));
+        || (first >= 0 && drawings->rule_shared[finding]
+            && drawings->instances[first].file
+                == drawings->instances[instance].file));
 }
 
-bool cp_review_spots(CpReview *review, size_t file)
+bool cp_drawings_spots(CpDrawings *drawings, size_t file)
 {
-    if (!cp_review_joins(review, file)) {
+    if (!cp_drawings_joins(drawings, file)) {
         return false;
     }
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
     for (size_t i = 0U; i < s->component_count; ++i) {
         const CpSnapRange units = s->components[i].units;
         for (size_t k = 0U; k < units.count; ++k) {
-            place_unit(review, i,
+            place_unit(drawings, i,
                        cp_snap_text(s, s->units[units.start + k].path), file);
         }
     }

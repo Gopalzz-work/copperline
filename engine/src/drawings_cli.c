@@ -1,12 +1,12 @@
-#include "review_cli.h"
-#include "review.h"
+#include "drawings_cli.h"
+#include "drawings.h"
 #include "text.h"
 
 /* Too large for the stack. One process runs one command. */
-static CpReview cli_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpDrawings cli_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
-    CpReviewRequest request;
+    CpDrawingsRequest request;
     bool help;
     bool failed;
 } Arguments;
@@ -65,7 +65,7 @@ static int read_argument(int argc, char **argv, int index, Arguments *a)
     return index + 1;
 }
 
-int cp_review_cli_run(int argc, char **argv, CpContext *context, FILE *out)
+int cp_drawings_cli_run(int argc, char **argv, CpContext *context, FILE *out)
 {
     if (argc < 3 || argv == NULL || context == NULL || out == NULL) {
         return (int)CP_STATUS_INTERNAL;
@@ -84,10 +84,10 @@ int cp_review_cli_run(int argc, char **argv, CpContext *context, FILE *out)
         cp_error_set(&cli_review.error, CP_STATUS_INPUT, "invalid_input",
             "usage", "Provide one project and one --output directory.", usage);
     } else {
-        status = cp_review_run(context, &a.request, &cli_review);
+        status = cp_drawings_run(context, &a.request, &cli_review);
     }
     CpSink sink;
     cp_sink_file(&sink, out);
-    return cp_review_report_write(&cli_review, &sink, false)
+    return cp_drawings_report_write(&cli_review, &sink, false)
         ? (int)status : (int)CP_STATUS_INTERNAL;
 }

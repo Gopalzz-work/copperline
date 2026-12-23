@@ -13,7 +13,7 @@
 #include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
-#include "review_cli.h"
+#include "drawings_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
 #include "status.h"
@@ -452,7 +452,7 @@ int copperline_main(int argc, char **argv)
     }
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "review")) {
-        return cp_review_cli_run(argc, argv, context, stdout);
+        return cp_drawings_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
         return cp_relayout_cli_run(context, argc, argv, stdout);

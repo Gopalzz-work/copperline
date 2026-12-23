@@ -1,5 +1,5 @@
 #include "library_guard.h"
-#include "review_html.h"
+#include "drawings_html.h"
 #include "text.h"
 
 /* The files of the package. All files go to a private directory next to the
@@ -9,14 +9,14 @@
 enum { BLOCK = 65536 };
 
 typedef struct {
-    CpReview *review;
+    CpDrawings *drawings;
     char parent_path[CP_PATH_CAP];
     char base[CP_NAME_CAP];
     char stage_name[CP_NAME_CAP];
     char stage_path[CP_PATH_CAP];
     CpDirRef parent;
     CpDirRef stage;
-    CpDirRef drawings;
+    CpDirRef drawing_dir;
     CpDirRef sheets;
     CpDirIdentity owned;
 } Package;
@@ -24,7 +24,7 @@ typedef struct {
 /* The content of one file. instance is the sheet for a page or a drawing. */
 typedef bool (*WriteContent)(Package *p, size_t instance, CpSink *sink);
 
-static bool io_error(CpReview *r, const char *reason, const char *subject, // NOLINT(bugprone-easily-swappable-parameters)
+static bool io_error(CpDrawings *r, const char *reason, const char *subject, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *message)
 {
     if (r->error.status == CP_STATUS_OK) {
@@ -42,7 +42,7 @@ static bool io_error(CpReview *r, const char *reason, const char *subject, // NO
 
 static bool names_ok(Package *p)
 {
-    CpReview *r = p->review;
+    CpDrawings *r = p->drawings;
     CpText stage;
     CpText full;
     char parent[CP_PATH_CAP];
@@ -54,7 +54,7 @@ static bool names_ok(Package *p)
     if (full.failed || !cp_platform_path_ok(r->output)
         || !cp_path_split_parent(parent, p->base, path)
         || !cp_platform_canonical(p->parent_path, parent)) {
-        return cp_review_refuse(r, "invalid_destination", r->output,
+        return cp_drawings_refuse(r, "invalid_destination", r->output,
             "The output must be a new directory name in an existing directory.");
     }
     cp_text_add(&stage, p->base);
@@ -62,35 +62,35 @@ static bool names_ok(Package *p)
     if (stage.failed
         || !cp_path_join(r->destination, p->parent_path, p->base)
         || !cp_path_join(p->stage_path, p->parent_path, p->stage_name)) {
-        return cp_review_refuse(r, "limit_exceeded", r->output,
-                                "The output path is too long.");
+        return cp_drawings_refuse(r, "limit_exceeded", r->output,
+                                  "The output path is too long.");
     }
     return true;
 }
 
 static bool destination_ok(const Package *p)
 {
-    CpReview *r = p->review;
+    CpDrawings *r = p->drawings;
     if (cp_platform_entry_kind(r->destination) != CP_ENTRY_NONE) {
-        return cp_review_refuse(r, "destination_exists", p->base,
+        return cp_drawings_refuse(r, "destination_exists", p->base,
             "The output directory already exists. Copperline never replaces it.");
     }
     if (cp_platform_entry_kind(p->stage_path) != CP_ENTRY_NONE) {
-        return cp_review_refuse(r, "staging_exists", p->stage_name,
+        return cp_drawings_refuse(r, "staging_exists", p->stage_name,
             "A staging directory of an earlier run exists. Remove it after you check who owns it.");
     }
     if (cp_guard_is_inside(r->root_dir, p->parent_path)) {
-        return cp_review_refuse(r, "invalid_destination", p->base,
+        return cp_drawings_refuse(r, "invalid_destination", p->base,
             "The output must be outside the project.");
     }
     return true;
 }
 
-bool cp_review_destination(CpReview *review)
+bool cp_drawings_destination(CpDrawings *drawings)
 {
     Package p;
     cp_zero_bytes(&p, sizeof p);
-    p.review = review;
+    p.drawings = drawings;
     return (bool)(names_ok(&p) && destination_ok(&p));
 }
 
@@ -110,45 +110,45 @@ static bool write_file(Package *p, const CpDirRef *folder, const char *name, // 
     CpPlatformFile file = {-1, NULL, false, {0}};
     CpSink sink;
     if (cp_platform_file_create_at(&file, folder, name) != CP_FILE_OK) {
-        return io_error(p->review, "write_failed", name,
+        return io_error(p->drawings, "write_failed", name,
                         "A file of the package cannot be made.");
     }
     cp_sink_blocks(&sink, block, sizeof block, put_block, &file);
     bool good = content(p, instance, &sink);
     good = (bool)(cp_sink_flush(&sink) && good);
     good = (bool)(cp_platform_file_close(&file) && good);
-    return (bool)(good || io_error(p->review, "write_failed", name,
+    return (bool)(good || io_error(p->drawings, "write_failed", name,
                                    "A file of the package cannot be written."));
 }
 
 static bool write_index(Package *p, size_t instance, CpSink *sink)
 {
     (void)instance;
-    cp_review_index_page(p->review, sink);
+    cp_drawings_index_page(p->drawings, sink);
     return true;
 }
 
 static bool write_page(Package *p, size_t instance, CpSink *sink)
 {
-    cp_review_sheet_page(p->review, instance, sink);
+    cp_drawings_sheet_page(p->drawings, instance, sink);
     return true;
 }
 
 static bool write_report(Package *p, size_t instance, CpSink *sink)
 {
     (void)instance;
-    return cp_review_report_write(p->review, sink, true);
+    return cp_drawings_report_write(p->drawings, sink, true);
 }
 
 /* The drawing must be the one that the review checked. */
 static bool write_drawing(Package *p, size_t instance, CpSink *sink)
 {
-    CpReview *r = p->review;
+    CpDrawings *r = p->drawings;
     size_t length = 0U;
-    if (!cp_review_read_drawing(r, instance, &length)) {
+    if (!cp_drawings_read_drawing(r, instance, &length)) {
         return false;
     }
-    cp_review_drawing(r, instance, r->check.text, length, sink);
+    cp_drawings_drawing(r, instance, r->check.text, length, sink);
     return true;
 }
 
@@ -162,12 +162,12 @@ static bool write_sheet(Package *p, size_t instance)
         || !write_file(p, &p->sheets, file, instance, write_page)) {
         return false;
     }
-    if (!p->review->instances[instance].drawn) {
+    if (!p->drawings->instances[instance].drawn) {
         return true;
     }
     return (bool)(cp_copy(file, sizeof file, name)
                   && cp_append(file, sizeof file, ".svg")
-                  && write_file(p, &p->drawings, file, instance,
+                  && write_file(p, &p->drawing_dir, file, instance,
                                 write_drawing));
 }
 
@@ -175,23 +175,23 @@ static bool make_folder(Package *p, const char *name, CpDirRef *folder)
 {
     return (bool)((cp_platform_dir_make_at(&p->stage, name) == CP_DIR_OK
                    && cp_platform_dir_open_at(&p->stage, name, folder))
-                  || io_error(p->review, "write_failed", name,
+                  || io_error(p->drawings, "write_failed", name,
                          "A directory of the package cannot be made."));
 }
 
 static bool fill_stage(Package *p)
 {
-    if (!make_folder(p, "drawings", &p->drawings)
+    if (!make_folder(p, "drawings", &p->drawing_dir)
         || !make_folder(p, "sheets", &p->sheets)) {
         return false;
     }
-    for (size_t i = 0U; i < p->review->instance_count; ++i) {
+    for (size_t i = 0U; i < p->drawings->instance_count; ++i) {
         if (!write_sheet(p, i)) {
             return false;
         }
     }
     return (bool)(write_file(p, &p->stage, "index.html", 0U, write_index)
-                  && write_file(p, &p->stage, "review.json", 0U,
+                  && write_file(p, &p->stage, "drawings.json", 0U,
                                 write_report));
 }
 
@@ -199,12 +199,12 @@ static bool fill_stage(Package *p)
 
 static bool open_stage(Package *p)
 {
-    CpReview *r = p->review;
+    CpDrawings *r = p->drawings;
     if (!names_ok(p) || !destination_ok(p)) {
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS
-    cp_test_stage_env_swap(p->parent_path, "COPPERLINE_TEST_REVIEW_SWAP");
+    cp_test_stage_env_swap(p->parent_path, "COPPERLINE_TEST_DRAWINGS_SWAP");
 #endif
     if (!cp_platform_dir_open(&p->parent, p->parent_path)
         || !cp_guard_opened(&p->parent)) {
@@ -219,7 +219,7 @@ static bool open_stage(Package *p)
 
 static bool close_folders(Package *p)
 {
-    const bool drawings = cp_platform_dir_close(&p->drawings);
+    const bool drawings = cp_platform_dir_close(&p->drawing_dir);
     const bool sheets = cp_platform_dir_close(&p->sheets);
     return (bool)(drawings && sheets);
 }
@@ -235,21 +235,21 @@ static void drop_stage(Package *p)
 {
     if (!cp_platform_remove_owned_at(&p->parent, p->stage_name,
                                      p->stage_path, &p->stage, &p->owned)) {
-        cp_error_set(&p->review->error, CP_STATUS_INTERNAL, "internal",
+        cp_error_set(&p->drawings->error, CP_STATUS_INTERNAL, "internal",
             "cleanup_failed",
             "The staging directory cannot be removed after a failure.",
             "Remove the staging directory after you check who owns it. The project is unchanged.");
     }
 }
 
-bool cp_review_publish(CpReview *review)
+bool cp_drawings_publish(CpDrawings *drawings)
 {
     Package p;
     cp_zero_bytes(&p, sizeof p);
-    p.review = review;
+    p.drawings = drawings;
     cp_platform_dir_init(&p.parent);
     cp_platform_dir_init(&p.stage);
-    cp_platform_dir_init(&p.drawings);
+    cp_platform_dir_init(&p.drawing_dir);
     cp_platform_dir_init(&p.sheets);
     if (!open_stage(&p)) {
         (void)close_stage(&p);
@@ -259,15 +259,15 @@ bool cp_review_publish(CpReview *review)
     good = (bool)(close_folders(&p) && good);
     if (good && !cp_platform_publish(&p.parent, p.stage_name, &p.stage,
                                      &p.owned, p.base)) {
-        good = io_error(review, "publish_failed", p.base,
+        good = io_error(drawings, "publish_failed", p.base,
                         "The complete package cannot get its final name.");
     }
     if (!good) {
         drop_stage(&p);
     }
-    review->published = good;
+    drawings->published = good;
     return (bool)((close_stage(&p) && good)
-                  || io_error(review, "write_failed", p.base,
+                  || io_error(drawings, "write_failed", p.base,
                          "A directory cannot be closed."));
 }
 
@@ -294,18 +294,18 @@ static bool make_folders(const char *root, const char *name) // NOLINT(bugprone-
     return true;
 }
 
-bool cp_review_copy_sheet(CpReview *review, size_t file)
+bool cp_drawings_copy_sheet(CpDrawings *drawings, size_t file)
 {
-    const char *root = review->check.sides[0].directory;
-    const char *name = review->files[file].name;
+    const char *root = drawings->check.sides[0].directory;
+    const char *name = drawings->files[file].name;
     char path[CP_PATH_CAP];
     CpPlatformFile out = {-1, NULL, false, {0}};
-    if (!cp_review_load(review, file) || !make_folders(root, name)
+    if (!cp_drawings_load(drawings, file) || !make_folders(root, name)
         || !cp_path_join(path, root, name)
         || cp_platform_file_create(&out, root, path) != CP_FILE_OK) {
         return false;
     }
     const CpFileResult wrote = cp_platform_file_write(&out,
-        review->context->sheet_buffer, review->files[file].length);
+        drawings->context->sheet_buffer, drawings->files[file].length);
     return (bool)(cp_platform_file_close(&out) && wrote == CP_FILE_OK);
 }

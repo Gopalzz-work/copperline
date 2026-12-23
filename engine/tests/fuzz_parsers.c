@@ -8,7 +8,7 @@
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
  *   netlist-xml rules-json expectation sheet-marks
- *   review-sheet review-facts
+ *   drawings-sheet drawings-facts
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -29,8 +29,8 @@
  * fixed small project. rules-json also reads the settings of the rules check
  * from the same text. expectation and sheet-marks read those files and compare
  * them with themselves.
- * review-sheet reads a sheet for a review and does all checks of its drawing.
- * review-facts reads a facts file and compares it with a small netlist.
+ * drawings-sheet reads a sheet for a review and does all checks of its drawing.
+ * drawings-facts reads a facts file and compares it with a small netlist.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -59,7 +59,7 @@
 #include "../src/rail.h"
 #include "../src/relayout.h"
 #include "../src/requirements.h"
-#include "../src/review.h"
+#include "../src/drawings.h"
 #include "../src/schem_plan.h"
 #include "../src/schem_run.h"
 #include "../src/sexpr.h"
@@ -75,7 +75,7 @@ enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
 /* The harness keeps one bounded input buffer and one bounded parsed document
  * for the lifetime of the process. */
-static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpDrawings fuzz_drawings; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_input[CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitWorkspace fuzz_circuit_workspace; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitGraph fuzz_circuit_graph; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -776,7 +776,7 @@ static void fuzz_sheet_marks(size_t len, unsigned *sink)
 }
 
 /* A review of one sheet. Its netlist has U1 with four pins and R1. */
-static bool start_review(void)
+static bool start_drawings(void)
 {
     static const struct {
         size_t part;
@@ -786,7 +786,7 @@ static bool start_review(void)
                 {1U, 0U, "1"}, {1U, 1U, "2"}};
     static const char *const nets[] = {"/VCC", "/A/OUT", "Net-(U1-Pad3)"};
     static const char *const parts[] = {"U1", "R1"};
-    CpReview *r = &fuzz_review;
+    CpDrawings *r = &fuzz_drawings;
     CpSnapshot *s = &r->check.sides[0].snapshot;
     r->context = &fuzz_context;
     r->file_count = 1U;
@@ -823,14 +823,14 @@ static bool start_review(void)
         pin->number = cp_snap_store(s, pins[i].number);
         s->nets[pin->net].pins++;
     }
-    cp_review_nets(r);
+    cp_drawings_nets(r);
     return true;
 }
 
-static void fuzz_review_sheet(size_t len, unsigned *sink)
+static void fuzz_drawings_sheet(size_t len, unsigned *sink)
 {
-    CpReview *r = &fuzz_review;
-    if (!start_review()) {
+    CpDrawings *r = &fuzz_drawings;
+    if (!start_drawings()) {
         *sink = 0xFFFFFFFFU;
         return;
     }
@@ -838,34 +838,34 @@ static void fuzz_review_sheet(size_t len, unsigned *sink)
     if (status == CP_KLIB_OK) {
         r->files[0].width = r->map.width;
         r->files[0].height = r->map.height;
-        cp_review_contacts(r, 0U);
-        cp_review_overlaps(r, 0U);
-        if (cp_review_spots(r, 0U) && cp_review_groups(r)) {
-            cp_review_open_pins(r);
-            cp_review_indexes(r, 0U);
+        cp_drawings_contacts(r, 0U);
+        cp_drawings_overlaps(r, 0U);
+        if (cp_drawings_spots(r, 0U) && cp_drawings_groups(r)) {
+            cp_drawings_open_pins(r);
+            cp_drawings_indexes(r, 0U);
         }
         for (size_t i = 0U; i < r->finding_count; ++i) {
             char zone[CP_RV_ZONE_CAP];
-            cp_review_zone(&r->files[0], r->findings[i].x, r->findings[i].y,
-                           zone);
+            cp_drawings_zone(&r->files[0], r->findings[i].x, r->findings[i].y,
+                             zone);
             *sink ^= (unsigned)(unsigned char)zone[0];
         }
     }
     *sink ^= (unsigned)status ^ (unsigned)r->finding_count;
 }
 
-static void fuzz_review_facts(size_t len, unsigned *sink)
+static void fuzz_drawings_facts(size_t len, unsigned *sink)
 {
-    if (!start_review()) {
+    if (!start_drawings()) {
         *sink = 0xFFFFFFFFU;
         return;
     }
-    if (cp_review_facts_read(&fuzz_review, "fuzz", fuzz_input, len)) {
-        cp_review_facts_join(&fuzz_review);
-        cp_review_facts_count(&fuzz_review);
+    if (cp_drawings_facts_read(&fuzz_drawings, "fuzz", fuzz_input, len)) {
+        cp_drawings_facts_join(&fuzz_drawings);
+        cp_drawings_facts_count(&fuzz_drawings);
     }
-    *sink ^= (unsigned)(unsigned char)fuzz_review.error.reason[0]
-        ^ (unsigned)fuzz_review.finding_count;
+    *sink ^= (unsigned)(unsigned char)fuzz_drawings.error.reason[0]
+        ^ (unsigned)fuzz_drawings.finding_count;
 }
 
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
@@ -888,8 +888,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
-        {"review-sheet", fuzz_review_sheet},
-        {"review-facts", fuzz_review_facts}};
+        {"drawings-sheet", fuzz_drawings_sheet},
+        {"drawings-facts", fuzz_drawings_facts}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

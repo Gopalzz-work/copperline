@@ -86,8 +86,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_snapshot_compare
   unit_expectation
   unit_kicad_readers
-  unit_review
-  installed_review
+  unit_drawings
+  installed_drawings
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
@@ -103,7 +103,7 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_overview
   installed_relayout_real_kicad
   installed_schematic_real_check
-  installed_schematic_real_review
+  installed_schematic_real_drawings
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -119,7 +119,7 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
-  installed_schematic_real_check installed_schematic_real_review)
+  installed_schematic_real_check installed_schematic_real_drawings)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
@@ -127,4 +127,4 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
-  installed_schematic_real_check installed_schematic_real_review)
+  installed_schematic_real_check installed_schematic_real_drawings)

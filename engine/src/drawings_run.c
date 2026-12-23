@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "schem_expect.h"
 #include "text.h"
 
@@ -63,93 +63,93 @@ static const CpRvRuleText rules[CP_RULE_COUNT] = {
     [CP_RULE_FACT_WITHOUT_OBJECT] = {"fact_without_object", true,
         "The facts file names an object that the netlist does not have."}};
 
-const CpRvRuleText *cp_review_rule(CpRvRule rule)
+const CpRvRuleText *cp_drawings_rule(CpRvRule rule)
 {
     return &rules[(size_t)rule];
 }
 
 /* Texts and errors */
 
-const char *cp_review_word(const CpReview *review, CpRvName name)
+const char *cp_drawings_word(const CpDrawings *drawings, CpRvName name)
 {
-    return &review->words[name];
+    return &drawings->words[name];
 }
 
-CpRvName cp_review_keep_two(CpReview *review, const char *first, // NOLINT(bugprone-easily-swappable-parameters)
-                            const char *second)
+CpRvName cp_drawings_keep_two(CpDrawings *drawings, const char *first, // NOLINT(bugprone-easily-swappable-parameters)
+                              const char *second)
 {
     CpText text;
     if (first[0] == '\0' && second[0] == '\0') {
         return 0U;
     }
-    const size_t start = review->word_used;
-    cp_text_init(&text, &review->words[start], sizeof review->words - start);
+    const size_t start = drawings->word_used;
+    cp_text_init(&text, &drawings->words[start], sizeof drawings->words - start);
     cp_text_add(&text, first);
     cp_text_add(&text, second);
-    if (text.failed || start + text.len + 1U >= sizeof review->words) {
-        review->words[start] = '\0';
-        (void)cp_review_limit(review, "texts");
+    if (text.failed || start + text.len + 1U >= sizeof drawings->words) {
+        drawings->words[start] = '\0';
+        (void)cp_drawings_limit(drawings, "texts");
         return 0U;
     }
-    review->word_used = start + text.len + 1U;
+    drawings->word_used = start + text.len + 1U;
     return start;
 }
 
-CpRvName cp_review_keep(CpReview *review, const char *text)
+CpRvName cp_drawings_keep(CpDrawings *drawings, const char *text)
 {
-    return cp_review_keep_two(review, text, "");
+    return cp_drawings_keep_two(drawings, text, "");
 }
 
-bool cp_review_refuse(CpReview *review, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *subject, const char *message)
+bool cp_drawings_refuse(CpDrawings *drawings, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *subject, const char *message)
 {
-    if (review->error.status == CP_STATUS_OK) {
+    if (drawings->error.status == CP_STATUS_OK) {
         CpText text;
-        cp_error_set(&review->error, CP_STATUS_INPUT, "invalid_input", reason,
+        cp_error_set(&drawings->error, CP_STATUS_INPUT, "invalid_input", reason,
             message,
             "Correct the named object and run the command again. The project is unchanged.");
-        cp_text_init(&text, review->subject, sizeof review->subject);
+        cp_text_init(&text, drawings->subject, sizeof drawings->subject);
         cp_text_add(&text, subject);
     }
     return false;
 }
 
-bool cp_review_limit(CpReview *review, const char *subject)
+bool cp_drawings_limit(CpDrawings *drawings, const char *subject)
 {
-    return cp_review_refuse(review, "limit_exceeded", subject,
+    return cp_drawings_refuse(drawings, "limit_exceeded", subject,
         "The project exceeds a documented budget of the review.");
 }
 
 /* The last warning of a full list gives its place to an error. */
-static void replace_warning(CpReview *review, const CpRvFinding *finding)
+static void replace_warning(CpDrawings *drawings, const CpRvFinding *finding)
 {
-    size_t i = review->finding_count;
-    while (i > 0U && cp_review_rule(review->findings[i - 1U].rule)->error) {
+    size_t i = drawings->finding_count;
+    while (i > 0U && cp_drawings_rule(drawings->findings[i - 1U].rule)->error) {
         i--;
     }
     if (i > 0U) {
-        review->findings[i - 1U] = *finding;
-        review->listed_warnings--;
+        drawings->findings[i - 1U] = *finding;
+        drawings->listed_warnings--;
     }
 }
 
-void cp_review_find(CpReview *review, const CpRvFinding *finding)
+void cp_drawings_find(CpDrawings *drawings, const CpRvFinding *finding)
 {
-    const bool error = cp_review_rule(finding->rule)->error;
-    review->error_total += error ? 1U : 0U;
-    review->warning_total += error ? 0U : 1U;
-    if (review->finding_count < (size_t)CP_RV_MAX_FINDINGS) {
-        review->findings[review->finding_count] = *finding;
-        review->finding_count++;
-        review->listed_warnings += error ? 0U : 1U;
-    } else if (error && review->listed_warnings > 0U) {
-        replace_warning(review, finding);
+    const bool error = cp_drawings_rule(finding->rule)->error;
+    drawings->error_total += error ? 1U : 0U;
+    drawings->warning_total += error ? 0U : 1U;
+    if (drawings->finding_count < (size_t)CP_RV_MAX_FINDINGS) {
+        drawings->findings[drawings->finding_count] = *finding;
+        drawings->finding_count++;
+        drawings->listed_warnings += error ? 0U : 1U;
+    } else if (error && drawings->listed_warnings > 0U) {
+        replace_warning(drawings, finding);
     }
 }
 
 /* The frame of the default drawing sheet of KiCad has zones of 50 mm. */
-void cp_review_zone(const CpRvFile *file, int64_t x, int64_t y, // NOLINT(bugprone-easily-swappable-parameters)
-                    char out[CP_RV_ZONE_CAP])
+void cp_drawings_zone(const CpRvFile *file, int64_t x, int64_t y, // NOLINT(bugprone-easily-swappable-parameters)
+                      char out[CP_RV_ZONE_CAP])
 {
     CpText text;
     cp_text_init(&text, out, (size_t)CP_RV_ZONE_CAP);
@@ -164,37 +164,37 @@ void cp_review_zone(const CpRvFile *file, int64_t x, int64_t y, // NOLINT(bugpro
 
 /* Files of the source */
 
-bool cp_review_load(CpReview *review, size_t file)
+bool cp_drawings_load(CpDrawings *drawings, size_t file)
 {
     char path[CP_PATH_CAP];
     size_t length = 0U;
-    CpRvFile *f = &review->files[file];
-    char *text = review->context->sheet_buffer;
-    if (!cp_path_join(path, review->root_dir, f->name)
-        || cp_project_read_bounded(review->root_dir, path, text,
+    CpRvFile *f = &drawings->files[file];
+    char *text = drawings->context->sheet_buffer;
+    if (!cp_path_join(path, drawings->root_dir, f->name)
+        || cp_project_read_bounded(drawings->root_dir, path, text,
                                    (size_t)CP_MAX_SHEET_BYTES, &length)
             != CP_READ_OK) {
-        return cp_review_refuse(review, "unreadable_sheet", f->name,
-                                "A sheet file cannot be read.");
+        return cp_drawings_refuse(drawings, "unreadable_sheet", f->name,
+                                  "A sheet file cannot be read.");
     }
     uint64_t hash = 14695981039346656037ULL;
     cp_hash_fnv1a_update(&hash, (const unsigned char *)text, length);
     if (f->hash != 0U && f->hash != hash) {
-        return cp_review_refuse(review, "source_changed", f->name,
+        return cp_drawings_refuse(drawings, "source_changed", f->name,
             "A sheet file changed during the review.");
     }
     f->hash = hash;
     f->length = length;
-    const CpKlibStatus status = cp_rv_map_read(&review->map, text, length);
+    const CpKlibStatus status = cp_rv_map_read(&drawings->map, text, length);
     if (status == CP_KLIB_LIMIT) {
-        return cp_review_limit(review, f->name);
+        return cp_drawings_limit(drawings, f->name);
     }
     return status == CP_KLIB_OK ? true
-        : cp_review_refuse(review, "malformed_sheet", f->name,
+        : cp_drawings_refuse(drawings, "malformed_sheet", f->name,
               "A sheet file is not a KiCad 10 schematic that Copperline can read.");
 }
 
-static bool locate(CpReview *r, const char *project)
+static bool locate(CpDrawings *r, const char *project)
 {
     CpContext *x = r->context;
     cp_context_init(x);
@@ -204,12 +204,12 @@ static bool locate(CpReview *r, const char *project)
     }
     return (bool)((cp_copy(r->root_dir, sizeof r->root_dir, x->root_dir)
                    && cp_copy(r->project, sizeof r->project, x->project_name))
-                  || cp_review_limit(r, "project path"));
+                  || cp_drawings_limit(r, "project path"));
 }
 
 /* KiCad */
 
-static void start_check(CpReview *r)
+static void start_check(CpDrawings *r)
 {
     CpCheck *c = &r->check;
     CpCheckSide *side = &c->sides[0];
@@ -229,7 +229,7 @@ static void start_check(CpReview *r)
 }
 
 /* The review read the source, and KiCad reads a copy. Both must be the same. */
-static bool same_source(CpReview *r)
+static bool same_source(CpDrawings *r)
 {
     const CpCopyList *copied = &r->check.sides[0].files;
     for (size_t i = 0U; i < r->file_count; ++i) {
@@ -239,14 +239,14 @@ static bool same_source(CpReview *r)
             k++;
         }
         if (k >= copied->count || copied->hashes[k] != r->files[i].hash) {
-            return cp_review_refuse(r, "source_changed", r->files[i].name,
+            return cp_drawings_refuse(r, "source_changed", r->files[i].name,
                 "A sheet file changed during the review.");
         }
     }
     return true;
 }
 
-static bool any_missing(const CpReview *r)
+static bool any_missing(const CpDrawings *r)
 {
     for (size_t i = 0U; i < r->file_count; ++i) {
         if (r->files[i].missing) {
@@ -257,7 +257,7 @@ static bool any_missing(const CpReview *r)
 }
 
 /* A part of the check failed. The next part starts without its error. */
-static bool note(CpReview *r, CpError *part, bool good)
+static bool note(CpDrawings *r, CpError *part, bool good)
 {
     if (!good) {
         *part = r->check.error;
@@ -271,7 +271,7 @@ static bool note(CpReview *r, CpError *part, bool good)
     return good;
 }
 
-static void count_rules(CpReview *r)
+static void count_rules(CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     for (size_t i = 0U; i < s->finding_count; ++i) {
@@ -296,7 +296,7 @@ static void count_rules(CpReview *r)
     }
 }
 
-static bool open_copy(CpReview *r)
+static bool open_copy(CpDrawings *r)
 {
     CpCheck *c = &r->check;
     CpCheckSide *side = &c->sides[0];
@@ -313,7 +313,7 @@ static bool open_copy(CpReview *r)
 
 /* KiCad states one unit of a part. If "do not populate" is not the same on all
  * units, the list of unfitted parts is not certain. */
-static void check_units(CpReview *r)
+static void check_units(CpDrawings *r)
 {
     CpCheck *c = &r->check;
     if (note(r, &r->units, cp_check_units(c, (unsigned)CP_STATE_NOT_FITTED))
@@ -326,7 +326,7 @@ static void check_units(CpReview *r)
 }
 
 /* The electrical part: the netlist and the rules check of KiCad. */
-static bool run_electrical(CpReview *r)
+static bool run_electrical(CpDrawings *r)
 {
     CpCheck *c = &r->check;
     CpCheckSide *side = &c->sides[0];
@@ -352,7 +352,7 @@ static bool run_electrical(CpReview *r)
 
 /* Without a sheet file there is no netlist. KiCad can still draw the sheets
  * that exist, from a copy with only the files that it needs. */
-static bool copy_sheets(CpReview *r)
+static bool copy_sheets(CpDrawings *r)
 {
     CpCheck *c = &r->check;
     CpCheckSide *side = &c->sides[0];
@@ -364,14 +364,14 @@ static bool copy_sheets(CpReview *r)
         return false;
     }
     for (size_t i = 0U; i < r->file_count; ++i) {
-        if (!r->files[i].missing && !cp_review_copy_sheet(r, i)) {
+        if (!r->files[i].missing && !cp_drawings_copy_sheet(r, i)) {
             return false;
         }
     }
     return true;
 }
 
-static bool select_tool(CpReview *r)
+static bool select_tool(CpDrawings *r)
 {
     CpContext *x = r->context;
     CpKicadRun *kicad = &r->check.kicad;
@@ -387,12 +387,12 @@ static bool select_tool(CpReview *r)
     }
     for (size_t i = 0U; i < r->reference_count; ++i) {
         cp_kicad_use_symbol(kicad,
-                            cp_review_word(r, r->references[i].library));
+                            cp_drawings_word(r, r->references[i].library));
     }
     return cp_kicad_configure(kicad, &r->error);
 }
 
-static bool run_without_netlist(CpReview *r)
+static bool run_without_netlist(CpDrawings *r)
 {
     cp_error_set(&r->electrical, CP_STATUS_INPUT, "invalid_input",
         "missing_sheet",
@@ -412,25 +412,25 @@ static bool run_without_netlist(CpReview *r)
     return true;
 }
 
-static void check_files(CpReview *r)
+static void check_files(CpDrawings *r)
 {
     for (size_t i = 0U; i < r->file_count; ++i) {
         if (r->files[i].missing || (!r->has_netlist && !r->has_rules)) {
             continue;
         }
-        if (!cp_review_load(r, i)) {
+        if (!cp_drawings_load(r, i)) {
             return;
         }
         if (r->has_rules) {
-            cp_review_place_rules(r, i);
+            cp_drawings_place_rules(r, i);
         }
-        if (r->has_netlist && !cp_review_spots(r, i)) {
+        if (r->has_netlist && !cp_drawings_spots(r, i)) {
             return;
         }
     }
     if (r->has_netlist) {
-        cp_review_open_pins(r);
-        if (!cp_review_groups(r)) {
+        cp_drawings_open_pins(r);
+        if (!cp_drawings_groups(r)) {
             return;
         }
     }
@@ -439,10 +439,10 @@ static void check_files(CpReview *r)
         if (r->files[i].missing || !r->has_netlist) {
             continue;
         }
-        if (!cp_review_load(r, i)) {
+        if (!cp_drawings_load(r, i)) {
             return;
         }
-        cp_review_indexes(r, i);
+        cp_drawings_indexes(r, i);
     }
 }
 
@@ -450,11 +450,11 @@ static void check_files(CpReview *r)
 
 static int order_findings(const void *context, size_t left, size_t right)
 {
-    const CpReview *r = context;
+    const CpDrawings *r = context;
     const CpRvFinding *a = &r->findings[left];
     const CpRvFinding *b = &r->findings[right];
-    const bool first = cp_review_rule(a->rule)->error;
-    if (first != cp_review_rule(b->rule)->error) {
+    const bool first = cp_drawings_rule(a->rule)->error;
+    if (first != cp_drawings_rule(b->rule)->error) {
         return first ? -1 : 1;
     }
     if (a->file != b->file) {
@@ -472,16 +472,16 @@ static int order_findings(const void *context, size_t left, size_t right)
     return left < right ? -1 : (int)(left > right);
 }
 
-bool cp_review_finding_here(const CpReview *review, // NOLINT(bugprone-easily-swappable-parameters)
-                            const CpRvFinding *finding, size_t instance)
+bool cp_drawings_finding_here(const CpDrawings *drawings, // NOLINT(bugprone-easily-swappable-parameters)
+                              const CpRvFinding *finding, size_t instance)
 {
     return (bool)(finding->placed
-        && finding->file == review->instances[instance].file
+        && finding->file == drawings->instances[instance].file
         && (finding->instance < 0 || finding->instance == (int)instance));
 }
 
 /* One hash for the inputs: the sheets, the project file and the facts. */
-static bool make_digest(CpReview *r)
+static bool make_digest(CpDrawings *r)
 {
     uint64_t hash = 14695981039346656037ULL;
     for (size_t i = 0U; i < r->file_count; ++i) {
@@ -502,7 +502,7 @@ static bool make_digest(CpReview *r)
 
 /* An electrical failure and a drawing error give the same status. No count of
  * good items can change it. */
-static CpStatus conclude(CpReview *r)
+static CpStatus conclude(CpDrawings *r)
 {
     if (r->error.status == CP_STATUS_OK && !r->published) {
         cp_error_set(&r->error, CP_STATUS_INTERNAL, "internal",
@@ -519,21 +519,21 @@ static CpStatus conclude(CpReview *r)
     return r->status;
 }
 
-static bool read_source(CpReview *r, const CpReviewRequest *request)
+static bool read_source(CpDrawings *r, const CpDrawingsRequest *request)
 {
     if (!locate(r, request->project)
         || !cp_path_join(r->root_file, r->root_dir, r->project)
         || !cp_append(r->root_file, sizeof r->root_file, ".kicad_pro")
-        || !cp_review_destination(r)
-        || !cp_review_facts_load(r, request->facts) || !cp_review_scan(r)) {
+        || !cp_drawings_destination(r)
+        || !cp_drawings_facts_load(r, request->facts) || !cp_drawings_scan(r)) {
         return false;
     }
-    cp_review_links(r);
-    cp_review_references(r);
+    cp_drawings_links(r);
+    cp_drawings_references(r);
     return (bool)(r->error.status == CP_STATUS_OK);
 }
 
-static bool make_review(CpReview *r)
+static bool make_review(CpDrawings *r)
 {
     const bool opened = any_missing(r) ? run_without_netlist(r)
                                        : run_electrical(r);
@@ -541,27 +541,27 @@ static bool make_review(CpReview *r)
         return false;
     }
     if (r->has_netlist) {
-        cp_review_nets(r);
-        cp_review_facts_join(r);
+        cp_drawings_nets(r);
+        cp_drawings_facts_join(r);
     }
     if (r->has_rules) {
-        cp_review_rules_start(r);
+        cp_drawings_rules_start(r);
     }
-    cp_review_facts_count(r);
+    cp_drawings_facts_count(r);
     check_files(r);
     if (r->error.status != CP_STATUS_OK) {
         return false;
     }
     cp_index_order(r->finding_order, r->finding_count, order_findings, r);
-    (void)note(r, &r->drawing, cp_review_draw(r));
+    (void)note(r, &r->drawing, cp_drawings_draw(r));
     r->complete = (bool)(r->has_netlist && r->has_rules && r->rules_off == 0U
                          && r->units.status == CP_STATUS_OK
                          && r->drawing.status == CP_STATUS_OK);
     return (bool)(make_digest(r) && r->error.status == CP_STATUS_OK
-                  && cp_review_publish(r));
+                  && cp_drawings_publish(r));
 }
 
-static void start(CpReview *r, const CpReviewRequest *request,
+static void start(CpDrawings *r, const CpDrawingsRequest *request,
                   CpContext *context)
 {
     r->context = context;
@@ -600,21 +600,21 @@ static void start(CpReview *r, const CpReviewRequest *request,
     start_check(r);
 }
 
-CpStatus cp_review_run(CpContext *context, const CpReviewRequest *request,
-                       CpReview *review)
+CpStatus cp_drawings_run(CpContext *context, const CpDrawingsRequest *request,
+                         CpDrawings *drawings)
 {
-    if (context == NULL || request == NULL || review == NULL
+    if (context == NULL || request == NULL || drawings == NULL
         || request->project == NULL || request->output == NULL) {
         return CP_STATUS_INTERNAL;
     }
     cp_toolchain_reuse(true);
-    start(review, request, context);
-    if (read_source(review, request)
-        && cp_kicad_outside(review->root_dir, &review->error)
-        && cp_kicad_open(&review->check.kicad, &review->error)) {
-        (void)make_review(review);
+    start(drawings, request, context);
+    if (read_source(drawings, request)
+        && cp_kicad_outside(drawings->root_dir, &drawings->error)
+        && cp_kicad_open(&drawings->check.kicad, &drawings->error)) {
+        (void)make_review(drawings);
     }
-    (void)cp_kicad_close(&review->check.kicad, &review->error);
+    (void)cp_kicad_close(&drawings->check.kicad, &drawings->error);
     cp_toolchain_reuse(false);
-    return conclude(review);
+    return conclude(drawings);
 }

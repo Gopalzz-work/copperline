@@ -1,5 +1,5 @@
 #include <string.h>
-#include "review.h"
+#include "drawings.h"
 #include "schem_symbol.h"
 #include "text.h"
 
@@ -9,7 +9,7 @@
 
 static const char folder[] = "review";
 
-static bool refuse(CpReview *r, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
+static bool refuse(CpDrawings *r, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpError *error = &r->check.error;
     if (error->status == CP_STATUS_OK) {
@@ -30,10 +30,10 @@ static char file_letter(char c)
 }
 
 /* KiCad names a drawing after the project and the names of the sheets above. */
-static bool drawing_name(const CpReview *r, size_t instance,
+static bool drawing_name(const CpDrawings *r, size_t instance,
                          char out[CP_PATH_CAP])
 {
-    const char *place = cp_review_word(r, r->instances[instance].place);
+    const char *place = cp_drawings_word(r, r->instances[instance].place);
     CpText text;
     cp_text_init(&text, out, CP_PATH_CAP);
     cp_text_add(&text, r->project);
@@ -47,19 +47,19 @@ static bool drawing_name(const CpReview *r, size_t instance,
     return (bool)!text.failed;
 }
 
-bool cp_review_read_drawing(CpReview *review, size_t instance, size_t *length)
+bool cp_drawings_read_drawing(CpDrawings *drawings, size_t instance, size_t *length)
 {
-    CpCheck *c = &review->check;
+    CpCheck *c = &drawings->check;
     char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
     char name[CP_PATH_CAP];
-    if (!drawing_name(review, instance, name)
+    if (!drawing_name(drawings, instance, name)
         || !cp_kicad_path(&c->kicad, folder, root, &c->error)
         || !cp_path_join(path, root, name)
         || cp_project_read_bounded(root, path, c->text, sizeof c->text - 1U,
                                    length) != CP_READ_OK
         || !cp_kicad_drawing_complete(c->text, *length)) {
-        return refuse(review, "drawings_partial",
+        return refuse(drawings, "drawings_partial",
             "KiCad did not write one complete drawing for each sheet.");
     }
     *length = cp_kicad_drawing_settle(c->text, *length);
@@ -106,7 +106,7 @@ static bool all_grey(const char *text, size_t length, const char *mark)
     return true;
 }
 
-bool cp_review_is_monochrome(const char *text, size_t length)
+bool cp_drawings_is_monochrome(const char *text, size_t length)
 {
     static const char *const marks[] = {"fill:#", "stroke:#"};
     if (strstr(text, "<image") != NULL) {
@@ -138,65 +138,65 @@ static bool same_drawing(const char *left, const char *right) // NOLINT(bugprone
     return (bool)(left[i] == '\0' && right[i] == '\0');
 }
 
-static bool shares_drawing(const CpReview *r, size_t instance)
+static bool shares_drawing(const CpDrawings *r, size_t instance)
 {
-    const char *own = cp_review_word(r, r->instances[instance].place);
+    const char *own = cp_drawings_word(r, r->instances[instance].place);
     for (size_t i = 0U; i < r->instance_count; ++i) {
         if (i != instance
-            && same_drawing(own, cp_review_word(r, r->instances[i].place))) {
+            && same_drawing(own, cp_drawings_word(r, r->instances[i].place))) {
             return true;
         }
     }
     return false;
 }
 
-bool cp_review_draw(CpReview *review)
+bool cp_drawings_draw(CpDrawings *drawings)
 {
-    CpCheck *c = &review->check;
-    review->drawn = 0U;
-    review->drawn_monochrome = true;
-    for (size_t i = 0U; i < review->instance_count; ++i) {
-        review->instances[i].drawn = false;
-        review->instances[i].monochrome = false;
+    CpCheck *c = &drawings->check;
+    drawings->drawn = 0U;
+    drawings->drawn_monochrome = true;
+    for (size_t i = 0U; i < drawings->instance_count; ++i) {
+        drawings->instances[i].drawn = false;
+        drawings->instances[i].monochrome = false;
     }
     if (!cp_kicad_draw_review(&c->kicad, c->sides[0].schematic, folder,
                               &c->error)) {
         return false;
     }
     bool good = true;
-    for (size_t i = 0U; i < review->instance_count; ++i) {
-        CpRvInstance *instance = &review->instances[i];
+    for (size_t i = 0U; i < drawings->instance_count; ++i) {
+        CpRvInstance *instance = &drawings->instances[i];
         size_t length = 0U;
         /* KiCad draws an empty page for a sheet without a file. The broken
          * link is an error already. */
-        if (review->files[instance->file].missing) {
+        if (drawings->files[instance->file].missing) {
             continue;
         }
-        if (shares_drawing(review, i)) {
-            good = refuse(review, "drawing_name_shared",
+        if (shares_drawing(drawings, i)) {
+            good = refuse(drawings, "drawing_name_shared",
                 "KiCad writes one file for two sheets, because their names are too similar. Copperline cannot show which one is drawn.");
             continue;
         }
-        if (!cp_review_read_drawing(review, i, &length)) {
+        if (!cp_drawings_read_drawing(drawings, i, &length)) {
             good = false;
             continue;
         }
-        instance->monochrome = cp_review_is_monochrome(c->text, length);
-        review->drawn_monochrome = (bool)(review->drawn_monochrome
-                                          && instance->monochrome);
+        instance->monochrome = cp_drawings_is_monochrome(c->text, length);
+        drawings->drawn_monochrome = (bool)(drawings->drawn_monochrome
+                                            && instance->monochrome);
         cp_symbol_hash(c->text, length, instance->hash);
         instance->drawn = true;
-        review->drawn++;
+        drawings->drawn++;
     }
     return good;
 }
 
 /* The draft mark is in the top margin and the digest is in the bottom one. */
-void cp_review_drawing(const CpReview *review, size_t instance,
-                       const char *text, size_t length, CpSink *sink)
+void cp_drawings_drawing(const CpDrawings *drawings, size_t instance,
+                         const char *text, size_t length, CpSink *sink)
 {
     static const char tail[] = "</svg>";
-    const CpRvFile *file = &review->files[review->instances[instance].file];
+    const CpRvFile *file = &drawings->files[drawings->instances[instance].file];
     size_t end = length;
     while (end >= sizeof tail - 1U
            && strncmp(&text[end - (sizeof tail - 1U)], tail, sizeof tail - 1U)
@@ -215,6 +215,6 @@ void cp_review_drawing(const CpReview *review, size_t instance,
                        "<text x=\"12\" y=\"");
     cp_sink_text(sink, bottom);
     cp_sink_text(sink, "\" dy=\"-4\">Copperline review of ");
-    cp_sink_text(sink, review->digest);
+    cp_sink_text(sink, drawings->digest);
     cp_sink_text(sink, "</text>\n</g>\n</svg>\n");
 }

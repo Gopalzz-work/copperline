@@ -1,7 +1,7 @@
-#ifndef COPPERLINE_REVIEW_HTML_H
-#define COPPERLINE_REVIEW_HTML_H
+#ifndef COPPERLINE_DRAWINGS_HTML_H
+#define COPPERLINE_DRAWINGS_HTML_H
 
-#include "review.h"
+#include "drawings.h"
 
 /* The pages of the review package. They are static: no script, no font and no
  * address outside the package. Each text of the project goes through
@@ -10,7 +10,7 @@ enum { CP_HTML_NAME_CAP = 32 };
 
 /* Where a page is: the index, or a sheet page one directory below it. */
 typedef struct {
-    const CpReview *review;
+    const CpDrawings *drawings;
     CpSink *sink;
     /* The path from the page to the index: "" or "../". */
     const char *up;
@@ -34,7 +34,7 @@ void cp_html_sheet_name(size_t instance, char out[CP_HTML_NAME_CAP]);
 /* A link to the page of an instance. The text is the page and the name. */
 void cp_html_sheet_link(const CpHtml *page, size_t instance);
 
-/* The tables, in review_tables.c. */
+/* The tables, in drawings_tables.c. */
 void cp_html_components(const CpHtml *page);
 void cp_html_nets(const CpHtml *page);
 void cp_html_service(const CpHtml *page);

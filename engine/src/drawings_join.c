@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* The names that the drawings give to the net of each pin. KiCad names a net
@@ -298,7 +298,7 @@ static bool is_global(const Name *name)
 /* The labels with one text on one net are next to each other, so the list has
  * that name one time for the net. Each pin of a child sheet has its own
  * entry. */
-static bool keep_name(CpReview *r, size_t start, const Name *name)
+static bool keep_name(CpDrawings *r, size_t start, const Name *name)
 {
     const char *text = cp_rv_word(joins.map, name->text);
     const CpRvKind kind = kind_of(name);
@@ -306,50 +306,50 @@ static bool keep_name(CpReview *r, size_t start, const Name *name)
     CpRvNetName *last = r->net_name_count == start ? NULL
         : &r->net_names[r->net_name_count - 1U];
     if (last != NULL && kind != CP_RV_SHEET_PIN && last->net == *net
-        && cp_text_is(cp_review_word(r, last->name), text)) {
+        && cp_text_is(cp_drawings_word(r, last->name), text)) {
         last->port = (bool)(last->port || kind == CP_RV_PORT);
         last->global = (bool)(last->global || is_global(name));
         return true;
     }
     if (r->net_name_count >= (size_t)CP_RV_MAX_NET_NAMES) {
-        return cp_review_limit(r, "names of nets");
+        return cp_drawings_limit(r, "names of nets");
     }
     CpRvNetName *out = &r->net_names[r->net_name_count];
     r->net_name_count++;
     *net = *net == 0U ? r->net_name_count : *net;
     out->net = *net;
-    out->name = cp_review_keep(r, text);
+    out->name = cp_drawings_keep(r, text);
     out->port = (bool)(kind == CP_RV_PORT);
     out->global = is_global(name);
     out->sheet = 0U;
     if (kind == CP_RV_SHEET_PIN) {
         const size_t sheet = joins.map->items[name->node].parent;
-        out->sheet = cp_review_keep(r, cp_rv_word(joins.map,
+        out->sheet = cp_drawings_keep(r, cp_rv_word(joins.map,
             joins.map->items[sheet].uuid));
     }
     return true;
 }
 
-bool cp_review_joins(CpReview *review, size_t file)
+bool cp_drawings_joins(CpDrawings *drawings, size_t file)
 {
-    CpRvFile *own = &review->files[file];
-    collect(&review->map);
+    CpRvFile *own = &drawings->files[file];
+    collect(&drawings->map);
     for (size_t at = 0U; at < joins.place_count;) {
         at += join_place(at);
     }
     cp_index_order(joins.name_order, joins.name_count, order_names, NULL);
-    own->name_start = review->net_name_count;
+    own->name_start = drawings->net_name_count;
     for (size_t i = 0U; i < joins.name_count; ++i) {
-        if (!keep_name(review, own->name_start,
+        if (!keep_name(drawings, own->name_start,
                        &joins.names[joins.name_order[i]])) {
             return false;
         }
     }
-    own->name_count = review->net_name_count - own->name_start;
+    own->name_count = drawings->net_name_count - own->name_start;
     return true;
 }
 
-size_t cp_review_joined(size_t pin)
+size_t cp_drawings_joined(size_t pin)
 {
     return joins.nets[top_of((size_t)CP_RV_MAX_ITEMS + pin)];
 }
@@ -381,20 +381,20 @@ static void join_group(size_t left, size_t right) // NOLINT(bugprone-easily-swap
 }
 
 /* The node of a net of the list in one use of its file. */
-static size_t node_of(const CpReview *r, size_t instance, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
+static size_t node_of(const CpDrawings *r, size_t instance, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return groups.used[instance] + (net - 1U)
         - r->files[r->instances[instance].file].name_start;
 }
 
-static bool number_uses(CpReview *r)
+static bool number_uses(CpDrawings *r)
 {
     size_t next = (size_t)FIRST_USED;
     groups.global_count = 0U;
     for (size_t i = 0U; i < r->instance_count; ++i) {
         const size_t count = r->files[r->instances[i].file].name_count;
         if (count > (size_t)MAX_GROUP_NODES - next) {
-            return cp_review_limit(r, "names of nets in all sheets");
+            return cp_drawings_limit(r, "names of nets in all sheets");
         }
         groups.used[i] = next;
         next += count;
@@ -408,14 +408,14 @@ static bool number_uses(CpReview *r)
 
 /* The labels, the ports and the power symbols with one text are next to each
  * other in the list of the file. */
-static void join_texts(const CpReview *r, size_t instance)
+static void join_texts(const CpDrawings *r, size_t instance)
 {
     const CpRvFile *file = &r->files[r->instances[instance].file];
     for (size_t i = 1U; i < file->name_count; ++i) {
         const CpRvNetName *a = &r->net_names[file->name_start + i - 1U];
         const CpRvNetName *b = &r->net_names[file->name_start + i];
-        if (b->sheet == 0U && cp_text_is(cp_review_word(r, a->name),
-                                         cp_review_word(r, b->name))) {
+        if (b->sheet == 0U && cp_text_is(cp_drawings_word(r, a->name),
+                                         cp_drawings_word(r, b->name))) {
             join_group(node_of(r, instance, a->net),
                        node_of(r, instance, b->net));
         }
@@ -423,33 +423,33 @@ static void join_texts(const CpReview *r, size_t instance)
 }
 
 /* A pin of a child sheet goes to each port with its name on that sheet. */
-static void join_sheet_pin(const CpReview *r, size_t child, // NOLINT(bugprone-easily-swappable-parameters)
+static void join_sheet_pin(const CpDrawings *r, size_t child, // NOLINT(bugprone-easily-swappable-parameters)
                            const CpRvNetName *pin)
 {
     const CpRvInstance *own = &r->instances[child];
     const CpRvFile *file = &r->files[own->file];
-    const char *name = cp_review_word(r, pin->name);
+    const char *name = cp_drawings_word(r, pin->name);
     for (size_t i = 0U; i < file->name_count; ++i) {
         const CpRvNetName *port = &r->net_names[file->name_start + i];
-        if (port->port && cp_text_is(cp_review_word(r, port->name), name)) {
+        if (port->port && cp_text_is(cp_drawings_word(r, port->name), name)) {
             join_group(node_of(r, (size_t)own->parent, pin->net),
                  node_of(r, child, port->net));
         }
     }
 }
 
-static void join_ports(const CpReview *r, size_t child)
+static void join_ports(const CpDrawings *r, size_t child)
 {
     const CpRvInstance *own = &r->instances[child];
     if (own->parent < 0) {
         return;
     }
     const CpRvFile *file = &r->files[r->instances[own->parent].file];
-    const char *uuid = cp_review_word(r, r->links[own->link].uuid);
+    const char *uuid = cp_drawings_word(r, r->links[own->link].uuid);
     for (size_t i = 0U; i < file->name_count; ++i) {
         const CpRvNetName *pin = &r->net_names[file->name_start + i];
         if (pin->sheet != 0U
-            && cp_text_is(cp_review_word(r, pin->sheet), uuid)) {
+            && cp_text_is(cp_drawings_word(r, pin->sheet), uuid)) {
             join_sheet_pin(r, child, pin);
         }
     }
@@ -457,15 +457,15 @@ static void join_ports(const CpReview *r, size_t child)
 
 static int order_kept(const void *context, size_t left, size_t right)
 {
-    const CpReview *r = context;
+    const CpDrawings *r = context;
     const int order = cp_string_compare(
-        cp_review_word(r, r->net_names[left].name),
-        cp_review_word(r, r->net_names[right].name));
+        cp_drawings_word(r, r->net_names[left].name),
+        cp_drawings_word(r, r->net_names[right].name));
     return order != 0 ? order : (left < right ? -1 : (int)(left > right));
 }
 
 /* A global name is one node, and many sheets can have it. */
-static void join_globals(const CpReview *r)
+static void join_globals(const CpDrawings *r)
 {
     cp_index_order(groups.order, r->net_name_count, order_kept, r);
     groups.global_count = 0U;
@@ -477,8 +477,8 @@ static void join_globals(const CpReview *r)
         const size_t last = groups.global_count == 0U ? at
             : groups.order[groups.global_count - 1U];
         if (last != at
-            && cp_text_is(cp_review_word(r, r->net_names[last].name),
-                          cp_review_word(r, r->net_names[at].name))) {
+            && cp_text_is(cp_drawings_word(r, r->net_names[last].name),
+                          cp_drawings_word(r, r->net_names[at].name))) {
             join_group((size_t)FIRST_GLOBAL + last,
                        (size_t)FIRST_GLOBAL + at);
         } else {
@@ -488,7 +488,7 @@ static void join_globals(const CpReview *r)
     }
 }
 
-static void join_used_globals(const CpReview *r, size_t instance)
+static void join_used_globals(const CpDrawings *r, size_t instance)
 {
     const CpRvFile *file = &r->files[r->instances[instance].file];
     for (size_t i = 0U; i < file->name_count; ++i) {
@@ -501,10 +501,10 @@ static void join_used_globals(const CpReview *r, size_t instance)
 }
 
 /* The name after the path of the sheet, or NULL. */
-static const char *name_below(const CpReview *r, size_t instance,
+static const char *name_below(const CpDrawings *r, size_t instance,
                               const char *name)
 {
-    const char *place = cp_review_word(r, r->instances[instance].place);
+    const char *place = cp_drawings_word(r, r->instances[instance].place);
     size_t length = 0U;
     while (place[length] != '\0' && name[length] == place[length]) {
         length++;
@@ -514,7 +514,7 @@ static const char *name_below(const CpReview *r, size_t instance,
 
 /* The netlist names a net after a label: /A/OUT is the label OUT of the sheet
  * /A/, and OUT is a global name. This also finds the nets of a bus. */
-static void join_label(const CpReview *r, size_t net, size_t instance) // NOLINT(bugprone-easily-swappable-parameters)
+static void join_label(const CpDrawings *r, size_t net, size_t instance) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const char *name = name_below(r, instance,
@@ -523,26 +523,26 @@ static void join_label(const CpReview *r, size_t net, size_t instance) // NOLINT
     for (size_t i = 0U; i < file->name_count && name != NULL; ++i) {
         const CpRvNetName *own = &r->net_names[file->name_start + i];
         if (own->sheet == 0U && !own->global
-            && cp_review_same_name(cp_review_word(r, own->name), name)) {
+            && cp_drawings_same_name(cp_drawings_word(r, own->name), name)) {
             join_group(net, node_of(r, instance, own->net));
         }
     }
 }
 
-static void join_global_label(const CpReview *r, size_t net)
+static void join_global_label(const CpDrawings *r, size_t net)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const char *name = cp_snap_text(s, s->nets[net].name);
     for (size_t i = 0U; i < groups.global_count; ++i) {
         const size_t at = groups.order[i];
-        if (cp_review_same_name(cp_review_word(r, r->net_names[at].name),
-                                name)) {
+        if (cp_drawings_same_name(cp_drawings_word(r, r->net_names[at].name),
+                                  name)) {
             join_group(net, (size_t)FIRST_GLOBAL + at);
         }
     }
 }
 
-static void join_pins(const CpReview *r)
+static void join_pins(const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     for (size_t i = 0U; i < s->pin_count; ++i) {
@@ -557,45 +557,45 @@ static void join_pins(const CpReview *r)
 /* The first joins win, so the netlist comes first: the pins, and then the names
  * that it has. After that, the names of one sheet, the ports and the global
  * names join what the netlist does not say. */
-bool cp_review_groups(CpReview *review)
+bool cp_drawings_groups(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    if (!number_uses(review)) {
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    if (!number_uses(drawings)) {
         return false;
     }
-    join_globals(review);
-    join_pins(review);
+    join_globals(drawings);
+    join_pins(drawings);
     for (size_t i = 0U; i < s->net_count; ++i) {
-        join_global_label(review, i);
-        for (size_t k = 0U; k < review->instance_count; ++k) {
-            join_label(review, i, k);
+        join_global_label(drawings, i);
+        for (size_t k = 0U; k < drawings->instance_count; ++k) {
+            join_label(drawings, i, k);
         }
     }
-    for (size_t i = 0U; i < review->instance_count; ++i) {
-        join_texts(review, i);
+    for (size_t i = 0U; i < drawings->instance_count; ++i) {
+        join_texts(drawings, i);
     }
-    for (size_t i = 0U; i < review->instance_count; ++i) {
-        join_ports(review, i);
+    for (size_t i = 0U; i < drawings->instance_count; ++i) {
+        join_ports(drawings, i);
     }
-    for (size_t i = 0U; i < review->instance_count; ++i) {
-        join_used_globals(review, i);
+    for (size_t i = 0U; i < drawings->instance_count; ++i) {
+        join_used_globals(drawings, i);
     }
     return true;
 }
 
-CpRvNameUse cp_review_name_use(const CpReview *review, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
-                               size_t net, const char *name)
+CpRvNameUse cp_drawings_name_use(const CpDrawings *drawings, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
+                                 size_t net, const char *name)
 {
-    const CpRvFile *file = &review->files[review->instances[instance].file];
+    const CpRvFile *file = &drawings->files[drawings->instances[instance].file];
     const size_t group = group_of(net);
     CpRvNameUse use = CP_NAME_NOT_THERE;
     for (size_t i = 0U; i < file->name_count && use != CP_NAME_OF_NET; ++i) {
-        const CpRvNetName *own = &review->net_names[file->name_start + i];
-        if (!cp_review_same_name(cp_review_word(review, own->name), name)) {
+        const CpRvNetName *own = &drawings->net_names[file->name_start + i];
+        if (!cp_drawings_same_name(cp_drawings_word(drawings, own->name), name)) {
             continue;
         }
         const bool same = (bool)(group_of(
-            node_of(review, instance, own->net)) == group);
+            node_of(drawings, instance, own->net)) == group);
         if (own->sheet == 0U) {
             use = same ? CP_NAME_OF_NET : CP_NAME_OF_OTHER;
         } else if (same && use == CP_NAME_NOT_THERE) {

@@ -1,5 +1,5 @@
 #include "json_write.h"
-#include "review.h"
+#include "drawings.h"
 #include "schem_expect.h"
 #include "text.h"
 
@@ -20,53 +20,53 @@ static const Limit limits[] = {
     {"project_rules", "The rules check of KiCad uses the severities, the exclusions and the pin conflict map of the project."},
     {"circuit_function", "A clean rules check and a clear drawing do not prove that the circuit works."}};
 
-size_t cp_review_limit_count(void)
+size_t cp_drawings_limit_count(void)
 {
     return sizeof limits / sizeof limits[0];
 }
 
-const char *cp_review_limit_message(size_t index)
+const char *cp_drawings_limit_message(size_t index)
 {
-    return index < cp_review_limit_count() ? limits[index].message : "";
+    return index < cp_drawings_limit_count() ? limits[index].message : "";
 }
 
-const char *cp_review_electrical_result(const CpReview *review)
+const char *cp_drawings_electrical_result(const CpDrawings *drawings)
 {
-    if (!review->has_netlist || !review->has_rules) {
+    if (!drawings->has_netlist || !drawings->has_rules) {
         return "incomplete";
     }
-    if (review->rule_errors > 0U) {
+    if (drawings->rule_errors > 0U) {
         return "errors";
     }
     /* A rule that is off can hide an error, and a unit an unfitted part. */
-    return review->rules_off > 0U || review->units.status != CP_STATUS_OK
+    return drawings->rules_off > 0U || drawings->units.status != CP_STATUS_OK
         ? "incomplete" : "no_errors";
 }
 
-const char *cp_review_drawing_result(const CpReview *review)
+const char *cp_drawings_drawing_result(const CpDrawings *drawings)
 {
-    if (review->error_total > 0U) {
+    if (drawings->error_total > 0U) {
         return "errors";
     }
-    if (review->drawing.status != CP_STATUS_OK || !review->has_netlist) {
+    if (drawings->drawing.status != CP_STATUS_OK || !drawings->has_netlist) {
         return "incomplete";
     }
-    return review->warning_total > 0U ? "warnings" : "no_findings";
+    return drawings->warning_total > 0U ? "warnings" : "no_findings";
 }
 
-const char *cp_review_result(const CpReview *review)
+const char *cp_drawings_result(const CpDrawings *drawings)
 {
-    if (review->rule_errors > 0U || review->error_total > 0U) {
+    if (drawings->rule_errors > 0U || drawings->error_total > 0U) {
         return "errors";
     }
-    return review->complete ? "no_errors" : "incomplete";
+    return drawings->complete ? "no_errors" : "incomplete";
 }
 
-void cp_review_finding_label(const CpReview *review, size_t position,
-                             char out[CP_RV_ZONE_CAP])
+void cp_drawings_finding_label(const CpDrawings *drawings, size_t position,
+                               char out[CP_RV_ZONE_CAP])
 {
     CpText text;
-    (void)review;
+    (void)drawings;
     cp_text_init(&text, out, (size_t)CP_RV_ZONE_CAP);
     cp_text_char(&text, 'D');
     cp_text_uint(&text, (unsigned long long)position + 1ULL);
@@ -87,33 +87,33 @@ static void write_error(CpJsonWriter *w, const char *key, const CpError *error)
     cp_json_write_end(w);
 }
 
-static void write_word(CpJsonWriter *w, const CpReview *r, const char *key,
+static void write_word(CpJsonWriter *w, const CpDrawings *r, const char *key,
                        CpRvName name)
 {
-    cp_json_write_optional(w, key, cp_review_word(r, name));
+    cp_json_write_optional(w, key, cp_drawings_word(r, name));
 }
 
 /* Findings */
 
-static void write_pages(CpJsonWriter *w, const CpReview *r,
+static void write_pages(CpJsonWriter *w, const CpDrawings *r,
                         const CpRvFinding *f)
 {
     cp_json_write_array(w, "pages");
     for (size_t i = 0U; i < r->instance_count; ++i) {
-        if (cp_review_finding_here(r, f, i)) {
-            cp_json_write_text(w, NULL, cp_review_page(r, i));
+        if (cp_drawings_finding_here(r, f, i)) {
+            cp_json_write_text(w, NULL, cp_drawings_page(r, i));
         }
     }
     cp_json_write_end(w);
 }
 
-static void write_finding(CpJsonWriter *w, const CpReview *r, size_t position)
+static void write_finding(CpJsonWriter *w, const CpDrawings *r, size_t position)
 {
     const CpRvFinding *f = &r->findings[r->finding_order[position]];
-    const CpRvRuleText *rule = cp_review_rule(f->rule);
+    const CpRvRuleText *rule = cp_drawings_rule(f->rule);
     char label[CP_RV_ZONE_CAP];
     char zone[CP_RV_ZONE_CAP];
-    cp_review_finding_label(r, position, label);
+    cp_drawings_finding_label(r, position, label);
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "id", label);
     cp_json_write_text(w, "rule", rule->code);
@@ -122,7 +122,7 @@ static void write_finding(CpJsonWriter *w, const CpReview *r, size_t position)
     write_word(w, r, "other", f->other);
     cp_json_write_text(w, "message", rule->message);
     if (f->placed) {
-        cp_review_zone(&r->files[f->file], f->x, f->y, zone);
+        cp_drawings_zone(&r->files[f->file], f->x, f->y, zone);
         write_pages(w, r, f);
         cp_json_write_text(w, "file", r->files[f->file].name);
         write_word(w, r, "uuid", f->uuid);
@@ -133,10 +133,10 @@ static void write_finding(CpJsonWriter *w, const CpReview *r, size_t position)
     cp_json_write_end(w);
 }
 
-static void write_drawing(CpJsonWriter *w, const CpReview *r)
+static void write_drawing(CpJsonWriter *w, const CpDrawings *r)
 {
     cp_json_write_object(w, "drawing");
-    cp_json_write_text(w, "result", cp_review_drawing_result(r));
+    cp_json_write_text(w, "result", cp_drawings_drawing_result(r));
     write_error(w, "problem", &r->drawing);
     cp_json_write_uint(w, "errors", r->error_total);
     cp_json_write_uint(w, "warnings", r->warning_total);
@@ -164,7 +164,7 @@ static void write_drawing(CpJsonWriter *w, const CpReview *r)
 
 /* Electrical result */
 
-static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
+static void write_rule(CpJsonWriter *w, const CpDrawings *r, size_t index)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const CpSnapFinding *f = &s->findings[index];
@@ -175,8 +175,8 @@ static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
     /* More than one page: KiCad does not say which use of the sheet it is. */
     cp_json_write_array(w, "pages");
     for (size_t i = 0U; i < r->instance_count; ++i) {
-        if (cp_review_rule_here(r, index, i)) {
-            cp_json_write_text(w, NULL, cp_review_page(r, i));
+        if (cp_drawings_rule_here(r, index, i)) {
+            cp_json_write_text(w, NULL, cp_drawings_page(r, i));
         }
     }
     cp_json_write_end(w);
@@ -195,7 +195,7 @@ static void write_rule(CpJsonWriter *w, const CpReview *r, size_t index)
     cp_json_write_end(w);
 }
 
-static void write_ignored(CpJsonWriter *w, const CpReview *r)
+static void write_ignored(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     if (!r->has_rules) {
@@ -214,16 +214,16 @@ static void write_ignored(CpJsonWriter *w, const CpReview *r)
     cp_json_write_end(w);
 }
 
-static void write_place(CpJsonWriter *w, const CpReview *r, size_t pin)
+static void write_place(CpJsonWriter *w, const CpDrawings *r, size_t pin)
 {
     const CpRvSpot *spot = &r->spots[pin];
     char zone[CP_RV_ZONE_CAP] = {0};
     if (spot->placed) {
         const CpRvInstance *at = &r->instances[spot->instance];
-        cp_review_zone(&r->files[at->file], spot->x, spot->y, zone);
+        cp_drawings_zone(&r->files[at->file], spot->x, spot->y, zone);
     }
     cp_json_write_optional(w, "page",
-        spot->placed ? cp_review_page(r, (size_t)spot->instance) : "");
+        spot->placed ? cp_drawings_page(r, (size_t)spot->instance) : "");
     cp_json_write_optional(w, "zone", zone);
 }
 
@@ -232,16 +232,16 @@ static const char *component_name(const CpSnapshot *s, size_t component)
     return cp_snap_text(s, s->components[component].reference);
 }
 
-static void write_function(CpJsonWriter *w, const CpReview *r, size_t pin)
+static void write_function(CpJsonWriter *w, const CpDrawings *r, size_t pin)
 {
     char function[CP_NAME_CAP];
-    cp_review_function(r, pin, function);
+    cp_drawings_function(r, pin, function);
     cp_json_write_optional(w, "function", function);
 }
 
 /* The units with another state than the first unit of the part. The list can
  * be shorter than the count. */
-static void write_units(CpJsonWriter *w, const CpReview *r)
+static void write_units(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpComparison *c = &r->check.comparison;
     write_error(w, "unfitted_problem", &r->units);
@@ -258,7 +258,7 @@ static void write_units(CpJsonWriter *w, const CpReview *r)
     cp_json_write_end(w);
 }
 
-static void write_open_pins(CpJsonWriter *w, const CpReview *r)
+static void write_open_pins(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     if (!r->has_netlist) {
@@ -279,7 +279,7 @@ static void write_open_pins(CpJsonWriter *w, const CpReview *r)
         cp_json_write_text(w, "pin", cp_snap_text(s, s->pins[pin].number));
         write_function(w, r, pin);
         cp_json_write_optional(w, "net",
-                               cp_review_net_label(r, s->pins[pin].net));
+                               cp_drawings_net_label(r, s->pins[pin].net));
         write_place(w, r, pin);
         cp_json_write_end(w);
     }
@@ -298,11 +298,11 @@ static void write_open_pins(CpJsonWriter *w, const CpReview *r)
     write_units(w, r);
 }
 
-static void write_electrical(CpJsonWriter *w, const CpReview *r)
+static void write_electrical(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     cp_json_write_object(w, "electrical");
-    cp_json_write_text(w, "result", cp_review_electrical_result(r));
+    cp_json_write_text(w, "result", cp_drawings_electrical_result(r));
     write_error(w, "problem", &r->electrical);
     cp_json_write_text(w, "netlist", r->has_netlist ? "read" : "not_checked");
     cp_json_write_text(w, "rules_check", r->has_rules ? "read"
@@ -334,15 +334,15 @@ static void write_fact(CpJsonWriter *w, const char *key, const char *value)
     cp_json_write_text(w, key, value[0] == '\0' ? "UNKNOWN" : value);
 }
 
-static void write_contact(CpJsonWriter *w, const CpReview *r, size_t pin)
+static void write_contact(CpJsonWriter *w, const CpDrawings *r, size_t pin)
 {
     static const CpRvContact nothing = {.snap_pin = CP_RV_NONE};
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
-    const CpRvContact *stated = cp_review_contact(r, pin);
+    const CpRvContact *stated = cp_drawings_contact(r, pin);
     const CpRvContact *c = stated == NULL ? &nothing : stated;
-    const CpRvNetFact *fact = cp_review_net_fact(r, net);
-    const int point = cp_review_test_point(r, net);
+    const CpRvNetFact *fact = cp_drawings_net_fact(r, net);
+    const int point = cp_drawings_test_point(r, net);
     const char *found = point < 0 ? "" : component_name(s, (size_t)point);
     const char *range = fact == NULL ? "" : fact->range;
     cp_json_write_object(w, "service");
@@ -359,13 +359,13 @@ static void write_contact(CpJsonWriter *w, const CpReview *r, size_t pin)
     cp_json_write_end(w);
 }
 
-static void write_pin(CpJsonWriter *w, const CpReview *r, size_t pin,
+static void write_pin(CpJsonWriter *w, const CpDrawings *r, size_t pin,
                       bool service)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
-    const bool open = cp_review_pin_open(r, pin);
-    const bool used = (bool)!cp_review_net_alone(r, net);
+    const bool open = cp_drawings_pin_open(r, pin);
+    const bool used = (bool)!cp_drawings_net_alone(r, net);
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "pin", cp_snap_text(s, s->pins[pin].number));
     write_function(w, r, pin);
@@ -373,7 +373,7 @@ static void write_pin(CpJsonWriter *w, const CpReview *r, size_t pin,
                        used ? "connected" : (open ? "open" : "not_used"));
     cp_json_write_optional(w, "net",
                            used ? cp_snap_text(s, s->nets[net].name)
-                                : cp_review_net_label(r, net));
+                                : cp_drawings_net_label(r, net));
     write_place(w, r, pin);
     if (service) {
         write_contact(w, r, pin);
@@ -381,15 +381,15 @@ static void write_pin(CpJsonWriter *w, const CpReview *r, size_t pin,
     cp_json_write_end(w);
 }
 
-static void write_components(CpJsonWriter *w, const CpReview *r)
+static void write_components(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     cp_json_write_array(w, "components");
     for (size_t i = 0U; i < s->component_count && r->has_netlist; ++i) {
         const size_t index = r->component_order[i];
         const CpSnapComponent *c = &s->components[index];
-        const bool service = cp_review_in_service_table(r, index);
-        const CpRvConnector *connector = cp_review_connector(r, index);
+        const bool service = cp_drawings_in_service_table(r, index);
+        const CpRvConnector *connector = cp_drawings_connector(r, index);
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "reference", cp_snap_text(s, c->reference));
         cp_json_write_optional(w, "value", cp_snap_text(s, c->value));
@@ -414,15 +414,15 @@ static void write_components(CpJsonWriter *w, const CpReview *r)
 
 /* The nets have the lists of pins, so the size of the report grows only with
  * the number of pins. */
-static void write_nets(CpJsonWriter *w, const CpReview *r)
+static void write_nets(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     cp_json_write_array(w, "nets");
     for (size_t i = 0U; i < s->net_count && r->has_netlist; ++i) {
         const size_t net = r->net_order[i];
-        const CpRvNetFact *fact = cp_review_net_fact(r, net);
-        const int point = cp_review_test_point(r, net);
-        if (cp_review_net_alone(r, net)) {
+        const CpRvNetFact *fact = cp_drawings_net_fact(r, net);
+        const int point = cp_drawings_test_point(r, net);
+        if (cp_drawings_net_alone(r, net)) {
             continue;
         }
         cp_json_write_object(w, NULL);
@@ -448,7 +448,7 @@ static void write_nets(CpJsonWriter *w, const CpReview *r)
 
 /* Document */
 
-static void write_sheets(CpJsonWriter *w, const CpReview *r)
+static void write_sheets(CpJsonWriter *w, const CpDrawings *r)
 {
     cp_json_write_array(w, "sheets");
     for (size_t i = 0U; i < r->instance_count; ++i) {
@@ -456,7 +456,7 @@ static void write_sheets(CpJsonWriter *w, const CpReview *r)
         const CpRvFile *file = &r->files[at->file];
         char hash[32] = {0};
         cp_json_write_object(w, NULL);
-        cp_json_write_text(w, "page", cp_review_page(r, i));
+        cp_json_write_text(w, "page", cp_drawings_page(r, i));
         write_word(w, r, "path", at->place);
         write_word(w, r, "title", file->title);
         write_word(w, r, "revision", file->revision);
@@ -472,12 +472,12 @@ static void write_sheets(CpJsonWriter *w, const CpReview *r)
     cp_json_write_end(w);
 }
 
-static void write_head(CpJsonWriter *w, const CpReview *r)
+static void write_head(CpJsonWriter *w, const CpDrawings *r)
 {
     const CpCandidate *tool = &r->check.kicad.tool;
-    cp_json_write_text(w, "schema", "copperline.review.v1");
+    cp_json_write_text(w, "schema", "copperline.review-drawings.v1");
     cp_json_write_text(w, "authority", "draft");
-    cp_json_write_text(w, "result", cp_review_result(r));
+    cp_json_write_text(w, "result", cp_drawings_result(r));
     cp_json_write_bool(w, "complete", r->complete);
     write_error(w, "error", &r->error);
     cp_json_write_optional(w, "subject", r->subject);
@@ -487,30 +487,30 @@ static void write_head(CpJsonWriter *w, const CpReview *r)
     cp_json_write_optional(w, "kicad", tool->version);
 }
 
-bool cp_review_report_write(const CpReview *review, CpSink *sink, bool full)
+bool cp_drawings_report_write(const CpDrawings *drawings, CpSink *sink, bool full)
 {
     CpJsonWriter w;
     cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
-    write_head(&w, review);
-    if (review->error.status == CP_STATUS_OK) {
-        write_sheets(&w, review);
-        write_electrical(&w, review);
-        write_drawing(&w, review);
+    write_head(&w, drawings);
+    if (drawings->error.status == CP_STATUS_OK) {
+        write_sheets(&w, drawings);
+        write_electrical(&w, drawings);
+        write_drawing(&w, drawings);
         cp_json_write_object(&w, "service");
-        if (review->has_netlist) {
-            cp_json_write_uint(&w, "unknown", review->unknown_facts);
+        if (drawings->has_netlist) {
+            cp_json_write_uint(&w, "unknown", drawings->unknown_facts);
         } else {
             cp_json_write_null(&w, "unknown");
         }
-        cp_json_write_uint(&w, "disputed", review->disputed_facts);
+        cp_json_write_uint(&w, "disputed", drawings->disputed_facts);
         cp_json_write_end(&w);
         if (full) {
-            write_components(&w, review);
-            write_nets(&w, review);
+            write_components(&w, drawings);
+            write_nets(&w, drawings);
         }
         cp_json_write_array(&w, "not_checked");
-        for (size_t i = 0U; i < cp_review_limit_count(); ++i) {
+        for (size_t i = 0U; i < cp_drawings_limit_count(); ++i) {
             cp_json_write_object(&w, NULL);
             cp_json_write_text(&w, "id", limits[i].code);
             cp_json_write_text(&w, "message", limits[i].message);

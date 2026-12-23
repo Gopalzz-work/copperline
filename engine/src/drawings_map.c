@@ -1,4 +1,4 @@
-#include "review_map.h"
+#include "drawings_map.h"
 #include "schem_symbol.h"
 #include "sexpr_walk.h"
 #include "text.h"

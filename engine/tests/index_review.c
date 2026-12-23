@@ -6,12 +6,12 @@
 #include <string.h>
 #include "index_review.h"
 #include "schem_harness.h"
-#include "../src/review.h"
+#include "../src/drawings.h"
 #include "../src/schem_expect.h"
 #include "../src/text.h"
 
 static CpContext context;
-static CpReview review;
+static CpDrawings drawings;
 static char message[8192];
 
 static bool write_files(void)
@@ -37,52 +37,52 @@ static bool write_files(void)
 
 static bool start(void)
 {
-    review.context = &context;
-    review.file_count = 0U;
-    review.link_count = 0U;
-    review.reference_count = 0U;
-    review.instance_count = 0U;
-    review.finding_count = 0U;
-    review.listed_warnings = 0U;
-    review.error_total = 0U;
-    review.warning_total = 0U;
-    review.word_used = 1U;
-    review.words[0] = '\0';
-    review.has_netlist = true;
-    cp_error_clear(&review.error);
-    return (bool)(cp_copy(review.root_dir, sizeof review.root_dir,
+    drawings.context = &context;
+    drawings.file_count = 0U;
+    drawings.link_count = 0U;
+    drawings.reference_count = 0U;
+    drawings.instance_count = 0U;
+    drawings.finding_count = 0U;
+    drawings.listed_warnings = 0U;
+    drawings.error_total = 0U;
+    drawings.warning_total = 0U;
+    drawings.word_used = 1U;
+    drawings.words[0] = '\0';
+    drawings.has_netlist = true;
+    cp_error_clear(&drawings.error);
+    return (bool)(cp_copy(drawings.root_dir, sizeof drawings.root_dir,
                           INDEX_REVIEW_WORK)
-        && cp_copy(review.project, sizeof review.project,
+        && cp_copy(drawings.project, sizeof drawings.project,
                    harness.design.project)
-        && cp_schem_expect(&harness.design, &review.check.sides[0].snapshot));
+        && cp_schem_expect(&harness.design, &drawings.check.sides[0].snapshot));
 }
 
 static bool check(void)
 {
-    if (!cp_review_scan(&review)) {
+    if (!cp_drawings_scan(&drawings)) {
         return false;
     }
-    cp_review_links(&review);
-    cp_review_references(&review);
-    cp_review_nets(&review);
-    for (size_t i = 0U; i < review.file_count; ++i) {
-        if (!cp_review_load(&review, i)) {
+    cp_drawings_links(&drawings);
+    cp_drawings_references(&drawings);
+    cp_drawings_nets(&drawings);
+    for (size_t i = 0U; i < drawings.file_count; ++i) {
+        if (!cp_drawings_load(&drawings, i)) {
             return false;
         }
-        if (!cp_review_spots(&review, i)) {
+        if (!cp_drawings_spots(&drawings, i)) {
             return false;
         }
     }
-    cp_review_open_pins(&review);
-    if (!cp_review_groups(&review)) {
+    cp_drawings_open_pins(&drawings);
+    if (!cp_drawings_groups(&drawings)) {
         return false;
     }
-    for (size_t i = 0U; i < review.file_count; ++i) {
-        if (!cp_review_load(&review, i)) {
+    for (size_t i = 0U; i < drawings.file_count; ++i) {
+        if (!cp_drawings_load(&drawings, i)) {
             return false;
         }
-        cp_review_indexes(&review, i);
-        cp_review_contacts(&review, i);
+        cp_drawings_indexes(&drawings, i);
+        cp_drawings_contacts(&drawings, i);
     }
     return true;
 }
@@ -93,17 +93,17 @@ const char *index_review(void)
         return "no review";
     }
     if (!check()) {
-        return review.error.reason;
+        return drawings.error.reason;
     }
-    for (size_t i = 0U; i < review.finding_count; ++i) {
-        const CpRvFinding *f = &review.findings[i];
+    for (size_t i = 0U; i < drawings.finding_count; ++i) {
+        const CpRvFinding *f = &drawings.findings[i];
         /* A warning is about the form only. */
-        if (cp_review_rule(f->rule)->error) {
+        if (cp_drawings_rule(f->rule)->error) {
             (void)snprintf(message, sizeof message, "%s: %s, %s in %s",
-                           cp_review_rule(f->rule)->code,
-                           cp_review_word(&review, f->object),
-                           cp_review_word(&review, f->other),
-                           review.files[f->file].name);
+                           cp_drawings_rule(f->rule)->code,
+                           cp_drawings_word(&drawings, f->object),
+                           cp_drawings_word(&drawings, f->other),
+                           drawings.files[f->file].name);
             return message;
         }
     }

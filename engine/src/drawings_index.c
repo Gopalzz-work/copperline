@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* A pin index on a sheet is text, so an edit of the circuit can make it wrong.
@@ -30,7 +30,7 @@ enum {
  * next pin number or the end of the table comes, because it can continue in
  * another text and in another part of the table. */
 typedef struct {
-    CpReview *review;
+    CpDrawings *drawings;
     const CpRvMap *map;
     size_t file;
     const CpRvItem *heading;
@@ -76,10 +76,10 @@ static size_t text_length(const char *text)
 static void report(const Index *x, CpRvRule rule, CpRvName other)
 {
     const CpRvFinding finding = {rule, x->file, CP_RV_NONE,
-        cp_review_keep(x->review, cp_rv_word(x->map, x->heading->uuid)),
-        cp_review_object(x->review, x->heading), other, x->heading->x,
+        cp_drawings_keep(x->drawings, cp_rv_word(x->map, x->heading->uuid)),
+        cp_drawings_object(x->drawings, x->heading), other, x->heading->x,
         x->heading->y, true};
-    cp_review_find(x->review, &finding);
+    cp_drawings_find(x->drawings, &finding);
 }
 
 /* Table */
@@ -310,7 +310,7 @@ static size_t find_component(const CpSnapshot *s, const char *reference)
     return s->component_count;
 }
 
-static size_t find_pin(const CpReview *r, size_t component, const char *number)
+static size_t find_pin(const CpDrawings *r, size_t component, const char *number)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     for (size_t k = r->pin_start[component]; k < r->pin_start[component + 1U];
@@ -329,7 +329,7 @@ static size_t find_pin(const CpReview *r, size_t component, const char *number)
  * nearest one above it, or else the first. */
 static int index_instance(const Index *x, size_t pin)
 {
-    const CpReview *r = x->review;
+    const CpDrawings *r = x->drawings;
     const CpRvSpot *spot = &r->spots[pin];
     int at = spot->placed ? spot->instance : CP_RV_NONE;
     while (at >= 0 && r->instances[at].file != x->file) {
@@ -342,15 +342,15 @@ static int index_instance(const Index *x, size_t pin)
 }
 
 /* The name of a net after the path of the sheet. */
-static const char *own_part(const CpReview *r, int instance, const char *name)
+static const char *own_part(const CpDrawings *r, int instance, const char *name)
 {
-    const char *place = cp_review_word(r, r->instances[instance].place);
+    const char *place = cp_drawings_word(r, r->instances[instance].place);
     return starts(name, place) ? &name[text_length(place)] : name;
 }
 
 /* The names of the net on the sheet of the pin, also with the path of that
  * sheet: /A/B/OUT. */
-static bool pin_name_agrees(const CpReview *r, size_t pin, const char *stated)
+static bool pin_name_agrees(const CpDrawings *r, size_t pin, const char *stated)
 {
     const CpRvSpot *spot = &r->spots[pin];
     const size_t net = r->check.sides[0].snapshot.pins[pin].net;
@@ -359,10 +359,10 @@ static bool pin_name_agrees(const CpReview *r, size_t pin, const char *stated)
     }
     const size_t instance = (size_t)spot->instance;
     const char *own = own_part(r, spot->instance, stated);
-    const CpRvNameUse use = cp_review_name_use(r, instance, net, stated);
+    const CpRvNameUse use = cp_drawings_name_use(r, instance, net, stated);
     return (bool)(use == CP_NAME_OF_NET || use == CP_NAME_OF_SHEET_PIN
         || (own != stated
-            && cp_review_name_use(r, instance, net, own) == CP_NAME_OF_NET));
+            && cp_drawings_name_use(r, instance, net, own) == CP_NAME_OF_NET));
 }
 
 /* KiCad names a net after its highest sheet or after a global label. The index
@@ -371,48 +371,48 @@ static bool pin_name_agrees(const CpReview *r, size_t pin, const char *stated)
  * name, because a reader looks for it there. */
 static bool name_agrees(const Index *x, size_t pin, const char *stated)
 {
-    const CpReview *r = x->review;
+    const CpDrawings *r = x->drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
     const CpRvSpot *spot = &r->spots[pin];
     const char *name = cp_snap_text(s, s->nets[net].name);
     const int instance = index_instance(x, pin);
     if (instance < 0) {
-        return cp_review_net_is(name, stated);
+        return cp_drawings_net_is(name, stated);
     }
-    const CpRvNameUse use = cp_review_name_use(r, (size_t)instance, net,
-                                               stated);
+    const CpRvNameUse use = cp_drawings_name_use(r, (size_t)instance, net,
+                                                 stated);
     if (use != CP_NAME_NOT_THERE) {
         return (bool)(use != CP_NAME_OF_OTHER);
     }
     /* The netlist has the value of a text variable, and the label does not. */
-    if (cp_review_same_name(name, stated)
-        || cp_review_same_name(own_part(r, instance, name), stated)) {
+    if (cp_drawings_same_name(name, stated)
+        || cp_drawings_same_name(own_part(r, instance, name), stated)) {
         return true;
     }
     /* A reader sees the name of a pin on this sheet. */
     if (spot->placed && spot->instance == instance && spot->net != 0U) {
         return false;
     }
-    return (bool)(cp_review_net_is(name, stated)
+    return (bool)(cp_drawings_net_is(name, stated)
                   || pin_name_agrees(r, pin, stated));
 }
 
 /* A pin without a net has no ends. A net can have the name "open". */
 static bool net_agrees(const Index *x, size_t pin)
 {
-    const CpReview *r = x->review;
+    const CpDrawings *r = x->drawings;
     const size_t net = r->check.sides[0].snapshot.pins[pin].net;
     const char *stated = parts.cells[COLUMN_NET];
     const char *ends = parts.cells[COLUMN_ENDS];
     const bool alone = (bool)(ends[0] == '\0'
                               || cp_text_is(ends, "no other pin"));
     if (alone && cp_text_is(stated, "not used")) {
-        return (bool)(cp_review_net_alone(r, net)
-                      && !cp_review_pin_open(r, pin));
+        return (bool)(cp_drawings_net_alone(r, net)
+                      && !cp_drawings_pin_open(r, pin));
     }
     if (alone && cp_text_is(stated, "open")) {
-        return cp_review_pin_open(r, pin);
+        return cp_drawings_pin_open(r, pin);
     }
     return name_agrees(x, pin, stated);
 }
@@ -469,7 +469,7 @@ static bool has_reference(const Ends *ends, const char *entry, size_t length,
 
 /* The end is "R7.1 p2 (not fitted)". A sheet with several instances has the
  * references of all of them and no page: "R202/R302.1". */
-static bool is_end(const CpReview *r, const Ends *ends, const char *entry,
+static bool is_end(const CpDrawings *r, const Ends *ends, const char *entry,
                    size_t pin)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
@@ -482,7 +482,7 @@ static bool is_end(const CpReview *r, const Ends *ends, const char *entry,
     cp_text_add(&text, cp_snap_text(s, s->pins[pin].number));
     if (ends->references == 1U && r->spots[pin].placed) {
         cp_text_add(&text, " p");
-        cp_text_add(&text, cp_review_page(r, (size_t)r->spots[pin].instance));
+        cp_text_add(&text, cp_drawings_page(r, (size_t)r->spots[pin].instance));
     }
     cp_text_add(&text, c->fitted ? "" : " (not fitted)");
     return (bool)(!text.failed && text.len < length
@@ -491,7 +491,7 @@ static bool is_end(const CpReview *r, const Ends *ends, const char *entry,
                                    cp_snap_text(s, c->reference)));
 }
 
-static bool find_end(const CpReview *r, Ends *ends, size_t pin)
+static bool find_end(const CpDrawings *r, Ends *ends, size_t pin)
 {
     size_t at = ends->at;
     for (size_t i = 0U; i < ends->count; ++i) {
@@ -526,7 +526,7 @@ static bool ends_with_others(const char *list)
                                     ", other sheets")));
 }
 
-static bool on_other_sheet(const CpReview *r, size_t pin, size_t other) // NOLINT(bugprone-easily-swappable-parameters)
+static bool on_other_sheet(const CpDrawings *r, size_t pin, size_t other) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return (bool)(!r->spots[pin].placed || !r->spots[other].placed
                   || r->spots[pin].instance != r->spots[other].instance);
@@ -537,14 +537,14 @@ static bool on_other_sheet(const CpReview *r, size_t pin, size_t other) // NOLIN
 static bool ends_agree(Index *x, size_t pin, const char *stated,
                        size_t position)
 {
-    const CpReview *r = x->review;
+    const CpDrawings *r = x->drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = s->pins[pin].net;
     if (cp_text_is(stated, "power")) {
         return true;
     }
     if (stated[0] == '\0' || cp_text_is(stated, "no other pin")) {
-        return cp_review_net_alone(r, net);
+        return cp_drawings_net_alone(r, net);
     }
     const bool others = (bool)(x->references > 1U && ends_with_others(stated));
     Ends ends = {stated, count_entries(stated), 0U, position, x->references};
@@ -568,19 +568,19 @@ static bool ends_agree(Index *x, size_t pin, const char *stated,
     return (bool)(count == named);
 }
 
-static CpRvName row_name(CpReview *r, const char *reference, // NOLINT(bugprone-easily-swappable-parameters)
+static CpRvName row_name(CpDrawings *r, const char *reference, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *number, const char *text)
 {
-    const CpRvName pin = cp_review_keep_two(r, reference, ".");
-    const CpRvName full = cp_review_keep_two(r, cp_review_word(r, pin), number);
-    return cp_review_keep_two(r, cp_review_word(r, full), text);
+    const CpRvName pin = cp_drawings_keep_two(r, reference, ".");
+    const CpRvName full = cp_drawings_keep_two(r, cp_drawings_word(r, pin), number);
+    return cp_drawings_keep_two(r, cp_drawings_word(r, full), text);
 }
 
 /* Compare the row that is complete with one component of the heading. */
 static void check_row(Index *x, const char *reference, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
                       size_t position)
 {
-    CpReview *r = x->review;
+    CpDrawings *r = x->drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const char *number = parts.cells[COLUMN_PIN];
     const size_t pin = find_pin(r, component, number);
@@ -593,10 +593,10 @@ static void check_row(Index *x, const char *reference, size_t component, // NOLI
     r->pin_listed[pin] = true;
     x->outside = (bool)(x->outside || !r->spots[pin].placed);
     if (!net_agrees(x, pin)) {
-        const CpRvName note = cp_review_keep_two(r, " is on the net ",
+        const CpRvName note = cp_drawings_keep_two(r, " is on the net ",
             cp_snap_text(s, s->nets[s->pins[pin].net].name));
         report(x, CP_RULE_STALE_INDEX, row_name(r, reference, number,
-            cp_review_word(r, note)));
+            cp_drawings_word(r, note)));
         x->outside = true;
     } else if (!ends_agree(x, pin, parts.cells[COLUMN_ENDS], position)) {
         report(x, CP_RULE_STALE_INDEX, row_name(r, reference, number,
@@ -610,7 +610,7 @@ static void check_row(Index *x, const char *reference, size_t component, // NOLI
 static void check_missing(Index *x, const char *reference, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
                           size_t position)
 {
-    CpReview *r = x->review;
+    CpDrawings *r = x->drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     (void)position;
     for (size_t k = r->pin_start[component]; k < r->pin_start[component + 1U];
@@ -646,7 +646,7 @@ static void take_reference(const char *text, size_t *at,
 static void each_reference(Index *x, UseComponent use)
 {
     const char *text = cp_rv_word(x->map, x->heading->name);
-    const CpSnapshot *s = &x->review->check.sides[0].snapshot;
+    const CpSnapshot *s = &x->drawings->check.sides[0].snapshot;
     size_t at = sizeof title - 1U;
     size_t position = 0U;
     bool more = true;
@@ -656,7 +656,7 @@ static void each_reference(Index *x, UseComponent use)
         const size_t component = find_component(s, reference);
         const bool known = (bool)(component < s->component_count);
         if (!known && use == NULL) {
-            report(x, CP_RULE_STALE_INDEX, cp_review_keep_two(x->review,
+            report(x, CP_RULE_STALE_INDEX, cp_drawings_keep_two(x->drawings,
                 reference, " is not in the netlist"));
         }
         if (known && use != NULL) {
@@ -679,7 +679,7 @@ static void check_outside(Index *x)
         return;
     }
     take_reference(cp_rv_word(x->map, x->heading->name), &at, reference);
-    report(x, CP_RULE_STALE_INDEX, row_name(x->review, reference,
+    report(x, CP_RULE_STALE_INDEX, row_name(x->drawings, reference,
         parts.cells[COLUMN_PIN], " goes to no other sheet"));
 }
 
@@ -768,15 +768,15 @@ static void check_heading(Index *x)
     }
 }
 
-void cp_review_indexes(CpReview *review, size_t file)
+void cp_drawings_indexes(CpDrawings *drawings, size_t file)
 {
-    const CpRvMap *map = &review->map;
+    const CpRvMap *map = &drawings->map;
     Index x;
     cp_zero_bytes(&x, sizeof x);
-    x.review = review;
+    x.drawings = drawings;
     x.map = map;
     x.file = file;
-    cp_zero_bytes(review->pin_listed, sizeof review->pin_listed);
+    cp_zero_bytes(drawings->pin_listed, sizeof drawings->pin_listed);
     find_parts(map);
     for (size_t i = 0U; i < map->item_count; ++i) {
         if (is_heading(map, &map->items[i])) {

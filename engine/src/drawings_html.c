@@ -1,4 +1,4 @@
-#include "review_html.h"
+#include "drawings_html.h"
 #include "text.h"
 
 static const char style[] =
@@ -133,9 +133,9 @@ void cp_html_start(const CpHtml *page, const char *title)
 void cp_html_end(const CpHtml *page)
 {
     cp_sink_text(page->sink, "<p>Made by Copperline from the inputs ");
-    cp_html_text(page->sink, page->review->digest);
+    cp_html_text(page->sink, page->drawings->digest);
     cp_sink_text(page->sink, " with KiCad ");
-    cp_html_text(page->sink, page->review->check.kicad.tool.version);
+    cp_html_text(page->sink, page->drawings->check.kicad.tool.version);
     cp_sink_text(page->sink, ".</p>\n</body>\n</html>\n");
 }
 
@@ -165,7 +165,7 @@ void cp_html_sheet_name(size_t instance, char out[CP_HTML_NAME_CAP])
 
 void cp_html_sheet_link(const CpHtml *page, size_t instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     char name[CP_HTML_NAME_CAP];
     cp_html_sheet_name(instance, name);
     cp_sink_text(page->sink, "<a href=\"");
@@ -173,9 +173,9 @@ void cp_html_sheet_link(const CpHtml *page, size_t instance)
     cp_sink_text(page->sink, "sheets/");
     cp_sink_text(page->sink, name);
     cp_sink_text(page->sink, ".html\">page ");
-    cp_html_text(page->sink, cp_review_page(r, instance));
+    cp_html_text(page->sink, cp_drawings_page(r, instance));
     cp_sink_text(page->sink, ": ");
-    cp_html_text(page->sink, cp_review_word(r, r->instances[instance].name));
+    cp_html_text(page->sink, cp_drawings_word(r, r->instances[instance].name));
     cp_sink_text(page->sink, "</a>");
 }
 
@@ -213,14 +213,14 @@ static const char *result_words(const char *result)
 /* Three lines, and no sum of them. The first line is the worst result. */
 static void write_results(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     CpSink *sink = page->sink;
     cp_sink_text(sink, "<h2 id=\"results\">Results</h2>\n"
         "<table class=\"results\">\n<tr><th>Part</th><th>Result</th><th>Details</th></tr>\n<tr><td>Overall</td>");
-    cp_html_cell(page, result_words(cp_review_result(r)));
+    cp_html_cell(page, result_words(cp_drawings_result(r)));
     cp_sink_text(sink, "<td>The worse result of the two parts below. A clear drawing never hides an electrical error.</td></tr>\n"
         "<tr><td>Electrical, from KiCad</td>");
-    cp_html_cell(page, result_words(cp_review_electrical_result(r)));
+    cp_html_cell(page, result_words(cp_drawings_electrical_result(r)));
     cp_sink_text(sink, "<td>");
     if (r->has_rules) {
         cp_sink_text(sink, "Rules check: errors ");
@@ -240,7 +240,7 @@ static void write_results(const CpHtml *page)
     write_problem(page, &r->electrical);
     write_problem(page, &r->units);
     cp_sink_text(sink, "</td></tr>\n<tr><td>Drawing</td>");
-    cp_html_cell(page, result_words(cp_review_drawing_result(r)));
+    cp_html_cell(page, result_words(cp_drawings_drawing_result(r)));
     cp_sink_text(sink, "<td>");
     cp_sink_text(sink, "Errors, which can make a person read another circuit: ");
     write_count(page, r->error_total, ". Warnings: ");
@@ -262,7 +262,7 @@ static void write_results(const CpHtml *page)
 
 static void write_sheets(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     CpSink *sink = page->sink;
     cp_sink_text(sink, "<h2 id=\"sheets\">Sheets</h2>\n<div class=\"wide\"><table>\n<tr><th>Sheet</th><th>Title</th><th>Revision</th><th>Path</th><th>File</th><th>Paper</th><th>Drawing</th></tr>\n");
     for (size_t i = 0U; i < r->instance_count; ++i) {
@@ -271,11 +271,11 @@ static void write_sheets(const CpHtml *page)
         cp_sink_text(sink, "<tr><td>");
         cp_html_sheet_link(page, i);
         cp_sink_text(sink, "</td>");
-        cp_html_fact(page, cp_review_word(r, file->title));
-        cp_html_fact(page, cp_review_word(r, file->revision));
-        cp_html_cell(page, cp_review_word(r, at->place));
+        cp_html_fact(page, cp_drawings_word(r, file->title));
+        cp_html_fact(page, cp_drawings_word(r, file->revision));
+        cp_html_cell(page, cp_drawings_word(r, at->place));
         cp_html_cell(page, file->name);
-        cp_html_cell(page, cp_review_word(r, file->paper));
+        cp_html_cell(page, cp_drawings_word(r, file->paper));
         cp_html_cell(page, file->missing ? "FILE MISSING"
             : (at->drawn ? "complete" : "NO DRAWING"));
         cp_sink_text(sink, "</tr>\n");
@@ -287,20 +287,20 @@ static void write_limits(const CpHtml *page)
 {
     cp_sink_text(page->sink,
                  "<h2 id=\"limits\">Not checked</h2>\n<ul>\n");
-    for (size_t i = 0U; i < cp_review_limit_count(); ++i) {
+    for (size_t i = 0U; i < cp_drawings_limit_count(); ++i) {
         cp_sink_text(page->sink, "<li>");
-        cp_html_text(page->sink, cp_review_limit_message(i));
+        cp_html_text(page->sink, cp_drawings_limit_message(i));
         cp_sink_text(page->sink, "</li>\n");
     }
     cp_sink_text(page->sink, "</ul>\n");
 }
 
-void cp_review_index_page(const CpReview *review, CpSink *sink)
+void cp_drawings_index_page(const CpDrawings *drawings, CpSink *sink)
 {
-    const CpHtml page = {review, sink, ""};
-    cp_html_start(&page, review->project);
+    const CpHtml page = {drawings, sink, ""};
+    cp_html_start(&page, drawings->project);
     cp_sink_text(sink, "<h1>Review of ");
-    cp_html_text(sink, review->project);
+    cp_html_text(sink, drawings->project);
     cp_sink_text(sink, "</h1>\n<nav><a href=\"#results\">Results</a><a href=\"#sheets\">Sheets</a><a href=\"#electrical\">KiCad findings</a><a href=\"#open\">Open pins</a><a href=\"#unfitted\">Unfitted parts</a><a href=\"#drawing\">Drawing findings</a><a href=\"#connectors\">Connectors</a><a href=\"#pins\">Pin index</a><a href=\"#nets\">Nets</a><a href=\"#limits\">Not checked</a></nav>\n");
     write_results(&page);
     write_sheets(&page);

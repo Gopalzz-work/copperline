@@ -102,7 +102,7 @@ foreach(name IN ITEMS grid-1 stacked-1 stacked-2 stacked-3)
   cp_json_assert_eq("${out}" "no_errors" "review ${name}" result)
   cp_json_assert_eq("${out}" "no_findings" "review ${name}: ${out}" drawing
     result)
-  file(READ "${base}/${name}-review/review.json" text)
+  file(READ "${base}/${name}-review/drawings.json" text)
   if(text MATCHES "\"zone\": *null")
     cp_fail("review ${name}: a pin has no place")
   endif()

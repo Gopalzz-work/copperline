@@ -26,7 +26,7 @@ The command uses the toolchain discovery and the machine settings of [the inspec
 | `index.html` | The results, the sheets, the findings, the open pins, the unfitted parts, the connector tables, the pin index and the nets. Open this file first. |
 | `sheets/sheet-NN.html` | One sheet with links to the other sheets. A child sheet on the drawing is a link too. The marks show the findings. A switch hides the marks. |
 | `drawings/sheet-NN.svg` | The drawing from KiCad in black on white, with a draft mark in the margin. Copperline does not change the drawing. |
-| `review.json` | The same content for a program, with the schema `copperline.review.v1` |
+| `drawings.json` | The same content for a program, with the schema `copperline.review-drawings.v1` |
 
 The pages have no script and load nothing from a network. The same input with the same KiCad build gives the same bytes. If nets have names that conflict, KiCad can write another netlist or another order of its findings in a new run, and the review follows it.
 
@@ -41,7 +41,7 @@ The electrical result and the drawing result are separate. The result of the rev
 | `no_errors` | The review is complete and has no error |
 | `warnings`, `no_findings` | Results of the drawing part only |
 
-**Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other pin on its net and no no-connect mark. The pins of a symbol that are at one place and go to no other pin are open too, although KiCad gives them one net. If a label or a power symbol gives a name to the net of an open pin, the list has the name. `review.json` has the identifier of each object in a finding of KiCad. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object. If more than one page uses the file and KiCad does not say which use it is, the finding is on each of these pages.
+**Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other pin on its net and no no-connect mark. The pins of a symbol that are at one place and go to no other pin are open too, although KiCad gives them one net. If a label or a power symbol gives a name to the net of an open pin, the list has the name. `drawings.json` has the identifier of each object in a finding of KiCad. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object. If more than one page uses the file and KiCad does not say which use it is, the finding is on each of these pages.
 
 The netlist of KiCad has the attributes of one unit of a part only. If "do not populate" is not the same on all units of a part, it depends on KiCad if the part is fitted. The electrical result is then `incomplete`, or `errors` if there is an error. `unfitted_problem` has the reason `unit_attributes_differ`, `unit_difference_count` has the number of differences, and `unit_differences` lists a maximum of 511 of them. The state is that of the symbol and of the sheets above it. A rule area with "do not populate" on a sheet with a unit of such a part gives `rule_area_units`, because Copperline cannot find which units are in the area. A unit that the sheet files do not have gives `unit_not_found`. The other attributes do not change which parts are fitted, and only `check schematic` compares them.
 
@@ -73,7 +73,7 @@ An ignored rule hides its findings. The package lists all rules that KiCad ignor
 
 The print size is the paper of the sheet, or `print_paper` of the facts file. For example, an A3 sheet on A4 paper makes a text of 1.27 mm only 0.90 mm high. `drawings_are_black_and_white` comes from the colours in the drawings of KiCad. It is `null` if a drawing is missing.
 
-A project can have only a part of its results. If a sheet file is missing, or if two components have one reference, the netlist is not a result. The package then says `incomplete` and has the drawings that KiCad can make. Without a netlist, the number of unknown connector facts is not known, and `review.json` has `null` for it.
+A project can have only a part of its results. If a sheet file is missing, or if two components have one reference, the netlist is not a result. The package then says `incomplete` and has the drawings that KiCad can make. Without a netlist, the number of unknown connector facts is not known, and `drawings.json` has `null` for it.
 
 ## Connectors and facts
 
@@ -144,7 +144,7 @@ The checks cannot say if a person understands a drawing. For each new drawing st
 2. Say what stops if one named input changes.
 3. Mark each place where you were not sure.
 
-A second person or a program compares the answers with the netlist in `review.json`. Record the digest of the package, the date, the time that the exercise took, each wrong answer and each unclear place. A wrong answer is a fault of the drawing until a review shows another reason.
+A second person or a program compares the answers with the netlist in `drawings.json`. Record the digest of the package, the date, the time that the exercise took, each wrong answer and each unclear place. A wrong answer is a fault of the drawing until a review shows another reason.
 
 The questions and the results are in the [exercise record](tracing-exercise.md).
 
@@ -152,9 +152,9 @@ The questions and the results are in the [exercise record](tracing-exercise.md).
 
 | Case | What it shows |
 | --- | --- |
-| `unit_review` | Each rule with a case that has the fault and a case that does not. Changes of a pin index, facts files, damaged files. |
-| `installed_review` | The package, the refusals and each failure of KiCad with recorded answers. An error of KiCad stays an error when the drawing has no finding. |
-| `installed_schematic_real_review` | Each kind of fault with the pinned KiCad 10. The netlist of KiCad shows that the ends of `looks_connected` and `near_miss` on a wire are not connected, and that the ends of `missing_dot` are. |
+| `unit_drawings` | Each rule with a case that has the fault and a case that does not. Changes of a pin index, facts files, damaged files. |
+| `installed_drawings` | The package, the refusals and each failure of KiCad with recorded answers. An error of KiCad stays an error when the drawing has no finding. |
+| `installed_schematic_real_drawings` | Each kind of fault with the pinned KiCad 10. The netlist of KiCad shows that the ends of `looks_connected` and `near_miss` on a wire are not connected, and that the ends of `missing_dot` are. |
 | `installed_schematic_real_overview`, `installed_schematic_real_detail`, `installed_schematic_real_numbers` | The generated drawings have no finding, also after a save by KiCad, with a slash in the name of a net and with pins at one place. A changed line of an index is stale. |
 | `unit_schematic_random`, `unit_schematic_index` | The review finds no error in the sheets of each random design and of each long, continued or reused pin index |
-| `fuzz_replay` | The modes `review-sheet` and `review-facts` |
+| `fuzz_replay` | The modes `drawings-sheet` and `drawings-facts` |

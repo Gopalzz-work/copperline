@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* Where wires, pins and labels touch. The rules follow KiCad 10: a wire
@@ -33,7 +33,7 @@ typedef struct {
 } Point;
 
 typedef struct {
-    CpReview *review;
+    CpDrawings *drawings;
     size_t file;
     size_t count;
     size_t wire_count;
@@ -59,9 +59,9 @@ static const char *kind_word(CpRvKind kind)
     return words[(size_t)kind];
 }
 
-CpRvName cp_review_object(CpReview *review, const CpRvItem *item)
+CpRvName cp_drawings_object(CpDrawings *drawings, const CpRvItem *item)
 {
-    const char *name = cp_rv_word(&review->map, item->name);
+    const char *name = cp_rv_word(&drawings->map, item->name);
     char text[CP_NAME_CAP];
     CpText out;
     cp_text_init(&out, text, sizeof text);
@@ -80,7 +80,7 @@ CpRvName cp_review_object(CpReview *review, const CpRvItem *item)
     if (item->kind == CP_RV_SYMBOL && name[0] == '\0') {
         cp_text_add(&out, "symbol without a reference");
     }
-    return cp_review_keep(review, text);
+    return cp_drawings_keep(drawings, text);
 }
 
 /* Points */
@@ -97,7 +97,7 @@ static void add_point(Contacts *c, PointKind kind, size_t item, // NOLINT(bugpro
 
 static void add_item_points(Contacts *c, size_t index)
 {
-    const CpRvItem *item = &c->review->map.items[index];
+    const CpRvItem *item = &c->drawings->map.items[index];
     switch (item->kind) {
     case CP_RV_WIRE:
         work.wires[c->wire_count] = index;
@@ -158,7 +158,7 @@ static int order_points(const void *context, size_t left, size_t right)
 
 static void collect(Contacts *c)
 {
-    const CpRvMap *map = &c->review->map;
+    const CpRvMap *map = &c->drawings->map;
     for (size_t i = 0U; i < map->item_count; ++i) {
         add_item_points(c, i);
     }
@@ -172,33 +172,33 @@ static void collect(Contacts *c)
 
 /* Reports */
 
-static CpRvName point_name(CpReview *r, const Point *point)
+static CpRvName point_name(CpDrawings *r, const Point *point)
 {
     const CpRvItem *item = &r->map.items[point->item];
-    const CpRvName object = cp_review_object(r, item);
+    const CpRvName object = cp_drawings_object(r, item);
     if (point->kind != POINT_PIN) {
         return object;
     }
-    const CpRvName pin = cp_review_keep_two(r, " pin ",
+    const CpRvName pin = cp_drawings_keep_two(r, " pin ",
         cp_rv_word(&r->map, r->map.pins[point->pin].number));
-    return cp_review_keep_two(r, cp_review_word(r, object),
-                              cp_review_word(r, pin));
+    return cp_drawings_keep_two(r, cp_drawings_word(r, object),
+                                cp_drawings_word(r, pin));
 }
 
 static void report(const Contacts *c, CpRvRule rule, const CpRvItem *item, // NOLINT(bugprone-easily-swappable-parameters)
                    CpRvName object, CpRvName other, int64_t x, int64_t y)
 {
     const CpRvFinding finding = {rule, c->file, CP_RV_NONE,
-        cp_review_keep(c->review, cp_rv_word(&c->review->map, item->uuid)),
+        cp_drawings_keep(c->drawings, cp_rv_word(&c->drawings->map, item->uuid)),
         object, other, x, y, true};
-    cp_review_find(c->review, &finding);
+    cp_drawings_find(c->drawings, &finding);
 }
 
 static void report_point(const Contacts *c, CpRvRule rule, const Point *point,
                          CpRvName other)
 {
-    report(c, rule, &c->review->map.items[point->item],
-           point_name(c->review, point), other, point->x, point->y);
+    report(c, rule, &c->drawings->map.items[point->item],
+           point_name(c->drawings, point), other, point->x, point->y);
 }
 
 /* Geometry */
@@ -248,7 +248,7 @@ static bool wire_near(const CpRvItem *w, int64_t x, int64_t y) // NOLINT(bugpron
 static bool has_dot(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < c->dot_count; ++i) {
-        const CpRvItem *dot = &c->review->map.items[work.dots[i]];
+        const CpRvItem *dot = &c->drawings->map.items[work.dots[i]];
         if (dot->x == x && dot->y == y) {
             return true;
         }
@@ -276,7 +276,7 @@ static bool is_repeated_pin(size_t index)
 /* A power symbol has its drawing at the pin, so a person sees that place. */
 static bool is_hidden(const Contacts *c, const Point *p)
 {
-    const CpRvMap *map = &c->review->map;
+    const CpRvMap *map = &c->drawings->map;
     return (bool)(p->kind == POINT_PIN && map->pins[p->pin].hidden
                   && !map->items[p->item].power);
 }
@@ -297,7 +297,7 @@ static size_t group_size(const Contacts *c, size_t at)
 /* The lines that a person sees at a dot. */
 static size_t count_branches(const Contacts *c, const CpRvItem *dot)
 {
-    const CpRvMap *map = &c->review->map;
+    const CpRvMap *map = &c->drawings->map;
     size_t branches = 0U;
     for (size_t i = 0U; i < map->item_count; ++i) {
         const CpRvItem *w = &map->items[i];
@@ -323,13 +323,13 @@ static size_t count_branches(const Contacts *c, const CpRvItem *dot)
 static void check_dots(const Contacts *c)
 {
     for (size_t i = 0U; i < c->dot_count; ++i) {
-        const CpRvItem *dot = &c->review->map.items[work.dots[i]];
+        const CpRvItem *dot = &c->drawings->map.items[work.dots[i]];
         const size_t branches = count_branches(c, dot);
         if (branches < (size_t)T_BRANCHES) {
             report(c, CP_RULE_FALSE_JUNCTION, dot,
-                   cp_review_object(c->review, dot), 0U, dot->x, dot->y);
+                   cp_drawings_object(c->drawings, dot), 0U, dot->x, dot->y);
         } else if (branches > (size_t)T_BRANCHES) {
-            report(c, CP_RULE_FOUR_WAY, dot, cp_review_object(c->review, dot),
+            report(c, CP_RULE_FOUR_WAY, dot, cp_drawings_object(c->drawings, dot),
                    0U, dot->x, dot->y);
         }
     }
@@ -339,7 +339,7 @@ static void check_dots(const Contacts *c)
 static const CpRvItem *wire_through(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < c->wire_count; ++i) {
-        const CpRvItem *w = &c->review->map.items[work.wires[i]];
+        const CpRvItem *w = &c->drawings->map.items[work.wires[i]];
         if (in_middle(w, x, y)) {
             return w;
         }
@@ -352,7 +352,7 @@ static const CpRvItem *bus_at(const Contacts *c, int64_t x, int64_t y) // NOLINT
 {
     const CpRvItem *found = NULL;
     for (size_t i = 0U; i < c->bus_count; ++i) {
-        const CpRvItem *w = &c->review->map.items[work.buses[i]];
+        const CpRvItem *w = &c->drawings->map.items[work.buses[i]];
         if (in_middle(w, x, y)) {
             return w;
         }
@@ -390,7 +390,7 @@ static bool report_open(const Group *g, const bool kinds[POINT_BUS_END + 1],
         const Point *p = group_point(g, i);
         if (kinds[(size_t)p->kind] && !is_hidden(g->c, p)) {
             report_point(g->c, CP_RULE_NOT_CONNECTED, p,
-                         cp_review_object(g->c->review, line));
+                         cp_drawings_object(g->c->drawings, line));
             return true;
         }
     }
@@ -405,7 +405,7 @@ static bool is_crossing(const Group *g, const size_t *lines, size_t count)
     bool across = false;
     bool down = false;
     for (size_t i = 0U; i < count; ++i) {
-        const CpRvItem *w = &g->c->review->map.items[lines[i]];
+        const CpRvItem *w = &g->c->drawings->map.items[lines[i]];
         const bool here = in_middle(w, p->x, p->y);
         across = (bool)(across || (here && w->y == w->y2));
         down = (bool)(down || (here && w->x == w->x2));
@@ -435,7 +435,7 @@ static void check_open_middle(const Group *g, const CpRvItem *wire)
     }
     if (crossing) {
         report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
-                     cp_review_object(g->c->review, wire));
+                     cp_drawings_object(g->c->drawings, wire));
     } else if (group_has(g, POINT_WIRE_END) || group_has(g, POINT_ENTRY)) {
         report_point(g->c, CP_RULE_NO_DOT, first, 0U);
     } else {
@@ -469,7 +469,7 @@ static void check_bus_middle(const Group *g, const CpRvItem *bus)
                                  ? sheets : ends, bus);
     } else if (crossing) {
         report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
-                     cp_review_object(g->c->review, bus));
+                     cp_drawings_object(g->c->drawings, bus));
     } else if (group_has(g, POINT_BUS_END)) {
         report_point(g->c, CP_RULE_NO_DOT, first, 0U);
     }
@@ -520,9 +520,9 @@ static CpRvName near_line(const Contacts *c, const Point *p,
                           const size_t *lines, size_t count)
 {
     for (size_t i = 0U; i < count; ++i) {
-        const CpRvItem *w = &c->review->map.items[lines[i]];
+        const CpRvItem *w = &c->drawings->map.items[lines[i]];
         if (lines[i] != p->item && wire_near(w, p->x, p->y)) {
-            return cp_review_object(c->review, w);
+            return cp_drawings_object(c->drawings, w);
         }
     }
     return 0U;
@@ -541,7 +541,7 @@ static CpRvName near_object(const Contacts *c, const Point *p)
             && (other->item != p->item || other->kind != p->kind)
             && !is_hidden(c, other)
             && is_near(other->x - p->x, other->y - p->y)) {
-            return point_name(c->review, other);
+            return point_name(c->drawings, other);
         }
     }
     const CpRvName wire = near_line(c, p, work.wires, c->wire_count);
@@ -583,12 +583,12 @@ static void check_grid(const Contacts *c)
 
 static void check_slant(const Contacts *c)
 {
-    const CpRvMap *map = &c->review->map;
+    const CpRvMap *map = &c->drawings->map;
     for (size_t i = 0U; i < map->item_count; ++i) {
         const CpRvItem *w = &map->items[i];
         if ((w->kind == CP_RV_WIRE || w->kind == CP_RV_BUS)
             && w->x != w->x2 && w->y != w->y2) {
-            report(c, CP_RULE_SLANTED, w, cp_review_object(c->review, w), 0U,
+            report(c, CP_RULE_SLANTED, w, cp_drawings_object(c->drawings, w), 0U,
                    (w->x + w->x2) / 2, (w->y + w->y2) / 2);
         }
     }
@@ -605,9 +605,9 @@ static void check_place(const Group *g)
     }
 }
 
-void cp_review_contacts(CpReview *review, size_t file)
+void cp_drawings_contacts(CpDrawings *drawings, size_t file)
 {
-    Contacts c = {review, file, 0U, 0U, 0U, 0U};
+    Contacts c = {drawings, file, 0U, 0U, 0U, 0U};
     collect(&c);
     check_dots(&c);
     for (size_t at = 0U; at < c.count; at += group_size(&c, at)) {

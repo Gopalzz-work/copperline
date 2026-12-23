@@ -147,8 +147,8 @@ jobs:
             rail_report.c rail_cli.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
             expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
-            review_shape.c review_map.c review_scan.c review_contact.c review_join.c review_overlap.c review_nets.c review_index.c review_facts.c \
-            review_draw.c review_report.c review_html.c review_tables.c review_page.c review_files.c review_run.c review_cli.c \
+            drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
+            drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
@@ -207,7 +207,7 @@ jobs:
             installed_schematic_check \
             unit_snapshot_compare \
             unit_expectation \
-            unit_kicad_readers unit_review installed_review; do
+            unit_kicad_readers unit_drawings installed_drawings; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

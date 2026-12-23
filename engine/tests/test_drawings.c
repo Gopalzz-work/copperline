@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include "../src/review.h"
+#include "../src/drawings.h"
 #include "../src/text.h"
 
 enum { TEXT_CAP = 524288, LINE_CAP = 1024, WORDS = 8 };
@@ -20,7 +20,7 @@ static int failures;
 static int checks;
 static const char *folder;
 static CpContext context;
-static CpReview review;
+static CpDrawings drawings;
 static char text[TEXT_CAP];
 static size_t used;
 static unsigned next_uuid;
@@ -284,21 +284,21 @@ static void write_sheet(const char *name, const char *uuid, const char *body)
 
 static void start(void)
 {
-    review.context = &context;
-    review.file_count = 0U;
-    review.link_count = 0U;
-    review.reference_count = 0U;
-    review.instance_count = 0U;
-    review.finding_count = 0U;
-    review.error_total = 0U;
-    review.warning_total = 0U;
-    review.listed_warnings = 0U;
-    review.word_used = 1U;
-    review.words[0] = '\0';
-    review.subject[0] = '\0';
-    cp_error_clear(&review.error);
-    if (!cp_copy(review.root_dir, sizeof review.root_dir, folder)
-        || !cp_copy(review.project, sizeof review.project, "t")) {
+    drawings.context = &context;
+    drawings.file_count = 0U;
+    drawings.link_count = 0U;
+    drawings.reference_count = 0U;
+    drawings.instance_count = 0U;
+    drawings.finding_count = 0U;
+    drawings.error_total = 0U;
+    drawings.warning_total = 0U;
+    drawings.listed_warnings = 0U;
+    drawings.word_used = 1U;
+    drawings.words[0] = '\0';
+    drawings.subject[0] = '\0';
+    cp_error_clear(&drawings.error);
+    if (!cp_copy(drawings.root_dir, sizeof drawings.root_dir, folder)
+        || !cp_copy(drawings.project, sizeof drawings.project, "t")) {
         failures++;
     }
 }
@@ -310,12 +310,12 @@ static const char *found(void)
     cp_text_init(&list, out, sizeof out);
     for (size_t rule = 0U; rule < (size_t)CP_RULE_COUNT; ++rule) {
         size_t count = 0U;
-        for (size_t i = 0U; i < review.finding_count; ++i) {
-            count += (size_t)review.findings[i].rule == rule ? 1U : 0U;
+        for (size_t i = 0U; i < drawings.finding_count; ++i) {
+            count += (size_t)drawings.findings[i].rule == rule ? 1U : 0U;
         }
         if (count > 0U) {
             cp_text_add(&list, list.len == 0U ? "" : ", ");
-            cp_text_add(&list, cp_review_rule((CpRvRule)rule)->code);
+            cp_text_add(&list, cp_drawings_rule((CpRvRule)rule)->code);
             cp_text_char(&list, ' ');
             cp_text_uint(&list, (unsigned long long)count);
         }
@@ -326,11 +326,11 @@ static const char *found(void)
 static const char *scan(void)
 {
     start();
-    if (!cp_review_scan(&review)) {
-        return review.error.reason;
+    if (!cp_drawings_scan(&drawings)) {
+        return drawings.error.reason;
     }
-    cp_review_links(&review);
-    cp_review_references(&review);
+    cp_drawings_links(&drawings);
+    cp_drawings_references(&drawings);
     return found();
 }
 
@@ -527,10 +527,10 @@ static void test_children(void)
         "S B c.kicad_sch 101.6 50.8\nI INPUT 101.6 55.88\nE /root 3";
     write_sheet("c.kicad_sch", "c", "P IN 38.1 38.1");
     check_text(scan_body(root), "", "two uses of a sheet");
-    check_count(review.instance_count, 3U, "uses");
-    check_text(cp_review_word(&review, review.instances[2].place), "/B/",
+    check_count(drawings.instance_count, 3U, "uses");
+    check_text(cp_drawings_word(&drawings, drawings.instances[2].place), "/B/",
                "place of a use");
-    check_text(cp_review_page(&review, 2U), "3", "page of a use");
+    check_text(cp_drawings_page(&drawings, 2U), "3", "page of a use");
     check_text(scan_body(missing),
                "sheet_pin_without_port 1, port_without_sheet_pin 1",
                "wrong pin of one use");
@@ -585,13 +585,13 @@ static void test_paper(void)
         {"Letter", "", "T 25.4 25.4 1.27 Alpha", "unknown_paper 1"},
     };
     for (size_t i = 0U; i < sizeof papers / sizeof papers[0]; ++i) {
-        (void)cp_copy(review.facts.print_paper,
-                      sizeof review.facts.print_paper, papers[i].print);
+        (void)cp_copy(drawings.facts.print_paper,
+                      sizeof drawings.facts.print_paper, papers[i].print);
         paper = papers[i].size;
         check_text(scan_body(papers[i].body), papers[i].found, papers[i].size);
     }
     paper = "A4";
-    review.facts.print_paper[0] = '\0';
+    drawings.facts.print_paper[0] = '\0';
 }
 
 /* A full list has the errors before the warnings. */
@@ -601,22 +601,22 @@ static void test_full_list(void)
     const CpRvFinding error = {.rule = CP_RULE_NOT_CONNECTED};
     start();
     for (size_t i = 0U; i < (size_t)CP_RV_MAX_FINDINGS; ++i) {
-        cp_review_find(&review, i == 3U ? &error : &warning);
+        cp_drawings_find(&drawings, i == 3U ? &error : &warning);
     }
-    cp_review_find(&review, &warning);
-    cp_review_find(&review, &error);
-    cp_review_find(&review, &error);
+    cp_drawings_find(&drawings, &warning);
+    cp_drawings_find(&drawings, &error);
+    cp_drawings_find(&drawings, &error);
     size_t errors = 0U;
-    for (size_t i = 0U; i < review.finding_count; ++i) {
-        errors += review.findings[i].rule == CP_RULE_NOT_CONNECTED ? 1U : 0U;
+    for (size_t i = 0U; i < drawings.finding_count; ++i) {
+        errors += drawings.findings[i].rule == CP_RULE_NOT_CONNECTED ? 1U : 0U;
     }
-    check_count(review.finding_count, (size_t)CP_RV_MAX_FINDINGS, "full list");
+    check_count(drawings.finding_count, (size_t)CP_RV_MAX_FINDINGS, "full list");
     check_count(errors, 3U, "errors in a full list");
-    check_count(review.error_total, 3U, "all errors");
+    check_count(drawings.error_total, 3U, "all errors");
     for (size_t i = 0U; i < (size_t)CP_RV_MAX_FINDINGS; ++i) {
-        cp_review_find(&review, &error);
+        cp_drawings_find(&drawings, &error);
     }
-    check_count(review.listed_warnings, 0U, "warnings in a list of errors");
+    check_count(drawings.listed_warnings, 0U, "warnings in a list of errors");
 }
 
 /* Damaged files are refused. A part of a sheet is not a sheet. */
@@ -643,7 +643,7 @@ static void test_damage(void)
 
 static CpSnapshot *snapshot(void)
 {
-    return &review.check.sides[0].snapshot;
+    return &drawings.check.sides[0].snapshot;
 }
 
 static void add_part(const char *reference, bool fitted)
@@ -708,15 +708,15 @@ static void add_netlist(void)
     if (stacked) {
         add_net("Net-(U1-Pad6)", stack, 2U);
     }
-    cp_review_nets(&review);
+    cp_drawings_nets(&drawings);
     for (size_t i = 0U; i < snapshot()->pin_count; ++i) {
         const bool last = snapshot()->pins[i].net == 5U;
         const CpRvSpot spot = {0, last ? 0 : 2540000 * (int64_t)i, 25400000,
                                true, 0U};
-        review.spots[i] = spot;
+        drawings.spots[i] = spot;
     }
-    review.has_netlist = true;
-    cp_review_open_pins(&review);
+    drawings.has_netlist = true;
+    cp_drawings_open_pins(&drawings);
 }
 
 /* The pin index of U1 */
@@ -784,15 +784,15 @@ static const char rows[] =
 static const char *index_found(const char *body)
 {
     const char *drawn = scan_body(body);
-    if (review.error.status != CP_STATUS_OK) {
+    if (drawings.error.status != CP_STATUS_OK) {
         return drawn;
     }
-    review.finding_count = 0U;
+    drawings.finding_count = 0U;
     add_netlist();
-    if (!cp_review_joins(&review, 0U) || !cp_review_groups(&review)) {
+    if (!cp_drawings_joins(&drawings, 0U) || !cp_drawings_groups(&drawings)) {
         failures++;
     }
-    cp_review_indexes(&review, 0U);
+    cp_drawings_indexes(&drawings, 0U);
     return found();
 }
 
@@ -915,23 +915,23 @@ static void test_index_names(void)
         cp_snap_reset(snapshot());
         add_part("R9", true);
         add_net(names[i].net, pin, 1U);
-        cp_review_nets(&review);
+        cp_drawings_nets(&drawings);
         size_t net = 0U;
-        for (size_t k = review.file_count; k > 0U; --k) {
-            if (!cp_review_load(&review, k - 1U)
-                || !cp_review_joins(&review, k - 1U)) {
+        for (size_t k = drawings.file_count; k > 0U; --k) {
+            if (!cp_drawings_load(&drawings, k - 1U)
+                || !cp_drawings_joins(&drawings, k - 1U)) {
                 failures++;
             }
-            net = k - 1U == names[i].page ? cp_review_joined(names[i].pin)
+            net = k - 1U == names[i].page ? cp_drawings_joined(names[i].pin)
                                          : net;
         }
         const CpRvSpot spot = {(int)names[i].page, 0, 0, true, net};
-        review.spots[0] = spot;
-        review.finding_count = 0U;
-        if (!cp_review_groups(&review)) {
+        drawings.spots[0] = spot;
+        drawings.finding_count = 0U;
+        if (!cp_drawings_groups(&drawings)) {
             failures++;
         }
-        cp_review_indexes(&review, 0U);
+        cp_drawings_indexes(&drawings, 0U);
         check_text(found(), names[i].found, names[i].stated);
     }
 }
@@ -1050,24 +1050,24 @@ static const Hierarchy hierarchies[] = {
  * of the netlist is the first one of the root sheet, before R9. */
 static bool join_sheets(const char *path, bool two)
 {
-    const int instance = cp_review_instance(&review, path);
+    const int instance = cp_drawings_instance(&drawings, path);
     size_t net = 0U;
     size_t second = 0U;
     const size_t pin = two && instance == 0 ? 1U : 0U;
-    cp_review_nets(&review);
-    for (size_t k = 0U; k < review.file_count; ++k) {
-        if (!cp_review_load(&review, k) || !cp_review_joins(&review, k)) {
+    cp_drawings_nets(&drawings);
+    for (size_t k = 0U; k < drawings.file_count; ++k) {
+        if (!cp_drawings_load(&drawings, k) || !cp_drawings_joins(&drawings, k)) {
             failures++;
         }
-        net = instance >= 0 && review.instances[instance].file == k
-            ? cp_review_joined(pin) : net;
-        second = k == 0U ? cp_review_joined(0U) : second;
+        net = instance >= 0 && drawings.instances[instance].file == k
+            ? cp_drawings_joined(pin) : net;
+        second = k == 0U ? cp_drawings_joined(0U) : second;
     }
     const CpRvSpot spot = {instance, 0, 0, instance >= 0, net};
-    review.spots[0] = spot;
+    drawings.spots[0] = spot;
     const CpRvSpot other = {0, 0, 0, true, second};
-    review.spots[1] = other;
-    return cp_review_groups(&review);
+    drawings.spots[1] = other;
+    return cp_drawings_groups(&drawings);
 }
 
 /* Write a sheet with the stated name in its table. */
@@ -1100,13 +1100,13 @@ static void check_hierarchy(const Hierarchy *h, const char *other,
         add_part("R8", true);
         add_net(other, second, 1U);
     }
-    if (!join_sheets(h->path, other != NULL) || !review.spots[0].placed) {
+    if (!join_sheets(h->path, other != NULL) || !drawings.spots[0].placed) {
         failures++;
     }
-    review.finding_count = 0U;
-    for (size_t k = 0U; k < review.file_count; ++k) {
-        if (cp_review_load(&review, k)) {
-            cp_review_indexes(&review, k);
+    drawings.finding_count = 0U;
+    for (size_t k = 0U; k < drawings.file_count; ++k) {
+        if (cp_drawings_load(&drawings, k)) {
+            cp_drawings_indexes(&drawings, k);
         }
     }
     check_text(found(), h->found, label);
@@ -1179,11 +1179,11 @@ static void test_two_nets(void)
 static void test_name_count(void)
 {
     (void)scan_body("L N1 25.4 25.4\nL N1 50.8 25.4\nL N1 25.4 25.4\nL N1 50.8 25.4\n");
-    cp_review_nets(&review);
-    if (!cp_review_load(&review, 0U) || !cp_review_joins(&review, 0U)) {
+    cp_drawings_nets(&drawings);
+    if (!cp_drawings_load(&drawings, 0U) || !cp_drawings_joins(&drawings, 0U)) {
         failures++;
     }
-    check_count(review.files[0].name_count, 2U, "names of two nets");
+    check_count(drawings.files[0].name_count, 2U, "names of two nets");
 }
 
 /* Many uses of a sheet with many names are more than the list of all sheets. */
@@ -1202,10 +1202,10 @@ static void test_name_limit(void)
             "S S%u c.kicad_sch 50.8 50.8\nE /root %u\n", i, i + 2U);
     }
     (void)scan_body(body);
-    check_count(review.instance_count, 256U, "uses of a sheet");
+    check_count(drawings.instance_count, 256U, "uses of a sheet");
     cp_snap_reset(snapshot());
     check_count(join_sheets("/root/S1", false) ? 1U : 0U, 0U, "too many names");
-    check_text(review.error.reason, "limit_exceeded", "too many names");
+    check_text(drawings.error.reason, "limit_exceeded", "too many names");
 }
 
 /* Pins at one place are open together, or one mark is for all of them. */
@@ -1218,7 +1218,7 @@ static void test_stack(void)
                    strstr(table, "\\n5") + 3, strstr(table, "SENSE") + 5);
     stacked = true;
     check_text(index_found(body), "", "open pins at one place");
-    check_count(review.open_pins, 3U, "open pins at one place");
+    check_count(drawings.open_pins, 3U, "open pins at one place");
     stacked = false;
 }
 
@@ -1259,16 +1259,16 @@ static void test_rule_places(void)
         item->uuid = cp_snap_store(s, items[i].uuid);
         item->text = cp_snap_store(s, items[i].text);
     }
-    cp_review_rules_start(&review);
-    for (size_t i = 0U; i < review.file_count; ++i) {
-        if (!cp_review_load(&review, i)) {
+    cp_drawings_rules_start(&drawings);
+    for (size_t i = 0U; i < drawings.file_count; ++i) {
+        if (!cp_drawings_load(&drawings, i)) {
             failures++;
         }
-        cp_review_place_rules(&review, i);
+        cp_drawings_place_rules(&drawings, i);
     }
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         for (size_t k = 0U; k < 3U; ++k) {
-            check_count(cp_review_rule_here(&review, i, k) ? 1U : 0U,
+            check_count(cp_drawings_rule_here(&drawings, i, k) ? 1U : 0U,
                         items[i].here[k] ? 1U : 0U, items[i].text);
         }
     }
@@ -1289,7 +1289,7 @@ static void test_names(void)
         {"/OUTER", "OUT", false}, {"/A{slas", "A/", false}};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         checks++;
-        if (cp_review_net_is(names[i].name, names[i].stated)
+        if (cp_drawings_net_is(names[i].name, names[i].stated)
             != names[i].same) {
             failures++;
             (void)fprintf(stderr, "FAIL name %s: %s\n", names[i].name,
@@ -1322,14 +1322,14 @@ static void test_long_index(void)
 static void test_counts(void)
 {
     (void)index_found(table);
-    check_count(review.open_pins, 1U, "open pins");
-    check_count(review.unfitted, 1U, "unfitted parts");
+    check_count(drawings.open_pins, 1U, "open pins");
+    check_count(drawings.unfitted, 1U, "unfitted parts");
     check_text(cp_snap_text(snapshot(),
-                            snapshot()->pins[review.open_list[0]].number), "4",
+                            snapshot()->pins[drawings.open_list[0]].number), "4",
                "open pin");
-    check_text(cp_review_net_label(&review, 0U), "/VCC", "name of a net");
-    check_text(cp_review_net_label(&review, 2U), "", "name for a marked pin");
-    check_text(cp_review_net_label(&review, 3U), "", "name for an open pin");
+    check_text(cp_drawings_net_label(&drawings, 0U), "/VCC", "name of a net");
+    check_text(cp_drawings_net_label(&drawings, 2U), "", "name for a marked pin");
+    check_text(cp_drawings_net_label(&drawings, 3U), "", "name for an open pin");
 }
 
 /* Facts of a person */
@@ -1383,12 +1383,12 @@ static const char *read_facts(const char *content)
     }
     start();
     add_netlist();
-    if (!cp_review_facts_load(&review, path)) {
-        return review.error.reason[0] == '\0' ? "no reason"
-                                              : review.error.reason;
+    if (!cp_drawings_facts_load(&drawings, path)) {
+        return drawings.error.reason[0] == '\0' ? "no reason"
+                                              : drawings.error.reason;
     }
-    cp_review_facts_join(&review);
-    cp_review_facts_count(&review);
+    cp_drawings_facts_join(&drawings);
+    cp_drawings_facts_count(&drawings);
     return found();
 }
 
@@ -1406,19 +1406,19 @@ static void test_facts(void)
     check_text(read_facts("{}"), "unsupported_schema", "no schema");
     /* Five pins with five unknown facts each and the view. One is stated. */
     (void)read_facts("{\"schema\":\"copperline.review-facts.v1\",\"connectors\":[{\"reference\":\"U1\",\"pins\":[{\"pin\":\"1\",\"socket\":\"A1\"},{\"pin\":\"2\",\"status\":\"disputed\",\"dispute\":\"two lists\"}]}]}");
-    check_count(review.unknown_facts, 25U, "unknown facts");
-    check_count(review.disputed_facts, 1U, "disputed facts");
-    review.has_netlist = false;
-    cp_review_facts_count(&review);
-    check_count(review.unknown_facts, 0U, "unknown facts without a netlist");
-    check_count(review.disputed_facts, 1U,
+    check_count(drawings.unknown_facts, 25U, "unknown facts");
+    check_count(drawings.disputed_facts, 1U, "disputed facts");
+    drawings.has_netlist = false;
+    cp_drawings_facts_count(&drawings);
+    check_count(drawings.unknown_facts, 0U, "unknown facts without a netlist");
+    check_count(drawings.disputed_facts, 1U,
                 "disputed facts without a netlist");
-    review.facts.print_paper[0] = '\0';
+    drawings.facts.print_paper[0] = '\0';
     /* A connector without a statement is unknown and not absent. */
     checks++;
-    if (!cp_review_is_connector("J1") || !cp_review_is_connector("CN12")
-        || cp_review_is_connector("JP") || cp_review_is_connector("Q1")
-        || !cp_review_is_test_point("TP3")) {
+    if (!cp_drawings_is_connector("J1") || !cp_drawings_is_connector("CN12")
+        || cp_drawings_is_connector("JP") || cp_drawings_is_connector("Q1")
+        || !cp_drawings_is_test_point("TP3")) {
         failures++;
         (void)fprintf(stderr, "FAIL kinds of parts\n");
     }
@@ -1430,7 +1430,7 @@ static void test_colours(void)
     static const struct {
         const char *text;
         bool good;
-    } drawings[] = {
+    } cases[] = {
         {"<svg><g style=\"fill:#000000; stroke:#FFFFFF\"/></svg>", true},
         {"<svg><g style=\"fill:#8a8A8a\"/></svg>", true},
         {"<svg><g style=\"fill:#000000; stroke:#840000\"/></svg>", false},
@@ -1438,11 +1438,11 @@ static void test_colours(void)
         {"<svg><g style=\"fill:#0000", false},
         {"<svg><image href=\"data:\"/></svg>", false},
     };
-    for (size_t i = 0U; i < sizeof drawings / sizeof drawings[0]; ++i) {
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         checks++;
-        if (cp_review_is_monochrome(drawings[i].text,
-                                    strlen(drawings[i].text))
-            != drawings[i].good) {
+        if (cp_drawings_is_monochrome(cases[i].text,
+                                      strlen(cases[i].text))
+            != cases[i].good) {
             failures++;
             (void)fprintf(stderr, "FAIL colour %zu\n", i);
         }

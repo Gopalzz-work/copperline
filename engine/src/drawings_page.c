@@ -1,4 +1,4 @@
-#include "review_html.h"
+#include "drawings_html.h"
 #include "text.h"
 
 /* The page of one sheet: the drawing of KiCad, with the marks of the findings
@@ -138,20 +138,20 @@ static void write_mark(const CpHtml *page, MarkKind kind, size_t number, // NOLI
 
 static void write_marks(const CpHtml *page, size_t instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     tags.count = 0U;
     tags.omitted = 0U;
     for (size_t i = 0U; i < s->finding_count && r->has_rules; ++i) {
         const CpSnapRange items = s->findings[i].items;
-        if (cp_review_rule_here(r, i, instance) && items.count > 0U) {
+        if (cp_drawings_rule_here(r, i, instance) && items.count > 0U) {
             write_mark(page, MARK_RULE, i + 1U, s->items[items.start].x,
                        s->items[items.start].y);
         }
     }
     for (size_t i = 0U; i < r->finding_count; ++i) {
         const CpRvFinding *f = &r->findings[r->finding_order[i]];
-        if (cp_review_finding_here(r, f, instance)) {
+        if (cp_drawings_finding_here(r, f, instance)) {
             write_mark(page, MARK_DRAWING, i + 1U, f->x, f->y);
         }
     }
@@ -167,7 +167,7 @@ static void write_marks(const CpHtml *page, size_t instance)
 
 static void write_children(const CpHtml *page, size_t instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     for (size_t i = 0U; i < r->instance_count; ++i) {
         const CpRvInstance *child = &r->instances[i];
         char name[CP_HTML_NAME_CAP];
@@ -178,9 +178,9 @@ static void write_children(const CpHtml *page, size_t instance)
         cp_sink_text(page->sink, "<a href=\"");
         cp_sink_text(page->sink, name);
         cp_sink_text(page->sink, ".html\"><title>Open page ");
-        cp_html_text(page->sink, cp_review_page(r, i));
+        cp_html_text(page->sink, cp_drawings_page(r, i));
         cp_sink_text(page->sink, ": ");
-        cp_html_text(page->sink, cp_review_word(r, child->name));
+        cp_html_text(page->sink, cp_drawings_word(r, child->name));
         cp_sink_text(page->sink, "</title><rect");
         write_box(page->sink, &r->links[child->link].box);
         cp_sink_text(page->sink, "/></a>\n");
@@ -189,7 +189,7 @@ static void write_children(const CpHtml *page, size_t instance)
 
 static void write_navigation(const CpHtml *page, size_t instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const int parent = r->instances[instance].parent;
     cp_sink_text(page->sink, "<nav><a href=\"../index.html\">Results</a>");
     if (parent >= 0) {
@@ -209,7 +209,7 @@ static void write_navigation(const CpHtml *page, size_t instance)
 
 static void write_drawing(const CpHtml *page, size_t instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpRvInstance *at = &r->instances[instance];
     const CpRvFile *file = &r->files[at->file];
     CpSink *sink = page->sink;
@@ -241,27 +241,27 @@ static void write_drawing(const CpHtml *page, size_t instance)
     }
 }
 
-void cp_review_sheet_page(const CpReview *review, size_t instance,
-                          CpSink *sink)
+void cp_drawings_sheet_page(const CpDrawings *drawings, size_t instance,
+                            CpSink *sink)
 {
-    const CpHtml page = {review, sink, "../"};
-    const CpRvInstance *at = &review->instances[instance];
-    const CpRvFile *file = &review->files[at->file];
-    const char *title = cp_review_word(review, file->title);
-    cp_html_start(&page, cp_review_word(review, at->name));
+    const CpHtml page = {drawings, sink, "../"};
+    const CpRvInstance *at = &drawings->instances[instance];
+    const CpRvFile *file = &drawings->files[at->file];
+    const char *title = cp_drawings_word(drawings, file->title);
+    cp_html_start(&page, cp_drawings_word(drawings, at->name));
     write_navigation(&page, instance);
     cp_sink_text(sink, "<h1>Page ");
-    cp_html_text(sink, cp_review_page(review, instance));
+    cp_html_text(sink, cp_drawings_page(drawings, instance));
     cp_sink_text(sink, ": ");
-    cp_html_text(sink, title[0] == '\0' ? cp_review_word(review, at->name)
+    cp_html_text(sink, title[0] == '\0' ? cp_drawings_word(drawings, at->name)
                                         : title);
     cp_sink_text(sink, "</h1>\n<p>");
-    cp_html_text(sink, cp_review_word(review, at->place));
+    cp_html_text(sink, cp_drawings_word(drawings, at->place));
     cp_sink_text(sink, ", file ");
     cp_html_text(sink, file->name);
     cp_sink_text(sink, ", revision ");
     cp_html_text(sink, file->revision == 0U ? "UNKNOWN"
-        : cp_review_word(review, file->revision));
+        : cp_drawings_word(drawings, file->revision));
     cp_sink_text(sink, "</p>\n");
     write_drawing(&page, instance);
     cp_html_rules(&page, (int)instance);

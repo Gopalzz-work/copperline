@@ -122,8 +122,8 @@ modes=(
   rules-json
   expectation
   sheet-marks
-  review-sheet
-  review-facts
+  drawings-sheet
+  drawings-facts
 )
 : > "$out/replay.log"
 mode_json=""

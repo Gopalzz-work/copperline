@@ -54,8 +54,8 @@ set(modes
   rules-json
   expectation
   sheet-marks
-  review-sheet
-  review-facts
+  drawings-sheet
+  drawings-facts
 )
 set(case_count 0)
 set(mode_count 0)
@@ -114,7 +114,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
     schematic-plan schematic-manifest schematic-sheet
     relayout-sheet rail-model netlist-xml
     rules-json expectation sheet-marks
-    review-sheet review-facts)
+    drawings-sheet drawings-facts)
   set(work_dir "${base}/work-${oversized_mode}")
   file(MAKE_DIRECTORY "${work_dir}")
   execute_process(

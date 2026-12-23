@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* What a person states about connectors and nets. KiCad does not have these
@@ -12,24 +12,24 @@ typedef struct {
     bool required;
 } TextField;
 
-typedef bool (*ReadItem)(CpReview *r, int node);
+typedef bool (*ReadItem)(CpDrawings *r, int node);
 
-static bool fail(CpReview *r, int node, const char *reason)
+static bool fail(CpDrawings *r, int node, const char *reason)
 {
     char path[CP_NAME_CAP];
     cp_json_tree_path(&r->tree, node, path, sizeof path);
-    return cp_review_refuse(r, reason, path,
+    return cp_drawings_refuse(r, reason, path,
         "The facts file has a member that this version does not permit. See docs/review-drawings.md.");
 }
 
-static const CpJsonNode *of_kind(const CpReview *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
+static const CpJsonNode *of_kind(const CpDrawings *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
                                  CpJsonTokenKind kind)
 {
     const CpJsonNode *found = cp_json_tree_node(&r->tree, node);
     return found != NULL && found->kind == kind ? found : NULL;
 }
 
-static bool known(CpReview *r, int object, const char *const *keys,
+static bool known(CpDrawings *r, int object, const char *const *keys,
                   size_t count)
 {
     const CpJsonNode *node = of_kind(r, object, CP_JSON_TOKEN_OBJECT_BEGIN);
@@ -51,7 +51,7 @@ static bool known(CpReview *r, int object, const char *const *keys,
 }
 
 /* A fact is one line of clean text, or it is not there. */
-static bool read_texts(CpReview *r, int object, const TextField *fields,
+static bool read_texts(CpDrawings *r, int object, const TextField *fields,
                        size_t count)
 {
     for (size_t i = 0U; i < count; ++i) {
@@ -75,7 +75,7 @@ static bool read_texts(CpReview *r, int object, const TextField *fields,
     return true;
 }
 
-static bool read_items(CpReview *r, int object, const char *key, ReadItem read)
+static bool read_items(CpDrawings *r, int object, const char *key, ReadItem read)
 {
     const int array = cp_json_tree_member(&r->tree, object, key);
     if (array < 0) {
@@ -96,7 +96,7 @@ static bool read_items(CpReview *r, int object, const char *key, ReadItem read)
 }
 
 /* A verified fact has a source. A disputed fact has the reason. */
-static bool read_state(CpReview *r, int node, CpRvContact *contact)
+static bool read_state(CpDrawings *r, int node, CpRvContact *contact)
 {
     const int at = cp_json_tree_member(&r->tree, node, "status");
     contact->state = CP_FACT_STATED;
@@ -120,7 +120,7 @@ static bool read_state(CpReview *r, int node, CpRvContact *contact)
         : fail(r, at, "invalid_value");
 }
 
-static bool read_contact(CpReview *r, int node)
+static bool read_contact(CpDrawings *r, int node)
 {
     static const char *const keys[] = {"pin", "net", "socket", "harness",
         "destination", "range", "test_point", "source", "status", "dispute"};
@@ -157,7 +157,7 @@ static bool read_contact(CpReview *r, int node)
     return true;
 }
 
-static bool read_connector(CpReview *r, int node)
+static bool read_connector(CpDrawings *r, int node)
 {
     static const char *const keys[] = {"reference", "view", "mate", "source",
                                        "pins"};
@@ -187,7 +187,7 @@ static bool read_connector(CpReview *r, int node)
     return read_items(r, node, "pins", read_contact);
 }
 
-static bool read_net(CpReview *r, int node)
+static bool read_net(CpDrawings *r, int node)
 {
     static const char *const keys[] = {"net", "range", "source"};
     CpRvFacts *f = &r->facts;
@@ -213,7 +213,7 @@ static bool read_net(CpReview *r, int node)
     return true;
 }
 
-static bool read_paper(CpReview *r)
+static bool read_paper(CpDrawings *r)
 {
     const int node = cp_json_tree_member(&r->tree, 0, "print_paper");
     if (node < 0) {
@@ -228,7 +228,7 @@ static bool read_paper(CpReview *r)
         : fail(r, node, "invalid_value");
 }
 
-static bool read_document(CpReview *r)
+static bool read_document(CpDrawings *r)
 {
     static const char *const keys[] = {"schema", "print_paper", "connectors",
                                        "nets"};
@@ -246,28 +246,28 @@ static bool read_document(CpReview *r)
                   && read_items(r, 0, "nets", read_net));
 }
 
-bool cp_review_facts_read(CpReview *review, const char *subject, // NOLINT(bugprone-easily-swappable-parameters)
-                          const char *text, size_t length)
+bool cp_drawings_facts_read(CpDrawings *drawings, const char *subject, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *text, size_t length)
 {
-    cp_zero_bytes(&review->facts, sizeof review->facts);
-    if (cp_json_tree_parse(&review->tree, text, length) != CP_JSON_TREE_OK) {
-        return cp_review_refuse(review, "malformed_facts", subject,
+    cp_zero_bytes(&drawings->facts, sizeof drawings->facts);
+    if (cp_json_tree_parse(&drawings->tree, text, length) != CP_JSON_TREE_OK) {
+        return cp_drawings_refuse(drawings, "malformed_facts", subject,
             "The facts file is not JSON that this version can read.");
     }
     uint64_t hash = 14695981039346656037ULL;
     cp_hash_fnv1a_update(&hash, (const unsigned char *)text, length);
-    review->facts.given = true;
-    return (bool)(cp_hash_format(review->facts.digest, hash)
-                  && read_document(review));
+    drawings->facts.given = true;
+    return (bool)(cp_hash_format(drawings->facts.digest, hash)
+                  && read_document(drawings));
 }
 
-bool cp_review_facts_load(CpReview *review, const char *file)
+bool cp_drawings_facts_load(CpDrawings *drawings, const char *file)
 {
     /* The text of the tree is a copy, so this buffer is only for the read. */
     static char text[CP_JSON_TREE_MAX_BYTES + 1];
     char path[CP_PATH_CAP];
     size_t length = 0U;
-    cp_zero_bytes(&review->facts, sizeof review->facts);
+    cp_zero_bytes(&drawings->facts, sizeof drawings->facts);
     if (file == NULL) {
         return true;
     }
@@ -275,10 +275,10 @@ bool cp_review_facts_load(CpReview *review, const char *file)
         || cp_project_read_bounded(NULL, path, text,
                                    (size_t)CP_JSON_TREE_MAX_BYTES, &length)
             != CP_READ_OK) {
-        return cp_review_refuse(review, "unreadable_facts", file,
+        return cp_drawings_refuse(drawings, "unreadable_facts", file,
             "The facts file cannot be read, or it is larger than 256 KiB.");
     }
-    return cp_review_facts_read(review, file, text, length);
+    return cp_drawings_facts_read(drawings, file, text, length);
 }
 
 /* Classes of components */
@@ -293,7 +293,7 @@ static bool has_prefix(const char *reference, const char *prefix)
                   && reference[i] <= '9');
 }
 
-bool cp_review_is_connector(const char *reference)
+bool cp_drawings_is_connector(const char *reference)
 {
     static const char *const prefixes[] = {"J", "P", "X", "CN", "CON"};
     for (size_t i = 0U; i < sizeof prefixes / sizeof prefixes[0]; ++i) {
@@ -304,23 +304,23 @@ bool cp_review_is_connector(const char *reference)
     return false;
 }
 
-bool cp_review_is_test_point(const char *reference)
+bool cp_drawings_is_test_point(const char *reference)
 {
     return has_prefix(reference, "TP");
 }
 
 /* Comparison with the netlist */
 
-static void report(CpReview *r, CpRvRule rule, const char *object, // NOLINT(bugprone-easily-swappable-parameters)
+static void report(CpDrawings *r, CpRvRule rule, const char *object, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *other)
 {
     CpRvFinding finding;
     cp_zero_bytes(&finding, sizeof finding);
     finding.rule = rule;
     finding.instance = CP_RV_NONE;
-    finding.object = cp_review_keep(r, object);
-    finding.other = cp_review_keep(r, other);
-    cp_review_find(r, &finding);
+    finding.object = cp_drawings_keep(r, object);
+    finding.other = cp_drawings_keep(r, other);
+    cp_drawings_find(r, &finding);
 }
 
 static int find_component(const CpSnapshot *s, const char *reference)
@@ -334,7 +334,7 @@ static int find_component(const CpSnapshot *s, const char *reference)
     return CP_RV_NONE;
 }
 
-static int find_pin(const CpReview *r, int component, const char *number)
+static int find_pin(const CpDrawings *r, int component, const char *number)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     for (size_t k = r->pin_start[component]; k < r->pin_start[component + 1];
@@ -355,10 +355,10 @@ static int find_net(const CpSnapshot *s, const char *name)
     size_t count = 0U;
     for (size_t i = 0U; i < s->net_count; ++i) {
         const char *net = cp_snap_text(s, s->nets[i].name);
-        if (cp_review_same_name(net, name)) {
+        if (cp_drawings_same_name(net, name)) {
             return (int)i;
         }
-        if (cp_review_net_is(net, name)) {
+        if (cp_drawings_net_is(net, name)) {
             found = (int)i;
             count++;
         }
@@ -366,7 +366,7 @@ static int find_net(const CpSnapshot *s, const char *name)
     return count == 1U ? found : CP_RV_NONE;
 }
 
-static bool on_net(const CpReview *r, int component, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
+static bool on_net(const CpDrawings *r, int component, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     for (size_t k = r->pin_start[component]; k < r->pin_start[component + 1];
@@ -378,19 +378,19 @@ static bool on_net(const CpReview *r, int component, size_t net) // NOLINT(bugpr
     return false;
 }
 
-static CpRvName contact_name(CpReview *r, const CpRvConnector *connector,
+static CpRvName contact_name(CpDrawings *r, const CpRvConnector *connector,
                              const CpRvContact *contact)
 {
-    const CpRvName pin = cp_review_keep_two(r, connector->reference, ".");
-    return cp_review_keep_two(r, cp_review_word(r, pin), contact->pin);
+    const CpRvName pin = cp_drawings_keep_two(r, connector->reference, ".");
+    return cp_drawings_keep_two(r, cp_drawings_word(r, pin), contact->pin);
 }
 
-static void join_contact(CpReview *r, const CpRvConnector *connector,
+static void join_contact(CpDrawings *r, const CpRvConnector *connector,
                          CpRvContact *contact)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const CpRvName name = contact_name(r, connector, contact);
-    const char *object = cp_review_word(r, name);
+    const char *object = cp_drawings_word(r, name);
     contact->snap_pin = find_pin(r, connector->component, contact->pin);
     if (contact->snap_pin < 0) {
         report(r, CP_RULE_FACT_WITHOUT_OBJECT, object, "");
@@ -398,10 +398,10 @@ static void join_contact(CpReview *r, const CpRvConnector *connector,
     }
     const size_t net = s->pins[contact->snap_pin].net;
     const char *found = cp_snap_text(s, s->nets[net].name);
-    if (contact->net[0] != '\0' && !cp_review_net_is(found, contact->net)) {
-        const CpRvName other = cp_review_keep_two(r, "net ", found);
+    if (contact->net[0] != '\0' && !cp_drawings_net_is(found, contact->net)) {
+        const CpRvName other = cp_drawings_keep_two(r, "net ", found);
         contact->conflict = true;
-        report(r, CP_RULE_FACT_CONFLICT, object, cp_review_word(r, other));
+        report(r, CP_RULE_FACT_CONFLICT, object, cp_drawings_word(r, other));
     }
     if (contact->test_point[0] == '\0') {
         return;
@@ -426,7 +426,7 @@ static bool is_stated_before(const CpRvFacts *f, size_t index)
     return (bool)(i < index);
 }
 
-static void join_nets(CpReview *r)
+static void join_nets(CpDrawings *r)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     CpRvFacts *f = &r->facts;
@@ -442,30 +442,30 @@ static void join_nets(CpReview *r)
     }
 }
 
-void cp_review_facts_join(CpReview *review)
+void cp_drawings_facts_join(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    CpRvFacts *f = &review->facts;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    CpRvFacts *f = &drawings->facts;
     for (size_t i = 0U; i < f->connector_count; ++i) {
         CpRvConnector *c = &f->connectors[i];
         c->component = find_component(s, c->reference);
         if (c->component < 0) {
-            report(review, CP_RULE_FACT_WITHOUT_OBJECT, c->reference, "");
+            report(drawings, CP_RULE_FACT_WITHOUT_OBJECT, c->reference, "");
             continue;
         }
         for (size_t k = 0U; k < c->contact_count; ++k) {
-            join_contact(review, c, &f->contacts[c->contact_start + k]);
+            join_contact(drawings, c, &f->contacts[c->contact_start + k]);
         }
     }
-    join_nets(review);
+    join_nets(drawings);
 }
 
 /* Statements that are missing. Each pin of each connector counts. */
 
-static const CpRvContact *find_contact(const CpReview *r, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
+static const CpRvContact *find_contact(const CpDrawings *r, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
                                        size_t pin)
 {
-    const CpRvConnector *connector = cp_review_connector(r, component);
+    const CpRvConnector *connector = cp_drawings_connector(r, component);
     for (size_t i = 0U; connector != NULL && i < connector->contact_count;
          ++i) {
         const CpRvContact *contact =
@@ -477,38 +477,38 @@ static const CpRvContact *find_contact(const CpReview *r, size_t component, // N
     return NULL;
 }
 
-const CpRvContact *cp_review_contact(const CpReview *review, size_t pin)
+const CpRvContact *cp_drawings_contact(const CpDrawings *drawings, size_t pin)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    return find_contact(review, s->pins[pin].component, pin);
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    return find_contact(drawings, s->pins[pin].component, pin);
 }
 
-const CpRvConnector *cp_review_connector(const CpReview *review,
-                                         size_t component)
+const CpRvConnector *cp_drawings_connector(const CpDrawings *drawings,
+                                           size_t component)
 {
-    for (size_t i = 0U; i < review->facts.connector_count; ++i) {
-        if (review->facts.connectors[i].component == (int)component) {
-            return &review->facts.connectors[i];
+    for (size_t i = 0U; i < drawings->facts.connector_count; ++i) {
+        if (drawings->facts.connectors[i].component == (int)component) {
+            return &drawings->facts.connectors[i];
         }
     }
     return NULL;
 }
 
-bool cp_review_in_service_table(const CpReview *review, size_t component)
+bool cp_drawings_in_service_table(const CpDrawings *drawings, size_t component)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    return (bool)(cp_review_connector(review, component) != NULL
-        || cp_review_is_connector(
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    return (bool)(cp_drawings_connector(drawings, component) != NULL
+        || cp_drawings_is_connector(
                cp_snap_text(s, s->components[component].reference)));
 }
 
-int cp_review_test_point(const CpReview *review, size_t net)
+int cp_drawings_test_point(const CpDrawings *drawings, size_t net)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    for (size_t k = review->net_start[net]; k < review->net_start[net + 1U];
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    for (size_t k = drawings->net_start[net]; k < drawings->net_start[net + 1U];
          ++k) {
-        const size_t component = s->pins[review->net_pins[k]].component;
-        if (cp_review_is_test_point(
+        const size_t component = s->pins[drawings->net_pins[k]].component;
+        if (cp_drawings_is_test_point(
                 cp_snap_text(s, s->components[component].reference))) {
             return (int)component;
         }
@@ -516,56 +516,56 @@ int cp_review_test_point(const CpReview *review, size_t net)
     return CP_RV_NONE;
 }
 
-const CpRvNetFact *cp_review_net_fact(const CpReview *review, size_t net)
+const CpRvNetFact *cp_drawings_net_fact(const CpDrawings *drawings, size_t net)
 {
-    for (size_t i = 0U; i < review->facts.net_count; ++i) {
-        if (review->facts.nets[i].snap_net == (int)net) {
-            return &review->facts.nets[i];
+    for (size_t i = 0U; i < drawings->facts.net_count; ++i) {
+        if (drawings->facts.nets[i].snap_net == (int)net) {
+            return &drawings->facts.nets[i];
         }
     }
     return NULL;
 }
 
-static size_t count_unknown(const CpReview *r, size_t pin)
+static size_t count_unknown(const CpDrawings *r, size_t pin)
 {
     static const CpRvContact nothing = {.snap_pin = CP_RV_NONE};
     const size_t net = r->check.sides[0].snapshot.pins[pin].net;
-    const CpRvContact *stated = cp_review_contact(r, pin);
+    const CpRvContact *stated = cp_drawings_contact(r, pin);
     const CpRvContact *c = stated == NULL ? &nothing : stated;
     size_t count = 0U;
     count += c->socket[0] == '\0' ? 1U : 0U;
     count += c->harness[0] == '\0' ? 1U : 0U;
     count += c->destination[0] == '\0' ? 1U : 0U;
-    count += c->range[0] == '\0' && cp_review_net_fact(r, net) == NULL
+    count += c->range[0] == '\0' && cp_drawings_net_fact(r, net) == NULL
         ? 1U : 0U;
-    count += c->test_point[0] == '\0' && cp_review_test_point(r, net) < 0
+    count += c->test_point[0] == '\0' && cp_drawings_test_point(r, net) < 0
         ? 1U : 0U;
     return count;
 }
 
-void cp_review_facts_count(CpReview *review)
+void cp_drawings_facts_count(CpDrawings *drawings)
 {
-    const CpSnapshot *s = &review->check.sides[0].snapshot;
-    review->unknown_facts = 0U;
-    review->disputed_facts = 0U;
-    for (size_t i = 0U; i < review->facts.contact_count; ++i) {
-        review->disputed_facts +=
-            review->facts.contacts[i].state == CP_FACT_DISPUTED ? 1U : 0U;
+    const CpSnapshot *s = &drawings->check.sides[0].snapshot;
+    drawings->unknown_facts = 0U;
+    drawings->disputed_facts = 0U;
+    for (size_t i = 0U; i < drawings->facts.contact_count; ++i) {
+        drawings->disputed_facts +=
+            drawings->facts.contacts[i].state == CP_FACT_DISPUTED ? 1U : 0U;
     }
-    if (!review->has_netlist) {
+    if (!drawings->has_netlist) {
         return;
     }
     for (size_t i = 0U; i < s->component_count; ++i) {
-        const CpRvConnector *connector = cp_review_connector(review, i);
-        if (!cp_review_in_service_table(review, i)) {
+        const CpRvConnector *connector = cp_drawings_connector(drawings, i);
+        if (!cp_drawings_in_service_table(drawings, i)) {
             continue;
         }
-        review->unknown_facts += connector == NULL
+        drawings->unknown_facts += connector == NULL
             || connector->view[0] == '\0' ? 1U : 0U;
-        for (size_t k = review->pin_start[i]; k < review->pin_start[i + 1U];
+        for (size_t k = drawings->pin_start[i]; k < drawings->pin_start[i + 1U];
              ++k) {
-            review->unknown_facts += count_unknown(review,
-                                                   review->pin_order[k]);
+            drawings->unknown_facts += count_unknown(drawings,
+                                                     drawings->pin_order[k]);
         }
     }
 }

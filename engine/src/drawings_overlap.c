@@ -1,4 +1,4 @@
-#include "review.h"
+#include "drawings.h"
 #include "text.h"
 
 /* Texts that touch each other, a symbol or a wire, and objects outside the free
@@ -16,7 +16,7 @@ enum {
 };
 
 typedef struct {
-    CpReview *review;
+    CpDrawings *drawings;
     const CpRvMap *map;
     size_t file;
     CpSchemBox page;
@@ -35,22 +35,22 @@ static void report(const Areas *a, CpRvRule rule, const CpRvItem *item, // NOLIN
                    CpRvName object, CpRvName other, const CpSchemBox *box)
 {
     const CpRvFinding finding = {rule, a->file, CP_RV_NONE,
-        cp_review_keep(a->review, cp_rv_word(a->map, item->uuid)), object,
+        cp_drawings_keep(a->drawings, cp_rv_word(a->map, item->uuid)), object,
         other, (box->left + box->right) / 2, (box->top + box->bottom) / 2,
         true};
-    cp_review_find(a->review, &finding);
+    cp_drawings_find(a->drawings, &finding);
 }
 
 /* A field has the name of its symbol: "R4 value 10k". */
-static CpRvName text_name(CpReview *r, const CpRvText *text)
+static CpRvName text_name(CpDrawings *r, const CpRvText *text)
 {
     const CpRvItem *item = &r->map.items[text->item];
-    const CpRvName object = cp_review_object(r, item);
+    const CpRvName object = cp_drawings_object(r, item);
     if (text->kind == CP_RV_OWN_TEXT) {
         return object;
     }
     if (text->kind == CP_RV_FIELD_REFERENCE) {
-        return cp_review_keep_two(r, "reference ", cp_review_word(r, object));
+        return cp_drawings_keep_two(r, "reference ", cp_drawings_word(r, object));
     }
     char value[CP_NAME_CAP];
     CpText out;
@@ -65,7 +65,7 @@ static CpRvName text_name(CpReview *r, const CpRvText *text)
         }
         cp_text_char(&out, word[i]);
     }
-    return cp_review_keep_two(r, cp_review_word(r, object), value);
+    return cp_drawings_keep_two(r, cp_drawings_word(r, object), value);
 }
 
 /* The next text from this index that meets the area. */
@@ -87,7 +87,7 @@ static void check_pairs(const Areas *a)
              k < a->map->text_count; k = next_text(a, &left->box, k + 1U)) {
             const CpRvText *right = &a->map->texts[k];
             report(a, CP_RULE_TEXT_OVERLAP, &a->map->items[right->item],
-                   text_name(a->review, right), text_name(a->review, left),
+                   text_name(a->drawings, right), text_name(a->drawings, left),
                    &right->box);
         }
     }
@@ -111,8 +111,8 @@ static void check_body(const Areas *a, size_t index)
         const CpRvText *text = &a->map->texts[k];
         if (!belongs(a, text, index)) {
             report(a, CP_RULE_TEXT_ON_BODY, &a->map->items[text->item],
-                   text_name(a->review, text),
-                   cp_review_object(a->review, item), &text->box);
+                   text_name(a->drawings, text),
+                   cp_drawings_object(a->drawings, item), &text->box);
         }
     }
 }
@@ -128,8 +128,8 @@ static void check_wire(const Areas *a, const CpRvItem *wire)
         const CpSchemBox inner = shrink(&text->box);
         if (cp_rv_boxes_meet(&line, &inner)) {
             report(a, CP_RULE_WIRE_THROUGH_TEXT, &a->map->items[text->item],
-                   text_name(a->review, text),
-                   cp_review_object(a->review, wire), &text->box);
+                   text_name(a->drawings, text),
+                   cp_drawings_object(a->drawings, wire), &text->box);
         }
     }
 }
@@ -178,9 +178,9 @@ static void check_paper(const Areas *a)
         return;
     }
     const CpRvFinding finding = {CP_RULE_PAPER, a->file, CP_RV_NONE, 0U,
-        cp_review_keep(a->review, cp_rv_word(a->map, a->map->paper)), 0U, 0,
+        cp_drawings_keep(a->drawings, cp_rv_word(a->map, a->map->paper)), 0U, 0,
         0, false};
-    cp_review_find(a->review, &finding);
+    cp_drawings_find(a->drawings, &finding);
 }
 
 static void check_page(const Areas *a)
@@ -192,13 +192,13 @@ static void check_page(const Areas *a)
             box = cp_rv_box_of(item->x, item->y, item->x2, item->y2);
         }
         if (!cp_rv_box_empty(&box)) {
-            check_place(a, item, cp_review_object(a->review, item), &box);
+            check_place(a, item, cp_drawings_object(a->drawings, item), &box);
         }
     }
     for (size_t i = 0U; i < a->map->text_count && a->sized; ++i) {
         const CpRvText *text = &a->map->texts[i];
         check_place(a, &a->map->items[text->item],
-                    text_name(a->review, text), &text->box);
+                    text_name(a->drawings, text), &text->box);
     }
 }
 
@@ -210,7 +210,7 @@ static int64_t print_scale(const Areas *a)
 {
     int64_t longest = 0;
     int64_t shortest = 0;
-    if (!a->sized || !cp_rv_paper(a->review->facts.print_paper, &longest,
+    if (!a->sized || !cp_rv_paper(a->drawings->facts.print_paper, &longest,
                                   &shortest)) {
         return MICRO;
     }
@@ -250,7 +250,7 @@ static void check_print(const Areas *a)
     if (printed >= SMALLEST_TEXT) {
         return;
     }
-    const char *paper = a->review->facts.print_paper;
+    const char *paper = a->drawings->facts.print_paper;
     char size[CP_NAME_CAP];
     CpText out;
     cp_text_init(&out, size, sizeof size);
@@ -258,7 +258,7 @@ static void check_print(const Areas *a)
     cp_text_add(&out, " on ");
     cp_text_add(&out, paper[0] == '\0' ? "the paper of the sheet" : paper);
     report(a, CP_RULE_SMALL_TEXT, &a->map->items[smallest->item],
-           text_name(a->review, smallest), cp_review_keep(a->review, size),
+           text_name(a->drawings, smallest), cp_drawings_keep(a->drawings, size),
            &smallest->box);
 }
 
@@ -269,24 +269,24 @@ static void check_colours(const Areas *a)
         const CpSchemBox box = cp_rv_box_of(item->x, item->y, item->x,
                                             item->y);
         if (item->colour) {
-            report(a, CP_RULE_COLOUR, item, cp_review_object(a->review, item),
+            report(a, CP_RULE_COLOUR, item, cp_drawings_object(a->drawings, item),
                    0U, &box);
         }
         if (item->kind == CP_RV_IMAGE) {
-            report(a, CP_RULE_IMAGE, item, cp_review_object(a->review, item),
+            report(a, CP_RULE_IMAGE, item, cp_drawings_object(a->drawings, item),
                    0U, &box);
         }
     }
 }
 
-void cp_review_overlaps(CpReview *review, size_t file)
+void cp_drawings_overlaps(CpDrawings *drawings, size_t file)
 {
-    const CpRvMap *map = &review->map;
+    const CpRvMap *map = &drawings->map;
     const CpSchemBox page = {MARGIN, MARGIN, map->width - MARGIN,
                              map->height - MARGIN};
     const CpSchemBox block = {map->width - BLOCK_WIDTH,
         map->height - BLOCK_HEIGHT, map->width, map->height};
-    const Areas a = {review, map, file, page, block,
+    const Areas a = {drawings, map, file, page, block,
                      (bool)(map->width > 2 * (int64_t)MARGIN
                             && map->height > 2 * (int64_t)MARGIN)};
     check_paper(&a);

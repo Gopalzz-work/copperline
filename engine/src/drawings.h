@@ -1,5 +1,5 @@
-#ifndef COPPERLINE_REVIEW_H
-#define COPPERLINE_REVIEW_H
+#ifndef COPPERLINE_DRAWINGS_H
+#define COPPERLINE_DRAWINGS_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -8,7 +8,7 @@
 #include "check.h"
 #include "index_sort.h"
 #include "json_tree.h"
-#include "review_map.h"
+#include "drawings_map.h"
 #include "sink.h"
 
 /* The review package of a schematic: drawings with numbered findings, sheet
@@ -244,7 +244,7 @@ typedef struct {
     const char *project;
     const char *output;
     const char *facts;
-} CpReviewRequest;
+} CpDrawingsRequest;
 
 typedef struct {
     CpContext *context;
@@ -322,137 +322,137 @@ typedef struct {
     bool complete;
     bool published;
     CpStatus status;
-} CpReview;
+} CpDrawings;
 
 /* Make the package. The result is the exit status: OK when each part of the
  * review is complete and there is no error in either list. */
-CpStatus cp_review_run(CpContext *context, const CpReviewRequest *request,
-                       CpReview *review);
+CpStatus cp_drawings_run(CpContext *context, const CpDrawingsRequest *request,
+                         CpDrawings *drawings);
 
-/* Shared steps, in review_run.c. */
-const char *cp_review_word(const CpReview *review, CpRvName name);
+/* Shared steps, in drawings_run.c. */
+const char *cp_drawings_word(const CpDrawings *drawings, CpRvName name);
 /* Keep a text. An overflow is an error of the review, and the result is 0. */
-CpRvName cp_review_keep(CpReview *review, const char *text);
-CpRvName cp_review_keep_two(CpReview *review, const char *first,
-                            const char *second);
-bool cp_review_refuse(CpReview *review, const char *reason,
-                      const char *subject, const char *message);
-bool cp_review_limit(CpReview *review, const char *subject);
+CpRvName cp_drawings_keep(CpDrawings *drawings, const char *text);
+CpRvName cp_drawings_keep_two(CpDrawings *drawings, const char *first,
+                              const char *second);
+bool cp_drawings_refuse(CpDrawings *drawings, const char *reason,
+                        const char *subject, const char *message);
+bool cp_drawings_limit(CpDrawings *drawings, const char *subject);
 /* Record a finding. A list that is full counts it only. */
-void cp_review_find(CpReview *review, const CpRvFinding *finding);
-const CpRvRuleText *cp_review_rule(CpRvRule rule);
+void cp_drawings_find(CpDrawings *drawings, const CpRvFinding *finding);
+const CpRvRuleText *cp_drawings_rule(CpRvRule rule);
 /* Read one sheet file of the source to the map. The bytes must be the ones of
  * the first read. */
-bool cp_review_load(CpReview *review, size_t file);
+bool cp_drawings_load(CpDrawings *drawings, size_t file);
 /* The zone of the drawing frame, for example B3, or an empty text. */
-void cp_review_zone(const CpRvFile *file, int64_t x, int64_t y,
-                    char out[CP_RV_ZONE_CAP]);
+void cp_drawings_zone(const CpRvFile *file, int64_t x, int64_t y,
+                      char out[CP_RV_ZONE_CAP]);
 /* The number of a page as the drawings and the texts of a sheet use it. */
-const char *cp_review_page(const CpReview *review, size_t instance);
+const char *cp_drawings_page(const CpDrawings *drawings, size_t instance);
 /* The instance with this path of UUIDs, or NONE. */
-int cp_review_instance(const CpReview *review, const char *path);
+int cp_drawings_instance(const CpDrawings *drawings, const char *path);
 
-/* The files, the links between them and the references, in review_scan.c. */
-bool cp_review_scan(CpReview *review);
-void cp_review_links(CpReview *review);
-void cp_review_references(CpReview *review);
+/* The files, the links between them and the references, in drawings_scan.c. */
+bool cp_drawings_scan(CpDrawings *drawings);
+void cp_drawings_links(CpDrawings *drawings);
+void cp_drawings_references(CpDrawings *drawings);
 
-/* The drawing of the loaded map, in review_contact.c and review_overlap.c. */
-void cp_review_contacts(CpReview *review, size_t file);
-void cp_review_overlaps(CpReview *review, size_t file);
+/* The drawing of the loaded map, in drawings_contact.c and drawings_overlap.c. */
+void cp_drawings_contacts(CpDrawings *drawings, size_t file);
+void cp_drawings_overlaps(CpDrawings *drawings, size_t file);
 /* The description of an object for a finding: "wire", "R4", "label OUT". */
-CpRvName cp_review_object(CpReview *review, const CpRvItem *item);
+CpRvName cp_drawings_object(CpDrawings *drawings, const CpRvItem *item);
 
-/* What KiCad reads, in review_nets.c: the order of the pins by net, the places
+/* What KiCad reads, in drawings_nets.c: the order of the pins by net, the places
  * of the pins, and the counts. */
-void cp_review_nets(CpReview *review);
-bool cp_review_spots(CpReview *review, size_t file);
+void cp_drawings_nets(CpDrawings *drawings);
+bool cp_drawings_spots(CpDrawings *drawings, size_t file);
 /* Follow the wires of the loaded file and keep the names of its nets, in
- * review_join.c. After that, the net of a pin of the loaded map. */
-bool cp_review_joins(CpReview *review, size_t file);
-size_t cp_review_joined(size_t pin);
+ * drawings_join.c. After that, the net of a pin of the loaded map. */
+bool cp_drawings_joins(CpDrawings *drawings, size_t file);
+size_t cp_drawings_joined(size_t pin);
 /* Join the names of all sheets that are on one net. All files need their spots
  * first. After that, what the name is on the sheet for a net of the netlist. */
-bool cp_review_groups(CpReview *review);
-CpRvNameUse cp_review_name_use(const CpReview *review, size_t instance,
-                               size_t net, const char *name);
+bool cp_drawings_groups(CpDrawings *drawings);
+CpRvNameUse cp_drawings_name_use(const CpDrawings *drawings, size_t instance,
+                                 size_t net, const char *name);
 /* List the open pins. All files need their spots first. */
-void cp_review_open_pins(CpReview *review);
+void cp_drawings_open_pins(CpDrawings *drawings);
 /* The sheets of the findings of KiCad: first as KiCad lists them, and then from
  * the objects of the loaded file. */
-void cp_review_rules_start(CpReview *review);
-void cp_review_place_rules(CpReview *review, size_t file);
-bool cp_review_rule_here(const CpReview *review, size_t finding,
-                         size_t instance);
+void cp_drawings_rules_start(CpDrawings *drawings);
+void cp_drawings_place_rules(CpDrawings *drawings, size_t file);
+bool cp_drawings_rule_here(const CpDrawings *drawings, size_t finding,
+                           size_t instance);
 /* True when the net has the pins of one point of one symbol only. */
-bool cp_review_net_alone(const CpReview *review, size_t net);
+bool cp_drawings_net_alone(const CpDrawings *drawings, size_t net);
 /* True when no other object is on the net of the pin and it has no mark. */
-bool cp_review_pin_open(const CpReview *review, size_t pin);
+bool cp_drawings_pin_open(const CpDrawings *drawings, size_t pin);
 /* The function of a pin. KiCad adds "_" and the number to it. */
-void cp_review_function(const CpReview *review, size_t pin,
-                        char out[CP_NAME_CAP]);
+void cp_drawings_function(const CpDrawings *drawings, size_t pin,
+                          char out[CP_NAME_CAP]);
 /* The name of the net, or an empty text for a name that KiCad made from a pin
  * because the drawing has none. */
-const char *cp_review_net_label(const CpReview *review, size_t net);
+const char *cp_drawings_net_label(const CpDrawings *drawings, size_t net);
 /* True for the same name. {slash} and / are equal. */
-bool cp_review_same_name(const char *left, const char *right);
+bool cp_drawings_same_name(const char *left, const char *right);
 /* True when the name of the net is the stated one or ends with it after a
  * slash: /CONTROL/PWM is PWM. */
-bool cp_review_net_is(const char *name, const char *stated);
+bool cp_drawings_net_is(const char *name, const char *stated);
 /* Compare each pin index on the loaded sheet with the netlist, in
- * review_index.c. */
-void cp_review_indexes(CpReview *review, size_t file);
+ * drawings_index.c. */
+void cp_drawings_indexes(CpDrawings *drawings, size_t file);
 
-/* The statements of a person, in review_facts.c. */
-bool cp_review_facts_load(CpReview *review, const char *file);
+/* The statements of a person, in drawings_facts.c. */
+bool cp_drawings_facts_load(CpDrawings *drawings, const char *file);
 /* Read the text of a facts file. subject is its name in an error. */
-bool cp_review_facts_read(CpReview *review, const char *subject,
-                          const char *text, size_t length);
-void cp_review_facts_join(CpReview *review);
+bool cp_drawings_facts_read(CpDrawings *drawings, const char *subject,
+                            const char *text, size_t length);
+void cp_drawings_facts_join(CpDrawings *drawings);
 /* Count what nobody stated about the pins of the connectors. */
-void cp_review_facts_count(CpReview *review);
+void cp_drawings_facts_count(CpDrawings *drawings);
 /* The statements about a component, a pin or a net, or NULL. */
-const CpRvConnector *cp_review_connector(const CpReview *review,
-                                         size_t component);
-const CpRvContact *cp_review_contact(const CpReview *review, size_t pin);
-const CpRvNetFact *cp_review_net_fact(const CpReview *review, size_t net);
+const CpRvConnector *cp_drawings_connector(const CpDrawings *drawings,
+                                           size_t component);
+const CpRvContact *cp_drawings_contact(const CpDrawings *drawings, size_t pin);
+const CpRvNetFact *cp_drawings_net_fact(const CpDrawings *drawings, size_t net);
 /* The first test point of a net, or NONE. */
-int cp_review_test_point(const CpReview *review, size_t net);
+int cp_drawings_test_point(const CpDrawings *drawings, size_t net);
 /* True for a connector, and for each component with stated pins. */
-bool cp_review_in_service_table(const CpReview *review, size_t component);
-bool cp_review_is_connector(const char *reference);
-bool cp_review_is_test_point(const char *reference);
+bool cp_drawings_in_service_table(const CpDrawings *drawings, size_t component);
+bool cp_drawings_is_connector(const char *reference);
+bool cp_drawings_is_test_point(const char *reference);
 
-/* Output: JSON in review_report.c, HTML in review_html.c and
- * review_page.c, and files in review_files.c. */
+/* Output: JSON in drawings_report.c, HTML in drawings_html.c and
+ * drawings_page.c, and files in drawings_files.c. */
 /* The results: no_errors, errors or incomplete, and for the drawing also
  * warnings or no_findings. */
-const char *cp_review_result(const CpReview *review);
-const char *cp_review_electrical_result(const CpReview *review);
-const char *cp_review_drawing_result(const CpReview *review);
+const char *cp_drawings_result(const CpDrawings *drawings);
+const char *cp_drawings_electrical_result(const CpDrawings *drawings);
+const char *cp_drawings_drawing_result(const CpDrawings *drawings);
 /* What the review does not check. */
-size_t cp_review_limit_count(void);
-const char *cp_review_limit_message(size_t index);
-bool cp_review_report_write(const CpReview *review, CpSink *sink, bool full);
-void cp_review_index_page(const CpReview *review, CpSink *sink);
-void cp_review_sheet_page(const CpReview *review, size_t instance,
-                          CpSink *sink);
+size_t cp_drawings_limit_count(void);
+const char *cp_drawings_limit_message(size_t index);
+bool cp_drawings_report_write(const CpDrawings *drawings, CpSink *sink, bool full);
+void cp_drawings_index_page(const CpDrawings *drawings, CpSink *sink);
+void cp_drawings_sheet_page(const CpDrawings *drawings, size_t instance,
+                            CpSink *sink);
 /* Write the drawing with the draft mark and the digest in its margins. */
-void cp_review_drawing(const CpReview *review, size_t instance,
-                       const char *text, size_t length, CpSink *sink);
+void cp_drawings_drawing(const CpDrawings *drawings, size_t instance,
+                         const char *text, size_t length, CpSink *sink);
 /* True when the drawing has only black, white and no colour, and no picture. */
-bool cp_review_is_monochrome(const char *text, size_t length);
-void cp_review_finding_label(const CpReview *review, size_t position,
-                             char out[CP_RV_ZONE_CAP]);
-bool cp_review_finding_here(const CpReview *review,
-                            const CpRvFinding *finding, size_t instance);
-bool cp_review_destination(CpReview *review);
+bool cp_drawings_is_monochrome(const char *text, size_t length);
+void cp_drawings_finding_label(const CpDrawings *drawings, size_t position,
+                               char out[CP_RV_ZONE_CAP]);
+bool cp_drawings_finding_here(const CpDrawings *drawings,
+                              const CpRvFinding *finding, size_t instance);
+bool cp_drawings_destination(CpDrawings *drawings);
 /* Copy the loaded bytes of one sheet to the private directory of KiCad. */
-bool cp_review_copy_sheet(CpReview *review, size_t file);
-/* Draw each sheet with KiCad and check the drawings, in review_draw.c. */
-bool cp_review_draw(CpReview *review);
+bool cp_drawings_copy_sheet(CpDrawings *drawings, size_t file);
+/* Draw each sheet with KiCad and check the drawings, in drawings_draw.c. */
+bool cp_drawings_draw(CpDrawings *drawings);
 /* Read the drawing of an instance to the text of the check. */
-bool cp_review_read_drawing(CpReview *review, size_t instance, size_t *length);
-bool cp_review_publish(CpReview *review);
+bool cp_drawings_read_drawing(CpDrawings *drawings, size_t instance, size_t *length);
+bool cp_drawings_publish(CpDrawings *drawings);
 
 #endif

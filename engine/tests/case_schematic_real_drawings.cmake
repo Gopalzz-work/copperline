@@ -2,7 +2,7 @@
 # finding, KiCad connects what the findings say, and an electrical error stays an
 # error when the drawing has no finding.
 cmake_policy(SET CMP0054 NEW)
-set(real_case "schematic-real-review")
+set(real_case "schematic-real-drawings")
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
 include("${SCRIPTS}/check_units.cmake" NO_POLICY_SCOPE)
 short_profile(Device power Amplifier_Operational)
@@ -291,4 +291,4 @@ cp_json_assert_off("${out}" "missing: complete" complete)
 cp_assert_absent("${base}/missing-review/drawings/sheet-02.svg" "missing")
 
 check_installation()
-message(STATUS "PASS installed_schematic_real_review")
+message(STATUS "PASS installed_schematic_real_drawings")

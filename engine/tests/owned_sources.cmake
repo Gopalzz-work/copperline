@@ -150,23 +150,23 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
-  engine/src/review_shape.c
-  engine/src/review_map.c
-  engine/src/review_scan.c
-  engine/src/review_contact.c
-  engine/src/review_join.c
-  engine/src/review_overlap.c
-  engine/src/review_nets.c
-  engine/src/review_index.c
-  engine/src/review_facts.c
-  engine/src/review_draw.c
-  engine/src/review_report.c
-  engine/src/review_html.c
-  engine/src/review_tables.c
-  engine/src/review_page.c
-  engine/src/review_files.c
-  engine/src/review_run.c
-  engine/src/review_cli.c
+  engine/src/drawings_shape.c
+  engine/src/drawings_map.c
+  engine/src/drawings_scan.c
+  engine/src/drawings_contact.c
+  engine/src/drawings_join.c
+  engine/src/drawings_overlap.c
+  engine/src/drawings_nets.c
+  engine/src/drawings_index.c
+  engine/src/drawings_facts.c
+  engine/src/drawings_draw.c
+  engine/src/drawings_report.c
+  engine/src/drawings_html.c
+  engine/src/drawings_tables.c
+  engine/src/drawings_page.c
+  engine/src/drawings_files.c
+  engine/src/drawings_run.c
+  engine/src/drawings_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

@@ -1,4 +1,4 @@
-#include "review_html.h"
+#include "drawings_html.h"
 #include "schem_expect.h"
 #include "text.h"
 
@@ -10,7 +10,7 @@ enum { MAX_ENDS = 12 };
 
 static const CpSnapshot *snapshot_of(const CpHtml *page)
 {
-    return &page->review->check.sides[0].snapshot;
+    return &page->drawings->check.sides[0].snapshot;
 }
 
 static const char *reference_of(const CpHtml *page, size_t component)
@@ -29,9 +29,9 @@ static void write_mark(const CpHtml *page, char kind, size_t number) // NOLINT(b
 static void write_where(const CpHtml *page, size_t instance, int64_t x, // NOLINT(bugprone-easily-swappable-parameters)
                         int64_t y)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     char zone[CP_RV_ZONE_CAP];
-    cp_review_zone(&r->files[r->instances[instance].file], x, y, zone);
+    cp_drawings_zone(&r->files[r->instances[instance].file], x, y, zone);
     cp_html_sheet_link(page, instance);
     cp_sink_text(page->sink, zone[0] == '\0' ? "" : ", zone ");
     cp_sink_text(page->sink, zone);
@@ -41,39 +41,39 @@ static void write_where(const CpHtml *page, size_t instance, int64_t x, // NOLIN
 
 static void write_finding(const CpHtml *page, size_t position)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     CpSink *sink = page->sink;
     const CpRvFinding *f = &r->findings[r->finding_order[position]];
-    const CpRvRuleText *rule = cp_review_rule(f->rule);
+    const CpRvRuleText *rule = cp_drawings_rule(f->rule);
     size_t shown = 0U;
     cp_sink_text(sink, "<tr><td>");
     write_mark(page, 'D', position + 1U);
     cp_sink_text(sink, rule->error ? "</td><td class=\"bad\">ERROR</td><td>"
                                    : "</td><td>warning</td><td>");
     for (size_t i = 0U; i < r->instance_count; ++i) {
-        if (cp_review_finding_here(r, f, i)) {
+        if (cp_drawings_finding_here(r, f, i)) {
             cp_sink_text(sink, shown > 0U ? "<br>" : "");
             write_where(page, i, f->x, f->y);
             shown++;
         }
     }
     cp_sink_text(sink, shown == 0U ? "facts file</td>" : "</td>");
-    cp_html_cell(page, cp_review_word(r, f->object));
-    cp_html_cell(page, cp_review_word(r, f->other));
+    cp_html_cell(page, cp_drawings_word(r, f->object));
+    cp_html_cell(page, cp_drawings_word(r, f->other));
     cp_html_cell(page, rule->message);
     cp_sink_text(sink, "</tr>\n");
 }
 
 void cp_html_findings(const CpHtml *page, int instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     CpSink *sink = page->sink;
     size_t shown = 0U;
     cp_sink_text(sink, "<h2 id=\"drawing\">Findings about the drawing</h2>\n");
     for (size_t i = 0U; i < r->finding_count; ++i) {
         const CpRvFinding *f = &r->findings[r->finding_order[i]];
         if (instance >= 0
-            && !cp_review_finding_here(r, f, (size_t)instance)) {
+            && !cp_drawings_finding_here(r, f, (size_t)instance)) {
             continue;
         }
         if (shown == 0U) {
@@ -96,7 +96,7 @@ void cp_html_findings(const CpHtml *page, int instance)
 
 static void write_rule(const CpHtml *page, size_t index)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     const CpSnapFinding *f = &s->findings[index];
     const int instance = r->rule_instance[index];
@@ -135,7 +135,7 @@ static void write_ignored(const CpHtml *page)
 {
     const CpSnapshot *s = snapshot_of(page);
     CpSink *sink = page->sink;
-    if (page->review->rules_off > 0U) {
+    if (page->drawings->rules_off > 0U) {
         cp_sink_text(sink, "<p class=\"bad\">The project turns off rules of this check, so an electrical error can be hidden. See the list below.</p>\n");
     }
     cp_sink_text(sink, "<p>Rules without a check:");
@@ -151,7 +151,7 @@ static void write_ignored(const CpHtml *page)
 
 void cp_html_rules(const CpHtml *page, int instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     CpSink *sink = page->sink;
     size_t shown = 0U;
@@ -164,7 +164,7 @@ void cp_html_rules(const CpHtml *page, int instance)
     }
     write_ignored(page);
     for (size_t i = 0U; i < s->finding_count; ++i) {
-        if (instance >= 0 && !cp_review_rule_here(r, i, (size_t)instance)) {
+        if (instance >= 0 && !cp_drawings_rule_here(r, i, (size_t)instance)) {
             continue;
         }
         if (shown == 0U) {
@@ -181,13 +181,13 @@ void cp_html_rules(const CpHtml *page, int instance)
 static void write_function(const CpHtml *page, size_t pin)
 {
     char function[CP_NAME_CAP];
-    cp_review_function(page->review, pin, function);
+    cp_drawings_function(page->drawings, pin, function);
     cp_html_cell(page, function);
 }
 
 static void write_pin_place(const CpHtml *page, size_t pin)
 {
-    const CpRvSpot *spot = &page->review->spots[pin];
+    const CpRvSpot *spot = &page->drawings->spots[pin];
     cp_sink_text(page->sink, "<td>");
     if (spot->placed) {
         write_where(page, (size_t)spot->instance, spot->x, spot->y);
@@ -206,25 +206,25 @@ static void write_open_pin(const CpHtml *page, size_t pin, size_t number) // NOL
     cp_html_cell(page, reference_of(page, s->pins[pin].component));
     cp_html_cell(page, cp_snap_text(s, s->pins[pin].number));
     write_function(page, pin);
-    cp_html_cell(page, cp_review_net_label(page->review, s->pins[pin].net));
+    cp_html_cell(page, cp_drawings_net_label(page->drawings, s->pins[pin].net));
     write_pin_place(page, pin);
     cp_sink_text(page->sink, "</tr>\n");
 }
 
 static bool not_possible(const CpHtml *page)
 {
-    if (page->review->has_netlist) {
+    if (page->drawings->has_netlist) {
         return false;
     }
     cp_sink_text(page->sink, "<p class=\"bad\">NOT CHECKED. ");
-    cp_html_text(page->sink, page->review->electrical.message);
+    cp_html_text(page->sink, page->drawings->electrical.message);
     cp_sink_text(page->sink, "</p>\n");
     return true;
 }
 
 void cp_html_open_pins(const CpHtml *page, int instance)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     size_t shown = 0U;
     cp_sink_text(page->sink, "<h2 id=\"open\">Open pins</h2>\n");
     if (not_possible(page)) {
@@ -246,12 +246,12 @@ void cp_html_open_pins(const CpHtml *page, int instance)
 /* A part in this list can be fitted or not. */
 static void write_units(const CpHtml *page)
 {
-    const CpComparison *c = &page->review->check.comparison;
-    if (page->review->units.status == CP_STATUS_OK) {
+    const CpComparison *c = &page->drawings->check.comparison;
+    if (page->drawings->units.status == CP_STATUS_OK) {
         return;
     }
     cp_sink_text(page->sink, "<p class=\"bad\">NOT CERTAIN. ");
-    cp_html_text(page->sink, page->review->units.message);
+    cp_html_text(page->sink, page->drawings->units.message);
     cp_sink_text(page->sink, "</p>\n");
     for (size_t i = 0U; i < c->stored; ++i) {
         cp_sink_text(page->sink, i == 0U
@@ -267,7 +267,7 @@ static void write_units(const CpHtml *page)
 
 void cp_html_unfitted(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     size_t shown = 0U;
     const char *none = r->units.status == CP_STATUS_OK
@@ -310,13 +310,13 @@ static void write_end(const CpHtml *page, size_t pin)
 /* Two cells: the net and its other pins. */
 static void write_net_cells(const CpHtml *page, size_t pin)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     const size_t net = s->pins[pin].net;
-    if (cp_review_net_alone(r, net)) {
-        cp_sink_text(page->sink, cp_review_pin_open(r, pin)
+    if (cp_drawings_net_alone(r, net)) {
+        cp_sink_text(page->sink, cp_drawings_pin_open(r, pin)
             ? "<td>OPEN " : "<td>not used ");
-        cp_html_text(page->sink, cp_review_net_label(r, net));
+        cp_html_text(page->sink, cp_drawings_net_label(r, net));
         cp_sink_text(page->sink, "</td>");
         cp_html_cell(page, "");
         return;
@@ -344,7 +344,7 @@ static void write_net_cells(const CpHtml *page, size_t pin)
 
 static void write_component(const CpHtml *page, size_t index)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     const CpSnapComponent *c = &s->components[index];
     cp_sink_text(page->sink, "<h3 id=\"c");
@@ -369,7 +369,7 @@ static void write_component(const CpHtml *page, size_t index)
 
 void cp_html_components(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     cp_sink_text(page->sink, "<h2 id=\"pins\">Pin index</h2>\n");
     if (not_possible(page)) {
         return;
@@ -383,7 +383,7 @@ void cp_html_components(const CpHtml *page)
 
 void cp_html_nets(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     cp_sink_text(page->sink, "<h2 id=\"nets\">Nets</h2>\n");
     if (not_possible(page)) {
@@ -392,9 +392,9 @@ void cp_html_nets(const CpHtml *page)
     cp_sink_text(page->sink, "<div class=\"wide\"><table>\n<tr><th>Net</th><th>Operating range</th><th>Test point</th><th>Pins</th></tr>\n");
     for (size_t i = 0U; i < s->net_count; ++i) {
         const size_t net = r->net_order[i];
-        const CpRvNetFact *fact = cp_review_net_fact(r, net);
-        const int point = cp_review_test_point(r, net);
-        if (cp_review_net_alone(r, net)) {
+        const CpRvNetFact *fact = cp_drawings_net_fact(r, net);
+        const int point = cp_drawings_test_point(r, net);
+        if (cp_drawings_net_alone(r, net)) {
             continue;
         }
         cp_sink_text(page->sink, "<tr id=\"n");
@@ -445,13 +445,13 @@ static void write_state(const CpHtml *page, const CpRvContact *contact)
 static void write_contact(const CpHtml *page, size_t pin)
 {
     static const CpRvContact nothing = {.snap_pin = CP_RV_NONE};
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
     const size_t net = s->pins[pin].net;
-    const CpRvContact *stated = cp_review_contact(r, pin);
+    const CpRvContact *stated = cp_drawings_contact(r, pin);
     const CpRvContact *c = stated == NULL ? &nothing : stated;
-    const CpRvNetFact *fact = cp_review_net_fact(r, net);
-    const int point = cp_review_test_point(r, net);
+    const CpRvNetFact *fact = cp_drawings_net_fact(r, net);
+    const int point = cp_drawings_test_point(r, net);
     const char *range = fact == NULL ? "" : fact->range;
     const char *found = point < 0 ? "" : reference_of(page, (size_t)point);
     cp_sink_text(page->sink, "<tr>");
@@ -469,9 +469,9 @@ static void write_contact(const CpHtml *page, size_t pin)
 
 static void write_connector(const CpHtml *page, size_t index)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     const CpSnapshot *s = snapshot_of(page);
-    const CpRvConnector *c = cp_review_connector(r, index);
+    const CpRvConnector *c = cp_drawings_connector(r, index);
     CpSink *sink = page->sink;
     cp_sink_text(sink, "<h3>");
     cp_html_text(sink, cp_snap_text(s, s->components[index].reference));
@@ -492,7 +492,7 @@ static void write_connector(const CpHtml *page, size_t index)
 
 void cp_html_service(const CpHtml *page)
 {
-    const CpReview *r = page->review;
+    const CpDrawings *r = page->drawings;
     size_t shown = 0U;
     cp_sink_text(page->sink, "<h2 id=\"connectors\">Connectors</h2>\n");
     if (not_possible(page)) {
@@ -501,7 +501,7 @@ void cp_html_service(const CpHtml *page)
     cp_sink_text(page->sink, "<p>The pin, the function and the net come from KiCad. The other columns come from the facts file of a person. UNKNOWN means that nobody stated it.</p>\n");
     for (size_t i = 0U; i < snapshot_of(page)->component_count; ++i) {
         const size_t index = r->component_order[i];
-        if (cp_review_in_service_table(r, index)) {
+        if (cp_drawings_in_service_table(r, index)) {
             write_connector(page, index);
             shown++;
         }

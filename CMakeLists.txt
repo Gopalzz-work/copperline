@@ -162,23 +162,23 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_verdict.c
   engine/src/check_report.c
   engine/src/check_cli.c
-  engine/src/review_shape.c
-  engine/src/review_map.c
-  engine/src/review_scan.c
-  engine/src/review_contact.c
-  engine/src/review_join.c
-  engine/src/review_overlap.c
-  engine/src/review_nets.c
-  engine/src/review_index.c
-  engine/src/review_facts.c
-  engine/src/review_draw.c
-  engine/src/review_report.c
-  engine/src/review_html.c
-  engine/src/review_tables.c
-  engine/src/review_page.c
-  engine/src/review_files.c
-  engine/src/review_run.c
-  engine/src/review_cli.c
+  engine/src/drawings_shape.c
+  engine/src/drawings_map.c
+  engine/src/drawings_scan.c
+  engine/src/drawings_contact.c
+  engine/src/drawings_join.c
+  engine/src/drawings_overlap.c
+  engine/src/drawings_nets.c
+  engine/src/drawings_index.c
+  engine/src/drawings_facts.c
+  engine/src/drawings_draw.c
+  engine/src/drawings_report.c
+  engine/src/drawings_html.c
+  engine/src/drawings_tables.c
+  engine/src/drawings_page.c
+  engine/src/drawings_files.c
+  engine/src/drawings_run.c
+  engine/src/drawings_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -593,15 +593,15 @@ if(BUILD_TESTING)
   endforeach()
 
   # This test writes its sheet files to a directory of its own.
-  set(_cp_review_work "${CMAKE_CURRENT_BINARY_DIR}/unit-review")
-  file(MAKE_DIRECTORY "${_cp_review_work}")
-  add_executable(copperline-review-tests engine/tests/test_review.c)
-  target_link_libraries(copperline-review-tests PRIVATE copperline_core)
-  set_target_properties(copperline-review-tests PROPERTIES
+  set(_cp_drawings_work "${CMAKE_CURRENT_BINARY_DIR}/unit-drawings")
+  file(MAKE_DIRECTORY "${_cp_drawings_work}")
+  add_executable(copperline-drawings-tests engine/tests/test_drawings.c)
+  target_link_libraries(copperline-drawings-tests PRIVATE copperline_core)
+  set_target_properties(copperline-drawings-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-  add_test(NAME unit_review
-    COMMAND $<TARGET_FILE:copperline-review-tests> "${_cp_review_work}")
-  set_tests_properties(unit_review PROPERTIES
+  add_test(NAME unit_drawings
+    COMMAND $<TARGET_FILE:copperline-drawings-tests> "${_cp_drawings_work}")
+  set_tests_properties(unit_drawings PROPERTIES
     TIMEOUT 60 LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
@@ -933,7 +933,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   set_tests_properties(installed_schematic_check PROPERTIES TIMEOUT 300)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
-  copperline_add_installed_case(installed_review case_review.cmake)
+  copperline_add_installed_case(installed_drawings case_drawings.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   copperline_add_installed_case(installed_stock case_stock.cmake)
@@ -1013,7 +1013,7 @@ if(BUILD_TESTING)
       FIXTURES_REQUIRED installed_cli TIMEOUT 600
       LABELS "production;installed;mandatory;real-kicad")
     foreach(_real_case IN ITEMS kicad local numbers detail overview check
-        review)
+        drawings)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"

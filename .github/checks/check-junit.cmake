@@ -24,7 +24,7 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_schematic_real_kicad installed_schematic_real_local
     installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
     installed_schematic_real_check
-    installed_schematic_real_review)
+    installed_schematic_real_drawings)
 endif()
 
 function(cp_escape out_var input)
