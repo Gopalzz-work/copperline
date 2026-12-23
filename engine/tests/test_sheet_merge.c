@@ -595,7 +595,7 @@ static void edit_models(Model *person, Model *first, Model *both, Model *all)
 /* The result has all edits, also when the proposal comes in two steps. */
 static void test_random(void)
 {
-    static const Model empty;
+    static Model empty;
     static char start[TEXT_CAP];
     static char step[TEXT_CAP];
     char label[32];
