@@ -154,7 +154,8 @@ typedef enum {
     /* mm, min: Smallest distance from the oscillator copper to another
      * signal. */
     CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
-    /* mm, max: Longest minus shortest routed length in the group. */
+    /* mm, max: Longest minus shortest routed length in the group. Each routed
+     * length here and below is as KiCad measures it for its rule "length". */
     CP_OBL_MATCHING_GROUP_SPREAD,
     /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
@@ -164,11 +165,13 @@ typedef enum {
     CP_OBL_MATCHING_LAYERS,
     /* mm, range: Smallest and largest trace width of the pair. */
     CP_OBL_PAIR_WIDTH,
-    /* mm, range: Smallest and largest gap in the coupled part of the pair. */
+    /* mm, range: Smallest and largest gap in the coupled part of the pair.
+     * Coupled is as KiCad defines it for its rule "diff_pair_gap". */
     CP_OBL_PAIR_GAP,
     /* mm, max: Length of the pair that is not coupled. */
     CP_OBL_PAIR_UNCOUPLED_LENGTH,
-    /* count, max: Vias of the pair without a via of the other net beside it. */
+    /* count, max: Largest difference, for each two layers, between the number
+     * of vias of the two nets that connect them. */
     CP_OBL_PAIR_UNPAIRED_VIAS,
     /* mm, min: Smallest distance from the pair to another signal. */
     CP_OBL_PAIR_SPACING,
@@ -183,8 +186,10 @@ typedef enum {
     /* count, max: Places where the trace crosses a split or a slot of its
      * reference plane, also a slot of clearance holes that overlap. */
     CP_OBL_RETURN_PLANE_CROSSINGS,
-    /* count, max: Layer changes of the trace to another reference plane
-     * without a ground via beside them. */
+    /* count, max: Layer changes of the trace to another reference plane that
+     * have no ground via between the two planes within the limit of
+     * CP_OBL_RETURN_GROUND_VIA_DISTANCE for the same trace. Without that limit,
+     * the checker gives no value. */
     CP_OBL_RETURN_MISSING_GROUND_VIA,
     /* mm, max: Longest distance from a layer change of the trace to its ground
      * via. */
@@ -399,9 +404,10 @@ typedef enum {
 
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
- * time. After a change of the stackup, or if the stackup is not known, the
- * limit is outdated. It is 0 for all other limits. The set writes origin and
- * withdrawn, so a caller leaves them 0. */
+ * time. CP_OBL_IMPEDANCE_TRACE_WIDTH always needs it. After a change of the
+ * stackup, or if the stackup is not known, the limit is outdated. It is 0 for
+ * all other limits. The set writes origin and withdrawn, so a caller leaves
+ * them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
@@ -560,14 +566,14 @@ void cp_obl_init(CpOblSet *set);
  * roles do. For CP_OBL_GENERAL_PERSON_CHECK the statement also counts, because
  * it is the check. No draft makes an obligation optional.
  *
- * A draft of an agent then only adds limits and inputs. A draft of the engine
- * or the handoff is the current design, so add it in a round (see below). It
- * replaces all limits and inputs that the same origin gave before, also those
- * that it does not have any more. The result is then advisory, as after
- * cp_obl_withdraw_limit. Thus give all limits and inputs of one origin for one
- * obligation in one draft. statement and unconfirmed come
- * from the handoff, or else from the engine, or else from an agent. match
- * comes from the engine, or else in the same order.
+ * A draft of an agent then only adds limits and inputs, and it can make the
+ * obligation mandatory. A draft of the engine or the handoff is the current
+ * design, so add it in a round (see below). It replaces all limits and inputs
+ * that the same origin gave before, also those that it does not have any more.
+ * The result is then advisory, as after cp_obl_withdraw_limit. Thus give all
+ * limits and inputs of one origin for one obligation in one draft. statement
+ * and unconfirmed come from the handoff, or else from the engine, or else from
+ * an agent. match comes from the engine, or else in the same order.
  *
  * A draft that is equal to the last one of its origin changes nothing. A limit
  * that was taken back then stays so. Each other draft ends the proof of all
@@ -677,7 +683,7 @@ typedef struct {
 typedef enum {
     CP_OBL_LIMIT_FOUND = 0,
     CP_OBL_LIMIT_ASKED = 1,        /* No source has a number. */
-    CP_OBL_LIMIT_CONFLICT = 2,     /* Two equal sources exclude each other. */
+    CP_OBL_LIMIT_CONFLICT = 2,     /* The minimum is above the maximum. */
     CP_OBL_LIMIT_PLANE_HEIGHT = 3, /* The height of the plane is not known. */
     CP_OBL_LIMIT_OVERFLOW = 4,
     CP_OBL_LIMIT_OUTDATED = 5      /* It was calculated for another stackup. */
@@ -687,11 +693,15 @@ enum {
     CP_OBL_VIEWS_MAX = 12
 };
 
-/* limit is absolute. views has all sources, also those that were not used.
- * reason is the reason of the profile for its choice, and points into it. */
+/* limit is absolute. min_source and max_source say where each bound comes from.
+ * For a bound that no source has, it is CP_OBL_SOURCE_PROFILE. views has all
+ * sources, also those that were not used; used means for one bound or both.
+ * reason is the reason of the profile for its choice, and points into it. It
+ * is empty if no bound comes from the profile. */
 typedef struct {
     CpOblLimitState state;
-    CpOblSourceKind source;
+    CpOblSourceKind min_source;
+    CpOblSourceKind max_source;
     CpOblLimit limit;
     bool disagree;
     const char *reason;
@@ -700,7 +710,9 @@ typedef struct {
 } CpOblChoice;
 
 /* A data sheet has priority over the handoff, a calculation and the profile,
- * in this order. Sources of one kind must all be met. */
+ * in this order, for each bound on its own. Thus a maximum of the handoff also
+ * counts if the data sheet gives only a minimum. Sources of one kind must all
+ * be met. If the minimum is then above the maximum, the state is a conflict. */
 void cp_obl_choose(const CpOblSet *set, const CpObligation *item,
                    const struct CpLayoutProfile *profile,
                    const CpOblBoardFacts *board, CpOblChoice *choice);
