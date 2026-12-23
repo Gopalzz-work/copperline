@@ -677,9 +677,9 @@ static void test_board_arguments(void)
     check(!cp_board_args_beside(longest, ".layout-profile.json", path), "names", "too long");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (!cp_platform_canonical(config.root, "fixtures/boards/kicad-10/current")) {
+    if (argc != 2 || !cp_platform_canonical(config.root, argv[1])) {
         return 1;
     }
     test_direct();

@@ -163,6 +163,26 @@ refused(too_many_requests full.requests review full.kicad_pcb)
 file(COPY_FILE "${fixture}" "${base}/file.kicad_pcb")
 file(WRITE "${base}/file.requests" "x")
 refused(requests_unreadable file.requests review file.kicad_pcb)
+file(COPY_FILE "${fixture}" "${base}/odd.kicad_pcb")
+file(WRITE "${base}/odd.requests/9999.json" "{}")
+refused(request_not_written odd.requests review odd.kicad_pcb ${ask} approve)
+
+# A file that is not a request stays in the list, so that the engineer sees it.
+# The file of an interrupted command and other files do not disturb a request.
+file(REMOVE "${base}/odd.requests/9999.json")
+file(MAKE_DIRECTORY "${base}/odd.requests/0001.json")
+file(WRITE "${base}/odd.requests/0002.json" "{\"schema\":\"copperline.decision-request.v1\",\"action\":\"approve\",\"target\":\"board\",\"statement\":\"\",\"reason\":\"x\",\"board_hash\":\"fnv1a64:12\"}")
+file(WRITE "${base}/odd.requests/0003.new" "{")
+file(WRITE "${base}/odd.requests/notes.json" "{}")
+refused(engineer_required board review odd.kicad_pcb ${ask} approve)
+if(NOT EXISTS "${base}/odd.requests/0004.json")
+  cp_fail("The request after an interrupted command has another name")
+endif()
+execute_process(COMMAND "${CLI}" review "${base}/odd.kicad_pcb" OUTPUT_VARIABLE out)
+cp_json_assert_eq("${out}" "3" "odd files" requests total)
+cp_json_assert_off("${out}" "a directory as a request" requests items 0 readable)
+cp_json_assert_off("${out}" "a request with a wrong hash" requests items 1 readable)
+cp_json_assert_eq("${out}" "approve" "the request after them" requests items 2 action)
 
 # Each reason of the tables is here, or in the list of the other tests. The unit
 # test unit_tool checks the text of each rule, also of these.
@@ -176,7 +196,7 @@ set(elsewhere
   source_changed write_failed publish_failed verify_failed cleanup_failed read_close_failed
   edit_refused edit_mismatch index_mismatch unsupported_object picture_failed nothing_to_draw
   invalid_area
-  request_not_written stopped)
+  stopped)
 set(reasons "")
 foreach(name IN ITEMS refusal view_report obligation_check request_cli tool_call guide_cli)
   file(READ "${SOURCE_DIR}/engine/src/${name}.c" text)

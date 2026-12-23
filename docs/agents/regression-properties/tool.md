@@ -1,0 +1,10 @@
+# Regression properties of the board tools
+
+The [rule](../regression-properties.md) applies to these rows. All defects were found before the tools had a user.
+
+| Source | Invariant and variation | Required check |
+| --- | --- | --- |
+| #60 cut texts | A text in a board report is complete, or it is not there. Reproduced with a statement of more than 1,024 bytes, which lost its end without a mark. Vary the length up to the limit of a field. | Board job: [tools](../../../engine/tests/test_tool.c) |
+| #60 finding larger than a page | A finding that is larger than its page is in the list with its main facts and the member `cut`, and the pages after it are complete. Reproduced with an obligation with 60 long net names, where the list stopped. Vary the place of the finding and the size of the page. | Board job: [tools](../../../engine/tests/test_tool.c), [session](../../../engine/tests/case_tool_session.cmake) |
+| #60 member that contradicts its schema | Each member of a report has the type of the output schema, also when a file does not exist. Reproduced with `profile` as `null` for a board without a profile. Vary the files and the errors. | Board job: [session](../../../engine/tests/case_tool_session.cmake) |
+| #60 default reply too large | A reply of a board tool without a limit from the caller has at most 3,000 bytes. Reproduced with the text of a picture: 4,494 bytes were 1,800 tokens. Vary the tool and the subject. | Board job: [session](../../../engine/tests/case_tool_session.cmake), [pictures](../../../engine/tests/case_view.cmake) |

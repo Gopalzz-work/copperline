@@ -1,6 +1,6 @@
 # MCP server
 
-`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file.
+`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. The tool `request_decision` adds a file with a [request to the engineer](board-requests.md), and no other tool writes a file.
 
 **A successful tool call is not a verified design. No tool can approve, waive or sign off.**
 
@@ -255,3 +255,51 @@ On Windows, `kicad-cli` is in a job. The system stops it when the server ends fo
 | A stopped part check gives no match and no miss | `unit_part_library` |
 | Stream, interrupt and signal functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
 | Message reader with hostile input | `fuzz_replay` and `engine-fuzz`, mode `mcp-message` |
+
+## Board tools
+
+These tools give an agent the board commands. The list has them after the other tools, sorted by name. A build without board parts does not have them. The [guide for agents](agent-guide.md) says how to use them, and the tool `read_guide` gives that text.
+
+| Tool | Command | Result |
+| --- | --- | --- |
+| `cancel_run` | none | Stops a run |
+| `check_obligations` | `copperline check obligations` | The [layout obligations](layout-obligations.md#command) of a board, the failures first |
+| `inspect_board` | `copperline inspect` | [Facts about a board](kicad-board-format.md) or one of its objects |
+| `inspect_run` | none | The state of a run, and its result when it is complete |
+| `list_requests` | `copperline review` | The open [requests to the engineer](board-requests.md) |
+| `read_guide` | `copperline guide` | The guide for agents |
+| `request_decision` | `copperline review --request` | Always a refusal. The request is then in the list of the engineer |
+| `view_board` | `copperline inspect view` | A [picture](board-pictures.md) and its facts as text |
+
+The text block of a reply has the same bytes as the output of the command with the absolute path of the board. `structuredContent` has the same JSON value. A board, its obligations file and its profile must be below the root directory of the server.
+
+**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No reply has more than 16,000 bytes, which is less than 8,000 tokens. A letter outside ASCII counts as two bytes. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
+
+**Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command and of the server, and none of them is empty.
+
+### Runs
+
+A call that needs more than two seconds gives a `run_id`, and the work continues. The server has no hidden state: a later call must give the `run_id`, and the server remembers nothing else of a call.
+
+1. The reply has the schema `copperline.board-run.v1` with `state`, `time_left_ms` and `poll_ms`.
+2. `inspect_run` gives the state. When the work is complete, it gives the same report as a short call.
+3. `cancel_run` stops the work at its next check.
+
+| Limit | Value |
+| --- | --- |
+| Time of one run | `--time-limit-ms`. After that, the result is the refusal `run_time_limit` |
+| Runs that the server keeps | 32. If none is free, a call that needs a run ID waits for its result |
+| Time that a result stays | 10 minutes |
+| Pictures of runs that the server keeps | 1, the last one. For an older picture, the text stays |
+
+One operation runs at a time. A call during a run waits, and gets a `run_id` too if it waits more than two seconds. When standard input ends, the work has 10 seconds to finish. Then the server ends, and all runs end with it.
+
+A client of the revision 2026-07-28 can declare the extension `io.modelcontextprotocol/tasks` in a request. It then gets a task in place of a `run_id` and can use `tasks/get` and `tasks/cancel`. The ID of the task is the `run_id`. The revision 2025-11-25 has another form of tasks, which this server does not offer.
+
+### Verification of the board tools
+
+| Behaviour | Test |
+| --- | --- |
+| Runs, time limit, cancellation at each check, tasks, wrong arguments, the text of each refusal | `unit_tool` |
+| Each refusal of the commands with its members | `installed_tool_refusals` |
+| The same reply through the command line and two revisions, sizes, pages, schemas, names that contain instructions, requests to the engineer, and the examples of the guide | `installed_tool_session` |

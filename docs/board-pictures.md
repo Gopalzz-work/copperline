@@ -17,7 +17,7 @@ Copperline draws a KiCad board as a PNG picture and gives the same facts as text
 copperline inspect view <board.kicad_pcb> [--output <NEW.png>]
     [--part <REF> | --net <NAME> | --area <X,Y,WIDTH,HEIGHT> | --object <UUID> ...]
     [--note <TEXT>] [--layers <LIST>] [--side top|bottom]
-    [--size <PIXELS>] [--line <NUMBER>]
+    [--size <PIXELS>] [--line <NUMBER>] [--picture]
 ```
 
 The command does not need a KiCad installation. It writes one JSON document with the schema `copperline.board-view.v1`. It never changes the board and never replaces an existing file. Without `--output` it writes only the text, and `picture` is `null` in the reply. The picture file is the last step, so there is no file after an error. If the computer stops during that step, a part of the new file can remain: delete it.
@@ -28,6 +28,9 @@ The command does not need a KiCad installation. It writes one JSON document with
 | `--side` | The side that is drawn over the other layers | The side of the part, otherwise top |
 | `--size` | The longest side of the picture, from 400 to 1280 pixels | 1024 |
 | `--line` | The first line of the text | 1 |
+| `--picture` | Draw the picture without a file, and give its size and hash in the reply | Off |
+
+An agent uses the tool [`view_board`](mcp-server.md#board-tools). With `picture` set to `true`, the reply also has the picture, so no file is necessary.
 
 A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 2,560 bytes, or about 1,200 tokens.
 
