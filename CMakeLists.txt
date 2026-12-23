@@ -123,6 +123,15 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sim_result.c
   engine/src/sim_report.c
   engine/src/sim_tool.c
+  engine/src/spice_model.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -435,7 +444,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation sim_result)
+      snapshot_compare expectation sim_result spice_data spice_bench)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
