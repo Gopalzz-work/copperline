@@ -327,6 +327,8 @@ static void write_content(CpJsonWriter *w, const CpPartImport *import)
     const CpImportPart *part = &import->part;
     size_t empty = part->recommended.empty_rows
         + part->absolute_maximum.empty_rows;
+    size_t repeated = part->recommended.repeated_rows
+        + part->absolute_maximum.repeated_rows;
     size_t conflicts = f->conflicts + import->issues.conflicts;
     write_source(w, import);
     cp_json_write_object(w, "counts");
@@ -336,6 +338,7 @@ static void write_content(CpJsonWriter *w, const CpPartImport *import)
     cp_json_write_uint(w, "absolute_maximum",
                        (unsigned long long)part->absolute_maximum.count);
     cp_json_write_uint(w, "empty_rows", (unsigned long long)empty);
+    cp_json_write_uint(w, "repeated_rows", (unsigned long long)repeated);
     cp_json_write_uint(w, "missing", (unsigned long long)f->missing);
     cp_json_write_uint(w, "conflicts", (unsigned long long)conflicts);
     cp_json_write_uint(w, "record_missing",

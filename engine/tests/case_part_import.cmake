@@ -563,6 +563,58 @@ foreach(pair IN ITEMS "invalid_json|{" "unsupported_response|[1]"
   import_refuse("response ${text}" "${reason}" response ${request}
     --response "${changed}")
 endforeach()
+# A limit has its name in the message. Rows that repeat one typical value for
+# each variant of a part do not use the budget.
+function(import_limit label content message)
+  file(WRITE "${changed}" "${content}")
+  import_refuse("${label}" limit_exceeded response ${request}
+    --response "${changed}")
+  cp_assert_match("${out}" "${message}" "${label}")
+endfunction()
+function(repeat_rows out_name count prefix suffix)
+  set(rows "${prefix}1${suffix}")
+  foreach(i RANGE 2 ${count})
+    string(APPEND rows ",${prefix}${i}${suffix}")
+  endforeach()
+  set(${out_name} "${rows}" PARENT_SCOPE)
+endfunction()
+set(head "{\"metadata\":{\"manufacturer\":\"Copperline Test Parts\",\"part_number\":\"CPR330QN\"},\"param_data\":{")
+repeat_rows(rows 65 "{\"name\":\"Voltage " "\",\"max\":5,\"unit\":\"V\"}")
+import_limit("rating limit"
+  "${head}\"absolute_maximum_ratings\":[${rows}]}}" "more than 64 different rows")
+repeat_rows(rows 513 "{\"Pin Name\":\"A\",\"Pin Number\":" "}")
+import_limit("pin limit" "${head}\"pin_table\":[${rows}]}}"
+  "more than 512 pins")
+repeat_rows(rows 65 "\"a" "\":0")
+import_limit("member limit" "{\"metadata\":{${rows}},\"param_data\":{}}"
+  "more than 64 members")
+string(REPEAT "0," 20500 rows)
+import_limit("value limit" "{\"metadata\":[${rows}0],\"param_data\":{}}"
+  "more than 20480 JSON values")
+string(REPEAT "[" 17 open)
+string(REPEAT "]" 17 close)
+import_limit("read depth" "{\"metadata\":${open}${close},\"param_data\":{}}"
+  "more than 16 levels")
+string(REPEAT "[" 33 open)
+string(REPEAT "]" 33 close)
+import_limit("response depth" "{\"other\":${open}${close},\"param_data\":{}}"
+  "more than 32 levels")
+string(REPEAT "x" 262200 rows)
+import_limit("read bytes" "{\"metadata\":\"${rows}\",\"param_data\":{}}"
+  "more than 256 KiB")
+repeat_rows(rows 67 "{\"name\":\"Voltage\",\"typ\":" ",\"unit\":\"V\"}")
+file(WRITE "${changed}"
+  "${head}\"recommended_operating_conditions\":[${rows}],\"pin_table\":[{\"Pin Name\":\"VOUT\",\"Pin Number\":1,\"Pin Type\":\"power\"}]},\"cad_config\":{\"pinout\":[{\"number\":\"1\",\"name\":\"VOUT\",\"etype\":\"power_in\"}]}}")
+import_expect("repeated typical rows" draft missing_evidence ${request}
+  --response "${changed}")
+cp_json_assert_eq("${out}" "1" "kept rows" counts recommended)
+cp_json_assert_eq("${out}" "66" "repeated rows" counts repeated_rows)
+cp_part_find("${out}" "supply pin" missing_information -- code
+  power_direction_unknown subject "pin_table[0]")
+string(JSON pin GET "${out}" record pins 0)
+string(FIND "${pin}" "power_in" found)
+cp_assert_eq("${found}" "-1" "the pinout does not give the type")
+
 file(WRITE "${changed}" "{\"schema\":\"x\"}")
 import_refuse("reviewed record" unsupported_schema reviewed ${regulator}
   --reviewed "${changed}")

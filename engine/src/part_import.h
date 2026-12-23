@@ -70,8 +70,10 @@ typedef struct {
     size_t conflicts;
 } CpImportFindings;
 
-/* One pin of the supplier. An empty text and CP_PIN_TYPE_NONE are missing. */
+/* One pin of the supplier. An empty text and CP_PIN_TYPE_NONE are missing. row
+ * is the node of the supplier row in the JSON tree. */
 typedef struct {
+    int row;
     char number[CP_PART_NUMBER_CAP];
     char function[CP_PART_NAME_CAP];
     CpPinType type;
@@ -97,7 +99,10 @@ typedef struct {
 typedef struct {
     CpImportRating items[CP_PART_MAX_RATINGS];
     size_t count;
+    /* Rows without a value. */
     size_t empty_rows;
+    /* Rows with only a typical value that repeat a row of items. */
+    size_t repeated_rows;
 } CpImportRatings;
 
 typedef struct {
@@ -234,6 +239,13 @@ bool cp_import_text(const CpJsonTree *tree, int node, char *out, size_t cap);
 /* True when one text has the package name of the other text. A text can be a
  * list with commas, and a name can be less exact than the other name. */
 bool cp_import_same_package(const char *left, const char *right);
+/* The names of a pin table and of a pinout can have other separators and
+ * another case. Return the length of the start of text that is word, or 0 when
+ * text does not start with the full word. */
+size_t cp_import_match_name(const char *text, const char *word);
+/* True when exact is a more exact statement of the plain direction of stated,
+ * such as open_collector for output. */
+bool cp_import_type_covers(CpPinType stated, CpPinType exact);
 
 /* The place of one element of the data sheet. */
 typedef struct {
@@ -261,7 +273,8 @@ typedef struct {
 } CpImportSource;
 
 /* Convert the kept members. Return a stable reason for a refused response, or
- * NULL. */
+ * NULL. A reason of the filter or of the conversion can be the name of one
+ * limit. The report then has the reason limit_exceeded and names the limit. */
 const char *cp_import_convert(const CpImportSource *source,
                               const CpImportStatement *statement,
                               CpImportPart *part, CpImportFindings *findings);

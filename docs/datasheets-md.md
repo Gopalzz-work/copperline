@@ -169,20 +169,47 @@ These rules apply to each value:
 
 - A value that is absent or not usable stays absent, and `missing_information` names the row or the member and the reason. The part check then reports the member as missing. Nothing is guessed. This is also true for the lead count, the pitch, each side of the body, the condition of a rating and the revision of the component.
 - A member with another JSON form than the documented one is a gap with the code `member_unusable`. It is not ignored.
-- A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit.
+- A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit. If more rows have only a typical value and the same parameter, condition and unit, the draft has the first one. The other rows are in `counts.repeated_rows`. The service writes such rows for the variants of a part. A row with a limit is never left out.
 - If one limit of a row is not one plain number, both limits stay absent. One limit alone would hide the problem.
 - The two groups of ratings stay separate. Electrical characteristics are not operating limits, so the import does not read them.
 - Rows without a value are only counted, in `counts.empty_rows`.
-- A pin table that differs from the pinout of the same response is a conflict. A pin that is in one of them more than one time is also a conflict.
-- An item of the package with two different values is a conflict. The package name of the part and the name in the package data must agree. They agree when one name has all words of the other, for example `SOIC-8` and `8-SOIC (0.154", 3.90mm Width)`, or when one is in the list of the other, for example `TO-236-3, SC-59, SOT-23-3`. Another form of the same package can thus be a conflict that a person must resolve.
+- A pin table that differs from the pinout of the same response is a conflict. A pin that is in one of them more than one time is also a conflict. See [names and types of pins](#names-and-types-of-pins).
+- An item of the package with two different values is a conflict. The package name of the part and the name in the package data must agree. They agree when one name has all words of the other, for example `SOIC-8` and `8-SOIC (0.154", 3.90mm Width)`, or when one is an item in the list of the other, for example `DPAK` and `DPAK, TO-252`. Another form of the same package can thus be a conflict that a person must resolve.
 - A pin number has letters and at most one group of digits, for example `12`, `A1` or `EP`. A list or a range such as `5-8` is not one pin.
 - A package with one lead less than the pin table can have an exposed pad. The import does not decide this.
 - Text with control characters, invisible characters or characters that change the writing direction is not used.
 - An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading that begins with the word page, for example `## Page 3 of 40`, the page is unknown.
-- These marks are in `notices`: a difference to a distributor (`distributor_mismatch`), a warning of the service about its own extraction (`supplier_warning`), a pin or rating row that the service did not map to its scheme (`row_not_canonical`), and a dimension that the service does not mark as checked (`dimension_unchecked`). They do not stop the import. Read them before the review.
+- These marks are in `notices`: a more exact type in the pinout (`pin_type_less_exact`), pins that come only from the pinout (`pins_from_pinout`), a difference to a distributor (`distributor_mismatch`), a warning of the service about its own extraction (`supplier_warning`), a pin or rating row that the service did not map to its scheme (`row_not_canonical`), and a dimension that the service does not mark as checked (`dimension_unchecked`). They do not stop the import. Read them before the review.
 - Conflicts that the check of a part record finds in the draft, for example a repeated pin or crossed limits, are in `record_conflicts`. They stop the draft in the same way as `conflicts`.
 
 A reviewer must add the members in `needs_review`: the libraries, the symbols, the footprint, the model, the numbering, other packages and the unit, polarity, exposed pad and pads of each pin. The service also gives symbols and footprints. They are not manufacturer evidence, so the import does not read them.
+
+### Names and types of pins
+
+The pin table repeats the manufacturer document. The service makes the pinout for its own symbol, with other names and types. The draft always keeps the name of the pin table. If there is no pin table, the draft has the names and types of the pinout, and a notice says this.
+
+`Pin Type` is not always a word of a part record. The import converts only words with one meaning, without regard to case:
+
+| Word | Type |
+| --- | --- |
+| `I`, `input` | `input` |
+| `O`, `output` | `output` |
+| `I/O`, `input/output` | `bidirectional` |
+| `NC`, `no connect`, `not connected` | `no_connect` |
+| A word of a part record, for example `passive` or `power_in` | The same type. `unspecified` is not a type. |
+| `power`, `S`, `supply`, `P`, `ground` | None. The finding is `power_direction_unknown`. |
+| Another word, or no word | None. The finding is `pin_type_unknown`. |
+
+A supply word does not give the direction. The service uses the word `power` for the input and also for the output of a regulator, and its pinout can then show the output as `power_in`. A wrong direction would hide an error in the electrical check of KiCad. Thus the import does not use the type of the pinout, and the reviewer states `power_in` or `power_out` from the manufacturer document.
+
+These differences between the pin table and the pinout are not conflicts:
+
+- Another case or another separator (`_`, `-`, `/` or a space) between two letters or digits, for example `PC13-TAMPER-RTC` and `PC13_TAMPER-RTC`. A separator can also be absent, but not between two digits: `P1_1` is not `P11`.
+- The name is one entry of `functions` of the pinout, or a list of these entries, for example `PA0-WKUP`.
+- The number of a repeated supply pin or open pin, for example `VSS_1` and `VSS`, or `NC3` and `NC_2`. For a supply pin, the pinout must give a power type. For an open pin, both types must be `no_connect`.
+- The pin table says `input` or `output`, and the pinout gives a more exact type of the same direction, for example `open_collector`. The draft keeps the type of the pin table.
+
+A `+`, a `-` at the start or the end, `~`, `#` and an overbar are part of the name. `IN1+` and `IN1-` are different pins. Other names, other types, and a pin that only one of the two sources has are conflicts.
 
 ### Comparison with a reviewed record
 
@@ -204,12 +231,16 @@ A reviewer must add the members in `needs_review`: the libraries, the symbols, t
 | --- | ---: |
 | Response file, data sheet text | 4 MiB each |
 | Members that the import reads from the response | 256 KiB and 20,480 JSON values |
+| Levels of objects and arrays | 32 in the response, 16 in the members that the import reads |
+| Members of one JSON object that the import reads | 64 |
 | Request | 16 KiB |
 | Pins | 512 |
-| Ratings in one group | 64 |
+| Ratings in one group, without the repeated rows | 64 |
 | Anchors in the data sheet text | 65,536 |
 | Findings in the report | 256. `findings_truncated` is `true` if there are more. Conflicts have priority over gaps and notices. |
 | `record_conflicts` in the report | 64. `counts.conflicts` has the full number. |
+
+If an input exceeds a limit, the reason is `limit_exceeded` and the message names the limit.
 
 ## Terms
 
@@ -230,6 +261,8 @@ Repository tests use only [synthetic responses](../fixtures/datasheets-md/README
 | The completed draft gives the same symbol, footprint, pin map and rating checks as the written record | `installed_part_import` |
 | Missing, conflicting and expired evidence stay visible | `unit_part_import`, `installed_part_import` |
 | A conflict stays visible in a full report, for 8 to 200 pins | `unit_part_import`, `installed_part_import` |
+| Other spellings of one pin name agree, other pins do not | `unit_part_import` |
+| A supply word gives no type | `unit_part_import`, `installed_part_import` |
 | `agrees` only when each statement was compared and each row is usable | `unit_part_import`, `installed_part_import` |
 | Denial, timeout and cache miss write nothing and keep the reviewed record | `installed_part_import` |
 | A planted credential is never in an output or a file | `unit_part_import`, `installed_part_import` |

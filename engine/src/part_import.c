@@ -62,13 +62,48 @@ static bool read_input(CpPartImport *import, const Input *input,
     }
     if (status == CP_READ_LIMIT) {
         return fail_input(import, "limit_exceeded", input->name,
-                          "The file is larger than the documented budget.");
+                          "The file has more bytes than its documented limit.");
     }
     if (status != CP_READ_OK) {
         return fail_input(import, "unreadable_file", input->name,
                           "The file cannot be read.");
     }
     return no_credential(import, input->name, input->out, *length);
+}
+
+typedef struct {
+    const char *name;
+    const char *message;
+} LimitText;
+
+/* Refuse a response. A limit is named in the message. */
+static bool refuse_response(CpPartImport *import, const char *reason)
+{
+    static const LimitText limits[] = {
+        {"limit_response_depth", "The response has more than 32 levels of objects and arrays."},
+        {"limit_response_values", "The response has more than 262144 JSON tokens."},
+        {"limit_read_bytes", "The members that the import reads from the response have more than 256 KiB."},
+        {"limit_pins", "A pin table or a pinout of the response has more than 512 pins."},
+        {"limit_ratings", "A group of ratings has more than 64 different rows with a value."}};
+    for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
+        if (cp_text_is(reason, limits[i].name)) {
+            return fail_input(import, "limit_exceeded", "response",
+                              limits[i].message);
+        }
+    }
+    return fail_input(import, reason, "response",
+                      "The response is not one saved component of datasheets.md.");
+}
+
+/* Name the limit that stopped the JSON tree. */
+static const char *tree_limit(const CpJsonTree *tree)
+{
+    if (tree->error_node >= 0) {
+        return "A JSON object of the file has more than 64 members.";
+    }
+    return tree->node_count >= (size_t)CP_JSON_TREE_MAX_NODES
+        ? "The file has more than 20480 JSON values."
+        : "The file has more than 16 levels of objects and arrays.";
 }
 
 /* An escaped credential is visible only in the decoded texts. */
@@ -79,14 +114,13 @@ static bool parse_tree(CpPartImport *import, CpJsonTree *tree,
     if (status == CP_JSON_TREE_OK) {
         return no_credential(import, name, tree->text, tree->text_used);
     }
-    const char *reason = "invalid_json";
-    if (status == CP_JSON_TREE_DUPLICATE_KEY) {
-        reason = "duplicate_field";
-    } else if (status == CP_JSON_TREE_LIMIT) {
-        reason = "limit_exceeded";
+    if (status == CP_JSON_TREE_LIMIT) {
+        return fail_input(import, "limit_exceeded", name, tree_limit(tree));
     }
-    return fail_input(import, reason, name,
-                      "The file is not JSON in the documented budget.");
+    return status == CP_JSON_TREE_DUPLICATE_KEY
+        ? fail_input(import, "duplicate_field", name,
+                     "A JSON object of the file has a member two times.")
+        : fail_input(import, "invalid_json", name, "The file is not JSON.");
 }
 
 static bool hash_input(char out[32], const char *data, size_t len)
@@ -212,8 +246,7 @@ static bool load_response(const CpImportRequest *request, CpImportWork *work,
         work->response_length, work->kept, sizeof work->kept,
         &work->kept_length);
     if (reason != NULL) {
-        return fail_input(import, reason, "response",
-                          "The response is not a saved component of datasheets.md in the documented budget.");
+        return refuse_response(import, reason);
     }
     if (!parse_tree(import, &work->tree, "response", work->kept,
                     work->kept_length)
@@ -428,8 +461,7 @@ static bool convert(const CpImportRequest *request, CpImportWork *work,
     const char *reason = cp_import_convert(&source, &import->statement,
                                            &import->part, &import->findings);
     if (reason != NULL) {
-        return fail_input(import, reason, "response",
-                          "The response is not one component of datasheets.md in the documented budget.");
+        return refuse_response(import, reason);
     }
     const CpImportPart *part = &import->part;
     if (part->pins.count + part->recommended.count

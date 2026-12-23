@@ -189,7 +189,7 @@ static void test_filter(TestState *state)
     check_cond(state, reason != NULL
                && strcmp(reason, "unsupported_response") == 0, "array");
     reason = cp_import_filter(text, strlen(text), out, 16U, &length);
-    check_cond(state, reason != NULL && strcmp(reason, "limit_exceeded") == 0,
+    check_cond(state, reason != NULL && strcmp(reason, "limit_read_bytes") == 0,
                "kept members do not fit");
 }
 
@@ -560,7 +560,12 @@ static const Compared comparisons[] = {
      "\"max\":\"1 x\",\"unit\":\"V\",\"condition\":\"c\"},",
      CP_COMPARE_PARTIAL, 1U},
     {"\"absolute_maximum_ratings\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
-    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"I\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"I\"", CP_COMPARE_AGREES, 0U},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"S\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"Pin Type\": \"power_out\"", "\"Pin Type\": \"output\"",
+     CP_COMPARE_DIFFERS, 0U},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"output\"",
+     CP_COMPARE_DIFFERS, 0U},
     {"\"Package / Case\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
     {"\"package:pitch\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
     {"\"package:bodyWidth\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
@@ -656,6 +661,235 @@ static void test_unusable_ratings(TestState *state)
     }
 }
 
+typedef struct {
+    const char *word;
+    CpPinType type;
+    const char *code;
+} TypeCase;
+
+/* A word of the service gives a type only when it has one meaning. The pinout
+ * of the fixture has the type input for this pin and must not fill the gap. */
+static void test_type_words(TestState *state)
+{
+    static const TypeCase cases[] = {
+        {"I", CP_PIN_INPUT, NULL}, {"Input", CP_PIN_INPUT, NULL},
+        {"O", CP_PIN_OUTPUT, NULL}, {"OUTPUT", CP_PIN_OUTPUT, NULL},
+        {"I/O", CP_PIN_BIDIRECTIONAL, NULL},
+        {"i/o", CP_PIN_BIDIRECTIONAL, NULL},
+        {"Input/output", CP_PIN_BIDIRECTIONAL, NULL},
+        {"NC", CP_PIN_NO_CONNECT, NULL},
+        {"No connect", CP_PIN_NO_CONNECT, NULL},
+        {"Not connected", CP_PIN_NO_CONNECT, NULL},
+        {"Passive", CP_PIN_PASSIVE, NULL},
+        {"Power_In", CP_PIN_POWER_IN, NULL},
+        {"open_collector", CP_PIN_OPEN_COLLECTOR, NULL},
+        {"power", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"Power", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"S", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"supply", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"P", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"Ground", CP_PIN_TYPE_NONE, "power_direction_unknown"},
+        {"analog", CP_PIN_TYPE_NONE, "pin_type_unknown"},
+        {"I/", CP_PIN_TYPE_NONE, "pin_type_unknown"},
+        {"Unspecified", CP_PIN_TYPE_NONE, "pin_type_unknown"},
+        {"", CP_PIN_TYPE_NONE, "pin_type_unknown"}};
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const TypeCase *item = &cases[i];
+        char member[64];
+        (void)snprintf(member, sizeof member, "\"Pin Type\": \"%s\"",
+                       item->word);
+        bool ok = (bool)(replace_text(g_response, "\"Pin Type\": \"input\"",
+                                      member) && convert(g_text) == NULL);
+        check_cond(state, ok && g_import.part.pins.items[0].type == item->type,
+                   member);
+        check_cond(state, count_code("power_direction_unknown", NULL)
+                   + count_code("pin_type_unknown", NULL)
+                   == (item->code == NULL ? 0U : 1U), member);
+        check_cond(state, item->code == NULL
+                   || count_code(item->code, "pin_table[0]") == 1U, member);
+    }
+}
+
+typedef struct {
+    const char *name;
+    const char *type;
+    const char *other;
+    const char *etype;
+    const char *functions;
+    size_t conflicts;
+} NameCase;
+
+static const char *convert_name(const NameCase *item)
+{
+    (void)snprintf(g_text, sizeof g_text, "{\"uuid\":\"a\",\"metadata\":{},"
+        "\"param_data\":{\"pin_table\":[{\"Pin Number\":1,\"Pin Name\":\"%s\","
+        "\"Pin Type\":\"%s\"}]},\"cad_config\":{\"pinout\":[{\"number\":\"1\","
+        "\"name\":\"%s\",\"etype\":\"%s\",\"functions\":%s}]}}", item->name,
+        item->type, item->other, item->etype, item->functions);
+    return convert(g_text);
+}
+
+/* The pinout has names for a symbol. Another spelling of one name is not a
+ * conflict. Another name, sign or mark is one. */
+static void test_pin_names(TestState *state)
+{
+    static const NameCase cases[] = {
+        {"NC2", "NC", "NC_2", "no_connect", "[]", 0U},
+        {"NC3", "NC", "NC_2", "no_connect", "[\"NC\"]", 0U},
+        {"NC2", "NC", "NC", "no_connect", "[]", 0U},
+        {"NC2", "NC", "VREF", "no_connect", "[]", 1U},
+        {"NC2", "I/O", "NC_3", "bidirectional", "[]", 1U},
+        {"PC13-TAMPER-RTC", "I/O", "PC13_TAMPER-RTC", "bidirectional", "[]", 0U},
+        {"Vcc", "power", "VCC", "power_in", "[]", 0U},
+        {"OUT A", "O", "OUT/A", "output", "[]", 0U},
+        {"NRST", "I/O", "NRST_RESET", "bidirectional",
+         "[\"NRST\",\"RESET\"]", 0U},
+        {"NRST", "I/O", "NRST_RESET", "bidirectional", "[]", 1U},
+        {"PA0-WKUP", "I/O", "PA0_WKUP_CTS", "bidirectional",
+         "[\"PA0\",\"WKUP\",\"CTS\"]", 0U},
+        {"PA0-WKUP2", "I/O", "PA0_WKUP_CTS", "bidirectional",
+         "[\"PA0\",\"WKUP\",\"CTS\"]", 1U},
+        {"PA1", "I/O", "PA10_CTS", "bidirectional", "[\"PA10\",\"CTS\"]", 1U},
+        {"IN1+", "I", "IN1-", "input", "[\"IN1-\"]", 1U},
+        {"IN1", "I", "IN1-", "input", "[\"IN1-\"]", 1U},
+        {"-IN1", "I", "IN1", "input", "[]", 1U},
+        {"RESET", "I", "~{RESET}", "input", "[]", 1U},
+        {"RESET", "I", "RESET#", "input", "[]", 1U},
+        {"RESET", "I", "R\\u0305ESET", "input", "[]", 1U},
+        {"P1_1", "I/O", "P11", "bidirectional", "[]", 1U},
+        {"P1_1", "I/O", "P1-1", "bidirectional", "[]", 0U},
+        {"VSS_1", "S", "VSS", "power_in", "[\"VSS\"]", 0U},
+        {"VSS", "S", "VSS_2", "power_in", "[]", 0U},
+        {"OUT", "O", "OUT_2", "output", "[\"OUT\"]", 0U},
+        {"OUT", "O", "OUT_2", "output", "[]", 1U},
+        {"VSS_1", "S", "VSS_2", "power_in", "[]", 1U},
+        {"VSS_A", "S", "VSS", "power_in", "[\"VSS\"]", 1U},
+        {"IN_1", "I", "IN", "input", "[\"IN\"]", 1U},
+        {"IN", "I", "OUT", "input", "[\"OUT\"]", 1U},
+        {"EN", "I", "EN", "input", "[]", 0U},
+        {"EN", "I", "EN", "output", "[]", 1U},
+        {"EN", "I/O", "EN", "input", "[]", 1U},
+        {"DIS", "O", "DIS", "open_collector", "[]", 0U},
+        {"DIS", "O", "DIS", "passive", "[]", 1U},
+        {"VIN", "I", "VIN", "power_in", "[]", 0U},
+        {"VIN", "I", "VIN", "power_out", "[]", 1U}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const NameCase *item = &cases[i];
+        check_cond(state, convert_name(item) == NULL, item->name);
+        check_cond(state, count_code("pin_table_conflict", NULL)
+                   == item->conflicts, item->name);
+        check_cond(state, strcmp(g_import.part.pins.items[0].function,
+                   item->name) == 0, "the draft keeps the name of the table");
+    }
+    check_cond(state, convert_name(&cases[32]) == NULL
+               && count_code("pin_type_less_exact", "1") == 1U
+               && g_import.part.pins.items[0].type == CP_PIN_OUTPUT,
+               "a more exact type of the pinout is visible");
+    const NameCase wrong = {"A", "I", "B", "input", "\"A\"", 1U};
+    check_cond(state, convert_name(&wrong) == NULL
+               && count_code("member_unusable", "functions") == 1U
+               && count_code("pin_table_conflict", "1") == 1U,
+               "functions of a wrong form");
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{\"pin_table\":["
+        "{\"Pin Number\":1,\"Pin Name\":\"IN1+\",\"Pin Type\":\"I\"},"
+        "{\"Pin Number\":2,\"Pin Name\":\"IN1-\",\"Pin Type\":\"I\"}]},"
+        "\"cad_config\":{\"pinout\":["
+        "{\"number\":\"1\",\"name\":\"IN1-\",\"etype\":\"input\"},"
+        "{\"number\":\"2\",\"name\":\"IN1+\",\"etype\":\"input\"}]}}") == NULL
+        && count_code("pin_table_conflict", NULL) == 2U, "swapped names");
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{},"
+        "\"cad_config\":{\"pinout\":[{\"number\":\"1\",\"name\":\"IN\","
+        "\"etype\":\"input\"}]}}") == NULL
+        && count_code("pins_from_pinout", "pinout") == 1U,
+        "pins of a pinout alone are visible");
+}
+
+/* Write rows with only a typical value, or with a limit. */
+static const char *convert_rows(size_t count, bool repeated, const char *key)
+{
+    size_t at = (size_t)snprintf(g_text, sizeof g_text, "%s",
+        "{\"metadata\":{},\"param_data\":{\"recommended_operating_conditions\":[");
+    for (size_t i = 0U; i < count && at + 128U < sizeof g_text; ++i) {
+        at += (size_t)snprintf(&g_text[at], sizeof g_text - at,
+            "%s{\"name\":\"Voltage %zu\",\"%s\":%zu,\"unit\":\"V\","
+            "\"_status\":\"canonical\"}", i == 0U ? "" : ",",
+            repeated ? 0U : i, key, i + 1U);
+    }
+    (void)snprintf(&g_text[at], sizeof g_text - at, "]}}");
+    return convert(g_text);
+}
+
+/* The service has one row for each variant of a part. A row that adds nothing
+ * to the draft does not use the budget of the part record. */
+static void test_repeated_rows(TestState *state)
+{
+    const CpImportRatings *rows = &g_import.part.recommended;
+    static const size_t counts[] = {1U, 64U, 65U, 67U, 200U};
+    for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
+        check_cond(state, convert_rows(counts[i], true, "typ") == NULL
+                   && rows->count == 1U
+                   && rows->repeated_rows == counts[i] - 1U
+                   && count_code("typical_only", NULL) == 1U,
+                   "repeated typical rows");
+        const char *reason = convert_rows(counts[i], false, "typ");
+        check_cond(state, counts[i] <= 64U ? reason == NULL
+                   : reason != NULL && strcmp(reason, "limit_ratings") == 0,
+                   "different typical rows");
+        reason = convert_rows(counts[i], true, "max");
+        check_cond(state, counts[i] <= 64U ? reason == NULL
+                   && rows->count == counts[i]
+                   : reason != NULL && strcmp(reason, "limit_ratings") == 0,
+                   "a row with a limit is never dropped");
+    }
+    static const char *const others[] = {
+        "{\"name\":\"B\",\"typ\":2,\"unit\":\"V\"}",
+        "{\"name\":\"A\",\"typ\":2,\"unit\":\"mV\"}",
+        "{\"name\":\"A\",\"typ\":2,\"unit\":\"V\",\"condition\":\"x\"}",
+        "{\"name\":\"A\",\"typ\":2,\"unit\":\"V\",\"max\":3}",
+        "{\"name\":\"A\",\"typ\":2,\"unit\":\"V\",\"min\":\"1 x\"}",
+        "{\"name\":\"\",\"typ\":2,\"unit\":\"V\"}",
+        "{\"name\":\"A\",\"typ\":2,\"unit\":\"?\"}"};
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        (void)snprintf(g_text, sizeof g_text, "{\"metadata\":{},\"param_data\":"
+            "{\"recommended_operating_conditions\":[{\"name\":\"A\",\"typ\":1,"
+            "\"unit\":\"V\"},%s]}}", others[i]);
+        check_cond(state, convert(g_text) == NULL && rows->count == 2U
+                   && rows->repeated_rows == 0U, others[i]);
+    }
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":"
+        "{\"recommended_operating_conditions\":[{\"name\":\"A\",\"typ\":1,"
+        "\"unit\":\"V\"},{\"name\":\"A\",\"typ\":2,\"unit\":\"V\","
+        "\"_dk\":{\"status\":\"mismatch\"}}]}}") == NULL
+        && count_code("distributor_mismatch",
+                      "recommended_operating_conditions[1]") == 1U,
+        "the mark of a repeated row stays visible");
+}
+
+typedef struct {
+    const char *left;
+    const char *right;
+    bool same;
+} PackageCase;
+
+static void test_package_items(TestState *state)
+{
+    static const PackageCase cases[] = {
+        {"DPAK, TO-252", "DPAK", true}, {"TO-252, dpak", "DPAK", true},
+        {"DPAK, TO-252", "TO-252", true}, {"SC-79, SOD-523", "SOD-523", true},
+        {"DPAK, TO-252", "D2PAK", false}, {"DPAK, TO-252", "PAK", false},
+        {"DPAK, TO-252", "DPAK, TO-263", false},
+        {"SOIC-8, Exposed Pad", "TSSOP-16, Exposed Pad", false},
+        {"DPAK, TO-252", "", false}, {",,", "DPAK", false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const PackageCase *item = &cases[i];
+        check_cond(state, cp_import_same_package(item->left, item->right)
+                   == item->same, item->left);
+        check_cond(state, cp_import_same_package(item->right, item->left)
+                   == item->same, item->right);
+    }
+}
+
 /* A partial file that stays must not be called removed. */
 static void test_output_error(TestState *state)
 {
@@ -693,7 +927,7 @@ static void test_refusals(TestState *state)
     }
     (void)snprintf(&g_text[at], sizeof g_text - at, "]}}");
     const char *reason = convert(g_text);
-    check_cond(state, reason != NULL && strcmp(reason, "limit_exceeded") == 0,
+    check_cond(state, reason != NULL && strcmp(reason, "limit_pins") == 0,
                "too many pins");
 }
 
@@ -804,6 +1038,10 @@ int main(void)
     test_conflict_store(&state);
     test_comparison(&state);
     test_unusable_ratings(&state);
+    test_type_words(&state);
+    test_pin_names(&state);
+    test_repeated_rows(&state);
+    test_package_items(&state);
     test_output_error(&state);
     test_refusals(&state);
     test_amplifier(&state);

@@ -739,11 +739,15 @@ const char *cp_import_filter(const char *text, size_t len, char *out,
     if (status == CP_JSON_SCAN_OK) {
         status = filter_members(&f);
     }
-    bool limit = (bool)(status == CP_JSON_SCAN_LIMIT_DEPTH
-                        || status == CP_JSON_SCAN_LIMIT_TOKENS
-                        || status == CP_JSON_SCAN_LIMIT_BYTES);
-    if (limit || (status == CP_JSON_SCAN_DONE && f.full)) {
-        return "limit_exceeded";
+    if (status == CP_JSON_SCAN_LIMIT_DEPTH) {
+        return "limit_response_depth";
+    }
+    if (status == CP_JSON_SCAN_LIMIT_TOKENS
+        || status == CP_JSON_SCAN_LIMIT_BYTES) {
+        return "limit_response_values";
+    }
+    if (status == CP_JSON_SCAN_DONE && f.full) {
+        return "limit_read_bytes";
     }
     if (status != CP_JSON_SCAN_DONE) {
         return "invalid_json";

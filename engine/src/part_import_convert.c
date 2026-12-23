@@ -199,6 +199,71 @@ static char lower(char c)
     return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
 }
 
+typedef struct {
+    const char *word;
+    CpPinType type;
+} TypeWord;
+
+static bool same_text(const char *left, const char *right)
+{
+    size_t i = 0U;
+    while (left[i] != '\0' && lower(left[i]) == lower(right[i])) {
+        i++;
+    }
+    return (bool)(left[i] == '\0' && right[i] == '\0');
+}
+
+/* Return the type of a word that has only one meaning. The words of a part
+ * record are also words of the service. */
+static CpPinType type_of(const char *text)
+{
+    static const TypeWord words[] = {
+        {"i", CP_PIN_INPUT}, {"o", CP_PIN_OUTPUT},
+        {"i/o", CP_PIN_BIDIRECTIONAL}, {"input/output", CP_PIN_BIDIRECTIONAL},
+        {"nc", CP_PIN_NO_CONNECT}, {"no connect", CP_PIN_NO_CONNECT},
+        {"not connected", CP_PIN_NO_CONNECT}};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        if (same_text(text, words[i].word)) {
+            return words[i].type;
+        }
+    }
+    for (int i = (int)CP_PIN_INPUT; i < (int)CP_PIN_TYPE_COUNT; ++i) {
+        if (i != (int)CP_PIN_UNSPECIFIED
+            && same_text(text, cp_pin_type_name((CpPinType)i))) {
+            return (CpPinType)i;
+        }
+    }
+    return CP_PIN_TYPE_NONE;
+}
+
+/* A supply word does not tell if the pin takes or gives power. The output of a
+ * regulator has the same word as its input. */
+static bool supply_word(const char *text)
+{
+    static const char *const words[] = {"power", "s", "supply", "p", "ground"};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        if (same_text(text, words[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void read_type(const Convert *c, int node, CpImportPin *pin, // NOLINT(bugprone-easily-swappable-parameters)
+                      size_t index)
+{
+    char type[CP_PART_NAME_CAP];
+    bool usable = cp_import_text(c->source->tree, node, type, sizeof type);
+    pin->type = usable ? type_of(type) : CP_PIN_TYPE_NONE;
+    if (usable && supply_word(type)) {
+        note_row(c, CP_IMPORT_FINDING_MISSING, "power_direction_unknown", index,
+                 "The row says only that this is a supply pin. State from the manufacturer document if it takes or gives power.");
+    } else if (pin->type == CP_PIN_TYPE_NONE) {
+        note_row(c, CP_IMPORT_FINDING_MISSING, "pin_type_unknown", index,
+                 "The row has no known electrical type.");
+    }
+}
+
 /* One number such as 12, A1 or EP: letters and at most one group of digits. A
  * list or a range such as 5-8 or 1to4 is not one pin. */
 static bool pin_number_ok(const char *text)
@@ -246,20 +311,7 @@ static void read_pin(const Convert *c, const PinKeys *keys, int row,
         note_row(c, CP_IMPORT_FINDING_MISSING, "pin_name_unusable", index,
                  "The row has no usable pin name.");
     }
-    char type[CP_PART_NAME_CAP];
-    size_t length = 0U;
-    if (cp_import_text(tree, cp_json_tree_member(tree, row, keys->type), type,
-                       sizeof type)) {
-        while (type[length] != '\0') {
-            length++;
-        }
-    }
-    pin->type = cp_pin_type_parse(type, length);
-    if (pin->type == CP_PIN_TYPE_NONE || pin->type == CP_PIN_UNSPECIFIED) {
-        pin->type = CP_PIN_TYPE_NONE;
-        note_row(c, CP_IMPORT_FINDING_MISSING, "pin_type_unknown", index,
-                 "The row has no known electrical type.");
-    }
+    read_type(c, cp_json_tree_member(tree, row, keys->type), pin, index);
     note_status(c, row, index);
 }
 
@@ -273,11 +325,12 @@ static void read_pins(Convert *c, const PinKeys *keys, int object,
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
     for (size_t i = 0U; node != NULL && i < node->count; ++i) {
         if (pins->count >= (size_t)CP_PART_MAX_PINS) {
-            c->refused = "limit_exceeded";
+            c->refused = "limit_pins";
             return;
         }
         CpImportPin *pin = &pins->items[pins->count];
         cp_zero_bytes(pin, sizeof *pin);
+        pin->row = row;
         read_pin(c, keys, row, pin, i);
         pins->count++;
         row = next_of(tree, row);
@@ -314,8 +367,114 @@ static void repeated_pins(CpImportFindings *findings, const CpImportPins *pins)
     }
 }
 
+/* True when text has only digits after an optional separator. */
+static bool only_number(const char *text)
+{
+    size_t start = text[0] == '_' || text[0] == '-' || text[0] == ' ' ? 1U : 0U;
+    size_t i = start;
+    while (is_digit(text[i])) {
+        i++;
+    }
+    return (bool)(text[i] == '\0' && (i > start || start == 0U));
+}
+
+/* True for NC, NC2 and NC_2. */
+static bool unconnected_name(const char *text)
+{
+    return (bool)(lower(text[0]) == 'n' && lower(text[1]) == 'c'
+                  && only_number(&text[2]));
+}
+
+/* Return the length of the longest function of the pinout at the start of
+ * text, or 0. */
+static size_t match_function(const Convert *c, const CpJsonNode *functions,
+                             const char *text)
+{
+    const CpJsonTree *tree = c->source->tree;
+    size_t best = 0U;
+    int node = functions->first;
+    for (size_t i = 0U; i < functions->count; ++i) {
+        char name[CP_PART_NAME_CAP];
+        size_t used = cp_import_text(tree, node, name, sizeof name)
+            ? cp_import_match_name(text, name) : 0U;
+        best = used > best ? used : best;
+        node = next_of(tree, node);
+    }
+    return best;
+}
+
+/* True when the name is one function of the pinout or a list of them, such as
+ * PA0-WKUP for the functions PA0 and WKUP. */
+static bool names_functions(const Convert *c, const char *name, int row)
+{
+    const CpJsonNode *functions = array_of(c, row, "functions", false);
+    size_t at = 0U;
+    for (size_t i = 0U; functions != NULL && i < (size_t)CP_PART_NAME_CAP; ++i) {
+        size_t used = match_function(c, functions, &name[at]);
+        if (used == 0U) {
+            return false;
+        }
+        at += used;
+        if (name[at] == '\0') {
+            return true;
+        }
+        at++;
+    }
+    return false;
+}
+
+/* True when one name is the other name with a number, such as VSS and VSS_1. */
+static bool numbered(const char *left, const char *right)
+{
+    size_t used = cp_import_match_name(left, right);
+    if (used > 0U) {
+        return only_number(&left[used]);
+    }
+    used = cp_import_match_name(right, left);
+    return (bool)(used > 0U && only_number(&right[used]));
+}
+
+/* The pinout gives names for a symbol. It changes separators, adds functions
+ * and changes the number of a repeated supply or open pin. */
+static bool same_pin_name(const Convert *c, const CpImportPin *pin,
+                          const CpImportPin *other)
+{
+    size_t used = cp_import_match_name(pin->function, other->function);
+    if (used > 0U && pin->function[used] == '\0') {
+        return true;
+    }
+    if (pin->type == CP_PIN_NO_CONNECT && other->type == CP_PIN_NO_CONNECT
+        && unconnected_name(pin->function)
+        && unconnected_name(other->function)) {
+        return true;
+    }
+    bool supply = (bool)((other->type == CP_PIN_POWER_IN
+                          || other->type == CP_PIN_POWER_OUT)
+                         && (pin->type == other->type
+                             || pin->type == CP_PIN_TYPE_NONE));
+    return (bool)((supply && numbered(pin->function, other->function))
+                  || names_functions(c, pin->function, other->row));
+}
+
+static void compare_types(const Convert *c, const CpImportPin *pin,
+                          const CpImportPin *other)
+{
+    if (pin->type == CP_PIN_TYPE_NONE || other->type == CP_PIN_TYPE_NONE
+        || pin->type == other->type
+        || cp_import_type_covers(other->type, pin->type)) {
+        return;
+    }
+    if (cp_import_type_covers(pin->type, other->type)) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "pin_type_less_exact", pin->number,
+            "The pinout gives this pin a more exact type. The draft keeps the type of the pin table.");
+        return;
+    }
+    pin_conflict(c->findings, pin, "The pin table and the pinout give this pin different types.");
+}
+
 /* Compare the pin table with the pinout of the same response. */
-static void compare_tables(CpImportFindings *findings, const CpImportPins *table,
+static void compare_tables(const Convert *c, const CpImportPins *table,
                            const CpImportPins *pinout)
 {
     for (size_t i = 0U; i < table->count; ++i) {
@@ -325,20 +484,18 @@ static void compare_tables(CpImportFindings *findings, const CpImportPins *table
             continue;
         }
         if (other == NULL) {
-            pin_conflict(findings, pin, "The pinout does not have this pin of the pin table.");
+            pin_conflict(c->findings, pin, "The pinout does not have this pin of the pin table.");
         } else if (pin->function[0] != '\0' && other->function[0] != '\0'
-                   && !cp_text_is(pin->function, other->function)) {
-            pin_conflict(findings, pin, "The pin table and the pinout give this pin different names.");
-        } else if (pin->type != CP_PIN_TYPE_NONE
-                   && other->type != CP_PIN_TYPE_NONE
-                   && pin->type != other->type) {
-            pin_conflict(findings, pin, "The pin table and the pinout give this pin different types.");
+                   && !same_pin_name(c, pin, other)) {
+            pin_conflict(c->findings, pin, "The pin table and the pinout give this pin different names.");
+        } else {
+            compare_types(c, pin, other);
         }
     }
     for (size_t i = 0U; i < pinout->count; ++i) {
         const CpImportPin *pin = &pinout->items[i];
         if (pin->number[0] != '\0' && find_pin(table, pin->number) == NULL) {
-            pin_conflict(findings, pin, "The pin table does not have this pin of the pinout.");
+            pin_conflict(c->findings, pin, "The pin table does not have this pin of the pinout.");
         }
     }
 }
@@ -436,7 +593,7 @@ static void convert_pins(Convert *c, int params, CpImportPart *part)
         read_pins(c, &pinout_keys, config, other);
         if (other->count > 0U && c->refused == NULL) {
             repeated_pins(c->findings, other);
-            compare_tables(c->findings, &part->pins, other);
+            compare_tables(c, &part->pins, other);
         }
         return;
     }
@@ -444,6 +601,8 @@ static void convert_pins(Convert *c, int params, CpImportPart *part)
         read_pins(c, &pinout_keys, config, &part->pins);
     }
     if (part->pins.count > 0U && c->refused == NULL) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE, "pins_from_pinout",
+            "pinout", "The response has no pin table. The names and types come from the pinout that the service made for a symbol. Compare each pin with the manufacturer document.");
         pin_evidence(c, pinout, CP_JSON_TREE_NONE, part);
     } else if (c->refused == NULL) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "pin_table_missing",
@@ -579,6 +738,22 @@ static void read_limits(const Convert *c, int row, CpImportRating *rating,
     rating->max = max.micro;
 }
 
+/* Note the marks of the service about one row. */
+static void note_marks(const Convert *c, int row, // NOLINT(bugprone-easily-swappable-parameters)
+                       size_t index)
+{
+    const CpJsonTree *tree = c->source->tree;
+    char status[16];
+    int check = cp_json_tree_member(tree, row, "_dk");
+    if (cp_import_text(tree, cp_json_tree_member(tree, check, "status"),
+                       status, sizeof status)
+        && cp_text_is(status, "mismatch")) {
+        note_row(c, CP_IMPORT_FINDING_NOTICE, "distributor_mismatch", index,
+                 "A distributor gives another value. Compare the row with the manufacturer document.");
+    }
+    note_status(c, row, index);
+}
+
 static void read_rating(const Convert *c, int row, CpImportRating *rating,
                         size_t index)
 {
@@ -607,15 +782,39 @@ static void read_rating(const Convert *c, int row, CpImportRating *rating,
         note_row(c, CP_IMPORT_FINDING_MISSING, "evidence_unresolved", index,
                  "The data sheet text does not give the page of this row.");
     }
-    char status[16];
-    int check = cp_json_tree_member(tree, row, "_dk");
-    if (cp_import_text(tree, cp_json_tree_member(tree, check, "status"),
-                       status, sizeof status)
-        && cp_text_is(status, "mismatch")) {
-        note_row(c, CP_IMPORT_FINDING_NOTICE, "distributor_mismatch", index,
-                 "A distributor gives another value. Compare the row with the manufacturer document.");
+    note_marks(c, row, index);
+}
+
+/* The draft does not have a typical value. A row with only this value repeats
+ * a row of the draft when parameter, condition and unit are the same. The
+ * service has such a row for each variant of a part. */
+static bool repeated_rating(const CpJsonTree *tree, int row, // NOLINT(bugprone-easily-swappable-parameters)
+                            const CpImportRatings *ratings)
+{
+    char name[CP_PART_NAME_CAP];
+    char condition[CP_PART_TEXT_CAP];
+    char text[CP_PART_NAME_CAP];
+    CpUnit unit = CP_UNIT_NONE;
+    if (read_number(tree, row, "min").stated
+        || read_number(tree, row, "max").stated
+        || !cp_import_text(tree, cp_json_tree_member(tree, row, "name"), name,
+                           sizeof name)
+        || !cp_import_text(tree, cp_json_tree_member(tree, row, "condition"),
+                           condition, sizeof condition)
+        || !cp_import_text(tree, cp_json_tree_member(tree, row, "unit"), text,
+                           sizeof text)
+        || !parse_unit(text, names_temperature(name), &unit)) {
+        return false;
     }
-    note_status(c, row, index);
+    for (size_t i = 0U; i < ratings->count && name[0] != '\0'; ++i) {
+        const CpImportRating *kept = &ratings->items[i];
+        if (!kept->has_min && !kept->has_max && kept->unit == unit
+            && cp_text_is(kept->parameter, name)
+            && cp_text_is(kept->conditions, condition)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void convert_ratings(Convert *c, int params, const char *key,
@@ -631,8 +830,11 @@ static void convert_ratings(Convert *c, int params, const char *key,
             && !read_number(tree, row, "typ").stated
             && !read_number(tree, row, "max").stated) {
             ratings->empty_rows++;
+        } else if (repeated_rating(tree, row, ratings)) {
+            ratings->repeated_rows++;
+            note_marks(c, row, i);
         } else if (ratings->count >= (size_t)CP_PART_MAX_RATINGS) {
-            c->refused = "limit_exceeded";
+            c->refused = "limit_ratings";
         } else {
             CpImportRating *rating = &ratings->items[ratings->count];
             cp_zero_bytes(rating, sizeof *rating);
@@ -743,6 +945,28 @@ static bool in_list(const Name *name, const char *list)
     return false;
 }
 
+/* True when the full text name is one item of the list. An item without
+ * digits, such as DPAK, counts only here. */
+static bool list_item(const char *name, const char *list) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    Name full = {name, 0U};
+    size_t at = 0U;
+    while (name[full.len] != '\0') {
+        full.len++;
+    }
+    while (list[at] != '\0') {
+        Name item = {&list[at], 0U};
+        while (item.text[item.len] != '\0' && item.text[item.len] != ',') {
+            item.len++;
+        }
+        if (has_words(&item, &full) && has_words(&full, &item)) {
+            return true;
+        }
+        at += item.len + (item.text[item.len] == ',' ? 1U : 0U);
+    }
+    return false;
+}
+
 bool cp_import_same_package(const char *left, const char *right)
 {
     size_t at = 0U;
@@ -755,7 +979,8 @@ bool cp_import_same_package(const char *left, const char *right)
             return true;
         }
     }
-    return cp_text_is(left, right);
+    return (bool)(cp_text_is(left, right) || list_item(left, right)
+                  || list_item(right, left));
 }
 
 static bool same_member(const CpJsonTree *tree, int left, int right, // NOLINT(bugprone-easily-swappable-parameters)

@@ -11,6 +11,73 @@ static void differs(CpImportFindings *findings, const char *code,
     cp_import_note(findings, CP_IMPORT_FINDING_CONFLICT, code, subject, message);
 }
 
+/* Names of pins */
+
+static bool plain(char c)
+{
+    return (bool)((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+                  || (c >= 'A' && c <= 'Z'));
+}
+
+static bool digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+static char small(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+/* True for a separator between two letters or digits. A sign at the end of a
+ * name, such as IN1-, is not a separator. */
+static bool joint(const char *text, size_t at)
+{
+    char c = text[at];
+    return (bool)(at > 0U && (c == '_' || c == '-' || c == '/' || c == ' ')
+                  && plain(text[at - 1U]) && plain(text[at + 1U]));
+}
+
+/* Between two digits a separator is a part of the name: P1_1 is not P11. */
+static bool needed(const char *text, size_t at)
+{
+    return (bool)(joint(text, at) && digit(text[at - 1U])
+                  && digit(text[at + 1U]));
+}
+
+size_t cp_import_match_name(const char *text, const char *word)
+{
+    size_t i = 0U;
+    size_t k = 0U;
+    if (text == NULL || word == NULL) {
+        return 0U;
+    }
+    while (word[k] != '\0') {
+        bool left = joint(text, i);
+        bool right = joint(word, k);
+        if (left != right && (needed(text, i) || needed(word, k))) {
+            return 0U;
+        }
+        if (!left && !right && small(text[i]) != small(word[k])) {
+            return 0U;
+        }
+        i += left || !right ? 1U : 0U;
+        k += right || !left ? 1U : 0U;
+    }
+    return text[i] == '\0' || joint(text, i) ? i : 0U;
+}
+
+bool cp_import_type_covers(CpPinType stated, CpPinType exact)
+{
+    if (stated == CP_PIN_INPUT) {
+        return (bool)(exact == CP_PIN_POWER_IN);
+    }
+    return (bool)(stated == CP_PIN_OUTPUT
+                  && (exact == CP_PIN_POWER_OUT || exact == CP_PIN_TRI_STATE
+                      || exact == CP_PIN_OPEN_COLLECTOR
+                      || exact == CP_PIN_OPEN_EMITTER));
+}
+
 static const CpPartPin *record_pin(const CpPartRecord *record,
                                    const char *number)
 {
@@ -74,11 +141,6 @@ static void compare_pins(const CpImportPins *pins, const CpPartRecord *record,
                     "Only the reviewed record has this pin.");
         }
     }
-}
-
-static char small(char c)
-{
-    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
 }
 
 /* Compare as the record check does: without the case of ASCII letters. */
