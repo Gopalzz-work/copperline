@@ -1,20 +1,58 @@
 #!/bin/sh
-# Send signals to a command while its simulator sleeps:
-#   variation_signal.sh FILE SIGNALS COMMAND...
-# The simulator makes FILE. SIGNALS is a list such as "INT" or "INT INT". The
-# exit status is that of the command, or 128 and the number of the signal.
+# Send signals to a command while one of its programs waits:
+#   variation_signal.sh FILE SIGNALS PROGRAM COMMAND...
+# The program makes FILE when it waits. SIGNALS is a list such as "INT" or
+# "INT INT", or "ignored INT" for a command that starts with this signal
+# ignored. PROGRAM is the path of the program, or the end of it. The exit status is that
+# of the command, or 128 and the number of the signal. It is 99 if PROGRAM did
+# not run at the signal, or if it runs after the end of the command.
 file=$1
 signals=$2
-shift 2
-"$@" &
-pid=$!
-count=0
-while [ ! -f "$file" ] && [ "$count" -lt 200 ]; do
+program=$3
+shift 3
+rm -f "$file" "$file-command" "$file-absent"
+
+# A zombie is not a live process.
+alive() {
+  ps -A -ww -o stat= -o args= | awk -v name="$program" '
+    $1 !~ /^Z/ && substr($2, length($2) - length(name) + 1) == name { live = 1 }
+    END { exit !live }'
+}
+
+case $signals in
+  "ignored "*)
+    signals=${signals#ignored }
+    trap '' "$signals" ;;
+esac
+(
+  tries=0
+  while [ ! -s "$file" ] && [ "$tries" -lt 200 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  alive || echo absent > "$file-absent"
+  for signal in $signals; do
+    kill -s "$signal" "$(cat "$file-command")" 2>/dev/null
+    sleep 0.2
+  done
+) &
+sender=$!
+# The command is not in the background, because a shell without a terminal
+# starts a background command with SIGINT ignored.
+sh -c 'echo $$ > "$0" && exec "$@"' "$file-command" "$@"
+status=$?
+wait "$sender"
+if [ -f "$file-absent" ]; then
+  echo "the program did not run at the signal" >&2
+  exit 99
+fi
+tries=0
+while alive; do
+  if [ "$tries" -ge 30 ]; then
+    echo "the program still runs" >&2
+    exit 99
+  fi
   sleep 0.1
-  count=$((count + 1))
+  tries=$((tries + 1))
 done
-for signal in $signals; do
-  kill -s "$signal" "$pid" 2>/dev/null
-  sleep 0.2
-done
-wait "$pid"
+exit "$status"

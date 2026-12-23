@@ -34,6 +34,9 @@ typedef struct {
  * compared. test gets the index of the test of the bench. */
 bool cp_vary_study_check(const CpVaryStudy *study, const CpVaryBasis *basis,
                          size_t *test, CpError *error);
+/* The limits in the smaller one of their two units, so that no value of the
+ * study is rounded in the larger one. The conversion is exact, or false. */
+bool cp_vary_limits(const CpLimit *limits, CpLimit *out);
 /* The operating case of the study, or NULL. */
 const CpOperatingCase *cp_vary_case(const CpRequirement *requirement,
                                     CpOperatingPoint point);

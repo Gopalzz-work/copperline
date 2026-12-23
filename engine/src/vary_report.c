@@ -125,6 +125,7 @@ static void write_identity(CpJsonWriter *w, const CpVaryIdentity *identity)
     cp_json_write_text(w, "requirements", identity->requirements);
     cp_json_write_text(w, "models", identity->models);
     cp_json_write_text(w, "design", identity->design);
+    cp_json_write_text(w, "kicad", identity->kicad);
     cp_json_write_text(w, "solver", identity->solver);
     cp_json_write_text(w, "generator", identity->generator);
     cp_json_write_text(w, "engine", identity->engine);

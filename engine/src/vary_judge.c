@@ -143,6 +143,10 @@ bool cp_vary_yield(const CpVaryRun *run, CpVaryYield *out)
             : (run->status == CP_VARY_TIME_LIMIT ? "time_limit" : "not_run");
         return true;
     }
+    if (run->blocked) {
+        out->reason = "no_model";
+        return true;
+    }
     if (run->study.review != CP_VARY_REVIEW_CURRENT) {
         return true;
     }

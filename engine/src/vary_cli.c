@@ -10,6 +10,11 @@ static CpVariation cli_study; // NOLINT(cppcoreguidelines-avoid-non-const-global
 /* The user asked to stop. Only the handler sets it. */
 static volatile sig_atomic_t stop_requested; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+typedef void (*Action)(int);
+
+/* The actions of SIGINT and SIGTERM before the study. */
+static Action earlier_actions[2]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 typedef struct {
     CpVaryRequest request;
     const char *problem;
@@ -26,6 +31,7 @@ static const char help[] =
     "output directory gets the evidence of the corners, variation.json and\n"
     "samples.csv. --replay compares each sample with an earlier output directory.\n"
     "Ctrl+C stops the study after the current simulation and keeps its results.\n"
+    "Before the first simulation, it ends the command without an output directory.\n"
     "The project is not changed.\n"
     "Trusted machine settings: COPPERLINE_NGSPICE, COPPERLINE_SIM_TIMEOUT_MS,\n"
     "KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -35,11 +41,42 @@ static const char help[] =
 
 /* Signals */
 
-/* The next signal of this kind ends the program. */
+/* Some systems restore the default action before they call the handler. So it
+ * is installed again: a second signal has no other effect, and the simulator
+ * never runs without the program that limits its time. */
 static void request_stop(int number)
 {
+    (void)signal(number, request_stop);
     stop_requested = 1;
-    (void)signal(number, SIG_DFL);
+}
+
+/* A signal that the caller ignores stays ignored. */
+static Action install(int number)
+{
+    const Action before = signal(number, request_stop);
+    if (before == SIG_IGN) {
+        (void)signal(number, SIG_IGN);
+    }
+    return before;
+}
+
+static void restore(int number, Action before)
+{
+    if (before != SIG_ERR) {
+        (void)signal(number, before);
+    }
+}
+
+static void watch_signals(bool on)
+{
+    if (on) {
+        stop_requested = 0;
+        earlier_actions[0] = install(SIGINT);
+        earlier_actions[1] = install(SIGTERM);
+    } else {
+        restore(SIGINT, earlier_actions[0]);
+        restore(SIGTERM, earlier_actions[1]);
+    }
 }
 
 #ifdef COPPERLINE_TEST_FAULTS
@@ -58,7 +95,7 @@ static void raise_for_test(const char *name, size_t done)
         i++;
     }
     if (i > 0U && text[i] == '\0' && done >= value) {
-        (void)raise(SIGINT);
+        (void)raise(SIGTERM);
     }
 }
 #endif
@@ -76,6 +113,9 @@ static bool must_stop(bool corners, size_t done)
 }
 
 /* Arguments */
+
+static const char wrong_path[] =
+    "A path is empty or too long, it starts with '-', or it has a quotation mark or a control character.";
 
 static bool value_ok(const char *value)
 {
@@ -113,15 +153,21 @@ static int read_argument(int argc, char **argv, int index, Arguments *a)
         return index;
     }
     if (arg[0] != '-') {
-        a->problem = a->request.simulation.project != NULL || !value_ok(arg)
-            ? "Provide exactly one project path." : NULL;
+        if (a->request.simulation.project != NULL) {
+            a->problem = "Provide exactly one project path.";
+        } else if (!value_ok(arg)) {
+            a->problem = wrong_path;
+        }
         a->request.simulation.project = arg;
         return index;
     }
     const char **slot = find_slot(a, arg);
-    if (slot == NULL || *slot != NULL || index + 1 >= argc
-        || !value_ok(argv[index + 1])) {
+    if (slot == NULL || *slot != NULL || index + 1 >= argc) {
         a->problem = "Unknown or repeated option, or an option without a value.";
+        return index;
+    }
+    if (!value_ok(argv[index + 1])) {
+        a->problem = wrong_path;
         return index;
     }
     *slot = argv[index + 1];
@@ -168,13 +214,7 @@ static int run_study(const CpVaryRequest *request, CpContext *context,
                      FILE *out)
 {
     cli_study.simulation.check = cp_check_cli_storage();
-    stop_requested = 0;
-    void (*const interrupt)(int) = signal(SIGINT, request_stop);
-    void (*const terminate)(int) = signal(SIGTERM, request_stop);
-    const CpStatus status = cp_vary_simulate(request, context, &cli_study);
-    (void)(interrupt != SIG_ERR ? signal(SIGINT, interrupt) : SIG_ERR);
-    (void)(terminate != SIG_ERR ? signal(SIGTERM, terminate) : SIG_ERR);
-    return write_report(out, status);
+    return write_report(out, cp_vary_simulate(request, context, &cli_study));
 }
 
 int cp_vary_cli_run(int argc, char **argv, CpContext *context, FILE *out)
@@ -185,6 +225,7 @@ int cp_vary_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     }
     cp_zero_bytes(&a, sizeof a);
     a.request.stop = must_stop;
+    a.request.watch = watch_signals;
     for (int i = 3; i < argc && a.problem == NULL && !a.help; ++i) {
         i = read_argument(argc, argv, i, &a);
     }

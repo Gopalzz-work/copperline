@@ -4,7 +4,7 @@
 /* samples.csv has one form for each study, so a reader needs no choice:
  *
  *   # copperline.variation-samples.v1 study=S bench=S requirements=S models=S
- *     design=S solver=S generator=S engine=S requested=N executed=N
+ *     design=S kicad=S solver=S generator=S engine=S requested=N executed=N
  *     parameters=N                                          (all on one line)
  *   sample,state,reason,measured,measured_unit,margin,margin_unit,NAME[UNIT]...
  *   1,pass,none,2.500000,V,0.050000,V,10.012345,9.987654
@@ -17,11 +17,12 @@
  * '-' is '%' and two capital hexadecimal digits. Thus no name can end a field
  * or a line. */
 enum {
-    IDENTITY_COUNT = 8,
+    IDENTITY_COUNT = 9,
     MICRO_DIGITS = 6,
     LINE_HEAD = 2, /* The lines before the first sample. */
     UNIT_CAP = 8
 };
+static const uint64_t HASH_START = 14695981039346656037ULL;
 static const char title[] = "# copperline.variation-samples.v1";
 static const char columns[] =
     "sample,state,reason,measured,measured_unit,margin,margin_unit";
@@ -38,6 +39,7 @@ static const Member members[IDENTITY_COUNT] = {
     {"requirements", offsetof(CpVaryIdentity, requirements), CP_SIM_HASH_CAP},
     {"models", offsetof(CpVaryIdentity, models), CP_SIM_HASH_CAP},
     {"design", offsetof(CpVaryIdentity, design), CP_SIM_HASH_CAP},
+    {"kicad", offsetof(CpVaryIdentity, kicad), CP_NAME_CAP},
     {"solver", offsetof(CpVaryIdentity, solver), CP_NAME_CAP},
     {"generator", offsetof(CpVaryIdentity, generator), CP_SIM_ID_CAP},
     {"engine", offsetof(CpVaryIdentity, engine), CP_SIM_ID_CAP}};
@@ -56,8 +58,23 @@ static bool is_plain(char c)
                   || c == '_' || c == '-');
 }
 
+/* A margin is 0 or more inside the limits, and negative for a violation. An
+ * event that did not occur is a violation without a value, and a limit inside
+ * the uncertainty of the value can have each margin. */
+static bool margin_ok(const CpVaryResult *r)
+{
+    if (r->has_margin && !r->has_measured) {
+        return false;
+    }
+    if (r->state == CP_EVIDENCE_PASS) {
+        return (bool)(r->has_margin && r->margin.value_micro >= 0);
+    }
+    return (bool)(r->state != CP_EVIDENCE_FAIL || !r->has_margin
+                  || r->margin.value_micro < 0);
+}
+
 /* A sample that did not run has no result. Each other sample has a reason if
- * it did not pass, and a value if it did. */
+ * it did not pass, and a value and a margin if it did. */
 static bool result_ok(const CpVaryResult *r, bool executed)
 {
     const bool quiet = (bool)(r->reason == CP_SIM_REASON_NONE);
@@ -65,6 +82,9 @@ static bool result_ok(const CpVaryResult *r, bool executed)
         return (bool)(r->state == CP_EVIDENCE_NOT_CHECKED
                       && r->reason == CP_SIM_REASON_NOT_RUN
                       && !r->has_measured && !r->has_margin);
+    }
+    if (!margin_ok(r)) {
+        return false;
     }
     if (r->state == CP_EVIDENCE_PASS) {
         return (bool)(quiet && r->has_measured);
@@ -503,10 +523,32 @@ static bool name_before(char names[][CP_SIM_ID_CAP], size_t index)
     return false;
 }
 
+/* The null byte ends each text, so two lists never give the same bytes. */
+static void hash_column(uint64_t *hash, const char *name, CpUnit unit)
+{
+    static const unsigned char end[1] = {0U};
+    cp_hash_fnv1a_text(hash, name);
+    cp_hash_fnv1a_update(hash, end, sizeof end);
+    cp_hash_fnv1a_text(hash, cp_unit_name(unit));
+    cp_hash_fnv1a_update(hash, end, sizeof end);
+}
+
+bool cp_vary_columns(const CpVaryStudy *study, char out[CP_SIM_HASH_CAP])
+{
+    uint64_t hash = HASH_START;
+    for (size_t i = 0U; i < study->parameter_count; ++i) {
+        hash_column(&hash, study->parameters[i].component,
+                    study->parameters[i].nominal.unit);
+    }
+    return cp_hash_format(out, hash);
+}
+
 static void take_columns(Cursor *c, size_t count,
-                         CpUnit units[CP_VARY_MAX_PARAMETERS])
+                         CpUnit units[CP_VARY_MAX_PARAMETERS],
+                         char columns_hash[CP_SIM_HASH_CAP])
 {
     char names[CP_VARY_MAX_PARAMETERS][CP_SIM_ID_CAP] = {{0}};
+    uint64_t hash = HASH_START;
     expect(c, columns);
     for (size_t i = 0U; i < count && !c->failed; ++i) {
         expect_char(c, ',');
@@ -516,9 +558,14 @@ static void take_columns(Cursor *c, size_t count,
         expect_char(c, ']');
         if (names[i][0] == '\0' || name_before(names, i)) {
             c->failed = true;
+        } else {
+            hash_column(&hash, names[i], units[i]);
         }
     }
     expect_char(c, '\n');
+    if (!cp_hash_format(columns_hash, hash)) {
+        c->failed = true;
+    }
 }
 
 /* The parameters of a sample: all of them, or none if it did not run. */
@@ -573,6 +620,7 @@ static bool refuse(CpVaryEarlier *earlier, CpError *error, size_t line)
         earlier->requested = 0U;
         earlier->executed = 0U;
         earlier->parameter_count = 0U;
+        earlier->columns[0] = '\0';
     }
     cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_replay",
         message, "Use the unchanged output directory of an earlier study.");
@@ -593,7 +641,7 @@ bool cp_vary_samples_read(const char *text, size_t length,
     if (c.failed) {
         return refuse(earlier, error, 1U);
     }
-    take_columns(&c, earlier->parameter_count, units);
+    take_columns(&c, earlier->parameter_count, units, earlier->columns);
     if (c.failed) {
         return refuse(earlier, error, 2U);
     }
@@ -690,6 +738,22 @@ static bool measured_agrees(const CpVaryResult *first, const CpVaryResult *later
     return (bool)(!is_above(&difference, tolerance));
 }
 
+/* The identity has the limits, so the margins agree if the measured values do.
+ * Each of the two margins has its own rounding. */
+static bool margin_agrees(const CpVaryResult *first, const CpVaryResult *later,
+                          const CpVaryRun *run)
+{
+    CpQuantity difference = {0, CP_UNIT_NONE};
+    if (!first->has_margin || !later->has_margin) {
+        return (bool)(first->has_margin == later->has_margin);
+    }
+    if (!find_difference(&first->margin, &later->margin, &difference)) {
+        return false;
+    }
+    difference.value_micro -= difference.value_micro > 0 ? 1 : 0;
+    return (bool)(!is_above(&difference, &run->study.replay_tolerance));
+}
+
 static bool values_agree(const CpVaryResult *first, const CpVaryResult *later,
                          size_t count)
 {
@@ -728,7 +792,8 @@ void cp_vary_compare(const CpVaryEarlier *earlier, CpVaryRun *run)
         const CpVaryResult *later = &run->samples[i];
         const bool measured = measured_agrees(
             first, later, &run->study.replay_tolerance, replay);
-        if (!measured || first->state != later->state || first->reason != later->reason
+        if (!measured || !margin_agrees(first, later, run)
+            || first->state != later->state || first->reason != later->reason
             || !values_agree(first, later, count)) {
             replay->different++;
             replay->first_different = replay->first_different == 0U

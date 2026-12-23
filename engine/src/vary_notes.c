@@ -167,6 +167,22 @@ static void note_conditions(Notes *n, const CpVariation *v)
         &list);
 }
 
+/* A change can also be too small for the unit of the limits. */
+static void note_changes(Notes *n, const CpVariation *v)
+{
+    List list;
+    start_list(&list);
+    for (size_t i = 0U; i < v->run.study.parameter_count; ++i) {
+        const CpVarySensitivity *item = &v->run.sensitivity[i];
+        if (item->has_change && item->change.value_micro == 0) {
+            list_add(&list, v->run.study.parameters[i].component);
+        }
+    }
+    add_list(n, "no_visible_change",
+        "Parameters whose bounds do not change the measured value by a millionth of its unit: ",
+        &list);
+}
+
 static bool is_ngspice(const char *method)
 {
     static const char prefix[] = "ngspice:";
@@ -217,10 +233,13 @@ bool cp_vary_notes(const CpVariation *v, CpSimNote notes[CP_VARY_MAX_NOTES],
         "The sensitivity changes one parameter at a time, and only to its bounds. It does not show an effect of two parameters together.");
     add(&n, "samples_without_files",
         "The study keeps no files of ngspice for its simulations. The table samples.csv has the values to run a sample again.");
+    add(&n, "aging_not_compared",
+        "The bounds are inside tolerance_percent of the bench. Copperline did not compare them with the aging and the temperature drift of the parts.");
     note_fixed_parts(&n, v);
     note_corners(&n, v);
     note_bounds(&n, v);
     note_conditions(&n, v);
+    note_changes(&n, v);
     note_simulators(&n, v);
     *count = n.count;
     return (bool)!n.failed;

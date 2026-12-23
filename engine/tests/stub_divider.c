@@ -14,6 +14,7 @@
  *   stub-fail LOW HIGH    no result if R201 is between these two values in ohm
  *   stub-sleep LOW HIGH   no end if R201 is between these two values. The file
  *                         stub-asleep then exists.
+ *   stub-slow LOW HIGH    the same, but the program continues after 1.5 s
  *   stub-offset VOLT      the output is this much higher
  * The two values are not in the range, so a run at a bound does not have it. */
 enum { DECK_CAP = 262144, LINE_CAP = 256 };
@@ -158,16 +159,20 @@ static bool write_raw(const char *path, const Deck *d, double value)
     return fclose(file) == 0 && good;
 }
 
-static int sleep_long(const char *directory)
+static bool sleep_for(const char *directory, unsigned milliseconds)
 {
     char path[CP_PATH_CAP];
     FILE *file = cp_path_join(path, directory, "stub-asleep")
         ? fopen(path, "wb") : NULL;
-    if (file == NULL || fclose(file) != 0) {
-        return 9;
+    if (file == NULL) {
+        return false;
     }
-    cp_platform_sleep_ms(30000U);
-    return 1;
+    const bool good = fputs("asleep\n", file) != EOF;
+    if (fclose(file) != 0 || !good) {
+        return false;
+    }
+    cp_platform_sleep_ms(milliseconds);
+    return true;
 }
 
 static int run(const char *directory, char **argv)
@@ -180,7 +185,11 @@ static int run(const char *directory, char **argv)
         return 9;
     }
     if (in_range(directory, "stub-sleep", d.upper)) {
-        return sleep_long(directory);
+        return sleep_for(directory, 30000U) ? 1 : 9;
+    }
+    if (in_range(directory, "stub-slow", d.upper)
+        && !sleep_for(directory, 1500U)) {
+        return 9;
     }
     const bool failed = in_range(directory, "stub-fail", d.upper);
     double value = d.supply * d.lower / (d.upper + d.lower);

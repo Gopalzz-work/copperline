@@ -210,10 +210,11 @@ This section records the additions of ticket #23. It does not claim approval.
 
 - **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` is not changed.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 837 MB of zero storage.
-- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate variation` has 24088 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
-- **Floating point:** the samples need only basic operations, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `log` in another way. The report has whole millionths only.
-- **Signals:** the handler sets one `volatile sig_atomic_t` and restores the default action of its own signal (CERT SIG30-C and SIG31-C). The call of `signal` in the handler is a recorded exception to CERT SIG34-C: a second signal must end the program. All other work is in the loop.
-- **Accepted risk:** a second signal ends the program without cleanup, so a private directory can stay. The digest of a review finds accidental changes only.
+- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate variation` has 24120 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Floating point:** the samples need only basic operations, `erfc`, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `erfc` and `log` in another way. The report has whole millionths only.
+- **Function pointers (rule 9):** `CpVaryStop` asks if the study must stop, and `CpVaryWatch` starts and ends the use of the signals. Both have one level and are set only by `vary_cli.c`. They keep the signals out of the study, so another caller can use it. This is a recorded exception.
+- **Signals:** the handler sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). It is installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command. Some systems restore the default action before they call a handler, so the handler installs itself again. This call of `signal` is a recorded exception to CERT SIG34-C. ISO C has no other way.
+- **Accepted risk:** on a system that restores the default action, a second signal in the few instructions before that call ends the program without cleanup. Then ngspice can run without a time limit, and a private directory can stay. The digest of a review finds accidental changes only.
 - `platform/win32.c` and Ctrl+C on Windows were not tested locally. AFL++ did not run locally. Human review is pending.
 
 ## Human review record

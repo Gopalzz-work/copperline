@@ -46,11 +46,17 @@ bool cp_vary_yield(const CpVaryRun *run, CpVaryYield *out);
  * the number of simulations that ended in this part. */
 typedef bool (*CpVaryStop)(bool corners, size_t done);
 
+/* Called with true immediately before the first corner, and with false after
+ * the last file is stored. The programs before the first corner, such as
+ * KiCad, then have the protection of the platform against a signal. */
+typedef void (*CpVaryWatch)(bool on);
+
 typedef struct {
     CpSimulateRequest simulation;
     const char *study;
     const char *replay; /* The directory of an earlier study, or NULL. */
     CpVaryStop stop;
+    CpVaryWatch watch; /* Or NULL. */
 } CpVaryRequest;
 
 /* All storage of the command. The caller sets only simulation.check. */
@@ -60,11 +66,14 @@ typedef struct {
     CpVaryEarlier earlier;
     CpVaryFactor factor;
     CpVaryStop stop;
+    CpVaryWatch watch;
+    bool watching;
     bool has_study;
     char study_file[CP_NAME_CAP];
     size_t test;       /* The test of the study in the bench and the report. */
     size_t slot;       /* The run of the report that each sample uses. */
-    CpUnit unit;       /* The unit of each measured value. */
+    CpLimit limits;    /* The limits of the test in one unit. */
+    CpUnit unit;       /* This unit. Each measured value has it. */
     size_t done;       /* The simulations of the study that ended. */
     CpSimRun sample;   /* A run with the settings of the study. */
     CpSimRun kept_run;

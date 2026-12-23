@@ -101,7 +101,7 @@ divider(10000000 10050000 high)
 change_is("pass" 2 R202 "${low}" "${high}" 1)
 # The interval of 30 of 30: the lower end is the 30th root of 0.025.
 number_is("pass" 1000000 0 yield estimate)
-number_is("pass" 884297 1 yield low)
+number_is("pass" 884296 0 yield low)
 number_is("pass" 1000000 0 yield high)
 cp_json_type(kind error "${out}" yield_reason)
 cp_assert_eq("${kind}" "NULL" "pass: yield_reason")
@@ -113,17 +113,18 @@ cp_json_assert_eq("${out}" "bench:output-voltage" "pass" required_methods 0 meth
 cp_json_assert_eq("${out}" "bench" "pass" required_methods 0 kind)
 cp_json_assert_eq("${out}" "SIM-01" "pass" required_methods 0 requirement)
 cp_json_assert_eq("${out}" "ngspice 42" "pass" identity solver)
+cp_json_assert_eq("${out}" "KiCad 10.0.8" "pass" identity kicad)
 cp_json_assert_eq("${out}" "value of the voltage from /OUT_A to /GND. The ground is /GND."
   "pass" test measured_as)
 foreach(code IN ITEMS models_only distributions_not_verified
     correlation_not_verified one_parameter_at_a_time samples_without_files
-    parts_not_varied bounds_inside_tolerance conditions_fixed)
+    aging_not_compared parts_not_varied bounds_inside_tolerance conditions_fixed)
   string(REGEX MATCHALL "\"${code}\"" found "${out}")
   list(LENGTH found count)
   cp_assert_eq("${count}" "1" "pass: note ${code}")
 endforeach()
 cp_assert_match("${out}" "nominal value in the study: R301, R302\\." "pass: other parts")
-if(out MATCHES "corners_not_run|other_simulators")
+if(out MATCHES "corners_not_run|other_simulators|no_visible_change")
   cp_fail("pass: a note without an item")
 endif()
 # The report has no private path but the output and the program.
@@ -223,6 +224,8 @@ damaged("\n30,pass,none," "\n30,pass,above_max,")
 damaged("executed=30" "executed=29")
 damaged("requested=30" "requested=31")
 damaged("variation-samples.v1" "variation-samples.v2")
+damaged("R202[kohm]" "R203[kohm]")
+damaged("R202[kohm]" "R202[ohm]")
 # A changed value is a difference.
 file(STRINGS "${base}/pass/samples.csv" lines REGEX "^9,")
 string(REGEX MATCH "^9,pass,none,2\\.[0-9][0-9]" from "${lines}")
@@ -231,6 +234,16 @@ study("changed table" 3 incomplete complete --replay "${base}/damaged")
 cp_json_assert_eq("${out}" "different" "changed table" replay state)
 cp_json_assert_eq("${out}" "1" "changed table" replay different)
 cp_json_assert_eq("${out}" "9" "changed table" replay first_different)
+# The value is the same and the margin is not.
+string(REGEX MATCH "^9,pass,none,[0-9.]+,V,0\\.[0-9]" from "${lines}")
+string(REGEX REPLACE "[0-9]$" "3" to "${from}")
+damage("${from}" "${to}")
+study("changed margin" 3 incomplete complete --replay "${base}/damaged")
+cp_json_assert_eq("${out}" "different" "changed margin" replay state)
+cp_json_assert_eq("${out}" "9" "changed margin" replay first_different)
+damage("kicad=KiCad%2010.0.8" "kicad=KiCad%2010.0.7")
+refuse_study("another KiCad" 2 replay_input_changed --replay "${base}/damaged")
+cp_json_assert_match("${out}" "member: kicad$" "another KiCad" error message)
 # A bench with another hash is refused also without an earlier study.
 cp_schem_edit("${base}/bench/bench.json" "\"revision\": \"A\"" "\"revision\": \"B\"")
 refuse_study("another bench" 2 bench_changed)
@@ -260,15 +273,73 @@ cp_json_assert_eq("${out}" "${violated}" "violation" samples reasons above_max)
 cp_json_assert_eq("${out}" "above_max" "violation" samples not_passed 0 reason)
 cp_json_assert_eq("${out}" "fail" "violation" sensitivity 0 at_min state)
 
-# The limits have two units. Each value has the smaller one.
-fresh_study(requirements.json "\"value\": 2.4,
-          \"unit\": \"V\"" "\"value\": 2400,
-          \"unit\": \"mV\"")
+# The unit of a limit has no effect on the samples. With the limits 2400 mV and
+# 0.0026 kV, a value in kV would lose three digits.
+function(limits_of min min_unit max max_unit)
+  fresh_study(requirements.json "\"value\": 2.4,
+          \"unit\": \"V\"" "\"value\": ${min},
+          \"unit\": \"${min_unit}\"" requirements.json "\"value\": 2.6,
+          \"unit\": \"V\"" "\"value\": ${max},
+          \"unit\": \"${max_unit}\"")
+endfunction()
+limits_of(2400 mV 2600 mV)
+study("one unit" 3 incomplete complete)
+set(one_unit "${out}")
+read_samples("${base}/output/new" lines)
+limits_of(2400 mV 0.0026 kV)
 study("two units" 3 incomplete complete)
+read_samples("${base}/output/new" others)
+cp_assert_eq("${others}" "${lines}" "two units: samples")
+foreach(member IN ITEMS measured margin nominal sensitivity samples)
+  string(JSON expected GET "${one_unit}" ${member})
+  string(JSON found GET "${out}" ${member})
+  if(member STREQUAL "samples")
+    string(JSON expected REMOVE "${expected}" hash)
+    string(JSON found REMOVE "${found}" hash)
+  endif()
+  cp_assert_eq("${found}" "${expected}" "two units: ${member}")
+endforeach()
 cp_json_assert_eq("${out}" "mV" "two units" measured unit)
-cp_json_assert_eq("${out}" "mV" "two units" margin unit)
-number_is("two units" 2500000000 1000 nominal measured value)
-number_is("two units" 100000000 1000 nominal margin value)
+cp_json_assert_eq("${out}" "kV" "two units" test limits max unit)
+# Each value is that of the study in V, with three more digits.
+read_samples("${base}/pass" others)
+foreach(line other IN ZIP_LISTS lines others)
+  string(REPLACE "," ";" line "${line}")
+  string(REPLACE "," ";" other "${other}")
+  foreach(field IN ITEMS 3 5)
+    list(GET line ${field} value)
+    list(GET other ${field} expected)
+    micro("${value}" value)
+    micro("${expected}" expected)
+    math(EXPR difference "${value} - ${expected} * 1000")
+    if(difference GREATER 500 OR difference LESS -500)
+      cp_fail("two units: ${value} is not ${expected} V: ${line}")
+    endif()
+  endforeach()
+endforeach()
+file(REMOVE_RECURSE "${base}/units")
+file(RENAME "${base}/output/new" "${base}/units")
+study("replay in two units" 3 incomplete complete --replay "${base}/units")
+cp_json_assert_eq("${out}" "equal" "replay in two units" replay state)
+solver(offset 0.00002)
+study("difference in two units" 3 incomplete complete --replay "${base}/units")
+cp_json_assert_eq("${out}" "different" "difference in two units" replay state)
+cp_json_assert_eq("${out}" "30" "difference in two units" replay different)
+solver()
+fresh_study(study.json "\"value\": 0.01," "\"value\": 0.0001,")
+refuse_study("small tolerance" 2 tolerance_too_small)
+
+# A part of another circuit does not change this output.
+fresh_study()
+cp_schem_edit("${base}/bench/study.json" "\n  ],\n  \"correlation\"" ",
+    {\"component\": \"R301\", \"unit\": \"kohm\", \"nominal\": 10, \"min\": 9.9,
+     \"max\": 10.1, \"distribution\": {\"kind\": \"uniform\"}, \"evidence\": \"An example.\"}
+  ],\n  \"correlation\"")
+study("no change" 3 incomplete complete)
+values_are_right("no change" 1 2400000 2600000)
+cp_json_assert_eq("${out}" "R301" "no change" sensitivity 2 component)
+cp_json_assert_eq("${out}" "0" "no change" sensitivity 2 change value)
+cp_assert_match("${out}" "a millionth of its unit: R301\\." "no change: note")
 
 # One limit, a test that varies only one of the parts, and a method of another
 # simulator. The notes name what did not run.
@@ -383,6 +454,9 @@ cp_json_assert_eq("${text}" "missing_model" "missing model" tests 0 runs 0 reaso
 study("missing model" 3 incomplete complete)
 count_is("missing model" without_value 30)
 cp_json_assert_eq("${out}" "missing_model" "missing model" nominal reason)
+cp_json_assert_eq("${out}" "no_model" "missing model" yield_reason)
+cp_json_type(kind error "${out}" yield)
+cp_assert_eq("${kind}" "NULL" "missing model: yield")
 cp_json_assert_eq("${out}" "30" "missing model" samples reasons missing_model)
 cp_json_type(kind error "${out}" measured)
 cp_assert_eq("${kind}" "NULL" "missing model: measured")
@@ -446,13 +520,15 @@ endforeach()
 # The signal came after the last sample, so nothing is missing.
 fault_program("COPPERLINE_TEST_CANCEL_AFTER=35")
 study("signal after the end" 0 pass complete)
-# A sample without a value at the time of the signal is not a result.
+# A simulation that ran is a result, also if the user stops the study then.
 only_sample(6 range)
 solver(fail "${range}")
 fault_program("COPPERLINE_TEST_CANCEL_AFTER=11")
 study("cancel a run" 3 incomplete cancelled)
-count_is("cancel a run" run 5)
-count_is("cancel a run" without_value 0)
+count_is("cancel a run" run 6)
+count_is("cancel a run" without_value 1)
+cp_json_assert_eq("${out}" "1" "cancel a run" samples reasons not_converged)
+cp_json_assert_eq("${out}" "6" "cancel a run" samples not_passed 0 sample)
 solver()
 # The user can stop the corners too.
 fault_program("COPPERLINE_TEST_CANCEL_CORNERS=5")
@@ -490,36 +566,62 @@ cp_json_assert_eq("${out}" "incomplete" "cancelled" replay state)
 cp_json_assert_eq("${out}" "7" "cancelled" replay compared)
 cp_json_assert_off("${out}" "replay of a cancelled study: complete" complete)
 
-# Real signals of another process, while the simulator of sample 5 runs.
+# Real signals of another process, while the simulator of sample 5 runs. Each
+# study is published, no simulator runs after it, and no private file stays.
 if(UNIX)
   only_sample(5 range)
-  foreach(signal IN ITEMS INT TERM)
-    solver(sleep "${range}")
-    set(program_env ${normal_env} "PATH=$ENV{PATH}"
-      "COPPERLINE_SIM_TIMEOUT_MS=4000")
+  foreach(signals IN ITEMS "INT" "TERM" "INT INT" "TERM INT TERM")
+    solver(slow "${range}")
+    set(program_env ${normal_env} "PATH=$ENV{PATH}")
     set(launcher sh "${SCRIPTS}/variation_signal.sh" "${stub}/stub-asleep"
-      ${signal})
-    study("signal ${signal}" 3 incomplete cancelled)
-    count_is("signal ${signal}" run 4)
-    count_is("signal ${signal}" passed 4)
+      "${signals}" "${base}/ngspice/ngspice")
+    study("signal ${signals}" 3 incomplete cancelled)
+    count_is("signal ${signals}" run 5)
+    count_is("signal ${signals}" passed 5)
   endforeach()
-  # The second signal ends the program. The output does not exist.
-  solver(sleep "${range}")
+  # The solver finds no result during the signal. The sample is not lost.
+  solver(slow "${range}" fail "${range}")
+  study("signal without convergence" 3 incomplete cancelled)
+  count_is("signal without convergence" run 5)
+  count_is("signal without convergence" passed 4)
+  count_is("signal without convergence" without_value 1)
+  count_is("signal without convergence" not_run 25)
+  cp_json_assert_eq("${out}" "1" "signal without convergence" samples reasons
+    not_converged)
+  cp_json_assert_eq("${out}" "5" "signal without convergence" samples
+    not_passed 0 sample)
+  # The caller ignores the signal, for example in a background process.
+  solver(slow "${range}")
+  list(REMOVE_AT launcher 3)
+  list(INSERT launcher 3 "ignored INT")
+  study("ignored signal" 0 pass complete)
+  set(launcher "")
+  solver()
+
+  # KiCad hangs before the first simulation. The signal then has its normal
+  # effect: it ends the command, and KiCad does not run after it.
+  file(WRITE "${base}/stub/bin/stub-hang-descendant" "hang\n")
   file(REMOVE_RECURSE "${base}/output")
   file(MAKE_DIRECTORY "${base}/output" "${base}/ended")
-  cp_run("${base}/cwd" text err result "${CMAKE_COMMAND}" -E env ${program_env}
-    "TMPDIR=${base}/ended" sh "${SCRIPTS}/variation_signal.sh"
-    "${stub}/stub-asleep" "INT INT" "${CLI}" simulate variation
-    "${base}/project" --study "${base}/bench/study.json"
-    --bench "${base}/bench/bench.json"
-    --requirements "${base}/bench/requirements.json"
-    --output "${base}/output/new")
-  cp_assert_eq("${result}" "130" "second signal: exit ${text}")
-  cp_assert_eq("${text}" "" "second signal: report")
-  cp_assert_absent("${base}/output/new" "second signal")
-  set(launcher "")
+  foreach(signal IN ITEMS "INT=130" "TERM=143")
+    string(REPLACE "=" ";" signal "${signal}")
+    list(GET signal 0 name)
+    list(GET signal 1 status)
+    cp_run("${base}/cwd" text err result "${CMAKE_COMMAND}" -E env
+      ${program_env} "TMPDIR=${base}/ended" "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+      "COPPERLINE_TEST_WORKER_PID=${base}/worker"
+      sh "${SCRIPTS}/variation_signal.sh" "${base}/worker" "${name}"
+      "${base}/stub/bin/kicad-cli" "${CLI}" simulate variation
+      "${base}/project" --study "${base}/bench/study.json"
+      --bench "${base}/bench/bench.json"
+      --requirements "${base}/bench/requirements.json"
+      --output "${base}/output/new")
+    cp_assert_eq("${result}" "${status}" "signal at KiCad: exit ${text}${err}")
+    cp_assert_eq("${text}" "" "signal at KiCad: report")
+    cp_assert_absent("${base}/output/new" "signal at KiCad")
+  endforeach()
+  file(REMOVE "${base}/stub/bin/stub-hang-descendant")
   released_program()
-  solver()
 endif()
 
 # Refused before the first simulation
@@ -551,6 +653,15 @@ refuse_study("repeated option" 2 usage --bench "${base}/bench/bench.json")
 cp_run("${base}/cwd" text err result "${CLI}" simulate variation "${base}/project")
 cp_assert_eq("${result}" "2" "missing options: exit")
 cp_json_assert_eq("${text}" "usage" "missing options" error reason)
+foreach(path IN ITEMS "a\"b" "a\tb")
+  cp_run("${base}/cwd" text err result "${CLI}" simulate variation
+    "${base}/project" --study "${path}")
+  cp_assert_eq("${result}" "2" "path: exit")
+  cp_json_assert_match("${text}" "quotation mark" "path" error message)
+  cp_run("${base}/cwd" text err result "${CLI}" simulate variation "${path}")
+  cp_assert_eq("${result}" "2" "project path: exit")
+  cp_json_assert_match("${text}" "quotation mark" "project path" error message)
+endforeach()
 cp_run("${base}/cwd" text err result "${CLI}" simulate variation --help)
 cp_assert_eq("${result}" "0" "help: exit")
 cp_assert_match("${text}" "--replay" "help")

@@ -200,6 +200,7 @@ typedef struct {
     char requirements[CP_SIM_HASH_CAP];
     char models[CP_SIM_HASH_CAP]; /* Of the hashes of all model files. */
     char design[CP_SIM_HASH_CAP];
+    char kicad[CP_NAME_CAP]; /* The program that made the netlist. */
     char solver[CP_NAME_CAP];
     char generator[CP_SIM_ID_CAP];
     char engine[CP_SIM_ID_CAP]; /* The version of Copperline. */
@@ -213,6 +214,8 @@ typedef struct {
     CpVarySensitivity sensitivity[CP_VARY_MAX_PARAMETERS];
     CpVaryResult samples[CP_VARY_MAX_RUNS];
     size_t executed; /* The samples from 0 to executed - 1 have run. */
+    /* The circuit has no complete model, so no simulation can start. */
+    bool blocked;
     char samples_hash[CP_SIM_HASH_CAP];
     CpVaryReplay replay;
     CpVaryRequired required[CP_VARY_MAX_REQUIRED];
@@ -231,14 +234,21 @@ typedef struct {
     size_t requested;
     size_t executed;
     size_t parameter_count;
+    char columns[CP_SIM_HASH_CAP]; /* As from cp_vary_columns. */
     CpVaryResult samples[CP_VARY_MAX_RUNS]; /* Without detail. */
 } CpVaryEarlier;
+/* The hash of the names and the units of the parameters. The file has them
+ * only for a person, so a caller must compare them with those of its study. */
+bool cp_vary_columns(const CpVaryStudy *study, char out[CP_SIM_HASH_CAP]);
 /* Read a file that cp_vary_samples_write wrote. Refuse each other text. */
 bool cp_vary_samples_read(const char *text, size_t length,
                           CpVaryEarlier *earlier, CpError *error);
 /* The name of the first member that is different, or NULL. */
 const char *cp_vary_identity_differs(const CpVaryIdentity *left,
                                      const CpVaryIdentity *right);
+/* Two samples agree if their state, their reason and their values are equal,
+ * the measured values differ by at most the tolerance of the study, and the
+ * margins by at most the tolerance and one millionth of the unit. */
 void cp_vary_compare(const CpVaryEarlier *earlier, CpVaryRun *run);
 
 #endif

@@ -255,15 +255,67 @@ static bool check_parameters(const Check *c)
     return true;
 }
 
+static bool convert(CpQuantity *value, CpUnit unit)
+{
+    const CpQuantity from = {INT64_C(1), value->unit};
+    const CpQuantity to = {INT64_C(1), unit};
+    int64_t large = 0;
+    int64_t small = 0;
+    if (!cp_quantity_canonical(&from, &large)
+        || !cp_quantity_canonical(&to, &small) || small < 1
+        || large % small != 0) {
+        return false;
+    }
+    const int64_t ratio = large / small;
+    if (ratio < 1 || value->value_micro > INT64_MAX / ratio
+        || value->value_micro < -(INT64_MAX / ratio)) {
+        return false;
+    }
+    value->value_micro *= ratio;
+    value->unit = unit;
+    return true;
+}
+
+bool cp_vary_limits(const CpLimit *limits, CpLimit *out)
+{
+    const CpQuantity min = {INT64_C(1), limits->min.unit};
+    const CpQuantity max = {INT64_C(1), limits->max.unit};
+    int order = 0;
+    *out = *limits;
+    if (!limits->has_min || !limits->has_max) {
+        return (bool)(limits->has_min || limits->has_max);
+    }
+    if (!cp_quantity_compare(&min, &max, &order)) {
+        return false;
+    }
+    const CpUnit unit = order < 0 ? min.unit : max.unit;
+    return (bool)(convert(&out->min, unit) && convert(&out->max, unit));
+}
+
+/* A tolerance below the resolution of the report would permit nothing, but the
+ * study would state another number. */
 static bool check_tolerance(const Check *c)
 {
     CpDimension wanted = CP_DIM_NONE;
     CpDimension found = CP_DIM_NONE;
-    return cp_measurement_dimension(c->requirement->measurement, &wanted)
-            && cp_unit_dimension(c->study->replay_tolerance.unit, &found)
-            && wanted == found ? true
-        : fail(c, "incompatible_unit", "replay_tolerance",
-               "The unit does not have the dimension of the measurement.");
+    CpLimit limits;
+    int order = 0;
+    const CpQuantity *tolerance = &c->study->replay_tolerance;
+    if (!cp_measurement_dimension(c->requirement->measurement, &wanted)
+        || !cp_unit_dimension(tolerance->unit, &found) || wanted != found) {
+        return fail(c, "incompatible_unit", "replay_tolerance",
+                    "The unit does not have the dimension of the measurement.");
+    }
+    if (!cp_vary_limits(&c->requirement->limits, &limits)) {
+        return fail(c, "limit_out_of_range", "test",
+            "The limits of the requirement cannot be stated in the smaller one of their units.");
+    }
+    const CpQuantity step = {INT64_C(1), limits.has_min ? limits.min.unit
+                                                        : limits.max.unit};
+    return tolerance->value_micro == 0
+            || (cp_quantity_compare(tolerance, &step, &order) && order >= 0)
+        ? true : fail(c, "tolerance_too_small", "replay_tolerance",
+            "The tolerance is above 0 and below a millionth of the unit of the measured values. State 0, or a limit with a smaller unit.");
 }
 
 bool cp_vary_study_check(const CpVaryStudy *study, const CpVaryBasis *basis,

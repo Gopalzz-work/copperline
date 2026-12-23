@@ -13,7 +13,7 @@ The output is 5 V x R202 / (R201 + R202). Expected values, calculated by hand:
 | R201 at `max`, 10.1 kohm | 5 V x 10 / (10.1 + 10) | 2.487562 V |
 | R202 at `min`, 9.95 kohm | 5 V x 9.95 / (10 + 9.95) | 2.493734 V |
 | R202 at `max`, 10.05 kohm | 5 V x 10.05 / (10 + 10.05) | 2.506234 V |
-| Lower end of the yield, 30 of 30 samples | 0.025 ^ (1 / 30) | 0.884297 |
+| Lower end of the yield, 30 of 30 samples | 0.025 ^ (1 / 30) | 0.884296 |
 | Lower end of the yield, 100 of 100 samples | 0.025 ^ (1 / 100) | 0.963783 |
 
 R201 has the larger change. With ngspice, each value is 25 uV lower, because the gain of the amplifier is 100000. The program `stub_divider.c` of the tests calculates the divider without the amplifier.

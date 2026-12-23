@@ -113,18 +113,21 @@ static bool make_identity(CpVariation *v)
     const CpSimInput *bench = find_input(r, "bench");
     const CpSimInput *requirements = find_input(r, "requirements");
     const CpSimInput *design = find_input(r, "design");
+    const CpSimInput *netlist = find_input(r, "netlist");
     cp_text_init(&solver, out->solver, sizeof out->solver);
     cp_text_add(&solver, r->solver);
     cp_text_add(&solver, " ");
     cp_text_add(&solver, r->solver_version);
     return (bool)((bench != NULL && requirements != NULL && design != NULL
-                   && !solver.failed && hash_models(r, out->models)
+                   && netlist != NULL && !solver.failed && hash_models(r, out->models)
                    && cp_copy(out->study, sizeof out->study,
                               v->run.study.digest)
                    && cp_copy(out->bench, sizeof out->bench, bench->hash)
                    && cp_copy(out->requirements, sizeof out->requirements,
                               requirements->hash)
                    && cp_copy(out->design, sizeof out->design, design->hash)
+                   && cp_copy(out->kicad, sizeof out->kicad,
+                              netlist->revision)
                    && cp_copy(out->generator, sizeof out->generator,
                               CP_VARY_GENERATOR)
                    && cp_copy(out->engine, sizeof out->engine,
@@ -136,6 +139,7 @@ static bool make_identity(CpVariation *v)
 static bool check_earlier(CpVariation *v, const char *directory)
 {
     char message[CP_ERROR_CAP];
+    char columns[CP_SIM_HASH_CAP] = {0};
     CpText text;
     const char *name = NULL;
     if (directory == NULL) {
@@ -148,7 +152,10 @@ static bool check_earlier(CpVariation *v, const char *directory)
         name = "samples";
     }
     if (name == NULL) {
-        return true;
+        return (bool)((cp_vary_columns(&v->run.study, columns)
+                       && cp_text_is(v->earlier.columns, columns))
+                      || refuse(v, "invalid_replay",
+            "The samples.csv of the earlier study is not valid. The names or the units of its parameters are not those of the study."));
     }
     cp_text_init(&text, message, sizeof message);
     cp_text_add(&text, "The earlier study is not of the same inputs and versions. Another member: ");
@@ -157,24 +164,6 @@ static bool check_earlier(CpVariation *v, const char *directory)
 }
 
 /* Preparation */
-
-static int64_t unit_scale(CpUnit unit)
-{
-    const CpQuantity one = {INT64_C(1), unit};
-    int64_t scale = 0;
-    return cp_quantity_canonical(&one, &scale) && scale > 0 ? scale : 1;
-}
-
-/* A run has its values in the unit of one of the limits. The smaller unit of
- * both holds each value exactly. */
-static CpUnit result_unit(const CpLimit *limits)
-{
-    if (!limits->has_min || !limits->has_max) {
-        return limits->has_min ? limits->min.unit : limits->max.unit;
-    }
-    return unit_scale(limits->min.unit) < unit_scale(limits->max.unit)
-        ? limits->min.unit : limits->max.unit;
-}
 
 static bool find_slot(CpVariation *v)
 {
@@ -277,7 +266,10 @@ static bool prepare(CpVariation *v, const char *replay)
     if (!make_identity(v) || !check_earlier(v, replay)) {
         return false;
     }
-    v->unit = result_unit(&s->report.tests[v->test].limits);
+    if (!cp_vary_limits(&s->report.tests[v->test].limits, &v->limits)) {
+        return internal(v, "The limits of the study cannot be converted.");
+    }
+    v->unit = v->limits.has_min ? v->limits.min.unit : v->limits.max.unit;
     list_required(v);
     return (bool)((find_slot(v) && make_sample(v)
                    && cp_vary_factor(study->pairs, study->pair_count,
@@ -314,31 +306,17 @@ static bool run_corners(CpVariation *v)
 
 /* One simulation of the study */
 
-/* The result keeps its state if the unit cannot hold the value, but a pass
- * needs its value. */
-static bool to_unit(const CpVariation *v, const CpQuantity *from,
-                    CpQuantity *out)
-{
-    const int64_t ratio = unit_scale(from->unit) / unit_scale(v->unit);
-    out->value_micro = 0;
-    out->unit = v->unit;
-    if (ratio < 1 || from->value_micro > INT64_MAX / ratio
-        || from->value_micro < -(INT64_MAX / ratio)) {
-        return false;
-    }
-    out->value_micro = from->value_micro * ratio;
-    return true;
-}
-
 static void take_result(const CpVariation *v, const CpSimRun *run,
                         CpVaryResult *out)
 {
     out->state = run->state;
     out->reason = run->reason;
     out->has_measured = (bool)(run->has_measured
-                               && to_unit(v, &run->measured, &out->measured));
+                               && run->measured.unit == v->unit);
     out->has_margin = (bool)(out->has_measured && run->has_margin
-                             && to_unit(v, &run->margin, &out->margin));
+                             && run->margin.unit == v->unit);
+    out->measured = run->measured;
+    out->margin = run->margin;
     (void)cp_copy(out->detail, sizeof out->detail, run->detail);
     if (out->state == CP_EVIDENCE_PASS
         && (!out->has_measured || !out->has_margin)) {
@@ -359,17 +337,22 @@ static void set_not_run(CpVaryResult *out, const char *detail)
 }
 
 /* The files of this simulation are in a private directory that is removed. The
- * run and the directory of the corner are put back, also after an error. */
+ * limits have one unit, because the simulation rounds each value in the unit of
+ * a limit. The limits, the run and the directory of the corner are put back,
+ * also after an error. */
 static bool simulate_one(CpVariation *v, CpVaryResult *out)
 {
     CpSimulation *s = &v->simulation;
     CpError *error = &s->report.error;
     CpSimRun *run = &s->report.runs[v->slot];
+    CpLimit *limits = &s->report.tests[v->test].limits;
+    const CpLimit kept_limits = *limits;
     const size_t first = v->sample.setting_count
         - v->run.study.parameter_count;
     v->kept_run = *run;
     v->kept_stage = s->stage;
     *run = v->sample;
+    *limits = v->limits;
     for (size_t i = 0U; i < v->run.study.parameter_count; ++i) {
         run->settings[first + i].value = out->values[i];
     }
@@ -381,19 +364,21 @@ static bool simulate_one(CpVariation *v, CpVaryResult *out)
     }
     s->stage = v->kept_stage;
     *run = v->kept_run;
+    *limits = kept_limits;
     return (bool)((good && closed)
                   || internal(v, "A simulation of the study failed."));
 }
 
 /* A circuit without a model has no result, and neither has a load mode with
  * more than one meaning. The corner has the reason. */
-static bool is_blocked(const CpVariation *v, CpVaryResult *out)
+static bool is_blocked(CpVariation *v, CpVaryResult *out)
 {
     const CpSimulation *s = &v->simulation;
     if (s->circuit.problem[0] == '\0'
         && v->sample.reason == CP_SIM_REASON_NOT_RUN) {
         return false;
     }
+    v->run.blocked = true;
     set_not_run(out, s->circuit.problem);
     out->reason = s->circuit.problem[0] != '\0' ? s->circuit.reason
                                                 : v->sample.reason;
@@ -408,17 +393,14 @@ static void stop_study(CpVariation *v, CpVaryResult *out, CpVaryStatus status)
         : "The time of all simulations was used.");
 }
 
-/* A run that the stop ended has no result of the circuit. Each result that
- * exists stays, also if the user stopped the study at the same time. */
+/* A simulation that ran keeps its result, also if the user stopped the study
+ * at the same time. Only the end of the total time is not a result: the
+ * simulation did not have its own time. */
 static void after_run(CpVariation *v, CpVaryResult *out)
 {
-    if (out->has_measured || out->state != CP_EVIDENCE_NOT_CHECKED) {
-        return;
-    }
-    if (asked_to_stop(v, false, v->done)) {
-        stop_study(v, out, CP_VARY_CANCELLED);
-    } else if (out->reason == CP_SIM_REASON_TIMEOUT
-               && cp_sim_tool_expired(&v->simulation.tool)) {
+    if (out->state == CP_EVIDENCE_NOT_CHECKED
+        && out->reason == CP_SIM_REASON_TIMEOUT
+        && cp_sim_tool_expired(&v->simulation.tool)) {
         stop_study(v, out, CP_VARY_TIME_LIMIT);
     }
 }
@@ -493,6 +475,10 @@ static bool run_samples(CpVariation *v)
 static bool run_study(CpVariation *v)
 {
     v->run.status = CP_VARY_COMPLETE;
+    if (v->watch != NULL) {
+        v->watching = true;
+        v->watch(true);
+    }
     if (!run_corners(v)) {
         return false;
     }
@@ -599,6 +585,7 @@ CpStatus cp_vary_simulate(const CpVaryRequest *request, CpContext *context,
     const CpSimulateRequest *simulation = &request->simulation;
     reset(v);
     v->stop = request->stop;
+    v->watch = request->watch;
     if (!read_study(v, request->study) || !read_earlier(v, request->replay)) {
         return conclude(v);
     }
@@ -608,6 +595,9 @@ CpStatus cp_vary_simulate(const CpVaryRequest *request, CpContext *context,
                              && store_evidence(v, request));
     /* Its status is that of the corners only. */
     (void)cp_simulate_close(simulation, &v->simulation, good);
+    if (v->watching) {
+        v->watch(false);
+    }
     if (!good) {
         (void)internal(v, "The study cannot be completed.");
     }

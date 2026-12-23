@@ -612,6 +612,52 @@ static void test_basis(void)
              "incompatible_unit", "replay_tolerance");
 }
 
+/* A smaller unit of a limit gives a smaller resolution. */
+static void test_limits_unit(void)
+{
+    CpLimit limits;
+    CpLimit out;
+    cp_zero_bytes(&limits, sizeof limits);
+    limits.has_min = true;
+    limits.min.value_micro = INT64_C(900000000);
+    limits.min.unit = CP_UNIT_UA;
+    limits.has_max = true;
+    limits.max.value_micro = 1100;
+    limits.max.unit = CP_UNIT_A;
+    check(cp_vary_limits(&limits, &out) && out.min.unit == CP_UNIT_UA
+              && out.min.value_micro == INT64_C(900000000)
+              && out.max.unit == CP_UNIT_UA
+              && out.max.value_micro == INT64_C(1100000000), "units", "max");
+    limits.min.value_micro = -900;
+    limits.min.unit = CP_UNIT_A;
+    limits.max.unit = CP_UNIT_MA;
+    check(cp_vary_limits(&limits, &out) && out.min.unit == CP_UNIT_MA
+              && out.min.value_micro == -900000
+              && out.max.value_micro == 1100, "units", "min");
+    limits.min.value_micro = INT64_MAX / 1000 + 1;
+    check(!cp_vary_limits(&limits, &out), "units", "overflow");
+    limits.has_max = false;
+    check(cp_vary_limits(&limits, &out) && out.min.unit == CP_UNIT_A
+              && out.min.value_micro == INT64_MAX / 1000 + 1, "units", "one");
+    limits.has_min = false;
+    check(!cp_vary_limits(&limits, &out), "units", "none");
+    limits.has_min = true;
+    limits.has_max = true;
+    limits.max.unit = CP_UNIT_V;
+    check(!cp_vary_limits(&limits, &out), "units", "dimension");
+    /* The limit of the bench is in V. */
+    make_basis();
+    mismatch("\"value\":0.01,\"unit\":\"mV\"",
+             "\"value\":0.000999,\"unit\":\"mV\"", "tolerance_too_small",
+             "replay_tolerance");
+    set_text(valid);
+    change("\"value\":0.01,\"unit\":\"mV\"", "\"value\":0.001,\"unit\":\"mV\"");
+    check(check_source(), "smallest tolerance", error.message);
+    set_text(valid);
+    change("\"value\":0.01,\"unit\":\"mV\"", "\"value\":0,\"unit\":\"mV\"");
+    check(check_source(), "tolerance 0", error.message);
+}
+
 static void test_basis_parts(void)
 {
     make_basis();
@@ -815,6 +861,9 @@ static void test_yield(void)
     run.study.review = CP_VARY_REVIEW_STALE;
     check(cp_vary_yield(&run, &yield)
               && strcmp(yield.reason, "unreviewed") == 0, "yield", "review");
+    run.blocked = true;
+    check(cp_vary_yield(&run, &yield)
+              && strcmp(yield.reason, "no_model") == 0, "yield", "no model");
     run.status = CP_VARY_CANCELLED;
     check(cp_vary_yield(&run, &yield)
               && strcmp(yield.reason, "cancelled") == 0, "yield", "cancelled");
@@ -835,6 +884,7 @@ int main(void)
     test_review();
     test_basis();
     test_basis_parts();
+    test_limits_unit();
     test_verdict_samples();
     test_verdict_others();
     test_counts();

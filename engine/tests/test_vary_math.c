@@ -778,6 +778,7 @@ static void name_identity(CpVaryIdentity *id)
     (void)cp_copy(id->requirements, sizeof id->requirements, "fnv1a64:2");
     (void)cp_copy(id->models, sizeof id->models, "");
     (void)cp_copy(id->design, sizeof id->design, "fnv1a64:4");
+    (void)cp_copy(id->kicad, sizeof id->kicad, "KiCad 10.0.8");
     (void)cp_copy(id->solver, sizeof id->solver, "ngspice-42 a=b,\"c\"\n%");
     (void)cp_copy(id->generator, sizeof id->generator, CP_VARY_GENERATOR);
     (void)cp_copy(id->engine, sizeof id->engine, "0.1.0");
@@ -814,7 +815,7 @@ static void start_run(void)
 static const char expected_text[] =
     "# copperline.variation-samples.v1 study=fnv1a64:0123456789abcdef "
     "bench=fnv1a64:1 requirements=fnv1a64:2 models= design=fnv1a64:4 "
-    "solver=ngspice-42%20a%3Db%2C%22c%22%0A%25 "
+    "kicad=KiCad%2010.0.8 solver=ngspice-42%20a%3Db%2C%22c%22%0A%25 "
     "generator=splitmix64-counter-1 engine=0.1.0 "
     "requested=5 executed=3 parameters=2\n"
     "sample,state,reason,measured,measured_unit,margin,margin_unit,"
@@ -840,6 +841,9 @@ static bool equal_quantity(const CpQuantity *a, const CpQuantity *b)
 
 static void check_samples_equal(size_t label)
 {
+    char columns[CP_SIM_HASH_CAP] = {0};
+    check((bool)(cp_vary_columns(&run.study, columns)
+                 && cp_text_is(columns, earlier.columns)), "columns", label);
     check((bool)(earlier.requested == run.study.runs
                  && earlier.executed == run.executed
                  && earlier.parameter_count == run.study.parameter_count
@@ -940,6 +944,11 @@ static bool write_refused(size_t change)
     case 21U: (void)memset(run.identity.solver, 'x', CP_NAME_CAP); break;
     case 22U: (void)memset(run.study.parameters[0].component, 'x',
                            CP_SIM_ID_CAP); break;
+    case 23U: r[0].has_margin = false; break;
+    case 24U: r[0].margin.value_micro = -1; break;
+    case 25U: r[1].margin.value_micro = 0; break;
+    case 26U: r[2].has_margin = true;
+        r[2].margin.unit = CP_UNIT_V; break;
     default: return false;
     }
     return (bool)(write_run(&run, text) == 0U);
@@ -949,7 +958,7 @@ static void test_refused_writes(void)
 {
     char small[100];
     CpSink sink;
-    for (size_t i = 0U; i < 23U; ++i) {
+    for (size_t i = 0U; i < 27U; ++i) {
         check(write_refused(i), "refused write", i);
     }
     start_run();
@@ -977,7 +986,7 @@ static const char *const changes[][2] = {
     {"bench=fnv1a64:1 requirements=fnv1a64:2",
      "requirements=fnv1a64:2 bench=fnv1a64:1"},
     {"fnv1a64:0123456789abcdef", "fnv1a64:0123456789abcdef12345678"},
-    {"%20", "%2"}, {"%20", " "}, {"%2C", "%2c"}, {"%20", "%41"},
+    {" kicad=KiCad%2010.0.8", ""}, {"kicad=", "KiCad="}, {"%25 ", "%2 "}, {"%20", " "}, {"%2C", "%2c"}, {"%20", "%41"},
     {"%20", "%00"}, {"%20", "%G0"}, {"%C3", "\xc3"}, {"%25", "%"},
     {"requested=5", "requested=4"}, {"requested=5", "requested=6"},
     {"requested=5", "requested=0"}, {"requested=5", "requested=05"},
@@ -1010,6 +1019,9 @@ static const char *const changes[][2] = {
     {"2.500000", "99999999999999999999.000000"},
     {"2.500000,V", "2.500000,"}, {"2.500000,V", "2.500000,volt"},
     {"2.500000,V", ",V"}, {"0.050000,V", "0.050000"},
+    {"0.050000,V", ","}, {"0.050000", "-0.050000"}, {"0.050000", "-0.000001"},
+    {"-2.450007", "2.450007"}, {"-2.450007", "0.000000"},
+    {"3,not_checked,not_converged,,,,", "3,not_checked,not_converged,,,1.000000,V"},
     {"10.012345,", ","}, {"10.012345", ""}, {",10.012345", ""},
     {"10.012345", "10.012345,1.000000"}, {"10.012345", "10.012345V"},
     {"-0.000001\n", "\n"}, {"-0.000001\n", "-0.000001"},
@@ -1124,16 +1136,17 @@ static void test_each_byte(void)
 static void test_identity(void)
 {
     static const char *const names[] = {"study", "bench", "requirements",
-        "models", "design", "solver", "generator", "engine"};
+        "models", "design", "kicad", "solver", "generator", "engine"};
     static const size_t offsets[] = {offsetof(CpVaryIdentity, study),
         offsetof(CpVaryIdentity, bench), offsetof(CpVaryIdentity, requirements),
         offsetof(CpVaryIdentity, models), offsetof(CpVaryIdentity, design),
-        offsetof(CpVaryIdentity, solver), offsetof(CpVaryIdentity, generator),
+        offsetof(CpVaryIdentity, kicad), offsetof(CpVaryIdentity, solver),
+        offsetof(CpVaryIdentity, generator),
         offsetof(CpVaryIdentity, engine)};
     CpVaryIdentity a;
     cp_zero_bytes(&a, sizeof a);
     name_identity(&a);
-    for (size_t i = 0U; i < 8U; ++i) {
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         CpVaryIdentity b = a;
         check((bool)(cp_vary_identity_differs(&a, &b) == NULL), "equal", i);
         ((char *)&b)[offsets[i]] = 'x';
@@ -1278,6 +1291,49 @@ static void test_compare(void)
     }
 }
 
+/* Another name or unit in the second line is another hash. */
+static void test_columns(void)
+{
+    char columns[CP_SIM_HASH_CAP] = {0};
+    char next[CP_SIM_HASH_CAP] = {0};
+    start_run();
+    check(cp_vary_columns(&run.study, columns), "hash", 0U);
+    run.study.parameters[0].component[0]++;
+    check((bool)(cp_vary_columns(&run.study, next)
+                 && !cp_text_is(columns, next)), "name", 0U);
+    run.study.parameters[0].component[0]--;
+    run.study.parameters[1].nominal.unit = CP_UNIT_PF;
+    check((bool)(cp_vary_columns(&run.study, next)
+                 && !cp_text_is(columns, next)), "unit", 0U);
+}
+
+/* The tolerance is 10 uV, and the margin has one more step for its rounding. */
+static void test_margin(void)
+{
+    static const struct {
+        int64_t change;
+        bool equal;
+    } cases[] = {{11, true}, {-11, true}, {12, false}, {-12, false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        start_compare();
+        run.samples[2].margin.value_micro += cases[i].change;
+        cp_vary_compare(&earlier, &run);
+        check((bool)(run.replay.state == (cases[i].equal
+                         ? CP_VARY_REPLAY_EQUAL : CP_VARY_REPLAY_DIFFERENT)
+                     && run.replay.first_different
+                         == (cases[i].equal ? 0U : 3U)), "margin", i);
+    }
+    for (size_t i = 0U; i < 3U; ++i) {
+        start_compare();
+        run.samples[2].has_margin = (bool)(i != 0U);
+        earlier.samples[2].has_margin = (bool)(i != 1U);
+        run.samples[2].margin.unit = i == 2U ? CP_UNIT_A : CP_UNIT_V;
+        cp_vary_compare(&earlier, &run);
+        check((bool)(run.replay.state == CP_VARY_REPLAY_DIFFERENT
+                     && run.replay.first_different == 3U), "margin", 10U + i);
+    }
+}
+
 /* The largest difference: 7 uV of V and mV, and then 20 uV of V. */
 static void test_largest_difference(void)
 {
@@ -1338,6 +1394,8 @@ int main(void)
     test_refused_lengths();
     test_each_byte();
     test_identity();
+    test_columns();
+    test_margin();
     test_compare();
     test_largest_difference();
     if (failures > 0) {
