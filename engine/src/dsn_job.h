@@ -69,13 +69,15 @@ typedef struct {
 /* A pad with copper. All its shapes are one piece for the connections. On each
  * layer with copper of the pad, the position must be in one of the shapes. net
  * is CP_BOARD_NONE for a pad without a net. clearance is for a pad that needs more
- * than its net class, and 0 for all others. */
+ * than its net class, and 0 for all others. A pad with no_zone is not connected by
+ * the zones that it touches. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
     uint32_t first_copper;
     uint32_t copper_count;
     int32_t clearance;
+    bool no_zone;
 } CpDsnPad;
 
 /* The copper of a pad on the layers of the set, in its place on the board. */

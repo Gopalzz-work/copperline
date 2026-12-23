@@ -617,7 +617,7 @@ static void add_item(Check *check, const CpSesItem *item)
 static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSesItem item = {{{0, 0}, {0, 0}}, layers, {NULL, 0U, 0.0, false, false},
-                      kind, net, 0U, 0U, false};
+                      kind, net, 0U, 0U, false, false};
     return item;
 }
 
@@ -631,6 +631,7 @@ static void add_pads(Check *check)
             const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
             CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
             item.shape = shape_of(job, &copper->shape);
+            item.no_zone = pad->no_zone;
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
         }
@@ -746,6 +747,9 @@ static uint32_t root_of(CpSesItem *items, uint32_t index)
 static bool can_touch(const Check *check, const CpSesItem *left, const CpSesItem *right)
 {
     bool zone = (bool)(left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE);
+    if (zone && (left->no_zone || right->no_zone)) {
+        return false;
+    }
     return (bool)(zone == check->zones && left->box.min.y <= right->box.max.y
                   && right->box.min.y <= left->box.max.y
                   && cp_dsn_layers_overlap(&left->layers, &right->layers));

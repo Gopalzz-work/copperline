@@ -72,8 +72,9 @@ bool cp_dsn_rules_read(CpDsnRules *rules, const char *json, size_t len,
 
 /* The values of a net: the values of its classes, but not less than the board
  * minimums. An empty name is copper without a net. The function refuses a
- * pattern that it cannot read in the same way as KiCad. */
+ * pattern that it cannot read in the same way as KiCad. steps is the work that is
+ * left for all nets of a board. The function refuses the project when it is 0. */
 bool cp_dsn_rules_net(const CpDsnRules *rules, const char *net,
-                      CpDsnNetRule *rule, CpError *error);
+                      CpDsnNetRule *rule, uint64_t *steps, CpError *error);
 
 #endif

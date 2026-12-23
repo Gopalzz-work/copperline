@@ -26,6 +26,8 @@ typedef struct {
     uint32_t parent;
     uint32_t line;
     bool seen;
+    /* Zones do not connect this pad. */
+    bool no_zone;
 } CpSesItem;
 
 /* Working memory of the check, owned by the caller. items and order need one

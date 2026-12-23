@@ -16,7 +16,7 @@
  *     cp_dsn_board_job(&index, &rules, &request, &memory, &board, &error)
  *
  * The job is accepted by cp_dsn_job_check. Its drop_outside is true: the caller
- * can set it to false to refuse a session with copper over the edge. It never
+ * can set it to false to refuse a session with copper over the edge. The job never
  * permits copper that the board or the net classes forbid, but it can forbid
  * more. It does not know the custom rules (.kicad_dru), the layer "Margin", the
  * openings of the solder mask and the distance between two new holes. Thus
@@ -69,15 +69,15 @@ typedef struct {
     /* The drill of each via type of the job, for the new vias. */
     const int32_t *drills;
     uint32_t routed_nets;
-    /* Copper zones that are not in the job. The router then connects their pads
-     * with tracks. */
+    /* Copper zones that are not in the job, such as a zone that does not connect its
+     * pads. The router then connects them with tracks. */
     uint32_t left_out_zones;
     size_t memory_used;
 } CpDsnBoard;
 
 /* On an error, the board has no valid job. The function refuses a board that it
- * cannot describe completely: no closed outline, or copper on a routed layer
- * that the index cannot measure. */
+ * cannot describe completely: no closed outline, or copper on any layer that the
+ * index cannot measure. It also refuses a board that needs too much work. */
 bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
                       const CpDsnBoardRequest *request, const CpDsnMemory *memory,
                       CpDsnBoard *board, CpError *error);

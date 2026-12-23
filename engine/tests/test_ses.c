@@ -636,7 +636,7 @@ static void test_row(void)
     for (uint32_t i = 0U; i < (uint32_t)JOB_PADS; ++i) {
         CpBoardPoint at = {MM(4) + (int32_t)i * MM(3), MM(2)};
         CpDsnCopper disc = {{{1U, 0U}}, {COUNT_OF(job_points) + i, 1U, MM(1), false}};
-        CpDsnPad pad = {2U, at, i, 1U, 0};
+        CpDsnPad pad = {2U, at, i, 1U, 0, false};
         more_points[COUNT_OF(job_points) + i] = at;
         copper[i] = disc;
         pads[i] = pad;

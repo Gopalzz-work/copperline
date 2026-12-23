@@ -11,6 +11,7 @@
 
 static CpDsnRules rules;
 static CpError error;
+static uint64_t steps = UINT64_MAX;
 static int failures;
 
 static void check(bool ok, const char *label)
@@ -58,7 +59,7 @@ static const Match MATCHES[] = {
     {"^A", "AB", NO}, {"A|", "B", UNKNOWN},
     /* These are not expressions, so that only the wildcards count. */
     {"+3V3", "+3V3", YES}, {"+3V3", "3V3", NO}, {"A)", "A)", YES}, {"A)", "A", NO},
-    {"(A", "(A", YES}, {"(A", "A", NO}, {"[A", "A", NO}, {"[C-A]", "B", NO}, {"A\\", "A", NO},
+    {"(A", "(A", YES}, {"(A", "A", NO}, {"[A", "A", NO}, {"[C-A]", "B", NO}, 
     /* A list of names in braces. */
     {"A{slash}B", "slash", YES}, {"A{}", "A", NO},
     {"~{RESET}", "~{RESET}", YES}, {"~{RESET}", "RESET", NO}, {"A{B}", "B", YES},
@@ -71,6 +72,8 @@ static const Match MATCHES[] = {
     {"(*A)", "A", UNKNOWN}, {"A\\\xC3\x84", "A", UNKNOWN},
     {"A|B", "A", UNKNOWN}, {"A\\sB", "A B", UNKNOWN}, {"A\\1", "A", UNKNOWN},
     {"(?:A)", "A", UNKNOWN}, {"A^B", "A", UNKNOWN}, {"A$B", "A", UNKNOWN},
+    {"VCC\\$", "VCC$", UNKNOWN}, {"A\\", "A$", UNKNOWN}, {"A\\", "A\\", YES},
+    {"A\\\\\\", "A$", UNKNOWN}, {"A\\\\", "A\\", YES}, {"A\\\\$", "A\\", YES},
     {"A.++", "AB", UNKNOWN}, {"[\\d]", "1", UNKNOWN}, {"A{\"B\"}", "B", UNKNOWN}
 };
 
@@ -78,7 +81,7 @@ static void test_matches(void)
 {
     for (size_t i = 0U; i < sizeof MATCHES / sizeof MATCHES[0]; ++i) {
         const Match *one = &MATCHES[i];
-        CpDsnMatch match = cp_dsn_match(one->pattern, one->name);
+        CpDsnMatch match = cp_dsn_match(one->pattern, one->name, &steps);
         if (match != one->match) {
             (void)printf("FAIL %s for %s gives %d\n", one->pattern, one->name, (int)match);
             ++failures;
@@ -87,19 +90,19 @@ static void test_matches(void)
     /* The limits. */
     static char longest[CP_DSN_PATTERN_CAP + 1];
     memset(longest, 'A', sizeof longest - 1U);
-    check(cp_dsn_match(longest, "A") == UNKNOWN, "a pattern that is too long");
+    check(cp_dsn_match(longest, "A", &steps) == UNKNOWN, "a pattern that is too long");
     longest[CP_DSN_PATTERN_CAP - 1] = '\0';
-    check(cp_dsn_match(longest, longest) == YES, "the longest pattern");
+    check(cp_dsn_match(longest, longest, &steps) == YES, "the longest pattern");
     memset(longest, '(', 40U);
     memset(longest + 40, ')', 40U);
     longest[80] = '\0';
-    check(cp_dsn_match(longest, "A") == UNKNOWN, "too many groups");
+    check(cp_dsn_match(longest, "A", &steps) == UNKNOWN, "too many groups");
     /* A choice needs more states than the other signs. */
     memset(longest, '|', (size_t)CP_DSN_PATTERN_CAP - 1U);
     longest[0] = '(';
     longest[CP_DSN_PATTERN_CAP - 2] = ')';
     longest[CP_DSN_PATTERN_CAP - 1] = '\0';
-    check(cp_dsn_match(longest, "A") == UNKNOWN, "too many states");
+    check(cp_dsn_match(longest, "A", &steps) == UNKNOWN, "too many states");
 }
 
 /* ---- Project files ----------------------------------------------------- */
@@ -122,7 +125,7 @@ static void expect_net(const char *net, int32_t clearance, int32_t width, int32_
                        int32_t drill)
 {
     CpDsnNetRule rule = {0, 0, 0, 0};
-    bool ok = cp_dsn_rules_net(&rules, net, &rule, &error);
+    bool ok = cp_dsn_rules_net(&rules, net, &rule, &steps, &error);
     if (!ok || rule.clearance != clearance || rule.track_width != width
         || rule.via_size != size || rule.via_drill != drill) {
         (void)printf("FAIL net %s: %d %d %d %d\n", net, (int)rule.clearance,
@@ -181,10 +184,10 @@ static void test_classes(void)
     expect_net("M{slash}K", 500000, 600000, 800000, 400000);
     expect_net("N{}", 200000, 250000, 800000, 400000);
     CpDsnNetRule rule;
-    check((bool)(!cp_dsn_rules_net(&rules, "N[0..3]", &rule, &error)
+    check((bool)(!cp_dsn_rules_net(&rules, "N[0..3]", &rule, &steps, &error)
                  && cp_text_is(error.reason, "unsupported_net_pattern")), "a bus");
     check((bool)(read_text(PROJECT("4", DEFAULT("9"), PATTERNS(PATTERN("A", "x{2,}")), ""))
-                 && !cp_dsn_rules_net(&rules, "xx", &rule, &error)
+                 && !cp_dsn_rules_net(&rules, "xx", &rule, &steps, &error)
                  && cp_text_is(error.reason, "unsupported_net_pattern")), "a counted pattern");
 }
 
@@ -344,6 +347,39 @@ static void test_limits(void)
                  && cp_text_is(error.reason, "limit_exceeded")), "too much text");
 }
 
+/* Many patterns for a net need too much work, and then the project is refused. */
+static void test_work(void)
+{
+    CpDsnNetRule rule;
+    uint64_t left = 1000000U;
+    check(read_large(1U, 2000U, 60U), "many patterns");
+    check((bool)(cp_dsn_rules_net(&rules, "n", &rule, &left, &error) && left < 900000U
+                 && left > 0U), "the work for a net");
+    uint64_t used = 1000000U - left;
+    left = used;
+    check((bool)(!cp_dsn_rules_net(&rules, "n", &rule, &left, &error) && left == 0U
+                 && cp_text_is(error.reason, "limit_exceeded")), "too much work");
+    left = used + 1U;
+    check((bool)(cp_dsn_rules_net(&rules, "n", &rule, &left, &error) && left == 1U),
+          "sufficient work");
+    /* Also in the middle of a name or an expression. */
+    static const Match slow[] = {
+        {"*AAB", "AAAAAAAAAAAAAAAAAAAA", NO}, {"(A|A)*B", "AAAAAAAAAAAAAAAAAAAA", NO},
+        {"[A-Z][A-Z]+", "AAAAAAAAAAAAAAAAAAAA", YES}, {"A*A", "AAAAAAAAAAAAAAAAAAAA", YES}
+    };
+    for (size_t i = 0U; i < sizeof slow / sizeof slow[0]; ++i) {
+        left = 100000U;
+        check(cp_dsn_match(slow[i].pattern, slow[i].name, &left) == slow[i].match,
+              slow[i].pattern);
+        used = 100000U - left;
+        for (uint64_t given = 1U; given <= used; ++given) {
+            left = given;
+            CpDsnMatch match = cp_dsn_match(slow[i].pattern, slow[i].name, &left);
+            check((bool)(match == UNKNOWN && left == 0U), slow[i].name);
+        }
+    }
+}
+
 int main(void)
 {
     test_matches();
@@ -352,6 +388,7 @@ int main(void)
     test_minimums();
     test_bad_files();
     test_limits();
+    test_work();
     (void)printf("%s: %d failures\n", failures == 0 ? "PASS" : "FAIL", failures);
     return failures == 0 ? 0 : 1;
 }

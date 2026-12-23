@@ -65,6 +65,7 @@ typedef struct {
     Part item;
     bool has_item;
     CpDsnMatch problem;
+    uint64_t *steps;
 } Expression;
 
 typedef struct {
@@ -94,9 +95,17 @@ static size_t next_character(const char *text, size_t left, uint32_t *code)
     return used;
 }
 
+/* Use some of the work that is left. */
+static bool spend(uint64_t *steps, size_t count)
+{
+    bool enough = (bool)(count < *steps);
+    *steps = enough ? *steps - count : 0U;
+    return enough;
+}
+
 /* ---- Text with the wildcards * and ? ----------------------------------- */
 
-static bool wildcard_match(const char *pattern, const char *name)
+static bool wildcard_match(const char *pattern, const char *name, uint64_t *steps)
 {
     size_t pattern_len = strlen(pattern);
     size_t name_len = strlen(name);
@@ -106,7 +115,7 @@ static bool wildcard_match(const char *pattern, const char *name)
     size_t retry = 0U;
     bool has_star = false;
     /* Each step moves n or retry, and retry never moves back. */
-    while (n < name_len) {
+    while (n < name_len && spend(steps, 1U)) {
         uint32_t want = 0U;
         uint32_t have = 0U;
         size_t used = next_character(&name[n], name_len - n, &have);
@@ -131,7 +140,7 @@ static bool wildcard_match(const char *pattern, const char *name)
     while (p < pattern_len && pattern[p] == '*') {
         p++;
     }
-    return (bool)(p == pattern_len);
+    return (bool)(n >= name_len && p == pattern_len);
 }
 
 /* ---- Regular expression ------------------------------------------------ */
@@ -325,6 +334,7 @@ static void read_class(Expression *work)
 static bool in_class(const Expression *work, size_t start, uint32_t character) // NOLINT(bugprone-easily-swappable-parameters)
 {
     size_t end = class_end(work, start);
+    (void)spend(work->steps, end - start);
     bool other = (bool)(work->pattern[start + 1U] == '^');
     size_t at = start + (other ? 2U : 1U);
     bool found = false;
@@ -512,7 +522,7 @@ static bool run_expression(const Expression *work, const char *name)
     clear_set(&sets[0]);
     put_state(&sets[0], 0);
     follow(work, &sets[0]);
-    for (size_t at = 0U; at < len;) {
+    for (size_t at = 0U; at < len && spend(work->steps, sets[now].count + 1U);) {
         uint32_t character = 0U;
         at += next_character(&name[at], len - at, &character);
         step_over(work, &sets[now], character, &sets[1U - now]);
@@ -596,7 +606,17 @@ CpDsnMatch cp_dsn_bus_member(const char *text, char member[CP_DSN_PATTERN_CAP])
 
 /* ---- Complete match ---------------------------------------------------- */
 
-static CpDsnMatch match_expression(const char *pattern, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+/* Has the text a backslash before this position that is a sign of its own? */
+static bool is_escaped(const char *text, size_t at)
+{
+    size_t count = 0U;
+    while (count < at && text[at - count - 1U] == '\\') {
+        count++;
+    }
+    return (bool)(count % 2U == 1U);
+}
+
+static CpDsnMatch match_expression(const char *pattern, const char *name, uint64_t *steps) // NOLINT(bugprone-easily-swappable-parameters)
 {
     /* The structure is small enough for the stack. */
     Expression work;
@@ -606,14 +626,24 @@ static CpDsnMatch match_expression(const char *pattern, const char *name) // NOL
     work.depth = 0U;
     work.has_item = false;
     work.problem = CP_DSN_MATCH_YES;
+    work.steps = steps;
+    /* KiCad then puts its $ after the backslash, or it adds none. */
+    if (is_escaped(pattern, work.len)
+        || (pattern[work.len - 1U] == '$' && is_escaped(pattern, work.len - 1U))) {
+        return CP_DSN_MATCH_UNKNOWN;
+    }
     read_expression(&work);
     if (work.problem != CP_DSN_MATCH_YES) {
         return work.problem;
     }
-    return run_expression(&work, name) ? CP_DSN_MATCH_YES : CP_DSN_MATCH_NO;
+    bool found = run_expression(&work, name);
+    if (*steps == 0U) {
+        return CP_DSN_MATCH_UNKNOWN;
+    }
+    return found ? CP_DSN_MATCH_YES : CP_DSN_MATCH_NO;
 }
 
-CpDsnMatch cp_dsn_match(const char *pattern, const char *name)
+CpDsnMatch cp_dsn_match(const char *pattern, const char *name, uint64_t *steps)
 {
     char member[CP_DSN_PATTERN_CAP];
     CpDsnMatch bus = cp_dsn_bus_member(pattern, member);
@@ -627,11 +657,17 @@ CpDsnMatch cp_dsn_match(const char *pattern, const char *name)
     if (pattern[0] == '\0') {
         return CP_DSN_MATCH_NO;
     }
-    if (wildcard_match(pattern, name)) {
+    if (!spend(steps, 1U + strlen(pattern) + strlen(name))) {
+        return CP_DSN_MATCH_UNKNOWN;
+    }
+    if (wildcard_match(pattern, name, steps)) {
         return CP_DSN_MATCH_YES;
+    }
+    if (*steps == 0U) {
+        return CP_DSN_MATCH_UNKNOWN;
     }
     if (strpbrk(pattern, ".*+?^${}()|[]/\\") == NULL) {
         return CP_DSN_MATCH_NO;
     }
-    return match_expression(pattern, name);
+    return match_expression(pattern, name, steps);
 }

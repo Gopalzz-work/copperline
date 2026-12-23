@@ -1,8 +1,6 @@
 #include "dsn_build.h"
-#include "board_number.h"
 
 #include <math.h>
-#include <string.h>
 
 enum {
     CURVE_PARTS = 128
@@ -36,49 +34,6 @@ void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record)
         }
     }
     list->count++;
-}
-
-/* ---- Values that the index does not have -------------------------------- */
-
-/* Is the text at this place a clearance value? */
-static bool clearance_at(const char *text, uint32_t at, uint32_t end) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    static const char word[] = "(clearance ";
-    return (bool)(end - at > sizeof word && memcmp(&text[at], word, sizeof word - 1U) == 0);
-}
-
-/* Read the number up to the closing bracket. */
-static bool read_clearance(const char *text, uint32_t at, uint32_t end, int32_t *clearance) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    uint32_t first = at + (uint32_t)sizeof "(clearance " - 1U;
-    uint32_t last = first;
-    while (last < end && text[last] != ')') {
-        ++last;
-    }
-    return cp_board_length_nm(&text[first], (size_t)last - first, clearance);
-}
-
-bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
-                          int32_t *clearance)
-{
-    const char *text = build->index->text;
-    uint32_t depth = 0U;
-    bool quoted = false;
-    for (uint32_t i = source->start; i < source->end; ++i) {
-        if (quoted) {
-            quoted = (bool)(text[i] != '"');
-            i += text[i] == '\\' ? 1U : 0U;
-        } else if (text[i] == '"') {
-            quoted = true;
-        } else if (text[i] == ')') {
-            depth -= depth > 0U ? 1U : 0U;
-        } else if (depth == 1U && clearance_at(text, i, source->end)) {
-            return read_clearance(text, i, source->end, clearance);
-        } else {
-            depth += text[i] == '(' ? 1U : 0U;
-        }
-    }
-    return false;
 }
 
 /* ---- Lines with arcs --------------------------------------------------- */
@@ -162,6 +117,25 @@ bool cp_dsn_refuse(const CpDsnBuild *build, const char *reason, const char *mess
     return false;
 }
 
+bool cp_dsn_spend(CpDsnBuild *build, uint64_t steps)
+{
+    bool enough = (bool)(steps < build->steps);
+    build->steps = enough ? build->steps - steps : 0U;
+    return enough;
+}
+
+bool cp_dsn_too_complex(const CpDsnBuild *build)
+{
+    return cp_dsn_refuse(build, "limit_exceeded",
+                         "The board or its net classes are too complex for the router job.");
+}
+
+int32_t cp_dsn_net_clearance(const CpDsnBuild *build, uint32_t net)
+{
+    return build->rules[net < build->index->net_count ? net : build->index->net_count]
+        .clearance;
+}
+
 CpBoardLayerSet cp_dsn_all_layers(const CpDsnBuild *build)
 {
     CpBoardLayerSet all = {{((uint64_t)1U << build->index->copper_count) - 1U, 0U}};
@@ -193,7 +167,9 @@ void cp_dsn_path_arc(CpDsnBuild *build, const CpBoardPoint arc[3])
     Circle circle;
     build->has_arcs = true;
     cp_dsn_path_line(build, arc[0]);
-    if (find_circle(arc, &circle)) {
+    /* A job with so many points is refused, so make no more of them. */
+    bool full = (bool)(build->lists[CP_DSN_LIST_POINTS].count > (uint32_t)CP_DSN_DRAFT_POINTS);
+    if (!full && find_circle(arc, &circle)) {
         uint32_t parts = arc_parts(&circle);
         for (uint32_t i = 1U; i < parts; ++i) {
             double angle = circle.start + circle.sweep * ((double)i / (double)parts);

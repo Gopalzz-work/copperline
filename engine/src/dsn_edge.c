@@ -5,15 +5,15 @@
  * layer "Edge.Cuts" when their ends are near each other. */
 
 enum {
-    JOIN_NM = 10000,
-    /* The time grows with the square of this number. */
-    MAX_EDGES = 16384
+    JOIN_NM = 10000
 };
 
+/* shapes has the records of the lines in file order. A line that is used becomes
+ * CP_BOARD_NONE. */
 typedef struct {
     CpDsnBuild *build;
-    CpBoardLayer layer;
-    unsigned char *used;
+    uint32_t *shapes;
+    uint32_t count;
 } Edges;
 
 /* The ends of a line, arc or curve. */
@@ -40,16 +40,18 @@ static bool is_open_shape(const CpBoardShape *shape)
 /* Find the free line with the nearest end. */
 static uint32_t next_edge(const Edges *edges, CpBoardPoint from, bool *reverse)
 {
-    const CpBoardIndex *index = edges->build->index;
     double best = (double)JOIN_NM * (double)JOIN_NM;
     uint32_t found = CP_BOARD_NONE;
-    for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
-        if (edges->used[i] != 0U || index->shapes[i].layer != edges->layer
-            || !is_open_shape(&index->shapes[i])) {
+    if (!cp_dsn_spend(edges->build, edges->count)) {
+        return found;
+    }
+    for (uint32_t i = 0U; i < edges->count; ++i) {
+        uint32_t shape = edges->shapes[i];
+        if (shape == CP_BOARD_NONE || !is_open_shape(&edges->build->index->shapes[shape])) {
             continue;
         }
-        double start = square(from, end_of(edges, i, false));
-        double end = square(from, end_of(edges, i, true));
+        double start = square(from, end_of(edges, shape, false));
+        double end = square(from, end_of(edges, shape, true));
         double nearest = start <= end ? start : end;
         if (nearest < best || (nearest <= best && found == CP_BOARD_NONE)) {
             best = nearest;
@@ -91,16 +93,17 @@ static bool put_contour(CpDsnBuild *build)
 /* Follow the lines from this one until it is a closed line. */
 static bool follow_edges(const Edges *edges, uint32_t first)
 {
-    CpBoardPoint start = end_of(edges, first, false);
-    uint32_t shape = first;
+    CpBoardPoint start = end_of(edges, edges->shapes[first], false);
+    uint32_t next = first;
     bool reverse = false;
     cp_dsn_path_start(edges->build, start);
     CpBoardPoint at = start;
-    while (shape != CP_BOARD_NONE) {
-        edges->used[shape] = 1U;
+    while (next != CP_BOARD_NONE) {
+        uint32_t shape = edges->shapes[next];
+        edges->shapes[next] = CP_BOARD_NONE;
         add_edge(edges, shape, reverse);
         at = end_of(edges, shape, (bool)!reverse);
-        shape = next_edge(edges, at, &reverse);
+        next = next_edge(edges, at, &reverse);
     }
     if (square(at, start) > (double)JOIN_NM * (double)JOIN_NM) {
         return false;
@@ -110,29 +113,32 @@ static bool follow_edges(const Edges *edges, uint32_t first)
     return put_contour(edges->build);
 }
 
-static bool all_closed(const Edges *edges)
+static uint32_t list_edges(CpDsnBuild *build, CpBoardLayer layer)
 {
-    const CpBoardIndex *index = edges->build->index;
+    const CpBoardIndex *index = build->index;
     uint32_t count = 0U;
     for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
-        const CpBoardShape *shape = &index->shapes[i];
-        edges->used[i] = 0U;
-        count += shape->layer == edges->layer ? 1U : 0U;
+        if (index->shapes[i].layer == layer) {
+            build->edges[count++] = i;
+        }
     }
-    if (count > (uint32_t)MAX_EDGES) {
-        return false;
-    }
-    for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
-        const CpBoardShape *shape = &index->shapes[i];
-        if (shape->layer != edges->layer || edges->used[i] != 0U) {
+    return count;
+}
+
+static bool all_closed(const Edges *edges)
+{
+    for (uint32_t i = 0U; i < edges->count; ++i) {
+        if (edges->shapes[i] == CP_BOARD_NONE) {
             continue;
         }
+        const CpBoardShape *shape = &edges->build->index->shapes[edges->shapes[i]];
         bool closed = false;
         if (is_open_shape(shape)) {
             closed = follow_edges(edges, i);
         } else {
             CpBoardShape line = *shape;
             line.fill = CP_BOARD_FILL_NONE;
+            edges->shapes[i] = CP_BOARD_NONE;
             closed = (bool)(cp_dsn_graphic_path(edges->build, &line)
                             && put_contour(edges->build));
         }
@@ -171,6 +177,7 @@ static uint32_t leftmost(const CpDsnContour *contours, uint32_t count,
     return best;
 }
 
+/* A hole must be complete in the outer line. */
 static bool is_inside(const CpDsnContour *hole, const CpDsnContour *outer,
                       const CpBoardPoint *points)
 {
@@ -198,6 +205,10 @@ static bool find_outer(CpDsnBuild *build)
         return false;
     }
     contours[outer].hole = false;
+    /* Each point of a hole is compared with each side of the outer line. */
+    if (!cp_dsn_spend(build, (uint64_t)contours[outer].point_count * list->count)) {
+        return false;
+    }
     for (uint32_t i = 0U; i < count; ++i) {
         if (i != outer && !is_inside(&contours[i], &contours[outer], points)) {
             return false;
@@ -209,11 +220,12 @@ static bool find_outer(CpDsnBuild *build)
 bool cp_dsn_edges(CpDsnBuild *build)
 {
     CpBoardLayer layer = cp_board_layer_find(build->index, "Edge.Cuts");
-    const Edges edges = {build, layer, build->used_shapes};
-    if (layer == CP_BOARD_NO_LAYER || !all_closed(&edges)
-        || build->lists[CP_DSN_LIST_CONTOURS].count == 0U || !find_outer(build)) {
-        return cp_dsn_refuse(build, "invalid_route_outline",
-                             "The router needs a board with one closed outline.");
+    const Edges edges = {build, build->edges, list_edges(build, layer)};
+    bool found = (bool)(layer != CP_BOARD_NO_LAYER && edges.count > 0U && all_closed(&edges)
+                        && find_outer(build));
+    if (build->steps == 0U) {
+        return cp_dsn_too_complex(build);
     }
-    return true;
+    return found || cp_dsn_refuse(build, "invalid_route_outline",
+                                  "The router needs a board with one closed outline.");
 }
