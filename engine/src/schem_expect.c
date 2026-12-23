@@ -257,12 +257,24 @@ static bool add_pins(const Expect *x)
 
 /* A new project of KiCad 10 does not use these rules. The file of the
  * expectation shows them, so a review sees them. */
+static const char *const default_ignored[] = {"footprint_filter",
+    "four_way_junction", "simulation_model_issue", "single_global_label"};
+
+enum { DEFAULT_IGNORED = sizeof default_ignored / sizeof default_ignored[0] };
+
+bool cp_schem_default_ignored(const char *rule)
+{
+    bool found = false;
+    for (size_t i = 0U; i < (size_t)DEFAULT_IGNORED; ++i) {
+        found = (bool)(found || cp_text_is(rule, default_ignored[i]));
+    }
+    return found;
+}
+
 static bool add_ignored(CpSnapshot *s)
 {
-    static const char *const rules[] = {"footprint_filter",
-        "four_way_junction", "simulation_model_issue", "single_global_label"};
-    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
-        if (!cp_snap_add_ignored(s, rules[i])) {
+    for (size_t i = 0U; i < (size_t)DEFAULT_IGNORED; ++i) {
+        if (!cp_snap_add_ignored(s, default_ignored[i])) {
             return false;
         }
     }
