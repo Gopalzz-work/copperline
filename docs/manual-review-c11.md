@@ -180,6 +180,27 @@ This section records the additions of ticket #16. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with both, clang-tidy and Cppcheck with zero findings, the 25-mode `fuzz_replay`, a libFuzzer run of one minute for each of the four new modes, and 23 deliberate errors in the guards of the check, each found by a test.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
 
+## Ticket #17 inventory and evidence
+
+This section records the additions of ticket #17. It does not claim approval.
+
+| Item | Inventory after ticket #17 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 122 | 89 before ticket #17 plus 33: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 11 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
+| Headers | 84 | 68 before ticket #17 plus 16. |
+| Owned static and coverage sources | 121 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** a preview copies the project with `roundtrip` and compares it with the readers of `check`. `eval` and `upgrade` use one preview directory (`preview_files.c`), one binding (`preview_binding.c`) and one quoting of a command (`command_text.c`). Only `project_tx.c` writes to a project.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,030 MB of zero storage. The system gives memory only for the pages that a run uses. The three commands use the one work storage of `check`.
+- **Stack:** the largest frame of the new sources has 12288 bytes, in `preview_binding.c` (GCC 13.3.0, `-O3 -fstack-usage`). No frame of the engine is above 16384 bytes. MSVC was not measured.
+- **OS calls:** they are only in `platform/`. `project_tx.c` moves files through pinned directory handles, and no move replaces a file.
+- **SHA-256:** `sha256.c` is tested with published values, also with one million bytes in parts. It finds changes. It does not show who confirmed a preview.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds stops and failures for the transaction and the upgrade. The installed program does not have them.
+- **Accepted risk:** the lock check finds a KiCad editor that has the project open at the start of a change, but it does not prevent a later start. Windows has no flush for the names in a directory. A board in a project is copied, and its content is not compared.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
+- `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
