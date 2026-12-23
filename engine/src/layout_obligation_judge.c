@@ -53,13 +53,19 @@ static void add_bounds(CpOblChoice *choice, CpOblSourceKind source,
     }
 }
 
-static bool equal_limits(const CpOblLimit *left, const CpOblLimit *right)
+/* A minimum and a maximum of two sources are no contradiction, but the minimum
+ * must not be above the maximum. */
+static bool bounds_differ(const CpOblLimit *left, const CpOblLimit *right)
 {
-    return (bool)(left->scale == right->scale
-                  && left->has_min == right->has_min
-                  && left->has_max == right->has_max
-                  && (!left->has_min || left->min == right->min)
-                  && (!left->has_max || left->max == right->max));
+    return (bool)(left->scale != right->scale
+                  || (left->has_min && right->has_min
+                      && left->min != right->min)
+                  || (left->has_max && right->has_max
+                      && left->max != right->max)
+                  || (left->has_min && right->has_max
+                      && left->min > right->max)
+                  || (left->has_max && right->has_min
+                      && left->max < right->min));
 }
 
 static CpOblView *add_view(CpOblChoice *choice, CpOblSourceKind source,
@@ -103,10 +109,11 @@ static void add_profile(const CpLayoutProfile *profile,
         if (added != NULL) {
             added->statement = view->statement;
         }
-        /* The profile has another opinion without a number, such as "separate
-         * planes". */
+        /* Two opinions of the profile of which one has no number, such as
+         * "separate planes". */
         choice->disagree = (bool)(choice->disagree
-                                  || (!view->has_limit && i != rule->chosen));
+            || (i != rule->chosen && (!view->has_limit
+                || !rule->views[rule->chosen].has_limit)));
         if (used) {
             choice->reason = rule->reason;
         }
@@ -172,23 +179,19 @@ bool cp_obl_choice_profile(const CpOblChoice *choice)
 static bool views_disagree(const CpOblChoice *choice,
                            const CpOblBoardFacts *board)
 {
-    CpOblLimit first;
-    CpOblLimit other;
-    const CpOblView *base = NULL;
+    CpOblLimit limits[CP_OBL_VIEWS_MAX];
+    size_t count = 0U;
     for (size_t i = 0U; i < choice->view_count; ++i) {
-        const CpOblView *view = &choice->views[i];
-        if (!view->has_limit) {
+        if (!choice->views[i].has_limit) {
             continue;
         }
-        if (base == NULL) {
-            base = view;
-            (void)absolute(&base->limit, board, &first);
-            continue;
+        (void)absolute(&choice->views[i].limit, board, &limits[count]);
+        for (size_t k = 0U; k < count; ++k) {
+            if (bounds_differ(&limits[k], &limits[count])) {
+                return true;
+            }
         }
-        (void)absolute(&view->limit, board, &other);
-        if (!equal_limits(&first, &other)) {
-            return true;
-        }
+        count++;
     }
     return false;
 }
@@ -622,7 +625,8 @@ void cp_obl_judge(const CpOblSet *set, const CpObligation *item,
     cp_zero_bytes(result, sizeof *result);
     result->number = item->number;
     result->change = set->change;
-    if (measured != NULL) {
+    /* No checker can measure what only a person can examine. */
+    if (measured != NULL && item->rule != CP_OBL_GENERAL_PERSON_CHECK) {
         result->measured = *measured;
     }
     result->board_hash = board_hash;

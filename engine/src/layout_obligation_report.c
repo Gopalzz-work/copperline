@@ -241,12 +241,15 @@ static void write_value(CpJsonWriter *w, const CpOblRule *rule,
 }
 
 static void write_measurement(CpJsonWriter *w, const CpOblRule *rule,
-                              const CpOblResult *result)
+                              const CpOblResult *result, uint64_t basis)
 {
     const CpOblMeasurement *m = &result->measured;
     size_t verdict = (size_t)result->kicad;
+    /* The note and the edit of an old check do not apply to this board. */
+    bool old = (bool)(m->ran && (m->board_hash != result->board_hash
+                                 || m->basis != basis));
     write_value(w, rule, result);
-    if (m->ran) {
+    if (m->ran && !old) {
         cp_json_write_uint(w, "examined", (unsigned long long)m->examined);
         cp_json_write_uint(w, "skipped", (unsigned long long)m->skipped);
     }
@@ -258,8 +261,7 @@ static void write_measurement(CpJsonWriter *w, const CpOblRule *rule,
             verdict < sizeof kicad_verdicts / sizeof kicad_verdicts[0]
                 ? kicad_verdicts[verdict] : "");
     }
-    if (result->reason == CP_OBL_REASON_OTHER_BOARD
-        || result->reason == CP_OBL_REASON_OTHER_BASIS) {
+    if (old) {
         return;
     }
     if (m->none_found) {
@@ -358,7 +360,7 @@ void cp_obl_result_write(CpJsonWriter *w, const char *key, const CpOblSet *set,
     }
     cp_json_write_text(w, "statement", item->statement);
     cp_json_write_text(w, "match", item->match);
-    write_measurement(w, rule, result);
+    write_measurement(w, rule, result, cp_obl_basis(set, item));
     write_choice(w, rule, &result->choice);
     write_fit(w, &result->fit);
     write_question(w, set, item, rule, result->reason);

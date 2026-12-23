@@ -427,7 +427,7 @@ bool cp_obl_date_valid(const char *text)
 bool cp_obl_hash_read(const CpOblReader *r, int object, const char *key,
                       uint64_t *out)
 {
-    char text[32];
+    char text[32] = {0};
     char again[32];
     uint64_t hash = 0U;
     *out = 0U;

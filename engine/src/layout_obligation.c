@@ -33,7 +33,7 @@ void cp_obl_init(CpOblSet *set)
         set->missing = 0U;
         set->derived = 0U;
         set->deriving = false;
-        set->change = 0U;
+        set->change++; /* No old result counts for the new content. */
         set->adopted_hash = 0U;
         set->names_used = 0U;
         set->profile_id[0] = '\0';
@@ -395,6 +395,34 @@ static bool repeated_limit(const CpOblDraft *draft, bool keep)
     return repeated;
 }
 
+static size_t name_size(const char *name)
+{
+    size_t len = 0U;
+    while (name != NULL && len < (size_t)CP_OBL_NET_CAP && name[len] != '\0') {
+        len++;
+    }
+    return len + 1U;
+}
+
+static size_t names_size(const CpOblDraft *draft)
+{
+    size_t names = 0U;
+    for (size_t i = 0U; i < draft->object_count; ++i) {
+        names += name_size(draft->objects[i].name)
+            + name_size(draft->objects[i].path);
+    }
+    return names;
+}
+
+/* The writer needs at most three bytes for one byte of a name. With all other
+ * texts, the line of the file is then never too long for a load. */
+static bool names_fit(const CpOblDraft *draft, CpError *error)
+{
+    return names_size(draft) <= (size_t)CP_OBL_NAMES_EACH ? true
+        : refuse(error, "limit_exceeded",
+              "The names and the paths of the objects of one obligation have at most 65536 bytes.");
+}
+
 static bool draft_valid(const CpOblRule *rule, const CpOblDraft *draft,
                         CpError *error)
 {
@@ -426,7 +454,8 @@ static bool draft_valid(const CpOblRule *rule, const CpOblDraft *draft,
             return false;
         }
     }
-    return objects_valid(rule, draft, error);
+    return (bool)(objects_valid(rule, draft, error)
+                  && names_fit(draft, error));
 }
 
 /* Two inputs of one kind and origin would hide each other. */
@@ -455,23 +484,9 @@ static bool values_unique(const CpOblDraft *draft, bool keep, CpError *error)
               "The obligation has two inputs of the same kind from the same origin.");
 }
 
-static size_t name_size(const char *name)
-{
-    size_t len = 0U;
-    while (name != NULL && len < (size_t)CP_OBL_NET_CAP && name[len] != '\0') {
-        len++;
-    }
-    return len + 1U;
-}
-
 static bool has_room(const CpOblSet *set, const CpOblDraft *draft,
                      CpError *error)
 {
-    size_t names = 0U;
-    for (size_t i = 0U; i < draft->object_count; ++i) {
-        names += name_size(draft->objects[i].name)
-            + name_size(draft->objects[i].path);
-    }
     return set->count < (size_t)CP_OBL_MAX_OBLIGATIONS
             && set->next < (uint32_t)CP_OBL_NUMBER_MAX
             && draft->object_count
@@ -480,7 +495,7 @@ static bool has_room(const CpOblSet *set, const CpOblDraft *draft,
                 <= (size_t)CP_OBL_MAX_LIMITS - set->limit_count
             && draft->input_count
                 <= (size_t)CP_OBL_MAX_INPUTS - set->input_count
-            && names <= sizeof set->names - set->names_used
+            && names_size(draft) <= sizeof set->names - set->names_used
         ? true
         : refuse(error, "limit_exceeded",
             "The project has the largest permitted number of obligations.");
@@ -518,7 +533,22 @@ static void content_changed(CpOblSet *set, const CpObligation *item)
     set->change++;
 }
 
-/* The current design says what the objects are. */
+/* An engineer decided for one design. The reasons, and the values of an agent,
+ * can depend on parts that the obligation does not name. */
+static void end_design(CpOblSet *set)
+{
+    set->derived = 0U;
+    set->change++;
+    for (size_t i = 0U; i < set->decision_count; ++i) {
+        CpOblDecision *decision = &set->decisions[i];
+        if (decision->kind != CP_OBL_DECISION_ADOPT) {
+            decision->proven = false;
+        }
+    }
+}
+
+/* Only a round says what the objects of the current design are. Another
+ * identity outside a round leaves the set without a design. */
 static bool put_identity(CpOblSet *set, const CpObligation *item,
                          // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
                          size_t index, uint64_t identity)
@@ -526,6 +556,9 @@ static bool put_identity(CpOblSet *set, const CpObligation *item,
     CpOblObject *object = &set->objects[item->first_object + index];
     bool changed = (bool)(object->identity != identity);
     object->identity = identity;
+    if (changed && !set->deriving && set->derived != 0U) {
+        end_design(set);
+    }
     return changed;
 }
 
@@ -929,20 +962,6 @@ static bool append(CpOblSet *set, const CpOblDraft *draft, bool keep,
     set->next++;
     set->change++;
     return true;
-}
-
-/* An engineer decided for one design. The reasons, and the values of an agent,
- * can depend on parts that the obligation does not name. */
-static void end_design(CpOblSet *set)
-{
-    set->derived = 0U;
-    set->change++;
-    for (size_t i = 0U; i < set->decision_count; ++i) {
-        CpOblDecision *decision = &set->decisions[i];
-        if (decision->kind != CP_OBL_DECISION_ADOPT) {
-            decision->proven = false;
-        }
-    }
 }
 
 /* A draft of the design outside a round leaves the set without a design. */
@@ -1439,6 +1458,12 @@ static bool is_removed(const CpOblSet *set, const CpOblDecision *decision)
     return (bool)(removal != NULL && removal->proven);
 }
 
+bool cp_obl_decision_open(const CpOblSet *set, const CpOblDecision *decision)
+{
+    return (bool)(!decision->proven && needs_engineer(set, decision)
+                  && !is_removed(set, decision));
+}
+
 size_t cp_obl_verify(CpOblSet *set, const CpLayoutProfile *profile,
                      const CpOblAuthority *authority)
 {
@@ -1455,11 +1480,7 @@ size_t cp_obl_verify(CpOblSet *set, const CpLayoutProfile *profile,
         }
     }
     for (size_t i = 0U; i < set->decision_count; ++i) {
-        const CpOblDecision *decision = &set->decisions[i];
-        if (!decision->proven && needs_engineer(set, decision)
-            && !is_removed(set, decision)) {
-            open++;
-        }
+        open += cp_obl_decision_open(set, &set->decisions[i]) ? 1U : 0U;
     }
     if (changed || adopted != set->adopted_hash) {
         set->adopted_hash = adopted;

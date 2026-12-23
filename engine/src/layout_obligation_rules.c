@@ -348,8 +348,8 @@ static const CpOblRule rules[CP_OBL_RULE_COUNT] = {
      "protection.ground_via_distance", CP_OBL_LENGTH, CP_OBL_BOUND_MAX,
      CP_OBL_FIT_BY_NONE, true, false, false, false,
      ROLE_GROUND, 0U,
-     "Distance along the copper from the ground pad of the "
-     "protection part to its ground via"},
+     "Distance along the copper from the ground pad of the protection "
+     "part to the nearest ground via"},
     {CP_OBL_PROTECTION_FILTER_COUPLING, CP_OBL_FAMILY_PROTECTION,
      "protection.filter_coupling", CP_OBL_COUNT, CP_OBL_BOUND_MAX,
      CP_OBL_FIT_BY_NONE, true, false, false, false,

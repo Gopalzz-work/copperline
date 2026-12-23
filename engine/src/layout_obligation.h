@@ -44,6 +44,7 @@ enum {
     CP_OBL_PIN_CAP = 24,
     CP_OBL_NET_CAP = 1024,
     CP_OBL_NAMES_CAP = 4194304,
+    CP_OBL_NAMES_EACH = 65536, /* The names and paths of one obligation. */
     CP_OBL_ID_CAP = 48,
     CP_OBL_PERSON_CAP = 128,
     CP_OBL_REASON_CAP = 512,
@@ -290,7 +291,8 @@ typedef enum {
      * length here and below is as KiCad measures it for its rule "length". Each
      * net of the obligation, but not a net with CP_OBL_ROLE_REFERENCE, is one
      * member of the group, so a length through a part in series is not
-     * added. */
+     * added. For this rule and each other one that compares nets, a checker
+     * that has only one net to compare sets incomplete. */
     CP_OBL_MATCHING_GROUP_SPREAD,
     /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
@@ -891,7 +893,9 @@ struct CpOblSet {
 
 struct CpLayoutProfile; /* See layout_profile.h. */
 
-/* Make an empty set. This is necessary before each other call. */
+/* Make an empty set. This is necessary before each other call. A new set must
+ * be zero before the first call, as static storage is: change continues, so
+ * that no result from before this call counts later. */
 void cp_obl_init(CpOblSet *set);
 
 /* Add one obligation. If the set has one with the same rule and objects, give
@@ -957,7 +961,8 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
 void cp_obl_derive_begin(CpOblSet *set);
 /* Give the current identities of the objects of one obligation, in the order of
  * cp_obl_object. count is CpObligation.object_count. A new identity ends the
- * proof of all decisions about the obligation. */
+ * proof of all decisions about the obligation. Outside a round, a new identity
+ * from this function or from a draft means that the set is not derived. */
 bool cp_obl_derive_identity(CpOblSet *set, uint32_t number,
                             const uint64_t *identities, size_t count,
                             CpError *error);
@@ -1199,7 +1204,8 @@ typedef struct {
  * value has its own field, so set each one that applies. A FAIL for something
  * absent or outside the limit comes before incomplete.
  *
- * A violation of KiCad gives FAIL, also when the native value is good. A clean
+ * A violation of KiCad gives FAIL, also when the native value is good, but not
+ * if object_missing says that KiCad could not examine the object. A clean
  * verdict is no value, and it does not change a native FAIL.
  *
  * fix is one JSON value: the edit that would help, ready to send, with its
@@ -1308,7 +1314,8 @@ typedef enum {
 } CpOblBlock;
 
 /* blocks has the number of items for each reason, and first the number of the
- * first obligation, or 0 if the reason is not about one. A mandatory obligation
+ * first obligation, or 0 if the reason is not about one. For a number without
+ * an obligation, it is the first of them. A mandatory obligation
  * that does not apply blocks until an engineer removes it, and one with an
  * object without an identity blocks until a round gives it. approvable means
  * that this check does not prevent an approval. It is never an approval. */

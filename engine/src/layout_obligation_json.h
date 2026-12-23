@@ -54,6 +54,8 @@ bool cp_obl_choice_profile(const CpOblChoice *choice);
 const CpOblDecision *cp_obl_decision(const CpOblSet *set,
                                      const CpObligation *item,
                                      CpOblDecisionKind kind);
+/* The decision needs the proof of an engineer and has none. */
+bool cp_obl_decision_open(const CpOblSet *set, const CpOblDecision *decision);
 /* True when the design gave the identity of each object. */
 bool cp_obl_objects_known(const CpOblSet *set, const CpObligation *item);
 const char *cp_obl_source_name(CpOblSourceKind source);

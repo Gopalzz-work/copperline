@@ -61,9 +61,7 @@
           "chosen": false,
           "source": "zheng-2019",
           "locator": "case number not recorded",
-          "statement": "Some circuits use 0.1 uF together with 1 nF. Their ratio is 100.",
-          "max": 100,
-          "unit": "ratio"
+          "statement": "Some circuits use 0.1 uF together with 1 nF."
         }
       ]
     },

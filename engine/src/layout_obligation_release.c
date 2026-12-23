@@ -3,6 +3,44 @@
 #include "layout_profile.h"
 #include "text.h"
 
+/* The first obligation with a decision that has no proof. */
+static uint32_t first_open(const CpOblSet *set)
+{
+    uint32_t first = 0U;
+    for (size_t i = 0U; i < set->decision_count; ++i) {
+        const CpOblDecision *decision = &set->decisions[i];
+        if (decision->number > 0U && cp_obl_decision_open(set, decision)
+            && (first == 0U || decision->number < first)) {
+            first = decision->number;
+        }
+    }
+    return first;
+}
+
+/* The first number without an obligation. */
+static uint32_t first_gap(const CpOblSet *set)
+{
+    size_t index = 0U;
+    while (index < set->count
+           && (size_t)set->items[index].number == index + 1U) {
+        index++;
+    }
+    return (uint32_t)(index + 1U);
+}
+
+/* The first active obligation after one number and before another, or 0. */
+static uint32_t first_active(const CpOblSet *set, uint32_t after,
+                             uint32_t before)
+{
+    size_t index = after == 0U ? 0U : cp_obl_find(set, after) + 1U;
+    for (; index < set->count && set->items[index].number < before; ++index) {
+        if (cp_obl_active(set, &set->items[index])) {
+            return set->items[index].number;
+        }
+    }
+    return 0U;
+}
+
 void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
                           const CpLayoutProfile *profile,
                           const CpOblAuthority *authority,
@@ -12,6 +50,7 @@ void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
     cp_zero_bytes(release, sizeof *release);
     release->blocks[CP_OBL_BLOCK_DECISION_UNPROVEN] =
         cp_obl_verify(set, profile, authority);
+    release->first[CP_OBL_BLOCK_DECISION_UNPROVEN] = first_open(set);
     release->blocks[CP_OBL_BLOCK_DECISION_MISSING] =
         authority != NULL && authority->has_all != NULL
             && authority->has_all(authority->context, set) ? 0U : 1U;
@@ -75,6 +114,10 @@ void cp_obl_release_add(CpOblRelease *release, const CpOblSet *set,
         return;
     }
     const CpObligation *item = &set->items[index];
+    if (release->first[CP_OBL_BLOCK_RESULT_MISSING] == 0U) {
+        release->first[CP_OBL_BLOCK_RESULT_MISSING] =
+            first_active(set, release->last, result->number);
+    }
     release->last = result->number;
     count_state(release, result->state, item->mandatory);
     if (item->dispute[0] != '\0') {
@@ -122,6 +165,13 @@ void cp_obl_release_end(CpOblRelease *release, const CpOblSet *set,
         active += cp_obl_active(set, &set->items[i]) ? 1U : 0U;
     }
     size_t checked = release->passed + release->failed;
+    if (set->change != release->change) {
+        release->first[CP_OBL_BLOCK_RESULT_MISSING] =
+            first_active(set, 0U, UINT32_MAX);
+    } else if (release->first[CP_OBL_BLOCK_RESULT_MISSING] == 0U) {
+        release->first[CP_OBL_BLOCK_RESULT_MISSING] =
+            first_active(set, release->last, UINT32_MAX);
+    }
     /* After a change of the set, no result is for the current obligations. */
     size_t added = set->change != release->change ? 0U
         : checked + release->waived + release->not_checked
@@ -131,6 +181,8 @@ void cp_obl_release_end(CpOblRelease *release, const CpOblSet *set,
         active > added ? active - added : 0U;
     release->blocks[CP_OBL_BLOCK_NOTHING_CHECKED] = checked == 0U ? 1U : 0U;
     release->blocks[CP_OBL_BLOCK_OBLIGATION_MISSING] = set->missing;
+    release->first[CP_OBL_BLOCK_OBLIGATION_MISSING] =
+        set->missing == 0U ? 0U : first_gap(set);
     release->blocks[CP_OBL_BLOCK_NOT_DERIVED] =
         release->derived && set->change == release->change ? 0U : 1U;
     check_profile(release, set, profile);

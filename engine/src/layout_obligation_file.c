@@ -208,6 +208,7 @@ bool cp_obl_write(const CpOblSet *set, CpSink *out)
     size_t lines = 1U + set->count + set->decision_count;
     size_t start = out->len;
     for (size_t i = 0U; i < lines; ++i) {
+        size_t line = out->len;
         cp_json_write_init_sink(&w, out);
         if (i == 0U) {
             write_header(&w, set);
@@ -217,6 +218,7 @@ bool cp_obl_write(const CpOblSet *set, CpSink *out)
             write_decision(&w, set, &set->decisions[i - set->count - 1U]);
         }
         if (!cp_json_write_finish(&w)
+            || out->len - line > (size_t)CP_JSON_TREE_MAX_BYTES
             || out->len - start > (size_t)CP_OBL_FILE_MAX_BYTES) {
             return false;
         }
