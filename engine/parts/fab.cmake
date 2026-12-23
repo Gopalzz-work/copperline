@@ -36,7 +36,6 @@ copperline_part(fab
     engine/src/gerber_macro.c
     engine/src/gerber_read.c
     engine/src/gerber_store.c
-    engine/src/sha256.c
 
   COMMAND check
     HEADER engine/src/fab_cli.h

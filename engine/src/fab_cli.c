@@ -1,4 +1,5 @@
 #include "fab_cli.h"
+#include "command_storage.h"
 #include "fab_report.h"
 #include "platform/platform.h"
 #include "text.h"
@@ -43,10 +44,6 @@ typedef struct {
     const char *access;
     const char *output;
 } Arguments;
-
-/* The memory of the one check of this process. It is too large for the stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpFabWork fab_work;
 
 static Command find_command(int argc, char **argv)
 {
@@ -121,18 +118,19 @@ static bool parse(int argc, char **argv, Arguments *args)
 static bool check_package(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
 {
     CpFabInputs inputs = {args->paths[0], args->profile, args->board, args->rotations, args->access};
-    if (!cp_fab_check(&fab_work, &inputs, error)) {
+    if (!cp_fab_check(&cp_command_storage.fab, &inputs, error)) {
         return false;
     }
-    bool done = (bool)(cp_fab_ok(&fab_work.results) && cp_fab_complete(&fab_work.results));
+    const CpFabResults *results = &cp_command_storage.fab.results;
+    bool done = (bool)(cp_fab_ok(results) && cp_fab_complete(results));
     *status = done ? CP_STATUS_OK : CP_STATUS_GATE;
-    return cp_fab_report(&fab_work, sink);
+    return cp_fab_report(&cp_command_storage.fab, sink);
 }
 
 static bool check_same(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
 {
     CpFabSame same;
-    if (!cp_fab_same_package(&fab_work, args->paths[0], args->paths[1], &same, error)) {
+    if (!cp_fab_same_package(&cp_command_storage.fab, args->paths[0], args->paths[1], &same, error)) {
         return false;
     }
     *status = cp_fab_same_ok(&same) ? CP_STATUS_OK : CP_STATUS_GATE;
@@ -141,11 +139,11 @@ static bool check_same(const Arguments *args, CpSink *sink, CpError *error, CpSt
 
 static bool check_rotations(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
 {
-    if (!cp_fab_load_rotations(&fab_work, args->paths[0], error)) {
+    if (!cp_fab_load_rotations(&cp_command_storage.fab, args->paths[0], error)) {
         return false;
     }
-    *status = cp_fab_rotations_reviewed(&fab_work) ? CP_STATUS_OK : CP_STATUS_GATE;
-    return cp_fab_rotation_report(&fab_work, sink);
+    *status = cp_fab_rotations_reviewed(&cp_command_storage.fab) ? CP_STATUS_OK : CP_STATUS_GATE;
+    return cp_fab_rotation_report(&cp_command_storage.fab, sink);
 }
 
 static bool run_command(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
@@ -156,18 +154,18 @@ static bool run_command(const Arguments *args, CpSink *sink, CpError *error, CpS
     case COMMAND_SAME:
         return check_same(args, sink, error, status);
     case COMMAND_PROFILE:
-        return (bool)(cp_fab_load_profile(&fab_work, args->paths[0], error)
-                      && cp_fab_profile_report(&fab_work, sink));
+        return (bool)(cp_fab_load_profile(&cp_command_storage.fab, args->paths[0], error)
+                      && cp_fab_profile_report(&cp_command_storage.fab, sink));
     case COMMAND_ROTATIONS:
         return check_rotations(args, sink, error, status);
     case COMMAND_PLACEMENT:
-        if (!cp_fab_load_rotations(&fab_work, args->rotations, error)
-            || !cp_fab_placement_file(&fab_work, args->paths[0], error)
-            || !cp_fab_placement_write(&fab_work, args->output, error)) {
+        if (!cp_fab_load_rotations(&cp_command_storage.fab, args->rotations, error)
+            || !cp_fab_placement_file(&cp_command_storage.fab, args->paths[0], error)
+            || !cp_fab_placement_write(&cp_command_storage.fab, args->output, error)) {
             return false;
         }
-        *status = cp_fab_placement_reviewed(&fab_work) ? CP_STATUS_OK : CP_STATUS_GATE;
-        return cp_fab_placement_report(&fab_work, args->output, sink);
+        *status = cp_fab_placement_reviewed(&cp_command_storage.fab) ? CP_STATUS_OK : CP_STATUS_GATE;
+        return cp_fab_placement_report(&cp_command_storage.fab, args->output, sink);
     case COMMAND_COUNT:
     default:
         return false;

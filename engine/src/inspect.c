@@ -788,6 +788,17 @@ bool cp_project_open(CpContext *context, const char *input,
     return cp_project_scan_sheets(context, mode, error);
 }
 
+bool cp_project_open_files(CpContext *context, const char *input,
+                           CpSheetFormatMode mode, CpError *error)
+{
+    if (context == NULL || error == NULL) {
+        return false;
+    }
+    return (bool)(cp_project_locate(context, input, error)
+                  && cp_project_load_meta(context, error)
+                  && cp_project_scan_sheets(context, mode, error));
+}
+
 static void select_part(CpContext *context)
 {
     context->selection_found = false;

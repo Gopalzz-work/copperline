@@ -1,0 +1,118 @@
+# Ticket #26 with the pinned KiCad 10: a warm server process finds the pins of
+# each of the 500 nets as KiCad does, and it starts KiCad only for its first
+# answer. The place of a block and a new value do not change the nets of KiCad.
+cmake_policy(SET CMP0054 NEW)
+set(real_case "native-real-kicad")
+include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
+set(meta [=["_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}]=])
+file(MAKE_DIRECTORY "${base}/panel")
+cp_run("${base}" out err result "${BENCH_FIXTURE}" "${base}/panel" panel)
+cp_assert_eq("${result}" "0" "project: ${err}")
+
+kicad_nets("${base}/panel" panel nets components)
+file(READ "${base}/netlist.xml" text)
+string(REGEX MATCHALL "<net code=[^\n]*\n([^\n]*<node [^\n]*\n)*" blocks "${text}")
+set(count 0)
+foreach(block IN LISTS blocks)
+  string(REGEX MATCH " name=\"([^\"]*)\"" name "${block}")
+  set(name "${CMAKE_MATCH_1}")
+  string(REGEX MATCHALL "<node ref=\"[^\"]*\" pin=\"[^\"]*\"" nodes "${block}")
+  list(TRANSFORM nodes REPLACE "<node ref=\"([^\"]*)\" pin=\"([^\"]*)\"" "\\1.\\2")
+  list(SORT nodes)
+  math(EXPR count "${count}+1")
+  set(name_${count} "${name}")
+  set(pins_${count} "${nodes}")
+endforeach()
+cp_assert_eq("${count}" "500" "nets of KiCad")
+
+# Compare one answer with the net of KiCad. Only the first answer of a process
+# starts KiCad.
+function(check_net index answer first)
+  set(label "net ${name_${index}}")
+  string(JSON result ERROR_VARIABLE error GET "${answer}" result
+    structuredContent)
+  if(NOT error STREQUAL "NOTFOUND")
+    cp_fail("${label}: ${answer}")
+  endif()
+  string(JSON processes GET "${result}" session kicad_processes)
+  if((first AND processes EQUAL 0) OR (NOT first AND NOT processes EQUAL 0))
+    cp_fail("${label}: ${processes} KiCad processes")
+  endif()
+  string(JSON found LENGTH "${result}" report nets)
+  cp_assert_eq("${found}" "1" "${label}: number of nets")
+  string(JSON pins GET "${result}" report nets 0 pins)
+  string(REGEX MATCHALL "\"pin\" *: *\"[^\"]*\"" numbers "${pins}")
+  string(REGEX MATCHALL "\"reference\" *: *\"[^\"]*\"" references "${pins}")
+  set(found "")
+  foreach(reference number IN ZIP_LISTS references numbers)
+    string(REGEX REPLACE ".*: *\"(.*)\"$" "\\1" reference "${reference}")
+    string(REGEX REPLACE ".*: *\"(.*)\"$" "\\1" number "${number}")
+    list(APPEND found "${reference}.${number}")
+  endforeach()
+  list(SORT found)
+  cp_assert_eq("${found}" "${pins_${index}}" "${label}: pins")
+  list(LENGTH found count)
+  math(EXPR count "${pin_count}+${count}")
+  set(pin_count "${count}" PARENT_SCOPE)
+endfunction()
+
+# A server takes 16 waiting calls, so each process answers for 10 nets.
+set(pin_count 0)
+foreach(start RANGE 1 491 10)
+  math(EXPR last "${start}+9")
+  set(calls "")
+  foreach(index RANGE ${start} ${last})
+    string(APPEND calls "{\"jsonrpc\":\"2.0\",\"id\":${index},\"method\":\"tools/call\",\"params\":{\"name\":\"lookup_net\",\"arguments\":{\"project\":\"panel\",\"name\":\"${name_${index}}\"},${meta}}}\n")
+  endforeach()
+  file(WRITE "${base}/calls.jsonl" "${calls}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${base}/empty"
+      "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
+      "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}" mcp --root "${base}"
+      --report-limit-bytes 262144
+    INPUT_FILE "${base}/calls.jsonl" OUTPUT_VARIABLE rest
+    WORKING_DIRECTORY "${base}/cwd" RESULT_VARIABLE result
+    ERROR_VARIABLE err TIMEOUT 60)
+  cp_assert_eq("${result}" "0" "server: ${err}")
+  foreach(index RANGE ${start} ${last})
+    string(FIND "${rest}" "\n" end)
+    if(end EQUAL -1)
+      cp_fail("answer ${index} is missing")
+    endif()
+    string(SUBSTRING "${rest}" 0 ${end} answer)
+    math(EXPR end "${end}+1")
+    string(SUBSTRING "${rest}" ${end} -1 rest)
+    if(index EQUAL start)
+      check_net(${index} "${answer}" TRUE)
+    else()
+      check_net(${index} "${answer}" FALSE)
+    endif()
+  endforeach()
+  cp_assert_eq("${rest}" "" "10 answers")
+endforeach()
+cp_assert_eq("${pin_count}" "2000" "pins of all nets")
+
+# The group of R101 in the sheet inputs.
+copperline("block" 0 preview "${base}/panel" --sheet inputs.kicad_sch
+  --reference R101 --place)
+string(JSON expected GET "${out}" sheet result_sha256)
+copperline("relayout" 0 relayout "${base}/panel" --sheet inputs.kicad_sch
+  --block R101 --output "${base}/placed")
+file(SHA256 "${base}/placed/inputs.kicad_sch" written)
+cp_assert_eq("${written}" "${expected}" "block: sheet of the preview")
+file(SHA256 "${base}/panel/inputs.kicad_sch" source)
+if(source STREQUAL written)
+  cp_fail("the block did not move")
+endif()
+kicad_nets("${base}/placed" panel nets_after components_after)
+cp_assert_eq("${nets_after}" "${nets}" "block: nets of KiCad")
+# KiCad lists the identifiers of the units of one part in the order of their
+# places.
+foreach(list IN ITEMS components components_after)
+  string(REGEX REPLACE "<tstamps>[^<]*</tstamps>" "" ${list} "${${list}}")
+endforeach()
+cp_assert_eq("${components_after}" "${components}" "block: parts of KiCad")
+kicad("block: re-save" sch upgrade --force "${base}/placed/inputs.kicad_sch")
+kicad_nets("${base}/placed" panel nets_after components_after)
+cp_assert_eq("${nets_after}" "${nets}" "block: nets after a re-save")
+check_installation()
+message(STATUS "PASS installed_native_real_kicad")

@@ -22,6 +22,7 @@ string(JSON digest GET "${out}" open_symbols digest)
 cp_schem_edit("${record}" "\"schema\":" "\"reviewed_rejection\": {\"reviewer\": \"R. Example\", \"date\": \"2026-12-22\", \"reason\": \"No open symbol has this pinout\", \"symbol_count\": ${count}, \"digest\": \"${digest}\", \"named_symbols\": []}, \"schema\":")
 copperline("switch" 0 generate schematic "${base}/switch/plan.json" --output
   "${base}/switch-1")
+intent_check("${base}/switch" "${base}/switch-1")
 string(JSON statement GET "${out}" parts 1 reviewed_statement)
 cp_json_assert_eq("${statement}" "R. Example" "reviewer" reviewer)
 cp_json_assert_eq("${statement}" "not_verified" "reviewer" identity)

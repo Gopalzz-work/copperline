@@ -1,4 +1,5 @@
 #include "platform/platform.h"
+#include "command_storage.h"
 #include "part_cli.h"
 #include "part_report.h"
 #include "part_resolve.h"
@@ -6,10 +7,8 @@
 #include "text.h"
 
 /* The libraries are too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpPartWork cli_work;
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpPartCheck cli_check;
+static CpPartWork *const cli_work = &cp_command_storage.part.work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartCheck *const cli_check = &cp_command_storage.part.check; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool path_valid(const char *path)
 {
@@ -44,12 +43,12 @@ static int write_help(FILE *out)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_zero_bytes(&cli_check, sizeof cli_check);
-    cp_error_set(&cli_check.error, CP_STATUS_INPUT, "invalid_input", "usage",
+    cp_zero_bytes(cli_check, sizeof *cli_check);
+    cp_error_set(&cli_check->error, CP_STATUS_INPUT, "invalid_input", "usage",
         message,
         "Usage: copperline check part <record.json> [--reviewed <binding.json>] [--open-symbols]");
-    return cp_part_report_write(&cli_check, out) ? (int)CP_STATUS_INPUT
-                                                 : (int)CP_STATUS_INTERNAL;
+    return cp_part_report_write(cli_check, out) ? (int)CP_STATUS_INPUT
+                                                : (int)CP_STATUS_INTERNAL;
 }
 
 typedef struct {
@@ -110,8 +109,8 @@ int cp_part_cli_run(int argc, char **argv, FILE *out)
     if (arguments.problem != NULL) {
         return usage_error(out, arguments.problem);
     }
-    CpStatus status = cp_part_check_run(&arguments.request, &cli_work, &cli_check);
-    if (!cp_part_report_write(&cli_check, out)) {
+    CpStatus status = cp_part_check_run(&arguments.request, cli_work, cli_check);
+    if (!cp_part_report_write(cli_check, out)) {
         return (int)CP_STATUS_INTERNAL;
     }
     return (int)status;

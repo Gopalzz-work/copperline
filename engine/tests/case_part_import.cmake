@@ -551,8 +551,12 @@ endif()
 foreach(arguments IN ITEMS "bogus" "--bogus" "imports;part" "inspect;--bogus")
   cp_run_no_cli("${base}/empty" "${base}/cwd" out err result ${arguments})
   string(JSON recovery GET "${out}" error recovery)
+  # The error has the name of the program one time only. Compare each complete
+  # name with its separator: "check upgrade" is not the command "upgrade".
+  string(REPLACE "Usage: copperline " "| " recovery "${recovery}")
   foreach(command IN LISTS commands)
-    string(FIND "${recovery}" "${command}" position)
+    string(REPLACE "copperline " "| " name "${command}")
+    string(FIND "${recovery}" "${name}" position)
     if(position EQUAL -1)
       message(FATAL_ERROR
         "'${arguments}': the error does not name '${command}': ${recovery}")

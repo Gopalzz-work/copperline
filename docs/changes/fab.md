@@ -10,7 +10,7 @@
 
 ## Not included
 
-The export of the package with its record, and the proof of the ERC, DRC, unrouted connections and schematic parity, wait for the KiCad runner. Until then, `check package` always has one open check, `kicad_proof`, and ends with exit code 3.
+The export of the package with its record, and the proof of the ERC, DRC, unrouted connections and schematic parity, are later parts of the issue. Until then, `check package` always has one open check, `kicad_proof`, and ends with exit code 3.
 
 ## Documents
 
@@ -25,12 +25,11 @@ The export of the package with its record, and the proof of the ERC, DRC, unrout
 
 Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the Power of Ten rules and the CERT C and MISRA C guidance of the project. It is a review by an agent and does not establish compliance.
 
-### One static object of 209 MiB
+### One object of 209 MiB in the shared storage
 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
-- **Decision:** `CpFabWork` in `fab_cli.c` is one static object. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
-- **Risk:** a program with too much static memory cannot start on Windows. The system gives real memory only to the parts that a command uses.
-- **Next step:** move the object to `command_storage.h` when that file is in this branch. It is one line.
+- **Decision:** `CpFabWork` is a member of the shared storage in `command_storage.h`. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
+- **Risk:** a program with too much static memory cannot start on Windows. All commands share this storage, so the program does not become larger by this object. The system gives real memory only to the parts that a command uses.
 
 ### Other findings
 
@@ -40,7 +39,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and the middle of an arc is at most 1 km away. All differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |
-| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package ran with 14,800 packages with random damage and the same sanitizers. A second search made one small change at a time in the four fixture packages, 27,000 in all, and an agent looked at the changes that gave the same report. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
+| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package ran with 16,700 packages with random damage and the same sanitizers. A second search made one small change at a time in the first four fixture packages, 27,000 in all, and an agent looked at the changes that gave the same report. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
 | Files | The check only reads. `export placement` creates a new file through the existing directory-handle functions and never replaces one. |
 | Untrusted input | A package can come from another person. Each fixed limit gives a failure or NOT CHECKED, never a pass. |
 
@@ -49,8 +48,3 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 | Exception | Reason |
 | --- | --- |
 | `bugprone-easily-swappable-parameters` at functions with two neighbouring numbers, such as a layer and an object | The names and the callers show the order. A structure for two numbers makes the code longer and does not help the reader. |
-| `cppcoreguidelines-avoid-non-const-global-variables` for the one static object | See above. |
-
-### Shared source
-
-`sha256.c` and `sha256.h` are byte copies of the Phase 1 files from commit aad4e4b. When Phase 1 with these files is merged into this branch, keep the Phase 1 files and remove `sha256.c` from `engine/parts/fab.cmake` and `engine/coverage/fab.json`.

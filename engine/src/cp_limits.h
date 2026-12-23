@@ -43,6 +43,8 @@ enum {
     CP_MAX_SHEET_TOKENS = 4194304,
     CP_MAX_JSON_DEPTH = 32,
     CP_MAX_SCAN_ENTRIES = 128,
+    /* A list of the names with one ending reads this many names at most. */
+    CP_MAX_MATCH_ENTRIES = 1048576,
     CP_DEFAULT_TIMEOUT_MS = 10000,
     CP_MIN_TIMEOUT_MS = 100,
     CP_MAX_TIMEOUT_MS = 60000
