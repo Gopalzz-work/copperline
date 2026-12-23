@@ -170,6 +170,7 @@ endif()
 # Only Linux builds without a sanitizer have the library that hides the KiCad of
 # the host.
 set(targets copperline copperline-kicad-stub copperline-ngspice-stub
+  copperline-divider-stub
   copperline-fault-cli
   copperline-discovery-probe copperline-test-engine-wrapper)
 if(shown MATCHES "copperline-hide-host-kicad")

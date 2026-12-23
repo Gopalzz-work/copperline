@@ -102,6 +102,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline generate expectation | "
         "copperline relayout | "
         "copperline simulate circuit | "
+        "copperline simulate variation | "
         "copperline mcp --root <dir>. "
         "Operands and options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
