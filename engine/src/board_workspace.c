@@ -11,10 +11,46 @@ static bool fail_input(CpError *error, const char *reason, const char *message)
     return false;
 }
 
-static bool reserve(CpBoardWorkspace *workspace, unsigned long long size,
-                    CpError *error)
+/* The parts of the allocation after the board. */
+typedef struct {
+    size_t edit_bytes;
+    bool index;
+} Request;
+
+enum {
+    INDEX_ALIGN = 16
+};
+
+static size_t smaller(size_t left, size_t right)
 {
-    workspace->capacity = (size_t)size + (size_t)CP_BOARD_EDIT_SLACK;
+    return left < right ? left : right;
+}
+
+/* Divide the space after the board. No allocation is larger than the one for a
+ * board of the largest size. The free bytes for edits come first. The index
+ * gets 1.5 bytes for each byte of the board if they are available. */
+static size_t divide(CpBoardWorkspace *workspace, size_t size, const Request *request)
+{
+    size_t left = (size_t)CP_BOARD_MAX_BYTES - size;
+    size_t extra = smaller(request->edit_bytes - (size_t)CP_BOARD_EDIT_SLACK, left);
+    size_t total = size + (size_t)CP_BOARD_EDIT_SLACK + extra;
+    workspace->capacity = total;
+    if (request->index) {
+        size_t padding = ((size_t)INDEX_ALIGN - total % (size_t)INDEX_ALIGN)
+            % (size_t)INDEX_ALIGN;
+        left -= extra;
+        padding = smaller(padding, left);
+        total += padding;
+        workspace->index_size = smaller(size + size / 2U + (size_t)CP_BOARD_INDEX_BASE,
+                                        left - padding);
+    }
+    return total;
+}
+
+static bool reserve(CpBoardWorkspace *workspace, unsigned long long size,
+                    const Request *request, CpError *error)
+{
+    size_t total = divide(workspace, (size_t)size, request);
 #ifdef COPPERLINE_TEST_FAULTS
     char value[CP_NAME_CAP];
     if (cp_platform_env_get("COPPERLINE_TEST_BOARD_ALLOC_FAIL", value,
@@ -25,13 +61,17 @@ static bool reserve(CpBoardWorkspace *workspace, unsigned long long size,
     {
         /* Reviewed exception to the no-heap rule: see docs/manual-review-c11.md. */
         // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
-        workspace->data = malloc(workspace->capacity);
+        workspace->data = malloc(total + workspace->index_size);
     }
     if (workspace->data == NULL) {
         cp_error_set(error, CP_STATUS_ENV, "environment", "out_of_memory",
             "There is not enough memory to open the board.",
             "Close other programs or use a machine with more memory, then retry.");
+        workspace->index_size = 0U;
         return false;
+    }
+    if (request->index) {
+        workspace->index = (unsigned char *)workspace->data + total;
     }
     return true;
 }
@@ -57,7 +97,8 @@ static bool read_all(CpBoardWorkspace *workspace, CpPlatformFile *file,
     return (bool)(total == size);
 }
 
-static bool load(CpBoardWorkspace *workspace, CpPlatformFile *file, CpError *error)
+static bool load(CpBoardWorkspace *workspace, CpPlatformFile *file,
+                 const Request *request, CpError *error)
 {
     unsigned long long size = 0U;
     if (!cp_platform_file_size_handle(file, &size)) {
@@ -67,7 +108,7 @@ static bool load(CpBoardWorkspace *workspace, CpPlatformFile *file, CpError *err
         return fail_input(error, "limit_exceeded",
             "The board file is larger than the documented limit of 256 MiB.");
     }
-    if (!reserve(workspace, size, error)) {
+    if (!reserve(workspace, size, request, error)) {
         return false;
     }
     if (!read_all(workspace, file, (size_t)size)) {
@@ -77,21 +118,23 @@ static bool load(CpBoardWorkspace *workspace, CpPlatformFile *file, CpError *err
     return true;
 }
 
-bool cp_board_workspace_open(CpBoardWorkspace *workspace, const char *path,
-                             CpError *error)
+static bool open_board(CpBoardWorkspace *workspace, const char *path,
+                       const Request *request, CpError *error)
 {
     CpPlatformFile file;
     workspace->data = NULL;
     workspace->capacity = 0U;
     workspace->len = 0U;
     workspace->hash = 0U;
+    workspace->index = NULL;
+    workspace->index_size = 0U;
     CpFileResult opened = cp_platform_file_open(&file, NULL, path);
     if (opened != CP_FILE_OK) {
         return opened == CP_FILE_MISSING
             ? fail_input(error, "missing_board", "The board file does not exist.")
             : fail_input(error, "unreadable_board", "The board is not a readable regular file.");
     }
-    bool loaded = load(workspace, &file, error);
+    bool loaded = load(workspace, &file, request, error);
     bool closed = cp_platform_file_close(&file);
     if (loaded && !closed) {
         cp_error_set(error, CP_STATUS_INTERNAL, "io_error", "read_close_failed",
@@ -108,6 +151,26 @@ bool cp_board_workspace_open(CpBoardWorkspace *workspace, const char *path,
     return true;
 }
 
+bool cp_board_workspace_open(CpBoardWorkspace *workspace, const char *path,
+                             CpError *error)
+{
+    const Request request = {(size_t)CP_BOARD_EDIT_SLACK, false};
+    return open_board(workspace, path, &request, error);
+}
+
+bool cp_board_workspace_open_indexed(CpBoardWorkspace *workspace, const char *path,
+                                     size_t edit_bytes, CpError *error)
+{
+    Request request = {edit_bytes, true};
+    if (request.edit_bytes < (size_t)CP_BOARD_EDIT_SLACK) {
+        request.edit_bytes = (size_t)CP_BOARD_EDIT_SLACK;
+    }
+    if (request.edit_bytes > (size_t)CP_BOARD_MAX_EDIT) {
+        request.edit_bytes = (size_t)CP_BOARD_MAX_EDIT;
+    }
+    return open_board(workspace, path, &request, error);
+}
+
 uint64_t cp_board_hash_start(void)
 {
     return 14695981039346656037ULL;
@@ -121,5 +184,7 @@ void cp_board_workspace_release(CpBoardWorkspace *workspace)
         workspace->data = NULL;
         workspace->capacity = 0U;
         workspace->len = 0U;
+        workspace->index = NULL;
+        workspace->index_size = 0U;
     }
 }
