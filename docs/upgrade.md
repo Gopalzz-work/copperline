@@ -30,9 +30,9 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 
 | `state` | Exit | Next step |
 | --- | ---: | --- |
-| `ready_for_confirmation` | 0 | Nothing in the design changed. Run the command in `next`. |
-| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences`, or the project has no recorded KiCad. If they are correct, run the command in `next`. It has `--reviewed`. |
-| `blocked` | 3 to 6 | The upgrade changes the design, or the comparison is not complete. This preview cannot be adopted. `summary` and `error` give the cause. |
+| `ready_for_confirmation` | 0 | Nothing in the design changed, and [the board](#the-board) has the same findings. Run the command in `next`. |
+| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences` or `board.differences`, or the project has no recorded KiCad. If they are correct, run the command in `next`. It has `--reviewed`. |
+| `blocked` | 3 to 6 | The upgrade changes the design, the comparison is not complete, or the new KiCad cannot check the board or its custom rules. This preview cannot be adopted. `summary` and `error` give the cause. |
 | `up_to_date` | 0 | The project already has the newest supported build. |
 | `adopted` | 0 | The upgraded copy is in `output`. |
 | `original_ready` | 0 | The original or the last good revision is in `original`, and its KiCad read it. |
@@ -73,6 +73,34 @@ An update with the same file formats and libraries rewrites no design file: `cha
 The comparison ignores the version of KiCad in the drawing sheet, because each build writes another text there.
 
 If a newer KiCad is installed that this Copperline release is not tested with, `summary` names it and the newest supported one. Copperline never uses the untested build. You can use it outside Copperline.
+
+## The board
+
+If the project has a board with its own name, the old KiCad does the [board check](board-proof.md) on the original, and the new KiCad does it on the staged copy. Both use the design rules of the project and its custom rules. `board` in the report has the result:
+
+| Member | Meaning |
+| --- | --- |
+| `before`, `after` | The verdict of the board check with each KiCad, or `null` if there is none. A `fail` in both does not stop the upgrade, because it is not from the upgrade. |
+| `compared` | Both KiCad builds examined the board. |
+| `complete` | `false`: KiCad cut a list of findings, so a difference can be missing. |
+| `findings` | The numbers of `same`, `changed`, `new`, `resolved` and `unknown` findings. A finding is the same if its check, its objects, its text and its severity are equal. |
+| `new_problems` | The reasons against a proof that only the new KiCad has, for example a check that did not run. |
+| `differences` | The first 16 differences: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. |
+| `error` | Why one KiCad did not examine the board. |
+
+| Result | `state` |
+| --- | --- |
+| The same findings, and no new problem | Has no effect on the state |
+| Any difference, also a finding that is gone, or an incomplete list | `needs_review` |
+| Only the new KiCad examined the board, because the old one is not known or its check failed | `needs_review` |
+| The new KiCad did not examine the board because of a failure or a time limit | `blocked` |
+| The old KiCad applied the custom rules and the new one does not | `blocked` |
+
+A finding that is gone also needs a look, because a rule can have no effect in the new KiCad.
+
+A board with another name has no project settings, so it is only copied, and `not_checked` has the code `board`. The board check with two builds needs more time. For a large board, set `COPPERLINE_KICAD_TIMEOUT_MS`.
+
+The copy has the same obligations, custom rules and locks, because no design file changes. A waiver of a [layout obligation](layout-obligations.md) is for one board and one KiCad, so it does not apply to the copy.
 
 ## The adoption
 
@@ -155,7 +183,7 @@ A newer sheet that the design does not use has no effect. An upgrade copies all 
 - Both builds must be in the tested profile data. See [the profile data](#older-builds-in-the-profile-data).
 - A project with an older file format gets an inspection only. Copperline cannot make evidence with KiCad 9.
 - A project without `copperline-toolchain.json` is compared with the target only, because nobody knows which KiCad wrote it. The verdict is `inspection_only` and the state is `needs_review`. The copy records the target, so the next upgrade has a complete comparison.
-- The content of a board is not compared.
+- The board check compares the findings of KiCad. It does not compare the picture of the board or the fabrication files. A build of Copperline without the board commands does not check the board, and `not_checked` then has the code `board`.
 - `--reviewed` and the digest do not prove who confirmed. They only bind the decision to exact bytes.
 
 ## A new KiCad version
@@ -192,6 +220,8 @@ When you qualify a new release, move the old version there. If you delete it, pr
 | --- | --- |
 | `unit_upgrade` | The order of versions, relative paths, and refused forms of `copperline-upgrade.json` |
 | `installed_upgrade` | The affected decisions of two reviews, and the refusal after each change of a review. Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command. A project that a newer KiCad saved: the explanation, both choices, and the way back to a given revision |
+| `installed_versions_upgrade` | Two stubs with a board: the same, new, resolved and changed findings, rules that the new KiCad does not apply, a KiCad that cannot check the board, and a second board |
+| `installed_versions_upgrade_real` | The pinned KiCad with a board: each custom rule still finds its planted violation after the upgrade, the lock and the obligations stay, and the way back keeps an edited copy. With the environment variable `COPPERLINE_KICAD_EARLIER_CLI`, also a real upgrade from an older build |
 | `installed_versions_board` | Each KiCad 11 board is read and copied, and each question about it is refused |
 | `unit_versions_names` | Only the KiCad adapter names a KiCad version |
 | `unit_versions_workflow` | The weekly check has no right to write, no secret and no other trigger |
@@ -204,5 +234,6 @@ The profile data must list both releases. The data of the product has KiCad 10.0
 cmake -S . -B build-two \
   -DCOPPERLINE_KICAD_CLI=<newer kicad-cli> -DCOPPERLINE_KICAD_EARLIER_CLI=<older kicad-cli>
 cmake --build build-two
-ctest --test-dir build-two -R installed_upgrade_real_kicad
+COPPERLINE_KICAD_EARLIER_CLI=<older kicad-cli> \
+  ctest --test-dir build-two -R 'installed_upgrade_real_kicad|installed_versions_upgrade_real'
 ```

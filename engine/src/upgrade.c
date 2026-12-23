@@ -209,7 +209,7 @@ static bool copy_evidence(CpUpgrade *u, const char *file, CpEvidenceKind kind)
 bool cp_upgrade_read_recorded(CpUpgrade *u, const char *directory)
 {
     const CpCheckRequest request = {CP_CHECK_BASELINE, directory, NULL, NULL,
-                                    NULL};
+                                    NULL, false};
     cp_toolchain_pin(u->tools.candidates[u->source_index].path);
     const CpStatus status = cp_check_baseline(&request, u->context, u->check);
     cp_toolchain_pin(NULL);
@@ -329,6 +329,55 @@ static bool is_first_record(const CpUpgrade *u)
                   && c->comparison.blocking == 0U);
 }
 
+/* The board */
+
+/* KiCad examines the board of the project with both builds. Another board has no
+ * project file, so KiCad does not know its rules. */
+static bool prove_board(CpUpgrade *u)
+{
+    char source[CP_PATH_CAP];
+    char staged[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    char name[CP_NAME_CAP];
+    if (u->request->board == NULL
+        || !cp_copy(name, sizeof name, u->project)
+        || !cp_append(name, sizeof name, ".kicad_pcb")
+        || cp_project_files_find(&u->files, name) == u->files.count) {
+        return true;
+    }
+    if (!cp_path_join(source, u->directory, name)
+        || !cp_path_join(staged, u->preview, CP_PREVIEW_PROJECT)
+        || !cp_path_join(target, staged, name)) {
+        return io_failed(u, "A path of the preview is too long.");
+    }
+    const CpUpgradeBoardJob job = {source, target,
+        u->recorded.present && u->source_index < u->tools.candidate_count
+            ? u->tools.candidates[u->source_index].path : NULL,
+        u->tools.candidates[u->target_index].path};
+    (void)cp_copy(u->board_name, sizeof u->board_name, name);
+    u->request->board(&job, &u->board);
+    return true;
+}
+
+/* A person must look at each difference of the board. Only a board that the new
+ * KiCad cannot examine, or without its rules, stops the upgrade. */
+static const char *board_state(const CpUpgrade *u, const char *state)
+{
+    const CpUpgradeBoard *b = &u->board;
+    if (u->board_name[0] == '\0' || !cp_text_is(state, "ready_for_confirmation")) {
+        return b->rules_lost ? "blocked" : state;
+    }
+    const bool refused = (bool)(b->error.status == CP_STATUS_OK
+                                || b->error.status == CP_STATUS_INPUT
+                                || b->error.status == CP_STATUS_SCOPE);
+    if (b->rules_lost || (b->after == NULL && !refused)) {
+        return "blocked";
+    }
+    return b->compared && b->complete && b->problems == 0U
+        && b->changed + b->added + b->resolved + b->unknown == 0U
+        ? state : "needs_review";
+}
+
 /* Only a complete check with an accepted source and a known result permits an
  * adoption. Each other result blocks it, also one that is new to this code. */
 static const char *adoption_state(const CpUpgrade *u, CpStatus status)
@@ -361,7 +410,8 @@ static bool compare(CpUpgrade *u)
         return io_failed(u, "A path of the preview is too long.");
     }
     const CpCheckRequest request = {CP_CHECK_UPGRADE, u->directory, target,
-        u->evidence == CP_EVIDENCE_NONE ? NULL : evidence, NULL};
+        u->evidence == CP_EVIDENCE_NONE ? NULL : evidence, NULL,
+        (bool)(u->board_name[0] != '\0')};
     const CpStatus status = cp_check_run(&request, u->context, c);
     if (c->error.status != CP_STATUS_OK && c->error.status != CP_STATUS_GATE
         && c->error.status != CP_STATUS_TOOL
@@ -370,7 +420,8 @@ static bool compare(CpUpgrade *u)
         return false;
     }
     u->checked = true;
-    return cp_copy(u->state, sizeof u->state, adoption_state(u, status));
+    return cp_copy(u->state, sizeof u->state,
+                   board_state(u, adoption_state(u, status)));
 }
 
 /* The files that the preview speaks about must still be the same. */
@@ -507,6 +558,8 @@ static bool fill_preview(CpUpgrade *u)
     cp_toolchain_pin(u->tools.candidates[u->target_index].path);
     bool good = stage_project(u);
     CP_UPGRADE_STOP("staged");
+    good = (bool)(good && prove_board(u));
+    cp_toolchain_pin(u->tools.candidates[u->target_index].path);
     good = (bool)(good && compare(u) && files_stay(u));
     cp_toolchain_pin(NULL);
     if (!good || !cp_path_join(staged, u->preview, CP_PREVIEW_PROJECT)) {
@@ -546,6 +599,7 @@ static bool make_preview(CpUpgrade *u)
         cp_error_clear(&ignored);
         (void)cp_preview_discard(u->preview, &ignored);
         u->preview[0] = '\0';
+        u->board_name[0] = '\0';
         u->checked = false;
         u->state[0] = '\0';
         return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "preview_failed",

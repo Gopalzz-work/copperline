@@ -141,9 +141,11 @@ static int write_report(FILE *out, CpStatus status)
         ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
-int cp_upgrade_cli_run(int argc, char **argv, CpContext *context, FILE *out)
+int cp_upgrade_cli_with(int argc, char **argv, const CpUpgradeCliWork *work,
+                        FILE *out)
 {
-    if (argc < 2 || argv == NULL || context == NULL || out == NULL) {
+    if (argc < 2 || argv == NULL || work == NULL || work->context == NULL
+        || out == NULL) {
         return (int)CP_STATUS_INTERNAL;
     }
     /* This is the start of the longest call paths. The engine has one thread. */
@@ -165,7 +167,13 @@ int cp_upgrade_cli_run(int argc, char **argv, CpContext *context, FILE *out)
                       a.problem);
         return write_report(out, CP_STATUS_INPUT);
     }
-    return write_report(out, cp_upgrade_run(&a.request, context,
-                                            cp_check_cli_work(),
-                                            &cli_upgrade));
+    a.request.board = work->board;
+    return write_report(out, cp_upgrade_run(&a.request, work->context,
+                                            work->check, &cli_upgrade));
+}
+
+int cp_upgrade_cli_run(int argc, char **argv, CpContext *context, FILE *out)
+{
+    const CpUpgradeCliWork work = {context, cp_check_cli_work(), NULL};
+    return cp_upgrade_cli_with(argc, argv, &work, out);
 }

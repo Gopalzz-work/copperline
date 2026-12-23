@@ -23,8 +23,64 @@
 
 enum {
     CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP,
-    CP_UPGRADE_NEWER_SHOWN = 16
+    CP_UPGRADE_NEWER_SHOWN = 16,
+    CP_UPGRADE_BOARD_SHOWN = 16,
+    CP_UPGRADE_BOARD_OBJECTS = 2,
+    CP_UPGRADE_BOARD_KEY = 64,
+    CP_UPGRADE_BOARD_TEXT = 512
 };
+
+/* The board of the project before and after the upgrade. KiCad does the design
+ * rules check with each of the two builds. */
+typedef struct {
+    /* The same paths of the source and of the staged copy, and the two programs.
+     * source_tool is NULL if the recorded KiCad is not here. */
+    const char *source_board;
+    const char *target_board;
+    const char *source_tool;
+    const char *target_tool;
+} CpUpgradeBoardJob;
+
+/* One difference: a finding of KiCad, or a new reason against a proof. */
+typedef struct {
+    const char *kind;
+    const char *change;
+    char check[CP_UPGRADE_BOARD_KEY];
+    bool blocking;
+    /* The severity in both KiCad builds if only that is different, or NULL. */
+    const char *level_before;
+    const char *level_after;
+    /* A JSON string of KiCad, or "" if there is none or it is too long. */
+    char text[CP_UPGRADE_BOARD_TEXT];
+    char objects[CP_UPGRADE_BOARD_OBJECTS][CP_UUID_CAP];
+} CpUpgradeBoardItem;
+
+typedef struct {
+    /* The verdicts of the proof, or NULL if it did not run or did not end. */
+    const char *before;
+    const char *after;
+    /* Both proofs ended, and then no list of a mandatory check has a gap. */
+    bool compared;
+    bool complete;
+    /* The old KiCad applies the custom rules, and the new one does not. */
+    bool rules_lost;
+    size_t same;
+    size_t changed;
+    size_t added;
+    size_t resolved;
+    size_t unknown;
+    /* Reasons against a proof that the old KiCad did not have. */
+    size_t problems;
+    CpUpgradeBoardItem items[CP_UPGRADE_BOARD_SHOWN];
+    size_t item_count;
+    /* The cause if a proof did not end. */
+    CpError error;
+} CpUpgradeBoard;
+
+/* A build without the board parts has no such step. The step can use the storage
+ * of the check, so it runs before the check. */
+typedef void (*CpUpgradeBoardStep)(const CpUpgradeBoardJob *job,
+                                   CpUpgradeBoard *board);
 
 typedef enum {
     CP_UPGRADE_PREVIEW = 0,
@@ -46,6 +102,8 @@ typedef struct {
     /* For the way back: the directory of the last good revision, or NULL. */
     const char *from;
     bool reviewed;
+    /* NULL: the board is not compared. */
+    CpUpgradeBoardStep board;
 } CpUpgradeRequest;
 
 typedef enum {
@@ -128,6 +186,9 @@ typedef struct {
     char output[CP_PATH_CAP];
     CpEvidenceKind evidence;
     bool conversion;
+    /* The name of the board of the project, or "" if it was not examined. */
+    char board_name[CP_NAME_CAP];
+    CpUpgradeBoard board;
     bool checked;
     bool copy_changed;
     char state[32];

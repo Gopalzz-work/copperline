@@ -1,7 +1,7 @@
 # The part of installed_upgrade for U3 of #76: a newer KiCad saved the project
 # before Copperline upgraded it. The report names the files and has both choices,
 # the way back opens the last good revision, and no file changes. The script uses
-# the two stubs and the function install of case_upgrade.cmake.
+# the two stubs and the function install of upgrade_helpers.cmake.
 cmake_policy(SET CMP0054 NEW)
 set(newer_base "${base}/newer")
 set(good "${newer_base}/good")

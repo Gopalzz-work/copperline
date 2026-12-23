@@ -20,7 +20,7 @@ static const Approval approvals[] = {
     {"human_approval", "A release or review approval is for the old revision."}};
 
 static const Approval limits[] = {
-    {"board", "The board is copied without a change. Its content and its parity with the schematic are not compared."},
+    {"board", "Each board is copied without a change. KiCad did not examine a board that is not in the member 'board' with a verdict."},
     {"other_edits", "Edits of the original after the preview are not in the copy. Such an edit stops the adoption."}};
 
 /* Commands */
@@ -162,6 +162,53 @@ static void add_missing_evidence(const CpUpgrade *u, CpText *out)
     }
 }
 
+static void add_count(CpText *out, const char *before, size_t count)
+{
+    cp_text_add(out, before);
+    cp_text_uint(out, (unsigned long long)count);
+}
+
+static void add_differences(const CpUpgradeBoard *b, CpText *out)
+{
+    add_count(out, " Board: ", b->added);
+    add_count(out, " new, ", b->resolved);
+    add_count(out, " resolved, ", b->changed);
+    add_count(out, " changed and ", b->unknown);
+    add_count(out, " unknown KiCad findings, and ", b->same);
+    cp_text_add(out, b->same == 1U ? " that is the same." : " that are the same.");
+    if (b->problems > 0U) {
+        cp_text_add(out, " The new KiCad cannot prove a part of the board that the old one proved.");
+    }
+    if (!b->complete) {
+        cp_text_add(out, " This comparison has a gap: one KiCad list is not complete.");
+    }
+    cp_text_add(out, " Look at 'board' in the report.");
+}
+
+static void add_board(const CpUpgrade *u, CpText *out)
+{
+    const CpUpgradeBoard *b = &u->board;
+    if (u->board_name[0] == '\0') {
+        return;
+    }
+    if (b->after == NULL) {
+        cp_text_add(out, cp_text_is(u->state, "blocked")
+            ? " The upgrade stays blocked, because the new KiCad did not examine the board: "
+            : " The new KiCad did not examine the board: ");
+        cp_text_add(out, b->error.message);
+    } else if (!b->compared) {
+        cp_text_add(out, " Only the new KiCad examined the board, so its findings are not compared. Look at 'board' in the report.");
+    } else if (b->rules_lost) {
+        cp_text_add(out, " The upgrade stays blocked, because the new KiCad does not apply the custom rules of the board and would not find their violations.");
+    } else if (!b->complete || b->problems + b->added + b->resolved
+                                       + b->changed + b->unknown > 0U) {
+        add_differences(b, out);
+    } else {
+        add_count(out, " Board: the same ", b->same);
+        cp_text_add(out, " KiCad findings before and after.");
+    }
+}
+
 static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
 {
     cp_text_add(out, "KiCad ");
@@ -184,6 +231,7 @@ static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
         cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);
+    add_board(u, out);
     cp_review_affected_summary(&u->affected, out);
 }
 
@@ -397,6 +445,88 @@ static void write_comparison(CpJsonWriter *w, const CpUpgrade *u)
     cp_json_write_end(w);
 }
 
+static void write_error(CpJsonWriter *w, const CpError *error)
+{
+    if (error->status == CP_STATUS_OK || error->reason[0] == '\0') {
+        cp_json_write_null(w, "error");
+        return;
+    }
+    cp_json_write_object(w, "error");
+    cp_json_write_text(w, "category", error->category);
+    cp_json_write_uint(w, "code", (unsigned long long)error->status);
+    cp_json_write_text(w, "reason", error->reason);
+    cp_json_write_text(w, "message", error->message);
+    cp_json_write_text(w, "recovery", error->recovery);
+    cp_json_write_end(w);
+}
+
+/* Each board of the project has a comparison. */
+static bool board_done(const CpUpgrade *u)
+{
+    static const char suffix[] = ".kicad_pcb";
+    const size_t tail = sizeof suffix - 1U;
+    size_t boards = 0U;
+    for (size_t i = 0U; i < u->files.count; ++i) {
+        const size_t length = strlen(u->files.names[i]);
+        boards += length > tail
+            && cp_text_is(&u->files.names[i][length - tail], suffix) ? 1U : 0U;
+    }
+    return (bool)(boards == 1U && u->board.compared);
+}
+
+static void write_board_item(CpJsonWriter *w, const CpUpgradeBoardItem *item)
+{
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "kind", item->kind);
+    cp_json_write_text(w, "change", item->change);
+    cp_json_write_optional(w, "check", item->check);
+    cp_json_write_bool(w, "blocking", item->blocking);
+    if (item->level_before != NULL) {
+        cp_json_write_text(w, "severity_before", item->level_before);
+        cp_json_write_text(w, "severity_after", item->level_after);
+    }
+    if (item->text[0] != '\0') {
+        cp_json_write_checked(w, "description", item->text, strlen(item->text));
+    }
+    cp_json_write_array(w, "objects");
+    for (size_t i = 0U; i < (size_t)CP_UPGRADE_BOARD_OBJECTS
+         && item->objects[i][0] != '\0'; ++i) {
+        cp_json_write_text(w, NULL, item->objects[i]);
+    }
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+/* The proof of the board with both KiCad builds. */
+static void write_board(CpJsonWriter *w, const CpUpgrade *u)
+{
+    const CpUpgradeBoard *b = &u->board;
+    if (u->board_name[0] == '\0') {
+        return;
+    }
+    cp_json_write_object(w, "board");
+    cp_json_write_text(w, "file", u->board_name);
+    cp_json_write_optional(w, "before", b->before);
+    cp_json_write_optional(w, "after", b->after);
+    cp_json_write_bool(w, "compared", b->compared);
+    cp_json_write_bool(w, "complete", b->complete);
+    cp_json_write_object(w, "findings");
+    cp_json_write_uint(w, "same", b->same);
+    cp_json_write_uint(w, "changed", b->changed);
+    cp_json_write_uint(w, "new", b->added);
+    cp_json_write_uint(w, "resolved", b->resolved);
+    cp_json_write_uint(w, "unknown", b->unknown);
+    cp_json_write_end(w);
+    cp_json_write_uint(w, "new_problems", b->problems);
+    cp_json_write_array(w, "differences");
+    for (size_t i = 0U; i < b->item_count; ++i) {
+        write_board_item(w, &b->items[i]);
+    }
+    cp_json_write_end(w);
+    write_error(w, &b->error);
+    cp_json_write_end(w);
+}
+
 static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
 {
     cp_json_write_array(w, "affected_approvals");
@@ -411,7 +541,7 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
     cp_json_write_end(w);
     cp_json_write_array(w, "not_checked");
     for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
-        if (i == 0U && !u->files.board_present) {
+        if (i == 0U && (!u->files.board_present || board_done(u))) {
             continue;
         }
         cp_json_write_object(w, NULL);
@@ -419,21 +549,6 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
         cp_json_write_text(w, "message", limits[i].message);
         cp_json_write_end(w);
     }
-    cp_json_write_end(w);
-}
-
-static void write_error(CpJsonWriter *w, const CpError *error)
-{
-    if (error->status == CP_STATUS_OK || error->reason[0] == '\0') {
-        cp_json_write_null(w, "error");
-        return;
-    }
-    cp_json_write_object(w, "error");
-    cp_json_write_text(w, "category", error->category);
-    cp_json_write_uint(w, "code", (unsigned long long)error->status);
-    cp_json_write_text(w, "reason", error->reason);
-    cp_json_write_text(w, "message", error->message);
-    cp_json_write_text(w, "recovery", error->recovery);
     cp_json_write_end(w);
 }
 
@@ -486,6 +601,7 @@ static void write_body(CpJsonWriter *w, const CpUpgrade *u, bool stored)
     if (u->checked) {
         write_changes(w, u);
         write_comparison(w, u);
+        write_board(w, u);
     }
     if (u->checked || cp_text_is(u->state, "adopted")) {
         write_approvals(w, u);

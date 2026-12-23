@@ -66,6 +66,16 @@ typedef struct {
     CpCheck check;
 } CpMcpSchematicStorage;
 
+/* An upgrade proves the board with two KiCad builds before it starts the check,
+ * so the two steps share the space. */
+typedef struct {
+    CpContext context;
+    union {
+        CpCheck check;
+        CpProofRun proofs[2];
+    } work;
+} CpUpgradeStorage;
+
 typedef struct {
     CpOblWork work;
     CpBoardRequests requests;
@@ -127,6 +137,8 @@ typedef union {
     CpReview review;
     /* check board. */
     CpProofRun proof;
+    /* upgrade with the board parts. */
+    CpUpgradeStorage upgrade;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
      * and review of a board only mcp.operation.obligation, and eval of a board only
      * mcp.operation.board_batch. */

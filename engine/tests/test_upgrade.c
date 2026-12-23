@@ -188,7 +188,7 @@ static void test_reviews(void)
     static char text[65536];
     static CpCheck work;
     static const CpUpgradeRequest request = {CP_UPGRADE_PREVIEW, "amp", NULL,
-        NULL, NULL, NULL, NULL, NULL, false};
+        NULL, NULL, NULL, NULL, NULL, false, NULL};
     CpPreviewTool tool;
     CpSink sink;
     char first[CP_SHA256_CAP];
