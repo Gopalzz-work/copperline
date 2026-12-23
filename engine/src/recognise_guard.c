@@ -414,6 +414,8 @@ static bool find_mains(const CpRcCircuit *c, Barrier *b)
     size_t mains = 0U;
     size_t others = 0U;
     bool certain = false; /* A pin such as "AC/L" is not on a bridge rectifier. */
+    bool line = false;
+    bool output = false;
     char name[CP_NAME_CAP];
     cp_rc_circuit_upper(c, cp_rc_part_of(c, b->part)->value, name);
     bool named = (bool)(cp_rc_part_has(c, b->part, " CONVERTER* ACDC* ")
@@ -425,6 +427,8 @@ static bool find_mains(const CpRcCircuit *c, Barrier *b)
         bool wire = cp_rc_name_has(name, " L N ");
         bool alternating = cp_rc_name_has(name, " AC AC1 AC2 ACL ACN ");
         certain = (bool)(certain || (wire && alternating));
+        line = (bool)(line || (wire && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_MAINS) != 0U));
+        output = (bool)(output || cp_rc_name_has(name, " DC+ DC- "));
         if (cp_rc_name_has(name, " FG PE EARTH SHIELD CASE ")) {
             b->neither |= pad_bit(c, b, pad);
         } else if (wire || alternating || cp_rc_name_has(name, " CAP ")) {
@@ -434,6 +438,7 @@ static bool find_mains(const CpRcCircuit *c, Barrier *b)
             others++;
         }
     }
+    certain = (bool)(certain || (line && output));
     return (bool)((named || certain) && mains >= 2U && others > 0U);
 }
 

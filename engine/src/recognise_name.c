@@ -24,7 +24,7 @@ static const PinRule pin_rules[PIN_RULES] = {
                        " VDDSMPS VDDSD VINDCDC* VINBUCK* VINSMPS* VINDC* PMID~ PMIDI PMIDU BVIN VINSW SWVIN "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
     {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX* LXA LXB"
-                      " L L1 L2 HS~ AHS BHS SWOUT SWP VREGLX DCDCLX "},
+                      " L L1 L2 L3 L4 HS~ AHS BHS SHA SHB SHC SWOUT SWP VREGLX DCDCLX "},
     {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ FBP FBN FBX FBOUT NFB VOSENSE VOSNS VREGFB"
                         " VFBSMPS VFBSD INV "},
     {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
@@ -124,7 +124,8 @@ bool cp_rc_name_upper(char *out, size_t cap, const char *name)
             c = '/';
             i += 6U;
         }
-        if (c == '~' || c == '^' || c == '{' || c == '}') {
+        /* The low letters in "V_{CC}" are part of the word. */
+        if ((c == '_' && name[i + 1U] == '{') || c == '~' || c == '^' || c == '{' || c == '}') {
             continue;
         }
         if (used + 1U >= cap) {

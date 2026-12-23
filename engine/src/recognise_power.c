@@ -251,7 +251,7 @@ static bool is_switch_pin(const CpRcCircuit *c, uint32_t pad)
     }
     cp_rc_pad_function(c, pad, name);
     cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
-    return (bool)(!cp_rc_name_has(name, " L L1 L2 ") || cp_text_is(type, "POWER_OUT")
+    return (bool)(!cp_rc_name_has(name, " L L1 L2 L3 L4 ") || cp_text_is(type, "POWER_OUT")
                   || cp_rc_part_pin(c, cp_rc_pad_of(c, pad)->footprint, converter, 0U)
                       != CP_BOARD_NONE);
 }
@@ -320,36 +320,51 @@ static bool has_loop_pin(const CpRcCircuit *c, uint32_t part)
                   && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SENSE_WEAK, 0U) == CP_BOARD_NONE);
 }
 
-/* True if the net is behind the inductor. */
-static bool is_output(const SwitchNode *node, uint32_t net)
+/* True if the feedback net is one of the two nets, or has a resistor to one. If
+ * alone, it must have no resistor to another net, except to ground. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool reads(const CpRcCircuit *c, uint32_t feedback, const uint32_t nets[2], bool alone)
 {
-    return (bool)(net != CP_BOARD_NONE && (net == node->out || net == node->far));
-}
-
-/* True if the IC measures the voltage at an output of the converter, directly or
- * through a resistor. A linear regulator measures at its own pin, before the
- * inductor. */
-static bool measures_output(const CpRcCircuit *c, const SwitchNode *node)
-{
-    const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, node->output)->footprint);
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        uint32_t net = cp_rc_pad_of(c, pad)->net;
-        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_FEEDBACK) == 0U
-            || !cp_rc_net_real(c, net) || cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
+    bool found = false;
+    bool others = false;
+    if (feedback == nets[0] || feedback == nets[1]) {
+        return true;
+    }
+    uint32_t pads = cp_rc_net_pads(c, feedback);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, feedback, i))->footprint;
+        uint32_t next = cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+            ? cp_rc_part_across(c, part, feedback) : CP_BOARD_NONE;
+        if (next == CP_BOARD_NONE || cp_rc_net_class(c, next) == CP_RC_NET_GROUND) {
             continue;
         }
-        bool found = is_output(node, net);
-        uint32_t pads = cp_rc_net_pads(c, net);
-        for (uint32_t i = 0U; i < pads && !found; ++i) {
-            uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-            found = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
-                           && is_output(node, cp_rc_part_across(c, part, net)));
-        }
-        if (found) {
+        bool same = (bool)(next == nets[0] || next == nets[1]);
+        found = (bool)(found || same);
+        others = (bool)(others || !same);
+    }
+    return (bool)(found && !(alone && others));
+}
+
+/* True if the IC measures the voltage of one of the two nets with a feedback pin. */
+static bool measures(const CpRcCircuit *c, uint32_t chip, const uint32_t nets[2], bool alone)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_FEEDBACK) != 0U && cp_rc_net_real(c, net)
+            && cp_rc_net_class(c, net) != CP_RC_NET_GROUND && reads(c, net, nets, alone)) {
             return true;
         }
     }
     return false;
+}
+
+/* True if the IC measures the voltage at an output of the converter. A linear
+ * regulator measures at its own pin, before the inductor. */
+static bool measures_output(const CpRcCircuit *c, const SwitchNode *node, uint32_t chip)
+{
+    const uint32_t outputs[2] = {node->out, node->far};
+    return measures(c, chip, outputs, false);
 }
 
 /* Many step-down converters have the name "OUT" for the switch pin. A diode to
@@ -367,12 +382,13 @@ static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
     }
     bool feedback = transistor
         ? (bool)(cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE)
-        : measures_output(c, node);
+        : measures_output(c, node, chip);
     return (bool)(feedback || has_loop_pin(c, chip));
 }
 
 /* True if a gate driver has the return of its high output on the net. So the net
- * switches, also if a small capacitor to ground slows its edges. */
+ * switches, also if a small capacitor to ground slows its edges. A pin such as
+ * "SW" or "AHS" is only a return. "VS" can also be a supply pin. */
 static bool driver_returns(const CpRcCircuit *c, uint32_t net)
 {
     char name[CP_NAME_CAP];
@@ -381,10 +397,13 @@ static bool driver_returns(const CpRcCircuit *c, uint32_t net)
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
         cp_rc_pad_function(c, pad, name);
-        bool back = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
-                           || cp_rc_name_has(name, cp_rc_high_returns));
-        if (back && cp_rc_class_of(c, part) == CP_RC_PART_IC
-            && cp_rc_drives_high(c, part)) {
+        if (cp_rc_class_of(c, part) != CP_RC_PART_IC) {
+            continue;
+        }
+        bool back = (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
+            ? (bool)(cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE)
+            : (bool)(cp_rc_name_has(name, cp_rc_high_returns) && cp_rc_drives_high(c, part));
+        if (back) {
             return true;
         }
     }
@@ -556,19 +575,119 @@ static void find_controller(const CpRcCircuit *c, SwitchNode *node)
     }
 }
 
-/* True if an IC that controls a voltage drives the transistor. A transistor that
- * switches a load can also have a diode and a filter at its output. */
+/* True if the pins with one of the bits are on more than one net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool several_nets(const CpRcCircuit *c, uint32_t part, uint32_t bits)
+{
+    uint32_t first = cp_rc_part_pin(c, part, bits, 0U);
+    uint32_t pad = first;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t step = 0U; step < fp->pad_count && pad != CP_BOARD_NONE; ++step) {
+        if (cp_rc_pad_of(c, pad)->net != cp_rc_pad_of(c, first)->net) {
+            return true;
+        }
+        pad = cp_rc_part_pin(c, part, bits, pad + 1U);
+    }
+    return false;
+}
+
+/* A pin of the transistor with this gate. A dual transistor has two sources.
+ * Return CP_BOARD_NONE if the names do not say which pin is correct. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t gate_partner(const CpRcCircuit *c, uint32_t gate, uint32_t bits)
+{
+    CpRcPinQuery query = {cp_rc_pad_of(c, gate)->footprint, CP_BOARD_NONE, false, bits,
+                          cp_rc_pin_channel(c, gate, (uint32_t)CP_RC_PIN_GATE), gate};
+    uint32_t pin = cp_rc_best_pin(c, &query);
+    if (pin == CP_BOARD_NONE || cp_rc_pin_other_channel(c, pin, &query)) {
+        return CP_BOARD_NONE;
+    }
+    /* Two transistors with the names "G", "S" and "D" have no channel. */
+    bool two = (bool)(several_nets(c, query.part, (uint32_t)CP_RC_PIN_GATE)
+                      && several_nets(c, query.part, bits));
+    return query.channel == '\0' && two ? CP_BOARD_NONE : pin;
+}
+
+/* True if the driver has its input and its output at the two ends of the
+ * transistor, as a controller that replaces a diode. */
+static bool across_driver(const CpRcCircuit *c, uint32_t chip, const uint32_t pads[2])
+{
+    static const uint32_t in = (uint32_t)CP_RC_PIN_ANODE | (uint32_t)CP_RC_PIN_POWER_IN;
+    static const uint32_t out = (uint32_t)CP_RC_PIN_CATHODE | (uint32_t)CP_RC_PIN_POWER_OUT;
+    if (pads[0] == CP_BOARD_NONE || pads[1] == CP_BOARD_NONE
+        || !cp_rc_net_real(c, cp_rc_pad_of(c, pads[0])->net)
+        || !cp_rc_net_real(c, cp_rc_pad_of(c, pads[1])->net)) {
+        return false;
+    }
+    bool from = false;
+    bool to = false;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        uint32_t bits = cp_rc_pad_bits(c, pad);
+        from = (bool)(from || (net == cp_rc_pad_of(c, pads[0])->net && (bits & in) != 0U));
+        to = (bool)(to || (net == cp_rc_pad_of(c, pads[1])->net && (bits & out) != 0U));
+    }
+    return (bool)(from && to);
+}
+
+/* True if the transistor connects its source to the net, and the IC that drives it
+ * has no return for its gate there and no pin for a high output. Such an IC cannot
+ * switch fast: it switches a load, or it limits the current of a supply. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool drives_slowly(const CpRcCircuit *c, uint32_t chip, uint32_t gate, uint32_t net)
+{
+    static const uint32_t measured = (uint32_t)CP_RC_PIN_FEEDBACK | (uint32_t)CP_RC_PIN_SENSE
+        | (uint32_t)CP_RC_PIN_POWER_OUT;
+    uint32_t source = gate_partner(c, gate, (uint32_t)CP_RC_PIN_SOURCE);
+    if (source == CP_BOARD_NONE || cp_rc_pad_of(c, source)->net != net
+        || cp_rc_drives_high(c, chip)) {
+        return false;
+    }
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        if (cp_rc_pad_of(c, pad)->net == net && (cp_rc_pad_bits(c, pad) & measured) == 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* True if the IC and its transistor are an ideal diode or a slow switch, and not
+ * the switch of a converter. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool replaces_diode(const CpRcCircuit *c, uint32_t chip, uint32_t gate, uint32_t net)
+{
+    const uint32_t pads[2] = {gate_partner(c, gate, (uint32_t)CP_RC_PIN_SOURCE),
+                              gate_partner(c, gate, (uint32_t)CP_RC_PIN_DRAIN)};
+    return (bool)(drives_slowly(c, chip, gate, net) || across_driver(c, chip, pads));
+}
+
+/* True if an IC that controls the voltage behind the inductor drives the
+ * transistor. A transistor that switches a load can also have a diode and a filter
+ * at its output. Its controller measures before the filter. */
 static bool is_controlled(const CpRcCircuit *c, const SwitchNode *node)
 {
+    const uint32_t before[2] = {node->sw, node->sw};
     SwitchNode copy = *node;
     if (copy.control == CP_BOARD_NONE) {
         find_controller(c, &copy);
     }
     uint32_t chip = copy.control == CP_BOARD_NONE ? CP_BOARD_NONE
         : cp_rc_pad_of(c, copy.control)->footprint;
-    return (bool)(chip != CP_BOARD_NONE
-                  && (cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE
-                      || has_loop_pin(c, chip)));
+    if (chip == CP_BOARD_NONE
+        || measures(c, chip, before, true)) {
+        return false;
+    }
+    for (size_t i = 0U; i < node->part_count; ++i) {
+        uint32_t gate = cp_rc_class_of(c, node->parts[i]) != CP_RC_PART_TRANSISTOR ? CP_BOARD_NONE
+            : cp_rc_part_pin(c, node->parts[i], (uint32_t)CP_RC_PIN_GATE, 0U);
+        if (gate != CP_BOARD_NONE && replaces_diode(c, chip, gate, node->sw)) {
+            return false;
+        }
+    }
+    return (bool)(cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U) != CP_BOARD_NONE
+                  || has_loop_pin(c, chip));
 }
 
 /* Return 2 for a converter, 1 for a possible one and 0 for another circuit. */
@@ -1317,39 +1436,6 @@ static bool is_driver(const CpRcCircuit *c, uint32_t pin)
                                        | (uint32_t)CP_RC_PIN_FEEDBACK, 0U) == CP_BOARD_NONE));
 }
 
-/* True if the pins with one of the bits are on more than one net. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool several_nets(const CpRcCircuit *c, uint32_t part, uint32_t bits)
-{
-    uint32_t first = cp_rc_part_pin(c, part, bits, 0U);
-    uint32_t pad = first;
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    for (uint32_t step = 0U; step < fp->pad_count && pad != CP_BOARD_NONE; ++step) {
-        if (cp_rc_pad_of(c, pad)->net != cp_rc_pad_of(c, first)->net) {
-            return true;
-        }
-        pad = cp_rc_part_pin(c, part, bits, pad + 1U);
-    }
-    return false;
-}
-
-/* A pin of the transistor with this gate. A dual transistor has two sources.
- * Return CP_BOARD_NONE if the names do not say which pin is correct. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static uint32_t gate_partner(const CpRcCircuit *c, uint32_t gate, uint32_t bits)
-{
-    CpRcPinQuery query = {cp_rc_pad_of(c, gate)->footprint, CP_BOARD_NONE, false, bits,
-                          cp_rc_pin_channel(c, gate, (uint32_t)CP_RC_PIN_GATE), gate};
-    uint32_t pin = cp_rc_best_pin(c, &query);
-    if (pin == CP_BOARD_NONE || cp_rc_pin_other_channel(c, pin, &query)) {
-        return CP_BOARD_NONE;
-    }
-    /* Two transistors with the names "G", "S" and "D" have no channel. */
-    bool two = (bool)(several_nets(c, query.part, (uint32_t)CP_RC_PIN_GATE)
-                      && several_nets(c, query.part, bits));
-    return query.channel == '\0' && two ? CP_BOARD_NONE : pin;
-}
-
 /* True if a resistor of at most 1 ohm connects the net to a supply. */
 static bool shunt_to_supply(const CpRcCircuit *c, uint32_t net)
 {
@@ -1426,32 +1512,19 @@ static bool common_source(const CpRcCircuit *c, const GateDrive *drive, uint32_t
     return pair;
 }
 
-/* True if the driver has its input and its output at the two ends of the
- * transistor, as a controller that replaces a diode. */
-static bool across_driver(const CpRcCircuit *c, uint32_t chip, const uint32_t pads[2])
+/* True if the net is the output of a load switch and does not switch: it has a
+ * capacitor to ground, the IC measures its voltage, or the IC cannot drive fast. */
+static bool is_steady(const CpRcCircuit *c, const GateDrive *drive, uint32_t net)
 {
-    static const uint32_t in = (uint32_t)CP_RC_PIN_ANODE | (uint32_t)CP_RC_PIN_POWER_IN;
-    static const uint32_t out = (uint32_t)CP_RC_PIN_CATHODE | (uint32_t)CP_RC_PIN_POWER_OUT;
-    if (pads[0] == CP_BOARD_NONE || pads[1] == CP_BOARD_NONE
-        || !cp_rc_net_real(c, cp_rc_pad_of(c, pads[0])->net)
-        || !cp_rc_net_real(c, cp_rc_pad_of(c, pads[1])->net)) {
-        return false;
-    }
-    bool from = false;
-    bool to = false;
-    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        uint32_t net = cp_rc_pad_of(c, pad)->net;
-        uint32_t bits = cp_rc_pad_bits(c, pad);
-        from = (bool)(from || (net == cp_rc_pad_of(c, pads[0])->net && (bits & in) != 0U));
-        to = (bool)(to || (net == cp_rc_pad_of(c, pads[1])->net && (bits & out) != 0U));
-    }
-    return (bool)(from && to);
+    const uint32_t nets[2] = {net, net};
+    uint32_t chip = cp_rc_pad_of(c, drive->output)->footprint;
+    return (bool)(cp_rc_net_real(c, net) && !driver_returns(c, net)
+                  && (cp_rc_net_capacitors(c, net) > 0U || measures(c, chip, nets, true)
+                      || drives_slowly(c, chip, drive->gate, net)));
 }
 
 /* A transistor between two supplies is a load switch. Its gate is slow. One end
- * can have a shunt. The output has a capacitor to ground, so it does not switch,
- * and its net can have any name. */
+ * can have a shunt, and the net of the output can have any name. */
 static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
 {
     const uint32_t pads[2] = {gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_SOURCE),
@@ -1467,8 +1540,7 @@ static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
         CpRcNetClass type = cp_rc_net_class(c, net);
         if (type == CP_RC_NET_SUPPLY || (type == CP_RC_NET_SIGNAL && shunt_to_supply(c, net))) {
             supplies++;
-        } else if (type == CP_RC_NET_SIGNAL && cp_rc_net_capacitors(c, net) > 0U
-                   && !driver_returns(c, net)) {
+        } else if (type == CP_RC_NET_SIGNAL && is_steady(c, drive, net)) {
             loads++;
         }
     }

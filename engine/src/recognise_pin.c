@@ -48,6 +48,34 @@ static bool is_emitter(const CpRcCircuit *c, uint32_t pad)
     return cp_rc_name_has(name, " E~ EMITTER~ ");
 }
 
+/* True for a pin for alternating current: "AC/L", or one of the pins "L" and "N".
+ * Another pin of the IC on another net must also have such a name. One pin "AC"
+ * is the supply of a battery charger. */
+static bool is_mains(const CpRcCircuit *c, uint32_t pad)
+{
+    static const char alternating[] = " AC AC1 AC2 ACL ACN ";
+    char name[CP_NAME_CAP];
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    if (item->footprint == CP_BOARD_NONE) {
+        return false;
+    }
+    cp_rc_pad_function(c, pad, name);
+    bool both = cp_rc_name_has(name, alternating);
+    bool line = cp_rc_name_has(name, " L ");
+    if (!both && !line && !cp_rc_name_has(name, " N ")) {
+        return false;
+    }
+    const CpBoardFootprint *fp = cp_rc_part_of(c, item->footprint);
+    bool found = false;
+    for (uint32_t other = fp->first_pad; other < fp->first_pad + fp->pad_count; ++other) {
+        cp_rc_pad_function(c, other, name);
+        found = (bool)(found || (cp_rc_pad_of(c, other)->net != item->net
+                                 && cp_rc_name_has(name, both ? alternating
+                                                              : (line ? " N " : " L "))));
+    }
+    return found;
+}
+
 void cp_rc_circuit_read_pins(CpRcCircuit *c)
 {
     for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
@@ -60,15 +88,22 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         if (is_emitter(c, pad)) {
             c->r->pins[pad] |= (uint32_t)CP_RC_PIN_SOURCE;
         }
+        if (is_mains(c, pad)) {
+            c->r->pins[pad] = (uint32_t)CP_RC_PIN_MAINS;
+        }
     }
 }
 
 /* ---- The best pin of a part -------------------------------------------- */
 
-/* The channel in one name: the digit or letter at its end, or 0. */
+/* The channel in one name: usually the digit or letter at its end, or 0. */
 static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
 {
     size_t len = 0U;
+    /* The channel comes first in "ALO" and "ALS". */
+    if (cp_rc_name_has(word, " AHO ALO AHB AHS ALS BHO BLO BHB BHS BLS ")) {
+        return word[0];
+    }
     while (word[len] != '\0') {
         len++;
     }

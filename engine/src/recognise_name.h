@@ -36,7 +36,8 @@ enum {
     CP_RC_PIN_SOURCE = 524288,
     CP_RC_PIN_DRAIN = 1048576,
     CP_RC_PIN_SWITCH_SUPPLY = 4194304, /* The input of the switches only: "PMID". */
-    CP_RC_PIN_SWITCH_WEAK = 2097152 /* The transistor of a converter, if a diode is there. */
+    CP_RC_PIN_SWITCH_WEAK = 2097152, /* The transistor of a converter, if a diode is there. */
+    CP_RC_PIN_MAINS = 8388608 /* A pin for alternating current, such as "AC/L". */
 };
 
 /* Copy a name in capitals, without the marks for a line above the text. Return

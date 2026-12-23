@@ -963,6 +963,38 @@ static void test_diode_names(void)
     }
 }
 
+/* A gate driver has the return of its high output at a net with a capacitor. One of
+ * its other pins must show that it has a high output. Without such a pin, the net
+ * is the output of a switch for a load. */
+static void test_high_names(void)
+{
+    static const struct {
+        const char *high;
+        const char *back;
+        bool drives;
+    } items[] = {
+        {"HO", "VS", true}, {"HO1", "VS1", true}, {"HOA", "VSA", true}, {"HOB", "VSB", true},
+        {"HOC", "VSC", true}, {"AHO", "VS", true}, {"BHO", "VS", true}, {"HIDRV", "VS", true},
+        {"HDRV", "VS", true}, {"TG", "TS", true}, {"UGATE", "VS", true}, {"VB", "VS", true},
+        {"HB", "HSA", true}, {"HB", "HSB", true}, {"HB", "HSC", true}, {"AHB", "VS", true},
+        {"BHB", "VS", true}, {"BS", "VS", true}, {"BST", "SH", true}, {"BSTA", "VS", true},
+        {"BSTB", "VS", true}, {"BSTC", "VS", true}, {"BOOT", "VS", true}, {"BOOST", "TS", true},
+        {"VBST", "VS", true}, {"VBOOT", "VS", true}, {"CBOOT", "VS", true}, {"V_{B}", "V_{S}", true},
+        {"SEL", "SW", true}, {"SEL", "VS", false}, {"SEL", "TS", false}, {"HGATE", "VS", false},
+        {"HO", "OUT", false}, {"HO", "VSENSE", false}
+    };
+    static char source[LINES_CAP];
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        (void)snprintf(source, sizeof source,
+                       "U1|SOIC-8|DRIVER\n.1|GATE|output|G\n.2|%s|passive|HIGH\n.3|%s|passive|A\n"
+                       ".4|GND|power_in|GND\nQ1|TO-252|NMOS\n.1|G|input|G\n.2|D|passive|+48V\n"
+                       ".3|S|passive|A\nC1|C|1n\n.1||passive|A\n.2||passive|GND\n",
+                       items[i].high, items[i].back);
+        check(run(source, NULL) && has_kind(CP_RECOG_GATE_DRIVER) == items[i].drives, "high output",
+              items[i].high);
+    }
+}
+
 /* No limit removes an object without a text. */
 static void test_crowded(void)
 {
@@ -1293,6 +1325,8 @@ static void test_pins(void)
         {"-IN", "1", CP_RC_PIN_POWER_IN, false}, {"INA+", "1", CP_RC_PIN_SENSE_WEAK, true},
         {"V_{IN+}", "1", CP_RC_PIN_SENSE_WEAK, true}, {"+VIN", "1", CP_RC_PIN_POWER_IN, true},
         {"+VIN", "1", CP_RC_PIN_SENSE_WEAK, false}, {"+", "1", CP_RC_PIN_SENSE_WEAK, true},
+        {"V_{CC}", "1", CP_RC_PIN_SUPPLY, true}, {"L_{X}", "1", CP_RC_PIN_SWITCH, true},
+        {"D_{L}", "1", CP_RC_PIN_SWITCH, false}, {"L3", "1", CP_RC_PIN_SWITCH, true},
         {"IN1", "1", CP_RC_PIN_SENSE_WEAK, false}, {"MDI[0]+", "1", CP_RC_PIN_SENSE_WEAK, false},
         {"C1^{+}", "1", CP_RC_PIN_SENSE_WEAK, false},
         {"VDD_SENSE", "1", CP_RC_PIN_SUPPLY, false}, {"VDDA", "1", CP_RC_PIN_SUPPLY, true},
@@ -1671,6 +1705,7 @@ int main(int argc, char **argv)
     test_facts();
     test_sentences();
     test_diode_names();
+    test_high_names();
     test_voltage_names();
     test_changed_pads();
     test_crowded();
