@@ -1,5 +1,7 @@
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
+# This case tests discovery, so a KiCad of the host stays a candidate.
+cp_show_host_kicad()
 
 set(base "${WORK}/s6-unsupported-version")
 cp_make_empty("${base}")

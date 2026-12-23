@@ -3,134 +3,398 @@
   "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
   "baseline": {
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
-    "measured_utc": "2026-12-22",
+    "measured_utc": "2026-12-23",
     "provenance": {
-      "measured_revision": "9116de0e72372e9e9d90b0c18be73fdf4ad65158",
-      "measured_tree": "5894e825819a525eb9632caa68da34e6ef62e740",
+      "measured_revision": "86c02e65c7f8aaf4c5828dff3d0284399bd023b5",
+      "measured_tree": "f4d2e7d49c54dbcc539e3125bddd33f5219cbf1b",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
       "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
       "export_schema": "llvm.coverage.json.export",
       "export_version": "2.0.1",
-      "export_sha256": "1c08c7093e8ae690477787926cc7e2a6c14fba631f4453b397c6a34af2adcbc0",
-      "profile_files": 1694,
-      "test_count": 52,
+      "export_sha256": "d83cf752bb353fe975ecd9f3197044bcd54836098a2ff46751840b760c0739aa",
+      "profile_files": 2943,
+      "test_count": 65,
       "source_sha256": {
-        "engine/src/main.c": "e8072cfd69529e54961cfd3fdd24e8555c300ed32c17027d506680842b0a871c",
-        "engine/src/inspect.c": "646c399030c4c236c16d057a0d60039024e05957b3929ed3dc4730aa7e31ee40",
-        "engine/src/roundtrip.c": "63e22ae1b879062a5841db063fe6ff7854ca1697f53e479f75c8341379bd4ede",
-        "engine/src/toolchain.c": "bcfef04ce5c2e9a89941c41e095555a6a6ebbc306b88b9bd68226f6256e12be3",
+        "engine/src/main.c": "07313336a5f6d16ca5511194dec7267102011e537e3bbc86d57153187fad9e43",
+        "engine/src/inspect.c": "be23b6b608332812a0305358344770b02b288f728d47f3b6458430fb1a1d6a60",
+        "engine/src/roundtrip.c": "b740283a183221a86ce8d56ba20e791e059161acfbe64d57cafe4de555d2f024",
+        "engine/src/toolchain.c": "c8480908ecf307215fed7c058547829106921b9b51030731b0fd666c5882b0ff",
         "engine/src/kicad_adapter.c": "007eed11509e088abfb8d4a957491259f1c5c43db688df617a2da0f56eca1a1d",
-        "engine/src/sexpr.c": "60f6b0bbeb0f58b9a3ad89bf641479800ebb60a07a6229a186630ee21a61286f",
+        "engine/src/sexpr.c": "a813c4d22e7cbab11fb3e970bc76ad06f051f6e5793a859b8e2416bfb67f3434",
         "engine/src/json_parse.c": "d4e90e886ded86145d757a379245eaa5f1bc7c3e347c6d5585f160825f1c4ffa",
         "engine/src/json_scan.c": "0259ee7353f58bd930c3af893588c9bef44cfc2c9a3bdbf43bfc1736215fe6d2",
         "engine/src/circuit_json.c": "576969ca3cb28509985b0c05321092ab1781d19b654927aac3890623a73e7dd9",
         "engine/src/circuit_graph.c": "a673ab0eefce74569cd3f11cb084e48b72200f381785b87a9f91b883524ace27",
         "engine/src/circuit_inspect.c": "ce0a3088cb7b21816e8dd2e0fe33cb727ca4df048c4c34408b55d5f47308ce57",
-        "engine/src/circuit_report.c": "55103330ce8ff5342623b30d6805087bd0d7eb06a472c784b653d84be3ff322f",
-        "engine/src/report.c": "6caaa9f282e6b8d2b557e69dc3e72edd9de4e8c8b5d5bb1dca0237f2703b850b",
+        "engine/src/circuit_report.c": "341f1656da5affe1d88759036aa5fd5e3526b26ec3ae8e32496907e5b037d224",
+        "engine/src/report.c": "0487bfdd8900923306feaf91237127394efe8dc7111a4319213887a9083c05ad",
         "engine/src/text.c": "95f7abd8fe9af2a594e6588fdfa405c722258555216d5fae95b53a223b8520ae",
         "engine/src/requirements.c": "5562a2120f5347fb733d7cc8195d1aaedb67146f77c3b3c4f93876b5b4421e1a",
         "engine/src/requirements_units.c": "cec9209ff6dd8149383adc3510b1dc8917731dd2c050abdb07c76c3c36a126d6",
         "engine/src/requirements_eval.c": "359a8ec5215d7d43ba2d8a69a5887d7d24a8a49e78d7fdd370b29c90709a1f9c",
         "engine/src/requirements_trace.c": "d9d25439894b8e8ca7dd8630ce6001603afa2a035d8c5bf1322cc4422d2b305e",
         "engine/src/requirements_json.c": "334a95e82e003c3ad8619eead072b9ee7603a627d0dfaa55ac1b42460b643fd0",
-        "engine/src/requirements_operation.c": "ca7f259e037c975f62b3982a36c3f1b4d20f6e30966c302d8d8c9972779590e3",
-        "engine/src/requirements_report.c": "1cdbfd52f5c64e5b7ab5721020a31fcf1d6833610327ade873e0d9d1d246c045",
-        "engine/src/requirements_cli.c": "e823cd78f09aac11708262b8a8f92de79133dd642e586329aa4bfb61968edb92",
-        "engine/src/platform/posix.c": "cea5fb2c410de6e681211c34e76ffb2d2c7b88d6693887314a78b3d51561029a",
-        "engine/src/platform/list_common.c": "832db510d0c804453948cf115a337d48cc5bf049088f9812e41de810dd4a7fed",
+        "engine/src/requirements_operation.c": "e862c52a4d5703c9d9a82a7dbabba534a4bcb83c1eb915aff6cb4c7d95ffe849",
+        "engine/src/requirements_report.c": "f91157570ca03c3c0e5993be724787466831cd2cd3efd35efd790fcd0270860c",
+        "engine/src/requirements_cli.c": "4a764e551387aeac69647b32698a217c3269c64c08285948b0149baba67b9189",
         "engine/src/json_tree.c": "26ee6d57b5f85e4fbbe1ffe8f1d640a2d1e1e8a9f6673e6f60451a452904ed5a",
-        "engine/src/json_write.c": "07077e94fc059699c35d53495d920c040d9a99b53bd1bac45322780874b2ec3c",
+        "engine/src/json_write.c": "73f4a44c7e17450b2c0b878b506d251a6698f456de6f7f685f620163c2e838b4",
         "engine/src/part_record.c": "efc35d8341aa100770faec16b47e58ea157559b33503a8d8ea16396475923a95",
         "engine/src/part_check.c": "59c699f2f7d3d9d7354e4c66a2ff3d6fb917af95775b6ab8b9904f6ced3255a3",
         "engine/src/kicad_library.c": "8e1be65167cfb7cb5eb8cf03ade76a58c8b6ca9877aaae449a22f1da36c3933a",
         "engine/src/part_match.c": "38b86c0b787839de707d5110d609cd307e8f0648cdc49e66fd7e15a9a101fcbf",
         "engine/src/part_binding.c": "af9b17c8dfb96830f2b432c393d1689c529bc503ad1f2b8ae423adac6d2d93e6",
-        "engine/src/part_search.c": "b75c1583c452bef3c2af7e02a3f027c7bc2e58778ee84bebfa818b2b78b6b8e8",
-        "engine/src/part_resolve.c": "298fbd2c5f0b1386101cc455badcd38f57f28fcd7e8462889e1d1c89ba1fc3a2",
-        "engine/src/part_report.c": "099495ba298c04051398011d719358daedd9f0f31d501f57e7c4a9e6f2af2860",
-        "engine/src/part_cli.c": "eb2dc7354c20621aea6b5740e399ed2424e46b223e458a57a5967d35d23c9816"
+        "engine/src/part_search.c": "19eef311be56d4694920481415d09ece5639f48824fcf2ab115cd6c2a01e910c",
+        "engine/src/part_resolve.c": "c8e1b088e4f22459cbe6334b7421b677272bcec40eac30e1709a3b9d239252ce",
+        "engine/src/part_report.c": "2d0ddf5afb76760c88d2bc923ecd3fec0c606c7faf81be3265bcd4b107c1cdfc",
+        "engine/src/part_cli.c": "eb2dc7354c20621aea6b5740e399ed2424e46b223e458a57a5967d35d23c9816",
+        "engine/src/requirements_input.c": "68297462ac3d93d7378319f4ea01cd1d4b3260f9833c611619e275cbc9f02d8e",
+        "engine/src/sink.c": "68593bccb35dc5ba32d9ffc3ae7cdc3947abcdfe6f0c118dd2e1da15fc4b63f3",
+        "engine/src/mcp_message.c": "40f9baef8ddd66106cc634a35bc9ff74e4970ae3e763ca55d5516ec0c4cc6a17",
+        "engine/src/mcp_path.c": "d35b4e48e53664313666113f2a5d90cd55e8970956bb6c0d96d6e2297435a551",
+        "engine/src/mcp_tools.c": "6426033cccbe9648bf771b0a725a69e5d60b243103f1ece432c4f29c693729c3",
+        "engine/src/mcp_run.c": "33fb7c7e2aea80277bc8dc64416839337ec25abb501cb24a87201123d06f3ff3",
+        "engine/src/mcp_result.c": "27cc44853e759967ada43ac97178597345794321232f84041de9b774790f27da",
+        "engine/src/mcp_server.c": "d76dfce19e198f1ca597368ca44c6e53b4b17356d4eea398970b679bf748354c",
+        "engine/src/mcp_cli.c": "f2f184fcdb45081f6c6da559ea672f4e2d5e0205d2ddd21a8bf4b8af8beb9185",
+        "engine/src/stock_time.c": "228dfe1e0ac7f91d1a4b5f882e294447844b23df6c4faa36294f74c8f2832446",
+        "engine/src/stock_record.c": "e40c0dcd635ad55665e897fd08b1da9633f0174b07f4eef92d2e720444325847",
+        "engine/src/stock_live.c": "2e0e5eb75157a129eb055fb1354462e59a1671e68f709f7e1737f73cc6ba9364",
+        "engine/src/stock_check.c": "252089c073a875add293be1d7b6f96e6d827818c6feaae63b4f2d08f9ce02d2a",
+        "engine/src/stock_report.c": "d460e22d4981dbc20f8fd65ea362714677e39cc8ffa4f0be5b37bc5a82730d80",
+        "engine/src/stock_cli.c": "5336898f0befc0a4a05fac80ffe34ca83ca8c3878660050b826ced7453da467c",
+        "engine/src/reference_math.c": "99e9056b0b11d88b821acd33b116036023d413dd2a54bd70bfc76138715d3194",
+        "engine/src/reference_json.c": "7198610b7d8e81c17c5d8b155cc34201d3f9164473c29d0b97ca09ebfa186c35",
+        "engine/src/reference_pattern.c": "f8bbf1dfe5fa246c1e6d671b486f5879349b535b698fcd949ccbe6d6cc31c908",
+        "engine/src/reference_design.c": "d30440e1c53e788a6953bac53b73717aa8de8a1da075888cb896d43748cb510f",
+        "engine/src/reference_check.c": "5d4d5739a97c9ff5d745c559f4284c0aa55c8b25d0e89623dc66a8a850f12ca2",
+        "engine/src/reference_binding.c": "7308669b35a5cb21cc117428a234b4a3b1bc4c824aaf914ebca95d5fcbb3b027",
+        "engine/src/reference_run.c": "3491f8b50596c927c950838128ab55541d26b41f1194195387b9990839021674",
+        "engine/src/reference_report.c": "72504b3ae35b5d5fce872c59a009c4203231c6c63a6432d12b19b9df7becdad0",
+        "engine/src/reference_circuit.c": "59b550f0fd17d4e4a870f691b8d33880ab321ac9c12369537ba7d439961ddab4",
+        "engine/src/reference_cli.c": "1525f1ba050c87d60d59b5c01d801f869b592e04e8d6a0cd1c5c384eaf1c9a82",
+        "engine/src/platform/posix.c": "5959883800cdd0a0c7c5d9bc49561b6f5cb42c4097b681b4719420f8b0d152af",
+        "engine/src/platform/list_common.c": "832db510d0c804453948cf115a337d48cc5bf049088f9812e41de810dd4a7fed",
+        "engine/src/platform/interrupt.c": "77b526fee62170791fb8c988df09c07c90bb2b13a48f0d81833172b5a39033b9"
       }
     },
-    "total": {"lines_count": 23493, "lines_covered": 20627, "lines_percent": 87.8, "branches_count": 12968, "branches_covered": 10217, "branches_percent": 78.79},
+    "total": {"lines_count": 31462, "lines_covered": 28456, "lines_percent": 90.45, "branches_count": 17304, "branches_covered": 14106, "branches_percent": 81.52},
     "files": {
-      "engine/src/main.c": {"lines_count": 314, "lines_covered": 302, "lines_percent": 96.18, "branches_count": 236, "branches_covered": 195, "branches_percent": 82.63},
-      "engine/src/inspect.c": {"lines_count": 748, "lines_covered": 596, "lines_percent": 79.68, "branches_count": 316, "branches_covered": 230, "branches_percent": 72.78},
-      "engine/src/roundtrip.c": {"lines_count": 1994, "lines_covered": 1546, "lines_percent": 77.53, "branches_count": 918, "branches_covered": 619, "branches_percent": 67.43},
+      "engine/src/main.c": {"lines_count": 334, "lines_covered": 322, "lines_percent": 96.41, "branches_count": 252, "branches_covered": 210, "branches_percent": 83.33},
+      "engine/src/inspect.c": {"lines_count": 760, "lines_covered": 613, "lines_percent": 80.66, "branches_count": 320, "branches_covered": 236, "branches_percent": 73.75},
+      "engine/src/roundtrip.c": {"lines_count": 2249, "lines_covered": 1817, "lines_percent": 80.79, "branches_count": 1080, "branches_covered": 771, "branches_percent": 71.39},
       "engine/src/toolchain.c": {"lines_count": 848, "lines_covered": 717, "lines_percent": 84.55, "branches_count": 382, "branches_covered": 284, "branches_percent": 74.35},
-      "engine/src/kicad_adapter.c": {"lines_count": 709, "lines_covered": 591, "lines_percent": 83.36, "branches_count": 430, "branches_covered": 301, "branches_percent": 70.0},
-      "engine/src/sexpr.c": {"lines_count": 1470, "lines_covered": 1078, "lines_percent": 73.33, "branches_count": 894, "branches_covered": 588, "branches_percent": 65.77},
-      "engine/src/json_parse.c": {"lines_count": 541, "lines_covered": 391, "lines_percent": 72.27, "branches_count": 326, "branches_covered": 201, "branches_percent": 61.66},
-      "engine/src/json_scan.c": {"lines_count": 557, "lines_covered": 517, "lines_percent": 92.82, "branches_count": 316, "branches_covered": 278, "branches_percent": 87.97},
+      "engine/src/kicad_adapter.c": {"lines_count": 709, "lines_covered": 591, "lines_percent": 83.36, "branches_count": 430, "branches_covered": 302, "branches_percent": 70.23},
+      "engine/src/sexpr.c": {"lines_count": 1617, "lines_covered": 1240, "lines_percent": 76.69, "branches_count": 994, "branches_covered": 694, "branches_percent": 69.82},
+      "engine/src/json_parse.c": {"lines_count": 541, "lines_covered": 391, "lines_percent": 72.27, "branches_count": 326, "branches_covered": 202, "branches_percent": 61.96},
+      "engine/src/json_scan.c": {"lines_count": 557, "lines_covered": 526, "lines_percent": 94.43, "branches_count": 316, "branches_covered": 282, "branches_percent": 89.24},
       "engine/src/circuit_json.c": {"lines_count": 1635, "lines_covered": 1516, "lines_percent": 92.72, "branches_count": 916, "branches_covered": 812, "branches_percent": 88.65},
       "engine/src/circuit_graph.c": {"lines_count": 738, "lines_covered": 702, "lines_percent": 95.12, "branches_count": 330, "branches_covered": 308, "branches_percent": 93.33},
       "engine/src/circuit_inspect.c": {"lines_count": 150, "lines_covered": 134, "lines_percent": 89.33, "branches_count": 60, "branches_covered": 51, "branches_percent": 85.0},
-      "engine/src/circuit_report.c": {"lines_count": 305, "lines_covered": 295, "lines_percent": 96.72, "branches_count": 136, "branches_covered": 117, "branches_percent": 86.03},
-      "engine/src/report.c": {"lines_count": 741, "lines_covered": 721, "lines_percent": 97.3, "branches_count": 200, "branches_covered": 162, "branches_percent": 81.0},
-      "engine/src/text.c": {"lines_count": 490, "lines_covered": 403, "lines_percent": 82.24, "branches_count": 440, "branches_covered": 272, "branches_percent": 61.82},
+      "engine/src/circuit_report.c": {"lines_count": 296, "lines_covered": 288, "lines_percent": 97.3, "branches_count": 116, "branches_covered": 102, "branches_percent": 87.93},
+      "engine/src/report.c": {"lines_count": 756, "lines_covered": 740, "lines_percent": 97.88, "branches_count": 186, "branches_covered": 154, "branches_percent": 82.8},
+      "engine/src/text.c": {"lines_count": 490, "lines_covered": 415, "lines_percent": 84.69, "branches_count": 440, "branches_covered": 281, "branches_percent": 63.86},
       "engine/src/requirements.c": {"lines_count": 851, "lines_covered": 797, "lines_percent": 93.65, "branches_count": 620, "branches_covered": 559, "branches_percent": 90.16},
       "engine/src/requirements_units.c": {"lines_count": 252, "lines_covered": 208, "lines_percent": 82.54, "branches_count": 152, "branches_covered": 114, "branches_percent": 75.0},
       "engine/src/requirements_eval.c": {"lines_count": 243, "lines_covered": 210, "lines_percent": 86.42, "branches_count": 162, "branches_covered": 129, "branches_percent": 79.63},
       "engine/src/requirements_trace.c": {"lines_count": 550, "lines_covered": 502, "lines_percent": 91.27, "branches_count": 280, "branches_covered": 221, "branches_percent": 78.93},
       "engine/src/requirements_json.c": {"lines_count": 1513, "lines_covered": 1312, "lines_percent": 86.72, "branches_count": 830, "branches_covered": 676, "branches_percent": 81.45},
-      "engine/src/requirements_operation.c": {"lines_count": 482, "lines_covered": 417, "lines_percent": 86.51, "branches_count": 234, "branches_covered": 170, "branches_percent": 72.65},
-      "engine/src/requirements_report.c": {"lines_count": 432, "lines_covered": 411, "lines_percent": 95.14, "branches_count": 122, "branches_covered": 100, "branches_percent": 81.97},
-      "engine/src/requirements_cli.c": {"lines_count": 577, "lines_covered": 516, "lines_percent": 89.43, "branches_count": 326, "branches_covered": 259, "branches_percent": 79.45},
-      "engine/src/platform/posix.c": {"lines_count": 1477, "lines_covered": 1269, "lines_percent": 85.92, "branches_count": 1046, "branches_covered": 805, "branches_percent": 76.96},
-      "engine/src/platform/list_common.c": {"lines_count": 73, "lines_covered": 63, "lines_percent": 86.3, "branches_count": 42, "branches_covered": 32, "branches_percent": 76.19},
-      "engine/src/json_tree.c": {"lines_count": 209, "lines_covered": 197, "lines_percent": 94.26, "branches_count": 102, "branches_covered": 83, "branches_percent": 81.37},
-      "engine/src/json_write.c": {"lines_count": 180, "lines_covered": 168, "lines_percent": 93.33, "branches_count": 106, "branches_covered": 86, "branches_percent": 81.13},
-      "engine/src/part_record.c": {"lines_count": 1005, "lines_covered": 885, "lines_percent": 88.06, "branches_count": 624, "branches_covered": 491, "branches_percent": 78.69},
+      "engine/src/requirements_operation.c": {"lines_count": 511, "lines_covered": 446, "lines_percent": 87.28, "branches_count": 260, "branches_covered": 195, "branches_percent": 75.0},
+      "engine/src/requirements_report.c": {"lines_count": 444, "lines_covered": 423, "lines_percent": 95.27, "branches_count": 124, "branches_covered": 102, "branches_percent": 82.26},
+      "engine/src/requirements_cli.c": {"lines_count": 243, "lines_covered": 218, "lines_percent": 89.71, "branches_count": 140, "branches_covered": 113, "branches_percent": 80.71},
+      "engine/src/json_tree.c": {"lines_count": 209, "lines_covered": 199, "lines_percent": 95.22, "branches_count": 102, "branches_covered": 84, "branches_percent": 82.35},
+      "engine/src/json_write.c": {"lines_count": 197, "lines_covered": 191, "lines_percent": 96.95, "branches_count": 110, "branches_covered": 96, "branches_percent": 87.27},
+      "engine/src/part_record.c": {"lines_count": 1005, "lines_covered": 885, "lines_percent": 88.06, "branches_count": 624, "branches_covered": 493, "branches_percent": 79.01},
       "engine/src/part_check.c": {"lines_count": 424, "lines_covered": 388, "lines_percent": 91.51, "branches_count": 338, "branches_covered": 280, "branches_percent": 82.84},
       "engine/src/kicad_library.c": {"lines_count": 858, "lines_covered": 779, "lines_percent": 90.79, "branches_count": 524, "branches_covered": 422, "branches_percent": 80.53},
       "engine/src/part_match.c": {"lines_count": 1018, "lines_covered": 993, "lines_percent": 97.54, "branches_count": 674, "branches_covered": 618, "branches_percent": 91.69},
-      "engine/src/part_binding.c": {"lines_count": 332, "lines_covered": 310, "lines_percent": 93.37, "branches_count": 186, "branches_covered": 146, "branches_percent": 78.49},
-      "engine/src/part_search.c": {"lines_count": 471, "lines_covered": 428, "lines_percent": 90.87, "branches_count": 202, "branches_covered": 171, "branches_percent": 84.65},
-      "engine/src/part_resolve.c": {"lines_count": 653, "lines_covered": 626, "lines_percent": 95.87, "branches_count": 306, "branches_covered": 269, "branches_percent": 87.91},
-      "engine/src/part_report.c": {"lines_count": 564, "lines_covered": 556, "lines_percent": 98.58, "branches_count": 132, "branches_covered": 123, "branches_percent": 93.18},
-      "engine/src/part_cli.c": {"lines_count": 89, "lines_covered": 83, "lines_percent": 93.26, "branches_count": 60, "branches_covered": 45, "branches_percent": 75.0}
+      "engine/src/part_binding.c": {"lines_count": 332, "lines_covered": 310, "lines_percent": 93.37, "branches_count": 186, "branches_covered": 147, "branches_percent": 79.03},
+      "engine/src/part_search.c": {"lines_count": 484, "lines_covered": 444, "lines_percent": 91.74, "branches_count": 212, "branches_covered": 183, "branches_percent": 86.32},
+      "engine/src/part_resolve.c": {"lines_count": 664, "lines_covered": 643, "lines_percent": 96.84, "branches_count": 310, "branches_covered": 276, "branches_percent": 89.03},
+      "engine/src/part_report.c": {"lines_count": 582, "lines_covered": 574, "lines_percent": 98.63, "branches_count": 142, "branches_covered": 130, "branches_percent": 91.55},
+      "engine/src/part_cli.c": {"lines_count": 89, "lines_covered": 83, "lines_percent": 93.26, "branches_count": 60, "branches_covered": 45, "branches_percent": 75.0},
+      "engine/src/requirements_input.c": {"lines_count": 301, "lines_covered": 274, "lines_percent": 91.03, "branches_count": 178, "branches_covered": 149, "branches_percent": 83.71},
+      "engine/src/sink.c": {"lines_count": 89, "lines_covered": 80, "lines_percent": 89.89, "branches_count": 68, "branches_covered": 54, "branches_percent": 79.41},
+      "engine/src/mcp_message.c": {"lines_count": 148, "lines_covered": 146, "lines_percent": 98.65, "branches_count": 118, "branches_covered": 110, "branches_percent": 93.22},
+      "engine/src/mcp_path.c": {"lines_count": 125, "lines_covered": 118, "lines_percent": 94.4, "branches_count": 102, "branches_covered": 89, "branches_percent": 87.25},
+      "engine/src/mcp_tools.c": {"lines_count": 220, "lines_covered": 216, "lines_percent": 98.18, "branches_count": 116, "branches_covered": 109, "branches_percent": 93.97},
+      "engine/src/mcp_run.c": {"lines_count": 478, "lines_covered": 436, "lines_percent": 91.21, "branches_count": 204, "branches_covered": 157, "branches_percent": 76.96},
+      "engine/src/mcp_result.c": {"lines_count": 424, "lines_covered": 422, "lines_percent": 99.53, "branches_count": 92, "branches_covered": 86, "branches_percent": 93.48},
+      "engine/src/mcp_server.c": {"lines_count": 495, "lines_covered": 489, "lines_percent": 98.79, "branches_count": 264, "branches_covered": 232, "branches_percent": 87.88},
+      "engine/src/mcp_cli.c": {"lines_count": 99, "lines_covered": 97, "lines_percent": 97.98, "branches_count": 70, "branches_covered": 58, "branches_percent": 82.86},
+      "engine/src/stock_time.c": {"lines_count": 118, "lines_covered": 118, "lines_percent": 100.0, "branches_count": 94, "branches_covered": 92, "branches_percent": 97.87},
+      "engine/src/stock_record.c": {"lines_count": 575, "lines_covered": 571, "lines_percent": 99.3, "branches_count": 368, "branches_covered": 341, "branches_percent": 92.66},
+      "engine/src/stock_live.c": {"lines_count": 13, "lines_covered": 13, "lines_percent": 100.0, "branches_count": 4, "branches_covered": 3, "branches_percent": 75.0},
+      "engine/src/stock_check.c": {"lines_count": 306, "lines_covered": 304, "lines_percent": 99.35, "branches_count": 184, "branches_covered": 175, "branches_percent": 95.11},
+      "engine/src/stock_report.c": {"lines_count": 267, "lines_covered": 266, "lines_percent": 99.63, "branches_count": 100, "branches_covered": 94, "branches_percent": 94.0},
+      "engine/src/stock_cli.c": {"lines_count": 132, "lines_covered": 132, "lines_percent": 100.0, "branches_count": 94, "branches_covered": 82, "branches_percent": 87.23},
+      "engine/src/reference_math.c": {"lines_count": 394, "lines_covered": 386, "lines_percent": 97.97, "branches_count": 264, "branches_covered": 239, "branches_percent": 90.53},
+      "engine/src/reference_json.c": {"lines_count": 214, "lines_covered": 201, "lines_percent": 93.93, "branches_count": 130, "branches_covered": 113, "branches_percent": 86.92},
+      "engine/src/reference_pattern.c": {"lines_count": 579, "lines_covered": 542, "lines_percent": 93.61, "branches_count": 364, "branches_covered": 310, "branches_percent": 85.16},
+      "engine/src/reference_design.c": {"lines_count": 572, "lines_covered": 541, "lines_percent": 94.58, "branches_count": 332, "branches_covered": 276, "branches_percent": 83.13},
+      "engine/src/reference_check.c": {"lines_count": 578, "lines_covered": 575, "lines_percent": 99.48, "branches_count": 308, "branches_covered": 273, "branches_percent": 88.64},
+      "engine/src/reference_binding.c": {"lines_count": 382, "lines_covered": 373, "lines_percent": 97.64, "branches_count": 194, "branches_covered": 174, "branches_percent": 89.69},
+      "engine/src/reference_run.c": {"lines_count": 211, "lines_covered": 200, "lines_percent": 94.79, "branches_count": 108, "branches_covered": 87, "branches_percent": 80.56},
+      "engine/src/reference_report.c": {"lines_count": 566, "lines_covered": 561, "lines_percent": 99.12, "branches_count": 212, "branches_covered": 200, "branches_percent": 94.34},
+      "engine/src/reference_circuit.c": {"lines_count": 208, "lines_covered": 202, "lines_percent": 97.12, "branches_count": 76, "branches_covered": 66, "branches_percent": 86.84},
+      "engine/src/reference_cli.c": {"lines_count": 101, "lines_covered": 97, "lines_percent": 96.04, "branches_count": 68, "branches_covered": 51, "branches_percent": 75.0},
+      "engine/src/platform/posix.c": {"lines_count": 1631, "lines_covered": 1402, "lines_percent": 85.96, "branches_count": 1148, "branches_covered": 878, "branches_percent": 76.48},
+      "engine/src/platform/list_common.c": {"lines_count": 73, "lines_covered": 63, "lines_percent": 86.3, "branches_count": 42, "branches_covered": 32, "branches_percent": 76.19},
+      "engine/src/platform/interrupt.c": {"lines_count": 14, "lines_covered": 14, "lines_percent": 100.0, "branches_count": 4, "branches_covered": 4, "branches_percent": 100.0}
     }
   },
   "thresholds": {
-    "total": {"line_percent": 78.0, "branch_percent": 65.0},
+    "total": {
+      "line_percent": 78.0,
+      "branch_percent": 65.0
+    },
     "files": {
-      "engine/src/main.c": {"line_percent": 91.0, "branch_percent": 70.0},
-      "engine/src/inspect.c": {"line_percent": 76.0, "branch_percent": 69.0},
-      "engine/src/toolchain.c": {"line_percent": 82.0, "branch_percent": 72.0},
-      "engine/src/kicad_adapter.c": {"line_percent": 81.0, "branch_percent": 68.0},
-      "engine/src/sexpr.c": {"line_percent": 71.0, "branch_percent": 64.0},
-      "engine/src/json_parse.c": {"line_percent": 70.0, "branch_percent": 59.0},
-      "engine/src/json_scan.c": {"line_percent": 90.0, "branch_percent": 85.0},
-      "engine/src/circuit_json.c": {"line_percent": 88.0, "branch_percent": 83.0},
-      "engine/src/circuit_graph.c": {"line_percent": 92.0, "branch_percent": 90.0},
-      "engine/src/circuit_inspect.c": {"line_percent": 87.0, "branch_percent": 81.0},
-      "engine/src/circuit_report.c": {"line_percent": 95.0, "branch_percent": 84.0},
-      "engine/src/report.c": {"line_percent": 93.0, "branch_percent": 74.0},
-      "engine/src/text.c": {"line_percent": 71.0, "branch_percent": 53.0},
-      "engine/src/requirements.c": {"line_percent": 84.0, "branch_percent": 77.0},
-      "engine/src/requirements_units.c": {"line_percent": 79.0, "branch_percent": 72.0},
-      "engine/src/requirements_eval.c": {"line_percent": 82.0, "branch_percent": 77.0},
-      "engine/src/requirements_trace.c": {"line_percent": 85.0, "branch_percent": 70.0},
-      "engine/src/requirements_json.c": {"line_percent": 81.0, "branch_percent": 75.0},
-      "engine/src/requirements_operation.c": {"line_percent": 82.0, "branch_percent": 67.0},
-      "engine/src/requirements_report.c": {"line_percent": 93.0, "branch_percent": 79.0},
-      "engine/src/requirements_cli.c": {"line_percent": 86.0, "branch_percent": 76.0},
-      "engine/src/platform/posix.c": {"line_percent": 80.0, "branch_percent": 64.0},
-      "engine/src/platform/list_common.c": {"line_percent": 83.0, "branch_percent": 74.0},
-      "engine/src/roundtrip.c": {"line_percent": 76.0, "branch_percent": 66.0},
-      "engine/src/json_tree.c": {"line_percent": 92.0, "branch_percent": 79.0},
-      "engine/src/json_write.c": {"line_percent": 91.0, "branch_percent": 79.0},
-      "engine/src/part_record.c": {"line_percent": 82.0, "branch_percent": 70.0},
-      "engine/src/part_check.c": {"line_percent": 85.0, "branch_percent": 73.0},
-      "engine/src/kicad_library.c": {"line_percent": 88.0, "branch_percent": 77.0},
-      "engine/src/part_match.c": {"line_percent": 91.0, "branch_percent": 77.0},
-      "engine/src/part_binding.c": {"line_percent": 90.0, "branch_percent": 75.0},
-      "engine/src/part_search.c": {"line_percent": 86.0, "branch_percent": 77.0},
-      "engine/src/part_resolve.c": {"line_percent": 91.0, "branch_percent": 80.0},
-      "engine/src/part_report.c": {"line_percent": 95.0, "branch_percent": 83.0},
-      "engine/src/part_cli.c": {"line_percent": 90.0, "branch_percent": 71.0}
+      "engine/src/main.c": {
+        "line_percent": 91.0,
+        "branch_percent": 70.0
+      },
+      "engine/src/inspect.c": {
+        "line_percent": 76.0,
+        "branch_percent": 69.0
+      },
+      "engine/src/toolchain.c": {
+        "line_percent": 82.0,
+        "branch_percent": 72.0
+      },
+      "engine/src/kicad_adapter.c": {
+        "line_percent": 81.0,
+        "branch_percent": 68.0
+      },
+      "engine/src/sexpr.c": {
+        "line_percent": 71.0,
+        "branch_percent": 64.0
+      },
+      "engine/src/json_parse.c": {
+        "line_percent": 70.0,
+        "branch_percent": 59.0
+      },
+      "engine/src/json_scan.c": {
+        "line_percent": 90.0,
+        "branch_percent": 85.0
+      },
+      "engine/src/circuit_json.c": {
+        "line_percent": 88.0,
+        "branch_percent": 83.0
+      },
+      "engine/src/circuit_graph.c": {
+        "line_percent": 92.0,
+        "branch_percent": 90.0
+      },
+      "engine/src/circuit_inspect.c": {
+        "line_percent": 87.0,
+        "branch_percent": 81.0
+      },
+      "engine/src/circuit_report.c": {
+        "line_percent": 95.0,
+        "branch_percent": 84.0
+      },
+      "engine/src/report.c": {
+        "line_percent": 93.0,
+        "branch_percent": 74.0
+      },
+      "engine/src/text.c": {
+        "line_percent": 71.0,
+        "branch_percent": 53.0
+      },
+      "engine/src/requirements.c": {
+        "line_percent": 84.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/requirements_units.c": {
+        "line_percent": 79.0,
+        "branch_percent": 72.0
+      },
+      "engine/src/requirements_eval.c": {
+        "line_percent": 82.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/requirements_trace.c": {
+        "line_percent": 85.0,
+        "branch_percent": 70.0
+      },
+      "engine/src/requirements_json.c": {
+        "line_percent": 81.0,
+        "branch_percent": 75.0
+      },
+      "engine/src/requirements_operation.c": {
+        "line_percent": 82.0,
+        "branch_percent": 67.0
+      },
+      "engine/src/requirements_report.c": {
+        "line_percent": 93.0,
+        "branch_percent": 79.0
+      },
+      "engine/src/requirements_cli.c": {
+        "line_percent": 86.0,
+        "branch_percent": 76.0
+      },
+      "engine/src/platform/posix.c": {
+        "line_percent": 80.0,
+        "branch_percent": 64.0
+      },
+      "engine/src/platform/list_common.c": {
+        "line_percent": 83.0,
+        "branch_percent": 74.0
+      },
+      "engine/src/roundtrip.c": {
+        "line_percent": 76.0,
+        "branch_percent": 66.0
+      },
+      "engine/src/json_tree.c": {
+        "line_percent": 92.0,
+        "branch_percent": 79.0
+      },
+      "engine/src/json_write.c": {
+        "line_percent": 91.0,
+        "branch_percent": 79.0
+      },
+      "engine/src/part_record.c": {
+        "line_percent": 82.0,
+        "branch_percent": 70.0
+      },
+      "engine/src/part_check.c": {
+        "line_percent": 85.0,
+        "branch_percent": 73.0
+      },
+      "engine/src/kicad_library.c": {
+        "line_percent": 88.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/part_match.c": {
+        "line_percent": 91.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/part_binding.c": {
+        "line_percent": 90.0,
+        "branch_percent": 75.0
+      },
+      "engine/src/part_search.c": {
+        "line_percent": 86.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/part_resolve.c": {
+        "line_percent": 91.0,
+        "branch_percent": 80.0
+      },
+      "engine/src/part_report.c": {
+        "line_percent": 95.0,
+        "branch_percent": 83.0
+      },
+      "engine/src/part_cli.c": {
+        "line_percent": 90.0,
+        "branch_percent": 71.0
+      },
+      "engine/src/requirements_input.c": {
+        "line_percent": 88.0,
+        "branch_percent": 81.0
+      },
+      "engine/src/sink.c": {
+        "line_percent": 87.0,
+        "branch_percent": 77.0
+      },
+      "engine/src/mcp_message.c": {
+        "line_percent": 96.0,
+        "branch_percent": 90.0
+      },
+      "engine/src/mcp_path.c": {
+        "line_percent": 92.0,
+        "branch_percent": 85.0
+      },
+      "engine/src/mcp_tools.c": {
+        "line_percent": 96.0,
+        "branch_percent": 91.0
+      },
+      "engine/src/mcp_run.c": {
+        "line_percent": 86.0,
+        "branch_percent": 72.0
+      },
+      "engine/src/mcp_result.c": {
+        "line_percent": 97.0,
+        "branch_percent": 88.0
+      },
+      "engine/src/mcp_server.c": {
+        "line_percent": 96.0,
+        "branch_percent": 85.0
+      },
+      "engine/src/mcp_cli.c": {
+        "line_percent": 95.0,
+        "branch_percent": 80.0
+      },
+      "engine/src/platform/interrupt.c": {
+        "line_percent": 98.0,
+        "branch_percent": 98.0
+      },
+      "engine/src/stock_time.c": {
+        "line_percent": 98.0,
+        "branch_percent": 94.0
+      },
+      "engine/src/stock_record.c": {
+        "line_percent": 97.0,
+        "branch_percent": 88.0
+      },
+      "engine/src/stock_live.c": {
+        "line_percent": 98.0,
+        "branch_percent": 72.0
+      },
+      "engine/src/stock_check.c": {
+        "line_percent": 97.0,
+        "branch_percent": 91.0
+      },
+      "engine/src/stock_report.c": {
+        "line_percent": 97.0,
+        "branch_percent": 89.0
+      },
+      "engine/src/stock_cli.c": {
+        "line_percent": 98.0,
+        "branch_percent": 84.0
+      },
+      "engine/src/reference_math.c": {
+        "line_percent": 94.0,
+        "branch_percent": 86.0
+      },
+      "engine/src/reference_json.c": {
+        "line_percent": 90.0,
+        "branch_percent": 82.0
+      },
+      "engine/src/reference_pattern.c": {
+        "line_percent": 89.0,
+        "branch_percent": 78.0
+      },
+      "engine/src/reference_design.c": {
+        "line_percent": 91.0,
+        "branch_percent": 79.0
+      },
+      "engine/src/reference_check.c": {
+        "line_percent": 96.0,
+        "branch_percent": 84.0
+      },
+      "engine/src/reference_binding.c": {
+        "line_percent": 94.0,
+        "branch_percent": 83.0
+      },
+      "engine/src/reference_run.c": {
+        "line_percent": 91.0,
+        "branch_percent": 76.0
+      },
+      "engine/src/reference_report.c": {
+        "line_percent": 96.0,
+        "branch_percent": 89.0
+      },
+      "engine/src/reference_circuit.c": {
+        "line_percent": 94.0,
+        "branch_percent": 82.0
+      },
+      "engine/src/reference_cli.c": {
+        "line_percent": 93.0,
+        "branch_percent": 71.0
+      }
     }
   }
 }

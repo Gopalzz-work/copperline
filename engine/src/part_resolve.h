@@ -164,6 +164,7 @@ typedef struct {
 typedef struct {
     CpPartOutcome outcome;
     char reason[40];
+    /* True only for a match or a miss. search.status describes the search. */
     bool complete;
     bool generation_permitted;
     bool list_open;
@@ -213,6 +214,9 @@ typedef struct {
     const char *record_path;
     const char *reviewed_path;
     bool list_open;
+    /* When root is not NULL, each input file must open inside this canonical
+     * directory. */
+    const char *root;
 } CpPartRequest;
 
 /* One bounded, read-only part check. The return value is the exit status. */

@@ -25,6 +25,15 @@ typedef enum {
     CP_REQ_OP_RESOLUTION_FAILED = 5
 } CpRequirementsOperationStatus;
 
+/* Why a check is not complete. The first reason that applies is given. */
+typedef enum {
+    CP_REQ_INCOMPLETE_NONE = 0,
+    CP_REQ_INCOMPLETE_NO_REQUIREMENTS = 1,
+    CP_REQ_INCOMPLETE_QUESTION_LIMIT = 2,
+    CP_REQ_INCOMPLETE_OPEN_QUESTIONS = 3,
+    CP_REQ_INCOMPLETE_NOT_CHECKED = 4
+} CpRequirementsIncomplete;
+
 typedef struct {
     char category[CP_REQ_OP_CATEGORY_CAP];
     char reason[CP_REQ_OP_REASON_CAP];
@@ -66,7 +75,13 @@ typedef struct {
     CpRequirementsOperationStatus status;
     CpRequirementsLoadStatus load_status;
     CpRequirementIssue resolution_issue;
+    /* complete is true only if the document has at least one requirement and
+     * each requirement and operating point has a result. passed is true only
+     * for a complete check without a failure. The interfaces read these
+     * members and do not calculate them again. */
     bool complete;
+    bool passed;
+    CpRequirementsIncomplete incomplete;
     bool resolution_applied;
     char summary[CP_REQ_OP_SUMMARY_CAP];
     CpRequirementsOperationError error;
@@ -79,6 +94,8 @@ typedef struct {
     CpResolutionTrace resolution_trace;
 } CpRequirementsCheckResult;
 
+/* The name of the reason, or NULL when there is none. */
+const char *cp_requirements_incomplete_name(CpRequirementsIncomplete reason);
 void cp_requirements_check_init(CpRequirementsCheckResult *result);
 CpRequirementsOperationStatus cp_requirements_check_run(
     const CpRequirementsCheckRequest *request,

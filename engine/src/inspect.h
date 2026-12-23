@@ -36,6 +36,9 @@ typedef struct {
     char path[CP_INSTANCE_CAP];
     int parent_index;
     unsigned format_version;
+    /* See SheetParseResult. */
+    uint64_t connection_hash;
+    size_t connection_count;
 } CpSheetRecord;
 
 typedef struct {
@@ -49,6 +52,8 @@ typedef struct {
     unsigned schematic_format;
     CpToolchain toolchain;
     CpSheetRecord sheets[CP_MAX_SHEETS];
+    /* Work storage for the child sheets of the sheet that is read. */
+    ParsedChildSheet children[CP_MAX_SHEETS];
     size_t sheet_count;
     ParsedPart parts[CP_MAX_PARTS];
     int part_sheet[CP_MAX_PARTS];
@@ -63,6 +68,8 @@ typedef struct {
     bool selection_found;
     int selected_part_index;
     CpError error;
+    /* NULL, or the canonical directory that must hold the project. */
+    const char *allowed_root;
     char sheet_buffer[CP_MAX_SHEET_BYTES + 1];
 } CpContext;
 
@@ -70,6 +77,9 @@ typedef struct {
     const char *project_path;
     const char *part_query;
     const char *net_query;
+    /* When allowed_root is not NULL, the project must resolve inside this
+     * canonical directory. */
+    const char *allowed_root;
 } CpInspectRequest;
 
 void cp_context_init(CpContext *context);

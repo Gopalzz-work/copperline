@@ -1,6 +1,6 @@
 # Copperline architecture
 
-**Design target, not a description of a running program.** One ISO C11 engine serves the CLI and MCP. Phase 1 can ship without Phase 2. See the [specification](specs/2026-12-17-copperline.md), [ADR 0001](adr/0001-c11-engine.md) and [kit reuse decisions](research/kicad-kit.md).
+**Design target, not a description of a running program.** One ISO C11 engine serves the CLI and MCP. Phase 1 can ship without Phase 2. See the [specification](specs/2026-12-17-copperline.md), [Phase 2 specification](specs/2026-12-22-phase-2-pcb.md), [ADR 0001](adr/0001-c11-engine.md) and [kit reuse decisions](research/kicad-kit.md).
 
 ```text
 Human brief ──► AI agent ──► requirements.json + proposed circuit
@@ -58,7 +58,7 @@ OS adapters own file locking, path handling, child processes and time limits. Su
 
 ## KiCad compatibility
 
-Keep KiCad-specific behaviour in a versioned adapter. Start with KiCad 10. A compatibility profile records tested CLI builds, file-format identifiers, library discovery rules, supported operations, command options and report formats. Do not infer a file-format date from a release number. The design graph, electrical rules and layout algorithms do not branch on the KiCad version.
+Keep KiCad-specific behaviour in a versioned adapter. Start with KiCad 10. A compatibility profile records tested CLI builds, file-format identifiers, library discovery rules, supported operations, command options and report formats. Do not infer a file-format date from a release number. The design graph, electrical rules and layout algorithms do not branch on the KiCad version. The Phase 2 specification sets the [two-step upgrade](specs/2026-12-22-phase-2-pcb.md#moving-to-a-newer-kicad) for projects and boards.
 
 - **Selection.** Store a portable profile ID, exact build and library fingerprints with the project. Keep executable paths in trusted machine settings, never in design input. Resolve the project selection before discovery defaults. An explicit target can override it for a preview only. Verify the executable and libraries together. Report the selected paths and version before any write.
 - **Qualification.** A new patch that passes the profile tests can join the tested build list without code changes. For a changed capability or format, add only the affected adapter behaviour. Run the same redistributable fixtures against the current and candidate profiles. Require startup, symbol resolution, export, ERC, re-save, relocation, pin comparison and failure cases. Add DRC and board checks when supported. Do not promote a candidate merely because its version command worked.
@@ -153,6 +153,7 @@ A changed input invalidates dependent results and downstream approvals. A rollba
 | `upgrade` | Preview a selected KiCad target on a copy. Adopt only a verified copy with explicit confirmation. Never install software. |
 | `eval` | Preview structured input or apply a matching preview. Never evaluate TSX or shell code in C. |
 | `check` | Select ERC, netlist, readability, parts, constraints, simulation, DRC, release or all applicable checks. |
+| `place` | Preview or apply a placement by purpose or exact position in Phase 2. |
 | `route` | Preview a bounded routing change in Phase 2. |
 | `export` | Generate review files or publish an approved staged package. |
 | `tx` | List, create or preview restoration of checkpoints. Require human confirmation for restoration. |

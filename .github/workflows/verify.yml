@@ -91,7 +91,7 @@ jobs:
             fi
           }
           set +e
-          ./checker/c-cpp local --project . --json \
+          CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
           status=$?
           set -e
@@ -123,13 +123,21 @@ jobs:
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c json_scan.c circuit_json.c circuit_graph.c \
             circuit_inspect.c circuit_report.c report.c text.c \
-            requirements.c requirements_units.c requirements_eval.c \
+            roundtrip.c requirements.c requirements_units.c requirements_eval.c \
             requirements_trace.c requirements_json.c \
             requirements_operation.c requirements_report.c \
             requirements_cli.c \
             json_tree.c json_write.c part_record.c part_check.c \
             kicad_library.c part_match.c part_binding.c part_search.c \
-            part_resolve.c part_report.c part_cli.c; do
+            part_resolve.c part_report.c part_cli.c \
+            requirements_input.c sink.c mcp_message.c mcp_path.c \
+            mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
+            mcp_cli.c stock_time.c stock_record.c stock_live.c \
+            stock_check.c stock_report.c stock_cli.c \
+            reference_math.c reference_json.c reference_pattern.c \
+            reference_design.c reference_check.c reference_binding.c \
+            reference_run.c reference_report.c reference_circuit.c \
+            reference_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -153,14 +161,21 @@ jobs:
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
             installed_settings installed_roundtrip_synthetic \
-            installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
+            installed_roundtrip_upgrade_synthetic \
+            installed_roundtrip_shared_sheets \
+            installed_roundtrip_line_endings \
+            installed_roundtrip_integrity installed_posix_descriptors \
             unit_cmake_config unit_posix_faults \
             installed_requirements_cli unit_json_scan unit_requirements \
             unit_requirements_json unit_requirements_operation \
             unit_requirements_cli unit_requirements_fixtures \
             unit_requirements_operation_fixtures \
             unit_part_record unit_part_library installed_part_evidence \
-            installed_part_review; do
+            installed_part_review \
+            unit_mcp unit_mcp_server installed_mcp \
+            installed_mcp_session unit_stock installed_stock \
+            unit_reference installed_reference installed_reference_parts \
+            installed_reference_review; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

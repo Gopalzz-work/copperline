@@ -172,7 +172,10 @@ cp_record_case("zero_tests" "zero_tests" "${case_dir}/manifest.json"
 foreach(missing_pair IN ITEMS
     "missing_mandatory_case|circuit_builder_contract"
     "missing_requirements_case|installed_requirements_cli"
-    "missing_part_case|installed_part_review")
+    "missing_part_case|installed_part_review"
+    "missing_mcp_case|installed_mcp_session"
+    "missing_stock_case|installed_stock"
+    "missing_reference_case|installed_reference_review")
   string(REPLACE "|" ";" missing_pair "${missing_pair}")
   list(GET missing_pair 0 missing_name)
   list(GET missing_pair 1 missing_test)

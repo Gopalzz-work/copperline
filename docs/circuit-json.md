@@ -1,6 +1,6 @@
 # Offline Circuit JSON import
 
-This document defines the documented Circuit JSON subset, the normalized connectivity graph, the error contract of the Circuit JSON importer, the offline inspection operation and its machine-readable report. The production C11 core, report writer, fixtures, CLI operation, CMake/CTest cases, CI evidence wiring and regression register are integrated. The MCP operation remains in ticket #24.
+This document defines the documented Circuit JSON subset, the normalized connectivity graph, the error contract of the Circuit JSON importer, the offline inspection operation and its machine-readable report. The production C11 core, report writer, fixtures, CLI operation, CMake/CTest cases, CI evidence wiring and regression register are integrated. The MCP operation is the tool `inspect_circuit_json` of the [MCP server](mcp-server.md).
 
 The importer and inspection operation are offline. They do not execute TSX or any external program, do not use the network and do not write files. `cp_circuit_inspect_file` reads one bounded local input file through the platform adapter; the report writer writes only to the caller's `FILE *`. All validation stays active in release builds. The core uses fixed storage supplied by the caller. It has no dynamic allocation, no recursion, no variable-length array and no mutable global state.
 
@@ -360,7 +360,7 @@ The serialized integration chunk wires the shared files. `engine/src/json_scan.c
 
 Remaining work outside this ticket chunk:
 
-1. The MCP `inspect` operation and server belong to ticket #24.
+1. Ticket #24 added the MCP operation. It calls `cp_circuit_inspect_file` with the server root.
 2. The hosted `engine-fuzz` and `engine-coverage` jobs passed at `8758c9b`, with the `json-scan` and `circuit-json` modes. A later candidate revision needs its own hosted runs.
 3. The recorded coverage snapshot in `engine/coverage-baseline.json` was measured at `0f8ce50` in a local Ubuntu 24.04 container with Clang and LLVM 18.1.3, as root. It covers all 16 owned sources, but it is not a hosted export. The hosted `engine-coverage` job must still pass on the candidate revision. Do not change the reviewed thresholds.
 4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.

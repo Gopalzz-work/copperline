@@ -73,8 +73,34 @@ sources=(
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/requirements_input.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
+  engine/src/platform/interrupt.c
 )
 if [[ ${#sources[@]} -eq 0 ]]; then
   echo "no production sources configured for static analysis" | tee -a "$log" >&2

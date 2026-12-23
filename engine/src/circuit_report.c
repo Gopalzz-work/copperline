@@ -1,10 +1,7 @@
 #include "circuit_report.h"
 #include "text.h"
 
-typedef struct {
-    FILE *out;
-    bool failed;
-} Cw;
+typedef CpSink Cw;
 
 typedef struct {
     const char *key;
@@ -14,22 +11,12 @@ typedef struct {
 
 static void cw_char(Cw *w, char value)
 {
-    if (w == NULL || w->out == NULL || w->failed) {
-        return;
-    }
-    if (fputc((int)(unsigned char)value, w->out) == EOF) {
-        w->failed = true;
-    }
+    cp_sink_char(w, value);
 }
 
 static void cw_raw(Cw *w, const char *text)
 {
-    if (w == NULL || w->out == NULL || w->failed || text == NULL) {
-        return;
-    }
-    if (fputs(text, w->out) == EOF) {
-        w->failed = true;
-    }
+    cp_sink_text(w, text);
 }
 
 static void cw_json_str(Cw *w, const char *text, size_t cap)
@@ -302,7 +289,8 @@ static void write_graph(Cw *w, const CpCircuitGraph *graph)
     cw_raw(w, "]}");
 }
 
-static void build_summary(const CpCircuitGraph *graph, char *out, size_t cap)
+void cp_circuit_report_summary(const CpCircuitGraph *graph, char *out,
+                               size_t cap)
 {
     CpText text;
     cp_text_init(&text, out, cap);
@@ -339,7 +327,7 @@ static void write_error(Cw *w, const CpError *error)
 static void write_success(Cw *w, const CpCircuitInspect *inspect)
 {
     char summary[CP_SUMMARY_CAP] = {0};
-    build_summary(&inspect->graph, summary, sizeof summary);
+    cp_circuit_report_summary(&inspect->graph, summary, sizeof summary);
     cw_raw(w, ",\"graph\":");
     write_graph(w, &inspect->graph);
     cw_raw(w, ",\"summary\":");
@@ -348,26 +336,29 @@ static void write_success(Cw *w, const CpCircuitInspect *inspect)
 
 bool cp_circuit_report_write(const CpCircuitInspect *inspect, FILE *out)
 {
-    if (inspect == NULL || out == NULL) {
+    CpSink sink;
+    cp_sink_file(&sink, out);
+    return cp_circuit_report_write_sink(inspect, &sink);
+}
+
+bool cp_circuit_report_write_sink(const CpCircuitInspect *inspect, CpSink *w)
+{
+    if (inspect == NULL || w == NULL) {
         return false;
     }
     bool ok = (bool)(inspect->error.status == CP_STATUS_OK);
     if (ok && !graph_ok(&inspect->graph)) {
         return false;
     }
-    Cw w = {out, false};
-    cw_raw(&w, "{\"schema\":\"copperline.circuit-json.v1\",\"ok\":");
-    cw_raw(&w, ok ? "true" : "false");
-    cw_raw(&w, ",\"operation\":\"inspect_circuit_json\"");
+    cw_raw(w, "{\"schema\":\"copperline.circuit-json.v1\",\"ok\":");
+    cw_raw(w, ok ? "true" : "false");
+    cw_raw(w, ",\"operation\":\"inspect_circuit_json\"");
     if (ok) {
-        write_success(&w, inspect);
+        write_success(w, inspect);
     } else {
-        cw_raw(&w, ",\"error\":");
-        write_error(&w, &inspect->error);
+        cw_raw(w, ",\"error\":");
+        write_error(w, &inspect->error);
     }
-    cw_raw(&w, "}\n");
-    if (w.failed) {
-        return false;
-    }
-    return true;
+    cw_raw(w, "}\n");
+    return (bool)!w->failed;
 }

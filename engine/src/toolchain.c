@@ -397,7 +397,7 @@ static void collect_candidates(CpToolchain *tc, bool *scan_failed)
     if (tc->has_explicit_cli && !tc->explicit_missing) {
         add_candidate(tc, tc->explicit_cli, tc->explicit_cli, false, true);
     }
-    CpDiscoveredCli found[CP_MAX_DISCOVERY];
+    CpDiscoveredCli *found = tc->found;
     bool env_limit = false;
     size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit,
                                               scan_failed);

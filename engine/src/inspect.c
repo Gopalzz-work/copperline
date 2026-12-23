@@ -109,6 +109,7 @@ void cp_context_init(CpContext *context)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = NULL;
     cp_error_clear(&context->error);
 }
 
@@ -156,7 +157,9 @@ CpReadStatus cp_project_read_bounded(const char *root, const char *path,
 static bool locate_directory(CpContext *context, const char *canonical,
                              CpError *error)
 {
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread, this function does not
+     * call itself, and it reads only the names that this listing wrote. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names(canonical, names,
                                                CP_MAX_SCAN_ENTRIES, &listed);
@@ -293,6 +296,13 @@ bool cp_project_locate(CpContext *context, const char *input, CpError *error)
         set_input_error(error, "missing_project",
             "Project path does not exist or cannot be resolved.",
             "Pass the path to a local KiCad project directory or .kicad_pro file.");
+        return false;
+    }
+    if (context->allowed_root != NULL
+        && !cp_platform_is_within(context->allowed_root, canonical)) {
+        set_input_error(error, "path_escape",
+            "The project resolves outside the allowed root directory.",
+            "Keep the project inside the allowed root directory.");
         return false;
     }
     CpFileKind kind = cp_platform_path_kind(canonical);
@@ -655,7 +665,7 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     if (!read_sheet_relative(context, context->sheets[index].file, &len)) {
         return false;
     }
-    ParsedChildSheet children[CP_MAX_SHEETS];
+    ParsedChildSheet *children = context->children;
     size_t part_start = context->part_count;
     size_t label_start = context->label_count;
     ParsedPart *parts = part_start < CP_MAX_PARTS
@@ -665,7 +675,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     SheetParseResult parsed = {.version = 0U, .uuid = {0}, .children = children,
         .child_count = 0U, .child_cap = CP_MAX_SHEETS,
         .parts = parts, .part_count = 0U, .part_cap = CP_MAX_PARTS - part_start,
-        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start};
+        .labels = labels, .label_count = 0U, .label_cap = CP_MAX_LABELS - label_start,
+        .connection_hash = 0U, .connection_count = 0U};
     CpSexprStatus status = cp_sheet_parse(context->sheet_buffer, len,
                                           context->sheets[index].path, &parsed);
     if (status != CP_SEXPR_OK) {
@@ -683,6 +694,8 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     }
     copy_into(context->sheets[index].file_uuid, CP_UUID_CAP, parsed.uuid);
     context->sheets[index].format_version = parsed.version;
+    context->sheets[index].connection_hash = parsed.connection_hash;
+    context->sheets[index].connection_count = parsed.connection_count;
     size_t new_part_count = part_start + parsed.part_count;
     size_t new_label_count = label_start + parsed.label_count;
     for (size_t i = part_start; i < new_part_count && i < CP_MAX_PARTS; ++i) {
@@ -815,6 +828,7 @@ int cp_inspect_run(CpContext *context, const CpInspectRequest *request)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = request->allowed_root;
     if (request->part_query != NULL) {
         context->selection_kind = CP_SELECT_PART;
         copy_into(context->selection_query, CP_NAME_CAP, request->part_query);

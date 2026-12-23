@@ -1550,6 +1550,94 @@ static int run_capture_redirect_test(void)
     return failure != 0 ? failure : cleanup;
 }
 
+/* Replace a standard handle with one end of a pipe. */
+static bool win_stream_swap(DWORD name, HANDLE *saved, HANDLE *own,
+                            HANDLE *other)
+{
+    HANDLE read_end = NULL;
+    HANDLE write_end = NULL;
+    *saved = GetStdHandle(name);
+    if (CreatePipe(&read_end, &write_end, NULL, 65536U) == 0) {
+        return false;
+    }
+    *own = name == STD_INPUT_HANDLE ? read_end : write_end;
+    *other = name == STD_INPUT_HANDLE ? write_end : read_end;
+    return SetStdHandle(name, *own) != 0;
+}
+
+static int run_stdin_stream_test(void)
+{
+    const char *label = "stdin stream";
+    HANDLE saved = NULL;
+    HANDLE own = NULL;
+    HANDLE other = NULL;
+    char buffer[16] = {0};
+    size_t got = 0U;
+    DWORD count = 0U;
+    if (!win_stream_swap(STD_INPUT_HANDLE, &saved, &own, &other)) {
+        return fail_text(label, "pipe");
+    }
+    bool ok = (bool)(cp_platform_stdin_open()
+        && cp_platform_stdin_read(buffer, sizeof buffer, false, &got)
+        == CP_STREAM_EMPTY);
+    ok = (bool)(ok && WriteFile(other, "a\r\n\x1a", 4U, &count, NULL) != 0
+        && cp_platform_stdin_read(buffer, sizeof buffer, false, &got)
+        == CP_STREAM_DATA && got == 4U && buffer[1] == '\r'
+        && buffer[3] == '\x1a');
+    ok = (bool)(ok && CloseHandle(other) != 0
+        && cp_platform_stdin_read(buffer, sizeof buffer, true, &got)
+        == CP_STREAM_END);
+    bool restored = (bool)(SetStdHandle(STD_INPUT_HANDLE, saved) != 0
+                           && CloseHandle(own) != 0);
+    return ok && restored ? 0 : fail_text(label, "binary read and end");
+}
+
+static int run_stdout_stream_test(void)
+{
+    const char *label = "stdout stream";
+    HANDLE saved = NULL;
+    HANDLE own = NULL;
+    HANDLE other = NULL;
+    char buffer[16] = {0};
+    DWORD count = 0U;
+    if (!win_stream_swap(STD_OUTPUT_HANDLE, &saved, &own, &other)) {
+        return fail_text(label, "pipe");
+    }
+    bool ok = (bool)(cp_platform_stdout_open()
+        && cp_platform_stdout_write("a\nb", 3U)
+        && ReadFile(other, buffer, (DWORD)sizeof buffer, &count, NULL) != 0
+        && count == 3U && buffer[1] == '\n');
+    ok = (bool)(ok && CloseHandle(other) != 0
+                && !cp_platform_stdout_write("x", 1U));
+    bool restored = (bool)(SetStdHandle(STD_OUTPUT_HANDLE, saved) != 0
+                           && CloseHandle(own) != 0);
+    return ok && restored ? 0 : fail_text(label, "binary write and no reader");
+}
+
+static bool interrupt_now(void *context)
+{
+    (void)context;
+    return true;
+}
+
+static int run_interrupt_test(void)
+{
+    const char *label = "interrupt";
+    CpPlatformFile file;
+    char self[CP_PATH_CAP] = {0};
+    DWORD length = GetModuleFileNameA(NULL, self, (DWORD)sizeof self);
+    if (length == 0U || length >= (DWORD)sizeof self) {
+        return fail_text(label, "module path");
+    }
+    cp_platform_set_interrupt(interrupt_now, NULL);
+    bool stopped = (bool)(cp_platform_file_open(&file, NULL, self)
+                          == CP_FILE_UNREADABLE);
+    cp_platform_set_interrupt(NULL, NULL);
+    bool opened = (bool)(cp_platform_file_open(&file, NULL, self) == CP_FILE_OK
+                         && cp_platform_file_close(&file));
+    return stopped && opened ? 0 : fail_text(label, "file open");
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--args-probe") == 0) {
@@ -1569,6 +1657,9 @@ int main(int argc, char **argv)
     failures += run_capture_redirect_test();
     failures += run_circuit_file_fault_test();
     failures += run_spawn_args_test();
+    failures += run_stdin_stream_test();
+    failures += run_stdout_stream_test();
+    failures += run_interrupt_test();
     if (failures != 0) {
         return 1;
     }

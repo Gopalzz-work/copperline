@@ -5,11 +5,15 @@
  *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
+ *   mcp-message stock reference-design reference-binding
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
  * part-record and part-binding call the part evidence loaders. The klib modes
  * call the readers of the installed symbol and footprint libraries.
+ * mcp-message calls the reader of one MCP message and the argument decoder of
+ * the named tool.
+ * The reference modes call the loaders and the check of the reference circuits.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -23,11 +27,15 @@
 #include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
 #include "../src/kicad_library.h"
+#include "fuzz_stock.h"
+#include "../src/mcp_message.h"
+#include "../src/mcp_tools.h"
 #include "../src/part_binding.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/requirements.h"
 #include "../src/sexpr.h"
+#include "fuzz_reference.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -48,6 +56,9 @@ static CpKlibSymbol fuzz_symbol; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 static CpKlibFootprint fuzz_footprint; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSymbolMatch fuzz_match; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -339,12 +350,36 @@ static void fuzz_klib_footprint(size_t len, unsigned *sink)
     *sink ^= (unsigned)(fuzz_footprint.pad_count & 0xFFU);
 }
 
+/* Read one message. For a request, decode the arguments for each tool. */
+static void fuzz_mcp_message(size_t len, unsigned *sink)
+{
+    cp_mcp_message_read(&fuzz_tree, fuzz_input, len, &fuzz_message);
+    *sink ^= (unsigned)fuzz_message.kind;
+    if (fuzz_message.kind != CP_MCP_REQUEST
+        || fuzz_message.params == CP_JSON_TREE_NONE) {
+        return;
+    }
+    int object = cp_json_tree_member(&fuzz_tree, fuzz_message.params,
+                                     "arguments");
+    for (size_t i = 0U; i < (size_t)CP_MCP_TOOL_COUNT; ++i) {
+        CpError error;
+        clear_bytes(&error, sizeof error);
+        *sink ^= (unsigned)cp_mcp_arguments_read(
+            &fuzz_tree, object, cp_mcp_tool_at(i), &fuzz_arguments, &error);
+    }
+}
+
+static void fuzz_stock(size_t len, unsigned *sink)
+{
+    cp_fuzz_stock(fuzz_input, len, sink);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
 } PartMode;
 
-/* Return false when the mode is not a part evidence mode. */
+/* Return false when the mode is not one of these modes. */
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -352,7 +387,9 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"part-binding", fuzz_part_binding},
         {"klib-table", fuzz_klib_table},
         {"klib-symbol", fuzz_klib_symbol},
-        {"klib-footprint", fuzz_klib_footprint}};
+        {"klib-footprint", fuzz_klib_footprint},
+        {"mcp-message", fuzz_mcp_message},
+        {"stock", fuzz_stock}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);
@@ -396,6 +433,10 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-symbol")
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
+    } else if (mode_is(mode, "reference-design")) {
+        fuzz_reference_design(fuzz_input, len, &sink);
+    } else if (mode_is(mode, "reference-binding")) {
+        fuzz_reference_binding(fuzz_input, len, &sink);
     } else if (!fuzz_part_mode(mode, len, &sink)) {
         return 2;
     }

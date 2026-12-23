@@ -1,0 +1,789 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "30000000-0000-4000-8000-000000000001")
+	(paper "A4")
+	(title_block
+		(title "Connectivity Mini Tap")
+		(comment 1 "Original Copperline test fixture, GPL-3.0-or-later")
+	)
+	(lib_symbols
+		(symbol "ConnectivityLocal:PAD"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "TP"
+				(at 2.54 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "PAD"
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Connectivity test pad"
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "PAD_0_1"
+				(circle
+					(center 0 -2.54)
+					(radius 1.27)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "PAD_1_1"
+				(pin passive line
+					(at 0 0 270)
+					(length 1.27)
+					(name "~"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "ConnectivityLocal:RES"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "R"
+				(at 2.54 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "RES"
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Connectivity test res"
+				(at 2.54 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "RES_0_1"
+				(rectangle
+					(start -1.016 -2.54)
+					(end 1.016 2.54)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "RES_1_1"
+				(pin passive line
+					(at 0 3.81 270)
+					(length 1.27)
+					(name "~"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 0 -3.81 90)
+					(length 1.27)
+					(name "~"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+	)
+	(junction
+		(at 63.5 50.8)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "000000b1-0000-4000-8000-000000000061")
+	)
+	(junction
+		(at 63.5 76.2)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "000000b1-0000-4000-8000-000000000069")
+	)
+	(wire
+		(pts
+			(xy 38.1 50.8) (xy 88.9 50.8)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "000000a1-0000-4000-8000-00000000005f")
+	)
+	(wire
+		(pts
+			(xy 63.5 50.8) (xy 63.5 63.5)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "000000a1-0000-4000-8000-000000000060")
+	)
+	(wire
+		(pts
+			(xy 63.5 71.12) (xy 63.5 83.82)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "000000a1-0000-4000-8000-000000000067")
+	)
+	(wire
+		(pts
+			(xy 50.8 76.2) (xy 76.2 76.2)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "000000a1-0000-4000-8000-000000000068")
+	)
+	(label "NODE"
+		(at 68.58 76.2 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "000000c1-0000-4000-8000-00000000006a")
+	)
+	(hierarchical_label "SENSE"
+		(shape input)
+		(at 38.1 50.8 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "000000c2-0000-4000-8000-00000000005e")
+	)
+	(symbol
+		(lib_id "ConnectivityLocal:RES")
+		(at 63.5 67.31 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "000000d1-0000-4000-8000-000000000062")
+		(property "Reference" "R111"
+			(at 66.04 67.31 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "2k2"
+			(at 66.04 69.85 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 66.04 69.85 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 66.04 69.85 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 66.04 69.85 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "000000d2-0000-4000-8000-000000000063")
+		)
+		(pin "2"
+			(uuid "000000d2-0000-4000-8000-000000000064")
+		)
+		(instances
+			(project "connectivity-mini"
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000001-0000-4000-8000-0000000000a1"
+					(reference "R111")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000002-0000-4000-8000-0000000000a2"
+					(reference "R121")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000001-0000-4000-8000-0000000000a1"
+					(reference "R211")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000002-0000-4000-8000-0000000000a2"
+					(reference "R221")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000001-0000-4000-8000-0000000000a1"
+					(reference "R311")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000002-0000-4000-8000-0000000000a2"
+					(reference "R321")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "ConnectivityLocal:PAD")
+		(at 88.9 50.8 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "000000d1-0000-4000-8000-000000000065")
+		(property "Reference" "TP111"
+			(at 91.44 50.8 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "SENSE"
+			(at 91.44 53.34 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 91.44 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 91.44 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 91.44 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "000000d2-0000-4000-8000-000000000066")
+		)
+		(instances
+			(project "connectivity-mini"
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP111")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP121")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP211")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP221")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP311")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP321")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "ConnectivityLocal:PAD")
+		(at 50.8 76.2 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "000000d1-0000-4000-8000-00000000006b")
+		(property "Reference" "TP112"
+			(at 53.34 76.2 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "N1"
+			(at 53.34 78.74 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 53.34 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 53.34 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 53.34 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "000000d2-0000-4000-8000-00000000006c")
+		)
+		(instances
+			(project "connectivity-mini"
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP112")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP122")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP212")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP222")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP312")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP322")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "ConnectivityLocal:PAD")
+		(at 76.2 76.2 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "000000d1-0000-4000-8000-00000000006d")
+		(property "Reference" "TP113"
+			(at 78.74 76.2 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "N2"
+			(at 78.74 78.74 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 78.74 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 78.74 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 78.74 78.74 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "000000d2-0000-4000-8000-00000000006e")
+		)
+		(instances
+			(project "connectivity-mini"
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP113")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP123")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP213")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP223")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP313")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP323")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "ConnectivityLocal:PAD")
+		(at 63.5 83.82 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "000000d1-0000-4000-8000-00000000006f")
+		(property "Reference" "TP114"
+			(at 66.04 83.82 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "N3"
+			(at 66.04 86.36 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 66.04 86.36 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 66.04 86.36 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 66.04 86.36 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "000000d2-0000-4000-8000-000000000070")
+		)
+		(instances
+			(project "connectivity-mini"
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP114")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000001-0000-4000-8000-0000000000aa/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP124")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP214")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000002-0000-4000-8000-0000000000bb/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP224")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000001-0000-4000-8000-0000000000a1"
+					(reference "TP314")
+					(unit 1)
+				)
+				(path "/10000000-0000-4000-8000-000000000001/20000003-0000-4000-8000-0000000000cc/30000002-0000-4000-8000-0000000000a2"
+					(reference "TP324")
+					(unit 1)
+				)
+			)
+		)
+	)
+)

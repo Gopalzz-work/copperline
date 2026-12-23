@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "kicad_adapter.h"
+#include "platform/platform.h"
 #include "status.h"
 
 typedef struct {
@@ -30,6 +31,8 @@ typedef struct {
     char explicit_share[CP_PATH_CAP];
     unsigned timeout_ms;
     bool limit_exceeded;
+    /* Work storage for the discovery. It is too large for the stack. */
+    CpDiscoveredCli found[CP_MAX_DISCOVERY];
 } CpToolchain;
 
 /* Parse copperline-toolchain.json. Malformed fields are invalid input (exit 2). */

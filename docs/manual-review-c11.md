@@ -60,6 +60,9 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 
 - `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
+- `sexpr.c`: `bugprone-easily-swappable-parameters` on `move_tail`, which has two offsets and a count. Shorter, equal and longer edits in `installed_roundtrip_line_endings` cover their order.
+- `roundtrip.c`: `cppcoreguidelines-avoid-non-const-global-variables` on `rt_planned_sheet`, the 128 KiB copy of the edit sheet at planning time. It is static because it is too large for the stack. One run of the command uses it, and the engine has one thread. `installed_roundtrip_integrity` covers each comparison with it.
+- `roundtrip.c`: `bugprone-easily-swappable-parameters` on `rt_check_staged` and `rt_verify_staged`, which have the staging name and the staging path. The order is the same as in the other staging functions.
 - `platform/posix.c`: `<signal.h>` and one SIGPIPE handler with an empty body (MISRA C signal guidance). It makes a write to a pipe without a reader return an error. A handler is used because an ignored signal is inherited by `kicad-cli`. The handler reads and writes no data. Human reviewer acceptance is pending.
 - `platform/posix.c`/`win32.c`: platform includes and Win32/POSIX types stay behind platform adapters; core modules use ISO C11 only.
 
@@ -107,6 +110,62 @@ This section records the additions of ticket #8. It does not claim approval.
 - **Checker version:** `cp_part_checker_id` gives the version of the comparison rules. A person must increase it with each change that can change a result. No test can prove that a person did this.
 - **Accepted risk:** FNV-1a finds accidental changes. It does not resist a person who makes a collision on purpose.
 - Local evidence includes strict C11 builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 17-mode `fuzz_replay` and a local libFuzzer run of the first candidate. AFL++ and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #24 inventory and evidence
+
+This section records the additions of ticket #24. It does not claim approval.
+
+| Item | Inventory after ticket #24 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 46 | 36 before ticket #24 plus 10: `engine/src/sink.c`, `requirements_input.c`, `mcp_message.c`, `mcp_path.c`, `mcp_tools.c`, `mcp_run.c`, `mcp_result.c`, `mcp_server.c`, `mcp_cli.c` and `platform/interrupt.c`. |
+| Headers | 38 | 30 before ticket #24 plus 8: `sink.h`, `requirements_input.h`, `mcp_message.h`, `mcp_path.h`, `mcp_tools.h`, `mcp_result.h`, `mcp_server.h` and `mcp_cli.h`. |
+| Owned static and coverage sources | 45 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** each tool calls the operation and the report writer of the command. The report writers now write to a `CpSink`, which is a stream, a buffer or a block callback. The checks of `--measure` and `--resolve` moved to `requirements_input.c`, and both interfaces use them.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The server loop ends with the input. Each pass handles one block or one call. All other loops use a fixed budget. The server object is static and has about 9 MiB. The operation objects are static. The result of a call does not use data of an earlier call.
+- **Function pointers (rule 9):** `CpSink`, `CpMcpIo` and the interrupt check use function pointers with one level. They let the tests use scripted streams and a scripted clock. The interrupt function runs in the thread of the operation, not in a signal handler.
+- **Signal handler (CERT SIG30-C and SIG31-C, MISRA C signal guidance):** `end_requested` in `platform/posix.c` only records the first signal in one `volatile sig_atomic_t`. It calls no function and has no process number. The wait loop reads the record each 2 ms and then stops the process group. `settle_group` sends SIGKILL to the group again until no live process is in it. The leader stays unreaped during this time, so the system cannot give its number to another group. After the reap, only signal 0 goes to the group. Then `guard_stop` restores the actions and raises the recorded signal. The signals are blocked between the start of the child and the installation of the handler, and the handler exists only while a child runs.
+- **Stack:** the largest frame of the new sources is 4800 bytes, in `cp_mcp_tool_run`. The deepest path of the server has 25200 bytes with `-O2` and 27888 bytes with `-O3`. It has an interrupt check in `cp_platform_spawn_capture` (GCC 13.3.0, `-fcallgraph-info=su`, without the C library; the edge of the interrupt function was added by hand). The budget is less than 32768 bytes. Before the first correction, the deepest path had 57784 bytes. Six large buffers moved to static storage or to the operation object: the child sheets of `process_sheet`, the installations of `collect_candidates`, the path buffer of `create_capture_fd`, the operation object of `main.c`, the names of `locate_directory` and the power symbols of `cp_sheet_parse`. `cp_project_locate` now has 2160 bytes (before: 18544) and `cp_sheet_parse` 2768 bytes (before: 19280).
+- **Stack that stays open:** no function on a path of the server is above the budget of 16384 bytes for one function. The round-trip command is not part of the server and has larger frames, up to 186720 bytes in `cp_roundtrip_run` with `-O3`. The stack was not measured with MSVC or on macOS.
+- **OS calls:** they are only in `platform/posix.c` and `platform/win32.c`: stream reads and writes, binary mode and pipe state.
+- **Single thread:** the storage of the server and of the operations is not safe for more than one thread. Only the main loop starts an operation.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources and in `json_write.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the static server, its configuration, the operation storage, the interrupt function, and in `platform/posix.c` the path buffer and the recorded signal.
+- **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
+- `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
+
+## Ticket #10 inventory and evidence
+
+This section records the additions of ticket #10. It does not claim approval.
+
+| Item | Inventory after ticket #10 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 52 | 46 before ticket #10 plus 6: `engine/src/stock_time.c`, `stock_record.c`, `stock_live.c`, `stock_check.c`, `stock_report.c` and `stock_cli.c`. |
+| Headers | 42 | 38 before ticket #10 plus 4: `stock.h`, `stock_live.h`, `stock_report.h` and `stock_cli.h`. |
+| Owned static and coverage sources | 51 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON tree, JSON writer, bounded file reader and FNV-1a hash. The member checks of `part_record.c` are private, so `stock_record.c` has its own.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 688 bytes, in `cp_stock_report_write_sink` (GCC 13.3.0, `-O2` and `-O3`).
+- **Safe default:** the value 0 of the verdict, the freshness and the status is not a pass.
+- **Arithmetic:** the product of the quantities is checked before the multiplication. The calendar uses 64-bit integers and a bounded range of years.
+- **Search costs:** the search for a contradiction reads at most 512 parts for each of 128 items. For a part that contradicts, it can also read the 128 items. The search for a repeated reference makes at most 2048 x 2047 / 2 comparisons.
+- **Accepted risk:** the exit status and `ok` do not depend on `response.origin` or on `--as-of`. A caller that reads only the exit status can take synthetic, manual or old data for current stock. The report states this in `summary`, `not_checked`, `response.origin` and `as_of_source`. The tests and the authorized manual use need this behaviour. See [the exit status](stock-check.md#outcomes-and-exit-status).
+- **Time:** the only call is ISO C `time()`. The code assumes that `time_t` counts seconds after 1970-01-01, as on each supported platform.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `stock_record.c`, `stock_check.c` and `stock_report.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects in `stock_cli.c`.
+- Hosted checks and human review are pending. MSVC and macOS did not compile this code locally.
+
+## Reference circuit additions
+
+This section records the additions of ticket #11. It does not claim approval.
+
+- **Inventory:** ten sources, `engine/src/reference_*.c`, and nine headers. They are in all static, coverage and evidence lists. With ticket #10 there are 62 owned production C sources and 51 headers. The static and coverage lists have 61 sources, because `platform/win32.c` stays in the Windows MSVC job.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation or variable-length array. Each loop has a fixed budget. The operation object is static and has about 6.4 MiB.
+- **Numbers:** 18-digit decimals with `int64_t` and `uint64_t`, and products in four 32-bit limbs. There is no floating point. Each operation rounds the minimum down and the maximum up. `unit_reference` compares 20,000 random products and quotients with whole numbers.
+- **Stack:** the largest new frame is 1792 bytes with `-O2` and 2592 bytes with `-O3`, in `load_main`. The deepest path has 8840 and 9608 bytes (GCC 13.3.0, `-fcallgraph-info=su`, without the C library).
+- **OS calls:** none. The files are read with `cp_project_read_bounded`, which keeps each file of a design in its directory.
+- **Function pointers:** none.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risks:** see [what the check does not cover](reference-circuits.md#not-checked). The digests are FNV-1a. They find changes, not manipulation.
+- `platform/win32.c`, MSVC and macOS were not compiled locally. Human review is pending.
 
 ## Human review record
 

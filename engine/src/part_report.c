@@ -416,16 +416,19 @@ static void write_footprint(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_end(w);
 }
 
-static void write_limit(CpJsonWriter *w, bool show, const char *code, // NOLINT(bugprone-easily-swappable-parameters)
-                        const char *message)
+typedef struct {
+    CpPartLimit *items;
+    size_t count;
+} Limits;
+
+static void limit_add(Limits *limits, bool show, const char *code, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *message)
 {
-    if (!show) {
-        return;
+    if (show && limits->count < (size_t)CP_PART_MAX_LIMITS) {
+        limits->items[limits->count].code = code;
+        limits->items[limits->count].message = message;
+        limits->count++;
     }
-    cp_json_write_object(w, NULL);
-    cp_json_write_text(w, "code", code);
-    cp_json_write_text(w, "message", message);
-    cp_json_write_end(w);
 }
 
 static bool has_hidden_pin(const CpPartCandidate *c)
@@ -443,38 +446,56 @@ static bool rests_on_review(const CpPartCheck *check)
                   && check->search.rejection == CP_REJECTION_ACCEPTED);
 }
 
-static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
+size_t cp_part_report_limits(const CpPartCheck *check,
+                             CpPartLimit limits[CP_PART_MAX_LIMITS])
 {
+    if (check == NULL || limits == NULL || check->outcome == CP_OUTCOME_NONE) {
+        return 0U;
+    }
+    Limits list = {limits, 0U};
     const CpFootprintMatch *m = &check->footprint.match;
     bool found = check->footprint.found;
-    cp_json_write_array(w, "not_checked");
-    write_limit(w, true, "source_document",
+    limit_add(&list, true, "source_document",
         "Copperline did not read the source document. The record states its hash.");
-    write_limit(w, check->record.model.applicable, "model",
+    limit_add(&list, check->record.model.applicable, "model",
         "Copperline did not read the model. The record states its identity.");
-    write_limit(w, true, "footprint_marks",
+    limit_add(&list, true, "footprint_marks",
         "The pin 1 mark and the polarity mark of the footprint graphics were not checked.");
-    write_limit(w, (bool)(found && m->pitch_state == CP_CHECK_NOT_CHECKED),
+    limit_add(&list, (bool)(found && m->pitch_state == CP_CHECK_NOT_CHECKED),
         "pitch", "The record states no pitch.");
-    write_limit(w, (bool)(found && m->body == CP_CHECK_NOT_CHECKED),
+    limit_add(&list, (bool)(found && m->body == CP_CHECK_NOT_CHECKED),
         "body", "The record states no body size.");
-    write_limit(w, (bool)(found && m->pad_order == CP_CHECK_NOT_CHECKED),
+    limit_add(&list, (bool)(found && m->pad_order == CP_CHECK_NOT_CHECKED),
         "pad_order", "The position order of the footprint pads was not checked.");
-    write_limit(w, (bool)(found && m->pad_order == CP_CHECK_PASS),
+    limit_add(&list, (bool)(found && m->pad_order == CP_CHECK_PASS),
         "pad_rotation",
         "A shift of all pad numbers around the package is not detected. Compare the position of pad 1 with the package drawing.");
-    write_limit(w, (bool)(found && m->unnumbered > 0U), "unnumbered_pads",
+    limit_add(&list, (bool)(found && m->unnumbered > 0U), "unnumbered_pads",
         "The footprint has copper pads without a number. Copperline counted them and did not find their function.");
-    write_limit(w, (bool)(found && m->unnumbered == 0U
+    limit_add(&list, (bool)(found && m->unnumbered == 0U
                           && m->exposed_pad == CP_CHECK_NOT_CHECKED),
         "exposed_pad",
         "The footprint has a large pad between the terminals, and the record states no exposed pad. Compare it with the package drawing.");
-    write_limit(w, rests_on_review(check), "reviewed_rejection",
+    limit_add(&list, rests_on_review(check), "reviewed_rejection",
         "No proof rules out the open symbols. The miss rests on the statement of the reviewer in reviewed_rejection. Copperline did not check who wrote it. The digest is not a signature, and the statement is not an approval.");
-    write_limit(w, has_hidden_pin(check->selected), "hidden_pins",
+    limit_add(&list, has_hidden_pin(check->selected), "hidden_pins",
         "The symbol has hidden pins. A sheet does not show them, and the connections that they cause were not checked.");
-    write_limit(w, (bool)!found, "footprint",
+    limit_add(&list, (bool)!found, "footprint",
         "The footprint was not compared with the package data.");
+    return list.count;
+}
+
+static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
+{
+    CpPartLimit limits[CP_PART_MAX_LIMITS];
+    size_t count = cp_part_report_limits(check, limits);
+    cp_json_write_array(w, "not_checked");
+    for (size_t i = 0U; i < count; ++i) {
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "code", limits[i].code);
+        cp_json_write_text(w, "message", limits[i].message);
+        cp_json_write_end(w);
+    }
     cp_json_write_end(w);
 }
 
@@ -571,7 +592,7 @@ static void write_error(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_end(w);
 }
 
-static const char *summary(const CpPartCheck *check)
+const char *cp_part_report_summary(const CpPartCheck *check)
 {
     switch (check->outcome) {
     case CP_OUTCOME_VERIFIED_MATCH:
@@ -620,11 +641,18 @@ static void write_body(CpJsonWriter *w, const CpPartCheck *check)
 
 bool cp_part_report_write(const CpPartCheck *check, FILE *out)
 {
-    if (check == NULL || out == NULL) {
+    CpSink sink;
+    cp_sink_file(&sink, out);
+    return cp_part_report_write_sink(check, &sink);
+}
+
+bool cp_part_report_write_sink(const CpPartCheck *check, CpSink *sink)
+{
+    if (check == NULL || sink == NULL) {
         return false;
     }
     CpJsonWriter w;
-    cp_json_write_init(&w, out);
+    cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.part-check.v1");
     cp_json_write_text(&w, "operation", "check_part");
@@ -633,7 +661,7 @@ bool cp_part_report_write(const CpPartCheck *check, FILE *out)
                        (bool)(check->outcome == CP_OUTCOME_VERIFIED_MATCH));
     cp_json_write_bool(&w, "complete", check->complete);
     cp_json_write_bool(&w, "changed", false);
-    cp_json_write_text(&w, "summary", summary(check));
+    cp_json_write_text(&w, "summary", cp_part_report_summary(check));
     cp_json_write_optional(&w, "outcome", cp_part_outcome_name(check->outcome));
     cp_json_write_optional(&w, "reason", check->reason);
     cp_json_write_bool(&w, "generation_request_permitted",
