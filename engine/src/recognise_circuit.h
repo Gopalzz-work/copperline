@@ -84,6 +84,9 @@ void cp_rc_pad_function(const CpRcCircuit *c, uint32_t pad, char out[CP_NAME_CAP
 bool cp_rc_part_has(const CpRcCircuit *c, uint32_t part, const char *words);
 bool cp_rc_part_value(const CpRcCircuit *c, uint32_t part, char out[CP_NAME_CAP]);
 
+/* True for the name of a protection part, such as "USBLC6-2". */
+bool cp_rc_protection_name(const CpRcCircuit *c, uint32_t part);
+
 /* ---- Matches ----------------------------------------------------------- */
 
 /* Start a match. Return false after an error. name can be a part or a net. */

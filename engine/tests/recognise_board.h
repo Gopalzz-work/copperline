@@ -19,7 +19,8 @@ enum {
     TB_TEXT = 1048576,
     TB_PARTS = 2048,
     TB_PADS = 16384,
-    TB_NETS = 8192
+    TB_NETS = 8192,
+    TB_NET_TABLE = 16384
 };
 
 typedef struct {
@@ -31,6 +32,7 @@ typedef struct {
     CpBoardCopper copper[TB_PADS];
     CpBoardNet nets[TB_NETS];
     CpBoardRef net_items[TB_PADS];
+    uint32_t net_table[TB_NET_TABLE];
 } TestBoard;
 
 /* Return false if the text is wrong or too large. */

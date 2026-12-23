@@ -1,4 +1,5 @@
 #include "recognise_board.h"
+#include "../src/board_index_build.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,11 +13,13 @@ static CpBoardText keep(TestBoard *b, const char *value)
 {
     CpBoardText text = {0U, 0U};
     size_t len = strlen(value);
-    if (b->used + len < sizeof b->text) {
-        memcpy(b->text + b->used, value, len);
-        text.start = (uint32_t)b->used;
+    if (b->used + len + 2U < sizeof b->text) {
+        /* The index reads the escapes of a text after a quotation mark. */
+        b->text[b->used] = '"';
+        memcpy(b->text + b->used + 1U, value, len);
+        text.start = (uint32_t)b->used + 1U;
         text.len = (uint32_t)len;
-        b->used += len;
+        b->used += len + 1U;
     }
     return text;
 }
@@ -41,27 +44,6 @@ static size_t split(const char *line, size_t len, char fields[FIELDS][FIELD])
 static int32_t micro(const char *text, long other)
 {
     return (int32_t)((text[0] == '\0' ? other : strtol(text, NULL, 10)) * 1000L);
-}
-
-static uint32_t net_of(TestBoard *b, const char *name)
-{
-    uint32_t count = b->index.net_count;
-    size_t len = strlen(name);
-    if (len == 0U) {
-        return CP_BOARD_NONE;
-    }
-    for (uint32_t i = 0U; i < count; ++i) {
-        if (b->nets[i].name.len == len
-            && memcmp(b->text + b->nets[i].name.start, name, len) == 0) {
-            return i;
-        }
-    }
-    if (count >= (uint32_t)TB_NETS) {
-        return CP_BOARD_NONE;
-    }
-    b->nets[count].name = keep(b, name);
-    b->index.net_count++;
-    return count;
 }
 
 static void add_part(TestBoard *b, char fields[FIELDS][FIELD])
@@ -102,7 +84,7 @@ static void add_pad(TestBoard *b, char fields[FIELDS][FIELD])
     pad->number = keep(b, fields[0] + 1);
     pad->function = keep(b, fields[1]);
     pad->pin_type = keep(b, fields[2]);
-    pad->net = net_of(b, fields[3]);
+    pad->net_name = keep(b, fields[3]);
     pad->footprint = part;
     pad->type = fields[8][0] == 't' ? CP_BOARD_PAD_THRU_HOLE : CP_BOARD_PAD_SMD;
     pad->position.x = fp->position.x + turned.x;
@@ -112,24 +94,6 @@ static void add_pad(TestBoard *b, char fields[FIELDS][FIELD])
     copper->center = pad->position;
     copper->size.x = micro(fields[6], 600L);
     copper->size.y = micro(fields[7], 600L);
-}
-
-static void link_nets(TestBoard *b)
-{
-    uint32_t used = 0U;
-    for (uint32_t net = 0U; net < b->index.net_count; ++net) {
-        b->nets[net].first_item = used;
-        for (uint32_t pad = 0U; pad < b->index.counts.pads; ++pad) {
-            if (b->pads[pad].net == net) {
-                b->net_items[used].kind = CP_BOARD_KIND_PAD;
-                b->net_items[used].index = pad;
-                used++;
-                b->nets[net].pad_count++;
-            }
-        }
-        b->nets[net].item_count = b->nets[net].pad_count;
-    }
-    b->index.net_item_count = used;
 }
 
 bool test_board_make(TestBoard *board, const char *source)
@@ -157,7 +121,6 @@ bool test_board_make(TestBoard *board, const char *source)
         }
         line += len + (end == NULL ? 0U : 1U);
     }
-    link_nets(board);
     board->index.text = board->text;
     board->index.len = board->used;
     board->index.footprints = board->footprints;
@@ -165,7 +128,10 @@ bool test_board_make(TestBoard *board, const char *source)
     board->index.copper = board->copper;
     board->index.nets = board->nets;
     board->index.net_items = board->net_items;
-    return (bool)(board->used < sizeof board->text);
+    board->index.net_capacity = (uint32_t)TB_NETS;
+    board->index.net_table = board->net_table;
+    board->index.net_table_size = (uint32_t)TB_NET_TABLE;
+    return (bool)(cp_board_index_link(&board->index) && board->used < sizeof board->text);
 }
 
 void test_board_move(TestBoard *board, const char *reference, long x, long y)

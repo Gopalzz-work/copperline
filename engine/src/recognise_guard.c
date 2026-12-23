@@ -17,7 +17,7 @@ enum {
 /* ---- Protection -------------------------------------------------------- */
 
 /* The names of protection parts and of the common series of such parts. */
-static bool protection_name(const CpRcCircuit *c, uint32_t part)
+bool cp_rc_protection_name(const CpRcCircuit *c, uint32_t part)
 {
     return cp_rc_part_has(c, part,
         " TVS* ESD* VARISTOR* MOV SUPPRESSOR* SURGE* GDT SMAJ* SMBJ* SMCJ* SMDJ* P6KE* P4KE*"
@@ -92,7 +92,7 @@ static void check_protection(CpRcCircuit *c, uint32_t part)
         line = add_connectors(c, net, false) > 0U ? net : CP_BOARD_NONE;
         net = next_line(c, part, &at);
     }
-    bool named = protection_name(c, part);
+    bool named = cp_rc_protection_name(c, part);
     bool simple = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_DIODE && line != CP_BOARD_NONE
                          && cp_rc_net_class(c, line) == CP_RC_NET_SIGNAL);
     if (ground == CP_BOARD_NONE || (!named && !simple)

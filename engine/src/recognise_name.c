@@ -379,6 +379,9 @@ static const char *polarity_others(const char *name, size_t at, size_t start, bo
     if ((c == 'H' || c == 'L') && at >= start + 3U && cp_rc_name_starts(name + at - 3U, "CAN")) {
         return c == 'H' ? "L" : "H";
     }
+    if (alone && (c == 'H' || c == 'L') && at >= 4U && cp_rc_name_starts(name + at - 4U, "CAN")) {
+        return c == 'H' ? "L" : "H";
+    }
     return "";
 }
 
@@ -572,7 +575,7 @@ static bool read_ohms(const char *value, uint64_t *micro)
         }
     }
     char end = value[i];
-    if (digits == 0U || is_digit(end) || (end >= 'A' && end <= 'Z' && end != 'O' && end != 'R')
+    if (digits == 0U || end == '.' || is_digit(end) || (end >= 'A' && end <= 'Z' && end != 'O' && end != 'R')
         || (end >= 'a' && end <= 'z' && end != 'o' && end != 'r')) {
         return false;
     }

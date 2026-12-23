@@ -284,7 +284,8 @@ static void find_ends(const CpRcCircuit *c, Chain *chain)
             CpRcPartClass type = cp_rc_class_of(c, part);
             bool end = (bool)(type == CP_RC_PART_IC || type == CP_RC_PART_CONNECTOR
                               || type == CP_RC_PART_TRANSFORMER || type == CP_RC_PART_CRYSTAL);
-            if (end && cp_rc_part_pad_on(c, part, chain->nets[at][1]) != CP_BOARD_NONE) {
+            if (end && !cp_rc_protection_name(c, part)
+                && cp_rc_part_pad_on(c, part, chain->nets[at][1]) != CP_BOARD_NONE) {
                 add_end(c, chain, pad);
             }
         }
