@@ -10,7 +10,7 @@ A board can pass DRC and still be a poor design. In the DeepPCB preprint, 97% of
 
 ## Decision
 
-Gate the Phase 2 release on DeepPCB and on private tasks. Grade DeepPCB with its own reviewer, not Copperline's checks. Claude judges the private tasks blind against professional boards, after it passes a test with planted faults. Record a baseline of the same models without Copperline.
+Measure DeepPCB and private tasks in [Phase 3](https://github.com/Gopalzz-work/copperline/issues/120), after version 1.0. Release 2.0 does not wait for the result and makes no quality claim from it. Grade DeepPCB with its own reviewer, not Copperline's checks. Claude judges the private tasks blind against professional boards, after it passes a test with planted faults. Record a baseline of the same models without Copperline.
 
 ## Alternatives
 

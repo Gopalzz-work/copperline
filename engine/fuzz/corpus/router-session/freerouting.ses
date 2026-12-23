@@ -1,0 +1,142 @@
+(session copperline
+  (base_design copperline)
+  (placement
+    (resolution um 10)
+    (component i0
+      (place c0 0 0 front 0)
+    )
+    (component i1
+      (place c1 0 0 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad copperline)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack v0
+        (shape
+          (circle l0 6000 0 0)
+        )
+        (shape
+          (circle l1 6000 0 0)
+        )
+        (shape
+          (circle l2 6000 0 0)
+        )
+        (attach off)
+      )
+      (padstack v1
+        (shape
+          (circle l0 8000 0 0)
+        )
+        (shape
+          (circle l1 8000 0 0)
+        )
+        (shape
+          (circle l2 8000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net n1
+        (wire
+          (path l0 2500
+            250000 -100000
+            258267 -100000
+          )
+        )
+        (via v0 258267 -100000
+        )
+        (via v0 70000 -101000
+        )
+        (wire
+          (path l0 2500
+            52000 -101000
+            50000 -100000
+          )
+          (type protect)
+        )
+        (wire
+          (path l0 2500
+            52000 -101000
+            70000 -101000
+          )
+          (type protect)
+        )
+      )
+      (net n0
+        (wire
+          (path l0 2500
+            250000 -150000
+            195000 -150000
+            95000 -50000
+            58267 -50000
+          )
+        )
+        (wire
+          (path l0 2500
+            50000 -50000
+            58267 -50000
+          )
+        )
+      )
+      (net n2
+        (wire
+          (path l2 2500
+            241733 -50000
+            158267 -50000
+            58267 -150000
+          )
+        )
+        (wire
+          (path l0 2500
+            250000 -50000
+            241733 -50000
+          )
+        )
+        (via v0 241733 -50000
+        )
+        (wire
+          (path l0 2500
+            50000 -150000
+            58267 -150000
+          )
+        )
+        (via v0 58267 -150000
+        )
+      )
+      (net n3
+        (via v1 130001 -130001
+          (type protect)
+        )
+        (wire
+          (path l0 4004
+            120000 -120000
+            130001 -130001
+          )
+          (type protect)
+        )
+        (wire
+          (path l0 4004
+            100000 -120000
+            120000 -120000
+          )
+          (type protect)
+        )
+        (wire
+          (path l0 4004
+            70005 -120000
+            100000 -120000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

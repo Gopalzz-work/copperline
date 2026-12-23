@@ -11,8 +11,12 @@
  *     It is not sufficient that it touches the place of the removed copper.
  *   - Another pad or via of the net that has this layer is a connection when the
  *     two touch on any copper layer. On a layer where a pad or via can lose its
- *     copper, only its hole counts. Two pads of one part are never a
- *     connection, and also not two pads that can both lose copper.
+ *     copper, only its hole counts, also when a zone keeps the copper there. On
+ *     a layer with a back drill the hole has the size of this drill. Two pads of
+ *     one part are never a connection, and also not two pads that can both lose
+ *     copper.
+ *   - A pad without a plated hole is a connection only on its first copper
+ *     layer, and only if it has copper there.
  *   - Zones and graphic shapes are not a connection here.
  * Objects without a net connect to each other. If objects of different nets
  * touch, KiCad gives some of them another net while it opens the board, and

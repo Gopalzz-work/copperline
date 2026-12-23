@@ -62,7 +62,9 @@ measure() {
       '. + {bytes: $bytes, answer_limit_us: 10000, answers: $answers[0]}' >> "$work/results"
 }
 
-"$speed" panel "$work/panel.kicad_pcb" || fail "cannot write the panel"
+"$speed" panel "$work/panel.kicad_pcb" > "$work/limits" || fail "cannot write the panel"
+jq -e '.build == "normal" and .open_us == 1000000 and .answer_us == 10000' "$work/limits" \
+  > /dev/null || fail "the program has a sanitizer or other limits: $(cat "$work/limits")"
 measure "500-part panel" "$work/panel.kicad_pcb" 40 1000
 if [[ -n "$large" ]]; then
   cp -- "$large" "$work/large.kicad_pcb"

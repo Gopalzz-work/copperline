@@ -90,12 +90,21 @@ static CpBoardBox hole_box(const CpBoardIndex *index, CpBoardRef ref)
     return around(pad->position, ((int64_t)size / 2) + 1);
 }
 
-/* The space for the copper and the hole. */
+/* The space for the copper and the hole. KiCad compares these boxes first, and a
+ * back drill that is larger than the copper is not in them. The box of the
+ * object in the index also has the back drill. */
 static CpBoardBox space_of(const CpBoardIndex *index, CpBoardRef ref)
 {
-    CpBoardBox box = ref.kind == CP_BOARD_KIND_VIA ? index->vias[ref.index].box
-        : index->pads[ref.index].box;
-    return both(box, hole_box(index, ref));
+    bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
+    uint32_t first = via ? index->vias[ref.index].first_copper
+        : index->pads[ref.index].first_copper;
+    uint32_t count = via ? index->vias[ref.index].copper_count
+        : index->pads[ref.index].copper_count;
+    CpBoardBox box = hole_box(index, ref);
+    for (uint32_t i = first; i < first + count; ++i) {
+        box = both(box, index->copper[i].box);
+    }
+    return box;
 }
 
 static uint32_t net_of(const CpBoardIndex *index, CpBoardRef ref)
@@ -278,6 +287,28 @@ static bool stay_apart(const CpBoardIndex *index, CpBoardRef first, CpBoardRef s
                   || (can_lose_copper(index, first) && can_lose_copper(index, second)));
 }
 
+static bool is_plated(const CpBoardIndex *index, CpBoardRef ref)
+{
+    return (bool)(ref.kind == CP_BOARD_KIND_VIA
+                  || index->pads[ref.index].type == CP_BOARD_PAD_THRU_HOLE);
+}
+
+/* True when an object has copper on a layer without any connection. A connection
+ * to a zone keeps the copper, but KiCad does not use this copper to connect other
+ * objects. */
+static bool is_always_there(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer)
+{
+    bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
+    CpBoardUnused unused = via ? index->vias[ref.index].unused : index->pads[ref.index].unused;
+    CpBoardLayer first = via ? index->vias[ref.index].top : (CpBoardLayer)0;
+    CpBoardLayer last = via ? index->vias[ref.index].bottom
+        : (CpBoardLayer)(index->copper_count - 1U);
+    bool end = (bool)(layer == first || layer == last);
+    return (bool)(cp_board_copper_state(index, ref, layer) == CP_BOARD_COPPER_PRESENT
+                  && (!is_plated(index, ref) || unused == CP_BOARD_UNUSED_ALWAYS
+                      || (end && unused != CP_BOARD_UNUSED_REMOVE_ALL)));
+}
+
 /* The form of a pad or via on a layer for the connection: its copper if it is
  * always there, otherwise its hole. */
 static bool form_on(const Search *search, CpBoardRef ref, CpBoardLayer layer,
@@ -287,11 +318,29 @@ static bool form_on(const Search *search, CpBoardRef ref, CpBoardLayer layer,
     if (copper == NULL) {
         return false;
     }
-    if (cp_board_copper_state(search->index, ref, layer) == CP_BOARD_COPPER_PRESENT) {
+    if (is_always_there(search->index, ref, layer)) {
         *solid = cp_view_solid_copper(search->index, ref, copper);
         return true;
     }
-    return cp_view_solid_hole(search->index, ref, solid);
+    return cp_view_solid_hole(search->index, ref, layer, solid);
+}
+
+/* True when an object connects others on a layer. A pad without a plated hole
+ * does this only on its first copper layer, and only if it has copper there. */
+static bool connects_on(const CpBoardIndex *index, CpBoardRef ref, CpBoardLayer layer)
+{
+    if (cp_board_copper_at(index, ref, layer) == NULL) {
+        return false;
+    }
+    if (is_plated(index, ref)) {
+        return true;
+    }
+    for (uint32_t i = 0U; i < (uint32_t)layer; ++i) {
+        if (cp_board_copper_at(index, ref, (CpBoardLayer)i) != NULL) {
+            return false;
+        }
+    }
+    return (bool)(cp_board_copper_state(index, ref, layer) == CP_BOARD_COPPER_PRESENT);
 }
 
 /* Compare the object with another pad or via on each copper layer. */
@@ -303,7 +352,7 @@ static bool item_connects(const Search *search, CpBoardRef other)
         || net_of(index, other) != search->net
         || stay_apart(index, search->ref, other)
         || !boxes_touch(search->box, space_of(index, other))
-        || cp_board_copper_at(index, other, search->layer) == NULL) {
+        || !connects_on(index, other, search->layer)) {
         return false;
     }
     for (uint32_t i = 0U; i < index->copper_count; ++i) {
@@ -405,7 +454,7 @@ const CpBoardCopper *cp_view_ring(const CpBoardIndex *index, const CpViewNear *t
     }
     const Search search = {index, table, ref, layer, net_of(index, ref), space_of(index, ref),
                            steps};
-    if (!cp_view_solid_hole(index, ref, &hole)) {
+    if (!cp_view_solid_hole(index, ref, layer, &hole)) {
         return NULL;
     }
     return has_track(&search, &hole) || has_item(&search) ? copper : NULL;
