@@ -479,6 +479,10 @@ bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     facts->next = 0U;
     facts->total = 0U;
     facts->len = 0U;
+    facts->weight = 0U;
+    if (facts->room == 0U) {
+        facts->room = (size_t)CP_VIEW_PAGE_BYTES;
+    }
     facts->text[0] = '\0';
     cp_text_init(&w.line, w.buffer, sizeof w.buffer);
     write_place(&w);

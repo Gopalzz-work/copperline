@@ -1,0 +1,57 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/constraints/README.md",
+  "requirements": [
+    {
+      "id": "THM-01",
+      "sources": [
+        {
+          "reference": "brief#thermal",
+          "excerpt": "The case stays below 70 degC."
+        }
+      ],
+      "subject": "enclosure",
+      "measurement": "temperature",
+      "limits": {
+        "max": {
+          "value": 70,
+          "unit": "degC"
+        }
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {
+              "name": "ambient",
+              "min": 25,
+              "max": 25,
+              "unit": "degC"
+            }
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {
+              "name": "ambient",
+              "min": -40,
+              "max": 85,
+              "unit": "degC"
+            }
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "copperline:check-rails",
+          "kind": "calculation",
+          "required_at": [
+            "schematic"
+          ]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}

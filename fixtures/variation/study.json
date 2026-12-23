@@ -1,0 +1,54 @@
+{
+  "schema": "copperline.variation-study.v1",
+  "bench": "fnv1a64:dd5dbbef877689a4",
+  "test": "dc",
+  "operating_point": "worst_case",
+  "conditions": [
+    {
+      "name": "supply",
+      "value": 5,
+      "unit": "V"
+    },
+    {
+      "name": "ambient",
+      "value": 25,
+      "unit": "degC"
+    }
+  ],
+  "parameters": [
+    {
+      "component": "R201",
+      "unit": "kohm",
+      "nominal": 10,
+      "min": 9.9,
+      "max": 10.1,
+      "distribution": {
+        "kind": "uniform"
+      },
+      "evidence": "Tolerance class F, 1 percent. An example, not a real part."
+    },
+    {
+      "component": "R202",
+      "unit": "kohm",
+      "nominal": 10,
+      "min": 9.95,
+      "max": 10.05,
+      "distribution": {
+        "kind": "normal",
+        "mean": 10,
+        "standard_deviation": 0.02
+      },
+      "evidence": "An assumed measurement of a lot. An example, not a real part."
+    }
+  ],
+  "correlation": {
+    "assumption": "independent",
+    "reason": "The two parts come from different lots."
+  },
+  "seed": 42,
+  "runs": 30,
+  "replay_tolerance": {
+    "value": 0.01,
+    "unit": "mV"
+  }
+}
