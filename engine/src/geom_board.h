@@ -78,9 +78,10 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
  * All shapes of a pad together are one pad. The contacts are on a line around it, 150 nm
  * outside its edge. Each part of this line with other copper is one contact. Thus a gap
  * between straight edges of up to CP_GEOM_GRID_ERROR_NM is no gap, one of more than 250 nm
- * is always a gap, and one between them can be either. At a curved edge each of these limits
- * can be wrong by CP_GEOM_ROUND_ERROR_NM: a gap of more than 1,250 nm is always a gap, and at
- * the inner side of an arc a smaller one can give a wide contact.
+ * is always a gap, and one between them can be either. Each curved edge can make both limits
+ * wrong by CP_GEOM_ROUND_ERROR_NM. With one curved edge, a gap of more than 1,250 nm is always
+ * a gap, and at the inner side of an arc a smaller one can give a wide contact. Two circles
+ * that overlap by less than 2,000 nm can be without a contact.
  *
  * A part of the outline of a filled shape that has no area, such as a line that goes out and
  * back, also gets contacts. No copper joins them to the pad, so cp_geom_path finds no way from

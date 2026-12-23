@@ -179,6 +179,13 @@ static double corner_part(double ratio)
     return fmax(0.0, fmin(ratio, 0.5));
 }
 
+/* KiCad reads each pad with a cut corner as a rectangle with round and cut corners. */
+static CpBoardOutline outline_of(const CpBoardCopper *copper)
+{
+    return copper->chamfer != 0U && copper->outline != CP_BOARD_OUTLINE_CUSTOM
+        ? CP_BOARD_OUTLINE_ROUNDRECT : copper->outline;
+}
+
 /* A rectangle with round corners as a smaller rectangle with a radius. */
 static CpGeomStatus add_rounded(CpGeomShapes *list, const CpBoardCopper *copper,
                                 const Place *place, double radius)
@@ -211,10 +218,10 @@ static CpGeomStatus add_pad_rectangle(CpGeomShapes *list, const CpBoardCopper *c
     const int32_t x = copper->size.x / 2;
     const int32_t y = copper->size.y / 2;
     const double small = (double)smaller(copper->size.x, copper->size.y);
-    bool trapezoid = (bool)(copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
+    bool trapezoid = (bool)(outline_of(copper) == CP_BOARD_OUTLINE_TRAPEZOID);
     const int32_t dx = trapezoid ? copper->delta.x / 2 : 0;
     const int32_t dy = trapezoid ? copper->delta.y / 2 : 0;
-    const double radius = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT
+    const double radius = outline_of(copper) == CP_BOARD_OUTLINE_ROUNDRECT
         ? small * corner_part(copper->round_ratio) : 0.0;
     const Outline outline = {list->point_count, 0, true};
     if (copper->chamfer == 0U && radius > 0.0) {
@@ -237,7 +244,7 @@ static CpGeomStatus add_outline(CpGeomShapes *list, const CpBoardCopper *copper,
                                 const Place *place)
 {
     CpBoardOutline kind = copper->outline == CP_BOARD_OUTLINE_CUSTOM
-        ? copper->anchor : copper->outline;
+        ? copper->anchor : outline_of(copper);
     bool circle = (bool)(kind == CP_BOARD_OUTLINE_CIRCLE);
     if (!circle && kind != CP_BOARD_OUTLINE_OVAL) {
         return add_pad_rectangle(list, copper, place);
@@ -563,7 +570,7 @@ static CpBoardBox ring_box(const CpBoardIndex *index, uint32_t first, uint32_t c
     const Place place = hole_place(index, ring->ref);
     for (uint32_t i = 0U; i < count; ++i) {
         const CpBoardCopper *copper = &index->copper[first + i];
-        if (copper->outline == CP_BOARD_OUTLINE_ROUNDRECT) {
+        if (outline_of(copper) == CP_BOARD_OUTLINE_ROUNDRECT) {
             box_corners(&box, copper, place.angle);
         } else {
             box_around(&box, copper->box.min, 0);
@@ -597,10 +604,10 @@ static bool has_copper_around(const CpBoardIndex *index, const CpBoardPad *pad)
     bool around = true;
     for (uint32_t i = 0U; i < pad->copper_count; ++i) {
         const CpBoardCopper *copper = &index->copper[pad->first_copper + i];
-        const bool circle = (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE);
+        const bool circle = (bool)(outline_of(copper) == CP_BOARD_OUTLINE_CIRCLE);
         const bool small = (bool)(copper->size.x <= pad->drill.x
             && copper->center.x == pad->position.x && copper->center.y == pad->position.y);
-        around = around && !(small && (circle || (copper->outline == CP_BOARD_OUTLINE_OVAL
+        around = around && !(small && (circle || (outline_of(copper) == CP_BOARD_OUTLINE_OVAL
                                                   && copper->size.y <= pad->drill.y)));
     }
     return around;

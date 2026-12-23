@@ -89,6 +89,32 @@ static void test_pad_outlines(void)
     gt_close();
 }
 
+/* KiCad 10.0.9 reads each of these pads as a rectangle with round corners and one cut corner. */
+static void test_cut_forms(void)
+{
+#define CUT(form, y, name) \
+        "(pad 1 smd " form " (at 0 " y ") (size 2 1.2) (rect_delta 0 0.4) (layers F.Cu)\n" \
+        "  (chamfer_ratio 0.5) (chamfer top_left) (uuid " name "))\n"
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n" CUT("rect", "0", "rect")
+        CUT("trapezoid", "5", "trap") CUT("oval", "10", "oval") CUT("circle", "15", "circle")
+        CUT("roundrect", "20", "round") ")\n";
+#undef CUT
+    static const OutlineCase cases[] = {
+        {"rect", 2162057.0, 1.5, {880000, 450000}, {-800000, -400000}},
+        {"trap", 2162057.0, 1.5, {880000, 5450000}, {-800000, 4600000}},
+        {"oval", 2162057.0, 1.5, {880000, 10450000}, {-800000, 9600000}},
+        {"circle", 2162057.0, 1.5, {880000, 15450000}, {-800000, 14600000}},
+        {"round", 2162057.0, 1.5, {880000, 20450000}, {-800000, 19600000}}
+    };
+    if (!gt_open(body)) {
+        gt_check(false, "open the board with cut pads");
+        return;
+    }
+    check_outlines(cases, sizeof cases / sizeof cases[0]);
+    gt_close();
+}
+
 /* KiCad 10.0.9 gives the same areas. */
 static void test_graphic_outlines(void)
 {
@@ -364,27 +390,56 @@ static void test_unused_tertiary(void)
  * KiCad 10.0.9 keeps the copper on the same layers. */
 static void test_unused_corners(void)
 {
-#define TURNED(y, form, name) \
+#define SHIFTED(y, form, offset, name) \
         "(footprint a (layer F.Cu) (at 0 " y " 45)\n" \
-        "(pad 1 thru_hole " form " (at 0 0 45) (size 1.2 1.2) (drill 0.5) (layers *.Cu)\n" \
-        " " ALL " (uuid " name ")))\n"
+        "(pad 1 thru_hole " form " (at 0 0 45) (size 1.2 1.2) (drill 0.5" offset ")\n" \
+        " (layers *.Cu) " ALL " (uuid " name ")))\n"
+#define TURNED(y, form, name) SHIFTED(y, form, "", name)
+#define CUT(name, corners) name ") (chamfer_ratio 0.5) (chamfer " corners
+#define SHARP(name, corners) CUT(name ") (roundrect_rratio 0", corners)
+#define ALL_CORNERS "top_left top_right bottom_left bottom_right"
 #define BESIDE(x, y) VIA(x, y, "0.6", DRILL("2", "B.Cu") "(net A)")
     static const char body[] =
         TURNED("0", "rect", "rect1") BESIDE("1.1", "0")
         TURNED("5", "rect", "rect2") BESIDE("1.2", "5")
         TURNED("15", "roundrect", "round1) (roundrect_rratio 0.5") BESIDE("0.85", "15")
         TURNED("20", "roundrect", "round2) (roundrect_rratio 0.5") BESIDE("0.95", "20")
-        TURNED("25", "roundrect", "cut1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer"
-               " top_left top_right bottom_left bottom_right") BESIDE("0.7", "25")
-        TURNED("30", "roundrect", "cut2) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer"
-               " top_left top_right bottom_left bottom_right") BESIDE("0.75", "30");
-#undef TURNED
-#undef BESIDE
+        TURNED("25", "roundrect", SHARP("cut1", ALL_CORNERS)) BESIDE("0.7", "25")
+        TURNED("30", "roundrect", SHARP("cut2", ALL_CORNERS)) BESIDE("0.75", "30")
+        TURNED("35", "rect", CUT("cut3", ALL_CORNERS)) BESIDE("0.7", "35")
+        TURNED("40", "rect", CUT("cut4", ALL_CORNERS)) BESIDE("0.75", "40");
     static const Kept kept[] = {
         {"rect1", "++++"}, {"rect2", "----"}, {"round1", "++++"}, {"round2", "----"},
-        {"cut1", "++++"}, {"cut2", "----"}
+        {"cut1", "++++"}, {"cut2", "----"}, {"cut3", "++++"}, {"cut4", "----"}
     };
     check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with turned pads");
+}
+
+/* The same with only one cut corner, and with copper that is not in the middle of the hole. */
+static void test_unused_one_corner(void)
+{
+    static const char body[] =
+        SHIFTED("0", "roundrect", "", SHARP("one1", "top_left")) BESIDE("-0.75", "0")
+        SHIFTED("5", "roundrect", "", SHARP("one2", "top_left")) BESIDE("0.75", "5")
+        SHIFTED("15", "roundrect", " (offset 0.2 0)", SHARP("one3", "top_right"))
+        BESIDE("0", "14.2")
+        SHIFTED("20", "roundrect", " (offset 0.2 0)", SHARP("one4", "top_right"))
+        BESIDE("0", "19.1")
+        SHIFTED("25", "roundrect", " (offset 0.2 0)", SHARP("one5", "top_right"))
+        BESIDE("0", "25.95")
+        SHIFTED("30", "roundrect", " (offset 0.2 0)", SHARP("one6", "top_right"))
+        BESIDE("0", "31.05");
+#undef ALL_CORNERS
+#undef SHARP
+#undef CUT
+#undef TURNED
+#undef SHIFTED
+#undef BESIDE
+    static const Kept kept[] = {
+        {"one1", "----"}, {"one2", "++++"}, {"one3", "++++"}, {"one4", "----"},
+        {"one5", "++++"}, {"one6", "----"}
+    };
+    check_board(body, kept, sizeof kept / sizeof kept[0], "open the board with a cut corner");
 }
 
 #undef VIA
@@ -752,6 +807,7 @@ int main(int argc, char **argv)
     }
     gt_init(argv[2]);
     test_pad_outlines();
+    test_cut_forms();
     test_graphic_outlines();
     test_unused_copper();
     test_unused_hatched();
@@ -759,6 +815,7 @@ int main(int argc, char **argv)
     test_unused_drills();
     test_unused_tertiary();
     test_unused_corners();
+    test_unused_one_corner();
     test_unused_slots();
     test_unused_unplated();
     test_pour();
