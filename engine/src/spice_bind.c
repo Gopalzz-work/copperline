@@ -385,32 +385,39 @@ static bool is_one_number(const char *text)
     return (bool)!is_digit(next[0]);
 }
 
-/* The bytes of separators and of the sign of a tolerance. */
-static size_t skip_sign(const char *text)
+static size_t separator_bytes(const char *text)
 {
     size_t at = 0U;
     while (text[at] == ' ' || text[at] == '/' || text[at] == ',') {
         at++;
     }
-    if (text[at] == '\xC2' && text[at + 1U] == '\xB1') {
-        return at + 2U;
-    }
-    if (text[at] == '+' && text[at + 1U] == '-') {
-        return at + 2U;
-    }
-    return text[at] == '+' && text[at + 1U] == '/' && text[at + 2U] == '-'
-        ? at + 3U : at;
+    return at;
 }
 
-/* A number without a prefix and a unit can have them later in the text, as in
- * 10 +-5% kohm. So only ratings may follow it. A power is not the first one,
- * because 1 / 4 W is one number. */
+/* The bytes of the sign of a tolerance and of one space after it, or 0. */
+static size_t sign_bytes(const char *text)
+{
+    size_t at = 0U;
+    if ((text[0] == '\xC2' && text[1] == '\xB1')
+        || (text[0] == '+' && text[1] == '-')) {
+        at = 2U;
+    } else if (text[0] == '+' && text[1] == '/' && text[2] == '-') {
+        at = 3U;
+    }
+    return at > 0U && text[at] == ' ' ? at + 1U : at;
+}
+
+/* A power is not the first rating, because 1 / 4 W is one number. */
 static bool has_only_ratings(const char *text)
 {
-    for (unsigned i = 0U; i < 4U && text[0] != '\0'; ++i) {
+    for (unsigned i = 0U; i < 4U; ++i) {
         CpAmount rating;
         size_t rest = 0U;
-        text += skip_sign(text);
+        text += separator_bytes(text);
+        if (text[0] == '\0') {
+            return true;
+        }
+        text += sign_bytes(text);
         if (!cp_amount_from_text(text, &rating, &rest)
             || (rating.unit != CP_AMOUNT_VOLT
                 && rating.unit != CP_AMOUNT_PERCENT
@@ -420,6 +427,27 @@ static bool has_only_ratings(const char *text)
         text += rest;
     }
     return (bool)(text[0] == '\0');
+}
+
+/* A number without a prefix and a unit can have them later in the text, as in
+ * 10 +-5% kohm. So its value is that of the number alone, and only ratings may
+ * follow it. 1/50 V is not 0.02. */
+static bool is_bare_value(const char *text, const CpAmount *a)
+{
+    char number[CP_NAME_CAP];
+    const char *end = after_number(text);
+    const size_t length = (size_t)(end - text);
+    CpAmount alone;
+    size_t rest = 0U;
+    if (length >= sizeof number) {
+        return false;
+    }
+    for (size_t i = 0U; i < length; ++i) {
+        number[i] = text[i];
+    }
+    number[length] = '\0';
+    return (bool)(cp_amount_from_text(number, &alone, &rest)
+                  && cp_amount_same(&alone, a) && has_only_ratings(end));
 }
 
 /* A value such as 100n without a unit is probably that of a capacitor. */
@@ -456,7 +484,7 @@ static const char *read_value(const CpBenchPart *p, const char *text,
     if (!cp_amount_from_text(text, &a, &rest) || !is_one_number(text)
         || !take_amount(p, &a, out)
         || (a.unit == CP_AMOUNT_ANY && !has_prefix(text)
-            && !has_only_ratings(after_number(text)))) {
+            && !is_bare_value(text, &a))) {
         return " has a value that is not a value of this kind of part: ";
     }
     if (p->kind == CP_BENCH_RESISTOR) {
