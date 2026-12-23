@@ -42,18 +42,9 @@ endfunction()
 
 set(options "-DCMAKE_C_COMPILER=${C_COMPILER}" -DCMAKE_BUILD_TYPE=Debug
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
-# The first build has no command from a part, and main.c has all calls.
-file(READ "${root}/engine/parts/board.cmake" board_text)
-string(REGEX REPLACE "  COMMAND .*(  FUZZ board)" "\\1" changed "${board_text}")
-if(changed MATCHES "COMMAND" OR changed STREQUAL board_text)
-  message(FATAL_ERROR "The part board still has a command:\n${changed}")
-endif()
-file(WRITE "${root}/engine/parts/board.cmake" "${changed}")
+# The first configuration has no part.
 cp_step("the first configuration" out
   "${CMAKE_COMMAND}" -S "${root}" -B "${base}/build" -G Ninja ${options})
-cp_step("the build without a command" out "${CMAKE_COMMAND}" --build "${base}/build"
-  --target copperline)
-file(WRITE "${root}/engine/parts/board.cmake" "${board_text}")
 cp_parts_add_sample("${root}")
 # A name between two @ that is not a build variable stops the configuration. The
 # last three are names inside the function that replaces them.
@@ -71,13 +62,34 @@ foreach(name "nope" "NOPE2" "no-pe/x.y+1" "value" "ARGN" "CMAKE_MATCH_0")
   endif()
 endforeach()
 file(WRITE "${root}/engine/parts/zz_sample.cmake" "${part_text}")
-# The parts aa_sample, board and zz_sample and main.c share "inspect".
+# The parts aa_sample and zz_sample and main.c share "inspect".
 cp_parts_add_command("${root}" aa_sample inspect cp_zz_inspect_run cp_aa_inspect_accepts)
 # copperline-fault-cli compiles the sources itself, so it needs the math library
 # without copperline_core.
 cp_step("the build with the new part" out "${CMAKE_COMMAND}" --build "${base}/build"
   --target copperline copperline-fault-cli copperline-fuzz-parser copperline-zz-sample-tests
   copperline-zz-sample-stub)
+
+# Count the compile entries of a source, or of all sources.
+function(cp_entries out_var build source)
+  file(READ "${base}/${build}/compile_commands.json" commands)
+  string(REGEX MATCHALL "\"file\": \"[^\"]*${source}\"" commands "${commands}")
+  list(LENGTH commands count)
+  set(${out_var} "${count}" PARENT_SCOPE)
+endfunction()
+# The fault program compiles a part source again only if it has a fault hook. A
+# new hook starts a new configuration.
+cp_entries(count build "/engine/src/zz_sample[.]c")
+if(NOT count EQUAL 1)
+  message(FATAL_ERROR "The build compiles zz_sample.c ${count} times without a fault hook.")
+endif()
+file(APPEND "${root}/engine/src/zz_sample.c" "#ifdef COPPERLINE_TEST_FAULTS\n#endif\n")
+cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
+  --target copperline copperline-fault-cli copperline-zz-sample-tests)
+cp_entries(count build "/engine/src/zz_sample[.]c")
+if(NOT count EQUAL 2)
+  message(FATAL_ERROR "The build compiles zz_sample.c ${count} times with a fault hook.")
+endif()
 
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.
@@ -116,7 +128,7 @@ foreach(call "aa-sample=aa_sample 3 aa-sample" "zz-sample=zz_sample 3 zz-sample"
     message(FATAL_ERROR "inspect ${word} gives '${out}', expected '${expected}'.")
   endif()
 endforeach()
-foreach(call "zz-none.kicad_pcb=missing_board" "zz-none=missing_project")
+foreach(call "zz-none=missing_project")
   string(REPLACE "=" ";" call "${call}")
   list(GET call 0 word)
   list(GET call 1 expected)
@@ -201,34 +213,43 @@ else()
   message(STATUS "NOT MEASURED: a header with llvm-cov. The coverage job does this.")
 endif()
 
-# The local preset registers no board test and says how many it leaves out.
+# The local preset builds and tests no part and says what it leaves out. A wrong
+# part file stops it too.
 cp_step("the case list" cases "${CMAKE_COMMAND}" -DLIST=cases -P "${root}/.github/checks/parts.cmake")
 string(REGEX MATCHALL "[a-z0-9_]+" cases "${cases}")
-list(LENGTH cases count)
-cp_step("the local preset" out "${CMAKE_COMMAND}" -E chdir "${root}"
+set(local "${CMAKE_COMMAND}" -E chdir "${root}"
   "${CMAKE_COMMAND}" -S "${root}" -B "${base}/local" --preset local ${options})
-if(NOT out MATCHES "NOT RUN: ${count} board tests [^\n]*unit_zz_sample")
-  message(FATAL_ERROR "The local preset does not report ${count} board tests:\n${out}")
+file(WRITE "${root}/engine/parts/zz_sample.cmake" "copperline_part(zz_sample\n  SOURCE x)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp" ${local}
+  RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE err)
+cp_collect_roots()
+if(result EQUAL 0 OR NOT err MATCHES "\\(unknown_field\\)")
+  file(REMOVE_RECURSE ${test_roots})
+  message(FATAL_ERROR "The local preset accepts a wrong part file (${result}):\n${err}")
+endif()
+file(WRITE "${root}/engine/parts/zz_sample.cmake" "${part_text}")
+cp_step("the local preset" out ${local})
+if(NOT out MATCHES "Board parts NOT BUILT and NOT TESTED: 1 sources, 2 tests, 1 fuzz modes [^\n]*unit_zz_sample")
+  message(FATAL_ERROR "The local preset does not report the parts:\n${out}")
+endif()
+cp_entries(count local "/zz_sample[.]c")
+if(NOT count EQUAL 0)
+  message(FATAL_ERROR "The local preset compiles ${count} files of a part.")
 endif()
 # The verifier reads at most 256 compile entries and gives no reason for more. The
-# sample part adds two. Only a source with a fault hook has two entries.
-file(READ "${base}/local/compile_commands.json" commands)
-string(REGEX MATCHALL "\"file\": \"[^\"]*\"" commands "${commands}")
-list(LENGTH commands count)
-if(count LESS 100 OR count GREATER 256)
+# number does not depend on the parts, so it is the number of the repository.
+cp_entries(count local "")
+math(EXPR reserve "256 - ${count}")
+if(count LESS 100 OR reserve LESS 0)
   message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most 256.")
 endif()
-message(STATUS "The local preset has ${count} of 256 compile entries.")
-foreach(expected "zz_sample=1" "board_workspace=2")
-  string(REGEX MATCH "^(.*)=(.*)$" expected "${expected}")
-  set(times "${CMAKE_MATCH_2}")
-  set(entries "${commands}")
-  list(FILTER entries INCLUDE REGEX "/engine/src/${CMAKE_MATCH_1}[.]c\"$")
-  list(LENGTH entries count)
-  if(NOT count EQUAL times)
-    message(FATAL_ERROR "The build compiles ${CMAKE_MATCH_1}.c ${count} times, expected ${times}: ${entries}")
-  endif()
-endforeach()
+message(STATUS "The local preset has ${count} compile entries of 256, reserve ${reserve}.")
+# This build has no command of a part.
+cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/local" --target copperline)
+cp_step("the local help text" out "${base}/local/copperline${EXE_SUFFIX}" --help)
+if(out MATCHES "zz-")
+  message(FATAL_ERROR "The local preset has a command of a part:\n${out}")
+endif()
 cp_step("the local test list" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/local" -N)
 foreach(name IN LISTS cases)
   if(out MATCHES ": ${name}[\r\n]")
