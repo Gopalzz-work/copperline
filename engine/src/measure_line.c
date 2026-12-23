@@ -1,0 +1,213 @@
+#include "measure_line.h"
+
+/* ---- The nets ----------------------------------------------------------------------- */
+
+static bool is_reference(const CpMeasure *m, uint32_t net)
+{
+    for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_REFERENCE, &i); ++i) {
+        if (m->objects[i].net == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_measure_member_next(const CpMeasure *m, uint32_t *i, uint32_t *net)
+{
+    while (*i < m->net_kind_count) {
+        *net = m->net_kind_list[*i];
+        if (m->net_kinds[*net] == (uint8_t)CP_MEASURE_NET_OWN && !is_reference(m, *net)) {
+            return true;
+        }
+        (*i)++;
+    }
+    return false;
+}
+
+static bool count_net(CpMeasure *m, bool good)
+{
+    if (good) {
+        cp_measure_examined(m, 1U);
+    } else {
+        cp_measure_skipped(m, 1U);
+    }
+    return good;
+}
+
+bool cp_measure_net_ready(CpMeasure *m, uint32_t net)
+{
+    return count_net(m, cp_measure_routed(m, net));
+}
+
+bool cp_measure_net_length(CpMeasure *m, uint32_t net, CpMeasureLength *length)
+{
+    return count_net(m, (bool)(cp_measure_routed(m, net) && cp_measure_length(m, net, length)));
+}
+
+static bool has_net(const CpMeasureLineNets *line, uint32_t net)
+{
+    for (uint32_t i = 0U; i < line->count; ++i) {
+        if (line->nets[i] == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void add_net(CpMeasureLineNets *line, uint32_t net)
+{
+    if (!has_net(line, net) && line->count < (uint32_t)CP_MEASURE_LINE_NETS) {
+        line->nets[line->count] = net;
+        line->count++;
+    }
+}
+
+/* With two nets, each one is a line. With more, the rank of a net is the number of its line. */
+bool cp_measure_two_lines(CpMeasure *m, CpMeasureLineNets lines[2])
+{
+    const CpMeasureLineNets none = {0U, {0U}};
+    CpMeasureLineNets all = none;
+    bool good = true;
+    lines[0] = none;
+    lines[1] = none;
+    for (uint32_t i = 0U; cp_measure_object_next(m, 1U << CP_OBL_ROLE_SUBJECT, &i); ++i) {
+        const uint32_t net = m->objects[i].net;
+        const uint32_t rank = m->objects[i].object->rank;
+        if (net == CP_BOARD_NONE) {
+            continue;
+        }
+        add_net(&all, net);
+        if (rank == 1U || rank == 2U) {
+            add_net(&lines[rank - 1U], net);
+        }
+        good = (bool)(good && all.count < (uint32_t)CP_MEASURE_LINE_NETS);
+    }
+    if (all.count == 2U) {
+        lines[0] = none;
+        lines[1] = none;
+        add_net(&lines[0], all.nets[0]);
+        add_net(&lines[1], all.nets[1]);
+    }
+    /* A net in both lines counts two times here, and one time in all nets. */
+    if (!good || lines[0].count == 0U || lines[1].count == 0U
+        || lines[0].count + lines[1].count != all.count) {
+        cp_measure_incomplete(m, "The check needs the nets of two lines.");
+        return false;
+    }
+    return true;
+}
+
+void cp_measure_say_line(CpMeasure *m, const CpMeasureLineNets *line)
+{
+    if (line->count > 1U) {
+        cp_measure_say(m, "The line of ");
+    }
+    cp_measure_say_net(m, line->nets[0]);
+}
+
+/* ---- Vias ------------------------------------------------------------------------------- */
+
+/* Add the layer of a track that ends in the copper of the pad. */
+static void add_end(const CpMeasure *m, const CpBoardSegment *track, CpBoardPoint end,
+                    uint32_t *layers)
+{
+    for (uint32_t i = 0U; i < m->shapes.shape_count; ++i) {
+        int64_t depth = -1;
+        if (cp_geom_depth(&m->shapes.shapes[i], end, &depth) == CP_GEOM_OK && depth >= 0) {
+            *layers |= 1U << track->layer;
+        }
+    }
+}
+
+bool cp_measure_pad_is_via(CpMeasure *m, uint32_t net, CpBoardRef pad)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    const uint32_t first = record->first_item + record->pad_count;
+    uint32_t layers = 0U;
+    cp_geom_shapes_clear(&m->shapes);
+    if (m->index->pads[pad.index].type != CP_BOARD_PAD_THRU_HOLE
+        || !cp_measure_all_shapes(m, pad, &m->shapes)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < record->track_count; ++i) {
+        const CpBoardSegment *track = &m->index->tracks[m->index->net_items[first + i].index];
+        if ((uint32_t)track->layer < m->index->copper_count) {
+            add_end(m, track, track->start, &layers);
+            add_end(m, track, track->end, &layers);
+        }
+    }
+    return (bool)((layers & (layers - 1U)) != 0U);
+}
+
+uint32_t cp_measure_via_count(CpMeasure *m, uint32_t net)
+{
+    if (net >= m->index->net_count) {
+        return 0U;
+    }
+    const CpBoardNet *record = &m->index->nets[net];
+    uint32_t count = record->via_count;
+    cp_measure_reads_net(m, net);
+    for (uint32_t i = 0U; i < record->pad_count; ++i) {
+        count += cp_measure_pad_is_via(m, net, m->index->net_items[record->first_item + i]) ? 1U
+                                                                                         : 0U;
+    }
+    return count;
+}
+
+/* ---- Layers and places --------------------------------------------------------------------- */
+
+uint32_t cp_measure_used_layers(CpMeasure *m, uint32_t net)
+{
+    uint32_t layers = 0U;
+    if (net >= m->index->net_count) {
+        return layers;
+    }
+    const CpBoardNet *record = &m->index->nets[net];
+    cp_measure_reads_net(m, net);
+    for (uint32_t i = record->pad_count; i < record->item_count; ++i) {
+        const CpBoardRef ref = m->index->net_items[record->first_item + i];
+        CpBoardFacts facts;
+        if (ref.kind != CP_BOARD_KIND_VIA && cp_board_facts(m->index, ref, &facts)) {
+            layers |= (uint32_t)facts.layers.bits[0];
+        }
+    }
+    return m->index->copper_count >= 32U ? layers : layers & ((1U << m->index->copper_count) - 1U);
+}
+
+void cp_measure_net_place(CpMeasure *m, uint32_t net)
+{
+    const CpBoardNet *record = &m->index->nets[net];
+    CpBoardFacts facts;
+    if (record->item_count == 0U
+        || !cp_board_facts(m->index, m->index->net_items[record->first_item], &facts)) {
+        return;
+    }
+    CpMeasurePlace place = {
+        {(int32_t)(((int64_t)facts.box.min.x + facts.box.max.x) / 2),
+         (int32_t)(((int64_t)facts.box.min.y + facts.box.max.y) / 2)},
+        (CpBoardLayer)CP_BOARD_NO_LAYER, m->index->net_items[record->first_item],
+        {CP_BOARD_KIND_NONE, 0U}};
+    for (uint32_t i = m->index->copper_count; i > 0U; --i) {
+        place.layer = cp_board_layer_has(facts.layers, (CpBoardLayer)(i - 1U))
+            ? (CpBoardLayer)(i - 1U) : place.layer;
+    }
+    cp_measure_place(m, &place);
+}
+
+/* ---- Compare --------------------------------------------------------------------------------- */
+
+void cp_measure_extremes_add(CpMeasureExtremes *extremes, uint32_t net,
+                             const CpMeasureLength *length)
+{
+    for (int i = 0; i < 2; ++i) {
+        const CpMeasureExtreme one = {net, length->routed[i]};
+        if (extremes->count == 0U || one.value < extremes->low[i].value) {
+            extremes->low[i] = one;
+        }
+        if (extremes->count == 0U || one.value > extremes->high[i].value) {
+            extremes->high[i] = one;
+        }
+    }
+    extremes->error = length->error > extremes->error ? length->error : extremes->error;
+    extremes->count++;
+}
