@@ -372,6 +372,8 @@ static void propose_pair(CpRcCircuit *c, const Chain *chain)
     cp_rc_draft_propose(c, CP_OBL_IMPEDANCE_DIFFERENTIAL, "The pair has the correct differential impedance.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The pair does not cross a split of its plane.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the pair has a ground via.");
+    cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+                        "Each ground via is close to the layer change of the pair.");
 }
 
 /* Return false if the two nets are not a pair. */

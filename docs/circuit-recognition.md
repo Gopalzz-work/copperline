@@ -13,9 +13,9 @@ Copperline finds common circuits on a KiCad board and proposes their layout obli
 | `sense_resistor` | At most 1 ohm, and an amplifier or controller that measures at both ends, or at one end if the other end is ground | Start of the sense lines at the pads, side-by-side sense lines, parts between them, copper width of the measured path |
 | `thermal_pad` | A pad with at least four times the area of each other pad, between them or named in the footprint. For a footprint with a tab, such as SOT-223: two times the area | Vias in the pad, contact with a plane, copper area |
 | `crystal` | The name or value of a crystal or oscillator, and signal pins that go to one IC | Distance to the chip, side, board edge, plane edge, connectors, ground beneath it, signals beneath it and near it |
-| `memory_lane` | Eight data lines from one memory to one other IC, with a strobe | Impedance, equal length, vias and layers, plane crossings, ground vias |
-| `pair` | Two nets with opposite polarity in their names or pin names, the name of a fast interface, and the same two ends | Width, gap, uncoupled length, unpaired vias, spacing, skew, differential impedance, plane crossings, ground vias |
-| `clock` | The net name of a clock, or the pin name of a clock on an IC. A pin with several functions, such as `P1.7/SCK`, is not sufficient | Board edge, layers, spacing, plane crossings, ground vias |
+| `memory_lane` | Eight data lines from one memory to one other IC, with a strobe | Impedance, equal length, vias and layers, plane crossings, ground vias and their distance |
+| `pair` | Two nets with opposite polarity in their names or pin names, the name of a fast interface, and the same two ends | Width, gap, uncoupled length, unpaired vias, spacing, skew, differential impedance, plane crossings, ground vias and their distance |
+| `clock` | The net name of a clock, or the pin name of a clock on an IC. A pin with several functions, such as `P1.7/SCK`, is not sufficient | Board edge, layers, spacing, plane crossings, ground vias and their distance |
 | `reset` | The net name or pin name of a reset | Board edge, plane crossings |
 | `protection` | The name of a protection part, a ground pin, and a net that goes directly to a connector | Distance to the connector, order of the path, side branches, trace width, distance of the ground via. For a common-mode choke: copper beneath it |
 | `isolation` | The name or pins of an isolation part or two grounds, pads in two rows, and no common net or conducting part between the two sides. A supply module with two separate grounds needs no two rows | Clearance, creepage, copper between the sides |
@@ -58,7 +58,7 @@ A check that measures an obligation gets its objects by role:
 - **Isolated modules** without a name such as "converter" or "isolated" are not known to isolate. If only such a module connects two grounds, an isolator between them is a possible match.
 - **Gate drivers:** the loop has no return pin if a shunt separates the source from the ground of the driver.
 - **Decoupling:** the obligations for the value and the order of several capacitors are not proposed, because the board does not say which values the IC needs.
-- **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 4,096 matches and 4,096 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,512 obligations, so a board with about 2,500 parts can reach the limit.
+- **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 4,096 matches and 4,096 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,570 obligations, so a board with about 2,500 parts can reach the limit.
 
 ## False matches
 

@@ -290,6 +290,8 @@ static void propose_lane(CpRcCircuit *c, const Lane *lane)
     cp_rc_draft_propose(c, CP_OBL_MATCHING_LAYERS, "The lines of the lane are on the same layer.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "No line of the lane crosses a split of its plane.");
     cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change of the lane has a ground via.");
+    cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+                        "Each ground via is close to the layer change of the lane.");
 }
 
 static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane)
@@ -425,6 +427,8 @@ static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
         cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
+        cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+                            "Each ground via is close to the layer change of the clock.");
     } else {
         cp_rc_draft_propose(c, CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "The reset is away from the board edge.");
     }
