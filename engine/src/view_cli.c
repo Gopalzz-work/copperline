@@ -286,8 +286,8 @@ static void run_view(const ViewArgs *args, const CpViewRequest *request,
                      CpViewResult *result)
 {
     static CpBoardIndex index;
+    static CpBoardInfo info;
     CpBoardWorkspace board;
-    CpBoardInfo info;
     cp_board_info_init(&info);
     if (!cp_board_workspace_open_indexed(&board, args->path, 0U, &result->error)) {
         return;
@@ -308,9 +308,11 @@ int cp_view_cli_run(int argc, char **argv, FILE *out)
     static const CpViewResult nothing = {0};
     static const ViewArgs no_args = {0};
     static const CpViewRequest no_request = {0};
-    CpViewResult result = nothing;
+    /* Too large for the stack. */
+    static CpViewResult result;
     ViewArgs args = no_args;
     CpViewRequest request = no_request;
+    result = nothing;
     result.first_line = 1U;
     parse_args(argc, argv, &args);
     result.path = args.path;
