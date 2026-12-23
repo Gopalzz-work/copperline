@@ -95,7 +95,6 @@ test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
 test -f profiles/kicad-10-builds.json
-test -f profiles/kicad-10-board.json
 test -f fixtures/qualification.json
 test -f engine/coverage-baseline.json
 test -f .github/checks/coverage-gate.cmake
@@ -147,7 +146,7 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
   show_local_failure "c-cpp local did not produce normal or TEST logs"
   exit 1
 fi
-for src in main.c inspect.c toolchain.c kicad_adapter.c board_read.c; do
+for src in main.c inspect.c toolchain.c kicad_adapter.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -166,11 +165,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
-  unit_board unit_board_fixtures unit_board_format_data \
-  installed_board_inspect installed_board_copy installed_board_edit \
-  installed_board_faults installed_board_new_format \
-  installed_board_real_kicad)
+  installed_roundtrip_real_kicad unit_cmake_config)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -182,6 +177,8 @@ for case in "${required_cases[@]}"; do
     exit 1
   fi
 done
+
+bash .github/checks/parts.sh not-run "$normal_log" "$test_log"
 
 # 2. Build the production target from clean output directories, then install it
 #    outside the build and source trees and test the installed executable.
@@ -241,6 +238,10 @@ if [[ -n "$unexpected" ]]; then
   echo "Installed inspection created an unexpected file: $unexpected" >&2
   exit 1
 fi
+
+# The local verifier leaves out the tests of engine/parts. Run them alone, in
+# parallel. The complete run below then runs them again for the evidence.
+bash .github/checks/parts.sh run build/verify
 
 # 3. Run the named production CTest cases and require the exact mandatory set.
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"

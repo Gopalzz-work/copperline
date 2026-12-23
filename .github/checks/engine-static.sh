@@ -49,18 +49,11 @@ sources=(
   engine/src/json_parse.c
   engine/src/report.c
   engine/src/text.c
-  engine/src/board_format.c
-  engine/src/board_lex.c
-  engine/src/board_number.c
-  engine/src/board_read.c
-  engine/src/board_workspace.c
-  engine/src/board_edit.c
-  engine/src/board_copy.c
-  engine/src/board_report.c
-  engine/src/board_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
 )
+parts_sources="$(cmake -DLIST=sources -P .github/checks/parts.cmake)"
+for src in $parts_sources; do sources+=("$src"); done
 if [[ ${#sources[@]} -eq 0 ]]; then
   echo "no production sources configured for static analysis" | tee -a "$log" >&2
   exit 1

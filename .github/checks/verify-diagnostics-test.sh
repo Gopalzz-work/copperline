@@ -77,10 +77,6 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
   installed_roundtrip_real_kicad unit_cmake_config \
-  unit_board unit_board_fixtures unit_board_format_data \
-  installed_board_inspect installed_board_copy installed_board_edit \
-  installed_board_faults installed_board_new_format \
-  installed_board_real_kicad \
   installed_posix_descriptors unit_posix_faults)
 
 write_report() {
@@ -108,11 +104,14 @@ write_pass_logs() {
   : > "$normal_log"
   local src
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-    json_parse.c report.c text.c board_read.c platform/win32.c platform/posix.c \
+    json_parse.c report.c text.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
   done
+  cmake -DLIST=sources -P .github/checks/parts.cmake >> "$normal_log"
+  printf -- '-- NOT RUN: %d board tests\n' \
+    "$(cmake -DLIST=cases -P .github/checks/parts.cmake | wc -l)" >> "$normal_log"
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
