@@ -1,0 +1,2 @@
+cd /home/user/copperline; ninja -C /tmp/asb copperline_core | grep -A8 "error:"
+clang -std=c11 -g -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -Woverlength-strings -fsanitize=address,undefined -Iengine/src engine/tests/test_dsn_board.c $(find /tmp/asb -name libcopperline_core.a) -lm -lpthread -o /tmp/tb 2>&1 | grep -A4 "error\|warning" | head -30; ASAN_OPTIONS=detect_leaks=0 /tmp/tb | cut -c1-260
