@@ -1,5 +1,6 @@
 #include "board_cli.h"
 #include "board_copy.h"
+#include "board_inspect.h"
 #include "board_report.h"
 #include "platform/platform.h"
 #include "text.h"
@@ -9,9 +10,24 @@ typedef struct {
     const char *copy;
     const char *track;
     const char *width;
+    const char *from;
+    const char *limit;
     const char *problem;
+    CpBoardQuestion question;
     bool roundtrip;
 } BoardArgs;
+
+/* The options of inspect that ask for one thing. */
+typedef struct {
+    const char *name;
+    CpBoardAsk ask;
+} AskOption;
+
+static const AskOption ask_options[] = {
+    {"--part", CP_BOARD_ASK_PART}, {"--pad", CP_BOARD_ASK_PAD},
+    {"--net", CP_BOARD_ASK_NET}, {"--layer", CP_BOARD_ASK_LAYER},
+    {"--object", CP_BOARD_ASK_OBJECT}, {"--list", CP_BOARD_ASK_LIST}
+};
 
 static size_t text_length(const char *text, size_t cap)
 {
@@ -45,8 +61,9 @@ static bool board_name(const char *path, bool exact)
 static bool takes_value(const char *arg)
 {
     static const char *const names[] = {
-        "--copy", "--edit-track", "--edit-width", "--part", "--net",
-        "--edit-sheet", "--edit-ref", "--edit-value"
+        "--copy", "--edit-track", "--edit-width", "--part", "--net", "--pad",
+        "--layer", "--object", "--list", "--from", "--limit", "--edit-sheet",
+        "--edit-ref", "--edit-value"
     };
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (cp_text_is(arg, names[i])) {
@@ -75,8 +92,25 @@ bool cp_board_cli_accepts(int argc, char **argv)
 
 static bool value_valid(const char *value)
 {
-    return (bool)(value[0] != '-' && cp_printable(value)
+    return (bool)(cp_printable(value)
                   && text_length(value, (size_t)CP_PATH_CAP) < (size_t)CP_PATH_CAP);
+}
+
+/* Return the slot for the value of a question. A name can start with one
+ * minus sign, for example the net "-5V". */
+static const char **question_slot(BoardArgs *args, const char *arg)
+{
+    for (size_t i = 0U; i < sizeof ask_options / sizeof ask_options[0]; ++i) {
+        if (cp_text_is(arg, ask_options[i].name)) {
+            /* A second question finds the text of the first one. */
+            args->question.ask = ask_options[i].ask;
+            return &args->question.text;
+        }
+    }
+    if (cp_text_is(arg, "--from")) {
+        return &args->from;
+    }
+    return cp_text_is(arg, "--limit") ? &args->limit : NULL;
 }
 
 static const char **option_slot(BoardArgs *args, const char *arg)
@@ -90,7 +124,45 @@ static const char **option_slot(BoardArgs *args, const char *arg)
     if (args->roundtrip && cp_text_is(arg, "--edit-width")) {
         return &args->width;
     }
-    return arg[0] == '-' ? NULL : &args->path;
+    if (arg[0] != '-') {
+        return &args->path;
+    }
+    return args->roundtrip ? NULL : question_slot(args, arg);
+}
+
+/* Read a decimal number of up to nine digits. No text is the value 0. */
+static bool parse_count(const char *text, uint32_t *value)
+{
+    size_t pos = 0U;
+    *value = 0U;
+    while (text != NULL && pos < 10U && text[pos] >= '0' && text[pos] <= '9') {
+        *value = *value * 10U + (uint32_t)(unsigned char)(text[pos] - '0');
+        pos++;
+    }
+    return (bool)(text == NULL || (pos > 0U && pos < 10U && text[pos] == '\0'));
+}
+
+static void check_question(BoardArgs *args)
+{
+    CpBoardQuestion *question = &args->question;
+    bool numbers = (bool)(parse_count(args->from, &question->from)
+                          && parse_count(args->limit, &question->limit));
+    if (!numbers || (args->limit != NULL && question->limit == 0U)) {
+        args->problem = "--from needs a number, and --limit needs a number from 1.";
+    } else if (question->ask == CP_BOARD_ASK_NOTHING
+               && (args->from != NULL || args->limit != NULL)) {
+        args->problem = "--from and --limit need a question, such as --net.";
+    } else if (question->ask == CP_BOARD_ASK_LIST && !cp_board_list_name(question->text)) {
+        args->problem = "--list accepts parts, nets, layers or zones.";
+    }
+}
+
+/* A value that starts with "--" is the next option. Only a name in a question
+ * can start with one minus sign. */
+static bool sign_valid(const BoardArgs *args, const char *const *slot, const char *value)
+{
+    return (bool)(value[0] != '-'
+                  || (slot == &args->question.text && value[1] != '-'));
 }
 
 static void parse_args(int argc, char **argv, BoardArgs *args)
@@ -105,7 +177,8 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
         if (argv[i][0] == '-') {
             i++;
         }
-        if (i >= argc || *slot != NULL || !value_valid(argv[i])) {
+        if (i >= argc || *slot != NULL || !value_valid(argv[i])
+            || !sign_valid(args, slot, argv[i])) {
             args->problem = "A path or option value is missing, repeated or not valid.";
             return;
         }
@@ -117,12 +190,18 @@ static void parse_args(int argc, char **argv, BoardArgs *args)
     if ((args->track == NULL) != (args->width == NULL)) {
         args->problem = "Provide --edit-track and --edit-width together.";
     }
+    if (args->problem == NULL) {
+        check_question(args);
+    }
 }
 
-static int finish(const BoardArgs *args, const CpBoardResult *result, FILE *out)
+static int finish(const BoardArgs *args, const CpBoardResult *result,
+                  const CpBoardIndex *index, FILE *out)
 {
     bool written = args->roundtrip ? cp_board_copy_report(result, out)
-        : cp_board_inspect_report(result, out);
+        : (args->question.ask == CP_BOARD_ASK_NOTHING
+           ? cp_board_inspect_report(result, out)
+           : cp_board_answer(result, index, &args->question, out));
     return written ? (int)result->error.status : (int)CP_STATUS_INTERNAL;
 }
 
@@ -131,8 +210,8 @@ static int usage_error(const BoardArgs *args, CpBoardResult *result, FILE *out)
     cp_error_set(&result->error, CP_STATUS_INPUT, "invalid_input", "usage",
         args->problem, args->roundtrip
         ? "Usage: copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb> [--edit-track UUID --edit-width MM]"
-        : "Usage: copperline inspect <board.kicad_pcb>");
-    return finish(args, result, out);
+        : "Usage: copperline inspect <board.kicad_pcb> [--part REF | --pad REF.PAD | --net NAME | --layer NAME | --object UUID | --list parts|nets|layers|zones] [--from N] [--limit N]");
+    return finish(args, result, NULL, out);
 }
 
 /* Change the width of the track that the first read found. */
@@ -204,10 +283,31 @@ static void run_board(const BoardArgs *args, CpBoardWorkspace *board,
     }
 }
 
+/* Answer one question about a board. The index is in the memory of the
+ * workspace, so write the answer before the release. */
+static int run_question(const BoardArgs *args, CpBoardResult *result, FILE *out)
+{
+    CpBoardWorkspace board;
+    CpBoardIndex index;
+    if (!cp_board_workspace_open_indexed(&board, args->path, 0U, &result->error)) {
+        return finish(args, result, NULL, out);
+    }
+    result->opened = true;
+    result->bytes = board.len;
+    result->hash = board.hash;
+    bool ready = (bool)(cp_board_read(board.data, board.len, NULL, &result->info,
+                                      &result->error)
+                        && cp_board_index_build(&index, &board, &result->error));
+    int status = finish(args, result, ready ? &index : NULL, out);
+    cp_board_workspace_release(&board);
+    return status;
+}
+
 int cp_board_cli_run(int argc, char **argv, FILE *out)
 {
     static const CpBoardResult empty = {0};
-    BoardArgs args = {NULL, NULL, NULL, NULL, NULL, false};
+    static const BoardArgs none = {0};
+    BoardArgs args = none;
     CpBoardResult result = empty;
     CpBoardWorkspace board;
     cp_board_info_init(&result.info);
@@ -217,6 +317,9 @@ int cp_board_cli_run(int argc, char **argv, FILE *out)
     }
     result.path = args.path;
     result.uuid = args.track;
+    if (args.question.ask != CP_BOARD_ASK_NOTHING) {
+        return run_question(&args, &result, out);
+    }
     if (args.copy != NULL && !board_name(args.copy, true)) {
         cp_error_set(&result.error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
             "The name of the copy does not end with .kicad_pcb.",
@@ -225,5 +328,5 @@ int cp_board_cli_run(int argc, char **argv, FILE *out)
         run_board(&args, &board, &result);
         cp_board_workspace_release(&board);
     }
-    return finish(&args, &result, out);
+    return finish(&args, &result, NULL, out);
 }
