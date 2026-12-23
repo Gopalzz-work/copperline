@@ -116,6 +116,9 @@ modes=(
   rules-json
   expectation
   sheet-marks
+  circuit-bench
+  spice-model
+  spice-raw
 )
 : > "$out/replay.log"
 mode_json=""

@@ -69,6 +69,10 @@ set(CP_MANDATORY_CASES_COMMON
   unit_snapshot_compare
   unit_expectation
   unit_kicad_readers
+  unit_sim_result
+  unit_spice_data
+  unit_spice_bench
+  installed_simulate_circuit
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
@@ -81,6 +85,7 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_local
   installed_schematic_real_numbers
   installed_schematic_real_check
+  installed_simulate_real
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -89,17 +94,20 @@ set(CP_MANDATORY_CASES_WINDOWS
   unit_win32_faults
 )
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
-# real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
+# real KiCad cases and the real ngspice case. Portable, sanitizer, coverage and
+# TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_check)
+  installed_schematic_real_numbers installed_schematic_real_check
+  installed_simulate_real)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_check)
+  installed_schematic_real_numbers installed_schematic_real_check
+  installed_simulate_real)

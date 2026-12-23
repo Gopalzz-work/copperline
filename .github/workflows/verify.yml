@@ -135,6 +135,8 @@ jobs:
             mcp_cli.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
             expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+            sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+            spice_bench_check.c spice_bind.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
@@ -183,7 +185,9 @@ jobs:
             installed_schematic_check \
             unit_snapshot_compare \
             unit_expectation \
-            unit_kicad_readers; do
+            unit_kicad_readers \
+            unit_sim_result unit_spice_data unit_spice_bench \
+            installed_simulate_circuit; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -365,7 +369,7 @@ jobs:
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
-          sudo apt-get install -y clang-tidy cppcheck
+          sudo apt-get install -y clang-tidy cppcheck ngspice
           clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
             -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
           cppcheck --std=c11 --enable=warning,performance,portability \
@@ -473,7 +477,7 @@ jobs:
       - name: Prepare production build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev
+          sudo apt-get install -y ninja-build jq libjq-dev ngspice
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
       - name: Confirm production evidence names the candidate revision
