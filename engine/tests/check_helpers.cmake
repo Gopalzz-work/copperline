@@ -73,13 +73,16 @@ function(is_old_directory out_result directory)
 endfunction()
 
 # The directory for temporary files is in a project: the command is refused, and
-# it makes no directory there, also not for a short time.
+# it makes no directory there, also not for a short time. ThreadSanitizer makes
+# and removes a file of its own (tsan.rodata) in this directory at the start of
+# each program, so the time says nothing in that build. The cases compare the
+# content of the project in all builds.
 function(refused_temporary label directory)
   set(temporary "${directory}")
   old_directory("${directory}")
   refused("${label}" 2 temporary_in_project ${ARGN})
   is_old_directory(old "${directory}")
-  if(NOT old)
+  if(NOT old AND NOT "${SANITIZER_FLAGS}" MATCHES "-fsanitize=[a-z,]*thread")
     cp_fail("${label}: an entry was made in ${directory}")
   endif()
 endfunction()
