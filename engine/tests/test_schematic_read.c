@@ -72,6 +72,12 @@ typedef struct {
     const char *reason;
 } Change;
 
+/* One more field before the file of the first child sheet. */
+#define SECOND_FIELD(name, value) \
+    {root, "(property \"Sheetfile\" \"channel.kicad_sch\"", \
+     "(property \"" name "\" \"" value "\" (at 0 0 0)) " \
+     "(property \"Sheetfile\" \"channel.kicad_sch\"", "sheet_malformed"}
+
 static void test_changes(TestState *state)
 {
     static const char root[] = "dual-switch.kicad_sch";
@@ -114,12 +120,12 @@ static void test_changes(TestState *state)
          "sheet_missing"},
         {root, "\"channel.kicad_sch\"", "\"filter.kicad_sch\"",
          "sheet_pin_without_port"},
-        {root, "(property \"Sheetfile\" \"channel.kicad_sch\"",
-         "(property \"Sheetfile\" \"filter.kicad_sch\" (at 0 0 0)) (property \"Sheetfile\" \"channel.kicad_sch\"",
-         "sheet_malformed"},
-        {root, "(property \"Sheetfile\" \"channel.kicad_sch\"",
-         "(property \"Sheet file\" \"filter.kicad_sch\" (at 0 0 0)) (property \"Sheetfile\" \"channel.kicad_sch\"",
-         "sheet_malformed"},
+        SECOND_FIELD("Sheetfile", "filter.kicad_sch"),
+        SECOND_FIELD("Sheetfile", ""),
+        SECOND_FIELD("Sheet file", "filter.kicad_sch"),
+        SECOND_FIELD("sheetfile", "filter.kicad_sch"),
+        SECOND_FIELD("Sheetname", "OTHER"),
+        SECOND_FIELD("SHEETNAME", "OTHER"),
         {root, "\"CH_B\"", "\"CH_C\"", "readback_mismatch"},
         {root, "\n\t(junction", "\n\t(no_connect (at 1.27 1.27) (uuid \"n\"))\n\t(junction",
          "readback_mismatch"},

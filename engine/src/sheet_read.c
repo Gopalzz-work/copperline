@@ -14,6 +14,8 @@ typedef struct {
     CpReadSheet *file;
     CpSexprReader reader;
     CpSchemError *error;
+    bool child_name;
+    bool child_file;
 } Reader;
 
 static bool malformed(const Reader *r)
@@ -517,6 +519,40 @@ static bool read_sheet_pin(Reader *r)
     return read_place(r, 3U, point);
 }
 
+/* KiCad finds the two fields of a child sheet without the case of the letters,
+ * also with their old names "Sheet name" and "Sheet file". expected is in small
+ * letters without a space. */
+/* NOLINTNEXTLINE(bugprone-easily-swappable-parameters) */
+static bool is_child_field(const char *name, const char *expected)
+{
+    size_t length = 0U;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        char c = name[i];
+        if (c == ' ') {
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if (expected[length] == '\0' || c != expected[length]) {
+            return false;
+        }
+        ++length;
+    }
+    return expected[length] == '\0';
+}
+
+/* KiCad uses the first field, thus a second one is not a correct sheet. */
+static CpKlibStatus read_once(Reader *r, bool exact, bool *seen, char *text,
+                              size_t capacity)
+{
+    if (!exact || *seen) {
+        return CP_KLIB_MALFORMED;
+    }
+    *seen = true;
+    return cp_walk_text(&r->reader, text, capacity);
+}
+
 static CpKlibStatus read_child_field(Reader *r, const char *word,
                                      CpReadChild *child)
 {
@@ -528,16 +564,12 @@ static CpKlibStatus read_child_field(Reader *r, const char *word,
     }
     char name[CP_NAME_CAP];
     CpKlibStatus status = cp_walk_text(&r->reader, name, sizeof name);
-    /* KiCad reads the first field with the file, also with its old name. */
-    if (status == CP_KLIB_OK
-        && (cp_text_is(name, "Sheet file")
-            || (cp_text_is(name, "Sheetfile") && child->file[0] != '\0'))) {
-        return CP_KLIB_MALFORMED;
-    }
-    if (status == CP_KLIB_OK && cp_text_is(name, "Sheetname")) {
-        status = cp_walk_text(&r->reader, child->name, sizeof child->name);
-    } else if (status == CP_KLIB_OK && cp_text_is(name, "Sheetfile")) {
-        status = cp_walk_text(&r->reader, child->file, sizeof child->file);
+    if (status == CP_KLIB_OK && is_child_field(name, "sheetname")) {
+        status = read_once(r, cp_text_is(name, "Sheetname"), &r->child_name,
+                           child->name, sizeof child->name);
+    } else if (status == CP_KLIB_OK && is_child_field(name, "sheetfile")) {
+        status = read_once(r, cp_text_is(name, "Sheetfile"), &r->child_file,
+                           child->file, sizeof child->file);
     }
     return status;
 }
@@ -576,6 +608,8 @@ static bool read_child(Reader *r)
     cp_zero_bytes(child, sizeof *child);
     p->child_count++;
     r->file->children.count++;
+    r->child_name = false;
+    r->child_file = false;
     for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_PINS; ++i) {
         CpKlibStatus status = cp_walk_child(&r->reader, word);
         if (status == CP_KLIB_END) {

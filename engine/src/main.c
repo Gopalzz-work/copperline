@@ -88,12 +88,19 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
-        "copperline check (requirements | part | stock | reference | rails | constraints) <file> | "
-        "copperline check (schematic | upgrade) <project> | "
-        "copperline import part <file> | "
-        "copperline generate (schematic | expectation) <plan> | "
-        "copperline generate constraints <file> | "
-        "copperline relayout <project> | "
+        "copperline check requirements | "
+        "copperline check part | "
+        "copperline check stock | "
+        "copperline check reference | "
+        "copperline check rails | "
+        "copperline check constraints | "
+        "copperline check schematic | "
+        "copperline check upgrade | "
+        "copperline import part | "
+        "copperline generate schematic | "
+        "copperline generate expectation | "
+        "copperline generate constraints | "
+        "copperline relayout | "
         "copperline mcp --root <dir>. "
         "Options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
