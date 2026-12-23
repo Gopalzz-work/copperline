@@ -1,6 +1,6 @@
 #include "board_index_build.h"
 
-/* The nets come from the records, because KiCad 10 boards have no list of
+/* The nets come from the records, because current boards have no list of
  * nets. The table is a hash table with the position of a net plus 1. It has at
  * least two times as many entries as there can be nets. */
 

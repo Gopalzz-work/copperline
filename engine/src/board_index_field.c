@@ -275,7 +275,7 @@ static bool declared_net(const CpBoardBuilder *builder, const CpBoardOther *othe
     return true;
 }
 
-/* KiCad 10 writes only names. An older board declares each net with a number
+/* A current board has only names. An older one declares each net with a number
  * at its start. */
 static void numbered_net(const CpBoardBuilder *builder, const CpBoardToken *number,
                          CpBoardText *name)

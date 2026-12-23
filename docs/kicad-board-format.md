@@ -186,7 +186,7 @@ A read-only format uses only the header, index, length and text rules.
 | Board file | 256 MiB |
 | Nested lists | 64 |
 | Distinct unknown items in a report | 32, with the total number of all items |
-| Memory | One allocation: the size of the file and 128 bytes. A command that uses the board index adds free bytes for edits (at most 16 MiB) and 1.5 bytes for each byte of the board plus 1 MiB. No allocation is larger than 256 MiB and 128 bytes |
+| Memory | One allocation: the size of the file and 128 bytes. A command that uses the board index adds free bytes for edits (at most 16 MiB) and 4 bytes for each byte of the board plus 1 MiB. No allocation is larger than 256 MiB and 128 bytes |
 | Skipped items in a report | 32, with the total number of all items |
 | Track width | 0.000001 mm to 2147.483637 mm |
 

@@ -1,5 +1,6 @@
 /* Unit tests for the board index.
  * Usage: copperline-board-index-tests <boards-directory> <work-directory> */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "../src/board.h"
@@ -651,6 +652,104 @@ static void test_large_files(void)
     check(file_write(work_path, "", 0U), "remove the content of the large file");
 }
 
+typedef struct {
+    double angle;
+    CpBoardPoint point;
+} TurnCase;
+
+/* Round each product before the sum. A processor with a joined step for the
+ * product and the sum must give the same position. These sums are almost a half
+ * nanometre, so one joined step changes the result. */
+static int32_t sum_of_products(double left, double sine, double right, double cosine)
+{
+    volatile double first = left * sine;
+    volatile double second = right * cosine;
+    double sum = first + second;
+    return (int32_t)(sum < 0.0 ? sum - 0.5 : sum + 0.5);
+}
+
+static void test_rotation(void)
+{
+    static const TurnCase cases[] = {
+        {30.0, {-29354524, 84682402}}, {120.0, {-45246218, -88063572}},
+        {120.0, {-98222794, 80198051}}, {150.0, {29354524, 51113664}},
+        {210.0, {-88063572, -76458946}}, {330.0, {-37220045, 65403440}},
+        {22.5, {-71374344, 97077814}}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const TurnCase *turn = &cases[i];
+        double radians = turn->angle * (3.14159265358979323846 / 180.0);
+        char body[256];
+        int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0 %.1f)\n"
+            "(pad 1 smd rect (at %.6f %.6f) (size 1 1) (layers F.Cu)))\n", turn->angle,
+            (double)turn->point.x / 1e6, (double)turn->point.y / 1e6);
+        if (written <= 0 || (size_t)written >= sizeof body || !open_body(body)) {
+            check(false, "open the board with a rotated part");
+            continue;
+        }
+        check(point_is(board_index.pads[0].position,
+                  sum_of_products(turn->point.y, sin(radians), turn->point.x, cos(radians)),
+                  sum_of_products(turn->point.y, cos(radians), -turn->point.x, sin(radians))),
+              "the position of a pad in a rotated part");
+        cp_board_workspace_release(&board);
+    }
+}
+
+/* Fill a board with one kind of object in the form that KiCad writes. */
+static size_t dense_board(const char *object, uint32_t count)
+{
+    static const char start[] = "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n"
+        "\t(generator_version \"10.0\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n"
+        "\t\t(2 \"B.Cu\" signal)\n\t)\n";
+    size_t object_len = strlen(object);
+    size_t len = sizeof start - 1U;
+    memcpy(panel, start, len);
+    for (uint32_t i = 0U; i < count && len + object_len + 3U < sizeof panel; ++i) {
+        memcpy(panel + len, object, object_len);
+        len += object_len;
+    }
+    memcpy(panel + len, ")\n", 2U);
+    return len + 2U;
+}
+
+/* A board can have almost only one kind of object. Each kind and number must
+ * fit in the memory that an open gives to the index. */
+static void test_dense_boards(void)
+{
+#define UUID "(uuid \"01234567-89ab-4def-8123-456789abcdef\")"
+    static const char *const objects[] = {
+        "\t(via\n\t\t(at 1 1)\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n"
+        "\t\t" UUID "\n\t)\n",
+        "\t(segment\n\t\t(start 1 1)\n\t\t(end 2 2)\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n"
+        "\t\t(net \"A\")\n\t\t" UUID "\n\t)\n",
+        "\t(footprint \"\"\n\t\t(layer \"F.Cu\")\n\t\t" UUID "\n\t\t(at 1 1)\n"
+        "\t\t(pad \"\" smd rect\n\t\t\t(at 0 0)\n\t\t\t(size 1 1)\n\t\t\t(layers \"F.Cu\")\n"
+        "\t\t\t" UUID "\n\t\t)\n\t)\n",
+        "\t(gr_line\n\t\t(start 1 1)\n\t\t(end 2 2)\n\t\t(layer \"F.Cu\")\n\t\t" UUID "\n\t)\n",
+        "\t(gr_text \"\"\n\t\t(at 1 1 0)\n\t\t(layer \"F.Cu\")\n\t\t" UUID "\n\t)\n",
+        "\t(zone\n\t\t(layer \"F.Cu\")\n\t\t" UUID "\n\t\t(polygon\n\t\t\t(pts\n"
+        "\t\t\t\t(xy 1 1) (xy 2 1) (xy 2 2)\n\t\t\t)\n\t\t)\n\t)\n",
+        "\t(group \"\"\n\t\t" UUID "\n\t)\n"
+    };
+#undef UUID
+    static const uint32_t counts[] = {1000U, 7000U, 10000U, 20000U};
+    for (size_t i = 0U; i < sizeof objects / sizeof objects[0]; ++i) {
+        for (size_t j = 0U; j < sizeof counts / sizeof counts[0]; ++j) {
+            size_t len = dense_board(objects[i], counts[j]);
+            if (!file_write(work_path, panel, len) || !open_path(work_path, 0U)) {
+                check(false, "the index of a board with one kind of object");
+                continue;
+            }
+            /* The board also has three header lists and the layer table. */
+            check(board_index.counts.items == counts[j] + 4U, "the number of equal objects");
+            check(board_index.memory_used <= len * 3U + 65536U,
+                  "KiCad's objects need less than three bytes for each byte");
+            cp_board_workspace_release(&board);
+        }
+    }
+}
+
 static void test_panel(void)
 {
     size_t len = panel_write(panel, sizeof panel);
@@ -686,6 +785,8 @@ int main(int argc, char **argv)
     test_nets();
     test_search();
     test_updates();
+    test_rotation();
+    test_dense_boards();
     test_panel();
     random_updates(fixture_path, (uint32_t)EDITS, 1U);
     if (file_write(work_path, panel, panel_write(panel, sizeof panel))) {
