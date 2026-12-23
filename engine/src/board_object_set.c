@@ -85,8 +85,8 @@ bool cp_object_is_locked(CpObjectText object)
 }
 
 /* KiCad writes the lock of a via after its layers and the rules for unused
- * layers. */
-static bool via_place(CpObjectText object, CpObjectSpan *place)
+ * layers, and the lock of a tuning pattern after its layer. */
+static bool after_layers(CpObjectText object, CpObjectSpan *place)
 {
     CpObjectWalk walk;
     bool layers = false;
@@ -107,7 +107,8 @@ static bool via_place(CpObjectText object, CpObjectSpan *place)
             place->end = walk.token.start + 1U;
             return true;
         }
-        layers = (bool)(layers || walk.names[2] == CP_NAME_LAYERS);
+        layers = (bool)(layers || walk.names[2] == CP_NAME_LAYERS
+                        || walk.names[2] == CP_NAME_LAYER);
         if (!cp_walk_skip(&walk)) {
             return false;
         }
@@ -150,7 +151,8 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
         return cp_object_child(object, CP_NAME_LAYER, 0U, place)
             || cp_object_child(object, CP_NAME_LAYERS, 0U, place);
     case CP_NAME_VIA:
-        return via_place(object, place);
+    case CP_NAME_GENERATED:
+        return after_layers(object, place);
     default:
         return false;
     }
@@ -464,12 +466,18 @@ bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,
     cp_text_init(&number, text, sizeof text);
     cp_object_length_add(&number, nm);
     CpObjectName type = cp_object_type(object);
-    if (type == CP_NAME_SEGMENT || type == CP_NAME_ARC) {
-        if (nm > 0 && cp_object_child_value(object, CP_NAME_WIDTH, 0U, &span)) {
+    bool track = (bool)(type == CP_NAME_SEGMENT || type == CP_NAME_ARC);
+    if (nm < 0 || (track && nm == 0)) {
+        return cp_object_refuse(error, "invalid_width",
+            "The width of a track is more than 0, and the width of a line is 0 or more.",
+            "Nothing was changed. Send the edit with a valid width.");
+    }
+    if (track) {
+        if (cp_object_child_value(object, CP_NAME_WIDTH, 0U, &span)) {
             cp_object_splice(object, span, text, out);
             return true;
         }
-    } else if (nm >= 0 && cp_object_child(object, CP_NAME_STROKE, 0U, &stroke)
+    } else if (cp_object_child(object, CP_NAME_STROKE, 0U, &stroke)
                && cp_object_child_value(cp_object_part(object, stroke), CP_NAME_WIDTH, 0U,
                                         &span)) {
         span.start += stroke.start;
@@ -487,12 +495,17 @@ bool cp_object_set_via(CpObjectText object, int32_t size, int32_t drill,
     CpText number;
     CpObjectSpan size_span;
     CpObjectSpan drill_span;
-    if (cp_object_type(object) != CP_NAME_VIA || drill <= 0 || size <= drill
+    if (drill <= 0 || size <= drill) {
+        return cp_object_refuse(error, "invalid_via",
+            "The diameter of a via is larger than its hole, and the hole is more than 0.",
+            "Nothing was changed. Send the edit with a valid diameter and hole.");
+    }
+    if (cp_object_type(object) != CP_NAME_VIA
         || !cp_object_child_value(object, CP_NAME_SIZE, 0U, &size_span)
         || !cp_object_child_value(object, CP_NAME_DRILL, 0U, &drill_span)
         || drill_span.start < size_span.end) {
         return no_property(error,
-            "The object is not a via, or its diameter is not larger than its hole.");
+            "The object is not a via with a diameter and a hole.");
     }
     if (cp_object_child(object, CP_NAME_PADSTACK, 0U, &(CpObjectSpan){0U, 0U})) {
         return no_property(error, "The via has a different diameter on some layers.");

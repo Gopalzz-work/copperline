@@ -1,0 +1,1167 @@
+/* Unit tests for batches of board edits.
+ * Usage: copperline-board-batch-tests <boards-directory> <work-directory> */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/board_batch.h"
+#include "../src/board_copy.h"
+#include "../src/cp_limits.h"
+#include "../src/text.h"
+
+enum {
+    BOARD_CAP = 4194304,
+    MEMORY_CAP = 8388608,
+    MAX_OBJECTS = 256,
+    MM = 1000000
+};
+
+#define DEG CP_OBJECT_DEGREE
+#define FIX "c0b0a1d0-0000-4000-8000-0000000000"
+#define TRACK "11111111-aaaa-4aaa-8aaa-000000000001"
+#define NEW "99999999-0000-4000-8000-0000000000"
+
+static int failures = 0;
+static char board_text[BOARD_CAP];
+static char before[BOARD_CAP];
+static char expected[BOARD_CAP];
+static char memory[MEMORY_CAP];
+static CpBoardBatch batch;
+static CpBoardWorkspace board;
+static CpBoardInfo info;
+static CpBoardInfo after;
+static CpBoardDigest old_digest;
+static CpBoardDigest new_digest;
+static CpError error;
+static const char *project_text;
+
+static void check(bool ok, const char *label)
+{
+    if (!ok) {
+        failures++;
+        printf("FAIL %s (reason %s: %s %s)\n", label, error.reason, error.message,
+               batch.conflict);
+    }
+}
+
+static uint64_t hash_of(const char *data, size_t len)
+{
+    uint64_t hash = cp_board_hash_start();
+    cp_hash_fnv1a_update(&hash, (const unsigned char *)data, len);
+    return hash;
+}
+
+/* Take the text in the buffer as the open board. */
+static bool open_text(size_t len)
+{
+    board.data = board_text;
+    board.capacity = sizeof board_text - 1U;
+    board.len = len;
+    board_text[len] = '\0';
+    board.hash = hash_of(board_text, len);
+    board.index = NULL;
+    board.index_size = 0U;
+    cp_error_clear(&error);
+    bool ok = cp_board_read(board.data, board.len, NULL, &info, &error);
+    check(ok, "the test board is valid");
+    return ok;
+}
+
+static bool open_file(const char *directory, const char *name)
+{
+    char path[CP_PATH_CAP];
+    (void)snprintf(path, sizeof path, "%s/%s", directory, name);
+    FILE *file = fopen(path, "rb");
+    size_t len = file == NULL ? 0U : fread(board_text, 1U, sizeof board_text - 1U, file);
+    if (file == NULL || fclose(file) != 0 || len == 0U) {
+        printf("FAIL cannot read %s\n", path);
+        failures++;
+        return false;
+    }
+    return open_text(len);
+}
+
+/* A small board with two copper layers and these objects. */
+static bool open_body(const char *setup, const char *body)
+{
+    int len = snprintf(board_text, sizeof board_text,
+        "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n"
+        "\t(generator_version \"10.0\")\n\t(general\n\t\t(thickness 1.6)\n\t)\n"
+        "\t(paper \"A4\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n"
+        "\t\t(5 \"F.SilkS\" user)\n\t\t(7 \"B.SilkS\" user)\n\t\t(1 \"F.Mask\" user)\n"
+        "\t\t(3 \"B.Mask\" user)\n\t\t(25 \"Edge.Cuts\" user)\n\t)\n"
+        "\t(setup%s\n\t)\n%s\t(embedded_fonts no)\n)\n", setup, body);
+    return open_text(len > 0 ? (size_t)len : 0U);
+}
+
+/* Plan the edits. A plan never changes the board. */
+static bool plan(const CpBoardOp *edits, size_t count)
+{
+    CpBatchRequest request = {&board, board.hash, &info, edits, count, {NULL, 0U}};
+    if (project_text != NULL) {
+        request.project.data = project_text;
+        request.project.len = strlen(project_text);
+    }
+    memcpy(before, board.data, board.len + 1U);
+    cp_error_clear(&error);
+    bool ok = cp_board_batch_plan(&batch, &request, &error);
+    check(memcmp(before, board.data, board.len + 1U) == 0, "a preview changes no byte");
+    return ok;
+}
+
+/* The bytes outside the listed changes are equal, and each change is where the
+ * batch says. */
+static void check_outside(void)
+{
+    size_t old_at = 0U;
+    size_t new_at = 0U;
+    bool same = true;
+    for (size_t i = 0U; i < batch.count; ++i) {
+        const CpBatchPatch *patch = &batch.patches[i];
+        const CpBoardChange *change = &batch.changes[i];
+        size_t len = patch->old_start - old_at;
+        same = (bool)(same && patch->new_start == new_at + len
+            && memcmp(before + old_at, board.data + new_at, len) == 0
+            && change->start == patch->old_start && change->old_len == patch->old_len
+            && change->new_len == patch->new_len);
+        old_at = patch->old_start + patch->old_len;
+        new_at = patch->new_start + patch->new_len;
+    }
+    same = (bool)(same && batch.base_len - old_at == board.len - new_at
+        && memcmp(before + old_at, board.data + new_at, batch.base_len - old_at) == 0);
+    check(same, "only the listed changes differ");
+    CpBoardChange range = cp_board_batch_range(&batch);
+    check(batch.count == 0U || (range.start == batch.patches[0].old_start
+        && range.old_len - range.new_len == batch.base_len - board.len),
+        "the range covers every change");
+}
+
+static bool apply(const CpBoardOp *edits, size_t count, const char *label)
+{
+    bool ok = (bool)(plan(edits, count)
+                     && cp_board_batch_apply(&batch, &board, &after, &error));
+    check(ok, label);
+    if (ok) {
+        board.data[board.len] = '\0';
+        check_outside();
+        check(board.hash == batch.result && hash_of(board.data, board.len) == board.hash,
+              "the hash of the result");
+    }
+    return ok;
+}
+
+static void undo(void)
+{
+    bool ok = cp_board_batch_undo(&batch, &board, &error);
+    board.data[board.len] = '\0';
+    check(ok && board.len == batch.base_len && memcmp(before, board.data, board.len) == 0
+              && board.hash == batch.base,
+          "undo returns the exact bytes");
+}
+
+static bool refused(const CpBoardOp *edits, size_t count, const char *reason, size_t edit)
+{
+    bool ok = plan(edits, count);
+    bool right = (bool)(!ok && cp_text_is(error.reason, reason) && batch.failed_edit == edit
+                        && batch.count == 0U && batch.state == CP_BATCH_EMPTY);
+    if (!right) {
+        printf("FAIL expected the refusal %s\n", reason);
+    }
+    check(right, "the batch is refused");
+    check(!cp_board_batch_apply(&batch, &board, &after, &error)
+              && cp_text_is(error.reason, "batch_not_planned"),
+          "a refused batch cannot be applied");
+    return right;
+}
+
+static bool has(const char *text)
+{
+    return (bool)(strstr(board.data, text) != NULL);
+}
+
+/* The result must be the old board with one text replaced one time. */
+static void check_replaced(const char *old, const char *new, const char *label)
+{
+    const char *place = strstr(before, old);
+    size_t start = place == NULL ? 0U : (size_t)(place - before);
+    (void)snprintf(expected, sizeof expected, "%.*s%s%s", (int)start, before, new,
+                   before + start + strlen(old));
+    check(place != NULL && strcmp(expected, board.data) == 0, label);
+}
+
+static CpBoardOp edit_of(CpBoardEditKind kind, const char *uuid)
+{
+    CpBoardOp edit;
+    memset(&edit, 0, sizeof edit);
+    edit.kind = kind;
+    edit.uuid = uuid;
+    return edit;
+}
+
+static CpBoardOp move_by(const char *uuid, int32_t x, int32_t y)
+{
+    CpBoardOp edit = edit_of(CP_EDIT_MOVE, uuid);
+    edit.point.x = x;
+    edit.point.y = y;
+    return edit;
+}
+
+static CpBoardOp turn_by(const char *uuid, int64_t angle)
+{
+    CpBoardOp edit = edit_of(CP_EDIT_ROTATE, uuid);
+    edit.angle = angle;
+    edit.has_center = true;
+    return edit;
+}
+
+static CpBoardOp text_edit(CpBoardEditKind kind, const char *uuid, const char *text)
+{
+    CpBoardOp edit = edit_of(kind, uuid);
+    edit.text = text;
+    return edit;
+}
+
+static CpBoardOp size_edit(CpBoardEditKind kind, const char *uuid, int32_t width,
+                           int32_t drill)
+{
+    CpBoardOp edit = edit_of(kind, uuid);
+    edit.width = width;
+    edit.drill = drill;
+    return edit;
+}
+
+/* One edit of one track changes only the bytes of its value (C3, B7). */
+static void test_track(const char *boards)
+{
+    if (!open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    CpBoardOp edits[3] = {edit_of(CP_EDIT_UNLOCK, TRACK),
+                          size_edit(CP_EDIT_SET_WIDTH, TRACK, 330000, 0),
+                          edit_of(CP_EDIT_LOCK, TRACK)};
+    if (apply(edits, 3U, "set the width of a locked track")) {
+        const char *uuid = strstr(before, "(uuid \"" TRACK "\")");
+        const char *start = uuid;
+        while (start > before && strncmp(start, "(width ", 7U) != 0) {
+            start--;
+        }
+        size_t at = (size_t)(start - before) + 7U;
+        size_t old_len = strcspn(start + 7U, ")");
+        check(batch.count == 1U && batch.patches[0].action == CP_BATCH_CHANGED
+                  && batch.patches[0].type == CP_NAME_SEGMENT
+                  && strcmp(batch.patches[0].uuid, TRACK) == 0,
+              "the change names the track");
+        check(memcmp(before, board.data, at) == 0
+                  && strncmp(board.data + at, "0.33)", 5U) == 0
+                  && strcmp(board.data + at + 4U, before + at + old_len) == 0,
+              "only the width of the track changed");
+        undo();
+        check(cp_board_batch_apply(&batch, &board, &after, &error), "apply again after undo");
+        undo();
+    }
+    CpBoardOp move = move_by(TRACK, MM, 0);
+    (void)refused(&move, 1U, "object_locked", 0U);
+    check(refused(&move, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "segment " TRACK) == 0,
+          "the refusal names the locked track");
+}
+
+typedef struct {
+    char uuid[CP_OBJECT_UUID_CAP];
+    CpObjectName type;
+} Listed;
+
+static Listed objects[MAX_OBJECTS];
+static size_t object_count;
+
+/* List each object at the top of the board with its UUID. */
+static void list_objects(void)
+{
+    CpObjectText text = {board.data, board.len};
+    CpObjectWalk walk;
+    CpObjectSpan value;
+    object_count = 0U;
+    cp_walk_init(&walk, text);
+    for (size_t step = 0U; step <= text.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event != CP_WALK_OPEN || walk.depth != 2U) {
+            continue;
+        }
+        CpObjectSpan span = {walk.token.start, 0U};
+        if (!cp_walk_skip(&walk)) {
+            break;
+        }
+        span.end = walk.token.start + 1U;
+        CpObjectText object = cp_object_part(text, span);
+        if (object_count < (size_t)MAX_OBJECTS
+            && cp_object_child_value(object, CP_NAME_UUID, 0U, &value)
+            && value.end - value.start == (size_t)CP_OBJECT_UUID_CAP + 1U) {
+            Listed *item = &objects[object_count];
+            memcpy(item->uuid, object.data + value.start + 1U, CP_OBJECT_UUID_CAP - 1U);
+            item->uuid[CP_OBJECT_UUID_CAP - 1U] = '\0';
+            item->type = cp_object_type(object);
+            object_count++;
+        }
+    }
+}
+
+/* Unlock every object and group, so that the other edits are possible. */
+static void unlock_all(void)
+{
+    static CpBoardOp edits[MAX_OBJECTS];
+    size_t count = 0U;
+    list_objects();
+    for (size_t i = 0U; i < object_count; ++i) {
+        CpObjectName type = objects[i].type;
+        if (type != CP_NAME_TARGET && type != CP_NAME_POINT) {
+            edits[count] = edit_of(CP_EDIT_UNLOCK, objects[i].uuid);
+            count++;
+        }
+    }
+    (void)apply(edits, count, "unlock every object");
+}
+
+/* A type that Copperline refuses to change in this way. With the end of a UUID
+ * it is one object only. */
+typedef struct {
+    CpObjectName type;
+    CpBoardEditKind kind;
+    const char *uuid;
+    const char *reason;
+} Refusal;
+
+static const char *refusal_of(const Listed *object, CpBoardEditKind kind)
+{
+    static const Refusal refusals[] = {
+        {CP_NAME_TARGET, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_TARGET, CP_EDIT_LOCK, "", "edit_unsupported"},
+        {CP_NAME_POINT, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_POINT, CP_EDIT_LOCK, "", "edit_unsupported"},
+        {CP_NAME_BARCODE, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_TABLE, CP_EDIT_ROTATE, "", "edit_unsupported"},
+        {CP_NAME_TABLE, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_IMAGE, CP_EDIT_ROTATE, "", "edit_unsupported"},
+        {CP_NAME_IMAGE, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_DIMENSION, CP_EDIT_ROTATE, "", "edit_unsupported"},
+        {CP_NAME_DIMENSION, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_GROUP, CP_EDIT_MOVE, "", "edit_unsupported"},
+        {CP_NAME_GROUP, CP_EDIT_ROTATE, "", "edit_unsupported"},
+        {CP_NAME_GROUP, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_GROUP, CP_EDIT_DELETE, "", "edit_unsupported"},
+        {CP_NAME_GENERATED, CP_EDIT_MOVE, "", "edit_unsupported"},
+        {CP_NAME_GENERATED, CP_EDIT_ROTATE, "", "edit_unsupported"},
+        {CP_NAME_GENERATED, CP_EDIT_FLIP, "", "edit_unsupported"},
+        {CP_NAME_GENERATED, CP_EDIT_DELETE, "", "edit_unsupported"},
+        /* An image, a dimension and a table are in this footprint. */
+        {CP_NAME_FOOTPRINT, CP_EDIT_ROTATE, FIX "08", "edit_unsupported"},
+        {CP_NAME_FOOTPRINT, CP_EDIT_FLIP, FIX "08", "edit_unsupported"},
+        /* A back drill, and two pad stacks. */
+        {CP_NAME_VIA, CP_EDIT_FLIP, FIX "74", "edit_unsupported"},
+        {CP_NAME_VIA, CP_EDIT_FLIP, FIX "78", "edit_unsupported"},
+        {CP_NAME_VIA, CP_EDIT_FLIP, FIX "79", "edit_unsupported"},
+        /* This track belongs to a tuning pattern. */
+        {CP_NAME_SEGMENT, CP_EDIT_MOVE, FIX "04", "object_in_pattern"},
+        {CP_NAME_SEGMENT, CP_EDIT_ROTATE, FIX "04", "object_in_pattern"},
+        {CP_NAME_SEGMENT, CP_EDIT_FLIP, FIX "04", "object_in_pattern"},
+        {CP_NAME_SEGMENT, CP_EDIT_DELETE, FIX "04", "object_in_pattern"}
+    };
+    for (size_t i = 0U; i < sizeof refusals / sizeof refusals[0]; ++i) {
+        if (refusals[i].type == object->type && refusals[i].kind == kind
+            && (refusals[i].uuid[0] == '\0' || strcmp(refusals[i].uuid, object->uuid) == 0)) {
+            return refusals[i].reason;
+        }
+    }
+    return NULL;
+}
+
+/* Every object of KiCad 10 can be changed, deleted and restored (L7). */
+static void test_every_object(const char *boards)
+{
+    static const CpBoardEditKind kinds[] = {CP_EDIT_MOVE, CP_EDIT_ROTATE, CP_EDIT_FLIP,
+                                            CP_EDIT_LOCK, CP_EDIT_DELETE};
+    if (!open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    unlock_all();
+    check(object_count >= 50U, "the test board has its objects");
+    for (size_t i = 0U; i < object_count; ++i) {
+        for (size_t k = 0U; k < sizeof kinds / sizeof kinds[0]; ++k) {
+            const char *reason = refusal_of(&objects[i], kinds[k]);
+            CpBoardOp edit = edit_of(kinds[k], objects[i].uuid);
+            edit.has_center = true;
+            edit.center.x = 100 * MM;
+            edit.point.x = 1234567;
+            edit.point.y = -MM;
+            edit.angle = 90 * DEG;
+            if (reason != NULL) {
+                (void)refused(&edit, 1U, reason, 0U);
+            } else if (apply(&edit, 1U, objects[i].uuid)) {
+                check(batch.count >= 1U, "the edit changed the object");
+                undo();
+            }
+        }
+    }
+}
+
+/* A quarter turn four times, two flips, and a move there and back give the first
+ * text again, except for the forms that KiCad normalizes. */
+static void test_return(const char *boards)
+{
+    size_t compared = 0U;
+    if (!open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    unlock_all();
+    for (size_t i = 0U; i < object_count; ++i) {
+        const char *uuid = objects[i].uuid;
+        CpBoardOp moves[2] = {move_by(uuid, 7 * MM + 13, -5), move_by(uuid, -7 * MM - 13, 5)};
+        CpBoardOp turns[4] = {turn_by(uuid, 90 * DEG), turn_by(uuid, 90 * DEG),
+                              turn_by(uuid, 90 * DEG), turn_by(uuid, 90 * DEG)};
+        CpBoardOp flips[2] = {edit_of(CP_EDIT_FLIP, uuid), edit_of(CP_EDIT_FLIP, uuid)};
+        flips[0].has_center = true;
+        flips[1].has_center = true;
+        if (refusal_of(&objects[i], CP_EDIT_MOVE) == NULL) {
+            check(plan(moves, 2U) && batch.result == batch.base, uuid);
+            compared++;
+        }
+        if (refusal_of(&objects[i], CP_EDIT_ROTATE) == NULL) {
+            check(plan(turns, 4U) && batch.result == batch.base, uuid);
+            compared++;
+        }
+        if (refusal_of(&objects[i], CP_EDIT_FLIP) == NULL) {
+            check(plan(flips, 2U) && batch.result == batch.base, uuid);
+            compared++;
+        }
+    }
+    check(compared >= 100U, "the return test compared the objects");
+}
+
+static CpObjectSpec spec_of(CpObjectName type, const char *uuid, const CpBoardPoint *points,
+                            size_t count, const char *layer)
+{
+    CpObjectSpec spec;
+    memset(&spec, 0, sizeof spec);
+    spec.type = type;
+    spec.uuid = uuid;
+    spec.points = points;
+    spec.point_count = count;
+    spec.layer = layer;
+    spec.net = "";
+    spec.width = 200000;
+    return spec;
+}
+
+enum { NEW_OBJECTS = 11 };
+
+static CpBoardPoint corners[4] = {{10 * MM, 10 * MM}, {30 * MM, 12 * MM},
+                                  {28 * MM, 30 * MM}, {11 * MM, 29 * MM}};
+static CpObjectSpec specs[NEW_OBJECTS];
+static CpBoardOp creates[NEW_OBJECTS];
+
+/* One new object of each type that Copperline can make. */
+static void make_specs(void)
+{
+    static const char *const uuids[NEW_OBJECTS] = {NEW "01", NEW "02", NEW "03", NEW "04",
+        NEW "05", NEW "06", NEW "07", NEW "08", NEW "09", NEW "10", NEW "11"};
+    specs[0] = spec_of(CP_NAME_SEGMENT, uuids[0], corners, 2U, "F.Cu");
+    specs[1] = spec_of(CP_NAME_ARC, uuids[1], corners, 3U, "B.Cu");
+    specs[2] = spec_of(CP_NAME_VIA, uuids[2], corners, 1U, NULL);
+    specs[2].size = 600000;
+    specs[2].drill = 300000;
+    specs[3] = spec_of(CP_NAME_ZONE, uuids[3], corners, 4U, "F.Cu");
+    specs[3].last_layer = "B.Cu";
+    specs[3].name = "power";
+    specs[3].clearance = 200000;
+    specs[3].min_thickness = 250000;
+    specs[3].thermal_gap = 300000;
+    specs[3].thermal_bridge = 400000;
+    specs[3].priority = 2U;
+    specs[4] = spec_of(CP_NAME_ZONE, uuids[4], corners, 3U, "F.Cu");
+    specs[4].min_thickness = 250000;
+    specs[4].thermal_gap = 300000;
+    specs[4].thermal_bridge = 400000;
+    specs[4].keepout = 3U;
+    specs[5] = spec_of(CP_NAME_GR_LINE, uuids[5], corners, 2U, "Edge.Cuts");
+    specs[6] = spec_of(CP_NAME_GR_RECT, uuids[6], corners, 2U, "F.SilkS");
+    specs[7] = spec_of(CP_NAME_GR_CIRCLE, uuids[7], corners, 2U, "F.SilkS");
+    specs[8] = spec_of(CP_NAME_GR_ARC, uuids[8], corners, 3U, "B.SilkS");
+    specs[9] = spec_of(CP_NAME_GR_POLY, uuids[9], corners, 4U, "F.Cu");
+    specs[9].filled = true;
+    specs[10] = spec_of(CP_NAME_GR_TEXT, uuids[10], corners, 1U, "F.SilkS");
+    specs[10].text = "Netz \"5V\" \\ \xc3\xa9";
+    specs[10].size = MM;
+    specs[10].width = 150000;
+    for (size_t i = 0U; i < (size_t)NEW_OBJECTS; ++i) {
+        creates[i] = edit_of(CP_EDIT_CREATE, NULL);
+        creates[i].create = &specs[i];
+    }
+}
+
+/* Create each type on an empty board and on a full board. Then change it, delete
+ * it and restore it. */
+static void test_create(const char *boards, bool empty)
+{
+    if (empty ? !open_body("", "") : !open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    make_specs();
+    size_t original = board.len;
+    if (!apply(creates, (size_t)NEW_OBJECTS, "create one object of each type")) {
+        return;
+    }
+    check(batch.count == (size_t)NEW_OBJECTS, "each new object is one change");
+    check(has("\t(segment\n\t\t(start 10 10)\n\t\t(end 30 12)\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n"
+              "\t\t(net \"\")\n\t\t(uuid \"" NEW "01\")\n\t)\n"), "a new track");
+    check(has("(gr_text \"Netz \\\"5V\\\" \\\\ \xc3\xa9\""), "the text of a new label");
+    (void)strcpy(expected, board.data);
+    size_t created = board.len;
+    info = after;
+    CpBoardOp second = creates[0];
+    (void)refused(&second, 1U, "invalid_uuid", 0U);
+    for (size_t i = 0U; i < (size_t)NEW_OBJECTS; ++i) {
+        CpBoardOp both[2] = {move_by(specs[i].uuid, MM, MM), turn_by(specs[i].uuid, 30 * DEG)};
+        CpBoardOp gone = edit_of(CP_EDIT_DELETE, specs[i].uuid);
+        if (apply(both, 2U, "change a new object")) {
+            undo();
+        }
+        if (apply(&gone, 1U, "delete a new object")) {
+            check(!has(specs[i].uuid), "the object is gone");
+            undo();
+        }
+    }
+    CpBoardOp all[NEW_OBJECTS];
+    for (size_t i = 0U; i < (size_t)NEW_OBJECTS; ++i) {
+        all[i] = edit_of(CP_EDIT_DELETE, specs[i].uuid);
+    }
+    if (apply(all, (size_t)NEW_OBJECTS, "delete all new objects")) {
+        check(board.len == original, "the board has its length from before");
+        undo();
+        check(board.len == created && strcmp(expected, board.data) == 0,
+              "undo restores all deleted objects");
+    }
+}
+
+/* An edit of an object from the same batch, and an object without a UUID. */
+static void test_chain(void)
+{
+    if (!open_body("", "")) {
+        return;
+    }
+    make_specs();
+    CpBoardOp edits[4] = {creates[0], move_by(specs[0].uuid, MM, 0),
+                          edit_of(CP_EDIT_LOCK, specs[0].uuid),
+                          edit_of(CP_EDIT_DELETE, specs[0].uuid)};
+    if (apply(edits, 3U, "change an object that the batch made")) {
+        check(batch.count == 1U && batch.patches[0].action == CP_BATCH_CREATED
+                  && has("(start 11 10)") && has("(locked yes)"), "one new object");
+        undo();
+    }
+    (void)refused(edits, 4U, "object_locked", 3U);
+    edits[2] = edits[3];
+    check(plan(edits, 3U) && batch.count == 0U && batch.result == batch.base,
+          "an object that is made and deleted is no change");
+    edits[3] = move_by(specs[0].uuid, MM, 0);
+    (void)refused(edits, 4U, "object_not_found", 3U);
+    CpBoardOp twice[2] = {creates[0], creates[0]};
+    (void)refused(twice, 2U, "invalid_uuid", 1U);
+    specs[0].uuid = NULL;
+    char first[CP_OBJECT_UUID_CAP];
+    if (apply(twice, 2U, "make two objects without a UUID")) {
+        (void)strcpy(first, batch.patches[0].uuid);
+        check(strcmp(first, batch.patches[1].uuid) != 0 && first[14] == '8',
+              "the new objects have different UUIDs");
+        undo();
+        check(apply(twice, 2U, "make the objects again")
+                  && strcmp(first, batch.patches[0].uuid) == 0,
+              "the same batch of the same board gives the same UUIDs");
+        undo();
+    }
+}
+
+static const char small_board[] =
+    "\t(footprint \"Old:R\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"" NEW "20\")\n\t\t(at 50 40 90)\n"
+    "\t\t(property \"Reference\" \"R7\"\n\t\t\t(at 0 -2 90)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "21\")\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1 1)\n"
+    "\t\t\t\t\t(thickness 0.15)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n"
+    "\t\t(property \"Value\" \"10k\"\n\t\t\t(at 0 2 90)\n\t\t\t(layer \"F.Fab\")\n"
+    "\t\t\t(uuid \"" NEW "22\")\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1 1)\n"
+    "\t\t\t\t\t(thickness 0.15)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n"
+    "\t\t(path \"/abc\")\n\t\t(clearance 0.31)\n\t\t(attr smd dnp)\n"
+    "\t\t(fp_line\n\t\t\t(start -1 0)\n\t\t\t(end 1 0)\n\t\t\t(stroke\n\t\t\t\t(width 0.1)\n"
+    "\t\t\t\t(type solid)\n\t\t\t)\n\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"" NEW "23\")\n\t\t)\n"
+    "\t\t(pad \"1\" smd rect\n\t\t\t(at -1 0 90)\n\t\t\t(size 1 1)\n\t\t\t(layers \"F.Cu\" \"F.Mask\")\n"
+    "\t\t\t(net \"GND\")\n\t\t\t(pintype \"passive\")\n\t\t\t(uuid \"" NEW "24\")\n\t\t)\n"
+    "\t\t(pad \"2\" smd rect\n\t\t\t(at 1 0 90)\n\t\t\t(size 1 1)\n\t\t\t(layers \"F.Cu\" \"F.Mask\")\n"
+    "\t\t\t(net \"VCC\")\n\t\t\t(uuid \"" NEW "25\")\n\t\t)\n\t)\n"
+    "\t(segment\n\t\t(start 1 1)\n\t\t(end 5 1)\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n"
+    "\t\t(net \"GND\")\n\t\t(uuid \"" NEW "30\")\n\t)\n"
+    "\t(via\n\t\t(at 5 1)\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers \"F.Cu\" \"B.Cu\")\n"
+    "\t\t(net \"GND\")\n\t\t(uuid \"" NEW "31\")\n\t)\n"
+    "\t(group \"inner\"\n\t\t(uuid \"" NEW "40\")\n\t\t(members \"" NEW "30\" \"" NEW "31\")\n\t)\n"
+    "\t(group \"outer\"\n\t\t(uuid \"" NEW "41\")\n\t\t(members \"" NEW "40\")\n\t)\n";
+
+/* Each edit changes exactly one text of the board. */
+typedef struct {
+    CpBoardEditKind kind;
+    const char *uuid;
+    const char *text;
+    int32_t width;
+    int32_t drill;
+    const char *old;
+    const char *new;
+} Setter;
+
+static void test_setters(void)
+{
+    static const Setter setters[] = {
+        {CP_EDIT_SET_WIDTH, NEW "30", NULL, 1250000, 0,
+         "(width 0.2)\n\t\t(layer", "(width 1.25)\n\t\t(layer"},
+        {CP_EDIT_SET_LAYER, NEW "30", "B.Cu", 0, 0,
+         "(layer \"F.Cu\")\n\t\t(net \"GND\")", "(layer \"B.Cu\")\n\t\t(net \"GND\")"},
+        {CP_EDIT_SET_NET, NEW "30", "VCC", 0, 0,
+         "(net \"GND\")\n\t\t(uuid \"" NEW "30\")", "(net \"VCC\")\n\t\t(uuid \"" NEW "30\")"},
+        {CP_EDIT_SET_NET, NEW "30", "", 0, 0,
+         "(net \"GND\")\n\t\t(uuid \"" NEW "30\")", "(net \"\")\n\t\t(uuid \"" NEW "30\")"},
+        {CP_EDIT_LOCK, NEW "30", NULL, 0, 0,
+         "\t\t(layer \"F.Cu\")\n\t\t(net \"GND\")",
+         "\t\t(locked yes)\n\t\t(layer \"F.Cu\")\n\t\t(net \"GND\")"},
+        {CP_EDIT_SET_VIA, NEW "31", NULL, 800000, 400000,
+         "(size 0.6)\n\t\t(drill 0.3)", "(size 0.8)\n\t\t(drill 0.4)"},
+        {CP_EDIT_SET_TEXT, NEW "22", "4k7 \"x\"", 0, 0, "\"10k\"", "\"4k7 \\\"x\\\"\""},
+        {CP_EDIT_HIDE, NEW "21", NULL, 0, 0,
+         "\t\t\t(layer \"F.SilkS\")\n\t\t\t(uuid \"" NEW "21\")",
+         "\t\t\t(layer \"F.SilkS\")\n\t\t\t(hide yes)\n\t\t\t(uuid \"" NEW "21\")"},
+        {CP_EDIT_SET_WIDTH, NEW "23", NULL, 120000, 0, "(width 0.1)", "(width 0.12)"},
+    };
+    if (!open_body("", small_board)) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof setters / sizeof setters[0]; ++i) {
+        CpBoardOp edit = size_edit(setters[i].kind, setters[i].uuid, setters[i].width,
+                                   setters[i].drill);
+        edit.text = setters[i].text;
+        if (apply(&edit, 1U, setters[i].new)) {
+            check_replaced(setters[i].old, setters[i].new, setters[i].new);
+            undo();
+        }
+    }
+    CpBoardOp show[2] = {edit_of(CP_EDIT_HIDE, NEW "21"), edit_of(CP_EDIT_SHOW, NEW "21")};
+    check(plan(show, 2U) && batch.result == batch.base, "hide and show");
+    CpBoardPoint points[2] = {{2 * MM, 3 * MM}, {4 * MM, 5 * MM}};
+    CpBoardOp edit = edit_of(CP_EDIT_SET_POINTS, NEW "30");
+    edit.points = points;
+    edit.point_count = 2U;
+    if (apply(&edit, 1U, "set the points of a track")) {
+        check_replaced("(start 1 1)\n\t\t(end 5 1)", "(start 2 3)\n\t\t(end 4 5)", "the points");
+        undo();
+    }
+    /* The footprint is at 50 40 with an angle of 90 degrees. */
+    edit = move_by(NEW "23", 50 * MM, 41 * MM);
+    edit.kind = CP_EDIT_SET_POINTS;
+    points[0].x = 50 * MM;
+    points[0].y = 42 * MM;
+    points[1].x = 50 * MM;
+    points[1].y = 38 * MM;
+    edit.points = points;
+    edit.point_count = 2U;
+    if (apply(&edit, 1U, "set the points of a line in a footprint")) {
+        check_replaced("(start -1 0)\n\t\t\t(end 1 0)", "(start -2 0)\n\t\t\t(end 2 0)",
+                       "the points relative to the footprint");
+        undo();
+    }
+}
+
+/* All or nothing: one edit that is not possible refuses the batch. */
+static void test_refusals(void)
+{
+    static const Setter wrong[] = {
+        {CP_EDIT_MOVE, NEW "99", NULL, 0, 0, "object_not_found", NULL},
+        {CP_EDIT_MOVE, NULL, NULL, 0, 0, "object_missing", NULL},
+        {CP_EDIT_SET_WIDTH, NEW "30", NULL, 0, 0, "invalid_width", NULL},
+        {CP_EDIT_SET_WIDTH, NEW "31", NULL, MM, 0, "edit_unsupported", NULL},
+        {CP_EDIT_SET_LAYER, NEW "30", "In1.Cu", 0, 0, "layer_not_found", NULL},
+        {CP_EDIT_SET_LAYER, NEW "30", "F.SilkS", 0, 0, "layer_not_copper", NULL},
+        {CP_EDIT_SET_NET, NEW "30", "GDN", 0, 0, "net_not_found", NULL},
+        {CP_EDIT_SET_VIA, NEW "31", NULL, 300000, 300000, "invalid_via", NULL},
+        {CP_EDIT_SET_TEXT, NEW "22", "a\xff", 0, 0, "invalid_text", NULL},
+        {CP_EDIT_SET_TEXT, NEW "30", "a", 0, 0, "edit_unsupported", NULL},
+        {CP_EDIT_DELETE, NEW "24", NULL, 0, 0, "edit_unsupported", NULL},
+        {CP_EDIT_DELETE, NEW "21", NULL, 0, 0, "edit_unsupported", NULL},
+        {CP_EDIT_MOVE, NEW "24", NULL, 0, 0, "edit_unsupported", NULL},
+        {CP_EDIT_REPLACE_FOOTPRINT, NEW "20", "a:b", 0, 0, "invalid_footprint", NULL},
+        {CP_EDIT_COUNT, NEW "30", NULL, 0, 0, "invalid_edit", NULL}
+    };
+    if (!open_body("", small_board)) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        CpBoardOp edits[3] = {move_by(NEW "20", MM, MM),
+                              size_edit(wrong[i].kind, wrong[i].uuid, wrong[i].width,
+                                        wrong[i].drill),
+                              move_by(NEW "20", MM, MM)};
+        edits[1].text = wrong[i].text;
+        edits[1].point.x = MM;
+        if (!refused(edits, 3U, wrong[i].old, 1U)) {
+            printf("  refusal %lu\n", (unsigned long)i);
+        }
+    }
+    CpBoardOp far = move_by(NEW "20", INT32_MAX, 0);
+    (void)refused(&far, 1U, "outside_range", 0U);
+    CpBoardOp center = edit_of(CP_EDIT_ROTATE, NEW "30");
+    center.angle = 90 * DEG;
+    (void)refused(&center, 1U, "center_missing", 0U);
+    (void)refused(&center, 0U, "invalid_batch", SIZE_MAX);
+    (void)refused(&center, (size_t)CP_BATCH_MAX_EDITS + 1U, "invalid_batch", SIZE_MAX);
+    CpBoardOp limit = size_edit(CP_EDIT_SET_LIMIT, NULL, MM, 0);
+    limit.limit = CP_LIMIT_MIN_CLEARANCE;
+    (void)refused(&limit, 1U, "project_missing", 0U);
+}
+
+/* The board changed after the preview. Nothing is written, and the difference
+ * names what changed (B9). */
+static void test_changed_board(void)
+{
+    static CpBoardDifference difference;
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edit = move_by(NEW "20", MM, MM);
+    cp_board_digest(&old_digest, &board);
+    check(plan(&edit, 1U), "a preview");
+    /* A person makes the track wider, deletes the via and adds a line. */
+    size_t base_len = batch.base_len;
+    const char *via = strstr(small_board, "\t(via");
+    size_t head = (size_t)(via - small_board);
+    char body[8192];
+    (void)snprintf(body, sizeof body, "%.*s%s%s", (int)head, small_board,
+        "\t(gr_line\n\t\t(start 0 0)\n\t\t(end 1 1)\n\t\t(stroke\n\t\t\t(width 0.1)\n"
+        "\t\t\t(type solid)\n\t\t)\n\t\t(layer \"F.SilkS\")\n\t\t(uuid \"" NEW "50\")\n\t)\n",
+        strstr(small_board, "\t(group"));
+    char *width = strstr(body, "(width 0.2)");
+    width[9] = '3';
+    if (!open_body("", body)) {
+        return;
+    }
+    (void)strcpy(before, board.data);
+    check(board.len != base_len && !cp_board_batch_apply(&batch, &board, &after, &error)
+              && cp_text_is(error.reason, "board_changed"),
+          "a changed board refuses the preview");
+    check(strcmp(before, board.data) == 0, "the refusal changes no byte");
+    cp_board_digest(&new_digest, &board);
+    cp_board_digest_compare(&old_digest, &new_digest, &difference);
+    check(difference.complete && difference.created == 1U && difference.changed == 1U
+              && difference.deleted == 1U && difference.listed == 3U,
+          "the difference has three objects");
+    bool found[3] = {false, false, false};
+    for (size_t i = 0U; i < difference.listed && i < 3U; ++i) {
+        const CpDigestChange *item = &difference.items[i];
+        found[0] = (bool)(found[0] || (item->action == CP_BATCH_CHANGED
+            && strcmp(item->uuid, NEW "30") == 0 && item->type == CP_NAME_SEGMENT));
+        found[1] = (bool)(found[1] || (item->action == CP_BATCH_DELETED
+            && strcmp(item->uuid, NEW "31") == 0 && item->type == CP_NAME_VIA));
+        found[2] = (bool)(found[2] || (item->action == CP_BATCH_CREATED
+            && strcmp(item->uuid, NEW "50") == 0 && item->type == CP_NAME_GR_LINE));
+    }
+    check(found[0] && found[1] && found[2], "the difference names the objects");
+    cp_board_digest_compare(&new_digest, &new_digest, &difference);
+    check(difference.listed == 0U && difference.complete, "a board has no difference to itself");
+    /* The same length with other bytes. */
+    check(plan(&edit, 1U), "a second preview");
+    width = strstr(board.data, "(width 0.3)");
+    width[9] = '4';
+    check(!cp_board_batch_apply(&batch, &board, &after, &error)
+              && cp_text_is(error.reason, "board_changed"), "one other byte refuses the preview");
+    CpBatchRequest request = {&board, board.hash, &info, &edit, 1U, {NULL, 0U}};
+    check(!cp_board_batch_plan(&batch, &request, &error)
+              && cp_text_is(error.reason, "board_changed"),
+          "a plan for another revision is refused");
+    width[9] = '3';
+    if (apply(&edit, 1U, "apply on the new revision")) {
+        width = strstr(board.data, "(width 0.3)");
+        width[9] = '4';
+        check(!cp_board_batch_undo(&batch, &board, &error)
+                  && cp_text_is(error.reason, "board_changed"),
+              "undo refuses a board that changed after the batch");
+        width[9] = '3';
+        undo();
+        check(!cp_board_batch_undo(&batch, &board, &error)
+                  && cp_text_is(error.reason, "batch_not_applied"), "one undo for one batch");
+    }
+}
+
+/* A locked object or group refuses each edit and is named (B8). Deleted objects
+ * leave their groups. */
+static void test_locks(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp group = edit_of(CP_EDIT_LOCK, NEW "41");
+    CpBoardOp part = edit_of(CP_EDIT_LOCK, NEW "20");
+    CpBoardOp locks[2] = {group, part};
+    if (!apply(locks, 2U, "lock a group and a footprint")) {
+        return;
+    }
+    info = after;
+    CpBoardOp edits[2] = {move_by(NEW "20", MM, 0), move_by(NEW "30", MM, 0)};
+    check(refused(edits, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "footprint " NEW "20") == 0,
+          "the locked footprint is named");
+    check(refused(&edits[1], 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "group " NEW "41") == 0,
+          "the locked outer group is named");
+    edits[0].uuid = NEW "23";
+    (void)refused(edits, 1U, "object_locked", 0U);
+    edits[0] = edit_of(CP_EDIT_UNLOCK, NEW "41");
+    if (apply(edits, 2U, "unlock the group and move its member")) {
+        undo();
+    }
+    CpBoardOp gone[3] = {edit_of(CP_EDIT_UNLOCK, NEW "41"), edit_of(CP_EDIT_DELETE, NEW "30"),
+                         edit_of(CP_EDIT_DELETE, NEW "31")};
+    if (apply(gone, 2U, "delete one member")) {
+        check(has("(members \"" NEW "31\")"), "the group keeps its other member");
+        undo();
+    }
+    if (apply(gone, 3U, "delete all members")) {
+        check(!has("(group") && !has(NEW "40"), "groups without members are gone");
+        undo();
+    }
+}
+
+static const char library[] =
+    "(footprint \"R_0603\"\n\t(version 20260206)\n\t(generator \"pcbnew\")\n"
+    "\t(generator_version \"10.0\")\n\t(layer \"F.Cu\")\n\t(descr \"a chip\")\n\t(tags \"\")\n"
+    "\t(property \"Reference\" \"REF**\"\n\t\t(at 0 -1 0)\n\t\t(layer \"F.SilkS\")\n"
+    "\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t)\n\t)\n"
+    "\t(property \"Datasheet\" \"\"\n\t\t(at 0 0 0)\n\t\t(layer \"F.Fab\")\n\t\t(hide yes)\n"
+    "\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t)\n\t)\n"
+    "\t(attr smd exclude_from_bom)\n"
+    "\t(fp_text user \"L\"\n\t\t(at 1 0 0)\n\t\t(layer \"F.SilkS\")\n\t\t(effects\n\t\t\t(font\n"
+    "\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t\t(justify left)\n\t\t)\n\t)\n"
+    "\t(pad \"1\" smd roundrect\n\t\t(at -0.8 0)\n\t\t(size 0.9 0.95)\n"
+    "\t\t(layers \"F.Cu\" \"F.Mask\")\n\t\t(roundrect_rratio 0.25)\n\t\t(solder_mask_margin 0.05)\n\t)\n"
+    "\t(pad \"2\" smd roundrect\n\t\t(at 0.8 0)\n\t\t(size 0.9 0.95)\n"
+    "\t\t(layers \"F.Cu\" \"F.Mask\")\n\t\t(roundrect_rratio 0.25)\n\t)\n"
+    "\t(zone\n\t\t(layers \"F.Cu\" \"In1.Cu\")\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n"
+    "\t\t\t(clearance 0)\n\t\t)\n\t\t(min_thickness 0.25)\n\t\t(keepout\n\t\t\t(tracks not_allowed)\n"
+    "\t\t\t(vias not_allowed)\n\t\t\t(pads allowed)\n\t\t\t(copperpour allowed)\n"
+    "\t\t\t(footprints allowed)\n\t\t)\n\t\t(fill\n\t\t\t(thermal_gap 0.5)\n"
+    "\t\t\t(thermal_bridge_width 0.5)\n\t\t)\n\t\t(polygon\n\t\t\t(pts\n\t\t\t\t(xy 0 0) (xy 1 0) (xy 1 1)\n"
+    "\t\t\t)\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n";
+
+static CpBoardOp replace_with(const char *text)
+{
+    CpBoardOp edit = text_edit(CP_EDIT_REPLACE_FOOTPRINT, NEW "20", "New:R_0603");
+    edit.library.data = text;
+    edit.library.len = strlen(text);
+    return edit;
+}
+
+static void test_replace(void)
+{
+    static char other[8192];
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edit = replace_with(library);
+    if (apply(&edit, 1U, "replace a footprint")) {
+        check(batch.count == 1U && has("(footprint \"New:R_0603\"\n\t\t(layer \"F.Cu\")\n"
+                  "\t\t(uuid \"" NEW "20\")\n\t\t(at 50 40 90)\n\t\t(descr \"a chip\")\n"
+                  "\t\t(property \"Reference\" \"R7\""),
+              "the place, UUID and fields stay");
+        check(has("(property \"Datasheet\" \"\"") && has("\"10k\"") && has("(path \"/abc\")")
+                  && has("(clearance 0.31)") && has("(attr smd dnp)") && !has("REF**"),
+              "the board keeps its own items");
+        check(has("(pad \"1\" smd roundrect\n\t\t\t(at -0.8 0 90)\n\t\t\t(size 0.9 0.95)\n"
+                  "\t\t\t(layers \"F.Cu\" \"F.Mask\")\n\t\t\t(roundrect_rratio 0.25)\n"
+                  "\t\t\t(net \"GND\")\n\t\t\t(pintype \"passive\")\n\t\t\t(solder_mask_margin 0.05)\n"
+                  "\t\t\t(uuid \""),
+              "a new pad has the net of the old pad");
+        check(has("(net \"VCC\")") && !has(NEW "24") && !has(NEW "23"),
+              "the old pads and graphics are gone");
+        /* The local corners 0 0, 1 0 and 1 1 after a quarter turn at 50 40. */
+        check(has("\t\t\t(layer \"F.Cu\")\n") && has("(xy 50 40) (xy 50 39) (xy 51 39)"),
+              "a zone of the library is on the layers of the board");
+        undo();
+    }
+    CpBoardOp turned[2] = {edit_of(CP_EDIT_FLIP, NEW "20"), edit};
+    if (apply(turned, 2U, "replace a footprint on the back")) {
+        check(has("(footprint \"New:R_0603\"\n\t\t(layer \"B.Cu\")")
+                  && has("(layers \"B.Cu\" \"B.Mask\")") && !has("\"F.Mask\")\n\t\t\t(roundrect"),
+              "the new footprint is on the back");
+        undo();
+    }
+    /* The library has no pad 2. */
+    (void)strcpy(other, library);
+    strstr(other, "(pad \"2\"")[6] = '3';
+    edit = replace_with(other);
+    (void)refused(&edit, 1U, "pad_missing", 0U);
+    (void)strcpy(other, library);
+    strstr(other, "20260206")[7] = '7';
+    edit = replace_with(other);
+    (void)refused(&edit, 1U, "footprint_format", 0U);
+    (void)strcpy(other, library);
+    other[strlen(other) - 4U] = '\0';
+    edit = replace_with(other);
+    (void)refused(&edit, 1U, "invalid_footprint", 0U);
+    edit = replace_with(small_board);
+    (void)refused(&edit, 1U, "footprint_format", 0U);
+}
+
+/* KiCad turns an upright text of a footprint, and its anchor changes sides. */
+static void test_upright(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edits[2] = {replace_with(library), edit_of(CP_EDIT_ROTATE, NEW "20")};
+    if (!apply(edits, 1U, "replace the footprint before the turn")) {
+        return;
+    }
+    info = after;
+    check(has("(at 1 0 90)") && has("(justify left)"), "a quarter turn keeps the anchor");
+    edits[1].angle = 90 * DEG;
+    if (apply(&edits[1], 1U, "turn to 180 degrees")) {
+        check(has("(at 1 0 0)") && has("(justify right)"), "the text is upright again");
+        undo();
+    }
+    edits[1].angle = -90 * DEG;
+    if (apply(&edits[1], 1U, "turn to 0 degrees")) {
+        check(has("(at 1 0 0)") && has("(justify left)"), "no exchange at 0 degrees");
+        undo();
+    }
+}
+
+static const char project[] =
+    "{\n  \"board\": {\n    \"design_settings\": {\n      \"defaults\": {\n"
+    "        \"rules\": {\"min_clearance\": 9.0}\n      },\n      \"rules\": {\n"
+    "        \"max_error\": 0.005,\n        \"min_clearance\": 0.0,\n"
+    "        \"min_track_width\": 0.2\n      }\n    }\n  },\n  \"rules\": {\"min_clearance\": 8.0}\n}\n";
+
+static bool project_is(const char *text)
+{
+    return (bool)(batch.project_len == strlen(text)
+                  && memcmp(memory + batch.project_start, text, batch.project_len) == 0);
+}
+
+static void test_limits(void)
+{
+    static char wanted[2048];
+    if (!open_body("\n\t\t(pad_to_mask_clearance 0)", "")) {
+        return;
+    }
+    CpBoardOp edits[3] = {size_edit(CP_EDIT_SET_LIMIT, NULL, 50000, 0),
+                          size_edit(CP_EDIT_SET_LIMIT, NULL, 100000, 0),
+                          size_edit(CP_EDIT_SET_LIMIT, NULL, -20000, 0)};
+    edits[1].limit = CP_LIMIT_MASK_MIN_WIDTH;
+    edits[2].limit = CP_LIMIT_PASTE_CLEARANCE;
+    if (apply(edits, 3U, "set limits of the board")) {
+        check(has("(setup\n\t\t(pad_to_mask_clearance 0.05)\n\t\t(solder_mask_min_width 0.1)\n"
+                  "\t\t(pad_to_paste_clearance -0.02)\n\t)"), "the limits are in the setup");
+        undo();
+    }
+    project_text = project;
+    edits[0].limit = CP_LIMIT_MIN_CLEARANCE;
+    edits[0].width = 150000;
+    edits[1].limit = CP_LIMIT_MIN_SILK_CLEARANCE;
+    edits[1].width = MM;
+    if (apply(edits, 2U, "set limits of the project")) {
+        const char *old = "\"min_clearance\": 0.0,\n";
+        const char *place = strstr(project, old);
+        (void)snprintf(wanted, sizeof wanted, "%.*s%s%s", (int)(place - project), project,
+            "\"min_clearance\": 0.15,\n        \"min_silk_clearance\": 1.0,\n",
+            place + strlen(old));
+        check(batch.count == 0U && project_is(wanted), "only the two rules changed");
+        undo();
+    }
+    project_text = "{\"board\": {}}";
+    (void)refused(edits, 1U, "rules_missing", 0U);
+    project_text = "{\"board\": ";
+    (void)refused(edits, 1U, "invalid_project", 0U);
+    project_text = "{\"board\":{\"design_settings\":{\"rules\":{}}}}";
+    check(plan(edits, 2U)
+              && project_is("{\"board\":{\"design_settings\":{\"rules\":"
+                            "{\"min_silk_clearance\": 1.0,\"min_clearance\": 0.15}}}}"),
+          "the first rules of a project");
+    edits[0].width = -1;
+    (void)refused(edits, 1U, "invalid_limit", 0U);
+    project_text = NULL;
+}
+
+/* The line ends of the file stay, also in new text (L9). */
+static void test_crlf(const char *boards)
+{
+    if (!open_file(boards, "all-objects.kicad_pcb")) {
+        return;
+    }
+    size_t len = 0U;
+    for (size_t i = 0U; i < board.len; ++i) {
+        if (board.data[i] == '\n') {
+            expected[len++] = '\r';
+        }
+        expected[len++] = board.data[i];
+    }
+    memcpy(board_text, expected, len);
+    if (!open_text(len)) {
+        return;
+    }
+    make_specs();
+    static CpBoardOp edits[NEW_OBJECTS + 6];
+    memcpy(edits, creates, sizeof creates);
+    size_t count = (size_t)NEW_OBJECTS;
+    edits[count++] = edit_of(CP_EDIT_UNLOCK, TRACK);
+    edits[count++] = edit_of(CP_EDIT_DELETE, TRACK);
+    edits[count++] = edit_of(CP_EDIT_UNLOCK, FIX "59");
+    edits[count] = turn_by(FIX "59", 33 * DEG);
+    count++;
+    edits[count] = size_edit(CP_EDIT_SET_LIMIT, NULL, 50000, 0);
+    edits[count].limit = CP_LIMIT_PASTE_CLEARANCE;
+    count++;
+    if (apply(edits, count, "edit a board with CR LF")) {
+        bool same = true;
+        for (size_t i = 0U; i < board.len; ++i) {
+            bool feed = (bool)(board.data[i] == '\n');
+            bool after_return = (bool)(i > 0U && board.data[i - 1U] == '\r');
+            same = (bool)(same && feed == after_return);
+        }
+        check(same, "each line end is CR LF");
+        undo();
+    }
+    if (!open_body("", small_board)) {
+        return;
+    }
+}
+
+/* The batch refuses when its memory or the memory of the board is full. */
+static void test_capacity(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    make_specs();
+    CpBoardOp edits[2] = {move_by(NEW "20", MM, 0), creates[3]};
+    size_t needed = 0U;
+    check(plan(edits, 2U), "a plan with enough memory");
+    needed = batch.memory.len;
+    for (size_t size = 0U; size <= needed; size += 7U) {
+        cp_board_batch_init(&batch, memory, size);
+        bool ok = plan(edits, 2U);
+        if (ok || !cp_text_is(error.reason, "limit_exceeded")) {
+            check(false, "a small memory is refused");
+            break;
+        }
+    }
+    cp_board_batch_init(&batch, memory, sizeof memory);
+    board.capacity = board.len + 10U;
+    (void)refused(edits, 2U, "limit_exceeded", SIZE_MAX);
+    board.capacity = sizeof board_text - 1U;
+}
+
+/* Many edits in one batch, in a mixed order. */
+static void test_many(void)
+{
+    enum { COUNT = 4000 };
+    static char body[BOARD_CAP];
+    static char uuids[COUNT][CP_OBJECT_UUID_CAP];
+    static CpBoardOp edits[COUNT];
+    size_t len = 0U;
+    for (size_t i = 0U; i < (size_t)COUNT; ++i) {
+        (void)snprintf(uuids[i], sizeof uuids[i], "77777777-0000-4000-8000-%012lu",
+                       (unsigned long)i);
+        len += (size_t)snprintf(body + len, sizeof body - len,
+            "\t(segment\n\t\t(start %lu 1)\n\t\t(end %lu 2)\n\t\t(width 0.2)\n\t\t(layer \"F.Cu\")\n"
+            "\t\t(net \"\")\n\t\t(uuid \"%s\")\n\t)\n",
+            (unsigned long)(i % 100U), (unsigned long)(i % 90U), uuids[i]);
+    }
+    if (!open_body("", body)) {
+        return;
+    }
+    for (size_t i = 0U; i < (size_t)COUNT; ++i) {
+        size_t pick = (i * 1237U) % (size_t)COUNT;
+        edits[i] = move_by(uuids[pick], (int32_t)(i % 7U) * 1111111, 123);
+        if (i % 5U == 0U) {
+            edits[i] = edit_of(CP_EDIT_DELETE, uuids[pick]);
+        } else if (i % 5U == 1U) {
+            edits[i] = size_edit(CP_EDIT_SET_WIDTH, uuids[pick], 123456, 0);
+        }
+    }
+    if (apply(edits, (size_t)COUNT, "many edits")) {
+        check(batch.count == (size_t)COUNT, "each object changes one time");
+        undo();
+    }
+}
+
+/* A copy of a changed board. The list of changes must explain every difference
+ * to the source file. */
+static void test_copy(const char *work)
+{
+    char source[CP_PATH_CAP];
+    char copy[CP_PATH_CAP];
+    char out[CP_PATH_CAP];
+    (void)snprintf(source, sizeof source, "%s/batch-source.kicad_pcb", work);
+    (void)snprintf(copy, sizeof copy, "%s/batch-copy.kicad_pcb", work);
+    (void)remove(copy);
+    if (!open_body("", small_board)) {
+        return;
+    }
+    FILE *file = fopen(source, "wb");
+    bool wrote = (bool)(file != NULL && fwrite(board.data, 1U, board.len, file) == board.len
+                        && fclose(file) == 0);
+    check(wrote, "write the source of the copy");
+    make_specs();
+    CpBoardOp edits[4] = {move_by(NEW "20", MM, 0), creates[0],
+                          edit_of(CP_EDIT_DELETE, NEW "31"),
+                          size_edit(CP_EDIT_SET_WIDTH, NEW "30", MM, 0)};
+    CpBoardCopyRequest request = {source, copy, &board, board.hash, {0U, 0U, 0U}};
+    if (!apply(edits, 4U, "edit the board before its copy")) {
+        return;
+    }
+    check(batch.count == 5U, "the group of the via is a change too");
+    check(!cp_board_copy_write_batch(&request, batch.changes, batch.count - 1U, out, &error)
+              && cp_text_is(error.reason, "source_changed"),
+          "a change that is not in the list is refused");
+    check(cp_board_copy_write_batch(&request, batch.changes, batch.count, out, &error),
+          "write the copy");
+    file = fopen(copy, "rb");
+    size_t len = file == NULL ? 0U : fread(expected, 1U, sizeof expected, file);
+    check(file != NULL && fclose(file) == 0 && len == board.len
+              && memcmp(expected, board.data, len) == 0, "the copy has the bytes of the board");
+    check(!cp_board_copy_write_batch(&request, batch.changes, batch.count, out, &error)
+              && cp_text_is(error.reason, "destination_exists"), "a copy is never replaced");
+    (void)remove(copy);
+    request.source_hash++;
+    check(!cp_board_copy_write_batch(&request, batch.changes, batch.count, out, &error)
+              && cp_text_is(error.reason, "source_changed"), "another source is refused");
+}
+
+int main(int argc, char **argv)
+{
+    char boards[CP_PATH_CAP];
+    if (argc != 3) {
+        printf("usage: copperline-board-batch-tests <boards-directory> <work-directory>\n");
+        return 2;
+    }
+    (void)snprintf(boards, sizeof boards, "%s/kicad-10/current", argv[1]);
+    cp_board_batch_init(&batch, memory, sizeof memory);
+    test_track(boards);
+    test_every_object(boards);
+    test_return(boards);
+    test_create(boards, true);
+    test_create(boards, false);
+    test_chain();
+    test_setters();
+    test_refusals();
+    test_changed_board();
+    test_locks();
+    test_replace();
+    test_upright();
+    test_limits();
+    test_crlf(boards);
+    test_capacity();
+    test_many();
+    test_copy(argv[2]);
+    printf("%d failures\n", failures);
+    return failures == 0 ? 0 : 1;
+}

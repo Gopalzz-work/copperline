@@ -5,7 +5,7 @@
 static const char *const names[CP_NAME_COUNT] = {
     "", "angle", "arc", "at", "attr", "back", "back_post_machining", "backdrill",
     "barcode", "border", "center", "chamfer", "chamfer_ratio", "clearance",
-    "component_classes", "data", "descr", "dimension", "drill", "effects",
+    "component_classes", "covering", "data", "descr", "dimension", "drill", "effects",
     "embedded_files", "embedded_fonts", "end", "fill", "filled_polygon", "font",
     "footprint", "fp_arc", "fp_circle", "fp_curve", "fp_line", "fp_poly", "fp_rect",
     "fp_text", "fp_text_box", "front", "front_post_machining", "generated", "generator",
@@ -13,14 +13,14 @@ static const char *const names[CP_NAME_COUNT] = {
     "gr_rect", "gr_text", "gr_text_box", "group", "hatch", "hide", "image", "justify",
     "keep_end_layers", "layer", "layers", "locked", "members", "mid", "model", "module",
     "name", "net", "offset", "pad", "pad_to_mask_clearance", "pad_to_paste_clearance",
-    "padstack", "path", "pinfunction", "pintype", "placed", "point", "polygon",
-    "primitives", "property", "pts", "radius", "rect_delta", "remove_unused_layers",
-    "render_cache", "roundrect_rratio", "segment", "setup", "sheetfile", "sheetname",
-    "size", "solder_mask_margin", "solder_mask_min_width", "solder_paste_margin",
-    "solder_paste_margin_ratio", "stackup", "start", "stroke", "table", "tags",
-    "target", "tenting", "tertiary_drill", "tstamp", "units", "unlocked", "uuid",
-    "variant", "version", "via", "width", "xy", "zone", "zone_connect",
-    "zone_layer_connections"
+    "padstack", "path", "pinfunction", "pintype", "placed", "plugging", "point",
+    "polygon", "primitives", "property", "pts", "radius", "rect_delta",
+    "remove_unused_layers", "render_cache", "roundrect_rratio", "segment", "setup",
+    "sheetfile", "sheetname", "size", "solder_mask_margin", "solder_mask_min_width",
+    "solder_paste_margin", "solder_paste_margin_ratio", "stackup", "start", "stroke",
+    "table", "tags", "target", "tenting", "tertiary_drill", "tstamp", "units",
+    "unlocked", "uuid", "variant", "version", "via", "width", "xy", "zone",
+    "zone_connect", "zone_layer_connections"
 };
 
 /* Compare a part of a text with a terminated name. */

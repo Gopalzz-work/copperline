@@ -350,7 +350,7 @@ static bool mirror_sides(Mover *mover)
     CpObjectText part = cp_object_part(mover->in, list);
     if (!cp_object_child_value(part, CP_NAME_FRONT, 0U, &front)
         || !cp_object_child_value(part, CP_NAME_BACK, 0U, &back) || front.start > back.start) {
-        return refuse(mover->error, "The pad does not name the tenting of both sides.");
+        return refuse(mover->error, "The pad or via does not name both sides of its tenting, covering or plugging.");
     }
     copy_to(mover, list.start + front.start);
     cp_object_add(mover->out, part.data, back.start, back.end);
@@ -601,9 +601,10 @@ static bool enter_cache(Mover *mover)
     return true;
 }
 
-/* The relative angle of a text box. */
+/* The relative angle of a text box. KiCad does not write an angle of 0. */
 static bool move_box_angle(Mover *mover)
 {
+    CpObjectSpan list = {mover->walk.token.start, mover->walk.token.start};
     CpObjectName parent = mover->walk.names[mover->walk.depth - 1U];
     int64_t angle = 0;
     int64_t after = 0;
@@ -615,10 +616,17 @@ static bool move_box_angle(Mover *mover)
         return damaged(mover->error);
     }
     after = box_angle(mover, parent, angle);
-    if (after != angle) {
+    size_t end = token->start + token->len;
+    if (after == 0 && angle != 0) {
+        copy_to(mover, cp_object_with_space(mover->in.data, list).start);
+        if (!cp_walk_skip(&mover->walk)) {
+            return damaged(mover->error);
+        }
+        skip_to(mover, mover->walk.token.start + 1U);
+    } else if (after != angle) {
         copy_to(mover, token->start);
         cp_object_angle_add(mover->out, after);
-        skip_to(mover, token->start + token->len);
+        skip_to(mover, end);
     }
     return true;
 }
@@ -705,10 +713,11 @@ static bool enter_mirrored(Mover *mover, bool *handled)
     CpObjectName name = mover->walk.names[depth];
     CpObjectName parent = depth > 1U ? mover->walk.names[depth - 1U] : CP_NAME_OTHER;
     *handled = true;
-    if ((name == CP_NAME_LAYER || name == CP_NAME_LAYERS) && parent != CP_NAME_STACKUP) {
+    if ((name == CP_NAME_LAYER || name == CP_NAME_LAYERS
+         || name == CP_NAME_ZONE_LAYER_CONNECTIONS) && parent != CP_NAME_STACKUP) {
         return mirror_layers(mover);
     }
-    if (name == CP_NAME_TENTING) {
+    if (name == CP_NAME_TENTING || name == CP_NAME_COVERING || name == CP_NAME_PLUGGING) {
         return mirror_sides(mover);
     }
     if (name == CP_NAME_CHAMFER) {
@@ -821,6 +830,19 @@ static bool check_footprint(CpObjectText object, const CpObjectMotion *motion,
     return damaged(error);
 }
 
+/* The via differs from one side to the other in more than its layers. */
+static bool has_own_sides(CpObjectText via)
+{
+    static const CpObjectName lists[] = {CP_NAME_PADSTACK, CP_NAME_BACKDRILL,
+        CP_NAME_TERTIARY_DRILL, CP_NAME_FRONT_POST_MACHINING, CP_NAME_BACK_POST_MACHINING};
+    CpObjectSpan span;
+    bool found = false;
+    for (size_t i = 0U; i < sizeof lists / sizeof lists[0]; ++i) {
+        found = (bool)(found || cp_object_child(via, lists[i], 0U, &span));
+    }
+    return found;
+}
+
 static bool check_turn(CpObjectText object, CpObjectName type,
                        const CpObjectMotion *motion, CpError *error)
 {
@@ -847,8 +869,11 @@ static bool check_turn(CpObjectText object, CpObjectName type,
     case CP_NAME_FP_TEXT:
     case CP_NAME_PROPERTY:
         return true;
-    case CP_NAME_VIA:
     case CP_NAME_ZONE:
+        return true;
+    case CP_NAME_VIA:
+        return !motion->mirror || !has_own_sides(object) ? true
+            : refuse(error, "The via has a pad stack, or a drill or machining from one side. Copperline cannot flip it.");
     case CP_NAME_BARCODE:
     case CP_NAME_TARGET:
     case CP_NAME_POINT:
