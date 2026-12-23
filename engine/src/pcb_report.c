@@ -494,6 +494,7 @@ static void write_not_checked(CpJsonWriter *w)
         {"operating_cases", "An operating case that the rail model does not state. The member cases gives the stated cases."},
         {"zones", "The width of zones, necks and thermal spokes. The width rule of KiCad examines tracks only."},
         {"zone_fills", "The distance between two zones whose fill is old. KiCad examines the stored fill and does not report the clearance between two zones. Fill all zones again before each design rule check."},
+        {"effective_classes", "The class that KiCad gives to each net. Copperline reads the sheets with its own reader. After a person or a program changes a sheet outside KiCad, compare the classes in the netlist of KiCad with nets."},
         {"local_clearances", "A pad or a footprint with its own clearance. KiCad uses that value in place of the clearance rule, and it shows no violation. The creepage rule still applies."},
         {"pads_without_class", "The distance to a pad without a net or with a net outside the circuit, such as an unused pin. Only the limits of the process apply there."},
         {"copper_graphics", "Copper lines, shapes and text that are not tracks or zones. Their width is not examined. Without a net they have the clearance of the process only, and they can make a creepage path shorter."},

@@ -121,7 +121,7 @@ while(index LESS count)
   list(APPEND open "${code}")
   math(EXPR index "${index}+1")
 endwhile()
-foreach(code IN ITEMS operating_cases zones zone_fills local_clearances pads_without_class
+foreach(code IN ITEMS operating_cases zones zone_fills effective_classes local_clearances pads_without_class
     copper_graphics creepage_between_sides narrow_slots signal_numbers part_values
     pulsed_current missing_obligations)
   if(NOT code IN_LIST open)
@@ -279,6 +279,11 @@ refuse_project("comment before a name" comment_in_sheet ${sheet}
   "(label \"FB\"" "(label \"FB\" (property\n# note\n\"Netclass\" \"POWER\")")
 refuse_project("label in a comment" comment_in_sheet ${sheet}
   "(label \"FB\"" "\n #(label \"FB\"")
+# KiCad loads the first file of a child sheet.
+foreach(field IN ITEMS "Sheetfile" "Sheet file" "Sheetname" "Netclass" "Note")
+  refuse_project("child sheet with ${field}" unsupported_sheet_field ${sheet}
+    "(property \"Sheetfile\"" "(property \"${field}\" \"other.kicad_sch\" (at 0 0 0)) (property \"Sheetfile\"")
+endforeach()
 refuse_project("field of a child sheet" net_class_in_sheet sense.kicad_sch
   "(hierarchical_label \"" "(hierarchical_label (property private\n\"Netclass\" \"POWER\") \"")
 refuse_project("letter case" unsupported_net_name ${sheet} "(label \"DATA+\""
@@ -481,7 +486,7 @@ endforeach()
 
 cp_snapshot("${input}" after)
 cp_assert_eq("${after}" "${before}" "the command changed its input")
-if(command_count LESS 65)
+if(command_count LESS 70)
   cp_fail("only ${command_count} commands ran")
 endif()
 message(STATUS "PASS installed_constraints (${command_count} commands)")

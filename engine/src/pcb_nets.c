@@ -133,7 +133,10 @@ static bool class_field(const Token *t)
 typedef struct {
     Token token;
     size_t depth;
-    size_t label; /* The depth of the open label, or 0. */
+    size_t owner; /* The depth of the open label or child sheet, or 0. */
+    bool sheet;   /* The owner is a child sheet. */
+    bool named;   /* The child sheet has its name. */
+    bool filed;   /* The child sheet has its file. */
     bool open;    /* The token before this one is an open bracket. */
     bool name;    /* The next token is the name of a field. */
 } Scan;
@@ -149,39 +152,66 @@ static bool is_label(const Token *t)
     return found;
 }
 
-/* KiCad knows the class field of a label by its name in each of its languages.
- * Thus a label can have only the field that KiCad adds for the sheet numbers. */
-static bool label_field(const Token *t)
+static bool field_is(const Token *t, const char *word)
 {
-    static const char word[] = "Intersheetrefs";
-    return (bool)(t->count == sizeof word - 1U
-        && memcmp(t->text + t->start, word, sizeof word - 1U) == 0);
+    const size_t length = strlen(word);
+    return (bool)(t->count == length
+        && memcmp(t->text + t->start, word, length) == 0);
+}
+
+/* KiCad uses the first field with the file of a child sheet, and it knows more
+ * names for it. Thus each of the two necessary fields can occur one time. */
+static bool sheet_field(Scan *s)
+{
+    const Token *t = &s->token;
+    if (field_is(t, "Sheetname") && !s->named) {
+        s->named = true;
+        return true;
+    }
+    if (field_is(t, "Sheetfile") && !s->filed) {
+        s->filed = true;
+        return true;
+    }
+    return false;
 }
 
 /* The name of a field is after the word property, and KiCad can write the word
- * private between them. True if this field can give a class. */
-static bool scan_field(Scan *s)
+ * private between them. KiCad knows the class field of a label by its name in
+ * each of its languages, so a label can have only the field that KiCad adds for
+ * the sheet numbers. The result is the reason for a refusal, or NULL. */
+static const char *scan_field(Scan *s)
 {
     const Token *t = &s->token;
     const bool skip = (bool)(s->name && token_is(t, "private"));
     const bool field = (bool)(s->name && !skip);
     s->name = (bool)(skip || (s->open && token_is(t, "property")));
-    return (bool)(field
-        && (class_field(t) || (s->label != 0U && !label_field(t))));
+    if (!field) {
+        return NULL;
+    }
+    if (s->owner != 0U && s->sheet) {
+        return sheet_field(s) ? NULL : "unsupported_sheet_field";
+    }
+    const bool good = s->owner != 0U
+        ? field_is(t, "Intersheetrefs") : (bool)!class_field(t);
+    return good ? NULL : "net_class_in_sheet";
 }
 
 static void scan_depth(Scan *s)
 {
     const Token *t = &s->token;
-    if (s->open && s->label == 0U && is_label(t)) {
-        s->label = s->depth;
+    const bool sheet = token_is(t, "sheet");
+    if (s->open && s->owner == 0U && (sheet || is_label(t))) {
+        s->owner = s->depth;
+        s->sheet = sheet;
+        s->named = false;
+        s->filed = false;
     }
     s->open = token_is(t, "(");
     if (s->open) {
         s->depth++;
     }
     if (token_is(t, ")") && s->depth > 0U) {
-        s->label = s->depth == s->label ? 0U : s->label;
+        s->owner = s->depth == s->owner ? 0U : s->owner;
         s->depth--;
     }
 }
@@ -196,15 +226,17 @@ static bool read_sheet(void *context, const char *name, char *text, size_t cap,
     if (!read_text(f, name, text, cap, length)) {
         return false;
     }
-    Scan s = {{text, *length, 0U, 0U, 0U, false}, 0U, 0U, false, false};
+    Scan s = {{text, *length, 0U, 0U, 0U, false}, 0U, 0U,
+              false, false, false, false, false};
     for (size_t i = 0U; i < *length && next_token(&s.token); ++i) {
         if (!s.token.quoted && text[s.token.start] == '#') {
             return refuse(f, "comment_in_sheet", name,
                 "The sheet has a comment line, which KiCad does not read. Save the sheet in KiCad to remove it.");
         }
-        if (scan_field(&s)) {
-            return refuse(f, "net_class_in_sheet", name,
-                "A field of the sheet can give a net class. Only the constraint model can give the class of a net. Remove the fields of the labels.");
+        const char *reason = scan_field(&s);
+        if (reason != NULL) {
+            return refuse(f, reason, name,
+                "A label or a child sheet has a field that can give a net class or another file. Only the constraint model can give the class of a net. Remove this field.");
         }
         scan_depth(&s);
     }
