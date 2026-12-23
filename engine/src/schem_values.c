@@ -174,14 +174,14 @@ static void drop_noise(CpAmount *a)
     if (a->count < (size_t)DOUBLE_DIGITS) {
         return;
     }
-    CpAmount near = shorten(a);
-    if (!settle(&near)) {
+    CpAmount shorter = shorten(a);
+    if (!settle(&shorter)) {
         return;
     }
     uint64_t left = double_bits(a);
-    uint64_t right = double_bits(&near);
+    uint64_t right = double_bits(&shorter);
     if ((left > right ? left - right : right - left) <= 1U) {
-        *a = near;
+        *a = shorter;
     }
 }
 
