@@ -541,6 +541,36 @@ static void test_next(void)
     check((bool)!cp_eval_next(&eval, next, 16U), "next", "too small");
 }
 
+/* The units of one part can be on two sheets, and need the same decision. */
+static void test_next_units(void)
+{
+    static const char *const files[] = {"a.kicad_sch", "b.kicad_sch"};
+    static const char *const ids[] = {"0123456789abcde0", "0123456789abcde1"};
+    char next[1024];
+    eval.state = CP_EVAL_RECONCILE;
+    eval.items.count = 2U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpMergeItem *item = &eval.items.items[i];
+        cp_zero_bytes(item, sizeof *item);
+        item->source = CP_MERGE_CONFLICT;
+        (void)cp_copy(item->id, sizeof item->id, ids[i]);
+        (void)cp_copy(item->file, sizeof item->file, files[i]);
+        (void)cp_copy(item->reference, sizeof item->reference, "U1");
+        (void)cp_copy(item->attribute, sizeof item->attribute, "Value");
+    }
+    eval.items.items[0].decision = CP_MERGE_TAKE;
+    check((bool)(cp_eval_next(&eval, next, sizeof next)
+                 && cp_text_is(next, "copperline eval '/a b/$c' --baseline /base"
+                        " --proposed /new --scope bias.kicad_sch:R1"
+                        " --take 0123456789abcde1")), "next, units", next);
+    (void)cp_copy(eval.items.items[1].attribute,
+                  sizeof eval.items.items[1].attribute, "Footprint");
+    check((bool)(cp_eval_next(&eval, next, sizeof next)
+                 && cp_text_is(next, "copperline eval '/a b/$c' --baseline /base"
+                        " --proposed /new --scope bias.kicad_sch:R1"
+                        " --keep 0123456789abcde1")), "next, attribute", next);
+}
+
 /* A change that the plan cannot state has no member. */
 static void test_members(void)
 {
@@ -566,6 +596,7 @@ int main(void)
     test_parts();
     test_findings();
     test_next();
+    test_next_units();
     test_members();
     if (failures > 0) {
         return 1;

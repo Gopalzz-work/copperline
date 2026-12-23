@@ -689,7 +689,7 @@ bool cp_eval_has_two_decisions(const CpEval *e, const CpDifference *d)
     for (size_t i = 0U; i < e->items.count; ++i) {
         const CpMergeItem *item = &e->items.items[i];
         found[item->decision] = (bool)(found[item->decision]
-            || (item->attribute[0] != '\0' && is_replacement(item, &place)));
+            || (item->attribute[0] != '\0' && explains(item, &place)));
     }
     return (bool)(found[CP_MERGE_KEEP] && found[CP_MERGE_TAKE]);
 }

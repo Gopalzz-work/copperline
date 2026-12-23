@@ -77,6 +77,9 @@ static void add_block(CpText *t, const CpEval *e)
 {
     if (cp_text_is(e->block_reason, "connection_conflict")) {
         cp_text_add(t, "The person and the proposal both changed connections, and the result does not have both changes. Nothing can be applied. Correct the wires in KiCad.");
+        if (cp_eval_adds_place(e)) {
+            cp_text_add(t, " If one side added a place of a sheet, and the other side changed connections in this sheet, make the proposal again from the current project, and use the current project as the baseline.");
+        }
     } else if (cp_text_is(e->block_reason, "merge_breaks_connections")) {
         cp_text_add(t, "The merged sheet would not have the correct connections, for example because a part was moved away from its wires. Nothing can be applied.");
     } else if (cp_text_is(e->block_reason, "unexpected_change")) {

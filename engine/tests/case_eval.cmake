@@ -1261,7 +1261,59 @@ foreach(place_of IN ITEMS new project)
   keep_all(keep)
   evaluate("${label}, kept" 0 ready_for_confirmation ${from_plan} --scope all
     ${keep})
+  # Two parts with one reference beside a new place. The report must also name
+  # a new part of the sheet as a possible cause.
+  add_part(project 1)
+  add_part(new 2)
+  answer_part(current 1)
+  answer_part(proposed 2)
+  no_preview("${label}, one reference" 3 duplicate_reference ${from_plan}
+    --scope all)
+  cp_json_assert_match("${out}" "added a place of this sheet.*R5" "${label}"
+    error message)
+  cp_json_assert_match("${out}" "Make the proposal again" "${label}" error
+    recovery)
 endforeach()
+# A connection that the person changed is not at the new place.
+start()
+one_place(before baseline)
+one_place(project current)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+answer_of(proposed)
+set(ground "      <node ref=\"R202\" pin=\"2\" pintype=\"passive\"/>\n")
+set(output "      <node ref=\"U1\" pin=\"1\" pintype=\"output\"/>\n")
+foreach(side IN ITEMS current merged)
+  answer_of(${side} "${ground}" " " "${output}" "${output}${ground}")
+endforeach()
+string(REPLACE "R202" "R302" ground "${ground}")
+answer_of(merged "${ground}" " " "${output}" "${output}${ground}")
+evaluate("new place and moved pin" 3 blocked ${from_plan} --scope all)
+cp_json_assert_eq("${out}" "connection_conflict" "new place" blocked_by)
+cp_json_assert_match("${out}" "make the proposal again from the current"
+  "new place" summary)
+
+# The proposal removes a place with a value from the settings. The next command
+# also keeps the references of this place.
+start()
+one_place(new proposed)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+answer_of(baseline)
+answer_of(current)
+answer_value(current R201 33k)
+answer_value(current R301 33k)
+file(COPY_FILE "${base}/stub/bin/answers/proposed-netlist.xml"
+  "${base}/stub/bin/answers/merged-netlist.xml")
+file(COPY_FILE "${base}/stub/bin/answers/proposed-rules.json"
+  "${base}/stub/bin/answers/merged-rules.json")
+answer_value(merged R201 33k)
+evaluate("removed place" 3 needs_reconciliation ${from_plan} --scope all)
+string(JSON next GET "${out}" next)
+string(REGEX REPLACE "^.* --scope all " "" keeps "${next}")
+string(REPLACE " " ";" keeps "${keeps}")
+file(COPY_FILE "${base}/stub/bin/answers/current-netlist.xml"
+  "${base}/stub/bin/answers/merged-netlist.xml")
+file(REMOVE "${base}/stub/bin/answers/merged-rules.json")
+evaluate("removed place, kept" 0 no_change ${from_plan} --scope all ${keeps})
 
 # Each side changes only connections. The proposal removes the first pins of a
 # net, and the net has only a pin that the person put there. It is not clear if
@@ -1427,6 +1479,32 @@ foreach(added IN ITEMS none current proposed)
     --take "${one}")
   cp_json_assert_match("${out}" "--take ${one}.* --take ${other}" "${label}"
     next)
+endforeach()
+foreach(side IN ITEMS both current)
+  start()
+  answer_of(current "<value>LM358DR</value>" "<value>LM358B</value>")
+  answer_of(merged "<value>LM358DR</value>" "<value>LM358B</value>")
+  file(READ "${source}/project/dual-follower.kicad_sch" sheet)
+  string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM358B\"" text
+    "${sheet}")
+  cp_write_text("${project}/dual-follower.kicad_sch" "${text}")
+  if(side STREQUAL "both")
+    answer_of(proposed "<value>LM358DR</value>" "<value>LM2904DR</value>")
+    string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM2904DR\"" text
+      "${sheet}")
+    cp_write_text("${base}/new/dual-follower.kicad_sch" "${text}")
+  else()
+    propose(22k)
+    merged_value(22k proposed)
+    answer_of(merged "<value>LM358DR</value>" "<value>LM358B</value>")
+  endif()
+  evaluate("unit values of ${side}" 3 needs_reconciliation ${from_plan}
+    --scope all)
+  keep_all(keep)
+  list(GET keep 1 one)
+  list(GET keep 3 other)
+  no_preview("unit values of ${side}, two decisions" 2 invalid_decision
+    ${from_plan} --scope all --keep "${one}" --take "${other}")
 endforeach()
 
 # A sheet can be in a directory with a name of a backup. It is a design file.

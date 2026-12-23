@@ -22,6 +22,18 @@ static CpCheckSide *side_of(CpEval *e, CpEvalRevisionId id)
 static const char *const side_names[CP_REV_COUNT] = {"baseline", "current",
                                                      "proposed", "merged"};
 
+bool cp_eval_adds_place(const CpEval *e)
+{
+    for (size_t i = 0U; e != NULL && i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (item->class_of == CP_MERGE_SHEET && item->attribute[0] == '\0'
+            && item->baseline[0] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A check does not know the revision. The merged project can have a reference
  * two times although the other three projects are correct. */
 static void name_side(CpEval *e, CpEvalRevisionId id)
@@ -30,9 +42,13 @@ static void name_side(CpEval *e, CpEvalRevisionId id)
     cp_text_init(&text, e->error.message, sizeof e->error.message);
     if (id == CP_REV_MERGED
         && cp_text_is(e->error.reason, "duplicate_reference")) {
-        cp_text_add(&text, "The person and the proposal gave the same reference to different parts. ");
-        (void)cp_copy(e->error.recovery, sizeof e->error.recovery,
-            "Change the reference of this part in the current project in KiCad, or use another one in the plan. Then make a new preview.");
+        const bool place = cp_eval_adds_place(e);
+        cp_text_add(&text, place
+            ? "The person and the proposal gave the same reference to different parts, or one of them added this part to a sheet and the other one added a place of this sheet. "
+            : "The person and the proposal gave the same reference to different parts. ");
+        (void)cp_copy(e->error.recovery, sizeof e->error.recovery, place
+            ? "Make the proposal again from the current project, and use the current project as the baseline."
+            : "Change the reference of this part in the current project in KiCad, or use another one in the plan. Then make a new preview.");
     } else {
         cp_text_add(&text, "In the ");
         cp_text_add(&text, side_names[id]);

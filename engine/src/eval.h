@@ -406,8 +406,9 @@ bool cp_eval_is_shown(const CpEval *e, const CpDifference *item);
 const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
                                             const CpDifference *item,
                                             size_t from);
-/* True when units of this part have different decisions about one text that a
- * setting changed. */
+/* True when one side adds a sheet symbol. */
+bool cp_eval_adds_place(const CpEval *e);
+/* True when units of this part have different decisions about one text. */
 bool cp_eval_has_two_decisions(const CpEval *e, const CpDifference *item);
 /* True when this link is about a value that the proposal removes. */
 bool cp_eval_removes_value(const CpEval *e, size_t link);
