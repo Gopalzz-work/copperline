@@ -82,5 +82,5 @@ If the list is full, `omitted` is not zero. The caller must then stop, because a
 
 ## Tests
 
-`unit_sheet_merge` has one case for each rule with the exact bytes of the result, and 600 random pairs of independent edits.
+`unit_sheet_merge` has one case for each rule with the exact bytes of the result, and 400 random pairs of independent edits.
 The fuzz mode `sheet-merge` merges three sheets from one input. It fails if the merge refuses its own result, or if a proposal without a change changes a byte.

@@ -513,9 +513,12 @@ static void reset(CpMergeWork *work, const char *file, CpMergeChoices *choices,
     work->choices = choices;
     work->list = list;
     work->expected = cp_merge_weigh(&work->current);
-    cp_zero_bytes(work->needed, sizeof work->needed);
-    cp_zero_bytes(work->used, sizeof work->used);
-    cp_zero_bytes(work->taken, sizeof work->taken);
+    cp_zero_bytes(work->needed,
+                  work->proposed.object_count * sizeof work->needed[0]);
+    cp_zero_bytes(work->used,
+                  work->current.object_count * sizeof work->used[0]);
+    cp_zero_bytes(work->taken,
+                  work->current.object_count * sizeof work->taken[0]);
 }
 
 /* Read the result again. Its statements must be those of the plan. */
