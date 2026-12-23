@@ -1,0 +1,65 @@
+#ifndef COPPERLINE_REVIEW_INTERNAL_H
+#define COPPERLINE_REVIEW_INTERNAL_H
+
+#include "json_tree.h"
+#include "review.h"
+
+/* The steps of cp_review_read. See docs/review.md. */
+enum {
+    CP_REVIEW_MAX_BYTES = CP_JSON_TREE_MAX_BYTES,
+    /* The inputs that always exist, in this order. */
+    CP_REVIEW_IN_REQUIREMENTS = 0,
+    CP_REVIEW_IN_DESIGN = 1,
+    CP_REVIEW_IN_TOOLCHAIN = 2,
+    CP_REVIEW_IN_COUNT = 3,
+    CP_REVIEW_LIMITS_CAP = 96
+};
+
+/* The members of a review file that are not in CpReview. A result uses the
+ * members of a row that come from the file, and original is its outcome. */
+typedef struct {
+    char project[CP_NAME_CAP];
+    CpReviewRow results[CP_REVIEW_MAX_ROWS];
+    size_t result_count;
+} CpReviewFile;
+
+/* Set an input error. name is NULL, or the thing that the message is about. */
+bool cp_review_refuse(CpError *error, const char *reason, const char *message,
+                      const char *name);
+
+/* Read the text of a review file. This opens no other file. */
+bool cp_review_parse(const char *text, size_t length, CpReview *review,
+                     CpReviewFile *file, CpError *error);
+/* Read only the name of the project, or an empty text when there is none. The
+ * other members are not checked. False for text that is not valid JSON. */
+bool cp_review_parse_project(const char *text, size_t length,
+                             char out[CP_NAME_CAP]);
+
+/* The canonical path of a file of the review. missing is set, and there is no
+ * error, when nothing has this name. */
+bool cp_review_resolve(const CpReview *review, const char *path,
+                       char out[CP_PATH_CAP], bool *missing, CpError *error);
+
+/* Make each row with its state from the evidence and its digest. */
+bool cp_review_make_rows(CpReview *review, const CpReviewFile *file);
+/* The limits of a requirement, for example "4.75..5.25 V". */
+bool cp_review_limits_text(const CpRequirement *requirement,
+                           char out[CP_REVIEW_LIMITS_CAP]);
+bool cp_review_row_uses(const CpReviewRow *row, size_t input);
+/* True when a result recorded another hash for this input. */
+bool cp_review_use_is_stale(const CpReview *review, const CpReviewUse *use);
+
+/* Add the last item, and calculate the manifest and the digest of each item. */
+void cp_review_make_digests(CpReview *review);
+/* Apply the history to the rows and items. */
+void cp_review_apply(CpReview *review);
+/* Why this waiver does not apply to the row, or NULL when it applies. */
+const char *cp_review_waiver_problem(const CpReview *review,
+                                     const CpReviewRow *row,
+                                     const CpDecisionEntry *entry);
+/* True when a mandatory requirement has a method for the schematic stage. */
+bool cp_review_has_gate(const CpReview *review);
+/* One sentence about the authority of this revision. */
+void cp_review_summary(const CpReview *review, char out[CP_SUMMARY_CAP]);
+
+#endif

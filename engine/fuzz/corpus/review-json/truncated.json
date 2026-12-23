@@ -1,0 +1,38 @@
+{
+  "schema": "copperline.review.v1",
+  "project": "amp",
+  "requirements": "requirements.json",
+  "inputs": [
+    {
+      "id": "part-u1",
+      "kind": "part",
+      "path": "parts/u1.json"
+    },
+    {
+      "id": "model-u1",
+      "kind": "model",
+      "path": "models/u1.lib"
+    }
+  ],
+  "results": [
+    {
+      "requirement": "PWR-1",
+      "case": "nominal",
+      "method": "ngspice:dc-load",
+      "measured": {
+        "value": "5.01",
+        "unit": "V"
+      },
+      "tool": "ngspice 42",
+      "evidence": {
+        "path": "evidence/nominal.json",
+        "sha256": "981bb7eda2b96e093b38dca12b505ec37402ced15d2117bb519960eecb817294"
+      },
+      "inputs": [
+        {
+          "id": "design",
+          "sha256": "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+        },
+        {
+          "id": "model-u1",
+          "sha256": "1e4da40db7acf584126fc2842fb5

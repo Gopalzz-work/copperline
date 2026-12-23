@@ -141,6 +141,7 @@ jobs:
             project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             decision_record.c decision_log.c \
+            review.c review_input.c review_rows.c review_items.c review_find.c review_report.c review_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
@@ -195,7 +196,8 @@ jobs:
             unit_project_tx unit_tx_faults installed_tx \
             unit_kicad_readers unit_sheet_merge \
             unit_upgrade installed_upgrade \
-            unit_decision unit_decision_faults; do
+            unit_decision unit_decision_faults \
+            unit_review installed_review; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

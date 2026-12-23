@@ -1,0 +1,110 @@
+{
+  "schema": "copperline.review.v1",
+  "project": "amp",
+  "requirements": "requirements.json",
+  "inputs": [
+    {
+      "id": "part-u1",
+      "kind": "part",
+      "path": "parts/u1.json"
+    },
+    {
+      "id": "model-u1",
+      "kind": "model",
+      "path": "models/u1.lib"
+    }
+  ],
+  "results": [
+    {
+      "requirement": "PWR-1",
+      "case": "nominal",
+      "method": "ngspice:dc-load",
+      "measured": {
+        "value": "5.01",
+        "unit": "V"
+      },
+      "tool": "ngspice 42",
+      "evidence": {
+        "path": "evidence/nominal.json",
+        "sha256": "981bb7eda2b96e093b38dca12b505ec37402ced15d2117bb519960eecb817294"
+      },
+      "inputs": [
+        {
+          "id": "design",
+          "sha256": "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+        },
+        {
+          "id": "model-u1",
+          "sha256": "1e4da40db7acf584126fc2842fb5058bc342a42a99a815776eb798880b3006e5"
+        },
+        {
+          "id": "toolchain",
+          "sha256": "e874afa6636851499ccfd37fce608aa6b5e40576524438946b08828150fa1a15"
+        }
+      ]
+    },
+    {
+      "requirement": "PWR-1",
+      "case": "worst_case",
+      "method": "ngspice:dc-load",
+      "measured": {
+        "value": "5.31",
+        "unit": "V"
+      },
+      "tool": "ngspice 42",
+      "evidence": {
+        "path": "evidence/worst.json",
+        "sha256": "9dafe0f94e130c780f9617db6434a85ae455d3f404d26f4c13b900074e8d2e98"
+      },
+      "inputs": [
+        {
+          "id": "design",
+          "sha256": "75c7887b706aa3c58a97dea412210c4cdf5bd0921aa886f0ca40b6c35e1f3e1c"
+        },
+        {
+          "id": "model-u1",
+          "sha256": "1e4da40db7acf584126fc2842fb5058bc342a42a99a815776eb798880b3006e5"
+        }
+      ]
+    },
+    {
+      "requirement": "POL-1",
+      "case": "nominal",
+      "method": "review:polarity",
+      "outcome": "pass",
+      "reason": "The connector has a key.",
+      "evidence": {
+        "path": "evidence/polarity.txt",
+        "sha256": "ba613f80a8ed0da74a2e70cf99cb7bbc6ea68e4732135092687b70524d63ef6e"
+      },
+      "inputs": [
+        {
+          "id": "part-u1",
+          "sha256": "36f10f14e5025c7f696a47e68b59a416c1cce4a93e26d93294f4cd8a61fd4bbe"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "part-u1",
+      "title": "Use this regulator",
+      "risk": "No second source",
+      "inputs": [
+        "part-u1"
+      ],
+      "after": []
+    },
+    {
+      "id": "power-stage",
+      "title": "Accept the power stage",
+      "risk": "The model is not from the manufacturer",
+      "inputs": [
+        "model-u1"
+      ],
+      "after": [
+        "part-u1"
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@
 #include "text.h"
 #include "tx_cli.h"
 #include "upgrade_cli.h"
+#include "review_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -52,6 +53,7 @@ static bool write_usage(FILE *out)
         "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
         "       copperline mcp --root <directory>\n"
         "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
+        "       copperline review <name.review.json> [--require approved]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
@@ -63,6 +65,7 @@ static bool write_usage(FILE *out)
         "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Recovery of an interrupted change and undo of a finished change with tx.\n"
+        "Read-only requirements matrix and open decisions of a design with review.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -376,6 +379,9 @@ static int later_cli(CpContext *context, int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "tx")) {
         return cp_tx_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "review")) {
+        return cp_review_cli_run(argc, argv, stdout);
     }
 #ifdef COPPERLINE_TEST_FAULTS
     if (argc >= 2 && cp_text_is(argv[1], "tx-test-apply")) {
