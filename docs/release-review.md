@@ -20,13 +20,27 @@ The example is synthetic. Your signature says that you examined this schematic p
 1. Copy the directory `handoff\panel` to your desktop. Do not work in the package.
 2. Open `panel.kicad_pro` in the copy, and open the schematic.
 3. On the sheet `POWER`, add a text, for example "Reviewed in KiCad". Do not move a part, because a wire can stay behind. Do not change a value, a connection, or the name of a sheet or a net: the checks find that, and then the package is not complete.
-4. Save, close KiCad, and give the directory back.
+4. Save and close KiCad. Keep this copy: the next section makes a new package from it.
 
-A new package is then made from your files:
+### Make the new package
+
+An agent can do this part. It needs Ubuntu 24.04 (x86-64), for example in WSL on the same computer, and a clone of this repository that Ubuntu made. Use the revision that made the first package. The tested versions are KiCad 10.0.9, ngspice 42 and OpenModelica 1.28.
 
 ```sh
-cmake -DCLI=<copperline> -DPROJECT=<your directory> -DOUTPUT=<new-directory> -P fixtures/panel/package.cmake
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends ca-certificates curl gpg gcc cmake ninja-build ngspice
+bash .github/checks/kicad-linux.sh
+curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc | sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/openmodelica.gpg] https://build.openmodelica.org/apt noble stable" | sudo tee /etc/apt/sources.list.d/openmodelica.list
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends omc
+
+cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/engine
+cmake -DCLI=build/engine/copperline -DPROJECT=<edited-copy> -DOUTPUT=<new-directory> -P fixtures/panel/package.cmake
 ```
+
+In WSL, the desktop of Windows is `/mnt/c/Users/<user>/Desktop`. The last command stops with an error if the package is not complete, and `<new-directory>/handoff.json` has the reason. The new package is `<new-directory>/handoff`. Copy it to Windows.
 
 It has your edit, new drawings and new results, and a new manifest. A decision for the first package is not valid for it.
 
