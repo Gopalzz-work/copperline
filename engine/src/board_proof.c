@@ -107,6 +107,9 @@ static void judge_board(const CpProofInput *input, CpProofResult *result)
               input->copy->pad_stacks);
     add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "clearance",
               input->copy->text_boxes);
+    if (cp_proof_mask_range(input->rules, input->copy, &input->project)) {
+        add_problem(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "solder_mask_bridge");
+    }
     /* The copy of a filled area is not a zone for a rule condition. */
     if (cp_proof_zone_rules(input->facts, input->copy)) {
         add_problem(result, CP_PROOF_ZONE_RULES, CP_PROOF_NOT_CHECKED,
@@ -187,22 +190,13 @@ static bool has_objects(const CpProofObjects *objects, unsigned use)
     return found;
 }
 
-static bool uses_type(const CpRules *rules, const char *type)
-{
-    bool found = false;
-    for (size_t i = 0U; !found && i < rules->constraint_count; ++i) {
-        found = cp_text_is(type, cp_rules_type_name(rules->constraints[i].type));
-    }
-    return found;
-}
-
 /* A rule area can also forbid objects, and it is a zone. */
 static bool has_rule(const CpProofInput *input, const CpDrcCheck *check)
 {
     return (bool)(check == NULL || check->constraint == NULL
                   || (input->objects.zones > 0U
                       && cp_text_is(check->constraint, "disallow"))
-                  || uses_type(input->rules, check->constraint));
+                  || cp_proof_uses_type(input->rules, check->constraint));
 }
 
 /* The length of the longest cut list of all reports, or 0. */
@@ -232,7 +226,7 @@ static bool with_gap(const CpProofInput *input, const char *key)
         return false;
     }
     if (cp_text_is(key, "items_not_allowed")) {
-        return (bool)(copy->part_areas > 0U || uses_type(input->rules, "disallow"));
+        return (bool)(copy->part_areas > 0U || cp_proof_uses_type(input->rules, "disallow"));
     }
     return (bool)(cp_text_is(key, "courtyards_overlap")
                   || cp_text_is(key, "pth_inside_courtyard")

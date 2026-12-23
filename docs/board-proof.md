@@ -37,7 +37,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `microvia_size` | `not_checked` | The board has a microvia, and the microvia diameter of a net class is below the minimum of the board, or the class `Default` has none. KiCad then does not use this minimum. |
 | `pair_clearance` | `not_checked` | The board has a differential pair, and the gap of the class `Default` or of another class of the net is below the clearance of its net class. KiCad then uses the gap as the clearance. |
 | `negative_clearance` | `not_checked` | The project has a clearance below 0 to the board edge or to the silkscreen, and KiCad then does not do this check. Projects of KiCad 5 have the clearance -0.01 mm to the edge. |
-| `not_examined` | `not_checked` | The board has objects that KiCad does not examine in this check. `count` is their number. See [What KiCad does not examine](#what-kicad-does-not-examine). |
+| `not_examined` | `not_checked` | The board has objects or distances that KiCad does not examine in this check. `count` is the number of the objects. See [What KiCad does not examine](#what-kicad-does-not-examine). |
 | `unknown_check` | `not_checked` | The report has a check that is not in the list of Copperline. |
 
 `checks` puts each check of KiCad in one list:
@@ -125,7 +125,7 @@ KiCad calculates `||` before `&&`. So `X && Y || Z` is `X && (Y || Z)` for KiCad
 | `&&` and `\|\|` without brackets between them | Calculates `\|\|` first | `(X && Y) \|\| Z` |
 | A calculation with `+`, `-`, `*` or `/` | `1/2 mm` and `1/2` are 0, and `1.5 - 1mm` is below 0 | `0.5mm` |
 | `<`, `<=`, `>` or `>=` with a text in quotes | `'0.5mm'` is 0 | `0.5mm` |
-| `!` before a property without brackets | `!A.Width < 1mm` compares the result of `!A.Width` | `!(A.Width < 1mm)` |
+| `!` before a comparison without brackets | `!A.Width < 1mm` compares the result of `!A.Width` | `!(A.Width < 1mm)` |
 
 Copperline does not know which properties are lengths. KiCad accepts a comparison of a width with an angle, with a net name, or with `!= '0.5mm'`, and Copperline does not report it.
 
@@ -162,6 +162,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | --- | --- | --- |
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
 | A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
+| Copper near an opening of the solder mask, if an opening is larger than its copper and the clearance from the mask to copper is more than this difference plus the minimum width of a web | `solder_mask_bridge` | `not_examined` |
+| Silkscreen on an opening but not on the copper of its pad, if the minimum width of a web is 0 | `silk_over_copper`, also with a rule for `silk_clearance` | Not reported |
 | A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
@@ -232,7 +234,7 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 
 - The proof does not replace a check of the manufacturer's limits or a measurement of the filled copper.
 - Copperline does not change a rule condition, so a rule with a wrong name or value, which matches nothing, stays invisible.
-- The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects and for the board edge in KiCad. A clearance to copper or to the solder mask needs a custom rule.
+- The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects and for the board edge in KiCad. A clearance to copper needs a custom rule. The rule also counts for an opening of the solder mask, but KiCad measures from the opening only if the minimum width of a web is above 0.
 - The copied areas have no UUID of their own for a teardrop, so `objects` has `null` for it.
 - A board with two rules for `length`, `skew`, `via_count` or `diff_pair_uncoupled` cannot get `pass` yet, also if the rules are for different nets. Copperline cannot prove that no object matches both conditions.
 - A knockout text in a filled copper zone gives a false `hidden` violation of `shorting_items`, and a rule for `physical_clearance` that has only `A` in its condition can give a false one inside a zone. The cause is the copy of the filled area. The result is then `fail`, never a false `pass`.

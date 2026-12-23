@@ -79,6 +79,27 @@ bool cp_proof_silk_range(const CpRules *rules, const CpProofProject *project)
                   || project->silk > (silk == INT64_MIN ? edge : project->edge));
 }
 
+bool cp_proof_uses_type(const CpRules *rules, const char *type)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < rules->constraint_count; ++i) {
+        found = cp_text_is(type, cp_rules_type_name(rules->constraints[i].type));
+    }
+    return found;
+}
+
+/* KiCad looks for copper in two times the largest expansion of the solder mask,
+ * plus the width of a web, or in the clearance if this is larger. The distance
+ * that it must examine is the clearance plus the expansion of the object. */
+bool cp_proof_mask_range(const CpRules *rules, const CpProofCopyFacts *copy,
+                         const CpProofProject *project)
+{
+    const bool rule = cp_proof_uses_type(rules, "solder_mask_expansion");
+    const int64_t least = rule ? 0 : copy->mask_expansion;
+    return (bool)((rule || copy->mask_expansion > 0)
+                  && project->mask > least + copy->mask_web);
+}
+
 /* Mark the checks of one constraint type. */
 static void open_type(CpProofNeeds *needs, const char *type)
 {
@@ -138,6 +159,9 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
     }
     if (cp_proof_silk_range(rules, project)) {
         open_type(&needs, "silk_clearance");
+    }
+    if (cp_proof_mask_range(rules, copy, project)) {
+        open_type(&needs, "bridged_mask");
     }
     if (project->edge_off) {
         open_type(&needs, "edge_clearance");

@@ -692,6 +692,24 @@ elseif(PART STREQUAL "not-examined")
       expect(silk-board-0.5 not_checked "rule_order|silk_clearance|||")
     endif()
   endforeach()
+  # A track 0.25 mm from a pad with an opening that is 0.1 mm larger. KiCad looks
+  # for copper in 0.2 mm, or 0.3 mm with a web of 0.1 mm.
+  set(near "\t(segment (start 11 10) (end 11 9.125) (width 0.25) (layer \"F.Cu\") (net \"A\") ${id}80\"))\n\t(segment (start 11 9.125) (end 9 9.125) (width 0.25) (layer \"F.Cu\") (net \"A\") ${id}81\"))\n")
+  foreach(web 0 0.1)
+    make_project(mask-${web} BOARD "${near}" REPLACE "\"min_clearance\": 0.1"
+      "\"min_clearance\": 0.1, \"solder_mask_to_copper_clearance\": 0.2"
+      "\"pattern\": \"IN\"" "\"pattern\": \"none\"")
+    file(READ "${base}/mask-${web}/proof.kicad_pcb" text)
+    string(REPLACE "(pad_to_mask_clearance 0)"
+      "(pad_to_mask_clearance 0.1) (solder_mask_min_width ${web})" text "${text}")
+    file(WRITE "${base}/mask-${web}/proof.kicad_pcb" "${text}")
+    prove(mask-${web})
+    if(web EQUAL 0)
+      expect(mask-0 not_checked "not_examined|solder_mask_bridge|||")
+    else()
+      expect(mask-0.1 fail "violations|solder_mask_bridge|1||")
+    endif()
+  endforeach()
   # A length as a time. The net has no tuning profile, so its delay is 0.
   foreach(length 1mm 1ps "\"1ps + 1ps\"")
     string(MAKE_C_IDENTIFIER "${length}" suffix)

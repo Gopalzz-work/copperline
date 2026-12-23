@@ -935,7 +935,12 @@ static void test_expressions(void)
         {"A.x == '1' && A.Width > 0.5 mm", true}, {"A.f('x') > 1mm", true},
         {"A.Width > A.f('x')", true}, {"A.x == 'A < 1", false},
         /* "!" belongs to the property only. */
-        {"!A.Width < 0.5mm", false}, {"! A.x == '1'", false},
+        {"!A.Width < 0.5mm", false}, {"! A.x == '1'", false}, {"!A.x != '1'", false},
+        {"!(A.Width) < 0.5mm", false}, {"!A.f('x') == 1", false}, {"!A.Locked && A.x == '1'", true},
+        {"A.x == '1' && !A.Locked", true}, {"(!A.f('x') && A.Width > 1mm)", true},
+        {"A.Width >= ('0.5mm')", false}, {"(('0.5mm')) <= A.Width", false},
+        {"(A.Width) >= (0.5mm)", true}, {"A.f('x', 'y') > 1mm", true},
+        {"A.Width >= A.f('x')", true}, {"(A.x == '1') && (A.Width > 1mm)", true},
         {"!(A.Width < 0.5mm)", true}, {"! A.f ('x')", true}, {"A.x != '1'", true},
         {"A.x == '\xC3\xA9' && A.\xC3\xA9 > 1mm", true}, {"A.Width # 1mm", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -1409,6 +1414,51 @@ static void test_silk_range(void)
         check((problem(CP_PROOF_RULE_ORDER, "silk_clearance") == NULL) == cases[i].passed
               && (state("silk_edge_clearance") == CP_PROOF_CHECK_NOT_CHECKED)
                  != cases[i].passed, cases[i].rules);
+    }
+}
+
+/* KiCad does not look for copper at the full distance from an opening of the
+ * solder mask. */
+static void test_mask_range(void)
+{
+    static const struct {
+        const char *board;
+        const char *clearance;
+        const char *rule;
+        bool passed;
+    } cases[] = {
+        {"(setup (pad_to_mask_clearance 0.1))", "0.1", "", true},
+        {"(setup (pad_to_mask_clearance 0.1))", "0.11", "", false},
+        {"(setup (pad_to_mask_clearance 0.1) (solder_mask_min_width 0.1))", "0.2", "", true},
+        {"(setup (solder_mask_min_width 0.1) (pad_to_mask_clearance 0.1))", "0.21", "", false},
+        {"(setup (pad_to_mask_clearance 0))", "0.3", "", true},
+        {"(setup (pad_to_mask_clearance -0.1))", "0.3", "", true},
+        {"(setup (pad_to_mask_clearance 0.2)) (footprint \"f\" (solder_mask_margin 0.05))",
+         "0.1", "", false},
+        {"(footprint \"f\" (pad \"1\" smd rect (solder_mask_margin 0.05)))", "0.1", "", false},
+        {"(footprint \"f\" (fp_poly (solder_mask_margin 0.05)))", "0.05", "", true},
+        {"(gr_poly (solder_mask_margin 0.05))", "0.1", "", false},
+        {"(gr_poly (solder_mask_margin 0.05))", "null", "", true},
+        {"(gr_poly (solder_mask_margin))", "0.1", "", true},
+        {"", "0.1", "(rule a (constraint solder_mask_expansion (opt 0.1mm)))", false},
+        {"", "0", "(rule a (constraint solder_mask_expansion (opt 0.1mm)))", true}};
+    char text[256];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        (void)snprintf(text, sizeof text, BOARD("%s"), cases[i].board);
+        check(cp_proof_scan(text, strlen(text), &copy, &error), cases[i].board);
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":0.1,\"solder_mask_to_copper_clearance\":%s}}}}",
+            cases[i].clearance);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error), cases[i].clearance);
+        (void)snprintf(scratch, sizeof scratch, V "%s", cases[i].rule);
+        set_rules(scratch);
+        copy.no_courtyard = 0U;
+        judge_needs();
+        check((problem(CP_PROOF_NOT_EXAMINED, "solder_mask_bridge") == NULL) == cases[i].passed
+              && (state("solder_mask_bridge") == CP_PROOF_CHECK_PASSED) == cases[i].passed
+              && (result.verdict == CP_PROOF_PASS) == cases[i].passed, cases[i].board);
     }
 }
 
@@ -2010,6 +2060,7 @@ int main(void)
     test_class_order();
     test_silk_range();
     test_not_examined();
+    test_mask_range();
     test_microvia();
     test_pair_clearance();
     test_mixed_pair();

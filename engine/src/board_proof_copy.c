@@ -1,6 +1,7 @@
 #include <string.h>
 #include "board_drc.h"
 #include "board_lex.h"
+#include "board_number.h"
 #include "board_proof_copy.h"
 #include "board_rules.h"
 #include "board_workspace.h"
@@ -30,6 +31,8 @@ typedef enum {
     NODE_TEXT_BOX,
     NODE_TEXT,
     NODE_KEEPOUT,
+    NODE_MASK_EXPANSION,
+    NODE_MASK_WEB,
     NODE_FOOTPRINTS
 } Node;
 
@@ -72,7 +75,10 @@ static Node find_node(const char *text, Span name)
                  {"drill", NODE_DRILL}, {"gr_text_box", NODE_TEXT_BOX},
                  {"fp_text_box", NODE_TEXT_BOX}, {"fp_text", NODE_TEXT},
                  {"property", NODE_TEXT}, {"keepout", NODE_KEEPOUT},
-                 {"footprints", NODE_FOOTPRINTS}};
+                 {"footprints", NODE_FOOTPRINTS},
+                 {"pad_to_mask_clearance", NODE_MASK_EXPANSION},
+                 {"solder_mask_margin", NODE_MASK_EXPANSION},
+                 {"solder_mask_min_width", NODE_MASK_WEB}};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (span_is(text, name, names[i].name)) {
             return names[i].node;
@@ -266,6 +272,31 @@ static bool is_text_box(const Walk *w)
                                        ".cu", 3U));
 }
 
+/* (solder_mask_margin 0.05) and (solder_mask_min_width 0.1) */
+static void read_mask(const Walk *w, CpProofCopyFacts *facts)
+{
+    CpBoardLexer lexer;
+    CpBoardToken token = {0};
+    int32_t value = 0;
+    if (w->node != NODE_MASK_EXPANSION && w->node != NODE_MASK_WEB) {
+        return;
+    }
+    cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
+    for (size_t i = 0U; i < 3U; ++i) {
+        cp_board_lex_next(&lexer, &token);
+    }
+    if (token.kind != CP_BOARD_NUMBER
+        || !cp_board_length_nm(w->lexer.text + w->span.start + token.start, token.len, &value)
+        || value <= 0) {
+        return;
+    }
+    if (w->node == NODE_MASK_WEB) {
+        facts->mask_web = value;
+    } else if (facts->mask_expansion == 0 || value < facts->mask_expansion) {
+        facts->mask_expansion = value;
+    }
+}
+
 /* (keepout ... (footprints not_allowed)) */
 static bool is_part_area(const Walk *w)
 {
@@ -288,6 +319,7 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
         facts->overrides += is_override(&w) ? 1U : 0U;
         count_pad(&w, &parts, facts);
         count_courtyard(&w, &parts, facts);
+        read_mask(&w, facts);
         facts->part_areas += is_part_area(&w) ? 1U : 0U;
         facts->text_boxes += is_text_box(&w) ? 1U : 0U;
         facts->microvias += is_microvia(&w) ? 1U : 0U;

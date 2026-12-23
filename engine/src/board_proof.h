@@ -45,6 +45,8 @@ typedef struct {
      * in nanometres. */
     int64_t edge;
     int64_t silk;
+    /* The minimum clearance of copper to an opening of the solder mask. */
+    int64_t mask;
     CpRulesClasses classes;
 } CpProofProject;
 
@@ -217,6 +219,12 @@ const char *cp_proof_code_name(CpProofCode code);
 
 /* A clearance rule does not match the copies of the filled areas. */
 bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy);
+/* A rule has a constraint of this type. */
+bool cp_proof_uses_type(const CpRules *rules, const char *type);
+/* The clearance of copper to an opening of the solder mask is larger than the
+ * distance in which KiCad looks for copper. */
+bool cp_proof_mask_range(const CpRules *rules, const CpProofCopyFacts *copy,
+                         const CpProofProject *project);
 /* A silkscreen limit is larger than the distance in which KiCad looks for the
  * board edge. */
 bool cp_proof_silk_range(const CpRules *rules, const CpProofProject *project);

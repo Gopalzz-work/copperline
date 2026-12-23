@@ -15,6 +15,7 @@ typedef struct {
     bool silk_off;
     int64_t edge;
     int64_t silk;
+    int64_t mask;
     /* The minimum of the board, and the smallest value of a net class. */
     int64_t board_microvia;
     int64_t class_microvia;
@@ -160,6 +161,8 @@ static void read_rules(Reader *r)
         }
         if (cp_text_is(r->p->text, "min_microvia_diameter")) {
             (void)read_value(r, "min_microvia_diameter", &r->board_microvia);
+        } else if (cp_text_is(r->p->text, "solder_mask_to_copper_clearance")) {
+            (void)read_value(r, "solder_mask_to_copper_clearance", &r->mask);
         } else if (read_value(r, "min_clearance", &value)) {
             r->minimum_seen = true;
             r->minimum_zero = (bool)(r->minimum_zero || value == 0);
@@ -345,7 +348,7 @@ static void read_part(Reader *r)
 bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                            CpProofProject *project, CpError *error)
 {
-    Reader r = {pull, false, false, false, false, false, false, false, EDGE_DEFAULT, 0,
+    Reader r = {pull, false, false, false, false, false, false, false, EDGE_DEFAULT, 0, 0,
                 MICROVIA_MINIMUM,
                 INT64_MAX, false, &project->classes};
     cp_error_clear(error);
@@ -356,6 +359,7 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->edge_off = true;
     project->edge = 0;
     project->silk = 0;
+    project->mask = 0;
     project->silk_off = true;
     project->classes.minimum = 0;
     project->classes.count = 0U;
@@ -377,6 +381,7 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->edge_off = r.edge_off;
     project->edge = r.edge;
     project->silk = r.silk;
+    project->mask = r.mask;
     project->silk_off = r.silk_off;
     if (!r.standard_seen && r.class_microvia > MICROVIA_DEFAULT) {
         r.class_microvia = MICROVIA_DEFAULT;

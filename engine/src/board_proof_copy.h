@@ -33,6 +33,10 @@ typedef struct {
     size_t no_courtyard;
     /* Rule areas that forbid footprints. */
     size_t part_areas;
+    /* The smallest expansion of the solder mask above 0, and the minimum width of
+     * its webs, in nanometres. They are 0 if the board has none. */
+    int64_t mask_expansion;
+    int64_t mask_web;
 } CpProofCopyFacts;
 
 /* The board and its rules must not use a name of the canary. */
