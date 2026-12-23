@@ -201,21 +201,20 @@ static int32_t back_drill(const Painter *painter, CpBoardLayerSet layers,
     return 0;
 }
 
+/* The hole of a pad or via, and the back drill around it. */
 static void draw_pad_hole(const Painter *painter, const CpBoardPad *pad, int32_t grow)
 {
     const CpViewHole back = {pad->position, back_drill(painter, pad->layers, &pad->drills)};
-    if (back.size > 0) {
-        cp_view_draw_round_hole(painter->canvas, &painter->source, &back, grow);
-    } else {
-        cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, grow);
-    }
+    cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, grow);
+    cp_view_draw_round_hole(painter->canvas, &painter->source, &back, grow);
 }
 
 static void draw_via_hole(const Painter *painter, const CpBoardVia *via, int32_t grow)
 {
-    const int32_t back = back_drill(painter, via->layers, &via->drills);
-    const CpViewHole hole = {via->position, back > 0 ? back : via->drill};
+    const CpViewHole hole = {via->position, via->drill};
+    const CpViewHole back = {via->position, back_drill(painter, via->layers, &via->drills)};
     cp_view_draw_round_hole(painter->canvas, &painter->source, &hole, grow);
+    cp_view_draw_round_hole(painter->canvas, &painter->source, &back, grow);
 }
 
 static void draw_flat_pads(const Painter *painter, CpBoardLayer layer)

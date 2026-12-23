@@ -579,9 +579,16 @@ static void test_back_drills(void)
              DRILLED("1", "(at 0 0)", BACK, "26000000-0000-4000-8000-000000000002")
              DRILLED("4", "(at 0 -3)", " (backdrill (size 0.7) (layers \"B.Cu\" \"In2.Cu\"))",
                      "26000000-0000-4000-8000-000000000006")
+             DRILLED("5", "(at 3 -3)", " (backdrill (size 0.7) (layers \"B.Cu\" \"B.Cu\"))",
+                     "26000000-0000-4000-8000-000000000007")
              DRILLED("2", "(at 3 0)", "", "26000000-0000-4000-8000-000000000003")
              DRILLED("3", "(at 6 0)", " (back_post_machining countersink (size 1.5) (angle 90))",
-                     "26000000-0000-4000-8000-000000000004"))
+                     "26000000-0000-4000-8000-000000000004")
+             /* A slot that is longer than the back drill. */
+             PAD("6", "thru_hole", "circle", "(at 6 5) (size 3 3) (drill oval 2 0.4) (layers \"*.Cu\")" BACK,
+                 "26000000-0000-4000-8000-000000000008"))
+        "\t(via (at 8 10) (size 1.6) (drill 1.2) (layers \"F.Cu\" \"B.Cu\")" BACK
+        " (net \"B\") (uuid \"26000000-0000-4000-8000-000000000009\"))\n"
         "\t(via (at 5 9) (size 1.2) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" BACK
         " (net \"A\") (uuid \"26000000-0000-4000-8000-000000000005\"))\n";
 #undef DRILLED
@@ -598,6 +605,8 @@ static void test_back_drills(void)
     expect(line);
     (void)snprintf(line, sizeof line, "Pads of J1, 4%s, back drill 0.7 on In2.Cu, B.Cu,", form);
     expect(line);
+    (void)snprintf(line, sizeof line, "Pads of J1, 5%s, back drill 0.7 on B.Cu,", form);
+    expect(line);
     (void)snprintf(line, sizeof line, "Pads of J1, 2%s, on F.Cu, In1.Cu, In2.Cu, B.Cu\n", form);
     expect(line);
     (void)snprintf(line, sizeof line, "Pads of J1, 3%s, counterbore or countersink"
@@ -611,6 +620,11 @@ static void test_back_drills(void)
     check(draw(&area), "back drills from the bottom");
     check(is_empty_at(5300, 5000) && is_empty_at(5300, 9000), "large hole from the bottom");
     check(!is_empty_at(8300, 5000) && !is_empty_at(5500, 5000), "copper beside the holes");
+    check(is_empty_at(11900, 10000) && is_empty_at(11000, 10350) && !is_empty_at(11900, 10350),
+          "a slot and its back drill");
+    check(is_empty_at(8500, 10000) && !is_empty_at(8700, 10000), "a hole larger than its back drill");
+    area.layers = "F.Cu";
+    check(draw(&area) && !is_empty_at(5300, 5000), "a front layer without the back drill");
     area.layers = "B.Cu";
     check(draw(&area), "back drills on the back layer");
     check(is_empty_at(5300, 5000) && is_empty_at(5600, 5000) && is_empty_at(5550, 9000)
@@ -821,6 +835,9 @@ static void test_other_layer(void)
     expect(" Only on the picture: 1 silkscreen shape.\n");
     expect("Not or not completely on the picture: 1 object of the board on these copper layers"
            " (text, hatch, counterbore or other).\n");
+    whole.layers = "B.Cu";
+    check(draw(&whole), "the back layer has no text");
+    expect_not("Not or not completely");
 }
 
 /* Pads with other sizes on other layers, and a text on a layer that is not on

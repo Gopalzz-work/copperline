@@ -236,6 +236,32 @@ cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
 cp_json_assert_off("${out}" "a missing board" "ok")
 
+# The text of this board needs too much work: 1,500 pads of one part lose copper
+# on eight layers, and each search compares 45,000 tracks. No picture remains.
+set(layers "")
+set(tracks "")
+foreach(index RANGE 1 8)
+  math(EXPR number "2 * ${index} + 2")
+  string(APPEND layers " (${number} \"In${index}.Cu\" signal)")
+  string(APPEND tracks "(segment (start 0 60) (end 60 120) (width 0.2) (layer \"In${index}.Cu\") (net \"A\"))\n")
+endforeach()
+string(REPEAT "(segment (start 0 130) (end 0 130.1) (width 0.1) (layer \"F.Cu\") (net \"A\"))\n" 45000 many)
+string(REPEAT "(pad \"1\" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes) (net \"A\"))\n" 1500 pads)
+file(MAKE_DIRECTORY "${base}/work")
+file(WRITE "${base}/work/work.kicad_pcb"
+  "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")\n"
+  "(general (thickness 1.6)) (paper \"A4\")\n"
+  "(layers (0 \"F.Cu\" signal)${layers} (2 \"B.Cu\" signal) (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user))\n"
+  "(setup (pad_to_mask_clearance 0))\n${tracks}${many}"
+  "(footprint \"T:B\" (layer \"F.Cu\") (at 0 0)\n"
+  "(property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n"
+  "${pads}))\n")
+cp_view("${base}/work/work.kicad_pcb" --part U1 --output "${base}/out/work.png")
+cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "too much work for the text")
+if(EXISTS "${base}/out/work.png")
+  cp_fail("a picture remains after too much work")
+endif()
+
 cp_snapshot("${base}/in" after)
 cp_assert_unchanged("${before}" "${after}" "the board file")
 message(STATUS "PASS installed_view")
