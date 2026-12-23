@@ -56,10 +56,10 @@ static bool cut_parts(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureSpot
     for (uint32_t i = 0U; i < count; ++i) {
         const CpMeasureOpen *part = &m->opens.next[i];
         const CpMeasureTrace *trace = &traces->list[part->trace];
-        CpMeasureCover cover = {.pair = {trace->pair[0], trace->pair[1]}};
+        CpMeasureCover cover;
         const bool own = (bool)(trace->net == plane.net);
         if (own ? !cp_measure_open_add(m, part)
-                : (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, &cover)
+                : (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)
                    || !cut_part(m, &cover, part))) {
             return false;
         }

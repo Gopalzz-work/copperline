@@ -132,6 +132,46 @@ static void test_unfilled(void)
     CHECK(mt_note_has(item, "GND"), "the note has the net");
 }
 
+/* The fill of the zone can connect the via of GND to a pad, so the via and its track are not
+ * compared. The track of SIG has no zone: it is loose copper with each fill. */
+static void unfilled_board(bool filled, bool loose)
+{
+    mt_board();
+    route_board(true);
+    mt_add("(footprint \"T:Pin\" (layer \"F.Cu\") (uuid J1) (at 70 30)\n"
+           "(property \"Reference\" \"J1\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(pad \"1\" thru_hole circle (at 0 0) (size 1.8 1.8) (drill 1)"
+           " (layers \"*.Cu\" \"*.Mask\") (net \"GND\") (uuid J1_1)))\n");
+    mt_via("V1", at_mm(20, 30), "GND");
+    mt_track("F.Cu", at_mm(20, 30), at_mm(25, 30), 200 * UM, "GND");
+    if (loose) {
+        mt_track("F.Cu", at_mm(20, 60), at_mm(25, 60), 200 * UM, "SIG");
+    }
+    mt_add("(zone (net \"GND\") (layer \"B.Cu\") (uuid plane) (hatch edge 0.5)\n"
+           "(connect_pads yes (clearance 0.2)) (min_thickness 0.2)\n"
+           "(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))%s)\n",
+           filled ? "\n(filled_polygon (layer \"B.Cu\") (pts (xy 1 1) (xy 1 79) (xy 99 79)"
+                    " (xy 99 1)))" : "");
+    CHECK(mt_open(), "open");
+}
+
+static void test_loose_unfilled(void)
+{
+    unfilled_board(true, false);
+    mt_expect(loose_rule(), CP_OBL_PASS, 0, 0);
+    unfilled_board(false, false);
+    const uint32_t open = loose_rule();
+    mt_expect_reason(open, CP_OBL_NOT_CHECKED, CP_OBL_REASON_INCOMPLETE);
+    CHECK(mt_judge(open)->measured.skipped == 2U, "the via and its track");
+    CHECK(mt_judge(open)->measured.place_count == 0U, "no place");
+    unfilled_board(false, true);
+    const uint32_t item = loose_rule();
+    mt_expect(item, CP_OBL_FAIL, 1 * ONE, 0);
+    CHECK(mt_judge(item)->measured.place_count == 1U
+          && mt_place_near(item, at_mm(20, 60), 200 * UM), "the place of the track");
+    CHECK(mt_note_has(item, "counterbore. 1 track connects to no pad."), "the note");
+}
+
 static void add_shape(const char *name, double left, double right, const char *net)
 {
     mt_add("(gr_line (start %.3f 60) (end %.3f 60) (stroke (width 0.3) (type solid))"
@@ -276,6 +316,7 @@ static void test_unconnected(void)
     test_loose_area();
     test_area_of_polygons();
     test_unfilled();
+    test_loose_unfilled();
     test_loose_shapes();
     test_net_tie();
     test_without_net();
@@ -784,7 +825,7 @@ static void equal_layers(int inner)
     mt_add(" (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user) (31 \"F.CrtYd\" user))\n(setup (stackup\n"
            "(layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n");
     for (int i = 1; i <= inner + 1; ++i) {
-        char name[8] = "B";
+        char name[16] = "B";
         if (i <= inner) {
             (void)snprintf(name, sizeof name, "In%d", i);
         }
@@ -1018,8 +1059,9 @@ static void test_fix_beside_split(void)
     mt_expect(missing, CP_OBL_PASS, 0, 0);
 }
 
-/* The planes have openings of 6 mm around V1 and V2, each with another via. The area at a layer change is then that at the
- * nearest place of the trace above the plane, but not farther than 4 mm. */
+/* The planes have openings of 6 mm around V1 and V2, each with another via. The area at a layer
+ * change is then that at the nearest place of the trace above the plane, but not farther than
+ * 4 mm. */
 static void test_hop_in_wide_hole(void)
 {
     mt_board();

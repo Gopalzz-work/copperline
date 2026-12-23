@@ -18,16 +18,16 @@ static bool add_wall(CpMeasure *m, const CpMeasureWall *object)
 {
     CpMeasureField *field = &m->field;
     CpMeasureWall wall = *object;
-    wall.shape = m->others.shape_count;
-    if (!cp_measure_shapes(m, wall.ref, (CpBoardLayer)wall.layer, &m->others)) {
+    wall.shape = m->field.shapes.shape_count;
+    if (!cp_measure_shapes(m, wall.ref, (CpBoardLayer)wall.layer, &m->field.shapes)) {
         return false;
     }
-    for (; wall.shape < m->others.shape_count; ++wall.shape) {
+    for (; wall.shape < m->field.shapes.shape_count; ++wall.shape) {
         if (field->wall_count >= (uint32_t)CP_MEASURE_WALLS) {
             cp_measure_incomplete(m, "There is too much copper near the traces for this check.");
             return false;
         }
-        if (cp_geom_box(&m->others.shapes[wall.shape], &wall.box) == CP_GEOM_OK) {
+        if (cp_geom_box(&m->field.shapes.shapes[wall.shape], &wall.box) == CP_GEOM_OK) {
             field->walls[field->wall_count] = wall;
             field->wall_count++;
         }
@@ -74,6 +74,22 @@ static bool add_net(CpMeasure *m, uint32_t number)
     return fits;
 }
 
+uint32_t cp_measure_own_end(const CpMeasure *m, uint32_t net, uint32_t layer, CpBoardPoint at)
+{
+    uint32_t found = CP_BOARD_NONE;
+    for (uint32_t i = 0U; found == CP_BOARD_NONE && i < m->field.own_count; ++i) {
+        const CpMeasureWall *wall = &m->field.walls[i];
+        int64_t depth = -1;
+        if ((wall->ref.kind == CP_BOARD_KIND_PAD || wall->ref.kind == CP_BOARD_KIND_VIA)
+            && wall->net == net && wall->layer == layer && cp_measure_box_has(wall->box, at)
+            && cp_geom_depth(&m->field.shapes.shapes[wall->shape], at, &depth) == CP_GEOM_OK
+            && depth >= 0) {
+            found = i;
+        }
+    }
+    return found;
+}
+
 /* The object is this near to a track of the traces. */
 static bool is_near(const CpMeasure *m, CpBoardBox box, int64_t margin)
 {
@@ -111,7 +127,7 @@ bool cp_measure_walls_own(CpMeasure *m, const CpMeasureTraces *traces)
 {
     m->field.wall_count = 0U;
     m->field.own_count = 0U;
-    cp_geom_shapes_clear(&m->others);
+    cp_geom_shapes_clear(&m->field.shapes);
     for (uint32_t i = 0U; i < traces->count; ++i) {
         if (!add_net(m, traces->list[i].net)) {
             return false;
@@ -171,7 +187,7 @@ static double first_of(double from, double to)
 }
 
 /* The track between two points, without its round ends. */
-double cp_measure_ray_strip(const CpMeasureRay *ray, CpGeomSide side, double radius)
+static double ray_strip(const CpMeasureRay *ray, CpGeomSide side, double radius)
 {
     const double length = cp_measure_span(side.from, side.to);
     if (!(length > 0.0)) {
@@ -187,7 +203,7 @@ double cp_measure_ray_strip(const CpMeasureRay *ray, CpGeomSide side, double rad
     return first_of(fmax(along.from, across.from), fmin(along.to, across.to));
 }
 
-double cp_measure_ray_circle(const CpMeasureRay *ray, CpBoardPoint middle, double radius)
+static double ray_circle(const CpMeasureRay *ray, CpBoardPoint middle, double radius)
 {
     const double x = (double)middle.x - (double)ray->from.x;
     const double y = (double)middle.y - (double)ray->from.y;
@@ -198,16 +214,24 @@ double cp_measure_ray_circle(const CpMeasureRay *ray, CpBoardPoint middle, doubl
     return square >= 0.0 ? first_of(along - half, along + half) : HUGE_VAL;
 }
 
+/* The start of the ray is in the copper, so the ray possibly meets no edge of it. */
+static bool starts_inside(const CpMeasureRay *ray, const CpGeomShape *shape)
+{
+    int64_t depth = -1;
+    return (bool)(shape->filled && cp_geom_depth(shape, ray->from, &depth) == CP_GEOM_OK
+                  && depth >= 0);
+}
+
 static double ray_shape(const CpMeasureRay *ray, const CpGeomShape *shape)
 {
     const double radius = fmax((double)shape->radius, 1.0);
-    double hit = HUGE_VAL;
+    double hit = starts_inside(ray, shape) ? 0.0 : HUGE_VAL;
     for (uint32_t i = 0U; i < shape->count; ++i) {
         const uint32_t next = i + 1U < shape->count ? i + 1U : 0U;
         const CpGeomSide side = {shape->points[i], shape->points[next]};
-        hit = fmin(hit, cp_measure_ray_circle(ray, side.from, radius));
+        hit = fmin(hit, ray_circle(ray, side.from, radius));
         if (next != 0U || shape->filled) {
-            hit = fmin(hit, cp_measure_ray_strip(ray, side, radius));
+            hit = fmin(hit, ray_strip(ray, side, radius));
         }
     }
     return hit;
@@ -221,15 +245,16 @@ static CpBoardPoint on_ray(const CpMeasureRay *ray, double distance)
     return point;
 }
 
-/* The copper of this net is no part of the trace or pair of the ray. The nets of an obligation can
- * be one pair, but also traces that each have their own impedance. */
+/* The copper of this net on a layer is no part of the trace or pair of the ray. The nets of an
+ * obligation can be one pair, but also traces that each have their own impedance. On another
+ * layer, copper of the trace itself has the same effect as all other copper. */
 static bool is_other(const CpMeasure *m, const CpMeasureTraces *traces, const CpMeasureRay *ray,
-                     uint32_t net)
+                     CpMeasureSpot copper)
 {
     const CpMeasureSection *section = &m->field.sections[ray->section];
-    const CpMeasureTrace *own = &traces->list[section->trace];
-    return (bool)(net != own->net
-                  && (section->gap == 0 || (net != own->pair[0] && net != own->pair[1])));
+    return (bool)(copper.layer != section->layer
+                  || (copper.net != traces->list[section->trace].net
+                      && copper.net != section->second));
 }
 
 static void hit_walls(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureRay *ray,
@@ -241,9 +266,10 @@ static void hit_walls(CpMeasure *m, const CpMeasureTraces *traces, CpMeasureRay 
         {ray->from.x > to.x ? ray->from.x : to.x, ray->from.y > to.y ? ray->from.y : to.y}};
     for (uint32_t i = 0U; i < m->field.wall_count; ++i) {
         const CpMeasureWall *wall = &m->field.walls[i];
+        const CpMeasureSpot copper = {wall->net, layer, 0U, 0U};
         if (wall->layer == layer && cp_measure_boxes_touch(box, wall->box)
-            && is_other(m, traces, ray, wall->net)) {
-            const double hit = ray_shape(ray, &m->others.shapes[wall->shape]);
+            && is_other(m, traces, ray, copper)) {
+            const double hit = ray_shape(ray, &m->field.shapes.shapes[wall->shape]);
             ray->hit = hit <= ray->reach ? fmin(ray->hit, hit) : ray->hit;
         }
     }
@@ -348,8 +374,9 @@ static bool hit_net(CpMeasure *m, const CpMeasureTraces *traces, uint32_t net, F
         fill->links = m->field.links;
         fill->plane_mesh = cp_measure_mesh(m, net, (CpBoardLayer)fill->plane);
     }
+    const CpMeasureSpot copper = {net, fill->layer, 0U, 0U};
     for (uint32_t i = 0U; i < m->field.ray_count; ++i) {
-        if (is_other(m, traces, &m->field.rays[i], net)
+        if (is_other(m, traces, &m->field.rays[i], copper)
             && !hit_fill(m, &m->field.rays[i], fill)) {
             return false;
         }

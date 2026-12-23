@@ -143,12 +143,12 @@ static bool look_at_net(CpMeasure *m, const CpMeasureTraces *traces,
     for (uint32_t i = 0U; i < m->hops.count; ++i) {
         CpMeasureHop *hop = &m->hops.list[i];
         const CpMeasureTrace *trace = &traces->list[hop->trace];
-        CpMeasureCover cover = {.pair = {trace->pair[0], trace->pair[1]}};
+        CpMeasureCover cover;
         if (trace->net == plane.net) {
             continue;
         }
         /* The cover stays the same until the pair changes. */
-        if (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, &cover)) {
+        if (!cp_measure_cover(m, plane.net, (CpBoardLayer)plane.layer, trace->pair, &cover)) {
             return false;
         }
         look_at_plane(m, reference, &cover, hop);

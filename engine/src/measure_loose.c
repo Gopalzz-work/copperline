@@ -53,6 +53,30 @@ static uint32_t loose_count(const CpMeasureJoined *joined)
     return count;
 }
 
+/* The nets with loose copper. Each one gives a place, so more than the places are not necessary. */
+typedef struct {
+    uint32_t nets[CP_MEASURE_PLACES + 1];
+    uint32_t count;
+} LooseNets;
+
+/* Connect the copper of one net. If a part of its copper is not known, such as a zone without a
+ * fill, this part can connect the loose copper to a pad. So the loose copper is then not
+ * compared. */
+static bool join_known(CpMeasure *m, uint32_t net, CpMeasureJoined *joined)
+{
+    const bool before = m->answer->value.incomplete;
+    m->answer->value.incomplete = false;
+    const bool done = cp_measure_joined(m, net, joined);
+    const uint32_t loose = done ? loose_count(joined) : 0U;
+    if (done && m->answer->value.incomplete && loose > 0U) {
+        cp_measure_skipped(m, loose);
+        joined->examined -= loose;
+        cp_measure_clear(joined->loose, sizeof joined->loose / sizeof joined->loose[0]);
+    }
+    m->answer->value.incomplete = (bool)(m->answer->value.incomplete || before);
+    return done;
+}
+
 static void add_joined(CpMeasureJoined *sum, const CpMeasureJoined *joined)
 {
     sum->examined += joined->examined;
@@ -163,14 +187,12 @@ static void say_loose(CpMeasure *m, const CpMeasureJoined *sum)
     cp_measure_say(m, loose_count(sum) == 1U ? " connects to no pad." : " connect to no pad.");
 }
 
-/* The nets with loose copper. This connects their copper again, but most boards have none. */
-static void place_loose(CpMeasure *m)
+/* This connects the copper of the nets again, but most boards have no loose copper. */
+static void place_loose(CpMeasure *m, const LooseNets *loose)
 {
-    for (uint32_t i = 0U; i < m->index->net_count && !m->answer->value.places_cut; ++i) {
+    for (uint32_t i = 0U; i < loose->count && !m->answer->value.places_cut; ++i) {
         CpMeasureJoined joined;
-        if (m->index->nets[i].item_count > m->index->nets[i].pad_count
-            && cp_measure_joined(m, i, &joined) && loose_count(&joined) > 0U
-            && cp_measure_join_net(m, i, &joined)) {
+        if (cp_measure_join_net(m, loose->nets[i], &joined)) {
             place_nodes(m);
         }
     }
@@ -180,13 +202,19 @@ void cp_measure_unconnected(CpMeasure *m)
 {
     CpMeasureJoined sum = {.name = 0U};
     CpMeasureJoined joined;
+    LooseNets loose = {.count = 0U};
     cp_measure_reads(m, (unsigned)CP_MEASURE_READ_ALL);
     for (uint32_t i = 0U; i < m->index->net_count; ++i) {
         if (m->index->nets[i].item_count == m->index->nets[i].pad_count) {
             continue;
         }
-        if (cp_measure_joined(m, i, &joined)) {
-            add_joined(&sum, &joined);
+        if (!join_known(m, i, &joined)) {
+            continue;
+        }
+        add_joined(&sum, &joined);
+        if (loose_count(&joined) > 0U && loose.count <= (uint32_t)CP_MEASURE_PLACES) {
+            loose.nets[loose.count] = i;
+            loose.count++;
         }
     }
     if (join_without_net(m, &joined)) {
@@ -196,7 +224,7 @@ void cp_measure_unconnected(CpMeasure *m)
     cp_measure_examined(m, sum.examined);
     cp_measure_count(m, loose_count(&sum));
     if (loose_count(&sum) > 0U) {
-        place_loose(m);
+        place_loose(m, &loose);
         say_loose(m, &sum);
     }
 }

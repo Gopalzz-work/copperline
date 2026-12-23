@@ -30,6 +30,7 @@ bool cp_measure_node_counts(const CpMeasure *m, uint32_t node);
 bool cp_measure_join_net(CpMeasure *m, uint32_t net, CpMeasureJoined *joined);
 /* The same result from the store, if the net did not change. The nodes are then old. */
 bool cp_measure_joined(CpMeasure *m, uint32_t net, CpMeasureJoined *joined);
+void cp_measure_join_forget(CpMeasureJoin *join);
 /* All pads of the net connect. Otherwise the answer is incomplete. */
 bool cp_measure_net_routed(CpMeasure *m, uint32_t net);
 
@@ -78,7 +79,8 @@ typedef struct {
 bool cp_measure_free_via(CpMeasure *m, const CpMeasureHop *hop, const CpMeasureNewVias *others,
                          CpMeasureEdit *via);
 
-/* ---- Cross-sections for the impedance (measure_walls.c, _sections.c, _levels.c, _lines.c) --- */
+/* ---- Cross-sections for the impedance ---------------------------------------------------- */
+/* measure_walls.c, _sections.c, _window.c, _levels.c and _lines.c. */
 
 /* Read the pads, tracks and vias of the traces into CpMeasure.field, and then the other copper
  * at this distance from their tracks on some layers. It uses CpMeasure.others until the last
@@ -86,14 +88,17 @@ bool cp_measure_free_via(CpMeasure *m, const CpMeasureHop *hop, const CpMeasureN
 bool cp_measure_walls_own(CpMeasure *m, const CpMeasureTraces *traces);
 bool cp_measure_walls_near(CpMeasure *m, const CpMeasureTraces *traces, uint32_t layers,
                            int64_t margin);
-/* The distance along a ray to a straight part of a track, without its round ends. */
-double cp_measure_ray_strip(const CpMeasureRay *ray, CpGeomSide side, double radius);
-/* The distance along a ray to a round end or corner. */
-double cp_measure_ray_circle(const CpMeasureRay *ray, CpBoardPoint middle, double radius);
+/* The pad or via of one of the traces at a point, as a number in walls, or CP_BOARD_NONE. */
+uint32_t cp_measure_own_end(const CpMeasure *m, uint32_t net, uint32_t layer, CpBoardPoint at);
 /* Find the first copper of other nets on this layer for each ray of the field. */
 bool cp_measure_rays(CpMeasure *m, const CpMeasureTraces *traces, const CpMeasureLevel *level);
 /* Make the cross-sections of all traces, or of the parallel parts of the pairs. */
 bool cp_measure_sections(CpMeasure *m, const CpMeasureTraces *traces, bool pair);
+/* Find the sections that follow each other over the joints of the tracks. */
+bool cp_measure_join_sections(CpMeasure *m);
+/* The two lists have a value for each side of each section. Drop the values below most that are
+ * there for less than about 1 mm of the trace: use the larger ones around them. */
+void cp_measure_drop_short(CpMeasureField *field, double *const lists[2], double most);
 /* Find the copper beneath, above and beside each cross-section. */
 bool cp_measure_levels(CpMeasure *m, const CpMeasureTraces *traces,
                        const CpMeasureReference *reference);
