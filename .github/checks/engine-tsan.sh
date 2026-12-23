@@ -119,7 +119,7 @@ run_logged cmake --build "$build"
 junit="$out/junit.xml"
 export TSAN_OPTIONS="halt_on_error=1"
 # Four tests at a time, because a hosted runner has four processors. With two, the
-# tests needed 928 seconds of the 25 minutes of the hosted job.
+# tests needed up to 928 seconds.
 set +e
 ctest --test-dir "$build" --parallel 4 --no-tests=error --output-on-failure --output-junit "$junit" 2>&1 | tee -a "$log"
 ctest_rc=${PIPESTATUS[0]}
