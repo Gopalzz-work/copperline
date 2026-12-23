@@ -912,7 +912,8 @@ static void test_long_differences(TestState *state)
     for (size_t form = 0U; form < 2U; ++form) {
         const char *item = form == 0U ? "field value Note" : "statement note";
         for (size_t i = 0U; i < 2U * (sizeof places / sizeof places[0]); ++i) {
-            /* With one byte before the characters, the cuts are inside them. */
+            /* The difference is also in the second byte of its pair, and then
+             * the cuts are inside the characters around it. */
             size_t shift = i % 2U;
             (void)memset(value, 'x', 2000U);
             for (size_t k = shift; k + 1U < 2000U; k += 2U) {
@@ -922,7 +923,8 @@ static void test_long_differences(TestState *state)
             at = at >= 1998U ? 1998U - shift : at - at % 2U + shift;
             (void)memcpy(&value[at], "AB", 2U);
             put_long(left, sizeof left, form == 0U, value);
-            (void)memcpy(&value[at], "YZ", 2U);
+            const char *other = shift > 0U ? "AZ" : "YZ";
+            (void)memcpy(&value[at], other, 2U);
             put_long(right, sizeof right, form == 0U, value);
             const CpSymbolDifference *d = compare_symbols(left, right)
                 ? find_difference(item) : NULL;
@@ -930,7 +932,7 @@ static void test_long_differences(TestState *state)
                        && found_differences.count == 1U
                        && !found_differences.complete
                        && strstr(d->before, "AB") != NULL
-                       && strstr(d->after, "YZ") != NULL
+                       && strstr(d->after, other) != NULL
                        && (at < 100U
                            || strncmp(d->before, "...", 3U) == 0)
                        && (at >= 1700U
