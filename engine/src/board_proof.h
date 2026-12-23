@@ -41,6 +41,8 @@ typedef struct {
      * does not do the check. */
     bool edge_off;
     bool silk_off;
+    /* The minimum clearance of copper to the board edge in nanometres. */
+    int64_t edge;
     CpRulesClasses classes;
 } CpProofProject;
 
@@ -159,6 +161,7 @@ typedef enum {
     CP_PROOF_MICROVIA_SIZE,
     CP_PROOF_PAIR_CLEARANCE,
     CP_PROOF_NEGATIVE_CLEARANCE,
+    CP_PROOF_NOT_EXAMINED,
     CP_PROOF_UNKNOWN_CHECK
 } CpProofCode;
 
@@ -212,6 +215,9 @@ const char *cp_proof_code_name(CpProofCode code);
 
 /* A clearance rule does not match the copies of the filled areas. */
 bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy);
+/* A silkscreen limit is larger than the distance in which KiCad looks for the
+ * board edge. */
+bool cp_proof_silk_range(const CpRules *rules, const CpProofProject *project);
 /* A net has two net classes, and KiCad uses the smaller limit, or Copperline
  * cannot test this. limits can be NULL. */
 bool cp_proof_class_priority(const CpProofProject *project,

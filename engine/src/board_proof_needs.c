@@ -47,6 +47,33 @@ bool cp_proof_profile_off(const CpDrcReport *report)
     return report->ignored[cp_drc_check_find(CP_PROOF_TUNING_CHECK)];
 }
 
+enum {
+    /* The steps of a rule value in one nanometre. */
+    RULE_STEPS = 1000000
+};
+
+/* The largest minimum of a constraint type. A value that Copperline cannot
+ * calculate counts as unknown. */
+static int64_t largest_minimum(const CpRules *rules, const char *type, int64_t unknown)
+{
+    int64_t largest = -1;
+    for (size_t i = 0U; i < rules->constraint_count; ++i) {
+        const CpRuleConstraint *c = &rules->constraints[i];
+        if (cp_text_is(type, cp_rules_type_name(c->type))) {
+            const int64_t value = c->min.known ? c->min.value : unknown;
+            largest = value > largest ? value : largest;
+        }
+    }
+    return largest;
+}
+
+bool cp_proof_silk_range(const CpRules *rules, const CpProofProject *project)
+{
+    const int64_t silk = largest_minimum(rules, "silk_clearance", INT64_MAX);
+    return (bool)(silk / RULE_STEPS > project->edge
+                  && silk > largest_minimum(rules, "edge_clearance", -1));
+}
+
 /* Mark the checks of one constraint type. */
 static void open_type(CpProofNeeds *needs, const char *type)
 {
@@ -97,6 +124,15 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
     }
     if (project->small_microvia && copy->microvias > 0U) {
         open_type(&needs, "via_diameter");
+    }
+    if (copy->pad_stacks > 0U) {
+        open_type(&needs, "annular_width");
+    }
+    if (copy->text_boxes > 0U) {
+        open_type(&needs, "clearance");
+    }
+    if (cp_proof_silk_range(rules, project)) {
+        open_type(&needs, "silk_clearance");
     }
     if (project->edge_off) {
         open_type(&needs, "edge_clearance");

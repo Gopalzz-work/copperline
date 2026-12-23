@@ -35,6 +35,7 @@ typedef enum {
  * for example "1mm + 1mm". */
 typedef struct {
     CpRuleSpan text;
+    /* A length in millionths of a nanometre. */
     int64_t value;
     bool known;
     /* A time, not a length. */

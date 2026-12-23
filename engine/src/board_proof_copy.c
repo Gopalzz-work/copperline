@@ -24,7 +24,12 @@ typedef enum {
     NODE_LAYER,
     NODE_POINTS,
     NODE_LAYERS,
-    NODE_VIA
+    NODE_VIA,
+    NODE_PADSTACK,
+    NODE_DRILL,
+    NODE_TEXT_BOX,
+    NODE_KEEPOUT,
+    NODE_FOOTPRINTS
 } Node;
 
 typedef struct {
@@ -62,7 +67,10 @@ static Node find_node(const char *text, Span name)
                  {"filled_polygon", NODE_FILL}, {"clearance", NODE_CLEARANCE},
                  {"net", NODE_NET}, {"uuid", NODE_UUID}, {"layer", NODE_LAYER},
                  {"pts", NODE_POINTS}, {"layers", NODE_LAYERS},
-                 {"via", NODE_VIA}};
+                 {"via", NODE_VIA}, {"padstack", NODE_PADSTACK},
+                 {"drill", NODE_DRILL}, {"gr_text_box", NODE_TEXT_BOX},
+                 {"fp_text_box", NODE_TEXT_BOX}, {"keepout", NODE_KEEPOUT},
+                 {"footprints", NODE_FOOTPRINTS}};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (span_is(text, name, names[i].name)) {
             return names[i].node;
@@ -177,41 +185,89 @@ static bool has_copper(const Walk *w)
                                        ".cu", 3U));
 }
 
-/* Count a pad: (pad "" np_thru_hole ...) has a hole without copper. */
-static void count_pad(const Walk *w, bool *copper, CpProofCopyFacts *facts)
+/* True if this token of the list that ended is the word. The opening bracket is
+ * the first token. */
+static bool token_is(const Walk *w, size_t number, const char *word)
 {
     CpBoardLexer lexer;
-    CpBoardToken token;
-    if (w->node != NODE_PAD || w->level != 3U || w->parent != NODE_FOOTPRINT) {
-        *copper = (bool)(*copper || has_copper(w));
-        return;
-    }
+    CpBoardToken token = {0};
     cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
-    for (size_t i = 0U; i < 4U; ++i) {
+    for (size_t i = 0U; i < number; ++i) {
         cp_board_lex_next(&lexer, &token);
     }
-    const Span type = {w->span.start + token.start, token.len};
-    const bool plain = span_is(w->lexer.text, type, "np_thru_hole");
+    const Span span = {w->span.start + token.start, token.len};
+    return span_is(w->lexer.text, span, word);
+}
+
+/* What the lists inside a pad or a footprint say. They end before it. */
+typedef struct {
+    bool copper;
+    bool stack;
+    bool slot;
+    bool courtyard;
+} Parts;
+
+static void read_pad_part(const Walk *w, Parts *parts)
+{
+    const bool part = (bool)(w->level == 4U && w->parent == NODE_PAD);
+    parts->copper = (bool)(parts->copper || has_copper(w));
+    parts->stack = (bool)(parts->stack || (part && w->node == NODE_PADSTACK));
+    parts->slot = (bool)(parts->slot
+        || (part && w->node == NODE_DRILL && token_is(w, 3U, "oval")));
+}
+
+/* Count a pad: (pad "" np_thru_hole ...) has a hole without copper. */
+static void count_pad(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+{
+    if (w->node != NODE_PAD || w->level != 3U || w->parent != NODE_FOOTPRINT) {
+        read_pad_part(w, parts);
+        return;
+    }
+    const bool plain = token_is(w, 4U, "np_thru_hole");
+    const bool plated = token_is(w, 4U, "thru_hole");
     facts->plain_holes += plain ? 1U : 0U;
-    facts->copper_pads += *copper && !plain ? 1U : 0U;
-    *copper = false;
-    facts->plated_holes += span_is(w->lexer.text, type, "thru_hole") ? 1U : 0U;
+    facts->copper_pads += parts->copper && !plain ? 1U : 0U;
+    facts->plated_holes += plated ? 1U : 0U;
+    facts->pad_stacks += plated && parts->stack ? 1U : 0U;
+    facts->slots += (plain || plated) && parts->slot ? 1U : 0U;
+    parts->copper = false;
+    parts->stack = false;
+    parts->slot = false;
 }
 
 /* (via micro ...) */
 static bool is_microvia(const Walk *w)
 {
-    CpBoardLexer lexer;
-    CpBoardToken token;
-    if (w->node != NODE_VIA || w->level != 2U) {
-        return false;
+    return (bool)(w->node == NODE_VIA && w->level == 2U && token_is(w, 3U, "micro"));
+}
+
+/* Count the footprints without a graphic on a courtyard layer, but not the test
+ * footprint. */
+static void count_courtyard(const Walk *w, Parts *parts, CpProofCopyFacts *facts)
+{
+    if (w->node == NODE_FOOTPRINT && w->level == 2U) {
+        facts->no_courtyard += parts->courtyard
+            || token_is(w, 3U, "\"" CP_DRC_CANARY_NAME "\"") ? 0U : 1U;
+        parts->courtyard = false;
+    } else if (w->node == NODE_LAYER && w->level == 4U && w->nodes[1] == NODE_FOOTPRINT) {
+        parts->courtyard = (bool)(parts->courtyard
+            || cp_rules_text_has(w->lexer.text + w->span.start, w->span.len, ".crtyd", 6U));
     }
-    cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
-    for (size_t i = 0U; i < 3U; ++i) {
-        cp_board_lex_next(&lexer, &token);
-    }
-    const Span type = {w->span.start + token.start, token.len};
-    return span_is(w->lexer.text, type, "micro");
+}
+
+/* The layer of a text box on copper. */
+static bool is_text_box(const Walk *w)
+{
+    return (bool)(w->node == NODE_LAYER && w->parent == NODE_TEXT_BOX
+                  && cp_rules_text_has(w->lexer.text + w->span.start, w->span.len,
+                                       ".cu", 3U));
+}
+
+/* (keepout ... (footprints not_allowed)) */
+static bool is_part_area(const Walk *w)
+{
+    return (bool)(w->node == NODE_FOOTPRINTS && w->parent == NODE_KEEPOUT
+                  && token_is(w, 3U, "not_allowed"));
 }
 
 bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
@@ -219,20 +275,18 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
 {
     Walk w;
     bool board = false;
-    bool copper = false;
+    static const CpProofCopyFacts none = {0};
+    Parts parts = {false, false, false, false};
     cp_error_clear(error);
-    facts->overrides = 0U;
-    facts->fills = 0U;
-    facts->other_fills = 0U;
-    facts->plain_holes = 0U;
-    facts->plated_holes = 0U;
-    facts->copper_pads = 0U;
-    facts->microvias = 0U;
+    *facts = none;
     begin_walk(&w, text, len);
     while (next_list(&w)) {
         board = (bool)(board || is_board(&w));
         facts->overrides += is_override(&w) ? 1U : 0U;
-        count_pad(&w, &copper, facts);
+        count_pad(&w, &parts, facts);
+        count_courtyard(&w, &parts, facts);
+        facts->part_areas += is_part_area(&w) ? 1U : 0U;
+        facts->text_boxes += is_text_box(&w) ? 1U : 0U;
         facts->microvias += is_microvia(&w) ? 1U : 0U;
         if (w.node == NODE_FILL && w.parent == NODE_ZONE) {
             facts->fills += w.level == 3U ? 1U : 0U;

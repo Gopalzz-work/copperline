@@ -67,6 +67,11 @@ copperline_part(proof
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=one-place"
     REAL_KICAD
     TIMEOUT 120
+  CASE installed_board_proof_not_examined
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=not-examined"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_board_proof_project_limits
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=project-limits"

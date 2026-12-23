@@ -13,6 +13,7 @@ typedef struct {
     bool pair_profile;
     bool edge_off;
     bool silk_off;
+    int64_t edge;
     /* The minimum of the board, and the smallest value of a net class. */
     int64_t board_microvia;
     int64_t class_microvia;
@@ -21,7 +22,8 @@ typedef struct {
 } Reader;
 
 /* The values of KiCad for a project without these members. */
-enum { MICROVIA_MINIMUM = 200000, MICROVIA_DEFAULT = 300000 };
+enum { MICROVIA_MINIMUM = 200000, MICROVIA_DEFAULT = 300000,
+       EDGE_DEFAULT = 500000 };
 
 /* Read the value of the current member. Return true for an object with this
  * name, and skip each other value. */
@@ -133,13 +135,21 @@ static bool read_negative(const Reader *r)
     return negative;
 }
 
+static void read_edge(Reader *r)
+{
+    const bool off = read_negative(r);
+    r->edge_off = (bool)(r->edge_off || off);
+    if (r->p->token.kind == CP_JSON_TOKEN_NUMBER) {
+        r->edge = read_length(r);
+    }
+}
+
 static void read_rules(Reader *r)
 {
     while (cp_json_pull_member(r->p)) {
         int64_t value = 0;
         if (cp_text_is(r->p->text, "min_copper_edge_clearance")) {
-            const bool off = read_negative(r);
-            r->edge_off = (bool)(r->edge_off || off);
+            read_edge(r);
             continue;
         }
         if (cp_text_is(r->p->text, "min_silk_clearance")) {
@@ -334,7 +344,8 @@ static void read_part(Reader *r)
 bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                            CpProofProject *project, CpError *error)
 {
-    Reader r = {pull, false, false, false, false, false, false, false, MICROVIA_MINIMUM,
+    Reader r = {pull, false, false, false, false, false, false, false, EDGE_DEFAULT,
+                MICROVIA_MINIMUM,
                 INT64_MAX, false, &project->classes};
     cp_error_clear(error);
     project->zero_clearance = true;
@@ -342,6 +353,7 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->pair_profile = true;
     project->small_microvia = true;
     project->edge_off = true;
+    project->edge = 0;
     project->silk_off = true;
     project->classes.minimum = 0;
     project->classes.count = 0U;
@@ -361,6 +373,7 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                                      && r.class_zero);
     project->tuning_profile = r.profile;
     project->edge_off = r.edge_off;
+    project->edge = r.edge;
     project->silk_off = r.silk_off;
     if (!r.standard_seen && r.class_microvia > MICROVIA_DEFAULT) {
         r.class_microvia = MICROVIA_DEFAULT;

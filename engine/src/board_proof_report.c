@@ -152,6 +152,8 @@ static const struct {
      "KiCad takes two nets such as V+ and V- as a differential pair, and the gap of the pair replaces the larger clearance of their net class. Give the class its own differential pair gap, or do not use a gap below the clearance."},
     {"negative_clearance",
      "The project has a clearance below 0 for this check, and KiCad then does not do the check. Set the clearance to 0 or more."},
+    {"not_examined",
+     "KiCad does not examine objects of the board in this check: a plated pad with other sizes on other layers, or a text box on copper near a pad."},
     {"unknown_check", "The report has a check that Copperline does not know."}
 };
 

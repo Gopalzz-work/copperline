@@ -37,6 +37,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `microvia_size` | `not_checked` | The board has a microvia, and the microvia diameter of a net class is below the minimum of the board, or the class `Default` has none. KiCad then does not use this minimum. |
 | `pair_clearance` | `not_checked` | The board has a differential pair, and the gap of the class `Default` or of another class of the net is below the clearance of its net class. KiCad then uses the gap as the clearance. |
 | `negative_clearance` | `not_checked` | The project has a clearance below 0 to the board edge or to the silkscreen, and KiCad then does not do this check. Projects of KiCad 5 have the clearance -0.01 mm to the edge. |
+| `not_examined` | `not_checked` | The board has objects that KiCad does not examine in this check. `count` is their number. See [What KiCad does not examine](#what-kicad-does-not-examine). |
 | `unknown_check` | `not_checked` | The report has a check that is not in the list of Copperline. |
 
 `checks` puts each check of KiCad in one list:
@@ -49,7 +50,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `ignored` | The project gives it the severity `ignore`. |
 | `no_objects` | The board has no object for it. |
 | `no_rule` | KiCad does it only with a custom rule, and there is none. |
-| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. |
+| `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out. |
 | `not_checked` | Its list is cut, the canary did not fire, a stricter check is missing, or one of the problems above is about its limit. |
 
 A check is mandatory if KiCad gives it the severity `error` by default. The checks for a missing, extra or duplicate footprint and for a different net or symbol are mandatory too. A finding of a mandatory check blocks a release with each severity. A check that Copperline does not know is mandatory.
@@ -134,9 +135,29 @@ KiCad does not use these limits at all, so Copperline reports `rule_order` for t
 - A `max` for `clearance`, `creepage`, `hole_clearance`, `edge_clearance`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `connection_width`, `physical_clearance` or `physical_hole_clearance`. The same is true for a rule of these types without a `min`.
 - A `min` for `diff_pair_uncoupled`, or a rule of this type without a `max`.
 
+KiCad looks for the board edge near the silkscreen only up to the largest `edge_clearance` of the rules and the board. Copperline reports `rule_order` for `silk_clearance` if a rule has a larger minimum. Give `edge_clearance` the same minimum, or measure this distance.
+
 Copperline does not read a condition with a backslash and takes it for one that uses all of these.
 
 A tuning profile for differential pairs has one gap for each layer, so a net class with a profile in a project with such a profile also gets `rule_order` for `diff_pair_gap`. The differential pair gap of a net class is only a preferred value. The limit without a custom rule is the minimum clearance of the board.
+
+## What KiCad does not examine
+
+KiCad leaves out some objects and gives no message. We measured this with KiCad 10.0.9.
+
+| Object | Check | Result of Copperline |
+| --- | --- | --- |
+| A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
+| A text box on copper near a pad or a graphic | `clearance`, `shorting_items` | `not_examined` for `clearance` |
+| A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
+| A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
+| A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
+| Two microvias | `hole_to_hole` | Not reported |
+| A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
+| A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
+| A dimension with a rule for `disallow text` or `disallow graphic` | `items_not_allowed` | Not reported |
+
+Many boards have slots and footprints without a courtyard, so `unproven` does not change the verdict. KiCad ignores a missing courtyard by default. To examine all footprints, give `missing_courtyard` the severity `error` and add the courtyards.
 
 ## Limits of the lists
 
@@ -185,6 +206,7 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | B5: one misspelled constraint | `installed_board_proof_broken_rules` |
 | B6: an ignored check and an exclusion | `installed_board_proof_ignored` |
 | L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
+| Objects that KiCad does not examine | `installed_board_proof_not_examined`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.
@@ -198,6 +220,7 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 - The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects in KiCad. A clearance to copper or to the solder mask needs a custom rule.
 - The copied areas have no UUID of their own for a teardrop, so `objects` has `null` for it.
 - A board with two rules for `length`, `skew`, `via_count` or `diff_pair_uncoupled` cannot get `pass` yet, also if the rules are for different nets. Copperline cannot prove that no object matches both conditions.
+- A knockout text in a filled copper zone gives a false `hidden` violation of `shorting_items`, and a rule for `physical_clearance` that has only `A` in its condition can give a false one inside a zone. The cause is the copy of the filled area. The result is then `fail`, never a false `pass`.
 - The two nets of a differential pair must have the same net classes. If they do not, KiCad can use the limit of a `diff_pair_gap` rule for the other net. Copperline does not find this.
 - Two objects of the user must not have the same UUID. A hidden violation between them is not found, because Copperline takes it for a finding between a filled area and its copy.
 - When two objects of a net are at the same place, KiCad can name a different one of them in each run for a missing connection. The comparison then shows one `new` and one `resolved` finding for a board without a change.

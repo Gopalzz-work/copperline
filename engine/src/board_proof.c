@@ -48,7 +48,9 @@ static void judge_order(const CpProofInput *input, CpProofResult *result)
     for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
         const char *name = cp_rules_type_name(i);
         if (input->facts->unordered[i]
-            || (input->project.pair_profile && cp_text_is(name, CP_PROOF_PAIR_GAP))) {
+            || (input->project.pair_profile && cp_text_is(name, CP_PROOF_PAIR_GAP))
+            || (cp_text_is(name, "silk_clearance")
+                && cp_proof_silk_range(input->rules, &input->project))) {
             add_problem(result, CP_PROOF_RULE_ORDER, CP_PROOF_NOT_CHECKED, name);
         }
     }
@@ -101,6 +103,10 @@ static void judge_board(const CpProofInput *input, CpProofResult *result)
     }
     add_count(result, CP_PROOF_FILLS_NOT_COPIED, CP_PROOF_NOT_CHECKED, "",
               input->copy->other_fills);
+    add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "annular_width",
+              input->copy->pad_stacks);
+    add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "clearance",
+              input->copy->text_boxes);
     /* The copy of a filled area is not a zone for a rule condition. */
     if (cp_proof_zone_rules(input->facts, input->copy)) {
         add_problem(result, CP_PROOF_ZONE_RULES, CP_PROOF_NOT_CHECKED,
@@ -181,17 +187,22 @@ static bool has_objects(const CpProofObjects *objects, unsigned use)
     return found;
 }
 
+static bool uses_type(const CpRules *rules, const char *type)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < rules->constraint_count; ++i) {
+        found = cp_text_is(type, cp_rules_type_name(rules->constraints[i].type));
+    }
+    return found;
+}
+
 /* A rule area can also forbid objects, and it is a zone. */
 static bool has_rule(const CpProofInput *input, const CpDrcCheck *check)
 {
-    bool found = (bool)(check == NULL || check->constraint == NULL
-                        || (input->objects.zones > 0U
-                            && cp_text_is(check->constraint, "disallow")));
-    for (size_t i = 0U; !found && i < input->rules->constraint_count; ++i) {
-        found = cp_text_is(check->constraint,
-            cp_rules_type_name(input->rules->constraints[i].type));
-    }
-    return found;
+    return (bool)(check == NULL || check->constraint == NULL
+                  || (input->objects.zones > 0U
+                      && cp_text_is(check->constraint, "disallow"))
+                  || uses_type(input->rules, check->constraint));
 }
 
 /* The length of the longest cut list of all reports, or 0. */
@@ -207,6 +218,25 @@ static size_t cut_length(const CpProofReports *reports, size_t check)
         }
     }
     return length;
+}
+
+/* True if the board has objects that KiCad does not examine in this check. Many
+ * usual boards have them, so this is not a problem of the board. */
+static bool with_gap(const CpProofInput *input, const char *key)
+{
+    const CpProofCopyFacts *copy = input->copy;
+    if (cp_text_is(key, "hole_to_hole")) {
+        return (bool)(copy->slots > 0U);
+    }
+    if (copy->no_courtyard == 0U) {
+        return false;
+    }
+    if (cp_text_is(key, "items_not_allowed")) {
+        return (bool)(copy->part_areas > 0U || uses_type(input->rules, "disallow"));
+    }
+    return (bool)(cp_text_is(key, "courtyards_overlap")
+                  || cp_text_is(key, "pth_inside_courtyard")
+                  || cp_text_is(key, "npth_inside_courtyard"));
 }
 
 static CpProofCheckState state_of(const CpProofInput *input, size_t check,
@@ -234,7 +264,7 @@ static CpProofCheckState state_of(const CpProofInput *input, size_t check,
     if (!has_rule(input, known)) {
         return CP_PROOF_CHECK_NO_RULE;
     }
-    if (known == NULL || known->objects == 0U) {
+    if (known == NULL || known->objects == 0U || with_gap(input, key)) {
         return CP_PROOF_CHECK_UNPROVEN;
     }
     return has_objects(&input->objects, known->objects)

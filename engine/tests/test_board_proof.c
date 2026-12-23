@@ -847,6 +847,7 @@ static void test_rule_scope(void)
                        cases[i].selection, cases[i].type, longest ? "max" : "min");
         reset();
         expect_facts(scratch, true, false, cases[i].ordered, 0U);
+        project.edge = 1000000;
         judge_needs();
         check((problem(CP_PROOF_RULE_ORDER, cases[i].type) == NULL) == cases[i].ordered
               && (result.verdict == CP_PROOF_PASS) == cases[i].ordered,
@@ -1336,6 +1337,105 @@ static void test_negative_clearance(void)
 }
 
 /* The microvia diameter of a class replaces a larger minimum of the board. */
+/* KiCad looks for the board edge only in the largest edge clearance. */
+static void test_silk_range(void)
+{
+    static const struct {
+        const char *rules;
+        const char *edge;
+        bool passed;
+    } cases[] = {
+        {"(constraint silk_clearance (min 0.5mm))", "", true},
+        {"(constraint silk_clearance (min 0.51mm))", "", false},
+        {"(constraint silk_clearance (min 0.2mm))",
+         ",\"min_copper_edge_clearance\":0.1", false},
+        {"(constraint silk_clearance (min 0.1mm))",
+         ",\"min_copper_edge_clearance\":0.1", true},
+        {"(constraint silk_clearance (min 0.1mm))",
+         ",\"min_copper_edge_clearance\":0.0", false},
+        {"(constraint silk_clearance (min 0.2mm))",
+         ",\"min_copper_edge_clearance\":null", true},
+        {"(constraint silk_clearance (min 2mm)) (constraint edge_clearance (min 2mm))", "", true},
+        {"(constraint silk_clearance (min 2mm)) (constraint edge_clearance (min 1mm))", "", false},
+        {"(constraint silk_clearance (min 1mm+1mm)) (constraint edge_clearance (min 9mm))", "",
+         false},
+        {"(constraint edge_clearance (min 0.1mm))", "", true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":0.1%s}}}}", cases[i].edge);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error), cases[i].rules);
+        (void)snprintf(scratch, sizeof scratch, V "(rule a %s)\n", cases[i].rules);
+        set_rules(scratch);
+        judge_needs();
+        check((problem(CP_PROOF_RULE_ORDER, "silk_clearance") == NULL) == cases[i].passed
+              && (state("silk_edge_clearance") == CP_PROOF_CHECK_NOT_CHECKED)
+                 != cases[i].passed, cases[i].rules);
+    }
+}
+
+/* Objects that KiCad does not examine in a check. */
+static void test_not_examined(void)
+{
+    static const char pads[] = BOARD("(footprint \"f\""
+        " (pad \"1\" thru_hole circle (drill 1) (padstack (mode front_inner_back)"
+        " (layer \"B.Cu\" (shape circle) (size 1.1 1.1))))"
+        " (pad \"2\" thru_hole oval (drill oval 1 2)) (pad \"3\" np_thru_hole oval"
+        " (drill oval 1 2) (padstack (mode custom))) (pad \"4\" thru_hole circle (drill 1))"
+        " (pad \"5\" smd rect (padstack (mode custom)) (drill (offset 1 0)))"
+        " (fp_line (layer \"F.CrtYd\"))) (footprint \"" CP_DRC_CANARY_NAME "\" (at 0 0))"
+        " (footprint \"g\" (fp_line (layer \"F.Fab\")) (fp_text_box \"a\" (layer \"B.Cu\")))"
+        " (footprint \"h\" (fp_poly (layer \"B.CrtYd\"))) (gr_line (layer \"F.CrtYd\"))"
+        " (gr_text_box \"F.Cu\" (layer \"F.SilkS\")) (gr_text_box \"a\" (layer \"F.Cu\" knockout))"
+        " (zone (keepout (pads allowed) (footprints not_allowed)))"
+        " (zone (keepout (footprints allowed)))");
+    static const char *const courtyards[] = {"courtyards_overlap", "pth_inside_courtyard",
+                                             "npth_inside_courtyard"};
+    CpProofCopyFacts found;
+    check(cp_proof_scan(pads, sizeof pads - 1U, &found, &error), "scan");
+    check_count(found.pad_stacks, 1U, "plated pads with a pad stack");
+    check_count(found.slots, 2U, "slots");
+    check_count(found.text_boxes, 2U, "text boxes on copper");
+    check_count(found.no_courtyard, 1U, "footprints without a courtyard");
+    check_count(found.part_areas, 1U, "rule areas for footprints");
+    reset();
+    copy.pad_stacks = 3U;
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED
+          && state("annular_width") == CP_PROOF_CHECK_NOT_CHECKED
+          && problem(CP_PROOF_NOT_EXAMINED, "annular_width") != NULL
+          && problem(CP_PROOF_NOT_EXAMINED, "annular_width")->count == 3U, "a pad stack");
+    reset();
+    copy.text_boxes = 1U;
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED
+          && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED
+          && problem(CP_PROOF_NOT_EXAMINED, "clearance") != NULL, "a text box");
+    reset();
+    input.objects.holes = 2U;
+    input.objects.zones = 1U;
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_PASSED
+          && state("items_not_allowed") == CP_PROOF_CHECK_PASSED, "usual objects");
+    copy.slots = 1U;
+    copy.no_courtyard = 1U;
+    judge_needs();
+    check(result.verdict == CP_PROOF_PASS
+          && state("hole_to_hole") == CP_PROOF_CHECK_UNPROVEN
+          && state("items_not_allowed") == CP_PROOF_CHECK_PASSED, "a slot");
+    for (size_t i = 0U; i < 3U; ++i) {
+        check(state(courtyards[i]) == CP_PROOF_CHECK_UNPROVEN, courtyards[i]);
+    }
+    copy.part_areas = 1U;
+    judge_needs();
+    check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "an area for footprints");
+    copy.part_areas = 0U;
+    set_rules(V "(rule a (constraint disallow footprint))\n");
+    judge_needs();
+    check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "a rule for footprints");
+}
+
 static void test_microvia(void)
 {
     static const struct {
@@ -1869,6 +1969,8 @@ int main(void)
     test_assertion();
     test_variables();
     test_class_order();
+    test_silk_range();
+    test_not_examined();
     test_microvia();
     test_pair_clearance();
     test_mixed_pair();

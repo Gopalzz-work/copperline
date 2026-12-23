@@ -24,6 +24,15 @@ typedef struct {
     /* Pads with copper, also those without a hole. */
     size_t copper_pads;
     size_t microvias;
+    /* Objects that KiCad does not examine in one check: plated pads with other
+     * sizes on other layers, text boxes on copper, pads with an oval hole, and
+     * footprints without a courtyard. */
+    size_t pad_stacks;
+    size_t text_boxes;
+    size_t slots;
+    size_t no_courtyard;
+    /* Rule areas that forbid footprints. */
+    size_t part_areas;
 } CpProofCopyFacts;
 
 /* The board and its rules must not use a name of the canary. */
