@@ -10,6 +10,7 @@
 #   CP_PART_CONFIGURES       CMake files that the build includes
 #   CP_PART_PROGRAMS         test programs, with CP_PROGRAM_<name>_FILES
 #   CP_PART_CASES            CTest cases, with CP_CASE_<name>_<field>
+#                            and CP_CASE_<name>_PART
 #   CP_PART_FUZZ_MODES       fuzz modes, with CP_FUZZ_<name>_<field>
 #   CP_PART_COMMANDS         commands as <part>/<name>, because parts can share a
 #                            name, with CP_COMMAND_<part>/<name>_<field>
@@ -251,6 +252,7 @@ macro(cp_part_store)
     if(record_kind STREQUAL "PROGRAM")
       list(APPEND part_programs "${record_name}")
     elseif(record_kind STREQUAL "CASE")
+      set(CP_CASE_${record_name}_PART "${part}" PARENT_SCOPE)
       if(f_RUN)
         list(APPEND part_used "${f_RUN}")
       endif()
@@ -386,29 +388,34 @@ file(GLOB _cp_sources ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
 file(GLOB _cp_scripts ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
   "${CP_PARTS_ROOT}/engine/tests/case_*.cmake")
 file(GLOB _cp_programs ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
-  "${CP_PARTS_ROOT}/engine/tests/test_*.c" "${CP_PARTS_ROOT}/engine/tests/stub_*.c"
-  "${CP_PARTS_ROOT}/engine/tests/fuzz_*.c")
+  "${CP_PARTS_ROOT}/engine/tests/*.c")
 file(GLOB _cp_corpora ${_cp_glob_mode} "${CP_PARTS_ROOT}/engine/fuzz/corpus/*")
 cp_part_shared_text(_cp_script_text ${_cp_scripts})
-foreach(_cp_path IN LISTS _cp_sources _cp_scripts _cp_programs)
-  get_filename_component(_cp_name "${_cp_path}" NAME)
-  set(_cp_text "${CP_SHARED_CHECKS}")
-  if(_cp_path IN_LIST _cp_sources)
-    set(_cp_text "${CP_SHARED_BUILD}")
+string(REGEX MATCHALL "engine/src/[A-Za-z0-9_/-]+[.]c" _cp_known_sources "${CP_SHARED_BUILD}")
+string(REGEX MATCHALL "[A-Za-z0-9_-]+[.](cmake|c)" _cp_known_scripts "${CP_SHARED_CHECKS}")
+string(REGEX MATCHALL "[A-Za-z0-9_-]+[.]c" _cp_known_programs
+  "${CP_SHARED_CHECKS}${_cp_script_text}")
+set(_cp_unregistered "")
+foreach(_cp_kind sources scripts programs)
+  foreach(_cp_path IN LISTS _cp_${_cp_kind})
     set(_cp_name "${_cp_path}")
-  elseif(_cp_path IN_LIST _cp_programs)
-    string(APPEND _cp_text "${_cp_script_text}")
-  endif()
-  string(FIND "${_cp_text}" "${_cp_name}" _cp_position)
-  if(_cp_position EQUAL -1 AND NOT _cp_path IN_LIST CP_PART_SOURCES
-     AND NOT _cp_path IN_LIST CP_PART_TEST_FILES)
-    cp_part_fail("unregistered_file" "No part and no shared list registers ${_cp_path}.")
-  endif()
+    if(NOT _cp_kind STREQUAL "sources")
+      get_filename_component(_cp_name "${_cp_path}" NAME)
+    endif()
+    if(NOT _cp_name IN_LIST _cp_known_${_cp_kind} AND NOT _cp_path IN_LIST CP_PART_SOURCES
+       AND NOT _cp_path IN_LIST CP_PART_TEST_FILES)
+      list(APPEND _cp_unregistered "${_cp_path}")
+    endif()
+  endforeach()
 endforeach()
 foreach(_cp_path IN LISTS _cp_corpora)
   get_filename_component(_cp_name "${_cp_path}" NAME)
   if(IS_DIRECTORY "${_cp_path}" AND NOT _cp_name IN_LIST CP_PART_FUZZ_MODES
      AND NOT CP_SHARED_REPLAY MATCHES "\n[ \t]*${_cp_name}[ \t]*\r?\n")
-    cp_part_fail("unregistered_file" "No part and no shared list registers the fuzz inputs in engine/fuzz/corpus/${_cp_name}.")
+    list(APPEND _cp_unregistered "engine/fuzz/corpus/${_cp_name}")
   endif()
 endforeach()
+if(_cp_unregistered)
+  list(JOIN _cp_unregistered ", " _cp_unregistered)
+  cp_part_fail("unregistered_file" "No part and no shared list has the complete name of: ${_cp_unregistered}.")
+endif()

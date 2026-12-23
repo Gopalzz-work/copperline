@@ -39,9 +39,9 @@ copperline_part(geom
 - Parts can share a command, such as `inspect`, with `main.c` and with other parts. Each of them then needs `ACCEPTS` with a `bool name(int argc, char **argv)`. This function must accept only the words of its own ticket, for example `argv[2]` is `view`, so that the order of the parts never matters. `main.c` gets the calls that no part accepts. See `engine/parts/board.cmake`.
 - A fuzz function has the type `CpPartsFuzz` from `engine/tests/parts_fuzz.h`. Its saved inputs are in `engine/fuzz/corpus/<mode>/`.
 - Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths. `DEFINES` cannot replace these names.
-- Keep a case below 10 seconds without KiCad. Every case gets the label `board`.
+- Keep a case below 10 seconds without KiCad. Every case gets the labels `board` and `part-<prefix>`.
 - A part cannot register `engine/src/platform/*.c`. If a ticket needs a platform change, ask the owner of the branch.
-- A header-only change needs no registration. A `.c` file, test script or corpus directory that nothing registers stops the build.
+- A header-only change needs no registration. A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
 
 Add these files too:
 
@@ -54,7 +54,7 @@ Test only this part:
 ```sh
 cmake -S . -B build/geom -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=OFF
 cmake --build build/geom
-ctest --test-dir build/geom -R geom --no-tests=error --output-on-failure
+ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failure
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 

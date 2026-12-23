@@ -53,7 +53,7 @@ cp_step("the build with the new part" out "${CMAKE_COMMAND}" --build "${base}/bu
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.
 cp_step("the tests of the new part" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/build"
-  -L "^board$" -R zz_sample --repeat until-fail:2 --no-tests=error --output-on-failure)
+  -L "^part-zz_sample$" --repeat until-fail:2 --no-tests=error --output-on-failure)
 foreach(name unit_zz_sample installed_zz_sample)
   if(NOT out MATCHES "${name} [.]+ +Passed")
     message(FATAL_ERROR "${name} did not run:\n${out}")

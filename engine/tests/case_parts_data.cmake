@@ -237,9 +237,12 @@ file(APPEND "${root}/engine/src/main.c" "/* \"zz-sample\" */\n")
 cp_expect_part_error(duplicate_command)
 file(WRITE "${root}/engine/src/main.c" "${main_text}")
 # The name is not complete here, because a test script can also register a file.
+# The name in "end" is only the end of a registered name.
 set(more sample_more)
+set(end kicad)
 foreach(stray engine/src/zz_other.c engine/src/zz_sample_more.c engine/src/platform/zz_other.c
-    "engine/tests/stub_zz_${more}.c"
+    "engine/tests/stub_zz_${more}.c" "engine/tests/more_${more}.c"
+    "engine/tests/${end}.c"
     engine/tests/case_zz_sample_more.cmake "engine/tests/test_zz_${more}.c"
     "engine/tests/fuzz_zz_${more}.c" engine/fuzz/corpus/zz-other/one.txt)
   file(WRITE "${root}/${stray}" "\n")
