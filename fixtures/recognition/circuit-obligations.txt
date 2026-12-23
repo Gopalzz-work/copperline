@@ -63,6 +63,8 @@ current.copper_width current.density current.via_count | S:+24V
 current.copper_width current.density current.via_count | S:PHASE
 ## crystal with load capacitors
 oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.3 V:U1.6
+general.trace_length | S:XI
+general.trace_length | S:XO
 oscillator.other_side | S:Y1 S:C1 S:C2 S:XI S:XO V:U1
 oscillator.board_edge_distance | S:Y1 S:C1 S:C2 S:XI S:XO
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:C1 S:C2 S:XI S:XO R:GND
@@ -72,6 +74,9 @@ decoupling.own_ground_via | S:C9.2 R:GND
 decoupling.thin_connection | S:C9.1 S:C9.2
 ## crystal with a drive resistor
 oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XI
+general.trace_length | S:XOR
+general.trace_length | S:XO
 oscillator.other_side | S:Y1 S:C1 S:C2 S:XI S:XOR V:XO V:U1
 oscillator.board_edge_distance | S:Y1 S:C1 S:C2 S:XI S:XOR V:XO
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:C1 S:C2 S:XI S:XOR V:XO R:GND
@@ -81,6 +86,7 @@ decoupling.own_ground_via | S:C9.2 R:GND
 decoupling.thin_connection | S:C9.1 S:C9.2
 ## oscillator module
 oscillator.chip_distance | S:X1.3 V:U1.5
+general.trace_length | S:MCLK
 oscillator.other_side | S:X1 V:MCLK V:OSC_EN V:U1
 oscillator.board_edge_distance | S:X1 V:MCLK V:OSC_EN
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:MCLK V:OSC_EN R:GND
@@ -330,6 +336,8 @@ decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
 ## oscillator that can also use a pair
 oscillator.chip_distance | S:X1.3 V:U1.D5
+general.trace_length | S:OSC_A
+general.trace_length | S:REFCLK_P
 oscillator.other_side | S:X1 V:REFCLK_P V:OSC_A V:U1
 oscillator.board_edge_distance | S:X1 V:REFCLK_P V:OSC_A
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:REFCLK_P V:OSC_A R:GND
@@ -342,6 +350,8 @@ return.plane_crossings | S:REFCLK_P S:REFCLK_N
 return.missing_ground_via return.ground_via_distance | S:REFCLK_P S:REFCLK_N R:GND
 ## oscillator module with a series resistor
 oscillator.chip_distance | S:X1.3 V:U1.5
+general.trace_length | S:MOUT
+general.trace_length | S:CLKR
 oscillator.other_side | S:X1 V:CLKR V:MOUT V:U1
 oscillator.board_edge_distance | S:X1 V:CLKR V:MOUT
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:CLKR V:MOUT R:GND
@@ -467,6 +477,8 @@ critical.clock_edge_distance critical.layers return.plane_crossings | S:BCLK
 critical.spacing return.missing_ground_via return.ground_via_distance | S:BCLK R:GND
 ## crystal on a board with a connector that has another reference
 oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.2 V:U1.6
+general.trace_length | S:XI
+general.trace_length | S:XO
 oscillator.other_side | S:Y1 S:XI S:XO V:U1
 oscillator.board_edge_distance | S:Y1 S:XI S:XO
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:XI S:XO R:GND
@@ -575,6 +587,7 @@ return.missing_ground_via return.ground_via_distance | S:/CONN_DP S:/CONN_DM S:/
 protection.filter_coupling | S:L1.1 S:L1.2 V:L1.3 V:L1.4
 ## oscillator with a bead in its supply
 oscillator.chip_distance | S:X1.3 V:U1.5
+general.trace_length | S:CLK_25M
 oscillator.other_side | S:X1 V:CLK_25M V:Net-(X1-Vdd) V:U1
 oscillator.board_edge_distance | S:X1 V:CLK_25M V:Net-(X1-Vdd)
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:CLK_25M V:Net-(X1-Vdd) R:GND
@@ -586,6 +599,8 @@ decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
 ## oscillator with a differential output
 oscillator.chip_distance | S:X1.4 V:U1.A1 S:X1.5 V:U1.A2
+general.trace_length | S:CLK100_P
+general.trace_length | S:CLK100_N
 oscillator.other_side | S:X1 V:CLK100_P V:CLK100_N V:U1
 oscillator.board_edge_distance | S:X1 V:CLK100_P V:CLK100_N
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:X1 V:CLK100_P V:CLK100_N R:GND
@@ -807,6 +822,9 @@ protection.connector_distance protection.path_order protection.side_branch prote
 protection.ground_via_distance | S:D1.2 R:GND
 ## crystal with two load capacitors at one pin
 oscillator.chip_distance | S:Y1.1 V:U1.5 S:Y1.3 V:U1.6
+general.trace_length | S:XI
+general.trace_length | S:X2
+general.trace_length | S:XO
 oscillator.other_side | S:Y1 S:C1 S:C2 S:C4 S:XI S:X2 V:XO V:U1
 oscillator.board_edge_distance | S:Y1 S:C1 S:C2 S:C4 S:XI S:X2 V:XO
 oscillator.signal_distance oscillator.plane_edge_distance oscillator.ground_gaps oscillator.signals_beneath | S:Y1 S:C1 S:C2 S:C4 S:XI S:X2 V:XO R:GND

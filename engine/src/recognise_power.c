@@ -1321,13 +1321,14 @@ typedef struct {
     bool two_pads[4]; /* The net is also at a pin for the current. */
 } OwnPins;
 
+static const OwnPins no_pins = {{CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U,
+                                {false, false, false, false}};
+
 /* Return false for a part with another number of nets. */
 static bool find_own_nets(const CpRcCircuit *c, uint32_t part, OwnPins *own)
 {
-    static const OwnPins empty = {{CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U,
-                                  {false, false, false, false}};
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    *own = empty;
+    *own = no_pins;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         size_t at = 0U;
@@ -1381,7 +1382,7 @@ static CpRcMeasure find_own_pins(const CpRcCircuit *c, const OwnPins *own, Sense
 static void check_sense(CpRcCircuit *c, uint32_t part)
 {
     uint32_t pins[2] = {CP_BOARD_NONE, CP_BOARD_NONE};
-    OwnPins own;
+    OwnPins own = no_pins;
     const uint32_t *ends = c->r->parts[part].ends;
     bool shunt = cp_rc_part_has(c, part, " SHUNT* ");
     bool low = is_low_value(c, part);

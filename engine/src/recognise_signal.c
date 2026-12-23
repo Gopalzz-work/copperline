@@ -248,6 +248,21 @@ static void add_other_connectors(CpRcCircuit *c)
     }
 }
 
+/* The straight distance to the chip does not show a detour, so each net between
+ * them also has a length. A series resistor has a second net. */
+static void propose_lengths(CpRcCircuit *c, const Crystal *x)
+{
+    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
+        const uint32_t nets[2] = {x->nets[i], cp_rc_pad_of(c, x->pins[i])->net};
+        for (size_t k = 0U; k < (nets[0] == nets[1] ? 1U : 2U); ++k) {
+            cp_rc_draft_begin(c);
+            cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(nets[k]));
+            cp_rc_draft_propose(c, CP_OBL_GENERAL_TRACE_LENGTH,
+                                "The trace to the chip has no detour.");
+        }
+    }
+}
+
 static void propose_crystal(CpRcCircuit *c, const Crystal *x)
 {
     uint32_t chip = cp_rc_pad_of(c, x->pins[0])->footprint;
@@ -258,6 +273,7 @@ static void propose_crystal(CpRcCircuit *c, const Crystal *x)
         cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(x->pins[i]));
     }
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CHIP_DISTANCE, "It is close to its pins on the chip.");
+    propose_lengths(c, x);
     add_oscillator(c, x);
     cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_part(chip));
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_OTHER_SIDE, "Its parts are on the side of the chip.");
