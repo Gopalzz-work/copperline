@@ -19,7 +19,20 @@ else()
 endif()
 if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
   list(REMOVE_ITEM required_cases installed_real_kicad
-    installed_roundtrip_real_kicad installed_board_real_kicad)
+    installed_roundtrip_real_kicad)
+endif()
+# required_cases.cmake adds the cases of engine/parts. PARTS_ONLY checks a report
+# that has only these cases.
+if(PARTS_ONLY AND PLATFORM STREQUAL "windows")
+  set(required_cases ${CP_PART_CASES_WINDOWS})
+elseif(PARTS_ONLY)
+  set(required_cases ${CP_PART_CASES_POSIX})
+endif()
+if(SYNTHETIC_ONLY AND CP_PART_CASES_REAL_KICAD)
+  list(REMOVE_ITEM required_cases ${CP_PART_CASES_REAL_KICAD})
+endif()
+if(NOT required_cases)
+  message(FATAL_ERROR "No test case is mandatory in this check")
 endif()
 
 function(cp_escape out_var input)
