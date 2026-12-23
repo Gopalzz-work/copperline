@@ -1,5 +1,6 @@
 #include "upgrade.h"
 #include "platform/platform.h"
+#include "review_sign.h"
 #include "text.h"
 
 /* The adoption of one exact preview. Each member of the binding is computed
@@ -93,21 +94,24 @@ static bool member_is(const CpUpgrade *u, const char *name, const char *digest) 
                   && cp_text_is(found, digest));
 }
 
-/* The digest of the request also has the kind of the evidence. */
+/* The digest of the request also has the kind of the evidence and the reviews.
+ * The person confirmed the digest of this binding, so only a review, its history
+ * or its inputs can be different. */
 static bool check_request(CpUpgrade *u)
 {
     const CpPreviewBinding *b = &u->binding;
     for (unsigned kind = 0U; kind <= (unsigned)CP_EVIDENCE_STORED; ++kind) {
         char request[CP_SHA256_CAP];
         u->evidence = (CpEvidenceKind)kind;
-        cp_upgrade_request_digest(&b->target_tool, u->evidence, request);
+        cp_upgrade_request_digest(&b->target_tool, u->evidence,
+                                  u->affected.digest, request);
         if (cp_text_is(request, b->request)
             && (kind == 0U) == (b->baseline[0] == '\0')) {
             return true;
         }
     }
-    return stale(u, "preview_changed",
-                 "The request is not that of the preview.");
+    return stale(u, "stale_preview",
+        "A review of the project, a decision or a file of the review changed after the preview.");
 }
 
 static bool check_preview(CpUpgrade *u)
@@ -136,6 +140,7 @@ static bool check_preview(CpUpgrade *u)
         return stale(u, "preview_changed",
             "The evidence is not that of the preview.");
     }
+    cp_review_affected(u->directory, path, cp_review_authority(), &u->affected);
     return check_request(u);
 }
 

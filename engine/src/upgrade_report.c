@@ -107,25 +107,34 @@ static void add_untested(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " is the newest supported one. You can still use the other one outside Copperline.");
 }
 
-/* The summary of the check without its next step, because the upgrade has other
- * ones. */
-static void add_check(const CpUpgrade *u, CpText *out)
+/* The length of start if text starts with it, otherwise 0. */
+static size_t start_length(const char *text, const char *start)
 {
-    static const char start[] = "Next step: ";
+    size_t length = 0U;
+    while (start[length] != '\0' && text[length] == start[length]) {
+        length++;
+    }
+    return start[length] == '\0' ? length : 0U;
+}
+
+/* The summary of the check without its next step, because the upgrade has other
+ * ones. The complete check stays in the report, so its first sentence is
+ * sufficient when the summary is too long. The sentences about reviews are never
+ * left out. */
+static void add_check(const CpUpgrade *u, bool brief, CpText *out)
+{
     const char *text = u->check->summary;
     const char *step = cp_check_next_step(u->check);
+    bool end = false;
     size_t at = 0U;
-    while (text[at] != '\0') {
-        size_t length = 0U;
-        while (step != NULL && start[length] != '\0'
-               && text[at + length] == start[length]) {
-            length++;
-        }
-        if (step != NULL && start[length] == '\0') {
+    while (text[at] != '\0' && !end) {
+        size_t length = step == NULL ? 0U : start_length(&text[at], "Next step: ");
+        if (length > 0U) {
             at += length + strlen(step) + 1U;
             step = NULL;
         } else {
             cp_text_char(out, text[at]);
+            end = brief && text[at] == '.' && text[at + 1U] == ' ';
             at++;
         }
     }
@@ -151,7 +160,7 @@ static void add_missing_evidence(const CpUpgrade *u, CpText *out)
     }
 }
 
-static void add_preview(const CpUpgrade *u, CpText *out)
+static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
 {
     cp_text_add(out, "KiCad ");
     cp_text_add(out, u->source_tool.version[0] == '\0'
@@ -159,7 +168,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " to ");
     cp_text_add(out, u->target_tool.version);
     cp_text_add(out, ". ");
-    add_check(u, out);
+    add_check(u, brief, out);
     const size_t count = rewritten_files(u);
     if (count == 0U) {
         cp_text_add(out, " No design file is rewritten.");
@@ -173,6 +182,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
         cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);
+    cp_review_affected_summary(&u->affected, out);
 }
 
 static void add_success(const CpUpgrade *u, CpText *out)
@@ -204,13 +214,12 @@ static void add_success(const CpUpgrade *u, CpText *out)
     }
 }
 
-void cp_upgrade_describe(CpUpgrade *u)
+static bool write_summary(CpUpgrade *u, bool brief)
 {
     CpText out;
-    write_commands(u);
     cp_text_init(&out, u->summary, sizeof u->summary);
     if (u->checked) {
-        add_preview(u, &out);
+        add_preview(u, brief, &out);
     } else if (u->error.status != CP_STATUS_OK) {
         cp_text_add(&out, u->error.message);
     } else {
@@ -219,7 +228,13 @@ void cp_upgrade_describe(CpUpgrade *u)
     if (u->error.status == CP_STATUS_OK || u->checked) {
         add_untested(u, &out);
     }
-    if (out.failed) {
+    return (bool)!out.failed;
+}
+
+void cp_upgrade_describe(CpUpgrade *u)
+{
+    write_commands(u);
+    if (!write_summary(u, false) && !write_summary(u, true)) {
         (void)cp_copy(u->summary, sizeof u->summary, u->checked
             ? u->check->summary : u->error.message);
     }
@@ -384,6 +399,7 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
         cp_json_write_text(w, "message", approvals[i].message);
         cp_json_write_end(w);
     }
+    cp_review_affected_write(w, &u->affected);
     cp_json_write_end(w);
     cp_json_write_array(w, "not_checked");
     for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {

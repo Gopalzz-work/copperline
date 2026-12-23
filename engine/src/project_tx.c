@@ -643,8 +643,15 @@ static bool recover_open(CpTxRun *run, CpTxView *view, CpError *error)
         "Close other programs that use the project. Then run 'copperline tx <project>' and follow its next step."));
 }
 
+static bool give_notice(const CpTxNotice *notice, const CpTxView *view,
+                        CpError *error)
+{
+    return (bool)(notice == NULL || notice->before == NULL
+                  || notice->before(notice->context, view, error));
+}
+
 bool cp_tx_recover(const char *project, const char *name, const char *digest, // NOLINT(bugprone-easily-swappable-parameters)
-                   CpTxView *view, CpError *error)
+                   const CpTxNotice *notice, CpTxView *view, CpError *error)
 {
     CpTxRun *run = &tx_run;
     if (project == NULL || digest == NULL || view == NULL || error == NULL) {
@@ -654,7 +661,8 @@ bool cp_tx_recover(const char *project, const char *name, const char *digest, //
     const bool good = (bool)(open_named(run, project, name, error)
         && lock_state(run, error) && read_named(run, name, view, error)
         && may_recover(run, view, digest, error)
-        && read_current(project, error) && recover_open(run, view, error));
+        && read_current(project, error) && give_notice(notice, view, error)
+        && recover_open(run, view, error));
     (void)cp_tx_run_close(run);
     return good;
 }

@@ -237,6 +237,20 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/decision_record.c
+  engine/src/decision_log.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_affected.c
+  engine/src/review_report.c
+  engine/src/review_decide.c
+  engine/src/review_show.c
+  engine/src/review_sign.c
+  engine/src/review_cli.c
+  engine/src/authority_ssh.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -406,8 +420,11 @@ if(BUILD_TESTING)
   if(MSVC)
     target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
+  # The core library and copperline have an entry for each of these sources in
+  # the compile database already, and the verifier reads at most 256.
   set_target_properties(copperline-fault-cli PROPERTIES
-    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
 
   # The command with a profile of three invented builds, for the tests of an
   # upgrade between two stubs. The profile data of the product stays as it is.
@@ -427,8 +444,8 @@ if(BUILD_TESTING)
   target_compile_definitions(copperline-upgrade-cli PRIVATE
     COPPERLINE_TEST_FAULTS=1)
   target_link_libraries(copperline-upgrade-cli PRIVATE copperline_core)
-  # The core library and copperline-fault-cli have an entry for each of these
-  # sources in the compile database already, and the verifier reads at most 256.
+  # The core library and copperline have an entry for each of these sources in
+  # the compile database already, and the verifier reads at most 256.
   set_target_properties(copperline-upgrade-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
     EXPORT_COMPILE_COMMANDS OFF)
@@ -628,7 +645,7 @@ if(BUILD_TESTING)
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
       snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade)
+      eval upgrade decision review authority)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -660,6 +677,49 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:copperline-tx-fault-tests>)
   set_tests_properties(unit_tx_faults PROPERTIES
     TIMEOUT 300 LABELS "production;unit;mandatory")
+
+  # The same source with the test faults: each interruption of an added record.
+  add_executable(copperline-decision-fault-tests
+    engine/tests/test_decision.c
+    engine/src/decision_record.c
+    engine/src/decision_log.c
+    engine/src/tx_run.c)
+  target_include_directories(copperline-decision-fault-tests PRIVATE
+    engine/include engine/src)
+  target_compile_definitions(copperline-decision-fault-tests
+    PRIVATE COPPERLINE_TEST_FAULTS=1)
+  target_link_libraries(copperline-decision-fault-tests PRIVATE copperline_core)
+  set_target_properties(copperline-decision-fault-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
+  add_test(NAME unit_decision_faults
+    COMMAND $<TARGET_FILE:copperline-decision-fault-tests>)
+  set_tests_properties(unit_decision_faults PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
+
+  # The same source with another list of approvers and another ssh-keygen. Only
+  # this program can select them.
+  add_executable(copperline-authority-fault-tests
+    engine/tests/test_authority.c
+    engine/src/authority_ssh.c
+    ${COPPERLINE_PLATFORM_SOURCE})
+  target_include_directories(copperline-authority-fault-tests PRIVATE
+    engine/include engine/src)
+  target_compile_definitions(copperline-authority-fault-tests
+    PRIVATE COPPERLINE_TEST_FAULTS=1)
+  target_link_libraries(copperline-authority-fault-tests PRIVATE copperline_core)
+  if(MSVC)
+    target_compile_definitions(copperline-authority-fault-tests
+      PRIVATE COPPERLINE_COMPILER_MSVC=1)
+  endif()
+  set_target_properties(copperline-authority-fault-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
+  add_test(NAME unit_authority_faults
+    COMMAND $<TARGET_FILE:copperline-authority-fault-tests>)
+  set_tests_properties(unit_authority_faults PROPERTIES
+    TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
 
   # The warm session with a hook between the result and the last comparison.
   add_executable(copperline-bench-fixture engine/bench/fixture.c)
@@ -694,7 +754,8 @@ if(BUILD_TESTING)
     target_compile_definitions(copperline-session-tests PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
   set_target_properties(copperline-session-tests PROPERTIES
-    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    EXPORT_COMPILE_COMMANDS OFF)
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
@@ -1043,6 +1104,7 @@ if(BUILD_TESTING)
   set_tests_properties(installed_upgrade PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
+  copperline_add_installed_case(installed_review case_review.cmake)
   copperline_add_installed_case(installed_native case_native.cmake)
   add_test(NAME installed_session
     COMMAND ${CMAKE_COMMAND}

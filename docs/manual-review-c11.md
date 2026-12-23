@@ -337,12 +337,25 @@ This section records the additions of ticket #13. It does not claim approval.
 This section records a change of the static storage after tickets #13, #14, #16, #17 and #18. It does not claim approval.
 
 - **Reason:** Windows cannot start a program image of 2 GiB or more, and a usual Linux link fails near the same size. Each ticket added static objects. With all open tickets together, the estimate was about 1,850 MiB.
-- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part`, `check rails` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. The program needs 692 MiB instead of 1,290 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file. The new header `command_storage.h` is the 117th header.
+- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part`, `check rails`, `review` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. With the tickets #13 to #18, the program needs 692 MiB instead of 1,290 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file. The new header `command_storage.h` is the 117th header. These numbers are from before ticket #25. With it, the program needs 761 MiB and has 125 headers.
 - **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
 - **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
 - **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
-- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `rail_cli.c`, `relayout_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `rail_cli.c`, `relayout_cli.c`, `review_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
 - **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
+
+## Ticket #25 inventory and evidence
+
+This section records the additions of ticket #25. It does not claim approval.
+
+- **New sources:** 2 `decision_*.c`, 11 `review*.c` and `authority_ssh.c`. With the sources of #13 to #18, the engine has 202 owned C sources.
+- **Authority:** `authority_ssh.c` is the only method that proves a person, and `review_sign.c` is the only place that selects it. No option, variable or file of a project can select another list or another program. The program checks the owner, the rights and the links of the list each time.
+- **OS calls:** they are only in `platform/`: a child process that gets bytes as its input, a child process at the terminal, a text for the terminal, the system paths, and the check of the rights. No shell is used.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The history of 999 records is one static object of about 17 MB. The `review` command uses the shared command storage. The storage of the search for affected decisions and of the sheets of a review is not in it, because `eval` and `upgrade` use both at the same time.
+- **Test hooks:** only a build with `COPPERLINE_TEST_FAULTS` can select another list, another program or another date. `unit_authority` tests that the product library ignores such variables.
+- **Input of `ssh-keygen`:** it asks for the password before it reads standard input. `strace` showed this with OpenSSH 9.6p1 on Linux. So the bytes stay unchanged in that time: sealed memory on Linux, a pipe on other POSIX systems, and a file without sharing on Windows. The tests on Linux run the seal and the pipe.
+- **Accepted risk:** an agent with administrator rights, or one that reads the password, can sign. The history does not show that somebody removed its newest records. See the limits in [review](review.md#authority).
+- **Not run locally:** Windows and macOS. `platform/win32.c` was compiled with MinGW-w64. Human review is pending.
 
 ## Ticket #26 inventory and evidence
 
@@ -350,14 +363,14 @@ This section records the additions of ticket #26. It does not claim approval.
 
 | Item | Inventory after ticket #26 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 198 | 188 of the tickets together (section above) and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
-| Headers | 120 | 116 of the tickets together, `command_storage.h` and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
-| Owned static and coverage sources | 197 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 212 | 202 with ticket #25 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
+| Headers | 128 | 125 with ticket #25 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
+| Owned static and coverage sources | 211 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
 - **Late results:** the session compares all files again after the result. If one differs, the report has no result.
 - **Separate proof:** `native_compare.c` compares the edited project with the project before the edit. The tests compare each warm report with the report of an empty session, and all nets of the benchmark project with the netlist of KiCad.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The session keeps two project models and the bytes of the files (306 MiB), and the KiCad files (64 MiB). The session is in `command_storage.h`, beside the union of the MCP operations, because another operation can run between two calls. With #14 and #26, the program needs 798 MiB. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The session keeps two project models and the bytes of the files (306 MiB), and the KiCad files (64 MiB). The session is in `command_storage.h`, beside the union of the MCP operations, because another operation can run between two calls. With the tickets #13 to #18, #25 and #26, the program needs 933 MiB. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process.
 - **OS calls:** the new sources contain no OS call.
 - **Shared storage of `relayout`:** its object of 85 MiB is now also a member of `CpCommandStorage`.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one function that the session calls before the last comparison. The installed program does not have it.

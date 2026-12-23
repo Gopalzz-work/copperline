@@ -356,8 +356,8 @@ static void test_measurement_limit(void)
 
 static void test_tool_names(void)
 {
-    static const char *const refused[] = {"approve", "waive", "sign_off",
-        "shell", "tsx", "upgrade_preview", "install", "switch_version",
+    static const char *const refused[] = {"approve", "waive", "reject",
+        "reopen", "sign", "sign_off", "review", "shell", "tsx", "upgrade_preview", "install", "switch_version",
         "roundtrip"};
     for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
         check(cp_mcp_tool_find(refused[i]) == NULL
@@ -367,10 +367,16 @@ static void test_tool_names(void)
         const CpMcpTool *tool = cp_mcp_tool_at(i);
         check(cp_mcp_tool_find(tool->name) == tool
               && !cp_mcp_tool_unsupported(tool->name), "tool name", tool->name);
+        /* A tool reads only. No tool adds a decision to a history. */
+        check(strncmp(tool->name, "inspect_", 8U) == 0
+              || strncmp(tool->name, "check_", 6U) == 0, "tool only reads",
+              tool->name);
         for (size_t k = 0U; k < tool->parameter_count; ++k) {
             const char *name = tool->parameters[k].name;
             check(strstr(name, "approv") == NULL
                   && strstr(name, "reviewer") == NULL
+                  && strstr(name, "person") == NULL
+                  && strstr(name, "decision") == NULL
                   && strstr(name, "command") == NULL, "parameter name", name);
         }
     }

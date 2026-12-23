@@ -17,9 +17,44 @@ copperline tx <project> --checkpoint <name> --recover <digest>
 
 `<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
 
-The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `transaction`, `checkpoints` and `error`. The exit code is 3 when a file needs a review or when an open transaction stops the command.
+The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. The exit code is 3 when a file needs a review, when an open transaction stops the command, or when an undo does not start because of [a review](#reviews).
 
 A recovery does not restore an approval. `approvals_restored` is always `false`. Review and confirm the project again.
+
+### Reviews
+
+The old files have the digests of their old approval. Therefore, before the first file moves, a recovery or an undo adds a [reopening](review.md#history) to each `*.review.json` next to the project that names it and has decisions. The record names the checkpoint or the interrupted transaction.
+
+| Member | Content |
+| --- | --- |
+| `approvals_reopened` | Each review with decisions that are now open: `file`, `reason` (the text of the record) and `new_records` |
+| `approvals_not_reopened` | Each review that Copperline cannot reopen: `file` and `reason`, for example `invalid_review`, `unreadable_review`, `history_damaged` or `write_failed`. `file` is `null` when the directory cannot be searched (`unreadable_directory`) or has more than 16 reviews (`limit_exceeded`). |
+
+The recovery of an **interrupted** change always continues, because the project needs a way back. The exit code stays the same. `summary` says that an old approval can apply again and that a person must examine the reviews. It says this also after `recovery_required`.
+
+The undo of a **finished** change does not start if a review with decisions cannot be reopened, because its old approval could then apply again. A repair of the review or of its history could also bring the approval back, with no trace of the undo. The exit code is 3, the reason is `approval_not_reopened`, and no file of the project moves. `summary` has the cause and the name of the review, and `error.recovery` has the next step:
+
+| Cause | Next step |
+| --- | --- |
+| `history_damaged` | Repair the `.decisions` directory: put missing or changed records back, and move each other file out of it. `copperline review` names the first file with a problem. |
+| `invalid_review`: the file is not JSON, or its `project` is not a directory next to it | Correct the review file. |
+| `invalid_path`: the name of the file has a character that Copperline cannot use. The report shows it as `?`. | Give the review file and its `.decisions` directory their earlier name. Each record has it in the member `review`. |
+| `unreadable_review` | Make the review file readable. It can have 256 KiB. |
+| `write_failed`, `unreadable_history` | Make the `.decisions` directory readable and writable. |
+| `limit_exceeded` with a name: the history has 999 records | Use the way out below, and continue with a new review file. |
+| `limit_exceeded` or `unreadable_directory` without a name | The directory of the project has more than 16 files that are reviews of this project or have a problem and a `.decisions` directory, more than 1024 files `*.review.json`, or such a file with a name of 128 bytes or more. Move such files out of it. |
+
+Then run the undo again. It reopens each decision, and this stays in the history.
+
+**The way out:** if a repair is not possible, move the review file and its `.decisions` directory together to another place, and keep them. The undo then starts. Copperline does not reopen a review that is not next to the project. If you put it back later, an old approval can apply again, so examine it first.
+
+- Other files in the directory of the project have no effect on the undo. Their number and the length of their names have no limit, but one search reads 1 048 576 names at most.
+- A file `*.review.json` with a problem and without a `.decisions` directory cannot have an approval, so it does not stop an undo. The report lists `invalid_review` and `unreadable_review` while the list has less than 16 files, and a person must examine them.
+- A review of another project that exists next to this one has no effect. The report does not list it.
+- If the project directory has a new name, its reviews name a directory that does not exist, so the undo does not start (`invalid_review`). Change `project` in each review first. **Limit:** if another directory has the old name now, Copperline sees them as reviews of that directory. The undo then starts, and it reopens nothing in them. An old approval can apply again if a person later gives the project its old name, or changes a review back.
+- A review without decisions, or with a reopening of each one, does not stop an undo.
+- A refused recovery adds no record. There is one exception: if a write fails after another review was reopened, that review stays open.
+- When a recovery runs again after a stop, it adds no second record if nobody decided in between. `new_records` is then 0.
 
 ## Files
 
@@ -81,7 +116,7 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 
 | Test | Proof |
 | --- | --- |
-| `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo |
+| `unit_project_tx` | Plans, refusals, damaged journals, checkpoints and undo, and the work before the first move |
 | `unit_tx_faults` | A stop at each step of a change and of its recovery, a failure at each step, and 400 random projects with random interruptions and work of a person |
-| `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left |
+| `installed_tx` | The same stops with separate processes: the installed program recovers what the fault program left. Two reviews, a review of another project, a damaged history and a broken review: one reopening for each, also after a stop at each step of a recovery and of an undo. A history without a free name, a damaged history and a broken review with a history stop an undo and not a recovery. After the repair, the undo works |
 | `unit_posix_faults`, `unit_win32_faults` | The moves, flushes and rights of the platform |

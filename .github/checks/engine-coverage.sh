@@ -115,7 +115,12 @@ binaries=(
   "$build/copperline-tx-fault-tests"
   "$build/copperline-eval-tests"
   "$build/copperline-upgrade-tests"
+  "$build/copperline-review-tests"
   "$build/copperline-upgrade-cli"
+  "$build/copperline-decision-tests"
+  "$build/copperline-decision-fault-tests"
+  "$build/copperline-authority-tests"
+  "$build/copperline-authority-fault-tests"
   "$build/copperline-session-tests"
 )
 for binary in "${binaries[@]}"; do

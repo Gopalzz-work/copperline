@@ -10,6 +10,7 @@
 #include "rail.h"
 #include "relayout.h"
 #include "requirements_input.h"
+#include "review.h"
 #include "schem_run.h"
 #include "session.h"
 
@@ -80,6 +81,8 @@ typedef union {
     CpRelayout relayout;
     /* check rails. */
     CpRailRun rail;
+    /* review. */
+    CpReview review;
     /* mcp. The commands lookup and preview use only mcp.native. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;

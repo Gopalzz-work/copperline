@@ -7,7 +7,7 @@ static const CpCheckLimit outstanding[] = {
     {"schematic_check", "Run 'copperline check schematic' on the changed project. It also examines the drawings and a new save by KiCad."},
     {"requirements", "Voltages, currents, power and temperatures of the changed parts are not calculated. Run 'copperline check requirements'."},
     {"readability", "Copperline did not examine if texts or symbols overlap. Open the staged project in KiCad."},
-    {"approvals", "No approval of the earlier design is valid for the changed design."}};
+    {"approvals", "No approval of the earlier schematic is valid for the changed design. The member affected_approvals lists the decisions that become obsolete."}};
 
 const char *cp_eval_plan_member(const CpMergeItem *item)
 {
@@ -461,6 +461,18 @@ static void write_place(CpJsonWriter *w, const CpEval *e)
                            e->revisions[CP_REV_CURRENT].files.lock);
 }
 
+/* A command that stopped before the comparison knows nothing about them. */
+static void write_approvals(CpJsonWriter *w, const CpEval *e)
+{
+    if (e->affected.digest[0] == '\0') {
+        cp_json_write_null(w, "affected_approvals");
+        return;
+    }
+    cp_json_write_array(w, "affected_approvals");
+    cp_review_affected_write(w, &e->affected);
+    cp_json_write_end(w);
+}
+
 static void write_body(CpJsonWriter *w, const CpEval *e)
 {
     cp_json_write_text(w, "project", e->project);
@@ -475,6 +487,7 @@ static void write_body(CpJsonWriter *w, const CpEval *e)
         write_classes(w, e);
         write_connections(w, e);
         write_effect(w, e);
+        write_approvals(w, e);
     }
     write_files(w, e);
     write_outstanding(w, e);

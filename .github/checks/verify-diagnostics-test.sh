@@ -110,6 +110,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_project_tx unit_tx_faults installed_tx \
   unit_kicad_readers unit_sheet_merge \
   unit_upgrade installed_upgrade \
+  unit_decision unit_decision_faults \
+  unit_review installed_review \
+  unit_authority unit_authority_faults \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
   unit_relayout installed_relayout installed_relayout_real_kicad \
@@ -168,6 +171,9 @@ write_pass_logs() {
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
     project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
     upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+    decision_record.c decision_log.c \
+    review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+    authority_ssh.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

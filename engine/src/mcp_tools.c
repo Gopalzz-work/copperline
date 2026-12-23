@@ -120,7 +120,8 @@ bool cp_mcp_tool_unsupported(const char *name)
         "roundtrip", "roundtrip_project", "upgrade", "upgrade_preview",
         "preview_upgrade", "qualify", "suggest", "generate_symbol", "generate",
         "eval", "route", "place", "export", "release", "tx", "apply", "edit",
-        "write", "approve", "review", "waive", "sign_off", "install",
+        "write", "approve", "review", "waive", "reject", "reopen", "sign",
+        "sign_off", "install",
         "switch_version", "shell", "exec", "run", "tsx", "eval_tsx"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (cp_text_is(name, names[i])) {

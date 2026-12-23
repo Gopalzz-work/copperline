@@ -181,6 +181,118 @@ static void test_record(const char *directory)
     (void)cp_platform_unlink(path);
 }
 
+/* The digest of the request covers the reviews, and the report lists them after
+ * the four fixed kinds. */
+static void test_reviews(void)
+{
+    static char text[65536];
+    static CpCheck work;
+    static const CpUpgradeRequest request = {CP_UPGRADE_PREVIEW, "amp", NULL,
+        NULL, NULL, NULL, NULL, false};
+    CpPreviewTool tool;
+    CpSink sink;
+    char first[CP_SHA256_CAP];
+    char second[CP_SHA256_CAP];
+    cp_zero_bytes(&tool, sizeof tool);
+    set_tool(&tool, "10.0.9");
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "a", first);
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "b", second);
+    check((bool)!cp_text_is(first, second), "reviews", "digest");
+    cp_upgrade_request_digest(&tool, CP_EVIDENCE_NONE, "a", second);
+    check(cp_text_is(first, second), "reviews", "same digest");
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    upgrade.request = &request;
+    upgrade.check = &work;
+    (void)cp_copy(upgrade.state, sizeof upgrade.state, "adopted");
+    upgrade.affected.review_count = 1U;
+    (void)cp_copy(upgrade.affected.reviews[0].problem,
+                  sizeof upgrade.affected.reviews[0].problem,
+                  "history_damaged");
+    cp_sink_buffer(&sink, text, sizeof text - 1U);
+    check(cp_upgrade_report_write(&upgrade, false, &sink), "reviews",
+          "write");
+    text[sink.len] = '\0';
+    const char *human = strstr(text, "\"kind\":\"human_approval\"");
+    check((bool)(human != NULL && strstr(human, "\"kind\":\"review\",\"result\":\"not_known\"") != NULL
+                 && strstr(human, "\"problem\":\"history_damaged\"") != NULL),
+          "reviews", text);
+}
+
+typedef struct {
+    size_t fill;
+    bool recorded;
+    bool untested;
+    unsigned long long decisions;
+    bool unknown;
+} LongSummary;
+
+/* The longest texts of a preview: the summary of the check has fill bytes after
+ * its first sentence, and each version has the full length. */
+static void make_long(CpCheck *work, const LongSummary *item)
+{
+    static const char version[] = "99999999.99999999.9999999999999";
+    static const char first[] = "The comparison is not complete, so the upgrade stays blocked. ";
+    static CpUpgradeRequest request;
+    CpText text;
+    request.project = "amp";
+    upgrade.request = &request;
+    upgrade.check = work;
+    upgrade.checked = true;
+    (void)cp_copy(upgrade.state, sizeof upgrade.state, "blocked");
+    set_tool(&upgrade.source_tool, version);
+    set_tool(&upgrade.target_tool, "10.0.888888888888888888888888888");
+    upgrade.recorded.present = item->recorded;
+    work->basis = CP_SOURCE_NONE;
+    work->complete = true;
+    cp_text_init(&text, work->summary, sizeof work->summary);
+    cp_text_add(&text, first);
+    for (size_t i = 0U; i < item->fill; ++i) {
+        cp_text_char(&text, 'x');
+    }
+    upgrade.tools.candidate_count = item->untested ? 1U : 0U;
+    upgrade.untested_index = item->untested ? 0U : 1U;
+    (void)cp_copy(upgrade.tools.candidates[0].version,
+                  sizeof upgrade.tools.candidates[0].version, version);
+    upgrade.affected.review_count = 1U;
+    upgrade.affected.reviews[0].decisions[CP_EFFECT_OBSOLETE] =
+        (size_t)item->decisions;
+    upgrade.affected.reviews[0].decisions[CP_EFFECT_CURRENT_AGAIN] =
+        (size_t)item->decisions;
+    (void)cp_copy(upgrade.affected.reviews[0].problem,
+                  sizeof upgrade.affected.reviews[0].problem,
+                  item->unknown ? "history_damaged" : "");
+}
+
+/* The sentences about reviews are always in the summary. The part about the
+ * check becomes shorter first. */
+static void test_long_summary(void)
+{
+    static CpCheck work;
+    const size_t fill_step = ((size_t)CP_SUMMARY_CAP - 64U) / 7U;
+    size_t shortened = 0U;
+    /* The two objects are large. make_long sets each member that changes. */
+    cp_zero_bytes(&upgrade, sizeof upgrade);
+    cp_zero_bytes(&work, sizeof work);
+    for (size_t i = 0U; i < (size_t)128U; ++i) {
+        const LongSummary item = {(i / 16U) * fill_step,
+            (i & 1U) != 0U, (i & 2U) != 0U,
+            (i & 4U) != 0U ? 9999999999ULL : 3ULL, (i & 8U) != 0U};
+        make_long(&work, &item);
+        cp_upgrade_describe(&upgrade);
+        const char *text = upgrade.summary;
+        check((bool)(strstr(text, " become obsolete: ") != NULL
+                     && strstr(text, " apply again: ") != NULL
+                     && (!item.unknown || strstr(text, " must examine") != NULL)),
+              "long summary: reviews", text);
+        check((bool)(strstr(text, "KiCad 99999999.") == text
+                     && strstr(text, "The comparison is not complete") != NULL),
+              "long summary: check", text);
+        shortened += strlen(work.summary) > 64U
+            && strstr(text, work.summary) == NULL ? 1U : 0U;
+    }
+    check(shortened > 0U, "long summary", "nothing was shortened");
+}
+
 int main(void)
 {
     test_argument();
@@ -197,6 +309,8 @@ int main(void)
     test_versions();
     test_relative();
     test_record(path);
+    test_reviews();
+    test_long_summary();
     check(cp_platform_rmdir(path), "cleanup", path);
     if (failures == 0 && printf("PASS unit_upgrade\n") < 0) {
         return 1;

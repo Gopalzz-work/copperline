@@ -3,6 +3,7 @@
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/eval")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/review_helpers.cmake" NO_POLICY_SCOPE)
 set(project "${base}/project")
 set(preview "${base}/project.copperline-preview")
 
@@ -145,6 +146,8 @@ cp_json_assert_eq("${out}" "2" "edit" unchanged_files)
 cp_json_assert_eq("${out}" "2" "edit: findings" findings unchanged)
 cp_json_assert_eq("${out}" "0" "edit" design_changes not_requested)
 cp_json_assert_eq("${out}" "2" "edit: two instances" design_changes count)
+cp_json_length("${out}" count affected_approvals)
+cp_assert_eq("${count}" "0" "edit: no review")
 string(JSON first GET "${out}" digest)
 cp_command_path(argument "${project}")
 cp_json_assert_eq("${out}" "copperline eval ${argument} --apply ${first}"
@@ -1665,6 +1668,75 @@ if(waits LESS 5)
 endif()
 cp_snapshot("${project}" found)
 cp_assert_unchanged("${new_files}" "${found}" "apply after the recoveries")
+
+# The reviews next to the project. The report lists the decisions that the change
+# makes obsolete. The apply adds no record, because the digests are different. The
+# undo reopens each decision, so the old files do not get their decisions back.
+start()
+merged_value(22k)
+set(reviewed "${base}/amp.review.json")
+set(second "${base}/second.review.json")
+file(COPY "${source}/project/" DESTINATION "${base}/elsewhere")
+cp_review_place("${base}" amp project)
+cp_review_place("${base}" second project)
+cp_review_place("${base}" other elsewhere)
+cp_review_decide("${reviewed}" approve part-u1 schematic)
+cp_review_decide("${reviewed}" waive "PWR-1/worst_case/ngspice:dc-load")
+cp_review_decide("${reviewed}" reject power-stage)
+cp_review_decide("${second}" approve part-u1)
+cp_review_decide("${base}/other.review.json" approve schematic)
+evaluate("reviews" 0 ready_for_confirmation ${edit})
+cp_json_length("${out}" count affected_approvals)
+cp_assert_eq("${count}" "2" "reviews: ${out}")
+cp_json_assert_eq("${out}" "design" "reviews" affected_approvals 0 changed_inputs
+  0)
+cp_review_effects(found "${out}" 0 decisions)
+cp_assert_eq("${found}"
+  "part-u1=unchanged;power-stage=obsolete;schematic=obsolete;PWR-1/worst_case/ngspice:dc-load=obsolete"
+  "reviews: decisions")
+# This project has no recorded toolchain, so its simulation results are not
+# current before and after.
+cp_review_effects(found "${out}" 0 results)
+cp_assert_eq("${found}"
+  "PWR-1/nominal/ngspice:dc-load=not_current;PWR-1/worst_case/ngspice:dc-load=not_current;POL-1/nominal/review:polarity=unchanged"
+  "reviews: results")
+cp_json_assert_eq("${out}" "no_decision_obsolete" "reviews" affected_approvals 1
+  result)
+cp_json_assert_match("${out}" "become obsolete: 3\\." "reviews" summary)
+file(READ "${preview}/report.json" report)
+cp_json_assert_eq("${report}" "obsolete" "reviews: stored report"
+  affected_approvals 0 decisions 1 effect)
+cp_review_report(report "${reviewed}")
+cp_json_assert_eq("${report}" "rejected" "reviews: before" items 1 state)
+apply("reviews: apply")
+cp_review_report(report "${reviewed}")
+cp_json_assert_eq("${report}" "superseded" "reviews: applied" items 1 state)
+cp_review_records(count "${reviewed}")
+cp_assert_eq("${count}" "3" "reviews: the apply adds no record")
+copperline("reviews: checkpoint" 0 tx "${project}" --checkpoint 0001)
+string(JSON recover GET "${out}" transaction digest)
+copperline("reviews: undo" 0 tx "${project}" --checkpoint 0001 --recover
+  "${recover}")
+cp_snapshot("${project}" found)
+cp_snapshot("${base}/before" old_files)
+cp_assert_unchanged("${old_files}" "${found}" "reviews: undo")
+cp_json_length("${out}" count approvals_reopened)
+cp_assert_eq("${count}" "2" "reviews: ${out}")
+cp_review_report(report "${reviewed}")
+foreach(item RANGE 0 2)
+  cp_json_assert_eq("${report}" "pending" "reviews: undone" items ${item} state)
+  cp_json_assert_eq("${report}" "reopen" "reviews: undone" items ${item} decision
+    action)
+endforeach()
+file(REMOVE_RECURSE "${preview}")
+file(WRITE "${second}" "{")
+evaluate("unreadable review" 0 ready_for_confirmation ${edit})
+cp_json_length("${out}" count affected_approvals 0 decisions)
+cp_assert_eq("${count}" "0" "unreadable review: reopened decisions")
+cp_json_assert_eq("${out}" "invalid_review" "unreadable review"
+  affected_approvals 1 problem)
+file(GLOB found "${base}/*.review.json" "${base}/*.decisions")
+file(REMOVE_RECURSE ${found} "${base}/elsewhere")
 
 if(NOT WIN32)
   # A read-only file stops the apply before the first change.

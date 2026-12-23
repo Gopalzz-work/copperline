@@ -234,6 +234,20 @@ sources=(
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/decision_record.c
+  engine/src/decision_log.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_affected.c
+  engine/src/review_report.c
+  engine/src/review_decide.c
+  engine/src/review_show.c
+  engine/src/review_sign.c
+  engine/src/review_cli.c
+  engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

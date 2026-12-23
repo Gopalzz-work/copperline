@@ -111,13 +111,22 @@ bool cp_tx_checkpoints(const char *project,
  * "pending" for the open transaction. This writes nothing. */
 bool cp_tx_view(const char *project, const char *name, CpTxView *view,
                 CpError *error);
+/* A work before the first file moves. The recovery has the lock, its digest is
+ * good, and view has the transaction. If the work returns false with an error,
+ * the recovery stops, and nothing moved. */
+typedef struct {
+    bool (*before)(void *context, const CpTxView *view, CpError *error);
+    void *context;
+} CpTxNotice;
+
 /* Move the old files of the transaction back. digest must be that of a view of
  * the current state. The new files stay in the transaction directory. Unknown
  * files stay in the project, and the state is then "review". A finished
  * transaction becomes the open one first, so an interruption stays visible.
- * The transaction gets the next number at the end, and view has the result. */
+ * The transaction gets the next number at the end, and view has the result.
+ * notice is NULL or runs one time, and a refused recovery does not run it. */
 bool cp_tx_recover(const char *project, const char *name, const char *digest,
-                   CpTxView *view, CpError *error);
+                   const CpTxNotice *notice, CpTxView *view, CpError *error);
 
 #ifdef COPPERLINE_TEST_FAULTS
 /* Count the steps that change files. From the step with the number stop, no

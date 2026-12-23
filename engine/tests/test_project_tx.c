@@ -126,7 +126,7 @@ static bool recover(const char *name)
     cp_error_clear(&error);
     return (bool)(cp_tx_view(project, name, &view, &error)
         && cp_copy(digest, sizeof digest, view.digest)
-        && cp_tx_recover(project, name, digest, &view, &error));
+        && cp_tx_recover(project, name, digest, NULL, &view, &error));
 }
 
 static void refused(bool good, const char *label, const char *reason)
@@ -171,7 +171,7 @@ static void test_apply(void)
             "no_transaction");
     refused(cp_tx_view(project, "../p", &view, &error), "view",
             "invalid_checkpoint");
-    refused(cp_tx_recover(project, "0001", wanted.digest, &view, &error),
+    refused(cp_tx_recover(project, "0001", wanted.digest, NULL, &view, &error),
             "undo", "stale_digest");
     project_is(&wanted, "undo", "refused");
     check(recover("0001"), "undo", error.message);
@@ -187,6 +187,56 @@ static void test_apply(void)
                  && cp_text_is(checkpoints[1].state, "applied")
                  && cp_text_is(checkpoints[1].kind, "test")),
           "checkpoints", "list");
+}
+
+/* The work before a recovery runs one time, before the first move. */
+static bool note_recovery(void *context, const CpTxView *seen,
+                          CpError *reason)
+{
+    unsigned *calls = context;
+    *calls += cp_text_is(seen->name, "0001") ? 1U : 100U;
+    project_is(&wanted, "notice", "a file moved before");
+    if (*calls == 1U) {
+        cp_error_set(reason, CP_STATUS_GATE, "gate", "test_refused", "Test.",
+                     "Test.");
+    }
+    return (bool)(*calls != 1U);
+}
+
+static void test_notice(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char digest[CP_SHA256_CAP];
+    unsigned calls = 0U;
+    const CpTxNotice notice = {note_recovery, &calls};
+    three_files();
+    check((bool)(make_plan() && apply(name)
+                 && cp_tx_view(project, "0001", &view, &error)
+                 && cp_copy(digest, sizeof digest, view.digest)), "notice",
+          error.message);
+    refused(cp_tx_recover(project, "0001", wanted.digest, &notice, &view,
+                          &error), "notice", "stale_digest");
+    put(project, "~p.kicad_sch.lck", "{}");
+    refused(cp_tx_recover(project, "0001", digest, &notice, &view, &error),
+            "notice", "project_open");
+    take(project, "~p.kicad_sch.lck");
+    check((bool)(calls == 0U), "notice", "refused");
+    /* The work can stop the undo: nothing moved, and nothing is open. */
+    refused(cp_tx_recover(project, "0001", digest, &notice, &view, &error),
+            "notice", "test_refused");
+    project_is(&wanted, "notice", "refused by the work");
+    check((bool)(calls == 1U && !cp_tx_is_pending(project)), "notice",
+          "refused by the work");
+    cp_error_clear(&error);
+    check((bool)(cp_tx_recover(project, "0001", digest, &notice, &view, &error)
+                 && calls == 2U), "notice", error.message);
+    project_is(&original, "notice", "content");
+    check((bool)(cp_tx_view(project, "0001", &view, &error)
+                 && cp_copy(digest, sizeof digest, view.digest)), "notice",
+          "view");
+    refused(cp_tx_recover(project, "0001", digest, &notice, &view, &error),
+            "notice", "nothing_to_recover");
+    check((bool)(calls == 2U), "notice", "nothing to recover");
 }
 
 /* An undo leaves a file that changed after the apply, and keeps its old bytes
@@ -669,6 +719,7 @@ int main(void)
     }
     test_plan();
     test_apply();
+    test_notice();
     test_changed_undo();
     test_refusals();
     test_bad_plans();

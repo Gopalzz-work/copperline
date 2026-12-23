@@ -22,6 +22,7 @@
 #include "text.h"
 #include "tx_cli.h"
 #include "upgrade_cli.h"
+#include "review_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -66,6 +67,8 @@ static bool write_usage(FILE *out)
         "           (--value <value> | --place)\n"
         "       copperline mcp --root <directory>\n"
         "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
+        "       copperline review <name.review.json> [--require approved]\n"
+        "       copperline review <name.review.json> (--approve | --waive | --reject | --reopen | --sign) ..., see 'copperline review --help'\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
@@ -84,6 +87,7 @@ static bool write_usage(FILE *out)
         "with preview. KiCad does not check these answers.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Recovery of an interrupted change and undo of a finished change with tx.\n"
+        "Requirements matrix, open decisions and decision records of a design with review.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -113,6 +117,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline preview | "
         "copperline eval | "
         "copperline upgrade | "
+        "copperline review | "
         "copperline tx | "
         "copperline mcp --root <dir>. "
         "Options: --help.");
@@ -430,6 +435,9 @@ static int change_cli(CpContext *context, int argc, char **argv)
     }
     if (cp_text_is(argv[1], "tx")) {
         return cp_tx_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "review")) {
+        return cp_review_cli_run(argc, argv, stdout);
     }
 #ifdef COPPERLINE_TEST_FAULTS
     if (cp_text_is(argv[1], "tx-test-apply")) {

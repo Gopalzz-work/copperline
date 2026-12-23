@@ -2,6 +2,7 @@
 #include "command_text.h"
 #include "json_write.h"
 #include "project_tx.h"
+#include "review.h"
 #include "text.h"
 #include "tx_journal.h"
 #include "tx_run.h"
@@ -16,6 +17,16 @@ typedef struct {
     bool help;
 } Arguments;
 
+/* A review next to the project, and what the recovery did with its decisions. */
+typedef struct {
+    /* Empty when the directory cannot be searched. */
+    char file[CP_NAME_CAP];
+    bool open;
+    size_t records;
+    /* The text of the new records, or why there is none. */
+    char reason[CP_ERROR_CAP];
+} Reopened;
+
 typedef struct {
     char project[CP_PATH_CAP];
     char summary[CP_SUMMARY_CAP];
@@ -24,6 +35,10 @@ typedef struct {
     bool have_view;
     CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
     size_t checkpoint_count;
+    Reopened reviews[CP_REVIEW_MAX_FILES + 1];
+    size_t review_count;
+    /* The recovery started, so an old approval can be for the files again. */
+    bool started;
     CpError error;
     CpStatus status;
 } Report;
@@ -41,9 +56,12 @@ static const char *const help_text =
     "  --checkpoint NAME  Show the undo of a finished change, for example 0001.\n"
     "  --recover DIGEST   Put the old files back. DIGEST is that of the report.\n"
     "A file that another program changed stays as it is. A recovery does not\n"
-    "restore an approval: review and confirm the project again.\n"
+    "restore an approval: it first reopens each decision in the reviews next to the\n"
+    "project. If that is not possible, the undo of a finished change does not start.\n"
+    "Review and confirm the project again.\n"
     "Exits: 0 success, 1 internal error, 2 invalid input, 3 a file needs a review\n"
-    "       or a transaction is open, 4 the digest is not current.\n";
+    "       or a transaction is open, or an undo cannot reopen a review,\n"
+    "       4 the digest is not current.\n";
 
 /* Arguments */
 
@@ -198,11 +216,195 @@ static bool show(const Arguments *a)
     return true;
 }
 
+/* Approvals */
+
+/* The reason of each new record names the transaction. */
+static void set_reason(const CpTxView *view, char out[CP_ERROR_CAP])
+{
+    CpText text;
+    cp_text_init(&text, out, CP_ERROR_CAP);
+    if (cp_tx_number(view->name) > 0U) {
+        cp_text_add(&text, "The undo of checkpoint ");
+        cp_text_add(&text, view->name);
+    } else {
+        cp_text_add(&text, "The recovery of the interrupted transaction");
+    }
+    cp_text_add(&text, " puts the old files back. Its change has the kind ");
+    cp_text_add(&text, view->plan.kind);
+    cp_text_add(&text, " and the preview ");
+    cp_text_add(&text, view->plan.preview);
+    cp_text_char(&text, '.');
+}
+
+/* reason is the text of the new records, or why there is none. */
+static void note_review(const char *path, bool open, size_t records, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *reason)
+{
+    Reopened *item = &report.reviews[report.review_count];
+    cp_zero_bytes(item, sizeof *item);
+    if (path != NULL && cp_path_basename(item->file, path) != CP_PATH_NAME_OK) {
+        item->file[0] = '\0';
+    }
+    item->open = open;
+    item->records = records;
+    (void)cp_copy(item->reason, sizeof item->reason, reason);
+    report.review_count++;
+}
+
+/* What a person can do first. The last step is always possible. */
+static void add_repair(const CpError *cause, CpText *text)
+{
+    static const struct {
+        const char *reason;
+        const char *step;
+    } steps[] = {
+        {"history_damaged", "Repair the '.decisions' directory: put missing or changed records back, and move each other file out of it. 'copperline review' names the first file with a problem."},
+        {"invalid_review", "Correct the review file. Its project must be a directory next to it. 'copperline review' shows other problems."},
+        {"invalid_path", "The name has a character that Copperline cannot use, shown as '?'. Give the review file and its '.decisions' directory their earlier name. Each record has it in the member 'review'."},
+        {"unreadable_review", "Make the review file readable. It can have 256 KiB."},
+        {"limit_exceeded", "The history has no place for another record."}};
+    const char *step = cause->recovery;
+    for (size_t i = 0U; i < sizeof steps / sizeof steps[0]; ++i) {
+        if (cp_text_is(cause->reason, steps[i].reason)) {
+            step = steps[i].step;
+        }
+    }
+    cp_text_add(text, step);
+    cp_text_add(text, " If this is not possible, move the review file and its '.decisions' directory together to another place, and keep them. Then run the undo again.");
+}
+
+/* The undo of a finished change can wait. path is NULL when the directory cannot
+ * be searched. */
+static bool refuse_undo(const char *path, const CpError *cause, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    char recovery[CP_ERROR_CAP];
+    char name[CP_NAME_CAP];
+    CpText text;
+    CpText next;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_init(&next, recovery, sizeof recovery);
+    cp_text_add(&text, "The undo did not start, because an old approval could then apply again. No file of the project changed. The decisions of a review cannot be reopened (");
+    cp_text_add(&text, cause->reason[0] == '\0' ? "internal" : cause->reason);
+    cp_text_add(&text, "). ");
+    if (path == NULL) {
+        cp_text_add(&next, "Move reviews of other projects and files that are not reviews out of the directory of the project. It can have 1024 files '*.review.json', each with a name shorter than 128 bytes, and 16 of them for this project or with a problem and a '.decisions' directory. Then run the undo again.");
+    } else {
+        add_repair(cause, &next);
+        if (cp_path_basename(name, path) == CP_PATH_NAME_OK) {
+            cp_text_add(&text, "Name: ");
+            cp_text_add(&text, name);
+        }
+    }
+    cp_error_set(error, CP_STATUS_GATE, "gate", "approval_not_reopened",
+        text.failed ? "The undo did not start, because the decisions of a review cannot be reopened."
+                    : message,
+        next.failed ? "Move the review file and its '.decisions' directory together to another place, and keep them. Then run the undo again."
+                    : recovery);
+    return false;
+}
+
+/* Find each reason to refuse the undo that needs no write, so that a refused undo
+ * normally adds no record. */
+static bool check_undo(const CpReviewFound *files, size_t count,
+                       const CpError *search, CpError *error)
+{
+    if (search->status != CP_STATUS_OK) {
+        note_review(NULL, false, 0U, search->reason);
+        return refuse_undo(NULL, search, error);
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        CpError problem;
+        cp_error_clear(&problem);
+        (void)cp_copy(problem.reason, sizeof problem.reason, files[i].problem);
+        if (files[i].problem[0] == '\0'
+                ? !cp_review_can_reopen(files[i].path, &problem)
+                : files[i].can_return) {
+            note_review(files[i].path, false, 0U, problem.reason);
+            return refuse_undo(files[i].path, &problem, error);
+        }
+    }
+    return true;
+}
+
+/* Without the reopening, the old files would have their old approval again. */
+static bool reopen_review(const CpReviewFound *found, const char *reason,
+                          CpError *error)
+{
+    CpReviewReopening result = {0U, 0U};
+    if (found->problem[0] != '\0') {
+        note_review(found->path, false, 0U, found->problem);
+        return true;
+    }
+    const bool open = cp_review_reopen_all(found->path, reason, &result, error);
+    if (!open && error->status == CP_STATUS_OK) {
+        cp_error_set(error, CP_STATUS_INTERNAL, "internal", "internal",
+                     "The decisions cannot be reopened.",
+                     "Run the command again.");
+    }
+    /* A review without a decision has nothing to reopen. */
+    if (!open || result.earlier > 0U) {
+        note_review(found->path, open, result.added,
+                    open ? reason : error->reason);
+    }
+    return open;
+}
+
+/* An interrupted change must always have a way back, so there the report names
+ * each review that is not open. The undo of a finished change stops before its
+ * first step. */
+static bool reopen_reviews(void *context, const CpTxView *view, CpError *error)
+{
+    static CpReviewFound files[CP_REVIEW_MAX_FILES]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const bool undo = (bool)(cp_tx_number(view->name) > 0U);
+    char reason[CP_ERROR_CAP];
+    size_t count = 0U;
+    CpError search;
+    (void)context;
+    cp_error_clear(&search);
+    set_reason(view, reason);
+    const bool complete = cp_review_find(report.project, files, &count,
+                                         &search);
+    if (undo && !check_undo(files, count, &search, error)) {
+        return false;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        CpError problem;
+        cp_error_clear(&problem);
+        if (!reopen_review(&files[i], reason, &problem) && undo) {
+            return refuse_undo(files[i].path, &problem, error);
+        }
+    }
+    if (!complete) {
+        note_review(NULL, false, 0U, search.reason);
+    }
+    report.started = true;
+    return true;
+}
+
+static void add_unopened(void)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < report.review_count; ++i) {
+        count += report.reviews[i].open ? 0U : 1U;
+    }
+    if (count > 0U) {
+        CpText text;
+        char line[CP_SUMMARY_CAP];
+        cp_text_init(&text, line, sizeof line);
+        cp_text_add(&text, " The decisions of some reviews could not be reopened, so an old approval can apply again. A person must examine approvals_not_reopened. Reviews: ");
+        cp_text_uint(&text, (unsigned long long)count);
+        cp_text_char(&text, '.');
+        (void)cp_append(report.summary, sizeof report.summary, line);
+    }
+}
+
 static bool recover(const Arguments *a)
 {
+    const CpTxNotice notice = {reopen_reviews, NULL};
     CpTxView *view = &report.view;
     const bool good = cp_tx_recover(report.project, a->checkpoint, a->digest,
-                                    view, &report.error);
+                                    &notice, view, &report.error);
     report.have_view = (bool)(view->name[0] != '\0');
     if (!good) {
         set_next(a, a->checkpoint, NULL);
@@ -300,6 +502,24 @@ static void write_checkpoints(CpJsonWriter *w)
     cp_json_write_end(w);
 }
 
+static void write_reviews(CpJsonWriter *w, bool open)
+{
+    cp_json_write_array(w, open ? "approvals_reopened"
+                                : "approvals_not_reopened");
+    for (size_t i = 0U; i < report.review_count; ++i) {
+        const Reopened *item = &report.reviews[i];
+        if (item->open != open) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_optional(w, "file", item->file);
+        cp_json_write_text(w, "reason", item->reason);
+        cp_json_write_uint(w, "new_records", item->records);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 static void write_error(CpJsonWriter *w, const CpError *error)
 {
     if (error->status == CP_STATUS_OK) {
@@ -323,6 +543,9 @@ static int write_report(const Arguments *a, FILE *out)
         (void)cp_copy(report.summary, sizeof report.summary,
                       report.error.message);
     }
+    if (report.started) {
+        add_unopened();
+    }
     cp_json_write_init(&w, out);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.tx.v1");
@@ -333,6 +556,8 @@ static int write_report(const Arguments *a, FILE *out)
     cp_json_write_optional(&w, "next", report.next);
     cp_json_write_optional(&w, "project", report.project);
     cp_json_write_bool(&w, "approvals_restored", false);
+    write_reviews(&w, true);
+    write_reviews(&w, false);
     write_view(&w);
     write_checkpoints(&w);
     write_error(&w, &report.error);

@@ -95,6 +95,12 @@ set(CP_MANDATORY_CASES_COMMON
   unit_sheet_merge
   unit_upgrade
   installed_upgrade
+  unit_decision
+  unit_decision_faults
+  unit_review
+  installed_review
+  unit_authority
+  unit_authority_faults
   installed_native
   installed_session
 )
