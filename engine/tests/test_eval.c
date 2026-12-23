@@ -112,6 +112,33 @@ typedef struct {
     size_t decided;
 } Case;
 
+/* The result cannot depend on the order of the UUIDs, so each case also runs
+ * with other letters. The number of wrong pins is then not always the same. */
+static void test_case(const Case *item)
+{
+    CpEvalPinResult result;
+    for (size_t turn = 0U; turn < 26U; ++turn) {
+        for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
+            char nets[32];
+            (void)cp_copy(nets, sizeof nets, item->nets[k]);
+            for (size_t i = 0U; nets[i] != '\0'; ++i) {
+                if (nets[i] >= 'a' && nets[i] <= 'z') {
+                    nets[i] = (char)('a' + (int)(((size_t)(nets[i] - 'a')
+                                                  + turn) % 26U));
+                }
+            }
+            read_nets((CpEvalRevisionId)k, nets);
+        }
+        const bool good = check_pins(&result);
+        check((bool)(good && (result.wrong == 0U) == (item->wrong == 0U)
+                     && result.decided == item->decided), "order",
+              item->label);
+        check((bool)(turn > 0U || (result.wrong == item->wrong
+                                   && result.lost == item->lost)), "nets",
+              item->label);
+    }
+}
+
 static void test_nets(void)
 {
     static const Case cases[] = {
@@ -121,7 +148,7 @@ static void test_nets(void)
         {"person only", {"ab cd", "abc d", "ab cd", "abc d"}, 0U, 0U, 0U},
         {"person lost", {"ab cd", "abc d", "ab cd", "ab cd"}, 3U, 0U, 0U},
         {"both on one net", {"ab c d", "abc d", "abd c", "abcd"}, 0U, 0U, 0U},
-        {"one of both", {"ab c d", "abc d", "abd c", "abc d"}, 2U, 2U, 0U},
+        {"one of both", {"ab c d", "abc d", "abd c", "abc d"}, 2U, 1U, 0U},
         {"different nets", {"ab c de f", "abc de f", "ab c def", "abc def"},
          0U, 0U, 0U},
         {"same change", {"ab c", "abc", "abc", "abc"}, 0U, 0U, 0U},
@@ -130,7 +157,7 @@ static void test_nets(void)
         {"removed part", {"abc", "abcx", "ab", "abx"}, 0U, 0U, 0U},
         {"part comes back", {"abc", "abcx", "ab", "abcx"}, 1U, 1U, 0U},
         {"both separate", {"abcd", "ab cd", "ac bd", "a b c d"}, 0U, 0U, 0U},
-        {"separate and join", {"ab d", "a b d", "abd", "a bd"}, 3U, 3U, 0U},
+        {"separate and join", {"ab d", "a b d", "abd", "a bd"}, 2U, 2U, 0U},
         {"join again", {"ab d", "a b d", "abd", "abd"}, 2U, 0U, 0U},
         {"no connect", {"a b", "a! b", "a b!", "a! b!"}, 0U, 0U, 0U},
         {"no connect lost", {"a b", "a! b", "a b!", "a b!"}, 1U, 0U, 0U},
@@ -150,7 +177,7 @@ static void test_nets(void)
         {"proposal loses beside a decision",
          {"ab c d y>", "ab c d", "abc d y>", "ab c d y>"}, 2U, 2U, 1U},
         {"one of both beside a decision",
-         {"ab c d", "abc d x>", "abd c", "abc d"}, 2U, 2U, 1U},
+         {"ab c d", "abc d x>", "abd c", "abc d"}, 2U, 1U, 1U},
         {"no-connect mark kept", {"a< b", "a<! b", "a< b", "a<! b"},
          0U, 0U, 0U},
         /* One side adds x to a net, and the other side moves a pin away. */
@@ -164,7 +191,7 @@ static void test_nets(void)
         {"added pin on the moved one", {"Vab Gcde", "Vab Gcdey", "Vab Gcd Se",
                                         "Vab Gcd Sey"}, 3U, 1U, 0U},
         {"moved pin held", {"Vab Gcde", "Vabx Gcdey", "Vabe Gcd",
-                            "Vabx Gcdey"}, 3U, 2U, 0U},
+                            "Vabx Gcdey"}, 3U, 1U, 0U},
         {"moved from a net without a name", {"Va bcd", "Va bcdx", "Vad bc",
                                              "Vad bcx"}, 0U, 0U, 0U},
         {"moved from a net of two pins", {"Va bc", "Va bcx", "Vac b",
@@ -172,16 +199,28 @@ static void test_nets(void)
         {"moved by both sides", {"Va Gbcd S", "Vad Gbc S", "Va Gbc Sd",
                                  "Va Gbc Sd"}, 2U, 0U, 0U},
         {"each pin moved away", {"Va Gbc S", "Vab Gcx S", "Va Gb Sc",
-                                 "Vab Sc x"}, 2U, 0U, 0U}};
-    CpEvalPinResult result;
+                                 "Vab Sc x"}, 2U, 0U, 0U},
+        /* Each side moves another pin of one net to the same net. */
+        {"same target", {"Vabc Gde", "Vab Gcde", "Vac Gbde", "Va Gbcde"},
+         0U, 0U, 0U},
+        {"same target, one lost", {"Vabc Gde", "Vab Gcde", "Vac Gbde",
+                                   "Vab Gcde"}, 3U, 3U, 0U},
+        {"exchanged pins", {"Vabc Gdef", "Vab Gcdef", "Vabcd Gef",
+                            "Vabd Gcef"}, 0U, 0U, 0U},
+        {"exchanged pins, one lost", {"Vabc Gdef", "Vab Gcdef", "Vabcd Gef",
+                                      "Vab Gcdef"}, 3U, 3U, 0U},
+        {"moved away and separated", {"abcd f", "bc fad", "a bcd f",
+                                      "bc fad"}, 2U, 2U, 0U},
+        {"separated and joined at the rest", {"acdf b", "a b cf", "abcf d",
+                                              "abcf"}, 2U, 0U, 0U},
+        /* The decided part does not follow a pin that the other side moved. */
+        {"kept part and moved pin", {"Vabcz< Gd", "Vabcz< Gd", "Vab Gcdz<",
+                                     "Vabz< Gcd"}, 0U, 0U, 1U},
+        {"kept part on the moved pin", {"Vabcz< Gd", "Vabcz< Gd",
+                                        "Vab Gcdz<", "Vab Gcdz<"},
+         3U, 0U, 0U}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
-        for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
-            read_nets((CpEvalRevisionId)k, cases[i].nets[k]);
-        }
-        check((bool)(check_pins(&result) && result.wrong == cases[i].wrong
-                     && result.lost == cases[i].lost
-                     && result.decided == cases[i].decided), "nets",
-              cases[i].label);
+        test_case(&cases[i]);
     }
 }
 

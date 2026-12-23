@@ -217,6 +217,10 @@ static int by_keys(const void *context, size_t left, size_t right)
         order = order_numbers(key_of(o->work, o->second, left),
                               key_of(o->work, o->second, right));
     }
+    if (order == 0) {
+        order = order_numbers(o->work->rows[left].net[CP_REV_BASELINE],
+                              o->work->rows[right].net[CP_REV_BASELINE]);
+    }
     return order != 0 ? order : order_numbers(left, right);
 }
 
@@ -284,13 +288,12 @@ static bool is_joined(const CpEvalPinWork *w, CpEvalRevisionId side, // NOLINT(b
     return false;
 }
 
-/* The other side moved this pin away from its net, and this side did not move
- * it. */
+/* The other side moved this pin away from its net, and this side did not. */
 static bool is_away(const CpEvalRow *row, CpEvalRevisionId side)
 {
-    const CpEvalRevisionId other = side == CP_REV_CURRENT ? CP_REV_PROPOSED
-                                                          : CP_REV_CURRENT;
-    return (bool)(row->home[side] && !row->home[other]);
+    return (bool)(row->home[side]
+                  && row->away[side == CP_REV_CURRENT ? CP_REV_PROPOSED
+                                                      : CP_REV_CURRENT]);
 }
 
 /* Join the pins that are from one net of the baseline to the first pin of the
@@ -341,8 +344,9 @@ static void join_side(CpEvalPinWork *w, CpEvalRevisionId side)
     }
 }
 
-/* Pins that no side separated stay on one net. The order of the current net
- * and the proposed net puts these pins together. */
+/* Pins of one net of the baseline that no side separated stay on one net. The
+ * order of the current net, the proposed net and the net of the baseline puts
+ * these pins together. */
 static void join_same(CpEvalPinWork *w)
 {
     size_t last = SIZE_MAX;
@@ -353,6 +357,7 @@ static void join_same(CpEvalPinWork *w)
             continue;
         }
         if (last != SIZE_MAX
+            && same_net(&w->rows[last], &w->rows[at], CP_REV_BASELINE)
             && same_net(&w->rows[last], &w->rows[at], CP_REV_CURRENT)
             && same_net(&w->rows[last], &w->rows[at], CP_REV_PROPOSED)) {
             join(w, last, at);
@@ -361,26 +366,35 @@ static void join_same(CpEvalPinWork *w)
     }
 }
 
+/* How good a pin shows the net of the side: a free pin that the other side did
+ * not move away is the best one. 0 is a pin that does not show it. */
+static unsigned rank_of(const CpEvalRow *row, CpEvalPick pick,
+                        CpEvalRevisionId side)
+{
+    if (!row->present[side]) {
+        return 0U;
+    }
+    if (is_free(row)) {
+        return is_away(row, side) ? 2U : 3U;
+    }
+    return row->pick == pick ? 1U : 0U;
+}
+
 /* Put the pins with this decision on the net of their side that starts at this
  * place. This joins no other pins. Return the place after the net. */
 static size_t join_decided_net(CpEvalPinWork *w, CpEvalPick pick, size_t start) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpEvalRevisionId side = pick == CP_PICK_CURRENT ? CP_REV_CURRENT
                                                           : CP_REV_PROPOSED;
-    size_t anchor = SIZE_MAX;
-    size_t end = start;
-    for (; end < w->row_count; ++end) {
-        const CpEvalRow *row = &w->rows[w->order[end]];
-        if (row->net[side] != w->rows[w->order[start]].net[side]) {
-            break;
-        }
-        if (row->present[side] && (is_free(row)
-                || (anchor == SIZE_MAX && row->pick == pick))) {
-            anchor = anchor == SIZE_MAX || !is_free(&w->rows[anchor])
-                ? w->order[end] : anchor;
-        }
+    const size_t end = end_of_net(w, side, start);
+    size_t anchor = start;
+    unsigned best = 0U;
+    for (size_t i = start; i < end; ++i) {
+        const unsigned rank = rank_of(&w->rows[w->order[i]], pick, side);
+        anchor = rank > best ? w->order[i] : anchor;
+        best = rank > best ? rank : best;
     }
-    for (size_t i = start; i < end && anchor != SIZE_MAX; ++i) {
+    for (size_t i = start; i < end && best > 0U; ++i) {
         const CpEvalRow *row = &w->rows[w->order[i]];
         if (row->present[side] && row->pick == pick) {
             join(w, anchor, w->order[i]);
@@ -413,27 +427,79 @@ static void make_groups(CpEvalPinWork *w)
     }
 }
 
-/* Two pins of one net of the baseline that a side separated cannot be on one
- * net because of the other side. */
-static void find_contradictions(CpEvalPinWork *w)
+/* The pins of one net of the baseline on one expected net, for one side. */
+typedef struct {
+    /* The first pin that is not on the net that continues, and if there is one
+     * on another net. */
+    const CpEvalRow *moved;
+    bool apart;
+    /* This side moved each such pin to a net with other pins. */
+    bool attached;
+    /* There is a pin on the net that continues, and one that the other side
+     * did not move away. */
+    bool home;
+    bool stays;
+} Contents;
+
+static bool is_same_group(const CpEvalPinWork *w, size_t left, size_t right)
 {
-    size_t last = SIZE_MAX;
-    cp_eval_sort_rows(w, CP_REV_COUNT, CP_REV_BASELINE);
-    for (size_t i = 0U; i < w->row_count; ++i) {
-        const size_t at = w->order[i];
-        CpEvalRow *right = &w->rows[at];
-        if (right->pick != CP_PICK_BOTH) {
+    return (bool)(w->group[left] == w->group[right]
+                  && same_net(&w->rows[left], &w->rows[right],
+                              CP_REV_BASELINE));
+}
+
+static Contents read_contents(const CpEvalPinWork *w, CpEvalRevisionId side, // NOLINT(bugprone-easily-swappable-parameters)
+                              size_t start, size_t end)
+{
+    Contents c = {NULL, false, true, false, false};
+    for (size_t i = start; i < end; ++i) {
+        const CpEvalRow *row = &w->rows[w->order[i]];
+        if (!is_free(row)) {
             continue;
         }
-        CpEvalRow *left = last == SIZE_MAX ? right : &w->rows[last];
-        if (left != right && w->group[last] == w->group[at]
-            && same_net(left, right, CP_REV_BASELINE)
-            && (!same_net(left, right, CP_REV_CURRENT)
-                || !same_net(left, right, CP_REV_PROPOSED))) {
-            left->wrong = true;
-            right->wrong = true;
+        if (row->home[side]) {
+            c.home = true;
+            c.stays = (bool)(c.stays || !is_away(row, side));
+            continue;
         }
-        last = at;
+        c.moved = c.moved == NULL ? row : c.moved;
+        c.apart = (bool)(c.apart || !same_net(c.moved, row, side));
+        c.attached = (bool)(c.attached && row->mixed[side]);
+    }
+    return c;
+}
+
+/* Two pins of one net of the baseline that a side separated cannot be on one
+ * net because of the other side. The exception is a net to which each side
+ * moved another one of these pins. */
+static void find_contradiction(CpEvalPinWork *w, CpEvalRevisionId side, // NOLINT(bugprone-easily-swappable-parameters)
+                               size_t start, size_t end)
+{
+    const Contents c = read_contents(w, side, start, end);
+    if (!c.apart && (c.moved == NULL || !c.home || (c.attached && !c.stays))) {
+        return;
+    }
+    for (size_t i = start; i < end; ++i) {
+        CpEvalRow *row = &w->rows[w->order[i]];
+        row->wrong = (bool)(row->wrong || is_free(row));
+    }
+}
+
+static void find_contradictions(CpEvalPinWork *w)
+{
+    size_t start = 0U;
+    cp_eval_sort_rows(w, CP_REV_COUNT, CP_REV_BASELINE);
+    for (size_t i = 1U; i <= w->row_count; ++i) {
+        if (i < w->row_count
+            && is_same_group(w, w->order[start], w->order[i])) {
+            continue;
+        }
+        /* One pin cannot be separated. */
+        if (i - start > 1U) {
+            find_contradiction(w, CP_REV_CURRENT, start, i);
+            find_contradiction(w, CP_REV_PROPOSED, start, i);
+        }
+        start = i;
     }
 }
 

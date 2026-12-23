@@ -186,9 +186,9 @@ This section records the additions of ticket #17. It does not claim approval.
 
 | Item | Inventory after ticket #17 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 126 | 89 before ticket #17 plus 37: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 15 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
+| Owned production C sources | 127 | 89 before ticket #17 plus 38: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 16 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
 | Headers | 84 | 68 before ticket #17 plus 16. |
-| Owned static and coverage sources | 125 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned static and coverage sources | 126 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** a preview copies the project with `roundtrip` and compares it with the readers of `check`. `eval` and `upgrade` use one preview directory (`preview_files.c`), one binding (`preview_binding.c`) and one quoting of a command (`command_text.c`). Only `project_tx.c` writes to a project.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,040 MiB of zero storage. The system gives memory only for the pages that a run uses. The three commands use the one work storage of `check`.

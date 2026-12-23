@@ -77,52 +77,13 @@ static bool covers(const CpSnapshot *s, const CpMergeItem *item,
     return false;
 }
 
-static bool has_unit(const CpSnapshot *s, const CpSnapComponent *item,
-                     const char *path)
-{
-    for (size_t i = 0U; i < item->units.count; ++i) {
-        if (cp_text_is(cp_snap_text(s, s->units[item->units.start + i].path),
-                       path)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool is_unit_of(const CpSnapshot *s, const CpSnapComponent *part,
-                       const CpMergeItem *item)
-{
-    for (size_t i = 0U; i < part->units.count; ++i) {
-        if (is_object(s, cp_snap_text(s,
-                          s->units[part->units.start + i].path), item)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* A difference of a part has the path of one unit, and the item can be about
- * another unit of this part. */
-static bool covers_part(const CpSnapshot *s, const CpMergeItem *item,
-                        const char *path)
-{
-    if (covers(s, item, path)) {
-        return true;
-    }
-    for (size_t i = 0U; i < s->component_count && item->uuid[0] != '\0'; ++i) {
-        const CpSnapComponent *part = &s->components[i];
-        if (part->units.count > 1U && has_unit(s, part, path)
-            && is_unit_of(s, part, item)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* The side that the result follows for this item, if it is not what both
  * changes together give. An open conflict has the statement of the person. */
-static CpEvalPick pick_of(const CpMergeItem *item)
+CpEvalPick cp_eval_pick_of(const CpMergeItem *item)
 {
+    if (item == NULL) {
+        return CP_PICK_BOTH;
+    }
     const bool conflict = (bool)(item->source == CP_MERGE_CONFLICT);
     if (item->decision == CP_MERGE_TAKE) {
         return conflict || item->source == CP_MERGE_CURRENT ? CP_PICK_PROPOSED
@@ -144,7 +105,7 @@ static bool has_pins(const CpMergeItem *item)
 {
     return (bool)((item->class_of == CP_MERGE_SYMBOL
                    || item->class_of == CP_MERGE_SHEET)
-                  && pick_of(item) != CP_PICK_BOTH);
+                  && cp_eval_pick_of(item) != CP_PICK_BOTH);
 }
 
 /* Two different decisions about one part say nothing about its pins. */
@@ -157,10 +118,10 @@ static CpEvalPick pick_unit(const CpEval *e, const CpSnapshot *s,
         if (!has_pins(item) || !covers(s, item, path)) {
             continue;
         }
-        if (pick != CP_PICK_BOTH && pick != pick_of(item)) {
+        if (pick != CP_PICK_BOTH && pick != cp_eval_pick_of(item)) {
             return CP_PICK_BOTH;
         }
-        pick = pick_of(item);
+        pick = cp_eval_pick_of(item);
     }
     return pick;
 }
@@ -225,6 +186,13 @@ static const char *detail_of(const CpDifference *item)
     return &item->subject[at + (item->subject[at] == ' ' ? 1U : 0U)];
 }
 
+/* A text of a part or a field can use a variable of the project settings. */
+static bool can_use_settings(const CpDifference *d)
+{
+    return (bool)(cp_diff_part(d->kind) == CP_PART_FIELDS
+                  || d->kind == CP_DIFF_VALUE || d->kind == CP_DIFF_FOOTPRINT);
+}
+
 static const CpDifference *find_same(const CpComparison *list,
                                      const CpDifference *item)
 {
@@ -241,6 +209,15 @@ static const CpDifference *find_same(const CpComparison *list,
 static bool has_same(const CpComparison *list, const CpDifference *item)
 {
     return (bool)(find_same(list, item) != NULL);
+}
+
+/* Equal statements can give different values, because a text can use a variable
+ * of the project settings. */
+static bool has_equal(const CpComparison *list, const CpDifference *item)
+{
+    const CpDifference *same = find_same(list, item);
+    return (bool)(same != NULL && (!can_use_settings(item)
+                      || cp_text_is(same->actual, item->actual)));
 }
 
 /* An attribute explains only the difference that it makes. */
@@ -279,16 +256,61 @@ static bool is_about(const CpMergeItem *item, const CpDifference *d)
     }
 }
 
-/* True when the part with this path has this definition. */
-static bool uses_definition(const CpSnapshot *s, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
-                            const char *definition)
+/* A difference, and its part in each revision. */
+typedef struct {
+    const CpDifference *d;
+    const CpSnapshot *sides[CP_REV_COUNT];
+    const CpSnapComponent *parts[CP_REV_COUNT];
+} Place;
+
+static bool has_unit(const CpSnapshot *s, const CpSnapComponent *part,
+                     const char *path)
+{
+    for (size_t i = 0U; i < part->units.count; ++i) {
+        if (cp_text_is(cp_snap_text(s, s->units[part->units.start + i].path),
+                       path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const CpSnapComponent *find_part(const CpSnapshot *s, const char *path)
 {
     for (size_t i = 0U; i < s->component_count; ++i) {
-        const CpSnapComponent *item = &s->components[i];
-        if (item->units.count > 0U
-            && cp_text_is(cp_snap_text(s, s->units[item->units.start].path),
-                          path)) {
-            return cp_text_is(cp_snap_text(s, item->library), definition);
+        if (has_unit(s, &s->components[i], path)) {
+            return &s->components[i];
+        }
+    }
+    return NULL;
+}
+
+static Place place_of(const CpEval *e, const CpDifference *d)
+{
+    Place place;
+    place.d = d;
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        place.sides[i] = snapshot_of(e, i);
+        place.parts[i] = d->path[0] == '\0' ? NULL
+            : find_part(place.sides[i], d->path);
+    }
+    return place;
+}
+
+/* A difference of a part has the path of one unit, and the item can be about
+ * another unit of this part. */
+static bool covers_place(const CpMergeItem *item, const Place *place,
+                         size_t side)
+{
+    const CpSnapshot *s = place->sides[side];
+    const CpSnapComponent *part = place->parts[side];
+    if (covers(s, item, place->d->path)) {
+        return true;
+    }
+    for (size_t i = 0U; part != NULL && i < part->units.count; ++i) {
+        if (is_object(s, cp_snap_text(s,
+                          s->units[part->units.start + i].path), item)) {
+            return true;
         }
     }
     return false;
@@ -325,49 +347,31 @@ static bool is_label(const CpMergeItem *item, const char *name)
                   && cp_text_is(&item->proposed[i + 1U], "\""));
 }
 
-/* A directive gives its net a class. Each label can have the same field. */
-static bool is_directive(const CpMergeItem *item)
-{
-    return (bool)(cp_text_is(item->attribute, "Netclass")
-        || (item->attribute[0] == '\0'
-            && (cp_text_is(item->object, "netclass_flag")
-                || cp_text_is(item->object, "directive_label"))));
-}
-
 /* True when the item is a statement that makes this difference. */
-static bool explains(const CpEval *e, const CpMergeItem *item,
-                     const CpDifference *d)
+static bool explains(const CpMergeItem *item, const Place *place)
 {
-    if (d->kind == CP_DIFF_NET_CLASS) {
-        return (bool)(is_settings(item) || is_directive(item));
-    }
+    const CpDifference *d = place->d;
     if (d->kind == CP_DIFF_NET_NAME_MOVED) {
         return is_label(item, d->actual);
     }
     for (size_t i = 0U; i < (size_t)CP_REV_COUNT && d->path[0] != '\0'; ++i) {
-        const CpSnapshot *s = snapshot_of(e, i);
         if (item->class_of == CP_MERGE_DEFINITION
-            ? d->kind == CP_DIFF_PIN_DEFINITION
-                && uses_definition(s, d->path, item->reference)
-            : is_about(item, d) && covers_part(s, item, d->path)) {
+            ? d->kind == CP_DIFF_PIN_DEFINITION && place->parts[i] != NULL
+                && cp_text_is(cp_snap_text(place->sides[i],
+                                           place->parts[i]->library),
+                              item->reference)
+            : is_about(item, d) && covers_place(item, place, i)) {
             return true;
         }
     }
     return false;
 }
 
-/* A text of a part or a field can use a variable of the project settings. */
-static bool can_use_settings(const CpDifference *d)
-{
-    return (bool)(cp_diff_part(d->kind) == CP_PART_FIELDS
-                  || d->kind == CP_DIFF_VALUE || d->kind == CP_DIFF_FOOTPRINT);
-}
-
 /* True when a statement of a sheet makes the difference. */
-static bool has_statement(const CpEval *e, const CpDifference *d)
+static bool has_statement(const CpEval *e, const Place *place)
 {
     for (size_t i = 0U; i < e->items.count; ++i) {
-        if (explains(e, &e->items.items[i], d)) {
+        if (explains(&e->items.items[i], place)) {
             return true;
         }
     }
@@ -378,11 +382,14 @@ static bool has_statement(const CpEval *e, const CpDifference *d)
  * reason only if no statement is. */
 static bool is_decided(const CpEval *e, const CpDifference *d, CpEvalPick pick)
 {
-    const bool settings = (bool)(can_use_settings(d) && !has_statement(e, d));
+    const Place place = place_of(e, d);
+    const bool settings = d->kind == CP_DIFF_NET_CLASS
+        ? !cp_eval_has_directive(&e->items, d, pick)
+        : can_use_settings(d) && !has_statement(e, &place);
     for (size_t i = 0U; i < e->items.count; ++i) {
         const CpMergeItem *item = &e->items.items[i];
-        if (pick_of(item) == pick
-            && (explains(e, item, d) || (settings && is_settings(item)))) {
+        if (cp_eval_pick_of(item) == pick
+            && (explains(item, &place) || (settings && is_settings(item)))) {
             return true;
         }
     }
@@ -394,22 +401,47 @@ bool cp_eval_is_link(CpDiffKind kind)
     return (bool)(cp_diff_part(kind) == CP_PART_CONNECTIVITY);
 }
 
+/* A decision about the complete settings is enough for all that they change. */
+static bool has_open_settings(const CpEval *e)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        if (is_settings(&e->items.items[i])
+            && cp_merge_needs_decision(&e->items.items[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An item shows a change if a person must decide about it, or if only the
+ * person made it. Equal statements of both sides can give different values. */
 bool cp_eval_is_shown(const CpEval *e, const CpDifference *d)
 {
     if (e == NULL || d == NULL) {
         return false;
     }
+    if (d->kind == CP_DIFF_NET_CLASS) {
+        return (bool)(has_open_settings(e)
+                      && !cp_eval_has_directive(&e->items, d, CP_PICK_PROPOSED));
+    }
+    if (cp_eval_is_link(d->kind)) {
+        return false;
+    }
+    const CpDifference *same = find_same(&e->requested, d);
+    if ((can_use_settings(d) && has_open_settings(e))
+        || (same != NULL && cp_text_is(same->actual, d->actual))) {
+        return true;
+    }
+    const Place place = place_of(e, d);
     for (size_t i = 0U; i < e->items.count; ++i) {
         const CpMergeItem *item = &e->items.items[i];
-        const bool settings = (bool)(can_use_settings(d) && is_settings(item)
-                                     && item->source == CP_MERGE_CONFLICT);
-        if (item->source != CP_MERGE_PROPOSED
-            && (explains(e, item, d) || settings)) {
+        const bool own = (bool)(item->source == CP_MERGE_CURRENT
+                                && !cp_text_is(item->object, "file"));
+        if ((own || cp_merge_needs_decision(item)) && explains(item, &place)) {
             return true;
         }
     }
-    const CpDifference *same = find_same(&e->requested, d);
-    return (bool)(same != NULL && cp_text_is(same->actual, d->actual));
+    return false;
 }
 
 /* Names and classes of nets */
@@ -526,7 +558,7 @@ static bool is_asked(const CpEval *e, const CpDifference *d)
                       || is_decided(e, d, CP_PICK_PROPOSED));
     case CHECK_LIST:
     default:
-        return (bool)(has_same(&e->requested, d)
+        return (bool)(has_equal(&e->requested, d)
                       || is_decided(e, d, CP_PICK_PROPOSED));
     }
 }
@@ -547,14 +579,15 @@ static bool is_removed(const CpEval *e, const CpDifference *d)
 
 /* True when the result does not have this change of the proposal, and neither
  * the person nor a decision is the reason. */
-static bool is_missing(const CpEval *e, const CpDifference *d)
+static bool is_missing(CpEval *e, const CpDifference *d)
 {
     switch (check_of(d)) {
     case CHECK_PINS:
         return false;
     case CHECK_NETS:
         return (bool)(has_net_change(e, CP_REV_BASELINE, d, true)
-                      && !is_decided(e, d, CP_PICK_CURRENT));
+                      && !is_decided(e, d, CP_PICK_CURRENT)
+                      && !cp_eval_use_directive(e, d));
     case CHECK_LIST:
     default:
         return (bool)(!has_same(&e->effect, d) && !has_same(&e->human, d)
@@ -594,6 +627,7 @@ void cp_eval_judge(CpEval *e)
         return;
     }
     e->missing = cp_eval_omitted(&e->requested) + e->pin_result.lost;
+    cp_zero_bytes(e->used_items, sizeof e->used_items);
     for (size_t i = 0U; i < e->requested.stored; ++i) {
         const CpDifference *d = &e->requested.items[i];
         if (d->level == CP_LEVEL_BLOCKING && is_missing(e, d)) {
