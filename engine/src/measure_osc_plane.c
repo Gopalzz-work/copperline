@@ -43,8 +43,10 @@ void cp_osc_plane_edge(CpMeasure *m)
         return;
     }
     if (place.plane == (CpBoardLayer)CP_BOARD_NO_LAYER) {
-        cp_measure_absent(m, "");
-        cp_osc_say_no_plane(m, &place);
+        if (cp_measure_planes_known(m)) {
+            cp_measure_absent(m, "");
+            cp_osc_say_no_plane(m, &place);
+        }
     } else if (cp_osc_cover(m, &place, &cover)) {
         edge_distance(m, &place, &cover);
     }
@@ -117,8 +119,10 @@ void cp_osc_ground_gaps(CpMeasure *m)
         return;
     }
     if (place.plane == (CpBoardLayer)CP_BOARD_NO_LAYER) {
-        cp_osc_say_no_plane(m, &place);
-        cp_measure_count(m, 1U);
+        if (cp_measure_planes_known(m)) {
+            cp_osc_say_no_plane(m, &place);
+            cp_measure_count(m, 1U);
+        }
         return;
     }
     cp_osc_read_areas(m);

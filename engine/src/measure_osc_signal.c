@@ -1,4 +1,5 @@
 #include "measure_oscillator.h"
+#include "measure_piece.h"
 
 /* Other signals beneath an oscillator and near it. */
 
@@ -26,7 +27,7 @@ static bool is_beneath(CpMeasure *m, const CpOscPlace *place, uint32_t shape, Cp
         bool any = false;
         cp_geom_shapes_clear(&m->others);
         if ((place->layers & (1U << i)) == 0U
-            || !cp_measure_shapes(m, ref, (CpBoardLayer)i, &m->others)
+            || !cp_piece_shapes(m, ref, (CpBoardLayer)i, &m->others)
             || !cp_measure_list_gap(m, &one, &m->others, &gap, &any)) {
             continue;
         }

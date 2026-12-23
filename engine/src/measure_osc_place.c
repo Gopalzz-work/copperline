@@ -379,9 +379,7 @@ bool cp_osc_find_place(CpMeasure *m, CpOscPlace *place)
 
 bool cp_osc_cover(CpMeasure *m, const CpOscPlace *place, CpMeasureCover *cover)
 {
-    cover->pair[0] = CP_BOARD_NONE;
-    cover->pair[1] = CP_BOARD_NONE;
-    return cp_measure_cover(m, place->ground, place->plane, cover);
+    return cp_measure_cover(m, place->ground, place->plane, NULL, cover);
 }
 
 void cp_osc_say_plane(CpMeasure *m, const CpOscPlace *place)
