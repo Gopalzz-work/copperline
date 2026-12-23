@@ -83,7 +83,7 @@
         "engine/src/library_convert.c": "dc26128fcde64af6a9854424c4c1c738ad359ce2d9b6e446908f70309ebfc10b",
         "engine/src/library_guard.c": "a82cbdebcf782676a816e03dc73fd0ddcaff036ee7b5f6e28d46a076f44ec550",
         "engine/src/schem_diff.c": "2909e50c10d5f7ff25434d478267db1f565325030c45688bab50a7acd898dd93",
-        "engine/src/schem_previous.c": "c98aeaf03752ad6d95ca1e024355db43aa8772ee82153343a9b863143aa7c36a",
+        "engine/src/schem_previous.c": "86eef95f6f3b0534751ac452d02f47da6e94f34da0a3ce5f6ba595e5d384ebf4",
         "engine/src/schem_source.c": "2a94f3e5d5f6dc1898dcba4c9d7bb935b7af835be33b5991e1d9172d39ba820c",
         "engine/src/schem_values.c": "c02c106f02df0e242655d5c01a76ec81172eb1ebda4b41620bcf73d9521f79dd",
         "engine/src/symbol_children.c": "70745f3c9dfa66d65d8f996bddc5ddc26ef91a39ff6d1367bc9f0630d5136a79"
