@@ -198,6 +198,8 @@ CpWalkEvent cp_object_next(CpObjectWalk *walk);
 /* After CP_WALK_OPEN: go to the end of this list. */
 bool cp_object_skip(CpObjectWalk *walk);
 CpObjectName cp_object_name(const char *text, size_t len);
+/* The name of the list in a board file, or an empty text for CP_NAME_OTHER. */
+const char *cp_object_name_text(CpObjectName name);
 
 /* The type of the object: the name of its list. */
 CpObjectName cp_object_type(CpObjectText object);
@@ -399,7 +401,8 @@ typedef struct {
     const CpBoardPoint *points;
     size_t point_count;
     /* The first layer. last_layer is the other end of a via, or NULL for a via
-     * through the board. A zone has all copper layers from layer to last_layer. */
+     * through the board. The layer of such a via is NULL or an outer copper layer.
+     * A zone has all copper layers from layer to last_layer. */
     const char *layer;
     const char *last_layer;
     const char *net;
