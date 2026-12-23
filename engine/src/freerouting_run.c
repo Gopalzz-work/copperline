@@ -53,7 +53,7 @@ static bool fail_tool(const Route *route, const char *reason, const char *messag
 {
     return fail(route, CP_STATUS_TOOL, reason, message,
         "The board is unchanged. Check the Freerouting " CP_FREEROUTING_VERSION
-        " installation, then route again.");
+        " installation, or route this board without the external router.");
 }
 
 static bool fail_io(const Route *route, const char *reason, const char *message)
@@ -111,7 +111,10 @@ static void add_time_limit(CpText *out, unsigned timeout_ms)
 
 /* Freerouting 2.6.0 always asks a server for a newer version. It has no setting
  * against that. The proxy address is this computer and a port without a
- * service, so no request leaves the computer. */
+ * service, so no request leaves the computer.
+ * By default it can also use a via of a different net class, and tracks of 150
+ * micrometres when a connection stays open. The check refuses both, so the
+ * settings turn them off. */
 bool cp_freerouting_settings(const CpDsnJob *job, const char *result,
                              unsigned timeout_ms, CpText *out)
 {
@@ -123,14 +126,17 @@ bool cp_freerouting_settings(const CpDsnJob *job, const char *result,
         "\"network\":{\"proxy_url\":\"http://127.0.0.1:9\",\"no_proxy\":\"localhost\"},\n"
         "\"gui\":{\"enabled\":false},\"api_server\":{\"enabled\":false},"
         "\"mcp_server\":{\"enabled\":false},\n"
-        "\"router\":{\"max_threads\":1,\"automatic_neckdown\":false,");
+        "\"router\":{\"max_threads\":1,\"automatic_neckdown\":false,"
+        "\"fanout\":{\"fallback_to_board_vias\":false},");
     add_time_limit(out, timeout_ms);
     add_micrometres(out, ",\n\"copper_to_edge_clearance_um\":", job->edge_clearance);
     add_micrometres(out, ",\"hole_clearance_um\":", job->hole_clearance);
     add_micrometres(out, ",\"hole_to_hole_um\":", job->hole_to_hole);
     cp_text_add(out, ",\n\"result_json\":");
     add_json_string(out, result);
-    cp_text_add(out, ",\n\"autorouter\":{\"start_necked\":false,\"ignore_net_classes\":[");
+    cp_text_add(out, ",\n\"autorouter\":{\"start_necked\":false,"
+        "\"fallback_strategies\":\"direct-first,fanout-retry,short-escape,open-escape,no-fanout\","
+        "\"ignore_net_classes\":[");
     for (uint32_t i = 0U; i < job->class_count; ++i) {
         if (!job->classes[i].routed) {
             cp_text_add(out, first ? "\"k" : ",\"k");

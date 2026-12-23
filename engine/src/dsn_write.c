@@ -1,4 +1,5 @@
 #include "dsn_write.h"
+#include <math.h>
 
 enum {
     STEPS_PER_UM = 1000 / CP_DSN_GRID_NM
@@ -42,19 +43,63 @@ static void add_layer(CpText *out, uint32_t layer)
     add_id(out, "l", layer);
 }
 
+static int32_t moved(int32_t from, double by)
+{
+    return (int32_t)((double)from + by);
+}
+
+/* The corners at one end of an oval, as parts of its radius. (dx, dy) is the
+ * radius in the direction of its axis. */
+static void add_oval_end(CpText *out, CpBoardPoint end, double dx, double dy, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpBoardPoint origin)
+{
+    static const double along[] = {
+        0.198912367, 0.566454497, 0.847759065, 1.0, 1.0, 0.847759065, 0.566454497, 0.198912367
+    };
+    static const double side[] = {
+        -1.0, -0.847759065, -0.566454497, -0.198912367,
+        0.198912367, 0.566454497, 0.847759065, 1.0
+    };
+    for (size_t i = 0U; i < sizeof along / sizeof along[0]; ++i) {
+        CpBoardPoint corner = {moved(end.x, along[i] * dx - side[i] * dy),
+                               moved(end.y, along[i] * dy + side[i] * dx)};
+        add_point(out, corner, origin);
+    }
+}
+
+/* Freerouting makes an octagon with fixed directions of a line with two points.
+ * That is much larger than an oval that is not at 45 degrees. So the oval is a
+ * polygon with 16 sides around the real copper, at most 2 % of its radius away. */
+static void add_oval(CpText *out, const CpBoardPoint ends[2], int32_t width,
+                     uint32_t layer, CpBoardPoint origin)
+{
+    double dx = (double)ends[1].x - (double)ends[0].x;
+    double dy = (double)ends[1].y - (double)ends[0].y;
+    double scale = (double)width / 2.0 / sqrt(dx * dx + dy * dy);
+    cp_text_add(out, "(polygon ");
+    add_layer(out, layer);
+    add_length(out, 0);
+    add_oval_end(out, ends[1], dx * scale, dy * scale, origin);
+    add_oval_end(out, ends[0], -dx * scale, -dy * scale, origin);
+    CpBoardPoint first = {moved(ends[1].x, (0.198912367 * dx + dy) * scale),
+                          moved(ends[1].y, (0.198912367 * dy - dx) * scale)};
+    add_point(out, first, origin);
+    cp_text_char(out, ')');
+}
+
 static void add_shape(CpText *out, const CpDsnJob *job, const CpDsnShape *shape,
                       uint32_t layer, CpBoardPoint origin)
 {
     const CpBoardPoint *points = &job->points[shape->first_point];
-    bool disc = (bool)(shape->point_count == 1U);
-    if (shape->filled) {
-        cp_text_add(out, "(polygon ");
-    } else {
-        cp_text_add(out, disc ? "(circle " : "(path ");
+    if (!shape->filled && shape->point_count == 2U
+        && (points[0].x != points[1].x || points[0].y != points[1].y)) {
+        add_oval(out, points, shape->width, layer, origin);
+        return;
     }
+    cp_text_add(out, shape->filled ? "(polygon " : "(circle ");
     add_layer(out, layer);
     add_length(out, shape->width);
-    for (uint32_t i = 0U; i < shape->point_count; ++i) {
+    for (uint32_t i = 0U; i < (shape->filled ? shape->point_count : 1U); ++i) {
         add_point(out, points[i], origin);
     }
     if (shape->filled) {

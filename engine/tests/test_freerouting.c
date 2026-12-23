@@ -1,8 +1,8 @@
 /* Tests of the router process (R2).
  * Usage: copperline-router-tests <router> <router-fixtures> <work-directory>
  *        [real|environment]
- * With "real" the router is Freerouting itself, and only the complete route of
- * the test board is tested. With "environment" one of the variables that change
+ * With "real" the router is Freerouting itself, and only the complete routes of
+ * the test board and of a board with two net classes are tested. With "environment" one of the variables that change
  * the network settings of the router must be set, and no router can start. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +15,10 @@
 
 enum {
     TEXT_CAP = 262144,
-    SES_CAP = 256,
-    ITEM_CAP = 1024,
+    SES_CAP = 1024,
+    ITEM_CAP = 4096,
+    FINE_PADS = 40,
+    FINE_NETS = 16,
     NAMES = 16
 };
 
@@ -333,6 +335,61 @@ static void test_real(void)
            (unsigned long)report.copper.wires, (unsigned long)report.copper.vias);
 }
 
+/* A board with fine-pitch pads and two routed net classes. Each class has its own
+ * via. With its default settings Freerouting used the via of the first class for
+ * nets of the second class, and tracks of 150 micrometres when a wide track did
+ * not fit. Both sessions were refused. */
+static void test_real_classes(int32_t width)
+{
+    static const uint32_t pad_nets[FINE_PADS] = {
+        2U, 10U, 5U, 2U, 13U, 10U, 12U, 12U, 13U, 3U,
+        12U, 3U, 9U, 7U, 0U, 13U, 8U, 13U, 3U, 13U,
+        4U, 5U, 13U, 2U, 0U, 8U, 10U, 4U, 0U, 7U,
+        10U, 2U, 1U, 15U, 5U, 14U, 9U, 1U, 10U, 7U
+    };
+    const CpDsnClass classes[] = {
+        {width, MM(0.15), 0U, true}, {width + MM(0.05), MM(0.2), 1U, true}
+    };
+    static const CpDsnViaType types[] = {{MM(0.6), {{3U, 0U}}}, {MM(0.8), {{3U, 0U}}}};
+    static const CpDsnContour outline = {0U, 4U, false};
+    static CpBoardPoint points[4 + 4 * FINE_PADS] = {
+        {0, 0}, {MM(40), 0}, {MM(40), MM(40)}, {0, MM(40)}
+    };
+    static CpDsnPad pads[FINE_PADS];
+    static CpDsnCopper copper[FINE_PADS];
+    static CpDsnComponent parts[FINE_PADS];
+    static CpDsnNet nets[FINE_NETS];
+    for (uint32_t i = 0U; i < (uint32_t)FINE_PADS; ++i) {
+        CpBoardPoint at = {MM(12) + (int32_t)(i % 10U) * MM(0.65)
+                               + (int32_t)(i / 20U) * MM(12),
+                           MM(12) + (int32_t)(i / 10U % 2U) * MM(6) + (int32_t)(i / 20U) * MM(3)};
+        CpDsnPad pad = {pad_nets[i], at, i, 1U};
+        CpDsnCopper shape = {{{1U, 0U}}, {4U + 4U * i, 4U, 0, true}};
+        CpDsnComponent part = {i, 1U};
+        for (uint32_t k = 0U; k < 4U; ++k) {
+            CpBoardPoint corner = {at.x + (k == 0U || k == 3U ? -MM(0.175) : MM(0.175)),
+                                   at.y + (k < 2U ? -MM(0.6) : MM(0.6))};
+            points[4U + 4U * i + k] = corner;
+        }
+        pads[i] = pad;
+        copper[i] = shape;
+        parts[i] = part;
+        nets[pad.net].net_class = pad.net % 2U;
+    }
+    CpDsnJob job = {
+        2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, nets, FINE_NETS,
+        types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
+        NULL, 0U, NULL, 0U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
+    };
+    request.timeout_ms = 60000U;
+    check(route(&job), "Freerouting routes a board with two net classes");
+    check((bool)(report.outcome != CP_ROUTER_FAILED && report.copper.connections > 20U),
+          "the session has the vias and widths of the classes");
+    printf("Two net classes: %lu ms, %lu vias, %lu of %lu connections missing\n",
+           (unsigned long)report.router_ms, (unsigned long)report.copper.vias,
+           (unsigned long)report.copper.unrouted, (unsigned long)report.copper.connections);
+}
+
 static void test_environment(void)
 {
     CpDsnJob job = test_job();
@@ -355,6 +412,8 @@ int main(int argc, char **argv)
     request = good;
     if (argc == 5 && strcmp(argv[4], "real") == 0) {
         test_real();
+        test_real_classes(MM(0.2));
+        test_real_classes(MM(0.7));
     } else if (argc == 5) {
         test_environment();
     } else {

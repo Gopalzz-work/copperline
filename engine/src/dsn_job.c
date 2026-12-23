@@ -1,4 +1,5 @@
 #include "dsn_job.h"
+#include "ses_geom.h"
 
 enum {
     LAYER_WORD_BITS = 64
@@ -97,8 +98,10 @@ static bool shape_ok(const CpDsnJob *job, const CpDsnShape *shape)
         || shape->point_count > (uint32_t)CP_DSN_MAX_SHAPE_POINTS) {
         return false;
     }
+    /* The router makes one large area of a wide line with more than two points. */
     return shape->filled ? (bool)(shape->point_count >= 3U && shape->width == 0)
-                         : (bool)(shape->point_count >= 1U && width_ok(shape->width));
+                         : (bool)(shape->point_count >= 1U && shape->point_count <= 2U
+                                  && width_ok(shape->width));
 }
 
 static bool counts_ok(const CpDsnJob *job)
@@ -163,6 +166,36 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
             return false;
         }
         seen |= layers->bits[0];
+    }
+    return true;
+}
+
+/* Freerouting moves the centre of a pad that is not inside its copper. Then the
+ * locked tracks to that centre are at a place that the check does not know. */
+static bool centre_ok(const CpDsnJob *job, const CpDsnPad *pad)
+{
+    CpSesShape centre = {&pad->position, 1U, 0.0, false, false};
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpDsnShape *copper = &job->copper[pad->first_copper + i].shape;
+        CpSesShape shape = {&job->points[copper->first_point], copper->point_count,
+                            (double)copper->width / 2.0, copper->filled, copper->filled};
+        CpSesShape edge = {shape.points, shape.count, 0.0, true, false};
+        if (!cp_ses_closer(&centre, &shape,
+                           copper->filled ? 0.0 : -(double)CP_DSN_TOLERANCE_NM)
+            || (copper->filled
+                && cp_ses_closer(&centre, &edge, (double)CP_DSN_TOLERANCE_NM))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool centres_ok(const CpDsnJob *job)
+{
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (!centre_ok(job, &job->pads[i])) {
+            return false;
+        }
     }
     return true;
 }
@@ -286,6 +319,10 @@ bool cp_dsn_job_check(const CpDsnJob *job, CpError *error)
     if (!pads_ok(job) || !tracks_ok(job) || !areas_ok(job)) {
         return fail(error, "invalid_route_job",
             "A pad, track, via or area of the router job is not valid.");
+    }
+    if (!centres_ok(job)) {
+        return fail(error, "invalid_route_pad",
+            "The position of a pad is not inside its copper on each layer.");
     }
     return true;
 }

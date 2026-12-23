@@ -35,6 +35,9 @@ enum {
     LINE_SAMPLES = 32
 };
 
+/* The design file has an oval pad as a polygon that is up to 2 % larger. */
+static const double OVAL_GROWTH = 1.02;
+
 static bool refuse(const Check *check, const char *reason, const char *message)
 {
     cp_error_set(check->error, CP_STATUS_TOOL, "router_session", reason, message,
@@ -87,9 +90,23 @@ static bool near_points(CpBoardPoint left, CpBoardPoint right)
     return (bool)(dx * dx + dy * dy <= limit * limit);
 }
 
+/* Are both ends of one range clearly outside the other range? */
+static bool apart(int32_t a, int32_t b, int32_t c, int32_t d) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    int32_t low = a < b ? a : b;
+    int32_t high = a < b ? b : a;
+    int32_t gap = 2 * CP_DSN_TOLERANCE_NM;
+    return (bool)((c < low - gap && d < low - gap) || (c > high + gap && d > high + gap));
+}
+
 /* Is the point on the line of the track? */
 static bool on_track(CpBoardPoint point, const Track *track)
 {
+    /* Most points are far away. This test is fast. */
+    if (apart(track->ends[0].x, track->ends[1].x, point.x, point.x)
+        || apart(track->ends[0].y, track->ends[1].y, point.y, point.y)) {
+        return false;
+    }
     CpSesShape disc = {&point, 1U, 0.0, false, false};
     CpSesShape line = {track->ends, 2U, 0.0, false, false};
     return cp_ses_closer(&disc, &line, (double)CP_DSN_TOLERANCE_NM);
@@ -133,14 +150,6 @@ static CpBoardPoint point_at(const Track *track, const Direction *along, double 
     CpBoardPoint point = {whole((double)track->ends[0].x + at * along->dx),
                           whole((double)track->ends[0].y + at * along->dy)};
     return point;
-}
-
-static bool apart(int32_t a, int32_t b, int32_t c, int32_t d) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    int32_t low = a < b ? a : b;
-    int32_t high = a < b ? b : a;
-    int32_t gap = 2 * CP_DSN_TOLERANCE_NM;
-    return (bool)((c < low - gap && d < low - gap) || (c > high + gap && d > high + gap));
 }
 
 /* Do both tracks have the same net, layer and width? */
@@ -234,6 +243,7 @@ static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
     for (uint32_t k = 0U; k < pad->copper_count; ++k) {
         const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
         CpSesShape shape = shape_of(job, &copper->shape);
+        shape.radius *= shape.count == 2U ? OVAL_GROWTH : 1.0;
         if (cp_dsn_layer_has(&copper->layers, layer) && line_in(&shape, ends)) {
             return true;
         }
@@ -335,7 +345,9 @@ static bool is_covered(const Check *check, const Track *track, TrackSource sourc
                       || (source == FROM_BOARD && add_stubs(check, track, &covered)));
     }
     Direction along = direction_of(track);
-    uint32_t steps = 2U * track_count(check, source) + 2U;
+    /* Each step moves the position to a different track end or pad centre. */
+    uint32_t steps = 2U * track_count(check, source) + check->job->pad_count
+                     + check->job->via_count + 2U;
     for (uint32_t i = 0U; i < steps && covered < 1.0; ++i) {
         double before = covered;
         add_tracks(check, track, source, &covered);

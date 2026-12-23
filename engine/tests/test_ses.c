@@ -226,7 +226,9 @@ static void test_false_locked(void)
         "(net n3 (wire (path l0 200000 900000 900000 900001 900000) (type protect))",
         "(net n3 (wire (path l1 4004 150000 -100000 150001 -100000) (type protect))",
         "(net n3 (wire (path l1 4004 110000 -120000 110001 -120000) (type protect))",
-        "(net n3 (via v1 130001 -130101 (type protect))"
+        "(net n3 (via v1 130001 -130101 (type protect))",
+        "(net n3 (via v0 130001 -130001 (type protect))",
+        "(net n3 (wire (path l0 4004 72000 -121000 72000 -121000) (type protect))"
     };
     for (size_t i = 0U; i < sizeof added / sizeof added[0]; ++i) {
         expect_change("(net n3", "(net n3", added[i], "session_locked");
@@ -236,6 +238,11 @@ static void test_false_locked(void)
                   " 120000 -120000) (type protect))", "session_locked");
     expect_change("(net n1", "(net n1", "(net n1 (via v1 130001 -130001 (type protect))",
                   "session_locked");
+    /* The locked via of n3 with a different type. */
+    expect_change("(net n3", "(via v1", "(via v0", "session_locked");
+    /* The track that ends in the pad of n2 is not locked. */
+    expect_change("(net n2", "(net n2", "(net n2 (wire (path l0 2500 52000 -150000 50000 -150000)"
+                  " (type protect))", "session_locked");
     /* The track to the pad centre: a wrong width, a wrong end, a wrong start. */
     expect_change("(net n1", "path l0 2500\n            52000", "path l0 5000\n            52000",
                   "session_locked");
@@ -460,6 +467,143 @@ static void test_split_stub(void)
     expect_job(&job, changed, "session_locked", "a part past the centre");
 }
 
+/* Every corner of the polygon of an oval is at most 2 % of the radius outside the
+ * copper, and the middle of each side is not inside it. */
+static void test_oval_shape(void)
+{
+    static const CpBoardPoint second[] = {
+        {MM(6), MM(5)}, {MM(5), MM(6)}, {MM(5.92388), MM(5.38268)}, {MM(4.3), MM(4.3)},
+        {MM(4.61732), MM(5.92388)}, {MM(5.001), MM(5)}, {MM(3.1), MM(5.1)}
+    };
+    CpDsnWork space = {links, ITEM_CAP};
+    memcpy(more_points, job_points, sizeof job_points);
+    more_points[5].x = MM(5);
+    more_points[5].y = MM(5);
+    for (size_t i = 0U; i < sizeof second / sizeof second[0]; ++i) {
+        CpDsnCopper copper[COUNT_OF(job_copper)];
+        CpDsnJob job = test_job();
+        CpText out;
+        memcpy(copper, job_copper, sizeof copper);
+        copper[0].shape.point_count = 2U;
+        copper[0].shape.width = MM(1);
+        copper[0].shape.filled = false;
+        more_points[6] = second[i];
+        job.points = more_points;
+        job.copper = copper;
+        cp_text_init(&out, changed, sizeof changed);
+        check((bool)(cp_dsn_job_check(&job, &error)
+                     && cp_dsn_write(&job, &space, &out, &error)), "write an oval pad");
+        const char *at = strstr(changed, "(padstack p0 (shape (polygon l0 0 ");
+        char *end = NULL;
+        CpBoardPoint corners[17];
+        CpSesShape inner = {&more_points[5], 2U, MM(0.5) - 200.0, false, false};
+        CpSesShape outer = {&more_points[5], 2U, MM(0.5) * 1.02 + 200.0, false, false};
+        at = at == NULL ? "" : at + strlen("(padstack p0 (shape (polygon l0 0 ");
+        for (size_t k = 0U; k < 17U; ++k) {
+            corners[k].x = MM(5) + (int32_t)(strtod(at, &end) * 1000.0);
+            corners[k].y = MM(5) - (int32_t)(strtod(end, &end) * 1000.0);
+            at = end;
+            CpSesShape corner = {&corners[k], 1U, 0.0, false, false};
+            check((bool)(cp_ses_closer(&corner, &outer, 0.0)
+                         && !cp_ses_closer(&corner, &inner, 0.0)), "a corner of an oval");
+            if (k > 0U) {
+                CpBoardPoint half = {(corners[k].x + corners[k - 1U].x) / 2,
+                                     (corners[k].y + corners[k - 1U].y) / 2};
+                CpSesShape middle = {&half, 1U, 0.0, false, false};
+                check(!cp_ses_closer(&middle, &inner, 0.0), "a side of an oval");
+            }
+        }
+        check((bool)(*at == ')' && corners[0].x == corners[16].x
+                     && corners[0].y == corners[16].y), "the oval has 16 sides");
+    }
+}
+
+/* An oval without a length is a disc. */
+static void test_round_oval(void)
+{
+    CpDsnWork space = {links, ITEM_CAP};
+    CpDsnCopper copper[COUNT_OF(job_copper)];
+    CpDsnJob job = test_job();
+    CpText out;
+    memcpy(copper, job_copper, sizeof copper);
+    memcpy(more_points, job_points, sizeof job_points);
+    copper[0].shape.point_count = 2U;
+    copper[0].shape.width = MM(1);
+    copper[0].shape.filled = false;
+    more_points[5] = job_pads[0].position;
+    more_points[6] = job_pads[0].position;
+    job.points = more_points;
+    job.copper = copper;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_job_check(&job, &error) && cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "(padstack p0 (shape (circle l0 1000 0 0))") != NULL),
+          "an oval without a length");
+}
+
+/* The design file has an oval as a polygon that is a little larger. A locked
+ * track that ends between both edges gets a line to the pad centre. */
+static void test_oval_stub(void)
+{
+    static const struct {
+        int32_t from;
+        const char *tracks;
+        const char *reason;
+    } cases[] = {
+        {12406000, "(net n3 (wire (path l0 4004 70005 -124060 70005 -140000) (type protect))"
+         " (wire (path l0 4004 70005 -124060 70005 -120000) (type protect))", NULL},
+        {12420000, "(net n3 (wire (path l0 4004 70005 -124200 70005 -140000) (type protect))"
+         " (wire (path l0 4004 70005 -124200 70005 -120000) (type protect))", "session_locked"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const CpDsnWire wire = {{{7000500, cases[i].from}, {7000500, MM(14)}},
+                                3U, 400300, 0U, true};
+        CpDsnJob job = job_with_wire(wire);
+        change(original, "(net n3", "(net n3", cases[i].tracks);
+        expect_job(&job, changed, cases[i].reason, "a track beside an oval pad");
+    }
+}
+
+/* One track over a row of pads, with a locked track between each two pads. */
+static void test_row(void)
+{
+    static CpDsnCopper copper[JOB_PADS];
+    static CpDsnPad pads[JOB_PADS];
+    static CpDsnWire tracks[JOB_PADS - 1];
+    CpDsnJob job = test_job();
+    memcpy(more_points, job_points, sizeof job_points);
+    for (uint32_t i = 0U; i < (uint32_t)JOB_PADS; ++i) {
+        CpBoardPoint at = {MM(4) + (int32_t)i * MM(3), MM(2)};
+        CpDsnCopper disc = {{{1U, 0U}}, {COUNT_OF(job_points) + i, 1U, MM(1), false}};
+        CpDsnPad pad = {2U, at, i, 1U};
+        more_points[COUNT_OF(job_points) + i] = at;
+        copper[i] = disc;
+        pads[i] = pad;
+    }
+    for (uint32_t i = 0U; i + 1U < (uint32_t)JOB_PADS; ++i) {
+        /* The last track comes first. */
+        CpDsnWire track = {{pads[i].position, pads[i + 1U].position}, 2U, MM(0.25), 0U, true};
+        track.ends[0].x += MM(0.3);
+        track.ends[1].x -= MM(0.3);
+        tracks[(uint32_t)JOB_PADS - 2U - i] = track;
+    }
+    job.points = more_points;
+    job.point_count = COUNT_OF(job_points) + (uint32_t)JOB_PADS;
+    job.pads = pads;
+    job.copper = copper;
+    job.copper_count = (uint32_t)JOB_PADS;
+    job.wires = tracks;
+    job.wire_count = (uint32_t)JOB_PADS - 1U;
+    job.via_count = 0U;
+    CpSesWire joined = {{tracks[JOB_PADS - 2].ends[0], tracks[0].ends[1]},
+                        2U, MM(0.25), 1U, 0U, true, false};
+    reset();
+    session.wires[0] = joined;
+    session.wire_count = 1U;
+    session.via_count = 0U;
+    check(cp_dsn_job_check(&job, &error), "a row of pads");
+    check(cp_ses_check(&job, &session, &work, &result, &error), "one track over a row of pads");
+}
+
 /* Copper must reach into other copper with an end to be a connection. */
 static void test_touch(void)
 {
@@ -471,6 +615,9 @@ static void test_touch(void)
     change(original, "(net n0", end, "54000 -50000\n            58267");
     expect_job(&job, changed, NULL, "a track that ends in its pad");
     check(result.unrouted == 0U, "the end is in the pad");
+    change(original, "(net n0", end, "55001 -50000\n            58267");
+    expect_job(&job, changed, NULL, "a track that ends just outside its pad");
+    check(result.unrouted == 1U, "the end is not in the pad");
 }
 
 static void test_no_net(void)
@@ -807,7 +954,8 @@ static void test_syntax(void)
     expect_change("(net n1", "path l0 2500", "path l0 -2500", "session_syntax");
     expect_change("(host_version", "\"1\"", "\"1", "session_syntax");
     expect_change("(net n3", "(type protect)", "(type route)", "session_syntax");
-    expect_change("(placement", "(component i1\n      (place c1", "(component i0\n      (place c0",
+    expect_change("(placement", "(component i1\n      (place c1", "(component i0\n      (place c0 0 0 front 0)\n    )\n"
+                  "    (component i1\n      (place c1",
                   "session_placement");
     int written = snprintf(changed, sizeof changed, "%s)", original);
     check((bool)(written > 0 && !accepted(&job, changed)
@@ -898,6 +1046,10 @@ static void far_via(CpDsnJob *job) { bad_vias[0].position.y = CP_DSN_REACH_NM + 
 static void far_pad(CpDsnJob *job) { bad_pads[7].position.x = CP_DSN_REACH_NM + 1; job->pads = bad_pads; }
 static void high_layer(CpDsnJob *job) { bad_copper[0].layers.bits[1] = 1U; job->copper = bad_copper; }
 static void two_points(CpDsnJob *job) { bad_copper[0].shape.point_count = 2U; job->copper = bad_copper; }
+static void moved_pad(CpDsnJob *job) { bad_pads[0].position.x += MM(2); job->pads = bad_pads; }
+static void pad_edge(CpDsnJob *job) { bad_pads[0].position.x += MM(0.5) - 100; job->pads = bad_pads; }
+static void oval_edge(CpDsnJob *job) { bad_pads[3].position.y += MM(0.4) - 100; job->pads = bad_pads; }
+static void three_points(CpDsnJob *job) { bad_copper[3].shape.point_count = 3U; job->copper = bad_copper; }
 static void thick_area(CpDsnJob *job) { bad_copper[0].shape.width = 1000; job->copper = bad_copper; }
 static void many_nets(CpDsnJob *job) { job->net_count = CP_DSN_MAX_RECORDS + 1; }
 static void many_points(CpDsnJob *job)
@@ -918,7 +1070,7 @@ static void test_jobs(void)
         negative_edge, missing_pads, missing_class, missing_via, missing_point,
         missing_net, unlocked_sensitive, no_width, double_copper, two_outlines, far_point,
         no_via, thin_class, thin_track, thin_via, track_layer, plane_layer, plane_net,
-        no_use, odd_origin, far_origin, far_end, far_low, far_via, far_pad, high_layer,
+        moved_pad, pad_edge, oval_edge, three_points, no_use, odd_origin, far_origin, far_end, far_low, far_via, far_pad, high_layer,
         two_points, thick_area, many_nets, many_points
     };
     for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
@@ -986,6 +1138,10 @@ int main(int argc, char **argv)
     test_stubs();
     test_two_stubs();
     test_split_stub();
+    test_oval_shape();
+    test_round_oval();
+    test_oval_stub();
+    test_row();
     test_touch();
     test_no_net();
     test_zone_edge();
