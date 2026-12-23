@@ -100,27 +100,18 @@ static bool write_usage(FILE *out)
 
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
-    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
+    static const char recovery[] =
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
-        "copperline check requirements | "
-        "copperline check part | "
-        "copperline check stock | "
-        "copperline check reference | "
-        "copperline check rails | "
-        "copperline check schematic | "
-        "copperline check upgrade | "
-        "copperline import part | "
-        "copperline generate schematic | "
-        "copperline generate expectation | "
-        "copperline relayout | "
-        "copperline lookup | "
-        "copperline preview | "
-        "copperline eval | "
-        "copperline upgrade | "
-        "copperline review | "
-        "copperline tx | "
-        "copperline mcp --root <dir>. "
-        "Options: --help.");
+        "check requirements | check part | check stock | check reference | "
+        "check rails | check schematic | check upgrade | import part | "
+        "generate schematic | generate expectation | relayout | lookup | "
+        "preview | eval | upgrade | review | tx | mcp --root <dir>. "
+        "Options: --help.";
+    /* A text that does not fit in the error would be empty in the report. */
+    _Static_assert(sizeof recovery <= (size_t)CP_ERROR_CAP,
+                   "The list of the commands is too long for an error.");
+    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason,
+                 message, recovery);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }

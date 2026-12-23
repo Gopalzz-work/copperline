@@ -367,9 +367,12 @@ static void test_tool_names(void)
         const CpMcpTool *tool = cp_mcp_tool_at(i);
         check(cp_mcp_tool_find(tool->name) == tool
               && !cp_mcp_tool_unsupported(tool->name), "tool name", tool->name);
-        /* A tool reads only. No tool adds a decision to a history. */
+        /* A tool reads only. No tool adds a decision to a history. A lookup
+         * and a preview answer from memory and write no file. */
         check(strncmp(tool->name, "inspect_", 8U) == 0
-              || strncmp(tool->name, "check_", 6U) == 0, "tool only reads",
+              || strncmp(tool->name, "check_", 6U) == 0
+              || strncmp(tool->name, "lookup_", 7U) == 0
+              || strncmp(tool->name, "preview_", 8U) == 0, "tool only reads",
               tool->name);
         for (size_t k = 0U; k < tool->parameter_count; ++k) {
             const char *name = tool->parameters[k].name;

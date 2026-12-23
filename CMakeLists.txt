@@ -513,8 +513,10 @@ if(BUILD_TESTING)
     endif()
     target_compile_definitions(copperline-win32-fault-tests PRIVATE
       COPPERLINE_TEST_WINDOWS=1 COPPERLINE_TEST_FAULTS=1)
+    # The verifier reads at most 256 entries. See the POSIX test below.
     set_target_properties(copperline-win32-fault-tests PROPERTIES
-      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+      EXPORT_COMPILE_COMMANDS OFF)
   else()
     add_executable(copperline-posix-fault-tests
       engine/tests/test_posix_faults.c
@@ -753,6 +755,8 @@ if(BUILD_TESTING)
   if(MSVC)
     target_compile_definitions(copperline-session-tests PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
+  # The core library has an entry for session.c, and the verifier reads at most
+  # 256. So this program has no entry in the compile database.
   set_target_properties(copperline-session-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
     EXPORT_COMPILE_COMMANDS OFF)

@@ -42,7 +42,7 @@ Each preview reads the edited sheet again with the same reader and compares it w
 
 `invalidated` names the results that a person must get again after the edit, for example a simulation or an approval.
 
-The value of a power symbol is the name of a net, so a new value for it is refused (`power_symbol`). A part with more than one unit in the sheet is refused for a new value (`invalid_target`), and for a new place if its units are in more than one group (`divided_part`).
+The value of a power symbol is the name of a net, so a new value for it is refused (`power_symbol`). A part with more than one unit in the sheet is refused for a new value (`invalid_target`), and for a new place if its units are in more than one group (`divided_part`). A generated sheet with the layout style `overview` has fixed zones, so a new place is refused (`generated_overview`).
 
 The project must be in the subset of [schematic generation](schematic-generation.md): all sheets in one directory, symbols without rotation and no buses. The reader refuses each other element that can change a connection.
 
