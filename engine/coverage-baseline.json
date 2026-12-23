@@ -5,15 +5,15 @@
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-23",
     "provenance": {
-      "measured_revision": "3c2a7f71301cad8a34b3feaaf1e0b39ac99091b1",
-      "measured_tree": "b20cf58508ee21475cde6fefc5f7c97f05c288b4",
+      "measured_revision": "4c2011f4980919ef59fef5dc7adac16e0df8543b",
+      "measured_tree": "35ffeb32a442bcbc8f0b8e56255fd00b860e548f",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
       "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
       "export_schema": "llvm.coverage.json.export",
       "export_version": "2.0.1",
-      "export_sha256": "9d3592bf8a35ff538ae0b341a239a4148dd4e4ba1325e7a1a490507bf69be53d",
+      "export_sha256": "688714582525bbda92539319be92c0fca2ccce3f5a4011141d879b618818e34a",
       "profile_files": 2007,
       "test_count": 60,
       "source_sha256": {
@@ -61,12 +61,12 @@
         "engine/src/mcp_cli.c": "f2f184fcdb45081f6c6da559ea672f4e2d5e0205d2ddd21a8bf4b8af8beb9185",
         "engine/src/reference_math.c": "99e9056b0b11d88b821acd33b116036023d413dd2a54bd70bfc76138715d3194",
         "engine/src/reference_json.c": "7198610b7d8e81c17c5d8b155cc34201d3f9164473c29d0b97ca09ebfa186c35",
-        "engine/src/reference_pattern.c": "1c649ed644013bf0985dae743e303ed45e2f94a8c3f73a2a93cbb1836227e34c",
-        "engine/src/reference_design.c": "2c1a96bf028e87c21dcc68d132dd38d154760b057b2aa466fbbce04cdd0b3ec6",
+        "engine/src/reference_pattern.c": "d2d48e1969932cd0e4a5ac677db526b36f19e3162a59616972a26b7467b53a2a",
+        "engine/src/reference_design.c": "d20876b18b15c85e5f8d42c6b9b5eee296a4d173ddde07d6a08af5acedecf528",
         "engine/src/reference_check.c": "45762477c8f7446735054ef59424655ab32251518b2e753ada49dfdfa67a8d69",
-        "engine/src/reference_binding.c": "25a44723779c3952fc81b45f8798b0b6d9d723b1805b0ac6fd777e9ccf96cc49",
-        "engine/src/reference_run.c": "4a87080062ba2a0e280d531e6b8cd5053d94590cbb2fbc63c6be56a503c636bc",
-        "engine/src/reference_report.c": "8dc9021930577cc6053b271ffce5a48513352049393c4e0c60f8769484d81972",
+        "engine/src/reference_binding.c": "cb7b32875d106718efece38e43aecd4bfa8ff3ea8e47366c5fc21ba00a3f970f",
+        "engine/src/reference_run.c": "3491f8b50596c927c950838128ab55541d26b41f1194195387b9990839021674",
+        "engine/src/reference_report.c": "18090d07230d0ae51557507c2b662698dcb6b484d243e1548c3069eed9137cc8",
         "engine/src/reference_circuit.c": "91b2b16096473a62604c62200d081f5766d35d7f633cb5aef9abbad9739cc5f0",
         "engine/src/reference_cli.c": "1525f1ba050c87d60d59b5c01d801f869b592e04e8d6a0cd1c5c384eaf1c9a82",
         "engine/src/platform/posix.c": "5959883800cdd0a0c7c5d9bc49561b6f5cb42c4097b681b4719420f8b0d152af",
@@ -75,12 +75,12 @@
       }
     },
     "total": {
-      "lines_count": 29343,
-      "lines_covered": 26295,
+      "lines_count": 29349,
+      "lines_covered": 26301,
       "lines_percent": 89.61,
       "branches_count": 16012,
-      "branches_covered": 12872,
-      "branches_percent": 80.39
+      "branches_covered": 12873,
+      "branches_percent": 80.4
     },
     "files": {
       "engine/src/main.c": {
@@ -436,9 +436,9 @@
         "branches_percent": 86.92
       },
       "engine/src/reference_pattern.c": {
-        "lines_count": 539,
-        "lines_covered": 498,
-        "lines_percent": 92.39,
+        "lines_count": 542,
+        "lines_covered": 501,
+        "lines_percent": 92.44,
         "branches_count": 330,
         "branches_covered": 273,
         "branches_percent": 82.73
@@ -460,9 +460,9 @@
         "branches_percent": 88.37
       },
       "engine/src/reference_binding.c": {
-        "lines_count": 300,
-        "lines_covered": 292,
-        "lines_percent": 97.33,
+        "lines_count": 303,
+        "lines_covered": 295,
+        "lines_percent": 97.36,
         "branches_count": 152,
         "branches_covered": 133,
         "branches_percent": 87.5
@@ -504,8 +504,8 @@
         "lines_covered": 1402,
         "lines_percent": 85.96,
         "branches_count": 1148,
-        "branches_covered": 878,
-        "branches_percent": 76.48
+        "branches_covered": 879,
+        "branches_percent": 76.57
       },
       "engine/src/platform/list_common.c": {
         "lines_count": 73,

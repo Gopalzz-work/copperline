@@ -15,8 +15,6 @@ enum {
     CP_REF_MAX_ITEMS = CP_REF_MAX_ELEMENTS + CP_REF_MAX_LINKS + 1
 };
 
-#define CP_REF_BINDING_SCHEMA "copperline.reference-binding.v1"
-
 /* name is a kind and an identifier, for example calculation:vout. reference is
  * the digest of the circuit file for the item, and instance the digest of the
  * design. Zero means that the side has no content. needs and causes hold
@@ -53,6 +51,7 @@ typedef struct {
 /* The version of the rules. Increase the number in reference_binding.c with
  * each change that can change a result. Then each earlier binding is stale. */
 const char *cp_ref_checker_id(void);
+const char *cp_ref_binding_schema(void);
 /* Add the items of one checked instance. */
 void cp_ref_binding_add(const CpRefSubject *subject, CpRefBinding *binding);
 bool cp_ref_binding_digest(const CpRefBinding *binding, char out[32]);

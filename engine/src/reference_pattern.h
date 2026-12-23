@@ -120,7 +120,7 @@ typedef struct {
     uint64_t head_digest;
 } CpRefPattern;
 
-#define CP_REF_CIRCUIT_SCHEMA "copperline.reference-circuit.v1"
+const char *cp_ref_circuit_schema(void);
 
 /* The word for a kind in reports and review files, for example parameter. */
 const char *cp_ref_kind_name(CpRefKind kind);

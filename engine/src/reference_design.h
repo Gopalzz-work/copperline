@@ -18,8 +18,6 @@ enum {
     CP_REF_MAX_POINTS = 2 * CP_REQ_MAX_CASES
 };
 
-#define CP_REF_DESIGN_SCHEMA "copperline.reference-design.v1"
-
 /* The operating condition for one parameter. It comes from a requirement, from
  * one condition of a requirement, or from the stated source. element is the
  * parameter and requirement is an index, or CP_REF_NONE. */

@@ -545,7 +545,7 @@ static void write_binding(CpJsonWriter *w, const CpRefWork *work)
         return;
     }
     cp_json_write_object(w, "binding");
-    cp_json_write_text(w, "schema", CP_REF_BINDING_SCHEMA);
+    cp_json_write_text(w, "schema", cp_ref_binding_schema());
     cp_json_write_text(w, "checker", binding->checker);
     cp_json_write_text(w, "design", binding->design);
     cp_json_write_array(w, "instances");

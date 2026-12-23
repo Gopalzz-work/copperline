@@ -101,7 +101,7 @@ bool cp_ref_design_head(const CpRefReader *reader, CpRefDesign *design)
     if (!cp_ref_text(reader, 0, &name)) {
         return false;
     }
-    if (!cp_text_is(schema, CP_REF_DESIGN_SCHEMA)) {
+    if (!cp_text_is(schema, "copperline.reference-design.v1")) {
         return cp_ref_fail(reader,
             cp_json_tree_member(reader->tree, 0, "schema"),
             "unsupported_schema");

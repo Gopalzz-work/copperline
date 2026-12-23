@@ -223,7 +223,7 @@ static bool load_main(CpRefWork *work, const CpRefRequest *request)
     }
     int schema = cp_json_tree_member(&work->design_tree, 0, "schema");
     if (cp_text_is(cp_json_tree_text(&work->design_tree, schema),
-                   CP_REF_CIRCUIT_SCHEMA)) {
+                   cp_ref_circuit_schema())) {
         return request->reviewed_path == NULL
                    ? check_pattern(work, &reader)
                    : cp_ref_fail(&reader, schema, "unexpected_review");

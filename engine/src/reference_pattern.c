@@ -618,6 +618,11 @@ static uint64_t head_digest(const CpRefPattern *p)
     return hash;
 }
 
+const char *cp_ref_circuit_schema(void)
+{
+    return "copperline.reference-circuit.v1";
+}
+
 bool cp_ref_pattern_read(const CpRefReader *reader, CpRefPattern *pattern)
 {
     static const char *const keys[] = {"schema", "id", "title", "revision",
@@ -635,7 +640,7 @@ bool cp_ref_pattern_read(const CpRefReader *reader, CpRefPattern *pattern)
     if (!cp_ref_text(reader, 0, &name)) {
         return false;
     }
-    if (!cp_text_is(schema, CP_REF_CIRCUIT_SCHEMA)) {
+    if (!cp_text_is(schema, cp_ref_circuit_schema())) {
         return fail_member(&l, 0, "schema", "unsupported_schema");
     }
     if (!cp_ref_keys(reader, 0, keys, sizeof keys / sizeof keys[0])

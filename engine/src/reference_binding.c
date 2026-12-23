@@ -2,6 +2,11 @@
 #include "status.h"
 #include "text.h"
 
+const char *cp_ref_binding_schema(void)
+{
+    return "copperline.reference-binding.v1";
+}
+
 const char *cp_ref_checker_id(void)
 {
     return "copperline.reference-checker.1";
@@ -136,7 +141,7 @@ void cp_ref_binding_add(const CpRefSubject *subject, CpRefBinding *binding)
 bool cp_ref_binding_digest(const CpRefBinding *binding, char out[32])
 {
     uint64_t hash = 14695981039346656037ULL;
-    cp_part_digest_text(&hash, CP_REF_BINDING_SCHEMA);
+    cp_part_digest_text(&hash, cp_ref_binding_schema());
     cp_part_digest_text(&hash, binding->checker);
     cp_part_digest_text(&hash, binding->design);
     for (size_t i = 0U; i < binding->instance_count; ++i) {
@@ -246,7 +251,7 @@ static bool read_head(const CpRefReader *reader, CpRefBinding *binding)
     if (!cp_ref_text(reader, 0, &name)) {
         return false;
     }
-    if (!cp_text_is(schema, CP_REF_BINDING_SCHEMA)) {
+    if (!cp_text_is(schema, cp_ref_binding_schema())) {
         return cp_ref_fail(reader,
             cp_json_tree_member(reader->tree, 0, "schema"),
             "unsupported_schema");
