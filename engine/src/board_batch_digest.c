@@ -220,7 +220,7 @@ static Run known_items(const CpBoardDigest *digest, const CpBoardDigest *other)
 
 static Run next_run(Run all, size_t start)
 {
-    Run run = {&all.items[start], 0U};
+    Run run = {all.items + start, 0U};
     while (start + run.count < all.count
            && same_identity(run.items, &run.items[run.count])) {
         run.count++;
