@@ -72,6 +72,7 @@ static bool either_has(const char *package, const char *value, const char *words
 }
 
 /* Words that say more than the reference letters. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static CpRcPartClass by_words(const CpRcCircuit *c, uint32_t part, CpRcPartClass type,
                               const char *package, const char *value)
 {

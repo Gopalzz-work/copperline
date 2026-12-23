@@ -32,12 +32,13 @@ static size_t add_connectors(CpRcCircuit *c, uint32_t net, bool add)
     for (uint32_t i = 0U; i < pads && count < (size_t)CONNECTOR_PINS; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
-        if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_CONNECTOR && item->number.len > 0U) {
-            if (add) {
-                cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
-            }
-            count++;
+        if (cp_rc_class_of(c, item->footprint) != CP_RC_PART_CONNECTOR || item->number.len == 0U) {
+            continue;
         }
+        if (add) {
+            cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
+        }
+        count++;
     }
     return count;
 }
@@ -58,6 +59,7 @@ static uint32_t next_line(const CpRcCircuit *c, uint32_t part, uint32_t *at)
     return CP_BOARD_NONE;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void propose_line(CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -196,6 +198,19 @@ static bool find_split(const CpRcCircuit *c, Barrier *b)
     return (bool)(widest >= (int64_t)SIDE_GAP);
 }
 
+/* True if a pad before this one has the same net on the other side. */
+static bool on_both_sides(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
+{
+    uint32_t net = cp_rc_pad_of(c, pad)->net;
+    size_t side = side_of(c, b, pad);
+    for (uint32_t k = cp_rc_part_of(c, b->part)->first_pad; k < pad; ++k) {
+        if (cp_rc_pad_of(c, k)->net == net && side_of(c, b, k) != side) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
@@ -206,11 +221,8 @@ static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
             continue;
         }
         size_t side = side_of(c, b, pad);
-        for (uint32_t k = 0U; k < i; ++k) {
-            if (cp_rc_pad_of(c, fp->first_pad + k)->net == net
-                && side_of(c, b, fp->first_pad + k) != side) {
-                return false;
-            }
+        if (on_both_sides(c, b, pad)) {
+            return false;
         }
         b->pads[side]++;
         if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {

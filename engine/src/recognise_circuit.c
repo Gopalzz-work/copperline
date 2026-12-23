@@ -135,6 +135,7 @@ bool cp_rc_part_has(const CpRcCircuit *c, uint32_t part, const char *words)
     return cp_rc_name_has(name, words);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint32_t cp_rc_part_pin(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t first)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -148,6 +149,7 @@ uint32_t cp_rc_part_pin(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint
     return CP_BOARD_NONE;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint32_t cp_rc_part_pad_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -159,6 +161,7 @@ uint32_t cp_rc_part_pad_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
     return CP_BOARD_NONE;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint32_t cp_rc_part_across(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     const uint32_t *ends = c->r->parts[part].ends;
@@ -233,6 +236,7 @@ uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right)
     return x * x / 2U + y * y / 2U;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad)
 {
     uint32_t best = CP_BOARD_NONE;
@@ -295,6 +299,7 @@ static uint32_t across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t ne
 }
 
 /* An IC pin with one of the bits on the net itself. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t chip_pin_on(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
@@ -365,7 +370,6 @@ void cp_rc_net_label(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
 static void item_label(const CpRcCircuit *c, CpRcItem item, char out[CP_NAME_CAP])
 {
     char part[LABEL_CAP];
-    char number[LABEL_CAP];
     CpText text;
     out[0] = '\0';
     if (item.index == CP_BOARD_NONE) {
@@ -381,6 +385,7 @@ static void item_label(const CpRcCircuit *c, CpRcItem item, char out[CP_NAME_CAP
     cp_text_init(&text, out, (size_t)CP_NAME_CAP);
     cp_text_add(&text, part[0] == '\0' ? "?" : part);
     if (item.kind == CP_BOARD_KIND_PAD) {
+        char number[LABEL_CAP];
         clean_label(c, cp_rc_pad_of(c, item.index)->number, number, sizeof number);
         cp_text_char(&text, '.');
         cp_text_add(&text, number[0] == '\0' ? "?" : number);
@@ -396,6 +401,7 @@ static void limit_error(CpRcCircuit *c, const char *message)
     c->failed = true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t net)
 {
     CpRecognition *r = c->r;
@@ -610,12 +616,13 @@ static bool serves_only(const CpRcCircuit *c, const CpObligation *item, CpRcItem
     size_t served = 0U;
     for (size_t i = 0U; i < item->object_count; ++i) {
         const CpOblObject *object = cp_obl_object(c->set, item, i);
-        if (object->role == CP_OBL_ROLE_SERVES) {
-            if (!names_item(c, object, serves)) {
-                return false;
-            }
-            served++;
+        if (object->role != CP_OBL_ROLE_SERVES) {
+            continue;
         }
+        if (!names_item(c, object, serves)) {
+            return false;
+        }
+        served++;
     }
     return (bool)(served == 1U);
 }

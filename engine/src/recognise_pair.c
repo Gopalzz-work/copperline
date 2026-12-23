@@ -51,6 +51,19 @@ static bool fast_name(const char *name)
     return cp_rc_name_has(base, " D~ TX~ RX~ TD~ RD~ CK~ TXD~ RXD~ PET~ PER~ AUX* ETH* DSI* CSI* ");
 }
 
+/* The small letter of a polarity letter. */
+static char small_letter(char c)
+{
+    static const char capitals[] = "PNMTCHL";
+    static const char letters[] = "pnmtchl";
+    for (size_t i = 0U; capitals[i] != '\0'; ++i) {
+        if (capitals[i] == c) {
+            return letters[i];
+        }
+    }
+    return c;
+}
+
 /* Find the net with the same name and the other polarity. */
 static uint32_t partner_by_name(const CpRcCircuit *c, uint32_t net)
 {
@@ -62,7 +75,7 @@ static uint32_t partner_by_name(const CpRcCircuit *c, uint32_t net)
     }
     size_t i = 0U;
     for (; name[i] != '\0'; ++i) {
-        upper[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - ('a' - 'A')) : name[i];
+        upper[i] = cp_rc_name_capital(name[i]);
     }
     upper[i] = '\0';
     if (!cp_rc_name_polarity(upper, &polarity) || !polarity.positive) {
@@ -71,7 +84,10 @@ static uint32_t partner_by_name(const CpRcCircuit *c, uint32_t net)
     bool lower = (bool)(name[polarity.at] != upper[polarity.at]);
     for (size_t k = 0U; polarity.others[k] != '\0'; ++k) {
         char other = polarity.others[k];
-        name[polarity.at] = lower ? (char)(other + ('a' - 'A')) : other;
+        name[polarity.at] = other;
+        if (lower) {
+            name[polarity.at] = small_letter(other);
+        }
         uint32_t found = cp_board_net_find(c->board, name);
         if (found != CP_BOARD_NONE && free_signal(c, found)) {
             return found;
@@ -159,6 +175,7 @@ static void append(const CpRcCircuit *c, Chain *chain, uint32_t first, uint32_t 
 }
 
 /* A resistor, capacitor or bead in series. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t across_series(const CpRcCircuit *c, uint32_t pad, uint32_t net)
 {
     uint32_t part = cp_rc_pad_of(c, pad)->footprint;
@@ -267,32 +284,39 @@ static void add_end(const CpRcCircuit *c, Chain *chain, uint32_t pad)
     }
 }
 
+/* Find the ICs and connectors with both nets of one step of the chain. */
+static void find_ends_of(const CpRcCircuit *c, Chain *chain, const uint32_t pair[2])
+{
+    uint32_t pads = cp_rc_net_pads(c, pair[0]);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, pair[0], i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        bool end = (bool)(type == CP_RC_PART_IC || type == CP_RC_PART_CONNECTOR
+                          || type == CP_RC_PART_TRANSFORMER || type == CP_RC_PART_CRYSTAL);
+        if (end && !cp_rc_protection_name(c, part)
+            && cp_rc_part_pad_on(c, part, pair[1]) != CP_BOARD_NONE) {
+            add_end(c, chain, pad);
+        }
+    }
+}
+
 static void find_ends(const CpRcCircuit *c, Chain *chain)
 {
     char name[CP_NAME_CAP];
     char full[CP_OBL_NET_CAP];
     for (size_t at = 0U; at < chain->count; ++at) {
-        uint32_t net = chain->nets[at][0];
-        uint32_t pads = cp_rc_net_pads(c, net);
-        if (cp_board_text_copy(c->board, c->board->nets[net].name, full, sizeof full)
+        const uint32_t pair[2] = {chain->nets[at][0], chain->nets[at][1]};
+        if (cp_board_text_copy(c->board, c->board->nets[pair[0]].name, full, sizeof full)
             && cp_rc_name_net(name, sizeof name, full)) {
             chain->interface = (bool)(chain->interface || fast_name(name));
         }
-        for (uint32_t i = 0U; i < pads; ++i) {
-            uint32_t pad = cp_rc_net_pad(c, net, i);
-            uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-            CpRcPartClass type = cp_rc_class_of(c, part);
-            bool end = (bool)(type == CP_RC_PART_IC || type == CP_RC_PART_CONNECTOR
-                              || type == CP_RC_PART_TRANSFORMER || type == CP_RC_PART_CRYSTAL);
-            if (end && !cp_rc_protection_name(c, part)
-                && cp_rc_part_pad_on(c, part, chain->nets[at][1]) != CP_BOARD_NONE) {
-                add_end(c, chain, pad);
-            }
-        }
+        find_ends_of(c, chain, pair);
     }
 }
 
 /* Compare two net names by their bytes. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool name_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
 {
     CpBoardText a = c->board->nets[left].name;
@@ -307,19 +331,27 @@ static bool name_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
     return (bool)(a.len < b.len);
 }
 
+/* The step with the first name, from the position from. */
+static size_t first_step(const CpRcCircuit *c, const Chain *chain, size_t from)
+{
+    size_t first = from;
+    for (size_t k = from + 1U; k < chain->count; ++k) {
+        if (name_before(c, chain->nets[k][0], chain->nets[first][0])) {
+            first = k;
+        }
+    }
+    return first;
+}
+
 /* Sort by name. The obligation then does not depend on the order in the file. */
 static void sort_chain(const CpRcCircuit *c, Chain *chain)
 {
     for (size_t i = 0U; i + 1U < chain->count; ++i) {
-        for (size_t k = i + 1U; k < chain->count; ++k) {
-            if (!name_before(c, chain->nets[k][0], chain->nets[i][0])) {
-                continue;
-            }
-            for (size_t side = 0U; side < 2U; ++side) {
-                uint32_t net = chain->nets[i][side];
-                chain->nets[i][side] = chain->nets[k][side];
-                chain->nets[k][side] = net;
-            }
+        size_t first = first_step(c, chain, i);
+        for (size_t side = 0U; side < 2U; ++side) {
+            uint32_t net = chain->nets[i][side];
+            chain->nets[i][side] = chain->nets[first][side];
+            chain->nets[first][side] = net;
         }
     }
 }

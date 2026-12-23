@@ -43,6 +43,8 @@ bool cp_rc_name_upper(char *out, size_t cap, const char *name);
 /* Get the last part of a net name in capitals, without its sheet path. The text
  * is empty for a name that KiCad made from a pin, such as "Net-(U1-SW)". */
 bool cp_rc_name_net(char *out, size_t cap, const char *name);
+/* The capital letter of a letter from a to z. */
+char cp_rc_name_capital(char c);
 /* Read the next word: letters, digits, '+' and '-' at its end. at is the
  * position in the text. Return false at the end. */
 bool cp_rc_name_word(const char *name, size_t *at, char word[CP_RC_WORD_CAP]);

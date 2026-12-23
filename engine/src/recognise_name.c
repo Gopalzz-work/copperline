@@ -57,6 +57,24 @@ static bool is_word(char c)
     return (bool)(is_digit(c) || is_letter(c));
 }
 
+char cp_rc_name_capital(char c)
+{
+    static const char capitals[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if (c >= 'a' && c <= 'z') {
+        return capitals[(size_t)c - (size_t)'a'];
+    }
+    return c;
+}
+
+/* Add a letter if there is space for it and the end of the text. */
+static void put_letter(char word[CP_RC_WORD_CAP], size_t *used, char c)
+{
+    if (*used + 1U < (size_t)CP_RC_WORD_CAP) {
+        word[*used] = c;
+        (*used)++;
+    }
+}
+
 static size_t length(const char *text)
 {
     size_t len = 0U;
@@ -104,7 +122,7 @@ bool cp_rc_name_upper(char *out, size_t cap, const char *name)
             out[0] = '\0';
             return false;
         }
-        out[used] = c >= 'a' && c <= 'z' ? (char)(c - ('a' - 'A')) : c;
+        out[used] = cp_rc_name_capital(c);
         used++;
         out[used] = '\0';
     }
@@ -130,6 +148,7 @@ bool cp_rc_name_net(char *out, size_t cap, const char *name)
 
 /* A '+' or '-' is part of a word before a digit at the start of the name, or
  * at the end of a word. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool sign_joins(const char *name, size_t at, size_t used)
 {
     char c = name[at];
@@ -150,10 +169,7 @@ bool cp_rc_name_word(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
     while (name[i] != '\0' && !ended) {
         bool joins = sign_joins(name, i, used);
         if (is_word(name[i]) || joins) {
-            if (used + 1U < (size_t)CP_RC_WORD_CAP) {
-                word[used] = name[i];
-                used++;
-            }
+            put_letter(word, &used, name[i]);
             ended = (bool)(joins && used > 1U);
         } else {
             ended = (bool)(used > 0U);
@@ -194,6 +210,7 @@ static bool word_in(const char *word, const char *list)
     return false;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_rc_name_has(const char *name, const char *list)
 {
     char word[CP_RC_WORD_CAP];
@@ -218,10 +235,7 @@ static bool next_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP
         char c = name[i];
         bool sign = (bool)((c == '+' || c == '-') && !is_word(name[i + 1U]));
         if (is_word(c) || sign || (c == '+' && used > 0U)) {
-            if (used + 1U < (size_t)CP_RC_WORD_CAP) {
-                word[used] = c;
-                used++;
-            }
+            put_letter(word, &used, c);
         } else {
             ended = (bool)(used > 0U && c != '_' && c != '.' && c != ' ');
         }
@@ -488,32 +502,53 @@ int cp_rc_name_data(const char *name)
     return -1;
 }
 
-int cp_rc_name_lane(const char *name)
+/* The lane after the word of a strobe or mask at the position from. at is the
+ * end of the word. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int lane_at(const char *name, size_t from, size_t at)
+{
+    char before = '_';
+    size_t next = at;
+    if (from > 0U) {
+        before = name[from - 1U];
+    }
+    if (before == 'U' || before == 'L') {
+        return before == 'U' ? 1 : 0;
+    }
+    if (is_letter(before)) {
+        return -1;
+    }
+    if (name[at] == 'U' || name[at] == 'L') {
+        return name[at] == 'U' ? 1 : 0;
+    }
+    next += name[next] == '_' ? 1U : 0U;
+    if (is_letter(name[next]) && is_digit(name[next + 1U])) {
+        next++; /* The polarity comes first: "DQS_P2". */
+    }
+    int number = read_number(name, &next);
+    return number < 0 ? 0 : number;
+}
+
+/* The length of the word of a strobe or a mask, or 0. */
+static size_t lane_word(const char *name)
 {
     static const char *const starts[] = {"DQS", "DQM", "DMI", "DBI", "DM"};
+    for (size_t k = 0U; k < sizeof starts / sizeof starts[0]; ++k) {
+        if (cp_rc_name_starts(name, starts[k])) {
+            return length(starts[k]);
+        }
+    }
+    return 0U;
+}
+
+int cp_rc_name_lane(const char *name)
+{
     int channel = second_channel(name) ? CHANNEL_BITS / LANE_BITS : 0;
     for (size_t i = 0U; name[i] != '\0'; ++i) {
-        for (size_t k = 0U; k < sizeof starts / sizeof starts[0]; ++k) {
-            if (!cp_rc_name_starts(name + i, starts[k])) {
-                continue;
-            }
-            size_t at = i + (k == 4U ? 2U : 3U);
-            char before = i > 0U ? name[i - 1U] : '_';
-            if (before == 'U' || before == 'L') {
-                return channel + (before == 'U' ? 1 : 0);
-            }
-            if (is_letter(before)) {
-                return -1;
-            }
-            if (name[at] == 'U' || name[at] == 'L') {
-                return channel + (name[at] == 'U' ? 1 : 0);
-            }
-            at += name[at] == '_' ? 1U : 0U;
-            if (is_letter(name[at]) && is_digit(name[at + 1U])) {
-                at++; /* The polarity comes first: "DQS_P2". */
-            }
-            int number = read_number(name, &at);
-            return channel + (number < 0 ? 0 : number);
+        size_t len = lane_word(name + i);
+        if (len > 0U) {
+            int lane = lane_at(name, i, i + len);
+            return lane < 0 ? -1 : channel + lane;
         }
     }
     return -1;

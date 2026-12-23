@@ -92,6 +92,17 @@ static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t par
     }
 }
 
+static void add_chip_pin(const CpRcCircuit *c, SwitchNode *node, uint32_t pad)
+{
+    bool named = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U);
+    if (named && node->pin == CP_BOARD_NONE) {
+        node->pin = pad;
+        node->chip = cp_rc_pad_of(c, pad)->footprint;
+    } else if (cp_rc_pad_of(c, pad)->function.len == 0U) {
+        node->loose = pad;
+    }
+}
+
 /* Look at all pads of the switch net. Return false if the net cannot be a
  * switch node: ground, a net with a capacitor to ground, or a connector. */
 static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
@@ -111,18 +122,13 @@ static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
         if (type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE) {
             add_switch_part(c, node, part);
         } else if (type == CP_RC_PART_IC) {
-            bool named = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U);
-            if (named && node->pin == CP_BOARD_NONE) {
-                node->pin = pad;
-                node->chip = part;
-            } else if (cp_rc_pad_of(c, pad)->function.len == 0U) {
-                node->loose = pad;
-            }
+            add_chip_pin(c, node, pad);
         }
     }
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t rail_of(const CpRcCircuit *c, uint32_t chip, uint32_t bits, uint32_t avoid)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
@@ -464,23 +470,27 @@ static void check_gate(CpRcCircuit *c, uint32_t gate)
     propose_gate(c, &drive);
 }
 
+/* Look at each gate of the transistor. A dual transistor has two gates. */
+static void find_gates(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t last = CP_BOARD_NONE;
+    uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+    for (uint32_t i = 0U; i < fp->pad_count && gate != CP_BOARD_NONE; ++i) {
+        uint32_t net = cp_rc_pad_of(c, gate)->net;
+        if (net != last) {
+            check_gate(c, gate);
+        }
+        last = net;
+        gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, gate + 1U);
+    }
+}
+
 void cp_rc_find_gate_drivers(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
-        if (cp_rc_class_of(c, part) != CP_RC_PART_TRANSISTOR) {
-            continue;
-        }
-        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-        uint32_t last = CP_BOARD_NONE;
-        uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
-        /* A dual transistor has two gates. */
-        for (uint32_t i = 0U; i < fp->pad_count && gate != CP_BOARD_NONE; ++i) {
-            uint32_t net = cp_rc_pad_of(c, gate)->net;
-            if (net != last) {
-                check_gate(c, gate);
-            }
-            last = net;
-            gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, gate + 1U);
+        if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR) {
+            find_gates(c, part);
         }
     }
 }
@@ -615,6 +625,7 @@ static uint32_t largest_pad(const CpRcCircuit *c, uint32_t part, size_t *beside)
 }
 
 /* True if other pads are on two opposite sides of the pad. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool between_pads(const CpRcCircuit *c, uint32_t part, uint32_t pad)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -700,6 +711,7 @@ static bool supply_pin(const CpRcCircuit *c, uint32_t pad)
                   || (bits & ((uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN)) != 0U);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t next_supply_pin(const CpRcCircuit *c, uint32_t part, uint32_t net, uint32_t first)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
@@ -769,19 +781,25 @@ static void check_supply(CpRcCircuit *c, uint32_t part, uint32_t first)
     }
 }
 
+/* Look at each supply net of the IC one time: at its first supply pin. */
+static void find_supplies(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t pin = next_supply_pin(c, part, CP_BOARD_NONE, fp->first_pad);
+    for (uint32_t i = 0U; i < fp->pad_count && pin != CP_BOARD_NONE; ++i) {
+        uint32_t net = cp_rc_pad_of(c, pin)->net;
+        if (next_supply_pin(c, part, net, fp->first_pad) == pin) {
+            check_supply(c, part, pin);
+        }
+        pin = next_supply_pin(c, part, CP_BOARD_NONE, pin + 1U);
+    }
+}
+
 void cp_rc_find_decoupling(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
-        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-        uint32_t pin = cp_rc_class_of(c, part) == CP_RC_PART_IC
-            ? next_supply_pin(c, part, CP_BOARD_NONE, fp->first_pad) : CP_BOARD_NONE;
-        for (uint32_t i = 0U; i < fp->pad_count && pin != CP_BOARD_NONE; ++i) {
-            uint32_t net = cp_rc_pad_of(c, pin)->net;
-            /* Each net one time: at its first supply pin. */
-            if (next_supply_pin(c, part, net, fp->first_pad) == pin) {
-                check_supply(c, part, pin);
-            }
-            pin = next_supply_pin(c, part, CP_BOARD_NONE, pin + 1U);
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
+            find_supplies(c, part);
         }
     }
 }

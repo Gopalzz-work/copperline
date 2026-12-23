@@ -327,28 +327,31 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane)
     }
 }
 
+static void find_lanes(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    static const Lane empty = {
+        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
+         CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE},
+        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U
+    };
+    Lane lanes[LANES];
+    for (size_t i = 0U; i < (size_t)LANES; ++i) {
+        lanes[i] = empty;
+    }
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        sort_pad(c, fp->first_pad + i, lanes);
+    }
+    for (size_t i = 0U; i < (size_t)LANES; ++i) {
+        check_lane(c, part, &lanes[i]);
+    }
+}
+
 void cp_rc_find_memory(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
-        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-        Lane lanes[LANES];
-        if (cp_rc_class_of(c, part) != CP_RC_PART_IC) {
-            continue;
-        }
-        for (size_t i = 0U; i < (size_t)LANES; ++i) {
-            for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
-                lanes[i].data[bit] = CP_BOARD_NONE;
-            }
-            for (size_t k = 0U; k < (size_t)LANE_EXTRA; ++k) {
-                lanes[i].extra[k] = CP_BOARD_NONE;
-            }
-            lanes[i].strobes = 0U;
-        }
-        for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-            sort_pad(c, fp->first_pad + i, lanes);
-        }
-        for (size_t i = 0U; i < (size_t)LANES; ++i) {
-            check_lane(c, part, &lanes[i]);
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
+            find_lanes(c, part);
         }
     }
 }
@@ -402,6 +405,7 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
     }
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
 {
     cp_rc_draft_begin(c);
