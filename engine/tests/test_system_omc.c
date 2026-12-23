@@ -470,51 +470,25 @@ static void test_run_failures(void)
     set_mode(NULL);
 }
 
-/* Do run number 1 or more with this much of the time of all programs left. */
-static uint64_t run_with_rest(size_t number, uint64_t left, CpSimReason reason) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    uint64_t start = 0U;
-    uint64_t end = 0U;
-    check(cp_platform_clock_ms(&start), "total time", "clock");
-    omc.tool.started = start - ((uint64_t)CP_SIM_TOTAL_MS - left);
-    check((bool)(cp_omc_run(&omc, number, NULL, 0U, &result, &error)
-                 && result.reason == reason), "total time",
-          cp_sim_reason_name(result.reason));
-    check(cp_platform_clock_ms(&end), "total time", "clock");
-    return end - start;
-}
-
-/* All programs of one adapter together have a time limit. A program gets only
- * the rest of it, and without a rest no program starts. */
+/* The first start gives the start of the time of all programs, and no later
+ * program changes it. Without time, no program starts. The case of the command
+ * with a short total time proves the limit. */
 static void test_total_time(void)
 {
-    static const uint64_t total = (uint64_t)CP_SIM_TOTAL_MS;
-    uint64_t now = 0U;
-    set_mode("run-hang@2");
     open_stub("total time");
-    check((bool)(compile_fixture() && omc.tool.started > 0U
-                 && cp_platform_clock_ms(&now)), "total time",
-          "the time of the first start is not kept");
-    if (now <= total) {
-        (void)puts("SKIP total time: the clock of this host is too young");
-        close_stub("total time");
-        set_mode(NULL);
-        return;
-    }
-    (void)run_with_rest(1U, UINT64_C(50000), CP_SIM_REASON_NONE);
-    /* The time limit of one program is 60 s, and the rest is 1 s. */
-    const uint64_t used = run_with_rest(2U, UINT64_C(1000),
-                                        CP_SIM_REASON_TIMEOUT);
-    check((bool)(used >= UINT64_C(900) && used < UINT64_C(30000)),
-          "total time", "the program did not get the rest of the time");
-    (void)run_with_rest(3U, UINT64_C(0), CP_SIM_REASON_TIMEOUT);
-    check((bool)(cp_platform_entry_kind_at(&omc.stage.root, "run-1.csv")
-                     == CP_ENTRY_FILE
-                 && cp_platform_entry_kind_at(&omc.stage.root, "run-3.csv")
+    const uint64_t first = omc.tool.started;
+    check((bool)(first > 0U && compile_fixture()
+                 && cp_omc_run(&omc, 1U, NULL, 0U, &result, &error)
+                 && result.reason == CP_SIM_REASON_NONE
+                 && omc.tool.started == first), "total time",
+          "the start of the first program is not kept");
+    omc.tool.started = UINT64_MAX;
+    check((bool)(cp_omc_run(&omc, 2U, NULL, 0U, &result, &error)
+                 && result.reason == CP_SIM_REASON_TIMEOUT
+                 && cp_platform_entry_kind_at(&omc.stage.root, "run-2.csv")
                      == CP_ENTRY_NONE), "total time",
-          "a program started after the limit");
+          "a program started without time");
     close_stub("total time");
-    set_mode(NULL);
 }
 
 /* A value that no record has, and a name that the model does not have. */
@@ -567,7 +541,7 @@ static void test_changed_series(void)
 static void test_settings(void)
 {
     static const char *const names[] = {"HOME", "TMPDIR", "TMP", "TEMP",
-        "OPENMODELICALIBRARY", "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES",
+        "OPENMODELICALIBRARY", "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "LC_ALL", "LANGUAGE",
         "OMC_CFLAGS_OPTIMIZATION", "OMC_LDFLAGS_LINK_TYPE"};
     enum { SETTINGS = sizeof names / sizeof names[0], TEMPORARY = 4 };
     static char before[SETTINGS][CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

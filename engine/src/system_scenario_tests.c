@@ -164,10 +164,28 @@ static bool read_parameter(const CpSystemLoader *l, int item,
                   && cp_system_texts(l, item, &source, 1U));
 }
 
+/* Some versions of OpenModelica read these names in the file with the values of
+ * the parameters as settings of the solver. The run would then be different. */
+static bool is_setting(const char *name)
+{
+    static const char *const names[] = {"startTime", "stopTime", "stepSize",
+        "tolerance", "solver", "outputFormat", "variableFilter"};
+    for (size_t i = 0U; i < CP_SYSTEM_COUNT(names); ++i) {
+        if (cp_text_is(name, names[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool parameter_is_new(const CpSystemLoader *l, int item,
                              const CpSystemTest *test)
 {
     const CpSystemParameter *p = &test->parameters[test->parameter_count];
+    if (is_setting(p->name)) {
+        return cp_system_fail(l, item, "reserved_parameter",
+            "OpenModelica can read this name as a setting of the solver. Use another name in the model.");
+    }
     for (size_t i = 0U; i < test->parameter_count; ++i) {
         const CpSystemParameter *other = &test->parameters[i];
         if (cp_text_is(other->name, p->name)) {
@@ -254,14 +272,6 @@ static bool read_test(const CpSystemLoader *l, int item, size_t index) // NOLINT
     if (!cp_system_known(l, item, keys, CP_SYSTEM_COUNT(keys))
         || !cp_system_texts(l, item, fields, CP_SYSTEM_COUNT(fields))) {
         return false;
-    }
-    for (size_t i = 0U; i < index; ++i) {
-        const CpSystemTest *other = &l->scenario->tests[i];
-        if (cp_text_is(other->requirement, test->requirement)
-            && cp_text_is(other->method, test->method)) {
-            return cp_system_fail(l, item, "duplicate_test",
-                "Another test has this requirement and this method.");
-        }
     }
     return (bool)(read_parameters(l, item, test) && read_mode(l, item, test)
                   && read_measure(l, item, &test->measure));

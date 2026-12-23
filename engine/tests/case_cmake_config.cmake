@@ -158,8 +158,27 @@ if(NOT sbin_root_CLI MATCHES "/install/sbin/copperline")
   message(FATAL_ERROR "Installed CLI path does not use CMAKE_INSTALL_BINDIR: ${sbin_root_CLI}")
 endif()
 # The main suite runs each target and each case. This part needs only the
-# command, the stub and one short installed case, two times in one build.
-cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli")
+# command, the stubs and one short installed case, two times in one build.
+cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli;copperline-discovery-probe;copperline-omc-stub;copperline-test-engine-wrapper")
+# CTest on some hosts refuses a case if a program that it names does not exist.
+# So each program of the build that the case names must be in the list above.
+file(STRINGS "${sbin_build}/CTestTestfile.cmake" tested_builds
+  REGEX "^add_test.*installed_tested_builds")
+string(REGEX MATCHALL "\"-D[A-Z_]+=[^\"]+\"" case_arguments "${tested_builds}")
+set(case_programs 0)
+foreach(argument IN LISTS case_arguments)
+  string(REGEX REPLACE "^\"-D[A-Z_]+=(.*)\"$" "\\1" program "${argument}")
+  string(FIND "${program}" "${sbin_build}/" place)
+  if(place EQUAL 0)
+    math(EXPR case_programs "${case_programs} + 1")
+    if(NOT EXISTS "${program}")
+      message(FATAL_ERROR "An installed case names a program that is not built: ${program}")
+    endif()
+  endif()
+endforeach()
+if(case_programs LESS 5)
+  message(FATAL_ERROR "The programs of the installed case were not found: ${tested_builds}")
+endif()
 cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^production_install$;--output-on-failure")
 if(NOT EXISTS "${sbin_root_CLI}")
   message(FATAL_ERROR "Installed sbin executable not found: ${sbin_root_CLI}")

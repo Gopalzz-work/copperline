@@ -124,8 +124,7 @@ typedef struct {
     char model[CP_SYSTEM_DIGEST_CAP];
 } CpSystemDigests;
 
-/* tolerance keeps the text of the scenario. It is a decimal from 1e-12 to
- * 1e-3 with only digits, a point, an exponent and signs. */
+/* tolerance keeps the text of the scenario. See cp_system_is_tolerance. */
 typedef struct {
     CpQuantity stop;
     int64_t stop_steps;
@@ -168,6 +167,9 @@ typedef struct {
 bool cp_system_refuse(CpError *error, const CpSystemRefusal *refusal);
 /* A component path such as a.b[2].c of ASCII letters, digits and _. */
 bool cp_system_is_variable(const char *text);
+/* The text of a solver tolerance: a decimal without a sign, from 1e-12 to
+ * 1e-3. The loader and the build script use this one rule. */
+bool cp_system_is_tolerance(const char *text);
 /* One Modelica name without a point. */
 bool cp_system_is_identifier(const char *text);
 
@@ -180,8 +182,10 @@ bool cp_system_scenario_load(const char *text, size_t len, CpJsonTree *tree,
 
 /* The items that one test names. points is the set of the operating points that
  * the test covers, for CpSimTestRequest. A point is not in the set when the
- * requirement states another load mode for it than the test, or when it does
- * not state a condition that the test binds. A point with an open load mode is
+ * requirement states another load mode for it than the test, when it does not
+ * state a condition that the test binds, or when another test of the same
+ * requirement and method binds a condition that this test does not bind. Two
+ * tests of one requirement and method have no point together. A point with an open load mode is
  * in the set, because its runs then have the reason ambiguous_load_mode.
  * If covers is false, then points is 0. Do not add such a test to the report:
  * there, 0 means all points. cp_sim_add_missing reports what is not covered. */

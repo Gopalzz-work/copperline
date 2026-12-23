@@ -88,6 +88,12 @@ change("dimension" 2 incompatible_unit scenario-pass.json
 change("one limit" 2 measure_mismatch scenario-pass.json
   "\"kind\": \"range\", \"port\": \"rail_5v\""
   "\"kind\": \"maximum\", \"port\": \"rail_5v\"")
+change("one sample of a transient" 2 measure_mismatch scenario-pass.json
+  "\"kind\": \"minimum\"" "\"kind\": \"final\"")
+change("parameter of the solver" 2 reserved_parameter scenario-pass.json
+  "\"name\": \"iStep\"" "\"name\": \"stopTime\"")
+change("sign of the tolerance" 2 invalid_value scenario-pass.json
+  "\"1e-8\"" "\"+1e-6\"")
 change("steady state" 2 missing_information scenario-pass.json
   "\"port\": \"rail_3v3\", \"after\": {\"value\": 10, \"unit\": \"ms\"}"
   "\"port\": \"rail_3v3\"")

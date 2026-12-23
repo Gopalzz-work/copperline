@@ -595,6 +595,15 @@ static const char *wrong_variable(void)
             return removed[i];
         }
     }
+    /* The messages must be in English, and a language list is not permitted. */
+    if (cp_platform_env_get("LC_ALL", value, sizeof value) != CP_ENV_OK
+        || !cp_text_is(value, "C")) {
+        return "LC_ALL";
+    }
+    if (cp_platform_env_get("LANGUAGE", value, sizeof value)
+        != CP_ENV_ABSENT) {
+        return "LANGUAGE";
+    }
     return private_library(work) ? NULL : "OPENMODELICALIBRARY";
 }
 

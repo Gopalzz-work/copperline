@@ -56,6 +56,16 @@ static bool is_open(const CpSimRun *run)
                   && run->reason == CP_SIM_REASON_NOT_RUN);
 }
 
+static bool has_open_run(const CpSimReport *report)
+{
+    for (size_t i = 0U; i < report->run_count; ++i) {
+        if (is_open(&report->runs[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void stop_open_runs(CpSimReport *report, CpSimReason reason, // NOLINT(bugprone-easily-swappable-parameters)
                            const char *detail)
 {
@@ -183,8 +193,7 @@ static bool finish_run(CpSystemWork *work, CpSimReport *report, size_t run,
         work->scenario.port_count, work->scenario.solver.stop_steps,
         work->text, length};
     cp_system_measure(&test->measure, &input, &work->series, &work->value);
-    const CpSystemMeasured measured = {&work->scenario, &test->measure};
-    cp_system_report_value(report, run, &measured, &work->value);
+    cp_system_report_value(report, run, &test->measure, &work->value);
     return store_series(work, report, run, "series", length);
 }
 
@@ -264,6 +273,12 @@ static bool use_model(CpSystemWork *work, CpSimReport *report)
                     work->omc.tool.path)) {
         return internal(&report->error, "limit_exceeded",
                         "The path of the simulator is too long.");
+    }
+    if (!has_open_run(report)) {
+        return (bool)(cp_sim_add_note(report, "not_compiled",
+                "No run can start, so OpenModelica did not compile the model, and the ports were not compared with its variables.")
+            || internal(&report->error, "limit_exceeded",
+                        "The report has too many notes."));
     }
     if (!compile(work, report)) {
         return false;

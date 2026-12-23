@@ -238,21 +238,31 @@ static bool read_gaps(const CpSystemLoader *l)
 
 /* Solver */
 
-/* The tolerance goes to the build script without a change. */
-static bool check_tolerance(const CpSystemLoader *l, int node, const char *text)
+/* The tolerance goes to the build script without a change, so the first
+ * character is a digit and not a sign. */
+bool cp_system_is_tolerance(const char *text)
 {
     enum { PLACES = 15, LEAST = 1000 };
     static const int64_t most = INT64_C(1000000000000);
     int64_t value = 0;
     size_t length = 0U;
-    while (text[length] != '\0') {
+    if (text == NULL || text[0] < '0' || text[0] > '9') {
+        return false;
+    }
+    while (length < (size_t)CP_SYSTEM_TOLERANCE_CAP && text[length] != '\0') {
         length++;
     }
-    return cp_sim_decimal_parse(text, length, (int)PLACES, &value)
-            == CP_SIM_DECIMAL_OK
-        && value >= (int64_t)LEAST && value <= most
+    return (bool)(length < (size_t)CP_SYSTEM_TOLERANCE_CAP
+                  && cp_sim_decimal_parse(text, length, (int)PLACES, &value)
+                      == CP_SIM_DECIMAL_OK
+                  && value >= (int64_t)LEAST && value <= most);
+}
+
+static bool check_tolerance(const CpSystemLoader *l, int node, const char *text)
+{
+    return cp_system_is_tolerance(text)
         ? true : cp_system_fail(l, node, "invalid_value",
-            "The tolerance is a decimal text from 1e-12 to 1e-3.");
+            "The tolerance is a decimal text without a sign, from 1e-12 to 1e-3.");
 }
 
 static bool read_intervals(const CpSystemLoader *l, int solver)

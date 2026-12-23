@@ -1,6 +1,7 @@
 #include "system_omc.h"
 #include <string.h>
 #include "sim_decimal.h"
+#include "system_sim.h"
 #include "text.h"
 
 enum {
@@ -111,37 +112,6 @@ static bool valid_variable(const char *name)
     return false;
 }
 
-static size_t skip_exponent(const char *text, size_t at)
-{
-    if (text[at] != 'e' && text[at] != 'E') {
-        return at;
-    }
-    const size_t sign = text[at + 1U] == '-' || text[at + 1U] == '+' ? 1U : 0U;
-    const size_t end = skip_digits(text, at + 1U + sign);
-    return end > at + 1U + sign ? end : at;
-}
-
-/* A decimal number without a sign. One digit before the exponent is not 0. */
-static bool valid_tolerance(const char *text)
-{
-    bool positive = false;
-    if (text == NULL) {
-        return false;
-    }
-    size_t end = skip_digits(text, 0U);
-    const bool whole = (bool)(end > 0U);
-    if (whole && text[end] == '.') {
-        const size_t after = skip_digits(text, end + 1U);
-        end = after > end + 1U ? after : end;
-    }
-    for (size_t i = 0U; i < end; ++i) {
-        positive = (bool)(positive || (text[i] >= '1' && text[i] <= '9'));
-    }
-    end = skip_exponent(text, end);
-    return (bool)(whole && positive && end < (size_t)CP_OMC_TOLERANCE_CAP
-                  && text[end] == '\0');
-}
-
 /* Write the exact value in the SI unit. */
 static bool add_quantity(CpText *text, const CpQuantity *value)
 {
@@ -173,7 +143,7 @@ static bool check_build(const CpOmcBuild *build, CpError *error)
     }
     if (build->intervals == 0U
         || build->intervals > (unsigned)CP_OMC_MAX_INTERVALS
-        || !valid_tolerance(build->tolerance)) {
+        || !cp_system_is_tolerance(build->tolerance)) {
         return refuse(error, "invalid_solver_setting",
             "The number of intervals or the tolerance is not valid.");
     }

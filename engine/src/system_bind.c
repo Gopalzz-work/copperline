@@ -330,28 +330,6 @@ static bool is_bound(const CpSystemTest *test, const char *condition)
     return false;
 }
 
-/* An open load mode needs no statement: its runs are ambiguous. */
-static bool check_case(const Binder *b, const Pair *pair,
-                       const CpOperatingCase *item)
-{
-    const CpSystemTest *t = pair->test;
-    for (size_t i = 0U; i < item->condition_count; ++i) {
-        const CpCondition *c = &item->conditions[i];
-        bool good = true;
-        if (c->kind == CP_CONDITION_QUANTITY) {
-            good = is_bound(t, c->name);
-        } else if (c->load_mode != CP_LOAD_MODE_UNSPECIFIED) {
-            good = (bool)(t->has_mode
-                          && cp_text_is(t->mode_condition, c->name));
-        }
-        if (!good) {
-            return refuse_test(b, pair, "unbound_condition",
-                "the test does not set or state the condition ", c->name);
-        }
-    }
-    return true;
-}
-
 static bool check_mode(const Binder *b, const Pair *pair)
 {
     const CpSystemTest *t = pair->test;
@@ -367,8 +345,8 @@ static bool check_mode(const Binder *b, const Pair *pair)
 }
 
 /* True when the case states each condition that the test binds, and when its
- * load mode is that of the test, or open, or not stated and not necessary. */
-static bool covers(const CpSystemTest *test, const CpOperatingCase *item)
+ * load mode is that of the test, or open, or not necessary. */
+static bool fits(const CpSystemTest *test, const CpOperatingCase *item)
 {
     for (size_t i = 0U; i < test->parameter_count; ++i) {
         const char *name = test->parameters[i].condition;
@@ -379,13 +357,34 @@ static bool covers(const CpSystemTest *test, const CpOperatingCase *item)
     }
     for (size_t i = 0U; i < item->condition_count; ++i) {
         const CpCondition *c = &item->conditions[i];
-        if (c->kind == CP_CONDITION_LOAD_MODE
+        if (test->has_mode && c->kind == CP_CONDITION_LOAD_MODE
             && c->load_mode != CP_LOAD_MODE_UNSPECIFIED
             && c->load_mode != test->mode) {
             return false;
         }
     }
     return true;
+}
+
+/* The first condition of the case that the test does not set or state, or NULL.
+ * An open load mode needs no statement: its runs are ambiguous. */
+static const CpCondition *open_condition(const CpSystemTest *test, // NOLINT(bugprone-easily-swappable-parameters)
+                                         const CpOperatingCase *item)
+{
+    for (size_t i = 0U; i < item->condition_count; ++i) {
+        const CpCondition *c = &item->conditions[i];
+        bool good = true;
+        if (c->kind == CP_CONDITION_QUANTITY) {
+            good = is_bound(test, c->name);
+        } else if (c->load_mode != CP_LOAD_MODE_UNSPECIFIED) {
+            good = (bool)(test->has_mode
+                          && cp_text_is(test->mode_condition, c->name));
+        }
+        if (!good) {
+            return c;
+        }
+    }
+    return NULL;
 }
 
 static bool bind_test(const Binder *b, size_t index)
@@ -409,14 +408,93 @@ static bool bind_test(const Binder *b, size_t index)
         }
     }
     for (size_t i = 0U; i < r->case_count; ++i) {
-        if (!check_case(b, &pair, &r->cases[i])) {
-            return false;
-        }
-        if (covers(test, &r->cases[i])) {
+        if (fits(test, &r->cases[i])
+            && open_condition(test, &r->cases[i]) == NULL) {
             bound->points |= 1U << (unsigned)r->cases[i].point;
         }
     }
-    bound->covers = (bool)(bound->points != 0U);
+    return true;
+}
+
+/* Coverage of all tests */
+
+/* The points of the tests before this one with the same requirement and the
+ * same method, or of all other such tests. */
+static unsigned points_of_others(const Binder *b, size_t index, bool before)
+{
+    const CpSystemBoundTest *tests = b->binding->tests;
+    const size_t end = before ? index : b->scenario->test_count;
+    unsigned points = 0U;
+    for (size_t i = 0U; i < end; ++i) {
+        if (i != index && tests[i].requirement == tests[index].requirement
+            && tests[i].verification == tests[index].verification) {
+            points |= tests[i].points;
+        }
+    }
+    return points;
+}
+
+/* Two tests of one point would give two results. A point with an open load mode
+ * has no result, so it stays with the first test that fits. */
+static bool separate(const Binder *b, const Pair *pair, size_t index)
+{
+    const unsigned other = points_of_others(b, index, true);
+    for (size_t i = 0U; i < pair->requirement->case_count; ++i) {
+        const CpOperatingCase *item = &pair->requirement->cases[i];
+        const unsigned point = 1U << (unsigned)item->point;
+        if ((other & pair->bound->points & point) == 0U) {
+            continue;
+        }
+        if (!cp_requirement_case_is_load_ambiguous(item)) {
+            return refuse_test(b, pair, "duplicate_test",
+                "another test with the same method evaluates the operating point ",
+                cp_operating_point_name(item->point));
+        }
+        pair->bound->points &= ~point;
+    }
+    return true;
+}
+
+/* Tell the user which condition is missing if no test evaluates the point. */
+static bool check_open(const Binder *b, const Pair *pair, size_t index)
+{
+    const unsigned all = points_of_others(b, index, false)
+        | pair->bound->points;
+    for (size_t i = 0U; i < pair->requirement->case_count; ++i) {
+        const CpOperatingCase *item = &pair->requirement->cases[i];
+        const CpCondition *c = open_condition(pair->test, item);
+        if (c != NULL && ((all >> (unsigned)item->point) & 1U) == 0U
+            && fits(pair->test, item)) {
+            return refuse_test(b, pair, "unbound_condition",
+                "the test does not set or state the condition ", c->name);
+        }
+    }
+    return true;
+}
+
+/* After a load step, a dip can recover before the last sample. */
+static bool check_final(const Binder *b, const Pair *pair)
+{
+    return pair->test->measure.kind != CP_SYSTEM_FINAL
+        || ((pair->bound->points >> (unsigned)CP_OPERATING_TRANSIENT) & 1U)
+            == 0U
+        ? true : refuse_test(b, pair, "measure_mismatch",
+            "the measure final is one sample, and it does not show a transient that recovers. Use the measure range, minimum or maximum.",
+            NULL);
+}
+
+static bool check_coverage(const Binder *b)
+{
+    for (size_t i = 0U; i < b->scenario->test_count; ++i) {
+        CpSystemBoundTest *bound = &b->binding->tests[i];
+        const Pair pair = {&b->scenario->tests[i],
+            &b->requirements->requirements[bound->requirement], bound};
+        if (!separate(b, &pair, i) || !check_open(b, &pair, i)
+            || !check_final(b, &pair)) {
+            return false;
+        }
+        bound->covers = (bool)(bound->points != 0U);
+    }
     return true;
 }
 
@@ -441,5 +519,5 @@ bool cp_system_bind(const CpSystemBindInput *input, CpSystemBinding *binding,
             return false;
         }
     }
-    return true;
+    return check_coverage(&b);
 }

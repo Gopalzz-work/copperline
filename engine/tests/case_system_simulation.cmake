@@ -40,8 +40,12 @@ check_solver("pass")
 cp_json_assert_eq("${out}" "series" "role of a series"
   tests 0 runs 0 files 0 role)
 check_measured("value by hand" 1 "4.95 V")
-cp_json_assert_eq("${out}" "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 91."
-  "what was measured" tests 0 runs 0 detail)
+cp_json_assert_eq("${out}" "range of rail_5v from 5 ms to 14 ms"
+  "what was measured" tests 0 measured_as)
+cp_json_assert_eq("${out}" "delay from rail_5v rises_to 4.5 V to rail_3v3 rises_to 3 V"
+  "what was measured" tests 3 measured_as)
+cp_json_assert_eq("${out}" "Samples in the window: 91." "samples"
+  tests 0 runs 0 detail)
 file(RENAME "${base}/out/evidence" "${base}/again/evidence")
 simulate("again" 0 "${base}/in/scenario-pass.json" --output evidence)
 cp_snapshot("${base}/out/evidence" first)
@@ -143,6 +147,85 @@ check_run("open load mode" 7 pass "")
 cp_assert_absent("${base}/out/evidence/run-6.csv" "open load mode")
 check_evidence("open load mode" "${base}/out/evidence")
 file(REMOVE_RECURSE "${base}/out/evidence")
+fresh()
+
+# If no run can start, the model is not compiled: the stub would give an error.
+file(READ "${base}/in/requirements-modelled.json" text)
+string(REGEX REPLACE "\"mode\": \"(peak|continuous)\""
+  "\"mode\": \"unspecified\"" text "${text}")
+file(WRITE "${base}/in/requirements-modelled.json" "${text}")
+set(mode "compile-error")
+refused("no open run: review" 2 review_stale "${base}/in/scenario-pass.json"
+  --output evidence)
+approve(scenario-pass.json requirements requirements-modelled.json)
+simulate("no open run" 3 "${base}/in/scenario-pass.json" --output evidence)
+count_state(open not_checked)
+cp_assert_eq("${open}" "12" "no open run: runs")
+check_run("no open run" 1 not_checked ambiguous_load_mode)
+cp_json_assert_type("${out}" "NULL" "no open run: compile" messages)
+cp_assert_match("${out}" "\"not_compiled\",\"message\":\"No run can start"
+  "no open run")
+check_evidence("no open run" "${base}/out/evidence")
+file(REMOVE_RECURSE "${base}/out/evidence")
+set(mode "")
+fresh()
+
+# One method with two tests: a steady load, and the load step. Each test has its
+# operating point, and only both together are complete.
+set(nominal "\"point\": \"nominal\",
+          \"conditions\": [
+            {\"name\": \"load\", \"min\": 1, \"max\": 1, \"unit\": \"A\"},
+            {\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"continuous\"}
+          ]
+        },
+        {
+          ")
+edit(requirements-modelled.json "\"point\": \"transient\""
+  "${nominal}\"point\": \"transient\"")
+refused("one of two tests: review" 2 review_stale
+  "${base}/in/scenario-pass.json" --output evidence)
+approve(scenario-pass.json requirements requirements-modelled.json)
+simulate("one of two tests" 3 "${base}/in/scenario-pass.json"
+  --output evidence)
+cp_json_assert_eq("${out}" "incomplete" "one of two tests" verdict)
+check_run("one of two tests" 13 not_checked missing_coverage)
+cp_json_assert_eq("${out}" "PWR-02" "one of two tests" tests 4 requirement)
+file(REMOVE_RECURSE "${base}/out/evidence")
+set(steady "{
+      \"requirement\": \"PWR-02\",
+      \"method\": \"openmodelica:load-step\",
+      \"parameters\": [{\"name\": \"iLoad5\", \"condition\": \"load\"}],
+      \"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"continuous\"},
+      \"measure\": {\"kind\": \"minimum\", \"port\": \"rail_5v\", \"after\": {\"value\": 14, \"unit\": \"ms\"}}
+    },
+    {
+      ")
+edit(scenario-pass.json "{
+      \"requirement\": \"PWR-02\"" "${steady}\"requirement\": \"PWR-02\"")
+simulate("two tests" 0 "${base}/in/scenario-pass.json" --output evidence)
+cp_json_assert_on("${out}" "two tests" complete)
+count_state(passed pass)
+cp_assert_eq("${passed}" "13" "two tests: runs")
+foreach(item IN ITEMS "1|test-2|nominal" "2|test-3|transient")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 t)
+  list(GET item 1 id)
+  list(GET item 2 point)
+  cp_json_assert_eq("${out}" "PWR-02" "two tests" tests ${t} requirement)
+  cp_json_assert_eq("${out}" "${id}" "two tests" tests ${t} id)
+  cp_json_assert_eq("${out}" "${point}" "two tests" tests ${t} runs 0
+    operating_point)
+endforeach()
+check_measured("two tests: steady load" 6 "4.95 V")
+check_measured("two tests: load step" 7 "4.65 V")
+check_evidence("two tests" "${base}/out/evidence")
+file(REMOVE_RECURSE "${base}/out/evidence")
+edit(scenario-pass.json "{\"name\": \"iLoad5\", \"condition\": \"load\"}],
+      \"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"continuous\"}"
+  "{\"name\": \"iLoad5\", \"condition\": \"load\"}, {\"name\": \"iStep\", \"condition\": \"load_step\"}],
+      \"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"peak\"}")
+refused("two tests of one point" 2 duplicate_test
+  "${base}/in/scenario-pass.json" --output evidence)
 fresh()
 
 # The known fault: the second rail starts too early.
@@ -313,8 +396,34 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   endforeach()
   check_evidence("evidence limit" "${base}/out/evidence")
   file(REMOVE_RECURSE "${base}/out/evidence")
-  set(more_environment "")
+  # The time of all programs together. Run 1 has a result, run 2 uses the rest
+  # of the time, and no later program starts. The limit of one program is 60 s,
+  # so without a limit of all programs cp_run stops the command.
+  set(more_environment "COPPERLINE_TEST_SIM_TOTAL_MS=8000")
+  set(mode "run-hang@2")
+  set(timeout "60000")
+  simulate("total time" 6 "${base}/in/scenario-pass.json" --output evidence)
+  cp_json_assert_eq("${out}" "incomplete" "total time" verdict)
+  check_run("total time" 1 pass "")
+  foreach(number RANGE 2 12)
+    check_run("total time" ${number} not_checked timeout)
+  endforeach()
+  check_evidence("total time" "${base}/out/evidence")
+  file(REMOVE_RECURSE "${base}/out/evidence")
+  set(mode "")
+  set(more_environment "COPPERLINE_TEST_SIM_TOTAL_MS=1")
+  refused("no time" 6 omc_timeout "${base}/in/scenario-pass.json"
+    --output evidence)
+  set(timeout "")
+
+  # The installed command does not read the variables of a test.
   set(program "${CLI}")
+  set(more_environment "COPPERLINE_TEST_SIM_TOTAL_MS=1"
+    "COPPERLINE_TEST_EVIDENCE_BYTES=0")
+  simulate("no test variables" 0 "${base}/in/scenario-pass.json"
+    --output evidence)
+  file(REMOVE_RECURSE "${base}/out/evidence")
+  set(more_environment "")
 endif()
 
 # A stopped command leaves no evidence with the final name. The signal comes when

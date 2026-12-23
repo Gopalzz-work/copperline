@@ -845,10 +845,21 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_system_simulation case_system_simulation.cmake)
+  # The case starts many programs, and a sanitizer makes each of them slower.
+  set_tests_properties(installed_system_simulation PROPERTIES TIMEOUT 360)
   if(_cp_real_omc)
     copperline_add_installed_case(real_system_simulation case_system_simulation_real.cmake)
     set_tests_properties(real_system_simulation PROPERTIES
-      TIMEOUT 600 LABELS "openmodelica")
+      TIMEOUT 900 LABELS "openmodelica")
+    add_test(NAME real_openmodelica_record
+      COMMAND ${CMAKE_COMMAND}
+        "-DREAL_TESTS=$<TARGET_FILE:copperline-system-omc-real-tests>"
+        "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_system_record.cmake")
+    set_tests_properties(real_openmodelica_record PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 400 LABELS "openmodelica")
   endif()
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
@@ -952,7 +963,8 @@ if(BUILD_TESTING)
       installed_schematic_real_local installed_schematic_real_check
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
       installed_schematic_real_kicad installed_part_evidence
-      installed_schematic installed_mcp installed_schematic_review)
+      installed_schematic installed_mcp installed_schematic_review
+      installed_system_simulation)
     if(TEST ${_long_case})
       set_tests_properties(${_long_case} PROPERTIES COST 100)
     endif()

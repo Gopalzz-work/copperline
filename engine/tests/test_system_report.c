@@ -203,57 +203,72 @@ static void test_arguments(void)
 }
 
 /* What each kind of measure states. */
-static void test_measured(void)
+static void check_measured_as(const CpSystemMeasure *measure,
+                              const char *wanted)
+{
+    work.scenario.tests[0].measure = *measure;
+    check(fill() && strcmp(report.tests[0].measured_as, wanted) == 0, wanted,
+          report.tests[0].measured_as);
+}
+
+static void test_measured_as(void)
 {
     static const char *const wanted[] = {
-        "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
-        "Measured: maximum of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
-        "Measured: minimum of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
-        "Measured: final, only the last sample, of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
-        "Measured: delay from the start to rail_3v3 falls_to 3 V. Samples in the window: 3."};
+        "range of rail_5v from 5 ms to 14 ms",
+        "maximum of rail_5v from 5 ms to 14 ms",
+        "minimum of rail_5v from 5 ms to 14 ms",
+        "last sample of rail_5v from 5 ms to 14 ms"};
+    if (!load("fixtures/system-simulation/scenario-partial.json") || !fill()) {
+        return;
+    }
+    check(strcmp(report.tests[3].measured_as,
+                 "delay from rail_5v rises_to 4.5 V to rail_3v3 rises_to 3 V")
+              == 0 && report.tests[4].measured_as[0] == '\0', "delay",
+          report.tests[3].measured_as);
+    CpSystemMeasure m = work.scenario.tests[0].measure;
+    CpSystemMeasure delay = work.scenario.tests[3].measure;
+    for (int kind = 0; kind < (int)CP_SYSTEM_DELAY; ++kind) {
+        m.kind = (CpSystemMeasureKind)kind;
+        check_measured_as(&m, wanted[kind]);
+    }
+    m.kind = CP_SYSTEM_RANGE;
+    m.has_after = false;
+    m.has_before = false;
+    check_measured_as(&m, "range of rail_5v from 0 s to 20 ms");
+    delay.has_from = false;
+    delay.to.falls = true;
+    check_measured_as(&delay, "delay from the start to rail_3v3 falls_to 3 V");
+    /* The longest names fit. */
+    for (size_t i = 0U; i < work.scenario.port_count; ++i) {
+        (void)memset(work.scenario.ports[i].name, 'p', CP_SYSTEM_PORT_CAP - 1U);
+    }
+    delay.has_from = true;
+    delay.from.level.value_micro = INT64_C(-1234567123456);
+    delay.to.level = delay.from.level;
+    work.scenario.tests[0].measure = delay;
+    check(fill() && strstr(report.tests[0].measured_as,
+                           " falls_to -1234567.123456 V") != NULL,
+          "long names", report.tests[0].measured_as);
+}
+
+static void test_final_detail(void)
+{
+    CpSystemValue value;
     if (!load("fixtures/system-simulation/scenario-pass.json") || !fill()) {
         return;
     }
-    CpSystemMeasure delay = work.scenario.tests[3].measure;
-    delay.has_from = false;
-    delay.to.falls = true;
-    CpSystemValue value;
+    CpSystemMeasure m = work.scenario.tests[0].measure;
+    m.kind = CP_SYSTEM_FINAL;
     cp_zero_bytes(&value, sizeof value);
     value.outcome = CP_SYSTEM_MEASURED;
     value.dimension = CP_DIM_VOLTAGE;
     value.low = INT64_C(5000000000000);
     value.high = value.low;
     value.samples = 3U;
-    for (int kind = 0; kind < (int)CP_SYSTEM_MEASURE_COUNT; ++kind) {
-        CpSystemMeasure m = kind == (int)CP_SYSTEM_DELAY ? delay
-            : work.scenario.tests[0].measure;
-        m.kind = (CpSystemMeasureKind)kind;
-        const CpSystemMeasured measured = {&work.scenario, &m};
-        cp_system_report_value(&report, 0U, &measured, &value);
-        check(strcmp(report.runs[0].detail, wanted[kind]) == 0, "measured",
-              report.runs[0].detail);
-    }
-    CpSystemMeasure open = work.scenario.tests[0].measure;
-    open.has_after = false;
-    open.has_before = false;
-    const CpSystemMeasured measured = {&work.scenario, &open};
-    cp_system_report_value(&report, 0U, &measured, &value);
-    check(strstr(report.runs[0].detail, "from 0 s to 20 ms.") != NULL,
-          "open window", report.runs[0].detail);
-    /* With the longest names, the reason has the cause. */
-    for (size_t i = 0U; i < work.scenario.port_count; ++i) {
-        (void)memset(work.scenario.ports[i].name, 'p', CP_SYSTEM_PORT_CAP - 1U);
-    }
-    value.dimension = CP_DIM_TIME;
-    value.low = -value.high;
-    const CpSystemMeasured sequence = {&work.scenario,
-        &work.scenario.tests[3].measure};
-    const size_t run = report.tests[3].first_run;
-    cp_system_report_value(&report, run, &sequence, &value);
-    check(report.runs[run].reason == CP_SIM_REASON_INSUFFICIENT_RESOLUTION
-          && strncmp(report.runs[run].detail, "Measured: delay from ppp", 24U)
-              == 0 && strstr(report.runs[run].detail, "window: 3.") != NULL,
-          "long names", report.runs[run].detail);
+    cp_system_report_value(&report, 0U, &m, &value);
+    check(strcmp(report.runs[0].detail,
+                 "Samples in the window: 3. Only the last sample was judged.")
+              == 0, "final", report.runs[0].detail);
 }
 
 /* Values. PWR-01 has a minimum and a maximum, and SEQ-01 is a delay. */
@@ -273,9 +288,8 @@ static const CpSystemMoment moment_start = {true, true, 0, 0};
 static void judge_case(const ValueCase *item)
 {
     const size_t run = report.tests[item->test].first_run;
-    const CpSystemMeasured measured = {&work.scenario,
-        &work.scenario.tests[item->test].measure};
-    cp_system_report_value(&report, run, &measured, &item->value);
+    cp_system_report_value(&report, run, &work.scenario.tests[item->test].measure,
+                           &item->value);
     const CpSimRun *r = &report.runs[run];
     check(r->state == item->state && r->reason == item->reason, item->name,
           cp_sim_reason_name(r->reason));
@@ -289,7 +303,7 @@ static void test_values(void)
     const ValueCase cases[] = {
         {"inside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 5 * volt, 5 * volt,
             true, 0, 91U, moment_none, moment_none, CP_SIM_REASON_NONE, ""},
-         CP_EVIDENCE_PASS, CP_SIM_REASON_NONE, "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 91."},
+         CP_EVIDENCE_PASS, CP_SIM_REASON_NONE, "Samples in the window: 91."},
         {"low end outside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 1 * volt,
             5 * volt, true, 0, 91U, moment_none, moment_none,
             CP_SIM_REASON_NONE, ""},
@@ -306,20 +320,20 @@ static void test_values(void)
             false, 0, 201U, moment_start, moment_start, CP_SIM_REASON_NONE,
             ""},
          CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INSUFFICIENT_RESOLUTION,
-         "smaller output step. Measured: delay from rail_5v rises_to 4.5 V (at the first sample) to rail_3v3 rises_to 3 V (at the first sample). Samples in the window: 201."},
+         "smaller output step. Samples in the window: 201. The event from was at the first sample. The event to was at the first sample."},
         {"late event", 3U, {CP_SYSTEM_EVENT_MISSING, CP_DIM_TIME, 0, 0, false,
             20 * ms, 201U, moment_none, moment_none,
             CP_SIM_REASON_EVENT_MISSING, ""},
-         CP_EVIDENCE_FAIL, CP_SIM_REASON_EVENT_MISSING, "longer than the limit. Measured: delay from rail_5v rises_to 4.5 V to rail_3v3 rises_to 3 V. Samples"},
+         CP_EVIDENCE_FAIL, CP_SIM_REASON_EVENT_MISSING, "longer than the limit. Samples in the window: 201."},
         {"short time", 3U, {CP_SYSTEM_EVENT_MISSING, CP_DIM_TIME, 0, 0, false,
             1, 201U, moment_none, moment_none, CP_SIM_REASON_EVENT_MISSING,
             ""},
-         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_EVENT_MISSING, "too short to prove a violation. Measured: delay"},
+         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_EVENT_MISSING, "too short to prove a violation. Samples"},
         {"no result", 0U, {CP_SYSTEM_NO_RESULT, CP_DIM_VOLTAGE, 0, 0, false, 0,
             0U, moment_none, moment_none, CP_SIM_REASON_INVALID_VALUE,
             "A cut line."},
          CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE,
-         "A cut line. Measured: range of rail_5v"},
+         "A cut line. Samples in the window: 0."},
         {"no dimension", 0U, {CP_SYSTEM_MEASURED, CP_DIM_NONE, 0, 0, false, 0,
             1U, moment_none, moment_none, CP_SIM_REASON_NONE, ""},
          CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE, "converted"}};
@@ -337,7 +351,8 @@ int main(void)
     test_uncovered();
     test_shortened();
     test_gaps();
-    test_measured();
+    test_measured_as();
+    test_final_detail();
     test_values();
     test_arguments();
     if (printf("%u checks, %d failures\n", checks, failures) < 0) {

@@ -128,11 +128,35 @@ static void compare_record(const char *fixture, const char *name,
           label, "the recorded values are different");
 }
 
+/* Write the files only after each value is correct, so that a wrong model never
+ * changes the recorded files. */
+static void record_all(const char *fixture, const CpText *index)
+{
+    char name[CP_NAME_CAP];
+    char path[CP_PATH_CAP];
+    if (failures > 0) {
+        (void)puts("The recorded files are not changed.");
+        return;
+    }
+    for (size_t i = 0U; i < omc_case_count; ++i) {
+        size_t length = 0U;
+        check((bool)(cp_omc_series_name(i, name)
+                     && cp_sim_stage_read(&omc.stage, name, series,
+                                          sizeof series, &length)
+                         == CP_SIM_READ_OK
+                     && path_of(path, fixture, name)
+                     && omc_case_write(path, series, length)), "record", name);
+    }
+    record_list(fixture);
+    check((bool)(path_of(path, fixture, "index.txt") && !index->failed
+                 && omc_case_write(path, index->data, index->len)),
+          "record", "index");
+}
+
 static void run_case(const char *fixture, size_t i, bool record)
 {
     const OmcCase *item = &omc_cases[i];
     char name[CP_NAME_CAP];
-    char path[CP_PATH_CAP];
     size_t length = 0U;
     check(cp_omc_run(&omc, i, item->parameters, item->parameter_count,
                      &result, &error), item->name, error.message);
@@ -144,10 +168,7 @@ static void run_case(const char *fixture, size_t i, bool record)
           item->name, "no series");
     const char *wrong = omc_case_compare(item, series);
     check((bool)(wrong == NULL), item->name, wrong == NULL ? "" : wrong);
-    if (record) {
-        check((bool)(path_of(path, fixture, name)
-                     && omc_case_write(path, series, length)), "record", name);
-    } else {
+    if (!record) {
         compare_record(fixture, name, item->name);
     }
 }
@@ -184,10 +205,7 @@ static void test_fixture(const char *fixture, bool record)
                  && result.reason == CP_SIM_REASON_NONE),
           "no parameters", error.message);
     if (record) {
-        record_list(fixture);
-        check((bool)(path_of(path, fixture, "index.txt") && !index.failed
-                     && omc_case_write(path, lines, index.len)),
-              "record", "index");
+        record_all(fixture, &index);
     } else {
         check((bool)(path_of(path, fixture, "index.txt")
                      && omc_case_read(path, other, sizeof other, &length)

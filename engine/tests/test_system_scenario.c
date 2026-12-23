@@ -265,9 +265,21 @@ static void test_wrong_tests(TestState *state)
         {"\"1e-8\"", "\"0.0010001\"", "invalid_value", "solver.tolerance"},
         {"\"1e-8\"", "\"1e-8, x=1\"", "invalid_value", "solver.tolerance"},
         {"\"1e-8\"", "1e-8", "malformed_field", "solver.tolerance"},
-        {"PWR-01\", \"method\": \"openmodelica:steady",
-         "SEQ-01\", \"method\": \"openmodelica:start-sequence",
-         "duplicate_test", "tests[1]"},
+        {"\"1e-8\"", "\"+1e-6\"", "invalid_value", "solver.tolerance"},
+        {"\"iLoad\"", "\"startTime\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"iLoad\"", "\"stopTime\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"iLoad\"", "\"stepSize\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"iLoad\"", "\"tolerance\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"iLoad\"", "\"solver\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"iLoad\"", "\"outputFormat\"", "reserved_parameter",
+         "tests[0].parameters[0]"},
+        {"\"tDelay\"", "\"variableFilter\"", "reserved_parameter",
+         "tests[0].parameters[1]"},
         {"\"name\": \"tDelay\"", "\"name\": \"iLoad\"", "duplicate_parameter",
          "tests[0].parameters[1]"},
         {"\"name\": \"tDelay\", \"value\": 2, \"unit\": \"ms\", \"source\": \"U2 data sheet, table 5\"",
@@ -378,8 +390,25 @@ static void test_scenario_size(TestState *state)
                                                &test_scenario, &test_error), "no text");
 }
 
+/* The loader and the build script use one rule. */
+static void test_tolerance(TestState *state)
+{
+    static const char *const good[] = {"1e-12", "0.001", "1E-3", "2.5e-6",
+                                       "0.1e-3"};
+    static const char *const bad[] = {"", "+1e-6", "-1e-6", "1e-13", "0.0011",
+        ".5e-6", "1.", "1e-6 ", "nan", "0.0000000000001e8", "1e-6;x"};
+    for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
+        check_cond(state, cp_system_is_tolerance(good[i]), good[i]);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, !cp_system_is_tolerance(bad[i]), bad[i]);
+    }
+    check_cond(state, !cp_system_is_tolerance(NULL), "no tolerance");
+}
+
 void test_system_scenario(TestState *state)
 {
+    test_tolerance(state);
     test_valid_scenario(state);
     test_optional_members(state);
     test_missing_members(state);

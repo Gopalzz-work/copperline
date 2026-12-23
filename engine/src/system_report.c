@@ -237,6 +237,53 @@ static bool note_order(CpSimReport *report, const CpSystemTest *test,
             "A delay requirement has no minimum, so events in the wrong order also pass. State a minimum of 0 to find a wrong order."));
 }
 
+static void add_time(CpText *text, const char *word, const CpQuantity *time) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char number[CP_NAME_CAP];
+    text->failed = (bool)(!cp_quantity_format(time, number, sizeof number)
+                          || text->failed);
+    cp_text_add(text, word);
+    cp_text_add(text, number);
+}
+
+static void add_event(CpText *text, const CpSystemScenario *s,
+                      const CpSystemEvent *event)
+{
+    cp_text_add(text, s->ports[event->port].name);
+    add_time(text, event->falls ? " falls_to " : " rises_to ", &event->level);
+}
+
+/* What the test measures, with the names of the scenario. The loader checks the
+ * kind and the ports. */
+static bool describe(const CpSystemScenario *s, const CpSystemMeasure *measure,
+                     char out[CP_SIM_DETAIL_CAP])
+{
+    static const char *const names[] = {
+        [CP_SYSTEM_RANGE] = "range of ", [CP_SYSTEM_MAXIMUM] = "maximum of ",
+        [CP_SYSTEM_MINIMUM] = "minimum of ",
+        [CP_SYSTEM_FINAL] = "last sample of ",
+        [CP_SYSTEM_DELAY] = "delay from "};
+    CpText text;
+    cp_text_init(&text, out, (size_t)CP_SIM_DETAIL_CAP);
+    cp_text_add(&text, names[measure->kind]);
+    if (measure->kind == CP_SYSTEM_DELAY) {
+        if (measure->has_from) {
+            add_event(&text, s, &measure->from);
+        } else {
+            cp_text_add(&text, "the start");
+        }
+        cp_text_add(&text, " to ");
+        add_event(&text, s, &measure->to);
+    } else {
+        const CpQuantity start = {0, CP_UNIT_S};
+        cp_text_add(&text, s->ports[measure->port].name);
+        add_time(&text, " from ", measure->has_after ? &measure->after : &start);
+        add_time(&text, " to ", measure->has_before ? &measure->before
+                                                    : &s->solver.stop);
+    }
+    return (bool)!text.failed;
+}
+
 /* A test that covers no operating point is not added: cp_sim_add_missing
  * reports each point. */
 static bool add_tests(CpSimReport *report, const CpSystemReportInput *in,
@@ -259,6 +306,10 @@ static bool add_tests(CpSimReport *report, const CpSystemReportInput *in,
         if (!test_name(id, "test-", i)
             || !cp_sim_add_test(report, &request, error)) {
             return false;
+        }
+        if (!describe(s, &s->tests[i].measure,
+                      report->tests[place].measured_as)) {
+            return too_large(error);
         }
         test_of[place] = i;
     }
@@ -420,69 +471,9 @@ static void judge(CpSimReport *report, size_t run, const CpSystemValue *value)
     }
 }
 
-static void add_time(CpText *text, const char *word, const CpQuantity *time) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    char number[CP_NAME_CAP];
-    cp_text_add(text, word);
-    cp_text_add(text, cp_quantity_format(time, number, sizeof number)
-        ? number : "a time that is not valid");
-}
-
-static void add_port(CpText *text, const CpSystemMeasured *m, size_t port)
-{
-    cp_text_add(text, port < m->scenario->port_count
-        ? m->scenario->ports[port].name : "an unknown port");
-}
-
-static void add_event(CpText *text, const CpSystemMeasured *m,
-                      const CpSystemEvent *event, const CpSystemMoment *moment)
-{
-    add_port(text, m, event->port);
-    add_time(text, event->falls ? " falls_to " : " rises_to ", &event->level);
-    cp_text_add(text, moment->seen && moment->at_start
-        ? " (at the first sample)" : "");
-}
-
-/* What was measured. Each name is a name of the scenario. */
-static void describe(CpText *text, const CpSystemMeasured *m,
-                     const CpSystemValue *value)
-{
-    static const char *const names[] = {
-        [CP_SYSTEM_RANGE] = "Measured: range of ",
-        [CP_SYSTEM_MAXIMUM] = "Measured: maximum of ",
-        [CP_SYSTEM_MINIMUM] = "Measured: minimum of ",
-        [CP_SYSTEM_FINAL] = "Measured: final, only the last sample, of ",
-        [CP_SYSTEM_DELAY] = "Measured: delay from "};
-    const CpSystemMeasure *measure = m->measure;
-    if ((int)measure->kind < 0 || measure->kind > CP_SYSTEM_DELAY) {
-        text->failed = true;
-        return;
-    }
-    cp_text_add(text, names[measure->kind]);
-    if (measure->kind == CP_SYSTEM_DELAY) {
-        if (measure->has_from) {
-            add_event(text, m, &measure->from, &value->from);
-        } else {
-            cp_text_add(text, "the start");
-        }
-        cp_text_add(text, " to ");
-        add_event(text, m, &measure->to, &value->to);
-    } else {
-        const CpQuantity start = {0, CP_UNIT_S};
-        add_port(text, m, measure->port);
-        add_time(text, " from ", measure->has_after ? &measure->after : &start);
-        add_time(text, " to ", measure->has_before ? &measure->before
-                                                   : &m->scenario->solver.stop);
-    }
-    cp_text_add(text, ". Samples in the window: ");
-    cp_text_uint(text, (unsigned long long)value->samples);
-    cp_text_add(text, ".");
-}
-
-/* Put what was measured after the cause. If there is no place for both, a cause
- * that the reason also gives is not necessary, but the cause of a run without a
- * value stays. */
-static void add_detail(CpSimRun *run, const CpSystemMeasured *m,
+/* Put what belongs to this run after the cause. A long cause of a run without a
+ * value stays alone. */
+static void add_detail(CpSimRun *run, const CpSystemMeasure *measure,
                        const CpSystemValue *value)
 {
     char line[CP_SIM_DETAIL_CAP];
@@ -490,10 +481,17 @@ static void add_detail(CpSimRun *run, const CpSystemMeasured *m,
     cp_text_init(&text, line, sizeof line);
     cp_text_add(&text, run->detail);
     cp_text_add(&text, run->detail[0] == '\0' ? "" : " ");
-    describe(&text, m, value);
-    if (text.failed && value->outcome != CP_SYSTEM_NO_RESULT) {
-        cp_text_init(&text, line, sizeof line);
-        describe(&text, m, value);
+    cp_text_add(&text, "Samples in the window: ");
+    cp_text_uint(&text, (unsigned long long)value->samples);
+    cp_text_add(&text, ".");
+    if (measure->kind == CP_SYSTEM_FINAL) {
+        cp_text_add(&text, " Only the last sample was judged.");
+    }
+    if (value->from.seen && value->from.at_start) {
+        cp_text_add(&text, " The event from was at the first sample.");
+    }
+    if (value->to.seen && value->to.at_start) {
+        cp_text_add(&text, " The event to was at the first sample.");
     }
     if (!text.failed) {
         (void)cp_copy(run->detail, sizeof run->detail, line);
@@ -501,12 +499,11 @@ static void add_detail(CpSimRun *run, const CpSystemMeasured *m,
 }
 
 void cp_system_report_value(CpSimReport *report, size_t run,
-                            const CpSystemMeasured *measured,
+                            const CpSystemMeasure *measure,
                             const CpSystemValue *value)
 {
     double observed = 0.0;
-    if (report == NULL || measured == NULL || value == NULL
-        || measured->scenario == NULL || measured->measure == NULL
+    if (report == NULL || measure == NULL || value == NULL
         || run >= report->run_count) {
         return;
     }
@@ -518,5 +515,5 @@ void cp_system_report_value(CpSimReport *report, size_t run,
     } else {
         cp_sim_stop(report, run, value->reason, value->detail);
     }
-    add_detail(&report->runs[run], measured, value);
+    add_detail(&report->runs[run], measure, value);
 }

@@ -285,6 +285,110 @@ static void test_cover(TestState *state)
                "a test can cover no point");
 }
 
+/* More tests of one requirement and method: each has its operating points. The
+ * second test comes before the test of PWR-01. */
+static const char second_place[] =
+    "{\"requirement\": \"PWR-01\", \"method\"";
+static const char second_peak[] =
+    "{\"requirement\": \"SEQ-01\", \"method\": \"openmodelica:start-sequence\",\n"
+    "\"parameters\": [{\"name\": \"iLoad\", \"condition\": \"load\"}],\n"
+    "\"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"peak\"},\n"
+    "\"measure\": {\"kind\": \"delay\", \"to\": {\"port\": \"rail_3v3\", "
+    "\"rises_to\": {\"value\": 3.0, \"unit\": \"V\"}}}},\n"
+    "{\"requirement\": \"PWR-01\", \"method\"";
+static const char second_step[] =
+    "{\"requirement\": \"SEQ-01\", \"method\": \"openmodelica:start-sequence\",\n"
+    "\"parameters\": [{\"name\": \"iLoad\", \"condition\": \"load\"}, "
+    "{\"name\": \"iStep\", \"condition\": \"step\"}],\n"
+    "\"measure\": {\"kind\": \"delay\", \"to\": {\"port\": \"rail_3v3\", "
+    "\"rises_to\": {\"value\": 3.0, \"unit\": \"V\"}}}},\n"
+    "{\"requirement\": \"PWR-01\", \"method\"";
+
+static bool has_points(unsigned first, unsigned second) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(g_binding.tests[0].points == first
+                  && g_binding.tests[0].covers == (first != 0U)
+                  && g_binding.tests[1].points == second
+                  && g_binding.tests[1].covers == (second != 0U));
+}
+
+/* The shared report has a result for each point of the two tests together. */
+static void check_two_tests(TestState *state)
+{
+    cp_error_clear(&test_error);
+    cp_sim_report_reset(&g_report, "test", "test");
+    for (size_t i = 0U; i < 2U; ++i) {
+        const CpSimTestRequest request = {i == 0U ? "t1" : "t2",
+            &g_document.requirements.requirements[0],
+            test_scenario.tests[i].method, g_binding.tests[i].points, NULL,
+            0U};
+        check_cond(state, cp_sim_add_test(&g_report, &request, &test_error),
+                   "the shared report accepts two tests");
+    }
+    const size_t runs = g_report.run_count;
+    check_cond(state, runs == 4U
+               && cp_sim_add_missing(&g_report, &g_document.requirements,
+                                     CP_SYSTEM_METHOD_PREFIX, &test_error),
+               "the runs of two tests");
+    for (size_t i = runs; i < g_report.run_count; ++i) {
+        check_cond(state, strcmp(g_report.tests[g_report.runs[i].test]
+                                     .requirement, "SEQ-01") != 0,
+                   "the points of two tests are the coverage");
+    }
+}
+
+static void test_pairs(TestState *state)
+{
+    const Edit peak = {second_place, second_peak, "", ""};
+    const Edit step = {second_place, second_step, "", ""};
+    static const Edit open_mode = {"\"mode\": \"peak\"",
+        "\"mode\": \"unspecified\"", "", ""};
+    static const Edit stepped = {
+        "{\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"peak\"}",
+        "{\"name\": \"step\", \"min\": 1, \"max\": 1, \"unit\": \"A\"}", "", ""};
+    static const Edit same = {"\"mode\": \"peak\"",
+        "\"mode\": \"continuous\"", "duplicate_test",
+        "evaluates the operating point nominal"};
+    static const Edit missing = {"", "", "unbound_condition", "condition step"};
+    static char two[TEST_TEXT_CAP];
+    check_cond(state, replace_text(two, system_scenario_text, &peak)
+               && bind_texts(two, system_requirements_text)
+               && has_points(3U, 4U), "two load modes");
+    check_two_tests(state);
+    check_cond(state, replace_text(g_other, system_requirements_text,
+                                   &open_mode)
+               && bind_texts(two, g_other) && has_points(7U, 0U),
+               "an open load mode stays with the first test");
+    check_cond(state, replace_text(g_text, two, &same), same.find);
+    check_edit(state, bind_texts(g_text, system_requirements_text),
+               CP_STATUS_INPUT, &same);
+    check_cond(state, replace_text(two, system_scenario_text, &step)
+               && replace_text(g_other, system_requirements_text, &stepped)
+               && bind_texts(two, g_other) && has_points(3U, 4U),
+               "two sets of conditions");
+    check_edit(state, bind_texts(system_scenario_text, g_other),
+               CP_STATUS_INPUT, &missing);
+}
+
+/* One sample does not show a dip that recovers. */
+static void test_final(TestState *state)
+{
+    static const Edit measured = {"steady_state_voltage", "voltage", "", ""};
+    static const Edit point = {
+        "\"nominal\", \"conditions\": [{\"name\": \"input\"",
+        "\"transient\", \"conditions\": [{\"name\": \"input\"", "", ""};
+    static const Edit kind = {"\"range\"", "\"final\"", "measure_mismatch",
+                              "a transient that recovers"};
+    static char voltage[TEST_TEXT_CAP];
+    check_cond(state, replace_text(voltage, system_requirements_text, &measured)
+               && replace_text(g_other, voltage, &point)
+               && replace_text(g_text, system_scenario_text, &kind), "final");
+    check_cond(state, bind_texts(g_text, voltage), "final of a nominal point");
+    check_edit(state, bind_texts(g_text, g_other), CP_STATUS_INPUT, &kind);
+    check_cond(state, bind_texts(system_scenario_text, g_other),
+               "range of a transient");
+}
+
 static void test_wrontest_scenario_binding(TestState *state)
 {
     static const Edit edits[] = {
@@ -433,6 +537,8 @@ static void test_binding(TestState *state)
     test_wrontest_scenario_binding(state);
     test_wrong_requirement_binding(state);
     test_kinds(state);
+    test_pairs(state);
+    test_final(state);
 }
 
 /* Model source */

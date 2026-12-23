@@ -68,7 +68,7 @@ function(simulate label status)
   cp_snapshot("${base}/in" before)
   cp_run("${base}/out" out err result "${CMAKE_COMMAND}" -E env
     "TMPDIR=${base}/tmp" "TMP=${base}/tmp" "TEMP=${base}/tmp"
-    "LANG=de_DE.UTF-8" "LC_ALL=" "LANGUAGE=de" ${hostile}
+    "LANG=de_DE.UTF-8" "LC_ALL=de_DE.UTF-8" "LANGUAGE=de" ${hostile}
     "COPPERLINE_OMC=${omc}" "COPPERLINE_OMC_RECORDED=${fixture}/recorded"
     "COPPERLINE_OMC_STUB=${mode}" "COPPERLINE_SIM_TIMEOUT_MS=${timeout}"
     ${more_environment} "${program}" simulate system ${ARGN})

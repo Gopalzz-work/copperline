@@ -108,7 +108,8 @@ if [[ "$tests" -eq 0 || "$passed" -ne "$tests" ]]; then
   echo "OpenModelica tests: ${passed} of ${tests} ran" | tee -a "$log" >&2
   exit 1
 fi
-for name in real_openmodelica real_system_simulation; do
+for name in real_openmodelica real_openmodelica_record \
+    real_system_simulation; do
   if ! grep -Eq "<testcase name=\"${name}\" [^>]*status=\"run\"" "$junit"; then
     echo "The required test ${name} did not run" | tee -a "$log" >&2
     exit 1

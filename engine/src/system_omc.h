@@ -20,7 +20,6 @@ enum {
     CP_OMC_MAX_OVERRIDES = 32,
     CP_OMC_MAX_INTERVALS = 100000,
     CP_OMC_NAME_CAP = 64,
-    CP_OMC_TOLERANCE_CAP = 32,
     CP_OMC_TEXT_CAP = 8192,
     CP_OMC_MAX_SERIES_BYTES = 16777216,
     CP_OMC_DEFAULT_TIMEOUT_MS = 60000
@@ -38,7 +37,8 @@ typedef struct {
 } CpOmc;
 
 /* model is the name of a class of the source text. A variable is a component
- * path, for example a.b[2].v. tolerance is a decimal number above zero. */
+ * path, for example a.b[2].v. tolerance is a text that
+ * cp_system_is_tolerance accepts. */
 typedef struct {
     const char *model;
     CpQuantity stop;

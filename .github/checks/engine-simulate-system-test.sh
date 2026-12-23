@@ -83,7 +83,8 @@ while [[ "$1" == --* ]]; do shift; done
 exec "$@"
 STUB
 
-# The mode of the tests: ok, missing-command, missing-adapter, skipped or fail.
+# The mode of the tests: ok, missing-command, missing-adapter,
+# missing-record, skipped or fail.
 cat > "$stub_bin/ctest" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -97,14 +98,16 @@ done
 [[ -n "$junit" ]] || exit 2
 adapter='	<testcase name="real_openmodelica" classname="real_openmodelica" time="1" status="run">'
 command='	<testcase name="real_system_simulation" classname="real_system_simulation" time="1" status="run">'
+record='	<testcase name="real_openmodelica_record" classname="real_openmodelica_record" time="1" status="run">'
 other='	<testcase name="another_test" classname="real_system_simulation" time="1" status="run">'
 case "$SIMULATE_TEST_TESTS" in
   missing-command) command="$other" ;;
   missing-adapter) adapter="$other" ;;
+  missing-record) record="$other" ;;
   skipped) command="${command/status=\"run\"/status=\"notrun\"}" ;;
 esac
-printf '<testsuite>\n%s\n\t</testcase>\n%s\n\t</testcase>\n</testsuite>\n' \
-  "$adapter" "$command" > "$junit"
+printf '<testsuite>\n%s\n\t</testcase>\n%s\n\t</testcase>\n%s\n\t</testcase>\n</testsuite>\n' \
+  "$record" "$adapter" "$command" > "$junit"
 [[ "$SIMULATE_TEST_TESTS" != "fail" ]]
 STUB
 chmod +x "$stub_bin"/*
@@ -150,14 +153,14 @@ grep -Fxq -- "-DCOPPERLINE_OMC_CLI=$stub_bin/omc" "$state/cmake.log" ||
   fail "the build did not get the path of omc: $(cat "$state/cmake.log")"
 grep -Fxq "isolated=1" "$state/ctest.log" || fail "the tests had a network"
 grep -Fq "\"omc\":\"$stub_bin/omc\"" "$result" || fail "no path of omc"
-grep -Fq '"passed":2' "$result" || fail "no count of the tests"
+grep -Fq '"passed":3' "$result" || fail "no count of the tests"
 grep -Fq '"offline":true' "$result" || fail "no statement of offline use"
 
 # 2. A missing test is not a pass, also if another test ran.
-for tests in missing-command missing-adapter; do
+for tests in missing-command missing-adapter missing-record; do
   check "$tests" fail ok "$tests" "The required test"
 done
-check skipped-test fail ok skipped "1 of 2 ran"
+check skipped-test fail ok skipped "2 of 3 ran"
 check failed-test fail ok fail "isolation="
 
 # 3. Without a namespace, a run that must be offline stops before the tests.

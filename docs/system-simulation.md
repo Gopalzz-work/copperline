@@ -37,7 +37,7 @@ The same inputs, the same OpenModelica and the same arguments give the same byte
 - `verdict`: `pass`, `fail` or `incomplete`. `complete` is true if each run has a result.
 - `solver`: the version text and the path of `omc`. `inputs`: the hash of each input, and the revision of the model.
 - `ports` and `assumptions`: the statements of the scenario, with each fixed parameter and its source. The report shortens a long list of pins and tells how many pins are missing.
-- `tests`: the limits of the requirement and, for each run, the values of the corner, the measured value, the margin to the nearest limit, the reason and the hash of the CSV file. `detail` states what was measured: the kind, the port, the window or the two events, and the number of samples. It tells if an event was already true at the first sample.
+- `tests`: the limits of the requirement and, for each run, the values of the corner, the measured value, the margin to the nearest limit, the reason and the hash of the CSV file. Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It has the kind, the port, and the window or the two events. It is `null` for a requirement without a test. `detail` of a run has the number of samples in the window, and it tells if an event was at the first sample.
 - `not_checked`: the limits of this evidence, for example the output step. For each behaviour of `not_modelled`, it names the requirement that this check does not cover and the other methods of that requirement.
 - `messages`: what OpenModelica said about the compile or the runs that failed.
 
@@ -59,8 +59,8 @@ A scenario is one JSON file with the schema `copperline.scenario/1`. A complete 
 | `ports` | Each measured variable of the model, with its unit, its net and its physical pins |
 | `assumptions` | One or more statements that the model needs |
 | `not_modelled` | Each behaviour that the model leaves out, with its requirement |
-| `solver` | `stop` time, number of `intervals` and `tolerance` |
-| `tests` | One entry for each requirement and method |
+| `solver` | `stop` time, number of `intervals` and `tolerance`, a text without a sign from `"1e-12"` to `"1e-3"` |
+| `tests` | One or more entries for each requirement and method |
 
 Unknown, repeated and missing members are refused.
 
@@ -83,7 +83,9 @@ A test evaluates one requirement with one of its verification methods. The kind 
 - `load_mode` states if the load is `continuous` or `peak`. An operating point with another mode is not covered by the test.
 - The net of the measured port must be the `subject` of the requirement. A requirement for a `voltage_drop` accepts each voltage port on its net, so the reviewer must check that the variable is the drop.
 
-Each requirement with an `openmodelica:` method needs a result for each operating point. A point without a test has the reason `missing_coverage`, and a point with an open load mode has the reason `ambiguous_load_mode`.
+One requirement and method can have more than one test, for example a test for the steady load and a test for the load step. Each test evaluates the operating points that have its load mode and its conditions, and all these tests together must cover the requirement. Two tests of the same operating point are refused with `duplicate_test`. In the report, each test has its own `id`: `test-<n>` for entry `n` of `tests`.
+
+Each requirement with an `openmodelica:` method needs a result for each operating point. A point without a test has the reason `missing_coverage`, and a point with an open load mode has the reason `ambiguous_load_mode`. If no run can start, for example because each load mode is open, OpenModelica does not compile the model. The report then has the note `not_compiled`, and the exit status is 3.
 
 A requirement in `not_modelled` has no result from this command. Its other methods decide what that means:
 
@@ -106,6 +108,9 @@ The measure must check each limit of the requirement. These tests are refused wi
 - `maximum`, if the requirement has a minimum. For example, a rail at 0 V is below the maximum.
 - `minimum`, if the requirement has a maximum.
 - `final`, if the measurement of the requirement is `steady_state_voltage`.
+- `final`, if the test evaluates the operating point `transient`. A dip that recovers before the last sample would pass. `minimum` or `maximum` is also possible here.
+
+For each other requirement, `final` compares only the last sample. The `detail` of the run states this.
 
 `after` and `before` give the window in time since the start. A sample at an end of the window is in the window. OpenModelica rounds the time of a sample, so a difference of 1 ps is permitted. A requirement for `steady_state_voltage` needs `after`. `rises_to` occurs at the first sample at or above the value, also if that is the first sample of the run. `falls_to` occurs at the first sample at or below the value after an earlier sample above it.
 
@@ -133,6 +138,8 @@ The model is one text file with at most 256 KiB. It is compiled to a program and
 
 Give each connected variable and parameter a unit: `V`, `A`, `W`, `Ohm`, `F`, `H`, `Hz`, `s` or `degC`. The unit must agree with the port or the quantity. A parameter that changes the structure of the model, for example the size of an array or a branch with other equations, cannot change after the compile. Copperline refuses it.
 
+These names of parameters are refused with `reserved_parameter`, because some versions of OpenModelica read them as settings of the solver: `startTime`, `stopTime`, `stepSize`, `tolerance`, `solver`, `outputFormat` and `variableFilter`.
+
 Give each state its start value, with `start` and `fixed=true`, for example `Real iL(unit="A", start=0, fixed=true)`, or give it an `initial equation`. Without this, OpenModelica assumes a value and gives only a warning. **Each warning of the compile stops the check with `compile_error`**, and `messages` has its text and the name of the variable.
 
 ### Isolation
@@ -141,7 +148,7 @@ The restriction of the language and these limits are not a sandbox of the operat
 
 - `omc`, the C compiler and the model run without a shell, as your user. They can read what you can read.
 - Each run has a private directory. `HOME` and the variables for temporary files point to it, and `OPENMODELICALIBRARY` points to an empty directory. The directory is removed at the end.
-- Copperline removes `MAKEFLAGS`, `GNUMAKEFLAGS`, `MAKEFILES`, `OMC_CFLAGS_OPTIMIZATION` and `OMC_LDFLAGS_LINK_TYPE` for these programs.
+- Copperline removes `MAKEFLAGS`, `GNUMAKEFLAGS`, `MAKEFILES`, `OMC_CFLAGS_OPTIMIZATION` and `OMC_LDFLAGS_LINK_TYPE` for these programs. It sets `LC_ALL=C` and an empty `LANGUAGE`, so that the messages are in English.
 - Each program has a time limit, and all programs together have 10 minutes. A program gets only the rest of these 10 minutes if that is less. When less than 0.1 s is left, no program starts, and each run that is open has the reason `timeout`. A program can print 64 KiB, and a CSV file can have 16 MiB. When the CSV files of one report have more than 256 MiB, the next runs have the reason `output_limit`. Linux and Windows also limit the memory of a program. Linux limits the size of each file to 256 MiB.
 - Copperline does not block the network. OpenModelica needs no network for this command. The hosted check runs its tests in a network namespace that has only a loopback device. It fails if the runner does not permit this.
 
@@ -208,5 +215,6 @@ See [ADR 0008](adr/0008-simulation-evidence.md) for the reason why circuit tests
 | `installed_system_simulation` | No | The installed command with the same replacement: each exit status, each failure of a run and of the compile, refusals, and evidence that is complete or absent |
 | `real_system_simulation` | Yes | The installed command with the three scenarios of the fixture, a compile error, an assumed start value and an assertion |
 | `real_openmodelica` | Yes | The [fixture](../fixtures/system-simulation/README.md) against values by hand, and the silent failures of OpenModelica |
+| `real_openmodelica_record` | Yes | A new recording of the fixture. A wrong model changes no recorded file. |
 
-The two tests with OpenModelica exist only if CMake finds `omc`. `-DCOPPERLINE_REAL_OMC_TESTS=ON` makes a missing `omc` an error, and `OFF` removes the tests. `.github/checks/engine-simulate-system.sh` runs them and keeps the logs in `evidence/simulate-system`. It passes only if both tests ran. With `--require-offline`, and always in GitHub Actions, it fails if it cannot remove the network. `engine-simulate-system-test.sh` proves these properties without OpenModelica.
+The three tests with OpenModelica exist only if CMake finds `omc`. `-DCOPPERLINE_REAL_OMC_TESTS=ON` makes a missing `omc` an error, and `OFF` removes the tests. `.github/checks/engine-simulate-system.sh` runs them and keeps the logs in `evidence/simulate-system`. It passes only if all three tests ran. With `--require-offline`, and always in GitHub Actions, it fails if it cannot remove the network. `engine-simulate-system-test.sh` proves these properties without OpenModelica.

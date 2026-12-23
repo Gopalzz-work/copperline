@@ -44,13 +44,18 @@ function(cp_json_type out_var err_var json)
   set(${err_var} "${error}" PARENT_SCOPE)
 endfunction()
 
+# A command has 30 seconds. A case with slow programs sets cp_run_seconds.
 function(cp_run workdir out_var err_var res_var)
+  set(seconds 30)
+  if(DEFINED cp_run_seconds)
+    set(seconds "${cp_run_seconds}")
+  endif()
   execute_process(COMMAND ${ARGN}
     WORKING_DIRECTORY "${workdir}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error
-    TIMEOUT 30)
+    TIMEOUT "${seconds}")
   set(${out_var} "${output}" PARENT_SCOPE)
   set(${err_var} "${error}" PARENT_SCOPE)
   set(${res_var} "${result}" PARENT_SCOPE)

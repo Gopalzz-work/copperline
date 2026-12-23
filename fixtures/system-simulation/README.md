@@ -50,4 +50,4 @@ After a change of the model, record again with an installed OpenModelica and rev
 build/copperline-system-omc-real-tests fixtures/system-simulation --record
 ```
 
-The program refuses a value that differs from the calculation by hand, also while it records.
+The program compares each value with the calculation by hand before it writes a file. If one value is different, it ends with an error and changes no recorded file.
