@@ -2,6 +2,7 @@
 #define COPPERLINE_REVIEW_INTERNAL_H
 
 #include "json_tree.h"
+#include "json_write.h"
 #include "review.h"
 
 /* The steps of cp_review_read. See docs/review.md. */
@@ -46,8 +47,11 @@ bool cp_review_make_rows(CpReview *review, const CpReviewFile *file);
 bool cp_review_limits_text(const CpRequirement *requirement,
                            char out[CP_REVIEW_LIMITS_CAP]);
 bool cp_review_row_uses(const CpReviewRow *row, size_t input);
-/* True when a result recorded another hash for this input. */
+/* True when the input has another hash than this result recorded. */
 bool cp_review_use_is_stale(const CpReview *review, const CpReviewUse *use);
+
+/* True when a result recorded another hash for this input. */
+bool cp_review_input_changed(const CpReview *review, size_t input);
 
 /* Add the last item, and calculate the manifest and the digest of each item. */
 void cp_review_make_digests(CpReview *review);
@@ -57,9 +61,21 @@ void cp_review_apply(CpReview *review);
 const char *cp_review_waiver_problem(const CpReview *review,
                                      const CpReviewRow *row,
                                      const CpDecisionEntry *entry);
+/* A result that no change can make stale can have a waiver for this revision
+ * only: there is no result, or its evidence is for other conditions. */
+bool cp_review_waiver_date_ok(const CpReviewRow *row, const char *expires);
+/* True when the digest of the item has this row. The last item has each row. */
+bool cp_review_item_has_row(const CpReview *review, size_t item, size_t row);
 /* True when a mandatory requirement has a method for the schematic stage. */
 bool cp_review_has_gate(const CpReview *review);
 /* One sentence about the authority of this revision. */
 void cp_review_summary(const CpReview *review, char out[CP_SUMMARY_CAP]);
+/* A command that helps now, or an empty text. */
+enum { CP_REVIEW_COMMAND_CAP = CP_PATH_CAP * 4 + 64 };
+void cp_review_next_command(const CpReview *review,
+                            char out[CP_REVIEW_COMMAND_CAP]);
+const char *cp_review_item_state_name(CpReviewItemState state);
+/* The member "error": the error, or null. */
+void cp_review_write_error(CpJsonWriter *w, const CpError *error);
 
 #endif

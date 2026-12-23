@@ -17,6 +17,8 @@
 #define CP_REVIEW_SUFFIX ".review.json"
 /* The item that covers the complete manifest. */
 #define CP_REVIEW_FINAL "schematic"
+/* The word of the command for each item. No input and no item has this name. */
+#define CP_REVIEW_ALL "all"
 
 enum {
     CP_REVIEW_MAX_INPUTS = 128,
@@ -58,6 +60,10 @@ typedef struct {
     char reason[48];
     char note[CP_DECISION_TEXT_CAP];
     char tool[CP_NAME_CAP];
+    /* The digest of the subject, the measurement and the conditions of the case:
+     * at the time of the evidence, and now. */
+    char requirement_hash[CP_SHA256_CAP];
+    char requirement_current[CP_SHA256_CAP];
     char evidence[CP_SHEET_FILE_CAP];
     char evidence_hash[CP_SHA256_CAP];
     /* The hash of the evidence file now, or empty when there is no file. */

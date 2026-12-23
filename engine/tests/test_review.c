@@ -2,7 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/platform/platform.h"
-#include "../src/review.h"
+#include "../src/review_decide.h"
+#include "../src/review_internal.h"
 #include "../src/text.h"
 
 /* The matrix, the staleness and the authority of a review. The test has its own
@@ -58,6 +59,12 @@ static void check(bool condition, const char *label, const char *detail) // NOLI
         }
     }
 }
+
+/* What write_requirements asks for: the lines of the digest in docs/review.md. */
+static const char conditions[] =
+    "+5V\nsteady_state_voltage\ninput\n24 V\n24 V\n\nload\n2 A\n2 A\n\n"
+    "ambient\n25 degC\n25 degC\n\nload_mode\n\n\ncontinuous\n";
+static const char *load_value = "2"; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* Files */
 
@@ -135,7 +142,9 @@ static void write_requirements(const Requirement *list, size_t count)
         cp_text_add(&out, numbered(i == 0U ? "{\"id\":\"R" : ",{\"id\":\"R", i, "\","));
         cp_text_add(&out, "\"sources\":[{\"reference\":\"brief\"}],\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\",\"limits\":{");
         cp_text_add(&out, list[i].limits);
-        cp_text_add(&out, "},\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{\"name\":\"input\",\"value\":24,\"unit\":\"V\"},{\"name\":\"load\",\"value\":2,\"unit\":\"A\"},{\"name\":\"ambient\",\"value\":25,\"unit\":\"degC\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"");
+        cp_text_add(&out, "},\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{\"name\":\"input\",\"value\":24,\"unit\":\"V\"},{\"name\":\"load\",\"value\":");
+        cp_text_add(&out, load_value);
+        cp_text_add(&out, ",\"unit\":\"A\"},{\"name\":\"ambient\",\"value\":25,\"unit\":\"degC\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"");
         cp_text_add(&out, list[i].open ? "unspecified" : "continuous");
         cp_text_add(&out, "\"}]}],\"verification\":[{\"name\":\"sim:a/b\",\"kind\":\"simulation\",\"required_at\":[\"");
         cp_text_add(&out, list[i].stage);
@@ -176,6 +185,10 @@ static void add_result(CpText *out, const Result *r)
         cp_text_add(out, r->outcome);
         cp_text_add(out, "\",");
     }
+    hash_of(conditions, hash);
+    cp_text_add(out, "\"requirement_sha256\":\"");
+    cp_text_add(out, hash);
+    cp_text_add(out, "\",");
     if (r->evidence != NONE) {
         hash_of(numbered("evidence ", r->evidence, ""), hash);
         cp_text_add(out, "\"evidence\":{\"path\":\"");
@@ -625,6 +638,46 @@ static void test_reasons(void)
     expect_row("R0", CP_EVIDENCE_PASS, "");
 }
 
+/* Other conditions need new evidence. Other limits need only a comparison. */
+static void test_requirement(void)
+{
+    char current[CP_SHA256_CAP];
+    Requirement other[8];
+    start();
+    hash_of(conditions, current);
+    for (size_t i = 0U; i < review.row_count; ++i) {
+        check(cp_text_is(review.rows[i].requirement_current, current),
+              "requirement", "digest");
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        other[i] = base_requirements[i];
+    }
+    load_value = "2.5";
+    write_requirements(other, 8U);
+    load_value = "2";
+    write_file("in0.json", "x");
+    write_file("e4.json", "x");
+    read_good("other load");
+    expect_row("R0", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
+    /* This row has a stale input too. */
+    expect_row("R1", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
+    expect_row("R4", CP_EVIDENCE_NOT_CHECKED, "evidence_changed");
+    expect_row("R5", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
+    expect_row("R6", CP_EVIDENCE_NOT_CHECKED, "missing_result");
+    check((bool)(!cp_text_is(review.rows[0].requirement_current, current)
+                 && cp_text_is(review.rows[0].requirement_hash, current)),
+          "requirement", "other digest");
+    write_inputs(&base_model);
+    other[1].limits = "\"min\":4.75,\"max\":5.1,\"unit\":\"V\"";
+    other[7].limits = "\"max\":10,\"unit\":\"V\"";
+    write_requirements(other, 8U);
+    read_good("other limits");
+    expect_row("R1", CP_EVIDENCE_FAIL, "above_max");
+    expect_row("R7", CP_EVIDENCE_PASS, "");
+    check(cp_text_is(review.rows[1].requirement_current, current),
+          "requirement", "limits are not in the digest");
+}
+
 static void test_limits(void)
 {
     static const struct {
@@ -849,6 +902,11 @@ static void test_format(void)
         {"\"reason\":\"seen\",", "", "invalid_review"},
         {"\"path\":\"e0.json\"", "\"path\":\"../e0.json\"", "path_escape"},
         {"\"path\":\"e0.json\"", "\"path\":\"amp\"", "unreadable_evidence"},
+        {"\"requirement_sha256\"", "\"other\"", "invalid_review"},
+        {"\"requirement_sha256\":\"", "\"requirement_sha256\":\"0",
+         "invalid_review"},
+        {"\"in1\",\"kind\"", "\"all\",\"kind\"", "reserved_id"},
+        {"\"id\":\"part\"", "\"id\":\"all\"", "reserved_id"},
         {"\"inputs\":[{\"id\":\"in0\",", "\"inputs\":[{\"id\":\"in9\",",
          "unknown_input"},
         {"\"id\":\"part\"", "\"id\":\"schematic\"", "reserved_id"},
@@ -879,6 +937,78 @@ static void test_format(void)
                  && !cp_review_read(path, NULL, NULL)), "format", "path");
 }
 
+/* Commands. The digest that the person saw is in seen, and proof says if the
+ * records have a proof. */
+
+static CpReviewRecord added; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char seen[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool proof; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static const CpAuthoritySource proof_source = {answer, &proof};
+
+#define R(number) "R" number "/nominal/sim:a/b"
+
+static void see(const char *label)
+{
+    check(read_as(proof), "see", label);
+    (void)cp_copy(seen, sizeof seen, review.manifest);
+}
+
+/* targets is a list with spaces. */
+static bool command(CpDecisionAction action, const char *targets, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *expires)
+{
+    static char names[8][CP_DECISION_ID_CAP];
+    char path[CP_PATH_CAP];
+    const bool waiver = (bool)(action == CP_DECISION_WAIVE);
+    CpReviewRequest request = {path, action, {NULL}, 0U, seen, "Test Person",
+        "test", waiver ? "a risk" : NULL, expires};
+    path_of("amp.review.json", path);
+    for (size_t at = 0U; targets[at] != '\0' && request.target_count < 8U;) {
+        CpText id;
+        cp_text_init(&id, names[request.target_count], sizeof names[0]);
+        for (; targets[at] != '\0' && targets[at] != ' '; ++at) {
+            cp_text_char(&id, targets[at]);
+        }
+        at += targets[at] == ' ' ? 1U : 0U;
+        request.targets[request.target_count] = names[request.target_count];
+        request.target_count++;
+    }
+    return cp_review_add(&request, &proof_source, &review, &added);
+}
+
+static size_t entries(void)
+{
+    static char names[64][CP_NAME_CAP];
+    char path[CP_PATH_CAP];
+    size_t count = 0U;
+    path_of("amp.decisions", path);
+    if (cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
+        check((bool)(cp_platform_list_names(path, names, 64U, &count)
+                     == CP_SCAN_OK), "entries", path);
+    }
+    return count;
+}
+
+static void refused(CpDecisionAction action, const char *targets, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *expires, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                    CpStatus status)
+{
+    const size_t before = entries();
+    const bool good = command(action, targets, expires);
+    check((bool)(!good && cp_text_is(review.error.reason, reason)
+                 && review.error.status == status && added.file[0] == '\0'
+                 && entries() == before), reason, targets);
+}
+
+static void accepted(CpDecisionAction action, const char *targets, // NOLINT(bugprone-easily-swappable-parameters)
+                     const char *expires)
+{
+    const size_t before = entries();
+    const bool good = command(action, targets, expires);
+    check((bool)(good && added.file[0] != '\0' && entries() == before + 1U),
+          "accepted", targets);
+}
+
 static void test_transaction(void)
 {
     char state[CP_PATH_CAP];
@@ -892,6 +1022,9 @@ static void test_transaction(void)
     check((bool)(!read_as(true) && review.error.status == CP_STATUS_GATE
                  && cp_text_is(review.error.reason, "transaction_pending")
                  && !review.approved), "transaction", "pending");
+    check((bool)(!command(CP_DECISION_REJECT, "part", NULL)
+                 && cp_text_is(review.error.reason, "transaction_pending")
+                 && entries() == 0U), "transaction", "decision");
     check((bool)(cp_platform_rmdir(pending) && cp_platform_rmdir(state)),
           "transaction", "remove");
 }
@@ -932,10 +1065,10 @@ static void test_find(void)
     check(cp_review_reopen_all(file, "recovery", &error), "reopen",
           error.message);
     read_good("reopened");
-    const CpDecision *added = &review.log.entries[3].decision;
+    const CpDecision *reopened = &review.log.entries[3].decision;
     check((bool)(review.log.count == 4U && !review.approved
-                 && added->action == CP_DECISION_REOPEN
-                 && added->target_count == 6U), "reopen", "one record");
+                 && reopened->action == CP_DECISION_REOPEN
+                 && reopened->target_count == 6U), "reopen", "one record");
     for (size_t i = 0U; i < review.item_count; ++i) {
         expect_item(review.items[i].id, CP_ITEM_PENDING, "reopen");
     }
@@ -947,6 +1080,433 @@ static void test_find(void)
     check((bool)(!cp_review_reopen_all(file, "recovery", &error)
                  && cp_text_is(error.reason, "history_damaged")), "reopen",
           "damaged");
+}
+
+/* R1 fails, and each other mandatory row for the schematic is good. */
+static void start_failure(void)
+{
+    start();
+    Result r = base_model.results[1];
+    r.value = "5.31\",\"unit\":\"V";
+    with_result(1U, r, "failure");
+    proof = true;
+    see("failure");
+}
+
+static void test_refusals(void)
+{
+    start_failure();
+    const CpStatus input = CP_STATUS_INPUT;
+    refused(CP_DECISION_APPROVE, "all", NULL, "approval_blocked",
+            CP_STATUS_GATE);
+    refused(CP_DECISION_APPROVE, "schematic", NULL, "approval_blocked",
+            CP_STATUS_GATE);
+    refused(CP_DECISION_APPROVE, R("0"), NULL, "unknown_target", input);
+    refused(CP_DECISION_APPROVE, "none", NULL, "unknown_target", input);
+    refused(CP_DECISION_APPROVE, "all part", NULL, "unknown_target", input);
+    refused(CP_DECISION_APPROVE, "", NULL, "unknown_target", input);
+    refused(CP_DECISION_APPROVE, "part part", NULL, "invalid_decision", input);
+    refused(CP_DECISION_REJECT, "all", NULL, "unknown_target", input);
+    refused(CP_DECISION_REJECT, R("1"), NULL, "unknown_target", input);
+    refused(CP_DECISION_REOPEN, "none", NULL, "unknown_target", input);
+    refused(CP_DECISION_REOPEN, "part", NULL, "nothing_to_reopen", input);
+    refused(CP_DECISION_WAIVE, "part", "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, "schematic", "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, "all", "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, R("9"), "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, R("0"), "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, R("5"), "revision", "cannot_waive", input);
+    refused(CP_DECISION_WAIVE, R("1") " " R("7"), "revision", "cannot_waive",
+            input);
+    refused(CP_DECISION_WAIVE, R("1"), NULL, "invalid_expiry", input);
+    refused(CP_DECISION_WAIVE, R("1"), "2999-02-30", "invalid_expiry", input);
+    refused(CP_DECISION_WAIVE, R("1"), "2999-12-311", "invalid_expiry", input);
+    refused(CP_DECISION_WAIVE, R("1"), "2000-01-01", "waiver_expired", input);
+    refused(CP_DECISION_WAIVE, R("6"), "2999-12-31", "date_not_permitted",
+            input);
+    (void)cp_copy(seen, sizeof seen, recorded[0]);
+    refused(CP_DECISION_APPROVE, "part", NULL, "stale_manifest",
+            CP_STATUS_SCOPE);
+    refused(CP_DECISION_WAIVE, R("1"), "revision", "stale_manifest",
+            CP_STATUS_SCOPE);
+    refused(CP_DECISION_REJECT, "part", NULL, "stale_manifest",
+            CP_STATUS_SCOPE);
+}
+
+/* Texts and digests that are not there, and a history with damage. */
+static void test_requests(void)
+{
+    char path[CP_PATH_CAP];
+    char text[CP_DECISION_TEXT_CAP + 1];
+    start_failure();
+    path_of("amp.review.json", path);
+    CpReviewRequest q = {path, CP_DECISION_APPROVE, {"part"}, 1U, NULL,
+                         "Test Person", NULL, NULL, NULL};
+    check((bool)(!cp_review_add(&q, NULL, &review, &added)
+                 && cp_text_is(review.error.reason, "stale_manifest")),
+          "request", "no manifest");
+    q.manifest = seen;
+    q.person = " ";
+    check((bool)(!cp_review_add(&q, NULL, &review, &added)
+                 && cp_text_is(review.error.reason, "invalid_decision")),
+          "request", "no person");
+    for (size_t i = 0U; i + 1U < sizeof text; ++i) {
+        text[i] = 'x';
+    }
+    text[sizeof text - 1U] = '\0';
+    q.person = text;
+    check((bool)(!cp_review_add(&q, NULL, &review, &added)
+                 && cp_text_is(review.error.reason, "limit_exceeded")),
+          "request", "long person");
+    q.person = "Test Person";
+    q.action = CP_DECISION_REJECT;
+    check((bool)(!cp_review_add(&q, NULL, &review, &added)
+                 && cp_text_is(review.error.reason, "invalid_decision")
+                 && !cp_review_add(NULL, NULL, &review, &added)
+                 && entries() == 0U), "request", "no reason");
+    /* The digest of the manifest is not necessary to remove authority. */
+    q.reason = "test";
+    q.manifest = NULL;
+    check((bool)(cp_review_add(&q, NULL, &review, &added)
+                 && added.signature == CP_SIGNATURE_NOT_NECESSARY
+                 && entries() == 1U), "request", "reject");
+    write_file("amp.decisions/0003.json", "{}");
+    refused(CP_DECISION_REJECT, "part", NULL, "history_damaged",
+            CP_STATUS_GATE);
+    refused(CP_DECISION_APPROVE, "part", NULL, "history_damaged",
+            CP_STATUS_GATE);
+}
+
+/* A3: approve an exact revision, change it, and put it back. */
+static void test_sequence(void)
+{
+    char design[CP_SHA256_CAP];
+    char file[CP_SHA256_CAP];
+    start();
+    proof = false;
+    see("start");
+    (void)cp_copy(design, sizeof design, review.inputs[1].hash);
+    (void)cp_copy(file, sizeof file, review.file_hash);
+    accepted(CP_DECISION_REJECT, "part", NULL);
+    see("rejected");
+    expect_item("part", CP_ITEM_REJECTED, "sequence");
+    refused(CP_DECISION_APPROVE, "schematic", NULL, "approval_blocked",
+            CP_STATUS_GATE);
+    accepted(CP_DECISION_APPROVE, "all", NULL);
+    check((bool)(added.decision.target_count == 6U
+                 && added.signature == CP_SIGNATURE_MISSING
+                 && added.decision.sequence == 2U), "sequence", "all");
+    see("without a proof");
+    check((bool)!review.approved, "sequence", "without a proof");
+    expect_item("part", CP_ITEM_REJECTED, "without a proof");
+    proof = true;
+    see("approved");
+    check((bool)(review.approved && cp_text_is(design, review.inputs[1].hash)
+                 && cp_text_is(file, review.file_hash)), "sequence",
+          "approved without a changed byte");
+    save_digests();
+    write_file("in1.json", "x");
+    read_good("changed");
+    expect_changed(1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U, "sequence");
+    expect_item("part", CP_ITEM_APPROVED, "changed");
+    expect_item("child", CP_ITEM_SUPERSEDED, "changed");
+    expect_item("schematic", CP_ITEM_SUPERSEDED, "changed");
+    check((bool)!review.approved, "sequence", "changed");
+    /* The race: the person saw the manifest before the change. */
+    refused(CP_DECISION_APPROVE, "all", NULL, "stale_manifest",
+            CP_STATUS_SCOPE);
+    write_file("in1.json", "input 1");
+    read_good("old bytes");
+    check(review.approved, "sequence", "old bytes without a reopening");
+}
+
+static void test_reopened(void)
+{
+    start();
+    proof = true;
+    see("start");
+    accepted(CP_DECISION_APPROVE, "part model tools child last", NULL);
+    accepted(CP_DECISION_APPROVE, "schematic", NULL);
+    read_good("approved");
+    check(review.approved, "reopened", "two records");
+    write_file("in1.json", "x");
+    see("changed");
+    accepted(CP_DECISION_REOPEN, "child schematic", NULL);
+    refused(CP_DECISION_REOPEN, "child", NULL, "nothing_to_reopen",
+            CP_STATUS_INPUT);
+    write_file("in1.json", "input 1");
+    read_good("old bytes");
+    expect_item("child", CP_ITEM_PENDING, "old bytes after a reopening");
+    expect_item("part", CP_ITEM_APPROVED, "old bytes after a reopening");
+    check((bool)!review.approved, "reopened", "old bytes");
+}
+
+static void test_waive_command(void)
+{
+    start_failure();
+    const char *const row = R("1");
+    accepted(CP_DECISION_WAIVE, row, "2999-12-31");
+    const CpDecisionOriginal *o = &added.decision.original;
+    check((bool)(cp_text_is(o->state, "fail")
+                 && cp_text_is(o->reason, "above_max")
+                 && cp_text_is(o->expected, "4.75..5.25 V")
+                 && cp_text_is(o->measured, "5.31 V")), "waive", "original");
+    see("waived");
+    check((bool)(review.rows[1].state == CP_EVIDENCE_WAIVED
+                 && review.rows[1].original == CP_EVIDENCE_FAIL
+                 && review.rows[1].measured.value_micro == 5310000),
+          "waive", "the result stays");
+    accepted(CP_DECISION_APPROVE, "all", NULL);
+    read_good("approved");
+    expect_waiver(true, "command");
+    accepted(CP_DECISION_REOPEN, row, NULL);
+    read_good("reopened");
+    expect_waiver(false, "reopened by the command");
+    accepted(CP_DECISION_WAIVE, row, "revision");
+    write_file("in0.json", "x");
+    read_good("changed row");
+    check((bool)(review.rows[1].state == CP_EVIDENCE_NOT_CHECKED
+                 && review.rows[1].waiver == NULL && !review.approved),
+          "waive", "changed row");
+}
+
+/* The rule for a date is also for a record that another program made. */
+static void test_waiver_dates(void)
+{
+    static const struct {
+        const char *row;
+        const char *id;
+        size_t index;
+    } rows[] = {{R("6"), "missing_result", 6U}, {R("0"), "stale_requirement", 0U}};
+    start();
+    load_value = "2.5";
+    write_requirements(base_requirements, 8U);
+    load_value = "2";
+    proof = true;
+    for (size_t i = 0U; i < 2U; ++i) {
+        const CpReviewRow *row = &review.rows[rows[i].index];
+        clear_history();
+        see(rows[i].id);
+        check(cp_text_is(row->reason, rows[i].id), "dates", rows[i].id);
+        refused(CP_DECISION_WAIVE, rows[i].row, "2999-12-31",
+                "date_not_permitted", CP_STATUS_INPUT);
+        decide(CP_DECISION_WAIVE, rows[i].row, "2999-12-31");
+        read_good("date");
+        const CpDecisionEntry *entry =
+            cp_decision_last(&review.log, rows[i].row);
+        check((bool)(row->state == CP_EVIDENCE_NOT_CHECKED && entry != NULL
+                     && cp_text_is(cp_review_waiver_problem(&review, row, entry),
+                                   "date_not_permitted")), "dates",
+              rows[i].row);
+        accepted(CP_DECISION_WAIVE, rows[i].row, "revision");
+        read_good("revision");
+        check((bool)(row->state == CP_EVIDENCE_WAIVED), "dates", "revision");
+        write_file("in3.json", rows[i].id);
+        read_good("other revision");
+        check((bool)(row->state == CP_EVIDENCE_NOT_CHECKED), "dates",
+              "other revision");
+    }
+}
+
+/* A row without a result is not checked because of an open question. */
+static void test_open_date(void)
+{
+    Requirement open[8];
+    start();
+    for (size_t i = 0U; i < 8U; ++i) {
+        open[i] = base_requirements[i];
+        open[i].open = (bool)(i == 6U);
+    }
+    write_requirements(open, 8U);
+    proof = true;
+    see("open");
+    expect_row("R6", CP_EVIDENCE_NOT_CHECKED, "ambiguous_load_mode");
+    refused(CP_DECISION_WAIVE, R("6"), "2999-12-31", "date_not_permitted",
+            CP_STATUS_INPUT);
+}
+
+/* Signatures: the signer of the test counts its calls and can fail. */
+
+typedef enum {
+    SIGNER_GOOD = 0,
+    SIGNER_FAILS = 1,
+    SIGNER_NO_PROOF = 2,
+    /* Another program changes the record while the person reads. */
+    SIGNER_CHANGED = 3
+} SignerMode;
+
+static struct {
+    SignerMode mode;
+    size_t calls;
+    char record[CP_PATH_CAP];
+} signer; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool sign_test(const char *file, const char *key, CpError *error) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    signer.calls++;
+    (void)cp_copy(signer.record, sizeof signer.record, file);
+    check(cp_text_is(key, "test-key"), "signer", key);
+    if (signer.mode == SIGNER_FAILS) {
+        cp_error_set(error, CP_STATUS_TOOL, "tool", "test_failed", "Test.",
+                     "Test.");
+        return false;
+    }
+    if (signer.mode == SIGNER_CHANGED) {
+        FILE *out = fopen(file, "rb");
+        const size_t length = out == NULL
+            ? 0U : fread(text_buffer, 1U, sizeof text_buffer - 1U, out);
+        check((bool)(out != NULL && fclose(out) == 0), "signer", file);
+        text_buffer[length] = '\0';
+        char *reason = strstr(text_buffer, "\"reason\":\"t");
+        check((bool)(reason != NULL), "signer", "reason");
+        if (reason != NULL) {
+            reason[10] = 'T';
+        }
+        write_file("amp.decisions/0001.json", text_buffer);
+    }
+    proof = (bool)(signer.mode != SIGNER_NO_PROOF);
+    return true;
+}
+
+static char shown[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool sign_with(const char *number, SignerMode mode, size_t cap) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char path[CP_PATH_CAP];
+    const CpReviewSigning signing = {path, number, "test-key"};
+    CpSink display;
+    path_of("amp.review.json", path);
+    cp_zero_bytes(shown, sizeof shown);
+    cp_zero_bytes(&signer, sizeof signer);
+    signer.mode = mode;
+    cp_sink_buffer(&display, shown, cap);
+    return cp_review_sign_record(&signing, &proof_source, sign_test, &display,
+                                 &review, &added);
+}
+
+/* The person is not asked. */
+static void not_signed(const char *number, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const bool good = sign_with(number, SIGNER_GOOD, sizeof shown - 1U);
+    check((bool)(!good && signer.calls == 0U && shown[0] == '\0'
+                 && cp_text_is(review.error.reason, reason)), "not signed",
+          reason);
+}
+
+static void expect_shown(const char *text)
+{
+    check((bool)(strstr(shown, text) != NULL), "shown", text);
+}
+
+static void test_sign(void)
+{
+    start_failure();
+    proof = false;
+    accepted(CP_DECISION_WAIVE, R("1"), "2999-12-31");
+    check(sign_with("1", SIGNER_GOOD, sizeof shown - 1U), "sign", "waiver");
+    check((bool)(signer.calls == 1U && added.signature == CP_SIGNATURE_VALID
+                 && cp_text_is(added.file, signer.record)
+                 && review.rows[1].state == CP_EVIDENCE_WAIVED), "sign",
+          "waiver");
+    expect_shown("WAIVER");
+    expect_shown(seen);
+    expect_shown("\"" R("1") "\"");
+    expect_shown("Result:   \"fail\"");
+    expect_shown("Because:  \"above_max\"");
+    expect_shown("Expected: \"4.75..5.25 V\"");
+    expect_shown("Measured: \"5.31 V\"");
+    expect_shown("Reason:   \"test\"");
+    expect_shown("Risk:     \"a risk\"");
+    expect_shown("Until:    \"2999-12-31\"");
+    not_signed("1", "already_signed");
+    accepted(CP_DECISION_APPROVE, "all", NULL);
+    proof = false;
+    not_signed("2", "approval_blocked");
+    proof = true;
+    see("approved");
+    write_file("in2.json", "x");
+    see("changed");
+    accepted(CP_DECISION_APPROVE, "model", NULL);
+    check((bool)(added.decision.sequence == 3U), "sign", "third");
+    /* The records before it have a proof, so this one is shown alone. */
+    cp_zero_bytes(shown, sizeof shown);
+    CpSink display;
+    cp_sink_buffer(&display, shown, sizeof shown - 1U);
+    review.log.entries[2] = review.log.entries[1];
+    review.log.entries[2].decision = added.decision;
+    review.log.entries[2].authority.proved = false;
+    review.log.count = 2U;
+    cp_review_show_record(&review, &review.log.entries[2], added.file,
+                          &display);
+    expect_shown("APPROVAL");
+    expect_shown("Title:    \"t\"");
+    expect_shown("Risk:     \"r\"");
+    expect_shown("State:    \"superseded\"");
+    expect_shown("Before:   record 2 (approve)");
+    expect_shown("Changed:  \"in2\"");
+    expect_shown("\"" R("0") "\" is not_checked, stale_input");
+}
+
+static void test_not_signed(void)
+{
+    start_failure();
+    proof = false;
+    accepted(CP_DECISION_APPROVE, "part", NULL);
+    accepted(CP_DECISION_REJECT, "part", NULL);
+    static const char *const numbers[] = {"0", "3", "x", "1x", "", "00001",
+                                          "-1"};
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        not_signed(numbers[i], "unknown_record");
+    }
+    not_signed("2", "signature_not_necessary");
+    check((bool)(!sign_with("1", SIGNER_GOOD, 100U) && signer.calls == 0U
+                 && cp_text_is(review.error.reason, "display_failed")),
+          "sign", "a display that is not complete");
+    check((bool)(!sign_with("1", SIGNER_FAILS, sizeof shown - 1U)
+                 && cp_text_is(review.error.reason, "test_failed")), "sign",
+          "the error of the signer");
+    /* The newer rejection stays, and the person can see this. */
+    expect_shown("NO EFFECT HERE: a newer record decides: record 2 (reject)");
+    check((bool)(!sign_with("1", SIGNER_NO_PROOF, sizeof shown - 1U)
+                 && cp_text_is(review.error.reason, "signature_refused")),
+          "sign", "no proof");
+    /* Records of another program: a wrong result, and a blocked approval. */
+    decide(CP_DECISION_WAIVE, R("1"), "2999-12-31");
+    not_signed("3", "target_changed");
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    not_signed("4", "approval_blocked");
+    write_file("in3.json", "x");
+    not_signed("1", "stale_manifest");
+    write_file("amp.decisions/0009.json", "{}");
+    not_signed("1", "history_damaged");
+    start_failure();
+    proof = false;
+    accepted(CP_DECISION_APPROVE, "part", NULL);
+    check((bool)(!sign_with("1", SIGNER_CHANGED, sizeof shown - 1U)
+                 && cp_text_is(review.error.reason, "record_changed")
+                 && added.file[0] == '\0'), "sign", "a changed record");
+}
+
+/* A text cannot look like another line or change its direction. */
+static void test_hidden(void)
+{
+    char path[CP_PATH_CAP];
+    start_failure();
+    proof = false;
+    path_of("amp.review.json", path);
+    const CpReviewRequest request = {path, CP_DECISION_WAIVE, {R("1")}, 1U,
+        seen, "Test \xe2\x81\xa6Person", "a\xe2\x80\xae" "b \\u202e \"c\"",
+        "x\xe2\x80\x8b\xc2\xa0y", "revision"};
+    check(cp_review_add(&request, &proof_source, &review, &added), "hidden",
+          "add");
+    check(sign_with("1", SIGNER_GOOD, sizeof shown - 1U), "hidden", "sign");
+    expect_shown("\"Test \\u2066Person\"");
+    expect_shown("\"a\\u202eb \\\\u202e \\\"c\\\"\"");
+    expect_shown("\"x\\u200b\\u00a0y\"");
+    for (size_t i = 0U; shown[i] != '\0'; ++i) {
+        check((bool)((shown[i] >= ' ' && shown[i] <= '~') || shown[i] == '\n'),
+              "hidden", "only visible characters");
+    }
 }
 
 /* Property: a change of one input changes exactly the rows that used it, the
@@ -1069,6 +1629,7 @@ int main(void)
     test_changes();
     test_toolchain();
     test_reasons();
+    test_requirement();
     test_limits();
     test_items();
     test_damage();
@@ -1077,6 +1638,16 @@ int main(void)
     test_format();
     test_transaction();
     test_find();
+    test_refusals();
+    test_requests();
+    test_sequence();
+    test_reopened();
+    test_waive_command();
+    test_waiver_dates();
+    test_open_date();
+    test_sign();
+    test_not_signed();
+    test_hidden();
     test_random();
     check((bool)(cp_platform_dir_identity(root, &identity)
                  && cp_platform_remove_owned_tree(root, &identity)), "cleanup",

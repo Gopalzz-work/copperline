@@ -85,6 +85,61 @@ function(refuse label status reason)
   set(out "${out}" PARENT_SCOPE)
 endfunction()
 
+# Each file of the project and of the review stays as it was. The names of the
+# records are not in the list.
+function(source_files out_var)
+  cp_snapshot("${work}" files)
+  string(REGEX REPLACE "[DF]:amp\\.decisions[^\n]*\n" "" files "${files}")
+  set(${out_var} "${files}" PARENT_SCOPE)
+endfunction()
+
+# Add one record: the next number, the hash of the record before it, and no
+# other changed byte.
+function(decide label number)
+  source_files(before)
+  foreach(old RANGE 1 ${number})
+    if(EXISTS "${work}/amp.decisions/000${old}.json")
+      file(SHA256 "${work}/amp.decisions/000${old}.json" "old_${old}")
+    endif()
+  endforeach()
+  cp_run("${work}" out err result "${CLI}" review amp.review.json ${ARGN})
+  cp_assert_eq("${result}" "0" "${label}: exit (${err}) ${out}")
+  cp_assert_empty_stderr("${err}" "${label}")
+  source_files(after)
+  cp_assert_unchanged("${before}" "${after}" "${label}")
+  file(GLOB records RELATIVE "${work}/amp.decisions" "${work}/amp.decisions/*")
+  list(LENGTH records count)
+  cp_assert_eq("${count}" "${number}" "${label}: records")
+  file(READ "${work}/amp.decisions/000${number}.json" text)
+  set(previous "")
+  math(EXPR before_number "${number} - 1")
+  if(before_number GREATER 0)
+    file(SHA256 "${work}/amp.decisions/000${before_number}.json" previous)
+    cp_assert_eq("${previous}" "${old_${before_number}}" "${label}: old record")
+  endif()
+  cp_json_assert_eq("${text}" "${previous}" "${label}: previous" previous)
+  cp_json_assert_eq("${out}" "copperline.review-record.v1" "${label}" schema)
+  cp_json_assert_on("${out}" "${label}" ok)
+  cp_json_assert_eq("${out}" "${number}" "${label}" record sequence)
+  cp_json_assert_match("${out}" "my designs/amp.decisions/000${number}.json$"
+    "${label}" record file)
+  set(out "${out}" PARENT_SCOPE)
+  set(text "${text}" PARENT_SCOPE)
+endfunction()
+
+# Nothing is written.
+function(refuse_decision label status reason)
+  review("${label}" "${status}" amp.review.json ${ARGN})
+  cp_json_assert_eq("${out}" "${reason}" "${label}" error reason)
+  cp_json_assert_off("${out}" "${label}" ok)
+  # The report without an action has no such member.
+  cp_json_get(got error "${out}" record)
+  if(NOT got STREQUAL "" AND NOT got STREQUAL "record-NOTFOUND")
+    cp_fail("${label}: record: ${got}")
+  endif()
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
 # 1. The report of a draft.
 fresh()
 review("draft" 0 amp.review.json)
@@ -134,6 +189,17 @@ lines(hot "+5V" steady_state_voltage "4.75 V" "5.25 V"
 lines(input VIN voltage_drop "" "0.5 V"
   input "24 V" "24 V" "" load "2 A" "2 A" "" ambient "25 degC" "25 degC" ""
   load_mode "" "" continuous)
+# Without the limits: what a result is for.
+lines(nominal_conditions "+5V" steady_state_voltage
+  input "24 V" "24 V" "" load "2 A" "2 A" "" ambient "25 degC" "25 degC" ""
+  load_mode "" "" continuous)
+lines(hot_conditions "+5V" steady_state_voltage
+  input "26 V" "26 V" "" load "2.5 A" "2.5 A" "" ambient "85 degC" "85 degC" ""
+  load_mode "" "" continuous)
+cp_json_assert_eq("${out}" "${nominal_conditions}" "requirement of row 1"
+  rows 0 requirement_sha256)
+cp_json_assert_eq("${out}" "${hot_conditions}" "requirement of row 4"
+  rows 3 requirement_sha256)
 lines(row1 row "${sim}" "${nominal}" pass "" "" "5.01 V" "${h_nominal.json}"
   design "${design}" model-u1 "${h_u1.lib}" toolchain "${toolchain}")
 lines(row2 row "PWR-1/nominal/bench:dc-load" "${nominal}" not_checked
@@ -210,6 +276,21 @@ endif()
 file(WRITE "${work}/requirements.json" "{")
 refuse("requirements" 2 syntax)
 
+# A changed load needs new evidence. A changed limit needs a comparison only.
+fresh()
+edit(requirements.json "\"value\": 2," "\"value\": 2.1,")
+review("load" 0 amp.review.json)
+expect_row("load" "${sim}" not_checked stale_requirement)
+expect_row("load" "${polarity}" not_checked stale_requirement)
+expect_row("load" "${worst}" fail above_max)
+fresh()
+edit(requirements.json "\"max\": 5.25" "\"max\": 5.4")
+review("limit" 0 amp.review.json)
+expect_row("limit" "${sim}" pass "")
+expect_row("limit" "${worst}" pass "")
+cp_json_assert_eq("${out}" "${nominal_conditions}" "limit" rows 0
+  requirement_sha256)
+
 # 7. A damaged history is a draft, and the report names the file.
 fresh()
 file(WRITE "${work}/amp.decisions/0002.json" "{}")
@@ -261,6 +342,9 @@ if(NOT next MATCHES "^copperline tx \".*my designs/amp\"$")
 endif()
 refuse("transaction gate" 3 transaction_pending --require approved)
 
+refuse_decision("transaction" 3 transaction_pending --reject part-u1
+  --person "R. Example" --reason no)
+
 # 10. Arguments.
 fresh()
 foreach(arguments IN ITEMS "" "amp.review.json;--require"
@@ -275,8 +359,137 @@ cp_json_assert_eq("${out}" "invalid_path" "name" error reason)
 review("missing" 2 none.review.json)
 cp_json_assert_eq("${out}" "missing_file" "missing" error reason)
 review("help" 0 --help)
-if(NOT out MATCHES "--require approved")
-  cp_fail("help: ${out}")
-endif()
+foreach(option IN ITEMS "--require approved" "--approve all" "--waive <row>"
+    "--reject <item>" "--reopen <item-or-row>" "--sign <number> --key")
+  string(FIND "${out}" "${option}" at)
+  if(at EQUAL -1)
+    cp_fail("help: no ${option}: ${out}")
+  endif()
+endforeach()
+set(who --person "R. Example")
+set(why --reason "A test")
+foreach(arguments IN ITEMS
+    "--approve;all" "--approve;all;--manifest;${manifest}"
+    "--approve;all;--person;R. Example" "--approve"
+    "--approve;--manifest;${manifest};--person;R. Example"
+    "--approve;all;--manifest;${manifest};--person;R. Example;--risk;x"
+    "--approve;all;--manifest;${manifest};--person;R. Example;--require;approved"
+    "--approve;all;--reject;part-u1;--manifest;${manifest};--person;R. Example"
+    "--approve;all;--manifest;${manifest};--person;R. Example;--person;S. Other"
+    "--approve;all;--manifest;${manifest};--person;--reason;x"
+    "--reject;part-u1;--person;R. Example"
+    "--reopen;part-u1;--person;R. Example"
+    "--waive;${worst};--manifest;${manifest};--person;R. Example;--reason;x;--risk;x"
+    "--waive;${worst};--manifest;${manifest};--person;R. Example;--reason;x;--expires;revision"
+    "--waive;${worst};${sim};--manifest;${manifest};--person;R. Example;--reason;x;--risk;x;--expires;revision"
+    "--sign;1" "--sign;--key;k" "--sign;1;2;--key;k" "--key;k"
+    "--manifest;${manifest}")
+  refuse_decision("usage ${arguments}" 2 usage ${arguments})
+endforeach()
+review("no file" 2 --approve all --manifest "${manifest}" ${who})
+cp_json_assert_eq("${out}" "usage" "no file" error reason)
+
+# 11. A prepared approval has no effect.
+fresh()
+review("before" 0 amp.review.json)
+string(JSON seen GET "${out}" manifest)
+decide("approve" 1 --approve part-u1 power-stage --manifest "${seen}" ${who})
+cp_json_assert_eq("${out}" "missing" "approve" record signature)
+cp_json_assert_off("${out}" "approve" record has_effect)
+cp_json_assert_match("${out}" "NO effect" "approve" summary)
+cp_json_assert_match("${out}"
+  "^copperline review \".*my designs/amp.review.json\" --sign 1 --key <key-file>$"
+  "approve" next)
+cp_json_assert_eq("${text}" "approve" "approve" action)
+cp_json_assert_eq("${text}" "${seen}" "approve" manifest)
+foreach(i RANGE 0 1)
+  math(EXPR item "${i} + 1")
+  cp_json_assert_eq("${text}" "${item${item}}" "approve" targets ${i} digest)
+  cp_json_assert_eq("${out}" "${item${item}}" "approve" record targets ${i} digest)
+endforeach()
+review("prepared" 3 amp.review.json --require approved)
+cp_json_assert_eq("${out}" "draft" "prepared" authority)
+cp_json_assert_eq("${out}" "pending" "prepared" items 0 state)
+cp_json_assert_eq("${out}" "no_proof" "prepared" refused 0 refused_reason)
+cp_json_assert_eq("${out}" "${seen}" "prepared" manifest)
+
+# 12. A waiver keeps the result. A rejection has effect at once.
+decide("waive" 2 --waive "${worst}" --manifest "${seen}" ${who} ${why}
+  --risk "The part gets hot" --expires 2999-12-31)
+foreach(pair IN ITEMS "state|fail" "reason|above_max" "expected|4.75..5.25 V"
+    "measured|5.31 V")
+  string(REPLACE "|" ";" pair "${pair}")
+  list(GET pair 0 key)
+  list(GET pair 1 value)
+  cp_json_assert_eq("${text}" "${value}" "waive" original ${key})
+  cp_json_assert_eq("${out}" "${value}" "waive" record original ${key})
+endforeach()
+cp_json_assert_off("${out}" "waive" record has_effect)
+decide("reject" 3 --reject part-u1 ${who} ${why})
+cp_json_assert_on("${out}" "reject" record has_effect)
+cp_json_assert_eq("${out}" "not_necessary" "reject" record signature)
+review("rejected" 0 amp.review.json)
+cp_json_assert_eq("${out}" "rejected" "rejected" items 0 state)
+expect_row("rejected" "${worst}" fail above_max)
+decide("reopen" 4 --reopen part-u1 "${worst}" ${who} ${why})
+review("reopened" 0 amp.review.json)
+cp_json_assert_eq("${out}" "pending" "reopened" items 0 state)
+decide("waive revision" 5 --waive "PWR-1/nominal/bench:dc-load" --manifest
+  "${seen}" ${who} ${why} --risk "No bench" --expires revision)
+
+# 13. Refusals: nothing is written.
+set(as --manifest "${seen}" ${who})
+set(waiver ${as} ${why} --risk x)
+refuse_decision("blocked" 3 approval_blocked --approve all ${as})
+cp_json_assert_match("${out}" "${worst}" "blocked" error message)
+refuse_decision("blocked" 3 approval_blocked --approve schematic ${as})
+refuse_decision("row" 2 unknown_target --approve "${worst}" ${as})
+refuse_decision("unknown" 2 unknown_target --reject none ${who} ${why})
+refuse_decision("reopen" 2 nothing_to_reopen --reopen part-u1 ${who} ${why})
+foreach(target IN ITEMS part-u1 schematic all none "${sim}" "${polarity}")
+  refuse_decision("waive ${target}" 2 cannot_waive --waive "${target}" ${waiver}
+    --expires revision)
+endforeach()
+refuse_decision("date" 2 date_not_permitted --waive
+  "PWR-1/nominal/bench:dc-load" ${waiver} --expires 2999-12-31)
+refuse_decision("past" 2 waiver_expired --waive "${worst}" ${waiver}
+  --expires 2000-01-01)
+refuse_decision("no date" 2 invalid_expiry --waive "${worst}" ${waiver}
+  --expires tomorrow)
+refuse_decision("two times" 2 invalid_decision --approve part-u1 part-u1 ${as})
+refuse_decision("control" 2 invalid_decision --reject part-u1 --person
+  "R.\tExample" ${why})
+refuse_decision("no record" 2 unknown_record --sign 6 --key k)
+refuse_decision("signature" 2 signature_not_necessary --sign 3 --key k)
+
+# 14. The text for the person is on standard error only.
+source_files(before)
+cp_run("${work}" out err result "${CLI}" review amp.review.json --sign 2 --key k)
+source_files(after)
+cp_assert_unchanged("${before}" "${after}" "sign")
+cp_assert_eq("${result}" "7" "sign: exit")
+cp_json_assert_eq("${out}" "signing_not_available" "sign" error reason)
+foreach(line IN ITEMS "WAIVER" "Manifest:     \"${seen}\""
+    "Row:        \"${worst}\"" "Result:   \"fail\"" "Measured: \"5.31 V\""
+    "Expected: \"4.75..5.25 V\"" "Reason:   \"A test\""
+    "Risk:     \"The part gets hot\"" "Until:    \"2999-12-31\"")
+  string(FIND "${err}" "${line}" at)
+  if(at EQUAL -1)
+    cp_fail("sign: no '${line}' in: ${err}")
+  endif()
+endforeach()
+
+# 15. The race: a file changes after the report.
+file(APPEND "${work}/models/u1.lib" "* changed\n")
+refuse_decision("race" 4 stale_manifest --approve part-u1 ${as})
+cp_json_assert_match("${out}" "^copperline review \"" "race" next)
+refuse_decision("race waiver" 4 stale_manifest --waive "${worst}" ${waiver}
+  --expires revision)
+refuse_decision("race signature" 4 stale_manifest --sign 1 --key k)
+file(WRITE "${work}/amp.decisions/0009.json" "{}")
+foreach(arguments IN ITEMS "--reject;part-u1;--person;R. Example;--reason;x"
+    "--reopen;part-u1;--person;R. Example;--reason;x" "--sign;1;--key;k")
+  refuse_decision("damaged ${arguments}" 3 history_damaged ${arguments})
+endforeach()
 file(REMOVE_RECURSE "${base}")
 message(STATUS "PASS installed_review")
