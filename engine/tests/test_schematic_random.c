@@ -375,6 +375,40 @@ static size_t wires_of(unsigned part)
     return count;
 }
 
+static bool has_item(CpItemKind kind, size_t index, unsigned unit) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t count = 0U;
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        count += l->items[i].kind == kind && l->items[i].index == index
+            && (kind != CP_ITEM_UNIT || l->items[i].unit == unit) ? 1U : 0U;
+    }
+    return (bool)(count == 1U);
+}
+
+/* Each unit and each port of the sheet is on it once. */
+static bool drawn_once(size_t sheet)
+{
+    const CpSchematic *d = &harness.design;
+    const CpSchemSheet *s = &d->sheets[sheet];
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        const unsigned units = d->components[i].instance == s->first
+            ? d->parts[d->components[i].part].unit_count : 0U;
+        for (unsigned u = 1U; u <= units; ++u) {
+            if (!has_item(CP_ITEM_UNIT, i, u)) {
+                return false;
+            }
+        }
+    }
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        const size_t net = s->net_start + i;
+        if (d->nets[net].port && !has_item(CP_ITEM_PORT, net, 0U)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Each sheet obeys the rules of the layout. They come from another file than the
  * placement. */
 static bool rules_obeyed(void)
@@ -383,7 +417,8 @@ static bool rules_obeyed(void)
         if (!cp_layout_sheet(&harness.design, i, &harness.layout,
                              &harness.error)
             || !cp_layout_check(&harness.design, i, &harness.layout,
-                                &harness.error)) {
+                                &harness.error)
+            || !drawn_once(i)) {
             return false;
         }
         links += linked_parts();

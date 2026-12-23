@@ -19,7 +19,6 @@ enum {
 typedef struct {
     const CpPathSet *set;
     CpPath *path;
-    int owner;
     CpLayout *out;
     CpSchemError *error;
     CpLayoutMark first;
@@ -28,13 +27,6 @@ typedef struct {
     CpSchemBox box;
     size_t links;
 } Draw;
-
-typedef struct {
-    const CpSchemSymbolPin *pin;
-    int net;
-    bool signal;
-    bool drives;
-} Pin;
 
 static int64_t larger(int64_t a, int64_t b)
 {
@@ -62,24 +54,61 @@ static const CpSchemPart *part_of(const CpPathSet *s, size_t component)
     return &s->design->parts[s->design->components[component].part];
 }
 
-/* The pin at the index, or false if it belongs to another unit. */
-static bool take_pin(const CpPathSet *s, const CpPathUnit *u, size_t index,
-                     Pin *out)
+static CpPathPin take_pin(const CpPathSet *s, size_t component, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSchematic *d = s->design;
-    const CpSchemPart *part = part_of(s, u->component);
-    out->pin = &d->symbol_pins[part->symbol_pin_start + index];
-    if (out->pin->unit != 0U && out->pin->unit != u->unit) {
-        return false;
-    }
-    const int graph = cp_schem_graph_pin(d, u->component,
-        d->record_pins[out->pin->record].number);
+    const CpSchemPart *part = part_of(s, component);
+    CpPathPin out;
+    out.pin = &d->symbol_pins[part->symbol_pin_start + index];
+    const int graph = cp_schem_graph_pin(d, component,
+        d->record_pins[out.pin->record].number);
     const int net = graph < 0 ? CP_SCHEM_NONE : d->graph.pins[graph].net_index;
-    out->net = net < 0 ? CP_SCHEM_NONE
+    out.net = net < 0 ? CP_SCHEM_NONE
         : cp_schem_local_net(d, &d->sheets[s->sheet], (size_t)net);
-    out->signal = (bool)(out->net >= 0 && !s->rails[net]);
-    out->drives = drives(out->pin->type);
-    return true;
+    out.signal = (bool)(out.net >= 0 && !s->rails[net]);
+    out.drives = drives(out.pin->type);
+    return out;
+}
+
+static void find_driven(CpPathSet *s, size_t component)
+{
+    const size_t count = part_of(s, component)->symbol_pin_count;
+    for (size_t i = 0U; i < count; ++i) {
+        const CpPathPin pin = take_pin(s, component, i);
+        if (pin.net >= 0 && pin.drives) {
+            s->driven[pin.net] = true;
+        }
+    }
+}
+
+void cp_path_start(CpPathSet *set)
+{
+    const CpSchematic *d = set->design;
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        if (d->components[i].instance == d->sheets[set->sheet].first) {
+            find_driven(set, i);
+        }
+    }
+}
+
+void cp_path_add_unit(CpPathSet *set, size_t component, unsigned unit)
+{
+    const size_t count = part_of(set, component)->symbol_pin_count;
+    if (set->unit_count >= sizeof set->units / sizeof set->units[0]
+        || count > sizeof set->pins / sizeof set->pins[0] - set->pin_count) {
+        return;
+    }
+    CpPathUnit own = {component, unit, false, set->pin_count, 0U};
+    for (size_t i = 0U; i < count; ++i) {
+        const CpPathPin pin = take_pin(set, component, i);
+        if (pin.pin->unit == 0U || pin.pin->unit == unit) {
+            set->pins[own.first + own.count] = pin;
+            own.count++;
+        }
+    }
+    set->pin_count += own.count;
+    set->units[set->unit_count] = own;
+    set->unit_count++;
 }
 
 /* True if the unit gives this net at the right side, or takes it at the left
@@ -87,12 +116,11 @@ static bool take_pin(const CpPathSet *s, const CpPathUnit *u, size_t index,
 static bool has_side(const CpPathSet *s, const CpPathUnit *u, int net,
                      bool gives)
 {
-    const size_t count = part_of(s, u->component)->symbol_pin_count;
     const unsigned angle = gives ? (unsigned)ANGLE_LEFT : (unsigned)ANGLE_RIGHT;
-    for (size_t i = 0U; i < count; ++i) {
-        Pin pin;
-        if (take_pin(s, u, i, &pin) && pin.signal && pin.net == net
-            && pin.drives == gives && pin.pin->angle == angle) {
+    for (size_t i = 0U; i < u->count; ++i) {
+        const CpPathPin *pin = &s->pins[u->first + i];
+        if (pin->net == net && pin->signal && pin->drives == gives
+            && pin->pin->angle == angle) {
             return true;
         }
     }
@@ -104,17 +132,49 @@ static bool has_side(const CpPathSet *s, const CpPathUnit *u, int net,
 static int next_net(const CpPathSet *s, const CpPathUnit *u, bool gives,
                     size_t *index)
 {
-    const size_t count = part_of(s, u->component)->symbol_pin_count;
-    while (*index < count) {
-        Pin pin;
-        const bool own = take_pin(s, u, *index, &pin);
+    while (*index < u->count) {
+        const CpPathPin *pin = &s->pins[u->first + *index];
         *index += 1U;
-        if (own && pin.signal && has_side(s, u, pin.net, gives)
-            && (gives || !has_side(s, u, pin.net, true))) {
-            return pin.net;
+        if (pin->signal && pin->drives == gives
+            && has_side(s, u, pin->net, gives)
+            && (gives || !has_side(s, u, pin->net, true))) {
+            return pin->net;
         }
     }
     return CP_SCHEM_NONE;
+}
+
+static bool takes(const CpPathSet *s, const CpPathUnit *u, int net)
+{
+    return (bool)(has_side(s, u, net, false) && !has_side(s, u, net, true));
+}
+
+/* True if the unit takes a net of a part of this set. */
+static bool takes_from(const CpPathSet *s, const CpPathUnit *u,
+                       const CpBankSet *bank, size_t owner)
+{
+    size_t i = 0U;
+    while (i < bank->part_count
+           && !(bank->parts[i].set == owner
+                && (takes(s, u, bank->parts[i].nets[0])
+                    || takes(s, u, bank->parts[i].nets[1])))) {
+        i++;
+    }
+    return (bool)(i < bank->part_count);
+}
+
+void cp_path_mark_feedback(const CpPathSet *set, CpBankSet *bank)
+{
+    for (size_t i = 0U; i < bank->part_count; ++i) {
+        const CpBankPart *part = &bank->parts[i];
+        const bool driven = (bool)(part->nets[0] >= 0
+                                   && set->driven[part->nets[0]]);
+        for (size_t k = 0U; k < set->unit_count && driven; ++k) {
+            bank->late[i] = (bool)(bank->late[i]
+                || (has_side(set, &set->units[k], part->nets[0], true)
+                    && takes_from(set, &set->units[k], bank, part->set)));
+        }
+    }
 }
 
 /* Search */
@@ -160,12 +220,16 @@ static bool find_stage(const CpPathSet *s, int net, bool gives,
     return false;
 }
 
+/* A bank that starts at an output of the same unit is its feedback, for example
+ * the resistors that set the gain. It comes after the unit. */
 static bool before_unit(const CpPathSet *s, size_t unit, CpPathStage *out)
 {
+    const CpPathUnit *u = &s->units[unit];
     size_t index = 0U;
-    for (int net = next_net(s, &s->units[unit], false, &index); net >= 0;
-         net = next_net(s, &s->units[unit], false, &index)) {
-        if (find_stage(s, net, true, out)) {
+    for (int net = next_net(s, u, false, &index); net >= 0;
+         net = next_net(s, u, false, &index)) {
+        if (find_stage(s, net, true, out)
+            && (!out->bank || !has_side(s, u, entry_of(s, out->at), true))) {
             return true;
         }
     }
@@ -354,7 +418,7 @@ typedef struct {
     bool blocked;
 } Sides;
 
-static void add_side(Sides *sides, const Pin *pin, int net, int64_t sign) // NOLINT(bugprone-easily-swappable-parameters)
+static void add_side(Sides *sides, const CpPathPin *pin, int net, int64_t sign) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const unsigned angle = pin->pin->angle;
     if (angle != (unsigned)ANGLE_RIGHT && angle != (unsigned)ANGLE_LEFT) {
@@ -374,13 +438,9 @@ static void add_side(Sides *sides, const Pin *pin, int net, int64_t sign) // NOL
 static bool loop_is_free(const CpPathSet *s, const CpPathUnit *u, int net,
                          int64_t sign)
 {
-    const size_t count = part_of(s, u->component)->symbol_pin_count;
     Sides sides = {{INT64_MIN, INT64_MIN}, {INT64_MIN, INT64_MIN}, 0U, false};
-    for (size_t i = 0U; i < count; ++i) {
-        Pin pin;
-        if (take_pin(s, u, i, &pin)) {
-            add_side(&sides, &pin, net, sign);
-        }
+    for (size_t i = 0U; i < u->count; ++i) {
+        add_side(&sides, &s->pins[u->first + i], net, sign);
     }
     return (bool)(!sides.blocked && sides.count == 2U
                   && sides.own[0] > sides.others[0]
@@ -446,13 +506,34 @@ static bool put_feedback(Draw *w, const CpPathUnit *u)
 
 /* Stages */
 
-static bool put_stage(Draw *w, const CpPathStage *stage)
+/* The net has a port that no other path has. */
+static bool port_is_free(const Draw *w, size_t net)
+{
+    const CpSchemLocalNet *local = &w->set->design->nets[net];
+    const int owner = w->set->ports[net];
+    return (bool)(local->port && !w->set->rails[local->net]
+                  && (owner == 0 || owner == w->path->id));
+}
+
+/* The input net of a bank at the right end goes through the bank to its port,
+ * for example the output of an amplifier before the resistors of its gain. */
+static bool goes_through(const Draw *w)
+{
+    const CpPathStage *last = &w->path->stages[w->path->count - 1U];
+    return (bool)(last->bank && last->link >= 0
+                  && port_is_free(w, (size_t)last->link));
+}
+
+static bool put_stage(Draw *w, size_t index)
 {
     const CpPathSet *s = w->set;
+    const CpPathStage *stage = &w->path->stages[index];
     CpSchemBox area = {0, 0, 0, 0};
     if (stage->bank) {
-        return cp_bank_draw(s->bank, &s->ranges[stage->at], s->design, w->out,
-                            &area);
+        CpBankRange range = s->ranges[stage->at];
+        range.through = (bool)(index + 1U == w->path->count
+                               && goes_through(w));
+        return cp_bank_draw(s->bank, &range, s->design, w->out, &area);
     }
     const CpPathUnit *u = &s->units[stage->at];
     CpLayoutItem item;
@@ -495,31 +576,50 @@ static bool put_joint(Draw *w, size_t index, const CpLayoutMark *previous)
 
 /* Ports */
 
-/* A unit takes a signal at the left end and gives it at the right end. */
-static bool right_direction(const Draw *w, const CpLayoutLabel *label,
-                            size_t side)
+/* A signal comes in at the left end, so no output on the sheet gives it. It goes
+ * out at the right end: from an output of the unit, from below a part of the
+ * bank, or through the bank. */
+static bool right_direction(const Draw *w, int net, size_t side) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpLayoutItem *item = &w->out->items[label->owner.item];
-    const CpPathUnit u = {item->index, item->unit, true};
-    const bool gives = has_side(w->set, &u, (int)label->net, true);
-    const size_t last = side == (size_t)SIDE_LEFT ? 0U : w->path->count - 1U;
-    return (bool)(w->path->stages[last].bank
-                  || gives == (side == (size_t)SIDE_RIGHT));
+    const CpPathSet *s = w->set;
+    const CpPathStage *last = &w->path->stages[w->path->count - 1U];
+    if (side == (size_t)SIDE_LEFT) {
+        return !s->driven[net];
+    }
+    return last->bank
+        ? (bool)(net == last->link
+                 || cp_bank_gives(s->bank, &s->ranges[last->at], net))
+        : has_side(s, &s->units[last->at], net, true);
 }
 
-static bool put_port(Draw *w, size_t index, size_t side) // NOLINT(bugprone-easily-swappable-parameters)
+/* True if this label at the end of the path gets a port. */
+static bool takes_port(const Draw *w, size_t index, size_t side) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpLayout *l = w->out;
+    const CpLayoutLabel *label = &l->labels[index];
+    const unsigned angle = side == (size_t)SIDE_LEFT ? (unsigned)ANGLE_LEFT
+                                                     : (unsigned)ANGLE_RIGHT;
+    if (label->port || label->angle != angle || !port_is_free(w, label->net)
+        || !right_direction(w, (int)label->net, side)) {
+        return false;
+    }
+    for (size_t i = w->first.label; i < l->label_count; ++i) {
+        if (l->labels[i].port && l->labels[i].net == label->net) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool put_port(Draw *w, size_t index, int64_t x) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpLayout *l = w->out;
     const CpLayoutLabel label = l->labels[index];
-    const int64_t need = up(cp_layout_text_width(
-        w->set->design->nets[label.net].name));
-    int64_t *lead = &w->path->lead[side];
-    *lead = larger(*lead, need);
     CpLayoutItem item;
     cp_zero_bytes(&item, sizeof item);
     item.kind = CP_ITEM_PORT;
     item.index = label.net;
-    item.x = side == (size_t)SIDE_LEFT ? label.x - *lead : label.x + *lead;
+    item.x = x;
     item.y = label.y;
     size_t at = 0U;
     const CpSchemBox line = {item.x, item.y, label.x, label.y};
@@ -534,27 +634,39 @@ static bool put_port(Draw *w, size_t index, size_t side) // NOLINT(bugprone-easi
                   && cp_layout_add_label(l, &port));
 }
 
-/* A port for each free signal at one end of the path. */
+/* A port for each free signal at one end of the path. All ports of one end are
+ * below each other, so the longest name gives the distance. */
 static bool put_ports(Draw *w, size_t side, size_t from, size_t to) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpSchematic *d = w->set->design;
-    const unsigned angle = side == (size_t)SIDE_LEFT ? (unsigned)ANGLE_LEFT
-                                                     : (unsigned)ANGLE_RIGHT;
+    const CpLayout *l = w->out;
+    const bool left = (bool)(side == (size_t)SIDE_LEFT);
+    const int64_t origin = l->items[left ? w->first.item : w->start.item].x;
+    int64_t *lead = &w->path->lead[side];
     for (size_t i = from; i < to; ++i) {
-        const CpLayoutLabel *label = &w->out->labels[i];
-        const int owner = w->set->ports[label->net];
-        bool taken = (bool)(owner != 0 && owner != w->owner);
-        for (size_t k = w->first.label; k < w->out->label_count; ++k) {
-            taken = (bool)(taken || (w->out->labels[k].port
-                                     && w->out->labels[k].net == label->net));
+        const CpLayoutLabel *label = &l->labels[i];
+        const int64_t own = left ? origin - label->x : label->x - origin;
+        if (takes_port(w, i, side)) {
+            *lead = larger(*lead, own + up(cp_layout_text_width(
+                w->set->design->nets[label->net].name)));
         }
-        if (!taken && label->angle == angle && d->nets[label->net].port
-            && !w->set->rails[d->nets[label->net].net]
-            && right_direction(w, label, side) && !put_port(w, i, side)) {
+    }
+    const int64_t x = left ? origin - *lead : origin + *lead;
+    for (size_t i = from; i < to; ++i) {
+        if (takes_port(w, i, side) && !put_port(w, i, x)) {
             return false;
         }
     }
     return true;
+}
+
+/* The name of a net that goes through the last bank is before the bank. */
+static void remove_second_name(const Draw *w)
+{
+    const size_t index = find_label(w->out, w->start.label, w->out->label_count,
+        w->path->stages[w->path->count - 1U].link, (unsigned)ANGLE_RIGHT);
+    if (index < w->out->label_count) {
+        remove_label(w->out, index);
+    }
 }
 
 /* Path */
@@ -564,7 +676,7 @@ static bool put_stages(Draw *w)
     CpLayoutMark previous = w->first;
     for (size_t i = 0U; i < w->path->count; ++i) {
         w->start = cp_layout_mark(w->out);
-        if (!put_stage(w, &w->path->stages[i])
+        if (!put_stage(w, i)
             || (i > 0U && !put_joint(w, i, &previous))) {
             return false;
         }
@@ -581,11 +693,15 @@ static bool put_path(Draw *w)
     if (!put_stages(w)) {
         return false;
     }
+    const bool through = goes_through(w);
     const size_t from = w->start.label;
     const size_t to = w->out->label_count;
     if (!put_ports(w, (size_t)SIDE_LEFT, w->first.label, w->first_end.label)
         || !put_ports(w, (size_t)SIDE_RIGHT, from, to)) {
         return false;
+    }
+    if (through) {
+        remove_second_name(w);
     }
     w->box = area_of(w, &w->first);
     return true;
@@ -629,7 +745,6 @@ static bool try_path(CpPathSet *s, CpPath *path)
     cp_zero_bytes(&w, sizeof w);
     w.set = s;
     w.path = path;
-    w.owner = (int)s->path_count + 1;
     w.out = &s->trial;
     w.error = &error;
     cp_layout_start(w.out, (size_t)CP_LAYOUT_PAPERS - 1U);
@@ -640,7 +755,7 @@ static bool try_path(CpPathSet *s, CpPath *path)
     path->signature = sign_path(s, path);
     for (size_t i = 0U; i < w.out->label_count; ++i) {
         if (w.out->labels[i].port) {
-            s->ports[w.out->labels[i].net] = w.owner;
+            s->ports[w.out->labels[i].net] = path->id;
         }
     }
     return true;
@@ -654,6 +769,7 @@ static void start_at(CpPathSet *s, const CpPathStage *stage)
     CpPath *path = &s->paths[s->path_count];
     for (size_t limit = s->max_stages; limit > 0U; limit /= 2U) {
         extend(s, path, stage, limit);
+        path->id = (int)s->path_count + 1;
         if (try_path(s, path)) {
             s->path_count++;
             return;
@@ -664,10 +780,15 @@ static void start_at(CpPathSet *s, const CpPathStage *stage)
     }
 }
 
+static bool equal_paths(const CpPath *a, const CpPath *b)
+{
+    return (bool)(a->signature == b->signature && a->count == b->count);
+}
+
 /* Give both paths the longer wires and the space of the higher one. */
 static void match_paths(CpPath *a, CpPath *b)
 {
-    if (a->signature != b->signature || a->count != b->count) {
+    if (!equal_paths(a, b)) {
         return;
     }
     for (size_t i = 0U; i < a->count; ++i) {
@@ -682,6 +803,28 @@ static void match_paths(CpPath *a, CpPath *b)
     a->box.bottom = larger(a->box.bottom, b->box.bottom);
     b->box.top = a->box.top;
     b->box.bottom = a->box.bottom;
+}
+
+static void move_path(CpPathSet *s, size_t from, size_t to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpPath moved = s->paths[from];
+    for (size_t i = from; i > to; --i) {
+        s->paths[i] = s->paths[i - 1U];
+    }
+    s->paths[to] = moved;
+}
+
+/* Move the paths that are equal to the first one behind it. Return their end. */
+static size_t gather(CpPathSet *s, size_t first)
+{
+    size_t next = first + 1U;
+    for (size_t i = next; i < s->path_count; ++i) {
+        if (equal_paths(&s->paths[first], &s->paths[i])) {
+            move_path(s, i, next);
+            next++;
+        }
+    }
+    return next;
 }
 
 void cp_path_find(CpPathSet *set)
@@ -709,6 +852,9 @@ void cp_path_find(CpPathSet *set)
         match_paths(&set->paths[at / set->path_count],
                     &set->paths[at % set->path_count]);
     }
+    for (size_t i = 0U; i < set->path_count; i = gather(set, i)) {
+        /* Each turn takes at least one path. */
+    }
 }
 
 size_t cp_path_rows(const CpPathSet *set, size_t first)
@@ -716,9 +862,7 @@ size_t cp_path_rows(const CpPathSet *set, size_t first)
     size_t count = 1U;
     while (first + count < set->path_count
            && count < (size_t)CP_PATH_MAX_ROWS
-           && set->paths[first + count].signature
-                  == set->paths[first].signature
-           && set->paths[first + count].count == set->paths[first].count) {
+           && equal_paths(&set->paths[first], &set->paths[first + count])) {
         count++;
     }
     return count;
@@ -741,7 +885,6 @@ bool cp_path_draw(const CpPathSet *set, size_t first, size_t count,
         cp_zero_bytes(&w, sizeof w);
         w.set = set;
         w.path = &path;
-        w.owner = (int)(first + i) + 1;
         w.out = layout;
         w.error = &error;
         if (!put_path(&w)) {

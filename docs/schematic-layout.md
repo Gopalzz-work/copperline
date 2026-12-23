@@ -52,11 +52,13 @@ A path has at most eight stages. A stage is a bank, such as a filter, or a unit 
 
 | Element | Rule |
 | --- | --- |
-| Direction | A unit gives a signal at an output pin at its right side: `output`, `tri_state`, `open_collector` or `open_emitter`. It takes a signal at another pin at its left side. The signal comes into a bank at the upper end of its first column. |
-| Port | A port of the sheet is at the left end of the path that takes its net, or at the right end of the path that gives it. The other ports are in the section `Interface`. |
+| Direction | A unit gives a signal at an output pin at its right side: `output`, `tri_state`, `open_collector` or `open_emitter`. It takes a signal at another pin at its left side. The signal comes into a bank at the upper end of its first column, and it goes out below a part. |
+| Gain | A bank that starts at the output of a unit and goes back to an input of the same unit comes after the unit. If such a bank has an input signal too, the column of the input is first, and the bank comes before the unit. |
+| Port | A port is at the left end of the path if the first stage takes its net and no output on the sheet gives it. A port is at the right end if the last stage gives its net. If the last stage is a bank, the net before the bank can go through it to a port. All other ports are in the section `Interface`, for example the port of a net between two stages, or a second input of a bank. |
 | Feedback | If the output net of a unit goes back to the lowest or the highest pin at its left side, a wire goes around the body. Another feedback has a label. |
 | Branch | If more than one stage takes a net, the first one is in the path. The other ones have a label with the same name. |
-| Supply pins | If all signal units of a device are in paths, its other units are in the section `Supply pins and bypass`. |
+| Supply pins | If all signal units of a device are in paths, its other units are in the section `Supply pins and bypass`. Without other units, the heading is `Supply bypass`. |
+| Equal paths | Equal paths come one after the other, also if the circuit has another path between them. A column has at most four. |
 | Group of the plan | A path does not go from one group to another. |
 
 Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries paths with at most three stages, then with one stage, and then no paths.
@@ -97,5 +99,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 | Test | Evidence |
 | --- | --- |
 | `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
+| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, equal channels, groups, the paper limits, and each unit and port drawn once |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.8: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

@@ -33,10 +33,13 @@ typedef struct {
     int64_t right;
 } CpBankColumn;
 
+/* late is true for a part that does not start a bank if another part can, for
+ * example a feedback part. The caller sets it after cp_bank_join. */
 typedef struct {
     size_t sheet;
     CpBankPart parts[CP_CIRCUIT_MAX_COMPONENTS];
     size_t part_count;
+    bool late[CP_CIRCUIT_MAX_COMPONENTS];
     size_t order[CP_CIRCUIT_MAX_COMPONENTS];
     CpBankColumn columns[CP_CIRCUIT_MAX_COMPONENTS];
     size_t column_count;
@@ -45,7 +48,8 @@ typedef struct {
 /* The columns from first are one bank. equal is true for a row of single equal
  * columns. shape is that of the first column, and signature that of the bank.
  * entry puts the label of the upper net of the first column at the left side,
- * where the signal comes in. */
+ * where the signal comes in. through gives this net a label at the right side
+ * too, where it goes out again. */
 typedef struct {
     size_t first;
     size_t count;
@@ -53,6 +57,7 @@ typedef struct {
     uint64_t shape;
     bool equal;
     bool entry;
+    bool through;
 } CpBankRange;
 
 /* True for a part with one unit and two pins with different nets. */
@@ -79,6 +84,9 @@ int cp_bank_entry(const CpBankSet *set, const CpBankRange *range,
                   const CpSchematic *design, const bool *rails);
 /* True if the bank has this net. */
 bool cp_bank_has(const CpBankSet *set, const CpBankRange *range, int net);
+/* True if this net is below a part of the bank, so the signal comes out there.
+ * A net that is only at upper ends goes in. */
+bool cp_bank_gives(const CpBankSet *set, const CpBankRange *range, int net);
 /* Find the space for the texts of each column. Equal banks get equal space, so
  * that all channels have the same drawing. */
 void cp_bank_measure(CpBankSet *set, const CpBankRange *ranges, size_t count,

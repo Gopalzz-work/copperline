@@ -286,7 +286,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session \
-  unit_schematic unit_schematic_read unit_schematic_random unit_schematic_layout \
+  unit_schematic unit_schematic_read unit_schematic_random unit_schematic_layout unit_schematic_path \
   installed_schematic installed_schematic_review \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail \

@@ -417,7 +417,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout relayout)
+      schematic-layout schematic-path relayout)
     string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
     add_executable(copperline-${_schematic_test}-tests
       engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
@@ -503,7 +503,7 @@ if(BUILD_TESTING)
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout relayout)
+      schematic-layout schematic-path relayout)
     string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)

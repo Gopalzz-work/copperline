@@ -27,6 +27,7 @@ typedef struct {
     int64_t top[MAX_ROWS];
     int64_t x[MAX_BANK_COLUMNS];
     bool entry;
+    bool through;
     CpSchemBox area;
 } Bank;
 
@@ -129,6 +130,7 @@ void cp_bank_join(CpBankSet *set, const CpSchematic *design, const bool *rails)
     for (size_t i = 0U; i < set->part_count; ++i) {
         set->parts[i].set = i;
         set->parts[i].used = false;
+        set->late[i] = false;
     }
     for (size_t i = 1U; i < set->part_count; ++i) {
         join_part(set, design, rails, i);
@@ -247,6 +249,32 @@ static size_t align(const CpBankSet *set, const CpBankColumn *left,
     return best;
 }
 
+static void move_column(CpBankSet *set, size_t from, size_t to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpBankColumn moved = set->columns[from];
+    for (size_t i = from; i > to; --i) {
+        set->columns[i] = set->columns[i - 1U];
+    }
+    set->columns[to] = moved;
+}
+
+static bool is_late(const CpBankSet *set, size_t column)
+{
+    return set->late[set->order[set->columns[column].first]];
+}
+
+/* A feedback part does not start the set if another column can. */
+static void find_first(CpBankSet *set, size_t first)
+{
+    size_t at = first;
+    while (at < set->column_count && is_late(set, at)) {
+        at++;
+    }
+    if (at < set->column_count) {
+        move_column(set, at, first);
+    }
+}
+
 /* The next column of a set is the one with the most links to the last one. */
 static void order_set(CpBankSet *set, size_t first)
 {
@@ -259,12 +287,8 @@ static void order_set(CpBankSet *set, size_t first)
             best = links > most ? i : best;
             most = links > most ? links : most;
         }
-        CpBankColumn chosen = set->columns[best];
-        for (size_t i = best; i > at; --i) {
-            set->columns[i] = set->columns[i - 1U];
-        }
-        (void)align(set, &set->columns[at - 1U], &chosen);
-        set->columns[at] = chosen;
+        move_column(set, best, at);
+        (void)align(set, &set->columns[at - 1U], &set->columns[at]);
     }
 }
 
@@ -279,6 +303,7 @@ static void make_columns(CpBankSet *set, const CpSchematic *d,
         }
         make_column(set, d, rails, start, used);
     }
+    find_first(set, first);
     order_set(set, first);
 }
 
@@ -366,7 +391,7 @@ CpBankRange cp_bank_whole(const CpBankSet *set, const CpSchematic *design,
                           const bool *rails, size_t column)
 {
     CpBankRange range = {column, cp_bank_set_size(set, column), 0U, 0U, false,
-                         true};
+                         true, false};
     if (range.count > (size_t)MAX_BANK_COLUMNS) {
         range.count = 0U;
     }
@@ -380,11 +405,7 @@ int cp_bank_entry(const CpBankSet *set, const CpBankRange *range,
     if (range->count == 0U) {
         return CP_SCHEM_NONE;
     }
-    const CpBankColumn *first = &set->columns[range->first];
-    const int net = node_net(set, first, 0U);
-    if (range->count > 1U && row_net(set, first + 1, first->row) == net) {
-        return CP_SCHEM_NONE;
-    }
+    const int net = node_net(set, &set->columns[range->first], 0U);
     return is_signal(design, rails, net) ? net : CP_SCHEM_NONE;
 }
 
@@ -408,11 +429,32 @@ bool cp_bank_has(const CpBankSet *set, const CpBankRange *range, int net)
     return (bool)(net >= 0 && c < range->count);
 }
 
+/* True if the net is below a part of the column. */
+static bool column_gives(const CpBankSet *set, const CpBankColumn *column,
+                         int net)
+{
+    size_t i = 1U;
+    while (i <= column->count && node_net(set, column, i) != net) {
+        i++;
+    }
+    return (bool)(i <= column->count);
+}
+
+bool cp_bank_gives(const CpBankSet *set, const CpBankRange *range, int net)
+{
+    size_t c = 0U;
+    while (c < range->count
+           && !column_gives(set, &set->columns[range->first + c], net)) {
+        c++;
+    }
+    return (bool)(net >= 0 && c < range->count);
+}
+
 CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
                          const bool *rails, size_t column)
 {
     CpBankRange range = {column, cp_bank_set_size(set, column), 0U, 0U, false,
-                         false};
+                         false, false};
     const CpBankColumn *first = &set->columns[column];
     if (alone(set, column) && shares_supply(set, first, design, rails)) {
         const uint64_t shape = shape_of(set, first, design, rails, true);
@@ -515,8 +557,26 @@ static bool linked_left(const Bank *b, size_t column, size_t node) // NOLINT(bug
 /* The label of this node is at the left side. */
 static bool at_left(const Bank *b, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    return (bool)(b->entry && column == 0U && node == 0U
-                  && !linked(b, column, node));
+    return (bool)(b->entry && column == 0U && node == 0U);
+}
+
+/* The wires from column to column join this node to the label at the left. */
+static bool on_entry(const Bank *b, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int row = b->columns[column].row + (int)node;
+    bool joined = (bool)(b->entry && row == b->columns[0].row);
+    for (size_t c = 0U; c < column && joined; ++c) {
+        joined = linked(b, c, (size_t)(row - b->columns[c].row));
+    }
+    return joined;
+}
+
+/* The label of this node is at the right side. A net with a label at the left
+ * does not need another one, but a net that goes through the bank does. */
+static bool at_right(const Bank *b, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(!linked(b, column, node)
+                  && (b->through || !on_entry(b, column, node)));
 }
 
 /* The width to the right of the axis of a column. */
@@ -534,7 +594,7 @@ static int64_t right_side(const Bank *b, size_t column) // NOLINT(bugprone-easil
     }
     for (size_t i = 0U; i <= own->count; ++i) {
         int net = node_net(b->set, own, i);
-        if (net >= 0 && !linked(b, column, i) && !at_left(b, column, i)) {
+        if (net >= 0 && at_right(b, column, i)) {
             width = larger(width, LINE_STEP
                 + cp_layout_text_width(d->nets[net].name));
         }
@@ -571,6 +631,7 @@ static void start_bank(Bank *b, const CpBankSet *set, const CpBankRange *range,
     b->columns = &set->columns[range->first];
     b->count = range->count;
     b->entry = range->entry;
+    b->through = range->through;
     b->design = design;
 }
 
@@ -661,6 +722,8 @@ typedef struct {
     size_t count;
     bool above;
     bool below;
+    /* Wires to both sides start at the upper end. */
+    bool dot;
 } Node;
 
 static bool put_line(Bank *b, const Node *n, unsigned part,
@@ -673,7 +736,7 @@ static bool put_line(Bank *b, const Node *n, unsigned part,
     return cp_layout_add_wire(b->layout, &wire);
 }
 
-/* The wires on the axis, with a junction where a side wire meets two others. */
+/* The wires on the axis, with a junction where three wires meet. */
 static bool put_axis(Bank *b, const Node *n)
 {
     for (size_t i = 0U; i + 1U < n->count; ++i) {
@@ -682,7 +745,7 @@ static bool put_axis(Bank *b, const Node *n)
             return false;
         }
     }
-    for (size_t i = 1U; i + 1U < n->count; ++i) {
+    for (size_t i = n->dot ? 0U : 1U; i + 1U < n->count; ++i) {
         CpLayoutPoint dot = {n->owner, n->x, n->ends[i]};
         dot.owner.part = (unsigned)i;
         if (!cp_layout_add_junction(b->layout, &dot)) {
@@ -724,26 +787,33 @@ static void start_node(const Bank *b, size_t column, size_t node, Node *n) // NO
     n->owner.pin = part_at(b->set, own, index)->pins[end];
 }
 
-static bool put_side(Bank *b, const Node *n, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
+/* A short wire to one side with the label of the node. */
+static bool put_end(Bank *b, const Node *n, int net, int64_t y, bool left) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpBankColumn *own = &b->columns[column];
-    int64_t y = side_line(b, row_of(b, own, node), column);
-    const bool link = linked(b, column, node);
-    const bool left = at_left(b, column, node);
     const int64_t end = n->x + (left ? -(int64_t)LINE_STEP : (int64_t)LINE_STEP);
-    const CpSchemBox line = {n->x, y, link ? b->x[column + 1U] : end, y};
-    if (!put_line(b, n, 3U, &line)) {
-        return false;
-    }
-    if (link) {
-        return true;
-    }
-    const CpLayoutLabel label = {n->owner,
-        (size_t)node_net(b->set, own, node), line.right, y, left ? 180U : 0U,
-        false};
+    const CpSchemBox line = {n->x, y, end, y};
+    CpLayoutLabel label = {n->owner, (size_t)net, end, y, left ? 180U : 0U,
+                           false};
+    label.owner.part = left ? 1U : 0U;
     const CpSchemBox box = cp_layout_label_box(b->design, &label);
     cover(b, &box);
-    return cp_layout_add_label(b->layout, &label);
+    return (bool)(put_line(b, n, left ? 4U : 3U, &line)
+                  && cp_layout_add_label(b->layout, &label));
+}
+
+static bool put_sides(Bank *b, const Node *n, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpBankColumn *own = &b->columns[column];
+    const int net = node_net(b->set, own, node);
+    const int64_t y = side_line(b, row_of(b, own, node), column);
+    if (at_left(b, column, node) && !put_end(b, n, net, y, true)) {
+        return false;
+    }
+    if (linked(b, column, node)) {
+        const CpSchemBox line = {n->x, y, b->x[column + 1U], y};
+        return put_line(b, n, 3U, &line);
+    }
+    return at_right(b, column, node) ? put_end(b, n, net, y, false) : true;
 }
 
 static bool put_open(const Bank *b, const Node *n, size_t column, size_t node) // NOLINT(bugprone-easily-swappable-parameters)
@@ -767,18 +837,25 @@ static bool put_node(Bank *b, size_t column, size_t node) // NOLINT(bugprone-eas
     }
     const int64_t right = side_line(b, row_of(b, own, node), column);
     const int64_t left = side_line(b, row_of(b, own, node), column + 1U);
-    const bool both = linked_left(b, column, node);
+    const bool comes = linked_left(b, column, node);
+    const bool goes = (bool)(linked(b, column, node)
+                             || at_right(b, column, node)
+                             || at_left(b, column, node));
     if (n.above) {
         n.ends[n.count++] = pin_place(b, own, node - 1U, 1U);
     }
-    n.ends[n.count++] = both && left < right ? left : right;
-    if (both) {
-        n.ends[n.count++] = left < right ? right : left;
+    if (comes) {
+        n.ends[n.count++] = goes && right < left ? right : left;
     }
+    if (goes) {
+        n.ends[n.count++] = comes && right < left ? left : right;
+    }
+    n.dot = (bool)(at_left(b, column, node)
+                   && (linked(b, column, node) || at_right(b, column, node)));
     if (n.below) {
         n.ends[n.count++] = pin_place(b, own, node, 0U);
     }
-    return (bool)(put_axis(b, &n) && put_side(b, &n, column, node));
+    return (bool)(put_axis(b, &n) && put_sides(b, &n, column, node));
 }
 
 static bool put_column(Bank *b, size_t column)

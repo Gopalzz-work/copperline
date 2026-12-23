@@ -63,6 +63,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_schematic_read
   unit_schematic_random
   unit_schematic_layout
+  unit_schematic_path
   installed_schematic
   installed_schematic_review
   unit_relayout

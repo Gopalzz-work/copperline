@@ -287,8 +287,8 @@ static bool put_units(Detail *t, size_t component)
     return true;
 }
 
-/* Load the free parts of the members into columns. */
-static void load_banks(Detail *t)
+/* Load the free parts of the members and find their sets. */
+static void load_parts(Detail *t)
 {
     CpBankSet *set = &t->bank;
     set->part_count = 0U;
@@ -302,13 +302,13 @@ static void load_banks(Detail *t)
         }
     }
     cp_bank_join(set, t->design, t->rails);
-    cp_bank_columns(set, t->design, t->rails);
 }
 
 static bool put_banks(Detail *t)
 {
     CpBankSet *set = &t->bank;
-    load_banks(t);
+    load_parts(t);
+    cp_bank_columns(set, t->design, t->rails);
     size_t count = 0U;
     for (size_t column = 0U; column < set->column_count;
          column += t->ranges[count - 1U].count) {
@@ -349,35 +349,32 @@ static void add_range(Detail *t, size_t column)
 
 static void add_units(Detail *t, size_t component)
 {
-    CpPathSet *paths = &t->paths;
     const size_t part = t->design->components[component].part;
-    for (unsigned u = 1U; u <= t->design->parts[part].unit_count
-         && paths->unit_count < (size_t)CP_LAYOUT_MAX_ITEMS; ++u) {
-        const CpPathUnit unit = {component, u, false};
-        paths->units[paths->unit_count] = unit;
-        paths->unit_count += t->unit_done[component][u] ? 0U : 1U;
+    for (unsigned u = 1U; u <= t->design->parts[part].unit_count; ++u) {
+        if (!t->unit_done[component][u]) {
+            cp_path_add_unit(&t->paths, component, u);
+        }
     }
 }
 
 static void find_paths(Detail *t)
 {
     CpPathSet *paths = &t->paths;
-    paths->design = t->design;
-    paths->sheet = t->sheet;
-    paths->rails = t->rails;
-    paths->bank = &t->bank;
     paths->range_count = 0U;
     paths->unit_count = 0U;
-    load_banks(t);
-    for (size_t column = 0U; column < t->bank.column_count;
-         column += cp_bank_set_size(&t->bank, column)) {
-        add_range(t, column);
-    }
+    paths->pin_count = 0U;
     for (size_t i = 0U; i < t->order_count; ++i) {
         const size_t at = t->order[i];
         if (t->member[at] && !t->passive[at] && t->roles[at] == ROLE_DEVICE) {
             add_units(t, at);
         }
+    }
+    load_parts(t);
+    cp_path_mark_feedback(paths, &t->bank);
+    cp_bank_columns(&t->bank, t->design, t->rails);
+    for (size_t column = 0U; column < t->bank.column_count;
+         column += cp_bank_set_size(&t->bank, column)) {
+        add_range(t, column);
     }
     cp_bank_measure(&t->bank, paths->ranges, paths->range_count, t->design);
     cp_path_find(paths);
@@ -443,11 +440,11 @@ static bool put_units_of_role(Detail *t, Role role)
     return true;
 }
 
-/* The members of the section: paths, connectors, devices, banks, the other parts
- * and test points. */
+/* The free members of the section: connectors, devices, banks, the other parts and
+ * test points. */
 static bool put_members(Detail *t)
 {
-    return (bool)(put_paths(t) && put_units_of_role(t, ROLE_CONNECTOR)
+    return (bool)(put_units_of_role(t, ROLE_CONNECTOR)
                   && put_units_of_role(t, ROLE_DEVICE) && put_banks(t)
                   && put_units_of_role(t, ROLE_CHANNEL)
                   && put_units_of_role(t, ROLE_BYPASS)
@@ -614,7 +611,8 @@ static bool put_groups(Detail *t)
         const char *const parts[3] = {"group",
             d->graph.components[group->first].source_component_id,
             group->heading};
-        if (!put_members(t) || !end_section(t, first, parts)) {
+        if (!put_paths(t) || !put_members(t)
+            || !end_section(t, first, parts)) {
             return false;
         }
     }
@@ -637,24 +635,34 @@ static bool put_device(Detail *t, size_t device)
     return (bool)(put_members(t) && end_section(t, first, parts));
 }
 
-/* All free pins of the device are on supplies. */
+/* A part of the device is in a path, and all its free pins are on supplies. */
 static bool only_supplies(const Detail *t, size_t device)
 {
     const CpSchematic *d = t->design;
     const CpSchemPart *part = &d->parts[d->components[device].part];
-    bool some = false;
+    bool done = false;
     for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
         const CpSchemSymbolPin *pin = &d->symbol_pins[part->symbol_pin_start + i];
         const int graph = cp_schem_graph_pin(d, device,
             d->record_pins[pin->record].number);
         const int net = graph < 0 ? CP_SCHEM_NONE
                                   : d->graph.pins[graph].net_index;
-        some = (bool)(some || t->unit_done[device][pin->unit]);
+        done = (bool)(done || t->unit_done[device][pin->unit]);
         if (!t->unit_done[device][pin->unit] && net >= 0 && !t->rails[net]) {
             return false;
         }
     }
-    return some;
+    return done;
+}
+
+static bool has_free_unit(const Detail *t, size_t device)
+{
+    const size_t part = t->design->components[device].part;
+    unsigned u = 1U;
+    while (u <= t->design->parts[part].unit_count && t->unit_done[device][u]) {
+        u++;
+    }
+    return (bool)(u <= t->design->parts[part].unit_count);
 }
 
 /* The supply units of the devices in the paths come together with the bypass
@@ -669,7 +677,7 @@ static void move_supplies(Detail *t)
             continue;
         }
         t->roles[at] = ROLE_BYPASS;
-        t->supply_units = true;
+        t->supply_units = (bool)(t->supply_units || has_free_unit(t, at));
         for (size_t k = 0U; k < t->order_count; ++k) {
             const size_t other = t->order[k];
             t->owner[other] = t->owner[other] == (int)at ? CP_SCHEM_NONE
@@ -830,9 +838,14 @@ static bool put_detail(Detail *t, const CpSchematic *design, size_t sheet, // NO
     t->sheet = sheet;
     t->out = layout;
     t->error = error;
+    t->paths.design = design;
+    t->paths.sheet = sheet;
+    t->paths.rails = t->rails;
+    t->paths.bank = &t->bank;
     t->paths.max_stages = max_stages;
     cp_layout_start(layout, 0U);
     find_rails(t);
+    cp_path_start(&t->paths);
     find_order(t);
     find_roles(t);
     return (bool)(put_title(t) && put_sections(t)
