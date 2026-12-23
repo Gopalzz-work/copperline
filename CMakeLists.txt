@@ -85,6 +85,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
   engine/src/reference_math.c
   engine/src/reference_json.c
   engine/src/reference_pattern.c
@@ -290,6 +296,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
+    engine/tests/fuzz_stock.c
     engine/tests/fuzz_reference.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
@@ -386,6 +393,11 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-stock-tests engine/tests/test_stock.c)
+  target_link_libraries(copperline-stock-tests PRIVATE copperline_core)
+  set_target_properties(copperline-stock-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_executable(copperline-reference-tests engine/tests/test_reference.c)
   target_link_libraries(copperline-reference-tests PRIVATE copperline_core)
   set_target_properties(copperline-reference-tests PROPERTIES
@@ -464,6 +476,11 @@ if(BUILD_TESTING)
   add_test(NAME unit_part_library
     COMMAND $<TARGET_FILE:copperline-part-library-tests>)
   set_tests_properties(unit_part_library PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_stock
+    COMMAND $<TARGET_FILE:copperline-stock-tests>)
+  set_tests_properties(unit_stock PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_reference
@@ -675,6 +692,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_reference_review case_reference_review.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
+  copperline_add_installed_case(installed_stock case_stock.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()

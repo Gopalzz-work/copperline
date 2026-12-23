@@ -55,6 +55,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_mcp_server
   installed_mcp
   installed_mcp_session
+  unit_stock
+  installed_stock
   unit_reference
   installed_reference
   installed_reference_parts

@@ -5,7 +5,7 @@
  *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
- *   mcp-message reference-design reference-binding
+ *   mcp-message stock reference-design reference-binding
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -27,6 +27,7 @@
 #include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
 #include "../src/kicad_library.h"
+#include "fuzz_stock.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
 #include "../src/part_binding.h"
@@ -368,6 +369,11 @@ static void fuzz_mcp_message(size_t len, unsigned *sink)
     }
 }
 
+static void fuzz_stock(size_t len, unsigned *sink)
+{
+    cp_fuzz_stock(fuzz_input, len, sink);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -382,7 +388,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"klib-table", fuzz_klib_table},
         {"klib-symbol", fuzz_klib_symbol},
         {"klib-footprint", fuzz_klib_footprint},
-        {"mcp-message", fuzz_mcp_message}};
+        {"mcp-message", fuzz_mcp_message},
+        {"stock", fuzz_stock}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

@@ -82,6 +82,12 @@ sources=(
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
   engine/src/reference_math.c
   engine/src/reference_json.c
   engine/src/reference_pattern.c

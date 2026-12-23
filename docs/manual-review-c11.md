@@ -130,11 +130,31 @@ This section records the additions of ticket #24. It does not claim approval.
 - **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
 - `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
 
+## Ticket #10 inventory and evidence
+
+This section records the additions of ticket #10. It does not claim approval.
+
+| Item | Inventory after ticket #10 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 52 | 46 before ticket #10 plus 6: `engine/src/stock_time.c`, `stock_record.c`, `stock_live.c`, `stock_check.c`, `stock_report.c` and `stock_cli.c`. |
+| Headers | 42 | 38 before ticket #10 plus 4: `stock.h`, `stock_live.h`, `stock_report.h` and `stock_cli.h`. |
+| Owned static and coverage sources | 51 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON tree, JSON writer, bounded file reader and FNV-1a hash. The member checks of `part_record.c` are private, so `stock_record.c` has its own.
+- **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 688 bytes, in `cp_stock_report_write_sink` (GCC 13.3.0, `-O2` and `-O3`).
+- **Safe default:** the value 0 of the verdict, the freshness and the status is not a pass.
+- **Arithmetic:** the product of the quantities is checked before the multiplication. The calendar uses 64-bit integers and a bounded range of years.
+- **Search costs:** the search for a contradiction reads at most 512 parts for each of 128 items. For a part that contradicts, it can also read the 128 items. The search for a repeated reference makes at most 2048 x 2047 / 2 comparisons.
+- **Accepted risk:** the exit status and `ok` do not depend on `response.origin` or on `--as-of`. A caller that reads only the exit status can take synthetic, manual or old data for current stock. The report states this in `summary`, `not_checked`, `response.origin` and `as_of_source`. The tests and the authorized manual use need this behaviour. See [the exit status](stock-check.md#outcomes-and-exit-status).
+- **Time:** the only call is ISO C `time()`. The code assumes that `time_t` counts seconds after 1970-01-01, as on each supported platform.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `stock_record.c`, `stock_check.c` and `stock_report.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects in `stock_cli.c`.
+- Hosted checks and human review are pending. MSVC and macOS did not compile this code locally.
+
 ## Reference circuit additions
 
 This section records the additions of ticket #11. It does not claim approval.
 
-- **Inventory:** ten sources, `engine/src/reference_*.c`, and nine headers. They are in all static, coverage and evidence lists.
+- **Inventory:** ten sources, `engine/src/reference_*.c`, and nine headers. They are in all static, coverage and evidence lists. With ticket #10 there are 62 owned production C sources and 51 headers. The static and coverage lists have 61 sources, because `platform/win32.c` stays in the Windows MSVC job.
 - **Loops and storage:** no recursion, `goto`, dynamic allocation or variable-length array. Each loop has a fixed budget. The operation object is static and has about 6.4 MiB.
 - **Numbers:** 18-digit decimals with `int64_t` and `uint64_t`, and products in four 32-bit limbs. There is no floating point. Each operation rounds the minimum down and the maximum up. `unit_reference` compares 20,000 random products and quotients with whole numbers.
 - **Stack:** the largest new frame is 1792 bytes with `-O2` and 2592 bytes with `-O3`, in `load_main`. The deepest path has 8840 and 9608 bytes (GCC 13.3.0, `-fcallgraph-info=su`, without the C library).

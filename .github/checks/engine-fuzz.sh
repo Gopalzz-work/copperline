@@ -109,6 +109,7 @@ modes=(
   klib-symbol
   klib-footprint
   mcp-message
+  stock
   reference-design
   reference-binding
 )
