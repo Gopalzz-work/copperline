@@ -455,6 +455,13 @@ static void test_values(void)
         {"\"operating_points\":[\"nominal\"]", "\"operating_points\":[]", "invalid_value"},
         {"\"id\":\"dc\"", "\"id\":\"d c\"", "invalid_value"},
         {"\"unit\":\"mA\"}}],\"vary\"", "\"unit\":\"mA\"},\"ac\":{\"value\":1,\"unit\":\"mA\"}}],\"vary\"", "invalid_value"},
+        {"\"unit\":\"mA\"}}],\"vary\"", "\"unit\":\"mA\"},\"step\":{\"from\":{\"value\":0,\"unit\":\"mA\"},\"delay\":{\"value\":1,\"unit\":\"ms\"},\"rise\":{\"value\":1,\"unit\":\"us\"}}}],\"vary\"", "invalid_value"},
+        {",\"ac\":{\"value\":1,\"unit\":\"V\"}", ",\"step\":{\"from\":{\"value\":0,\"unit\":\"V\"},\"delay\":{\"value\":1,\"unit\":\"ms\"},\"rise\":{\"value\":1,\"unit\":\"us\"}}", "invalid_value"},
+        /* A resistor of 100n is 0.1 uohm. */
+        {"\"kind\":\"capacitor\"", "\"kind\":\"resistor\"", "wrong_kind"},
+        {"\"kind\":\"capacitor\"", "\"kind\":\"inductor\"", "wrong_kind"},
+        {"\"kind\":\"resistor\",\"tolerance_percent\":0.5", "\"kind\":\"capacitor\",\"tolerance_percent\":0.5", "wrong_kind"},
+        {"\"reference\":\"C1\"", "\"reference\":\"L1\"", "wrong_kind"},
         {"{\"schema\"", "{\"schema", "malformed_json"}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const bool good = read_changed(cases[i].from, cases[i].to);
@@ -467,6 +474,9 @@ static void test_values(void)
     check((bool)(read_changed("\"value\":100,\"unit\":\"kHz\"},\"points_per_decade\":20",
                               "\"value\":10,\"unit\":\"Hz\"},\"points_per_decade\":1")),
           "values", "exactly one step");
+    check((bool)(read_changed("\"reference\":\"C1\"", "\"reference\":\"CR1\"")
+                 && read_changed("\"reference\":\"C1\"", "\"reference\":\"C\"")),
+          "values", "only a reference such as R1 states the kind");
 }
 
 static void test_requirements(void)
@@ -507,6 +517,171 @@ static void test_requirements(void)
                      && cp_text_is(error.reason, cases[i].reason)), cases[i].to,
               error.message);
     }
+}
+
+/* Replace the value, the step and the measurement of the test rise. */
+static bool read_step_test(const char *value, const char *step, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *measure)
+{
+    static const char from[] =
+        "\"minus\":\"J1.2\",\"value\":{\"condition\":\"input\"},"
+        "\"step\":{\"from\":{\"value\":0,\"unit\":\"V\"},\"delay\":{\"value\":1,\"unit\":\"ms\"},\"rise\":{\"value\":1,\"unit\":\"us\"}}}],"
+        "\"measure\":{\"function\":\"time_to\",\"level\":{\"value\":2,\"unit\":\"V\"},\"edge\":\"rising\",\"start\":{\"value\":1,\"unit\":\"ms\"},";
+    char to[2048];
+    CpText text;
+    cp_text_init(&text, to, sizeof to);
+    cp_text_add(&text, "\"minus\":\"J1.2\",\"value\":");
+    cp_text_add(&text, value);
+    cp_text_add(&text, ",\"step\":{\"from\":");
+    cp_text_add(&text, step);
+    cp_text_add(&text, "}}],\"measure\":{\"function\":");
+    cp_text_add(&text, measure);
+    cp_text_char(&text, ',');
+    return (bool)(!text.failed && read_changed(from, to));
+}
+
+#define MS(number) "{\"value\":" number ",\"unit\":\"ms\"}"
+#define VOLT(number) "{\"value\":" number ",\"unit\":\"V\"}"
+#define INPUT "{\"condition\":\"input\"}"
+#define STEP(from, delay, rise) from ",\"delay\":" MS(delay) ",\"rise\":" MS(rise)
+#define PULSE(from, delay, rise, width) STEP(from, delay, rise) ",\"width\":" MS(width)
+#define TIME_TO(start) "\"time_to\",\"level\":" VOLT("2") ",\"edge\":\"rising\",\"start\":" MS(start)
+
+typedef struct {
+    const char *value;
+    const char *step;
+    const char *measure;
+    /* NULL for a bench without an error. */
+    const char *reason;
+} StepCase;
+
+static void check_steps(const StepCase *cases, size_t count, // NOLINT(bugprone-easily-swappable-parameters)
+                        CpMeasurement measurement)
+{
+    make_requirements();
+    set.requirements[1].measurement = measurement;
+    for (size_t i = 0U; i < count; ++i) {
+        const StepCase *c = &cases[i];
+        check(read_step_test(c->value, c->step, c->measure), c->step,
+              error.message);
+        const bool good = cp_bench_check(&bench, &set, &error);
+        check(c->reason == NULL ? good
+              : (bool)(!good && cp_text_is(error.reason, c->reason)),
+              c->step, good ? c->measure : error.message);
+    }
+}
+
+/* Regression: a supply that changes after the measured time gave a pass for
+ * each value of its condition. */
+static void test_step_time(void)
+{
+    static const StepCase times[] = {
+        {INPUT, STEP(VOLT("0"), "50", "0.001"), TIME_TO("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "9.999", "0.001"), TIME_TO("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "9.998", "0.001"), TIME_TO("1"), NULL},
+        {INPUT, STEP(VOLT("0"), "1", "9"), TIME_TO("1"), "unused_step"},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "50"), TIME_TO("1"), "unused_step"},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "8.998"), TIME_TO("1"), "unused_step"},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "8.997"), TIME_TO("1"), NULL}};
+    static const StepCase windows[] = {
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"final\"", NULL},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"final\",\"stop\":" MS("0.5"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"final\",\"stop\":" MS("1.001"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"final\",\"stop\":" MS("1.002"), NULL},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"min\",\"stop\":" MS("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"max\",\"stop\":" MS("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"average\",\"stop\":" MS("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"peak_to_peak\",\"stop\":" MS("1"), "unused_step"},
+        {INPUT, STEP(VOLT("0"), "1", "0.001"), "\"max\",\"start\":" MS("5"), NULL}};
+    check_steps(times, sizeof times / sizeof times[0], CP_MEASUREMENT_TIME);
+    check_steps(windows, sizeof windows / sizeof windows[0],
+                CP_MEASUREMENT_VOLTAGE);
+    check((bool)(!read_step_test(INPUT, STEP(VOLT("0"), "1", "0.001"),
+                                 "\"final\",\"start\":" MS("2"))
+                 && cp_text_is(error.reason, "unknown_member")), "step time",
+          "final has no start");
+}
+
+/* A condition holds in the measured time, or it is not applied. */
+static void test_step_condition(void)
+{
+    static const StepCase times[] = {
+        {VOLT("0"), STEP(INPUT, "1", "0.001"), TIME_TO("1"), NULL},
+        {VOLT("0"), STEP(INPUT, "1", "0.001"), TIME_TO("1.1"), "unbound_condition"}};
+    static const StepCase windows[] = {
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "2"), "\"max\"", NULL},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "2"), "\"max\",\"start\":" MS("3.001"), NULL},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "2"), "\"max\",\"start\":" MS("3.1"), "unbound_condition"},
+        {INPUT, PULSE(VOLT("0"), "1", "0.001", "2"), "\"final\"", "unbound_condition"},
+        {VOLT("0"), STEP(INPUT, "0", "0.001"), "\"max\"", NULL},
+        {VOLT("0"), STEP(INPUT, "0", "0.001"), "\"final\"", "unbound_condition"},
+        {VOLT("0"), PULSE(INPUT, "0", "0.001", "2"), "\"final\"", NULL},
+        /* The condition is 5 V at the nominal point. */
+        {INPUT, STEP(VOLT("5"), "1", "0.001"), "\"max\"", "unused_step"},
+        {INPUT, STEP(VOLT("5.1"), "1", "0.001"), "\"max\"", NULL},
+        {INPUT, STEP(INPUT, "1", "0.001"), "\"max\"", "unused_step"}};
+    check_steps(times, sizeof times / sizeof times[0], CP_MEASUREMENT_TIME);
+    check_steps(windows, sizeof windows / sizeof windows[0],
+                CP_MEASUREMENT_VOLTAGE);
+    /* A corner without a change is permitted if another one has it. */
+    set.requirements[1].cases[0].conditions[0].min.value_micro = 0;
+    check((bool)(read_step_test(INPUT, STEP(VOLT("0"), "1", "0.001"), "\"max\"")
+                 && cp_bench_check(&bench, &set, &error)), "step condition",
+          error.message);
+}
+
+/* An event before a step is not an effect of the step. */
+static void test_step_event(void)
+{
+    start();
+    check((bool)(cp_bench_steps_begin(&bench.tests[1], 0.001)
+                 && cp_bench_steps_begin(&bench.tests[1], 0.002)
+                 && !cp_bench_steps_begin(&bench.tests[1], 0.000999)
+                 && cp_bench_steps_begin(&bench.tests[0], 0.0)
+                 && !cp_bench_steps_begin(NULL, 1.0)), "step event", "1 ms");
+}
+
+/* Levels that come from conditions have the order of the edge in each corner. */
+static void test_level_order(void)
+{
+    static const struct {
+        int64_t low;
+        int64_t high;
+        bool good;
+    } cases[] = {{3, 4, true}, {2, 4, false}, {1, 1, false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        make_requirements();
+        CpOperatingCase *point = &set.requirements[1].cases[0];
+        add_condition(point, "end", cases[i].low, cases[i].high, CP_UNIT_V);
+        check(read_step_test(INPUT,
+                  STEP("{\"condition\":\"end\"}", "1", "0.001"),
+                  "\"time_between\",\"level\":" VOLT("2")
+                  ",\"to_level\":{\"condition\":\"end\"},\"edge\":\"rising\""),
+              "level order", error.message);
+        check((bool)(cp_bench_check(&bench, &set, &error) == cases[i].good),
+              "level order", error.message);
+    }
+}
+
+/* Regression: with an amplitude of 0, each highest limit gave a pass. */
+static void test_amplitude(void)
+{
+    static const char ac[] = ",\"ac\":{\"value\":1,\"unit\":\"V\"}";
+    static const char conditional[] = ",\"ac\":{\"condition\":\"signal\"}";
+    make_requirements();
+    check((bool)(read_changed(ac, ",\"ac\":{\"value\":0,\"unit\":\"V\"}")
+                 && !cp_bench_check(&bench, &set, &error)
+                 && cp_text_is(error.reason, "missing_stimulus")), "amplitude",
+          "0 V");
+    add_condition(&set.requirements[2].cases[0], "signal", 0, 1, CP_UNIT_V);
+    check((bool)(read_changed(ac, conditional)
+                 && !cp_bench_check(&bench, &set, &error)
+                 && cp_text_is(error.reason, "missing_stimulus")), "amplitude",
+          "one corner has 0 V");
+    set.requirements[2].cases[0].conditions[1].min.value_micro = 1;
+    check((bool)(read_changed(ac, conditional)
+                 && cp_bench_check(&bench, &set, &error)), "amplitude",
+          error.message);
 }
 
 static void test_value(void)
@@ -779,6 +954,59 @@ static void test_connected(void)
           error.reason);
 }
 
+static void check_ground(const char *ground)
+{
+    check((bool)(!bind_changed("\"ground\":\"J1.2\"", ground)
+                 && cp_text_is(error.reason, "unconnected_ground")), ground,
+          error.message);
+}
+
+/* Regression: the ground was the net of a pin without a terminal, or of an
+ * omitted part, and the circuit had no ground. */
+static void test_ground(void)
+{
+    start();
+    check_ground("\"ground\":\"U1.8\"");
+    snapshot.pins[13].net = add_net("/SHIELD");
+    check_ground("\"ground\":\"J1.2\"");
+    make_design();
+    snapshot.pins[16].net = add_net("/UNFITTED");
+    check_ground("\"ground\":\"R9.2\"");
+    make_design();
+    check(bind_changed("\"ground\":\"J1.2\"", "\"ground\":\"U1.4\""), "ground",
+          error.message);
+}
+
+/* An ideal source sets the voltage between its ends. A load there, or a
+ * measurement of this voltage, says nothing about the circuit. */
+static void test_ideal_source(void)
+{
+    static const char load[] =
+        "\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1.5";
+    static const char voltage[] =
+        "\"voltage\":{\"plus\":\"J1.3\",\"minus\":\"ground\"}";
+    static const char current[] =
+        "\"value\":{\"condition\":\"input\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\"";
+    start();
+    check((bool)(!bind_changed(load,
+        "\"plus\":\"R1.1\",\"minus\":\"R2.2\",\"value\":{\"value\":1.5")
+                 && cp_text_is(error.reason, "unused_stimulus")
+                 && strstr(error.message, "load") != NULL), "ideal source",
+          error.message);
+    check((bool)(!bind_changed(load,
+        "\"plus\":\"ground\",\"minus\":\"R1.1\",\"value\":{\"value\":1.5")
+                 && cp_text_is(error.reason, "unused_stimulus")),
+          "ideal source", "exchanged ends");
+    check((bool)(!bind_changed(voltage,
+        "\"voltage\":{\"plus\":\"R1.1\",\"minus\":\"R2.2\"}")
+                 && cp_text_is(error.reason, "measured_stimulus")),
+          "ideal source", error.message);
+    /* The load changes the current of the source. */
+    check(bind_changed(current,
+        "\"value\":{\"condition\":\"input\"}},{\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.1\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"mA\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\""),
+          "ideal source", error.message);
+}
+
 /* A function that is the name of another terminal shows exchanged pins. */
 static void test_terminal_names(void)
 {
@@ -803,7 +1031,8 @@ static void test_problems(void)
 {
     static const char *const bad[] = {"", "DNP", "10kF", "100nF", "10 mystery",
                                       "NTC", "10k\302\2611%", "1 000",
-                                      "10 1%"};
+                                      "10 1%", "10uH", "1H", "1F", "10kHz",
+                                      "100n", "10u", "22p", "0.9m"};
     start();
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check_problem(bad[i], CP_SIM_REASON_UNSUPPORTED);
@@ -843,6 +1072,8 @@ static void test_quantities(void)
     check_quantity("2.2M", INT64_C(2200000), CP_UNIT_MEGOHM);
     check_quantity("470", INT64_C(470000000), CP_UNIT_OHM);
     check_quantity("0R05", INT64_C(50000000), CP_UNIT_MOHM);
+    check_quantity("1m", INT64_C(1000000), CP_UNIT_MOHM);
+    check_quantity("500 uohm", INT64_C(500000000), CP_UNIT_UOHM);
     check_quantity("1.23456789k", INT64_C(1234567890), CP_UNIT_OHM);
     check_quantity("0", INT64_C(0), CP_UNIT_UOHM);
     start();
@@ -930,14 +1161,23 @@ static void test_shown_values(void)
                      == 0), "shown values", report.ports[0].model);
 }
 
-/* Without a prefix or a unit, 100 is more probably 100 nF than 100 F. */
-static void check_bare(bool inductor, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+/* C1 with this value, or an inductor L1 in its place. */
+static bool bind_reactance(bool inductor, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     make_design();
     snapshot.components[2].value = cp_snap_store(&snapshot, value);
-    check((bool)((inductor ? bind_changed("\"kind\":\"capacitor\"",
-                                          "\"kind\":\"inductor\"")
-                           : bind_changed("", ""))
+    if (!inductor) {
+        return bind_changed("", "");
+    }
+    snapshot.components[2].reference = cp_snap_store(&snapshot, "L1");
+    return bind_changed("\"reference\":\"C1\",\"path\":\"/a/3\",\"kind\":\"capacitor\"",
+                        "\"reference\":\"L1\",\"path\":\"/a/3\",\"kind\":\"inductor\"");
+}
+
+/* Without a prefix or a unit, 100 is more probably 100 nF than 100 F. */
+static void check_bare(bool inductor, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    check((bool)(bind_reactance(inductor, value)
                  && circuit.reason == CP_SIM_REASON_UNSUPPORTED
                  && strstr(circuit.problem, "unit") != NULL), value,
           circuit.problem);
@@ -946,11 +1186,19 @@ static void check_bare(bool inductor, const char *value) // NOLINT(bugprone-easi
 static void test_bare_values(void)
 {
     static const char *const values[] = {"100", "10 /50V", "0.1", "1.5", "1M"};
+    static const char *const others[] = {"C10uH", "C4R7", "C10 ohm", "C1Hz",
+                                         "L10uF", "L4R7", "L10 mohm", "L1Hz"};
     start();
     for (size_t i = 0U; i < sizeof values / sizeof values[0]; ++i) {
         check_bare(false, values[i]);
     }
     check_bare(true, "10");
+    /* A unit of another kind of part. */
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        check((bool)(bind_reactance(others[i][0] == 'L', &others[i][1])
+                     && circuit.reason == CP_SIM_REASON_UNSUPPORTED),
+              others[i], circuit.problem);
+    }
     check_quantity("10k 1%", INT64_C(10000000), CP_UNIT_KOHM);
     check_quantity("10k/0402", INT64_C(10000000), CP_UNIT_KOHM);
 }
@@ -958,11 +1206,7 @@ static void test_bare_values(void)
 /* The value of C1, or of an inductor in its place, in the input for ngspice. */
 static void check_part_line(bool inductor, const char *value, const char *line) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    make_design();
-    snapshot.components[2].value = cp_snap_store(&snapshot, value);
-    check((bool)((inductor ? bind_changed("\"kind\":\"capacitor\"",
-                                          "\"kind\":\"inductor\"")
-                           : bind_changed("", ""))
+    check((bool)(bind_reactance(inductor, value)
                  && add_all() && write_deck(3U, report.tests[3].first_run)),
           value, circuit.problem);
     check_line(line);
@@ -1015,8 +1259,13 @@ static void test_width(void)
 /* A zero ohm part has a small resistance, and the report states it. */
 static void test_zero_ohm(void)
 {
+    CpSimTolerance t;
     check_quantity("0", INT64_C(0), CP_UNIT_UOHM);
-    check((bool)(add_all() && write_deck(3U, report.tests[3].first_run)),
+    /* Each corner of this part has 1 mohm. */
+    check((bool)!cp_deck_tolerance(&bench, &circuit, 0, &t), "zero ohm",
+          "a tolerance without an effect");
+    check((bool)(bind_changed("[\"R1\",\"R2\"]", "[\"R2\"]") && add_all()
+                 && write_deck(3U, report.tests[3].first_run)),
           "zero ohm", error.message);
     check_line("r_p0 n1 n3 1000000e-9");
     check(cp_text_is(report.notes[0].code, "zero_resistance"), "zero ohm",
@@ -1158,6 +1407,11 @@ int main(int argc, char **argv)
     test_members();
     test_values();
     test_requirements();
+    test_step_time();
+    test_step_condition();
+    test_step_event();
+    test_level_order();
+    test_amplitude();
     test_value();
     test_binding();
     test_annotation();
@@ -1169,6 +1423,8 @@ int main(int argc, char **argv)
     test_requirement_notes();
     test_long_note();
     test_connected();
+    test_ground();
+    test_ideal_source();
     test_terminal_names();
     test_problems();
     test_quantities();

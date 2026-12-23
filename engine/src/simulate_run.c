@@ -458,13 +458,37 @@ static CpSpiceMeasure measure_of(const CpBenchTest *test, const CpSimRun *run)
     return out;
 }
 
+/* An event that is before a step of the test does not show the effect of this
+ * step, but the report has its conditions. value is the measured time. */
+static bool event_after_steps(const CpSimulation *s, const CpBenchTest *test,
+                              const CpSpiceMeasure *measure, double value)
+{
+    double first = 0.0;
+    CpSpiceMeasure start = *measure;
+    if (measure->function != CP_BENCH_TIME_TO
+        && measure->function != CP_BENCH_TIME_BETWEEN) {
+        return true;
+    }
+    start.function = CP_BENCH_TIME_TO;
+    if (measure->function == CP_BENCH_TIME_BETWEEN
+        && cp_spice_measure(&s->wave, &start, &first) != CP_MEASURE_OK) {
+        return false;
+    }
+    return cp_bench_steps_begin(test, measure->start + first + value);
+}
+
 static void judge(CpSimulation *s, size_t run, const CpBenchTest *test)
 {
     double value = 0.0;
     const CpSpiceMeasure measure = measure_of(test, &s->report.runs[run]);
     switch (cp_spice_measure(&s->wave, &measure, &value)) {
     case CP_MEASURE_OK:
-        cp_sim_judge(&s->report, run, value);
+        if (event_after_steps(s, test, &measure, value)) {
+            cp_sim_judge(&s->report, run, value);
+        } else {
+            stop(s, run, CP_SIM_REASON_INVALID_VALUE,
+                 "The event is before a step of the test, so the step has no effect on the value.");
+        }
         break;
     case CP_MEASURE_NO_EVENT:
         cp_sim_event_missing(&s->report, run, value);

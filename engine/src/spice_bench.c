@@ -459,6 +459,23 @@ static bool has_dot(const char *text)
     return (bool)(text[i] == '.');
 }
 
+/* A reference such as R1 states the kind of the part. A capacitor of 100n that
+ * the bench calls a resistor would have 0.1 uohm. A part such as RN1, or a
+ * part with a model, can be each kind. */
+static bool kind_fits(const char *reference, CpBenchKind kind) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char letters[] = {'R', 'C', 'L'};
+    if (kind > CP_BENCH_INDUCTOR || reference[1] < '0' || reference[1] > '9') {
+        return true;
+    }
+    for (size_t i = 0U; i < sizeof letters; ++i) {
+        if (reference[0] == letters[i]) {
+            return (bool)(kind == (CpBenchKind)i);
+        }
+    }
+    return true;
+}
+
 static bool read_part(const Reader *r, int node)
 {
     CpBench *b = r->bench;
@@ -490,6 +507,10 @@ static bool read_part(const Reader *r, int node)
     if (has_dot(p->reference)) {
         return fail(r, member(r, node, "reference"), "invalid_value",
                     "A reference with a point is not supported.");
+    }
+    if (!kind_fits(p->reference, p->kind)) {
+        return fail(r, member(r, node, "kind"), "wrong_kind",
+            "The reference is that of a resistor (R), a capacitor (C) or an inductor (L), and the kind is another one.");
     }
     if (find_part(b, p->reference) != CP_BENCH_NONE) {
         return fail(r, node, "repeated_item", "Two parts have this reference.");
@@ -749,7 +770,8 @@ typedef struct {
 
 static const FunctionRule functions[] = {
     {"value", CP_BENCH_VALUE, CP_BENCH_OPERATING_POINT, 0U, 0U},
-    {"final", CP_BENCH_FINAL, CP_BENCH_TRANSIENT, 0U, HAS_START | HAS_STOP},
+    /* The start would have no effect on the last value. */
+    {"final", CP_BENCH_FINAL, CP_BENCH_TRANSIENT, 0U, HAS_STOP},
     {"min", CP_BENCH_MIN, CP_BENCH_TRANSIENT, 0U, HAS_START | HAS_STOP},
     {"max", CP_BENCH_MAX, CP_BENCH_TRANSIENT, 0U, HAS_START | HAS_STOP},
     {"average", CP_BENCH_AVERAGE, CP_BENCH_TRANSIENT, 0U,
@@ -941,7 +963,8 @@ static bool has_test(const CpBench *b, const char *id)
     return false;
 }
 
-/* An AC analysis without an amplitude gives zero at each frequency. */
+/* An AC analysis without an amplitude gives zero at each frequency. The check
+ * with the requirements refuses an amplitude of zero. */
 static bool has_amplitude(const CpBenchTest *t)
 {
     for (size_t i = 0U; i < t->element_count; ++i) {

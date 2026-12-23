@@ -58,6 +58,37 @@ fresh_bench(bench.json "\"terminal\": \"vss\"" "\"terminal\": \"@\""
   bench.json "\"terminal\": \"@\"" "\"terminal\": \"inp_a\"")
 simulate("wrong terminals" 3 fail)
 
+# Regression: a load that starts after the event had no effect on the value, and
+# each value of its condition gave a pass.
+set(step "\"rise\": {
+              \"value\": 1,
+              \"unit\": \"us\"
+            }
+          }
+        },")
+set(load "{\"name\": \"pull\", \"kind\": \"current_load\", \"plus\": \"U1.1\",
+          \"minus\": \"ground\", \"value\": {\"value\": 1, \"unit\": \"mA\"},
+          \"step\": {\"from\": {\"value\": 0, \"unit\": \"mA\"},
+            \"delay\": {\"value\": @, \"unit\": \"ms\"},
+            \"rise\": {\"value\": 1, \"unit\": \"us\"}}},")
+foreach(item IN ITEMS "4=3=incomplete=not_checked=invalid_value"
+    "1=0=pass=pass=" "6=2=incomplete==")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 delay)
+  list(GET item 1 status)
+  list(GET item 2 verdict)
+  list(GET item 3 state)
+  list(GET item 4 reason)
+  string(REPLACE "@" "${delay}" text "${load}")
+  fresh_bench(bench.json "${step}" "${step} ${text}")
+  simulate("load at ${delay} ms" ${status} ${verdict})
+  if(status EQUAL 2)
+    cp_json_assert_eq("${out}" "unused_step" "load at ${delay} ms" error reason)
+  else()
+    run_is("load at ${delay} ms" 18 ${state} "${reason}")
+  endif()
+endforeach()
+
 # A model that needs another model.
 fresh_bench(follower.lib "rsupply vdd vss 10k" "dsupply vss vdd nothing")
 accept_model("missing model")

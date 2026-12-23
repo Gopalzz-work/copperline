@@ -343,6 +343,13 @@ static bool is_certain(const char *text, const CpAmount *a)
                       && (int)a->count + a->exponent <= 0));
 }
 
+/* A value such as 100n without a unit is probably that of a capacitor. */
+static bool is_resistance(const CpAmount *a)
+{
+    return (bool)(a->unit != CP_AMOUNT_ANY || a->count == 0U
+                  || (int)a->count + a->exponent > -3);
+}
+
 static bool take_amount(const CpBenchPart *p, const CpAmount *a,
                         CpQuantity *out)
 {
@@ -371,7 +378,11 @@ static const char *read_value(const CpBenchPart *p, const char *text,
         || !take_amount(p, &a, out)) {
         return " has a value that is not a value of this kind of part: ";
     }
-    return p->kind == CP_BENCH_RESISTOR || is_certain(text, &a) ? NULL
+    if (p->kind == CP_BENCH_RESISTOR) {
+        return is_resistance(&a) ? NULL
+            : " has a value below 1 mohm without the unit ohm. The value is: ";
+    }
+    return is_certain(text, &a) ? NULL
         : " has a value without a sufficient unit. Write it with its unit, for example 100nF. The value is: ";
 }
 
@@ -691,8 +702,18 @@ typedef struct {
  * With a part without a model, no test runs, and the nets are not complete. */
 static bool is_connected(const Binder *b, size_t net)
 {
-    return (bool)(net == b->circuit->ground || b->circuit->simulated[net]
+    return (bool)(b->circuit->simulated[net]
                   || b->circuit->problem[0] != '\0');
+}
+
+/* Without a part on it, the ground is not a reference of the circuit. */
+static bool check_ground(const Binder *b)
+{
+    const size_t net = b->circuit->ground;
+    return is_connected(b, net) ? true
+        : fail(b, "unconnected_ground", "The ground", &(Words){
+            ": No terminal of a simulated part is on this net: ",
+            cp_snap_text(b->s, b->s->nets[net].name), "", ""});
 }
 
 static bool take_ends(const Binder *b, const char *owner, // NOLINT(bugprone-easily-swappable-parameters)
@@ -731,6 +752,46 @@ static bool bind_measure(const Binder *b, const CpBenchTest *t,
             ": The plus end of the measurement is on the ground.", "", "", ""});
 }
 
+/* The voltage source of the test between these two nets, or CP_BENCH_NONE. */
+static int source_between(const CpBenchTest *t, const CpDeckEnds *ends,
+                          size_t one, size_t two) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (size_t i = 0U; i < t->element_count; ++i) {
+        if (t->elements[i].kind == CP_BENCH_VOLTAGE_SOURCE
+            && ((ends->plus[i] == one && ends->minus[i] == two)
+                || (ends->plus[i] == two && ends->minus[i] == one))) {
+            return (int)i;
+        }
+    }
+    return CP_BENCH_NONE;
+}
+
+/* An ideal source sets the voltage between its ends. A load between them
+ * changes only the current of this source, and a measurement of this voltage
+ * gives the value of the bench. */
+static bool check_sources(const Binder *b, const CpBenchTest *t,
+                          const CpDeckEnds *ends)
+{
+    for (size_t i = 0U; i < t->element_count; ++i) {
+        const int source = source_between(t, ends, ends->plus[i],
+                                          ends->minus[i]);
+        if (t->elements[i].kind != CP_BENCH_VOLTAGE_SOURCE
+            && source != CP_BENCH_NONE
+            && !(t->measure.current && t->measure.source == source)) {
+            return fail(b, "unused_stimulus", t->elements[i].name, &(Words){
+                ": This load is between the ends of the voltage source ",
+                t->elements[source].name,
+                ", so it has no effect on the measured value.", ""});
+        }
+    }
+    return t->measure.current
+            || source_between(t, ends, ends->measure_plus, ends->measure_minus)
+                == CP_BENCH_NONE
+        ? true : fail(b, "measured_stimulus", t->id, &(Words){
+            ": The test measures the voltage of its own voltage source.", "",
+            "", ""});
+}
+
 static bool bind_test(const Binder *b, size_t index)
 {
     const CpBenchTest *t = &b->bench->tests[index];
@@ -749,7 +810,7 @@ static bool bind_test(const Binder *b, size_t index)
             return false;
         }
     }
-    return bind_measure(b, t, ends);
+    return (bool)(bind_measure(b, t, ends) && check_sources(b, t, ends));
 }
 
 /* Coverage of the circuit */
@@ -939,6 +1000,9 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
         block(&b, CP_SIM_REASON_MISSING_MODEL, "The circuit",
               &(Words){" has no simulated part.", "", "", ""});
     }
+    if (!check_ground(&b)) {
+        return false;
+    }
     for (size_t i = 0U; i < bench->test_count; ++i) {
         if (!bind_test(&b, i)) {
             return false;
@@ -979,7 +1043,7 @@ bool cp_deck_tolerance(const CpBench *bench, const CpDeckCircuit *circuit,
     out->nominal = nominal;
     out->min = nominal;
     out->max = nominal;
-    return (bool)(p->kind <= CP_BENCH_INDUCTOR && nominal.value_micro >= 0
+    return (bool)(p->kind <= CP_BENCH_INDUCTOR && nominal.value_micro > 0
         && cp_copy(out->name, sizeof out->name, p->reference)
         && scale(nominal.value_micro, (unsigned)LARGE_FIXED - p->tolerance,
                  false, &out->min.value_micro)

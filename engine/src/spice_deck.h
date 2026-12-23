@@ -64,8 +64,8 @@ typedef struct {
 /* Bind the bench to the netlist, and add the ports, the notes and the
  * assumptions to the report. False is for a bench that does not agree with the
  * design: an unknown pin, another path, another pin function, a pin without a
- * statement, terminals that are not those of the model, or a stimulus or a
- * measurement on a net that is not in the simulated circuit. */
+ * statement, terminals that are not those of the model, or a ground, a stimulus
+ * or a measurement on a net that is not in the simulated circuit. */
 bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
                   const CpSpiceLibrary *library, CpDeckCircuit *circuit,
                   CpSimReport *report, CpError *error);
@@ -88,7 +88,8 @@ const char *cp_deck_function(const char *found, const char *number, // NOLINT(bu
 bool cp_deck_same_name(const char *left, const char *right);
 /* The tolerance of a part, for the corners of a test. False for a part without
  * a value: call this only if the circuit has no problem. It is also false for
- * a value of more than about 9.2 Mohm, 9.2 F or 9.2 MH, which the comparison
+ * a resistor of 0 ohm, which has the same value in each corner, and for a value
+ * of more than about 9.2 Mohm, 9.2 F or 9.2 MH, which the comparison
  * of quantities cannot hold. */
 bool cp_deck_tolerance(const CpBench *bench, const CpDeckCircuit *circuit,
                        int part, CpSimTolerance *out);

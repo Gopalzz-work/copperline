@@ -190,6 +190,18 @@ one_end("failed solver" 1 3 not_converged)
 cp_json_assert_eq("${out}" "Warning: source stepping failed" "failed solver"
   tests 0 runs 0 detail)
 
+# The output crosses the level before the step of the supply. The time is inside
+# the limit, but it is not an effect of the step.
+solver()
+fresh_bench(bench.json "\"delay\": {
+              \"value\": 100,
+              \"unit\": \"us\"" "\"delay\": {
+              \"value\": 2,
+              \"unit\": \"ms\"")
+one_end("event before the step" 18 3 invalid_value)
+run_is("event before the step" 19 pass "")
+fresh_bench()
+
 # The whole log must be read, also if the result is complete.
 solver(stub-long-log)
 one_end("long log" 1 5 output_limit)
@@ -312,6 +324,29 @@ foreach(item IN ITEMS "unconnected_stimulus|U1.3" "unconnected_measurement|U1.1"
   accept_model("one amplifier")
   refuse("${reason}" 2 ${reason})
 endforeach()
+
+# Regression: the ground was on such a pin, so the circuit had no ground.
+fresh_bench(follower.lib " inp_b inn_b out_b\n" "\n"
+  bench.json "\"terminal\": \"inp_b\"" "\"terminal\": null"
+  bench.json "\"terminal\": \"inn_b\"" "\"terminal\": null"
+  bench.json "\"terminal\": \"out_b\"" "\"terminal\": null"
+  bench.json "\"ground\": \"U1.4\"" "\"ground\": \"U1.7\"")
+accept_model("other ground")
+refuse("other ground" 2 unconnected_ground)
+
+# Regression: values of the bench without an effect gave a pass.
+fresh_bench(bench.json "\"delay\": {
+              \"value\": 100," "\"delay\": {
+              \"value\": 5000,")
+refuse("late step" 2 unused_step)
+fresh_bench(bench.json "\"ac\": {
+            \"value\": 1," "\"ac\": {
+            \"value\": 0,")
+refuse("no amplitude" 2 missing_stimulus)
+fresh_bench(bench.json "\"plus\": \"U1.3\"" "\"plus\": \"R201.1\"")
+refuse("load at the source" 2 unused_stimulus)
+fresh_bench(bench.json "\"kind\": \"resistor\"" "\"kind\": \"capacitor\"")
+refuse("other kind" 2 wrong_kind)
 
 # A part without a model gives an incomplete report, not an error.
 file(READ "${simulation}/bench.json" text)
