@@ -244,9 +244,11 @@ function(cp_part_check_record part kind name)
       if(NOT line MATCHES "^${name}( [][A-Za-z0-9 <>|=._-]*)?$")
         cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} must start with '${name}' and must have plain text.")
       endif()
-      # The usage error names each command, so "check board|sheet" is two lines.
-      if(NOT line MATCHES "^${name}( [a-z][a-z0-9_-]*)*( [^a-z].*)?$")
-        cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} needs one command with a space after it. Write one line for each command.")
+      # The usage error names each command, so "check board|sheet" is two lines,
+      # and "check 3d" has no valid command word. The first argument starts with
+      # <, [ or -.
+      if(NOT line MATCHES "^${name}( [a-z][a-z0-9_-]*)*( [[<-].*)?$")
+        cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} needs one command. Each command word starts with a small letter and has only a-z, 0-9, _ and -. The first argument starts with <, [ or -.")
       endif()
     endforeach()
     # Parts and main.c can share a command name if each part states which

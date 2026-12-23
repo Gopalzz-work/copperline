@@ -1,10 +1,27 @@
 # Add the parts of engine/parts to the targets and tests of CMakeLists.txt.
 include("${CMAKE_CURRENT_LIST_DIR}/CopperlineParts.cmake")
 
-option(COPPERLINE_BOARD_TESTS "Register the tests of engine/parts" ON)
+option(COPPERLINE_BOARD_PARTS "Build and test engine/parts" ON)
 set(_cp_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 list(LENGTH CP_PARTS _cp_part_count)
 message(STATUS "Copperline parts: ${_cp_part_count} (${CP_PARTS})")
+
+# Only the preset of the local verifier uses OFF. The loader above has checked
+# the part files also in that case. parts.sh compares the numbers in this message.
+if(NOT COPPERLINE_BOARD_PARTS)
+  set(_cp_left_out ${CP_PART_CASES_POSIX})
+  if(WIN32)
+    set(_cp_left_out ${CP_PART_CASES_WINDOWS})
+  endif()
+  list(LENGTH CP_PART_SOURCES _cp_source_count)
+  list(LENGTH _cp_left_out _cp_case_count)
+  list(LENGTH CP_PART_FUZZ_MODES _cp_mode_count)
+  list(JOIN _cp_left_out " " _cp_left_out)
+  message(STATUS "Board parts NOT BUILT and NOT TESTED: ${_cp_source_count} sources, ${_cp_case_count} tests, ${_cp_mode_count} fuzz modes (COPPERLINE_BOARD_PARTS=OFF): ${_cp_left_out}")
+  foreach(_cp_list SOURCES CONFIGURES PROGRAMS CASES FUZZ_MODES COMMANDS)
+    set(CP_PART_${_cp_list} "")
+  endforeach()
+endif()
 
 foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
   include("${CMAKE_CURRENT_SOURCE_DIR}/${_cp_file}")
@@ -142,7 +159,7 @@ if(NOT BUILD_TESTING)
 endif()
 
 # The fuzz program calls the function of a part for the modes that it does not
-# know. A shared test runs all modes, also without the tests of the parts.
+# know. A shared test runs all modes that this build has.
 set(_cp_prototypes "")
 set(_cp_rows "")
 foreach(_cp_name IN LISTS CP_PART_FUZZ_MODES)
@@ -171,16 +188,8 @@ static const CpPartsFuzzMode cp_parts_fuzz_modes[] = {
 target_include_directories(copperline-fuzz-parser PRIVATE
   engine/tests "${_cp_generated}")
 
-if(NOT COPPERLINE_BOARD_TESTS)
-  set(_cp_left_out ${CP_PART_CASES_POSIX})
-  if(WIN32)
-    set(_cp_left_out ${CP_PART_CASES_WINDOWS})
-  endif()
-  list(LENGTH _cp_left_out _cp_count)
-  list(JOIN _cp_left_out " " _cp_left_out)
-  message(STATUS "NOT RUN: ${_cp_count} board tests (COPPERLINE_BOARD_TESTS=OFF): ${_cp_left_out}")
-  return()
-endif()
+set_property(TEST fuzz_replay APPEND PROPERTY ENVIRONMENT
+  "COPPERLINE_BOARD_PARTS=$<BOOL:${COPPERLINE_BOARD_PARTS}>")
 
 # A program can be a stub that the engine starts, so it gets the platform
 # definitions of copperline-kicad-stub.

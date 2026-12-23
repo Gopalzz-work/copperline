@@ -51,6 +51,11 @@ set(modes
   relayout-sheet
 )
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")
+# The build sets this value. Only the build of the local verifier has 0.
+if("$ENV{COPPERLINE_BOARD_PARTS}" STREQUAL "0")
+  message(STATUS "NOT TESTED: the fuzz modes of engine/parts")
+  set(CP_PART_FUZZ_MODES "")
+endif()
 list(APPEND modes ${CP_PART_FUZZ_MODES})
 set(case_count 0)
 set(mode_count 0)
