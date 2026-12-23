@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Only the two runs of the local verifier use a part of the tests.
+unset COPPERLINE_TEST_PART
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
   exit 1
@@ -15,8 +17,54 @@ native_path() {
   printf '%s/%s\n' "$(native_dir "$dir")" "$base"
 }
 
+# Name the tests that failed, or the test that ran when the log stopped. The
+# checker stops the complete CTest command after 300 seconds, and CTest then
+# writes no summary. The output has at most 7000 bytes.
+show_ctest_state() {
+  local log="$1"
+  grep -qE '^ *Start +[0-9]+: ' -- "$log" || return 0
+  {
+    echo "--- CTest state ---"
+    awk '
+      /^ *Start +[0-9]+: / {
+        text = $0; sub(/^ */, "", text)
+        number = text; sub(/^Start +/, "", number); sub(/:.*/, "", number)
+        order[++started] = number; running[number] = text
+      }
+      /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+        number = $0; sub(/^[^#]*#/, "", number); sub(/:.*/, "", number)
+        delete running[number]; done++
+        if (match($0, /[0-9.]+ sec/)) {
+          seconds += substr($0, RSTART, RLENGTH - 4)
+        }
+        if ($0 !~ / Passed /) { failed[++bad] = $0 }
+      }
+      /tests? failed out of/ { summary = $0 }
+      END {
+        printf "completed tests: %d in %.1f seconds\n", done, seconds
+        for (i = 1; i <= bad && i <= 20; i++) print "failed: " failed[i]
+        if (summary != "") print summary
+        else print "CTest stopped without a summary (time limit or crash)."
+        for (i = 1; i <= started; i++)
+          if (order[i] in running) print "running at the end: " running[order[i]]
+      }' "$log" | cut -c1-200
+    echo "slowest tests (seconds):"
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: +([A-Za-z0-9_]+).* ([0-9.]+) sec.*/\2 \1/p' \
+      "$log" | sort -rn | sed -n '1,8p'
+    local number
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#([0-9]+): .*(Failed|Timeout|Exception|Not Run).*/\1/p' \
+      "$log" | sed -n '1,3p' | while IFS= read -r number; do
+      echo "last output of test #${number}:"
+      grep -E "^${number}: " -- "$log" | tail -n 8 | cut -c1-160
+    done
+  } | head -c 7000 || true
+}
+
+# The arguments after the reason are more CTest logs. The results of their tests
+# are in the output, because evidence/local.json is the report of one part only.
 show_local_failure() {
   local reason="$1"
+  shift
   local out="evidence/local-diagnostics.log"
   {
     echo "c-cpp local failure: ${reason}"
@@ -42,6 +90,7 @@ show_local_failure() {
           [[ -n "$log_path" ]] || continue
           echo "--- log: ${log_path} ---"
           if [[ -f "$log_path" ]]; then
+            show_ctest_state "$log_path" || true
             size=$(wc -c < "$log_path" || echo 0)
             if (( size <= 32768 )); then
               cat -- "$log_path" || true
@@ -68,6 +117,11 @@ show_local_failure() {
       echo "--- c-cpp local stderr ---"
       head -c 8192 evidence/local.err || true
     fi
+    local part_log
+    for part_log in "$@"; do
+      echo "--- test results: ${part_log} ---"
+      { grep -E 'Test +#[0-9]+: ' -- "$part_log" | cut -c1-120 | head -c 16384; } || true
+    done
   } > "$out" 2>&1 || true
   cat "$out" >&2 || true
 }
@@ -78,9 +132,33 @@ test -f CMakeLists.txt
 grep -q 'project(copperline' CMakeLists.txt
 test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c roundtrip.c platform/win32.c platform/posix.c; do
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
+  circuit_report.c report.c text.c roundtrip.c \
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+  platform/list_common.c platform/interrupt.c platform/win32.c \
+  platform/posix.c; do
   test -f "engine/src/$src"
 done
+grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c
+grep -q 'inspect_circuit_json' engine/src/circuit_report.c
 grep -q 'copperline.inspect.v1' engine/src/kicad_adapter.c
 grep -q 'kicad-10' engine/src/kicad_adapter.c
 grep -q '20260306' engine/src/kicad_adapter.c
@@ -92,6 +170,46 @@ test -f fixtures/inspect-mini/power.kicad_sch
 test -f fixtures/toolchain-recorded.json
 test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
 test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
+test -f fixtures/requirements/requirements-ambiguous.json
+test -f fixtures/requirements/requirements-resolved.json
+test -f fixtures/requirements/requirements-partial.json
+test -f engine/tests/test_json_scan.c
+test -f engine/tests/test_requirements.c
+test -f engine/tests/test_requirements_json.c
+test -f engine/tests/test_requirements_operation.c
+test -f engine/tests/test_requirements_cli.c
+test -f engine/tests/case_requirements_cli.cmake
+test -f engine/tests/test_requirements_fixtures.cmake
+test -f engine/tests/test_part_record.c
+test -f engine/tests/test_part_library.c
+test -f engine/tests/part_helpers.cmake
+test -f engine/tests/case_part_evidence.cmake
+test -f engine/tests/case_part_review.cmake
+test -f engine/tests/case_real_part_evidence.cmake
+test -f engine/tests/test_part_import.c
+test -f engine/tests/case_part_import.cmake
+test -f engine/tests/test_mcp.c
+test -f engine/tests/test_mcp_server.c
+test -f engine/tests/mcp_helpers.cmake
+test -f engine/tests/mcp_feeder.cmake
+test -f engine/tests/mcp_hanging.cmake
+test -f engine/tests/case_mcp.cmake
+test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_stock.c
+test -f engine/tests/case_stock.cmake
+test -f fixtures/stock/request.json
+test -f engine/tests/test_reference.c
+test -f engine/tests/fuzz_reference.c
+test -f engine/tests/reference_helpers.cmake
+test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_parts.cmake
+test -f engine/tests/case_reference_review.cmake
+test -f reference-circuits/adjustable-linear-regulator/circuit.json
+test -f fixtures/reference-circuits/buffered-divider.json
+test -f fixtures/part-evidence/records/dual-amplifier.json
+test -f fixtures/part-evidence/stock/lm358-soic8.json
+test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
+test -f engine/tests/test_requirements_operation_fixtures.cmake
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
 test -f profiles/kicad-10-builds.json
@@ -122,41 +240,80 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-rm -f -- evidence/local.err evidence/local-diagnostics.log
-set +e
-./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
-local_status=$?
-set -e
-if [[ $local_status -ne 0 ]]; then
-  show_local_failure "c-cpp local exited with status ${local_status}"
-  exit 1
-fi
-if ! jq -e '.ok and .pipeline == "test" and
-  any(.results[]; .name == "normal" and .status == "PASS" and
-    (.detail | test("^[1-9][0-9]* source entries$"))) and
-  any(.results[]; .name == "TEST" and .status == "PASS") and
-  any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
-  evidence/local.json >/dev/null; then
-  show_local_failure "c-cpp local report assertions failed"
-  exit 1
-fi
-normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
-test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
-if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
-  show_local_failure "c-cpp local did not produce normal or TEST logs"
-  exit 1
-fi
-for src in main.c inspect.c toolchain.c kicad_adapter.c; do
+rm -f -- evidence/local.err evidence/local-diagnostics.log \
+  evidence/local-other.json evidence/local-real-kicad.json
+# The checker stops CTest after 300 seconds. So it runs two times, each time
+# with one part of the tests, and four tests run at the same time: a hosted Linux
+# runner has four processors. Each test has its own work directory.
+parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
+run_local_part() {
+  local part="$1" local_start=$SECONDS local_status
+  set +e
+  COPPERLINE_TEST_PART="$part" CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
+  local_status=$?
+  set -e
+  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
+  if [[ $local_status -ne 0 ]]; then
+    show_local_failure "c-cpp local exited with status ${local_status} (tests '${part}')"
+    exit 1
+  fi
+  if ! jq -e '.ok and .pipeline == "test" and
+    any(.results[]; .name == "normal" and .status == "PASS" and
+      (.detail | test("^[1-9][0-9]* source entries$"))) and
+    any(.results[]; .name == "TEST" and .status == "PASS") and
+    any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
+    evidence/local.json >/dev/null; then
+    show_local_failure "c-cpp local report assertions failed"
+    exit 1
+  fi
+  normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
+  test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
+  if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
+    show_local_failure "c-cpp local did not produce normal or TEST logs"
+    exit 1
+  fi
+  cp evidence/local.json "evidence/local-${part}.json"
+}
+test_logs=()
+for test_part in other real-kicad; do
+  run_local_part "$test_part"
+  test_logs+=("$test_log")
+done
+for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
+  circuit_report.c report.c text.c roundtrip.c \
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
   fi
 done
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds unit_profile_data \
-  fuzz_replay unit_coverage_gate unit_junit_check unit_qualification_gate \
-  unit_workflow_policy unit_script_policy installed_qualification \
-  installed_input_preservation \
+  unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
+  unit_qualification_gate unit_workflow_policy unit_script_policy \
+  unit_test_parts \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract \
+  installed_qualification installed_inspect_synthetic installed_circuit_json \
+  installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -165,20 +322,40 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_unicode_texts installed_unicode_texts_real_kicad \
+  installed_roundtrip_integrity \
+  unit_cmake_config \
+  installed_requirements_cli unit_json_scan unit_requirements \
+  unit_requirements_json unit_requirements_operation unit_requirements_cli \
+  unit_requirements_fixtures unit_requirements_operation_fixtures \
+  unit_part_record unit_part_library installed_part_evidence \
+  installed_part_review installed_real_part_evidence \
+  unit_mcp unit_mcp_server installed_mcp \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
+  unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic_layout unit_schematic_path \
+  installed_schematic installed_schematic_review \
+  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_numbers installed_schematic_real_detail \
+  unit_relayout installed_relayout installed_relayout_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
 for case in "${required_cases[@]}"; do
   pattern="Test[[:space:]]+#[0-9]+:"
   pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
-  if ! grep -Eq "$pattern" "$test_log"; then
-    show_local_failure "TEST log is missing passed mandatory case: ${case}"
+  if ! grep -Eq "$pattern" "${test_logs[@]}"; then
+    show_local_failure "TEST logs are missing passed mandatory case: ${case}" "${test_logs[@]}"
     exit 1
   fi
 done
 
-bash .github/checks/parts.sh not-run "$normal_log" "$test_log"
+bash .github/checks/parts.sh not-run "$normal_log" "${test_logs[@]}"
 
 # 2. Build the production target from clean output directories, then install it
 #    outside the build and source trees and test the installed executable.
@@ -186,10 +363,30 @@ rm -rf build/verify
 cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
 cmake --build build/verify
-jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 8' \
+jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 22' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c roundtrip.c; do
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
+  circuit_report.c report.c text.c roundtrip.c \
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c \
+  json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+  part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
+  part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
+  uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -224,10 +421,38 @@ cp "$work/installed-inspect.json" evidence/production/installed-inspect.json
 jq -e '.schema == "copperline.inspect.v1" and .ok and
   .project.sheet_count == 2 and .project.parts_count == 2 and
   .selection.reference == "R1" and .selection.value == "10k" and
-  .toolchain.selected.version == "10.0.8" and
+  .toolchain.selected.version == "10.0.9" and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
+requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-resolved.json"
+# One failure and one point without a result: the exit status must be 3.
+requirements_status=0
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" check requirements "$requirements_fixture" \
+      --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V \
+    > "$work/installed-requirements.json"
+) || requirements_status=$?
+if [[ "$requirements_status" -ne 3 ]]; then
+  echo "check requirements exit status: $requirements_status, expected 3" >&2
+  exit 1
+fi
+cp "$work/installed-requirements.json" evidence/production/installed-requirements.json
+jq -e '.schema == "copperline.requirements.v1" and
+  .operation == "check_requirements" and (.ok | not) and
+  (.complete | not) and .incomplete_reason == "not_checked" and
+  .counts.requirements == 1 and .counts.fail == 1 and
+  .counts.cases_pass == 1 and .counts.cases_fail == 1 and
+  .counts.cases_not_checked == 1 and
+  .requirements[0].id == "PWR-01" and .requirements[0].state == "fail" and
+  .requirements[0].reason == "above_max" and
+  .requirements[0].cases[0].state == "pass" and
+  .requirements[0].cases[1].state == "fail" and
+  .requirements[0].cases[2].state == "not_checked"' \
+  evidence/production/installed-requirements.json
 (
   cd "$fixture_copy"
   find . -type f -print0 | sort -z | xargs -0 sha256sum
@@ -238,6 +463,33 @@ if [[ -n "$unexpected" ]]; then
   echo "Installed inspection created an unexpected file: $unexpected" >&2
   exit 1
 fi
+circuit_copy="$work/circuit"
+mkdir -p "$circuit_copy"
+cp -R fixtures/circuit-json/. "$circuit_copy/"
+(
+  cd "$circuit_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/circuit.sha256.before"
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" inspect --circuit-json \
+      "$(native_dir "$circuit_copy")/dual-follower.json" \
+    > "$work/installed-circuit.json"
+)
+cp "$work/installed-circuit.json" evidence/production/installed-circuit.json
+jq -e '.schema == "copperline.circuit-json.v1" and .ok and
+  .operation == "inspect_circuit_json" and
+  .graph.component_count == 5 and .graph.pin_count == 16 and
+  .graph.net_count == 6 and .graph.connected_pin_count == 16 and
+  .summary == "Circuit JSON: 5 components, 16 pins, 6 nets, 16 connected pins."' \
+  evidence/production/installed-circuit.json
+(
+  cd "$circuit_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/circuit.sha256.after"
+cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 
 # The local verifier leaves out the tests of engine/parts. Run them alone, in
 # parallel. The complete run below then runs them again for the evidence.
@@ -247,7 +499,8 @@ bash .github/checks/parts.sh run build/verify
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
 rm -f -- "$binding_src"
-ctest --test-dir build/verify --no-tests=error --output-on-failure \
+CTEST_PARALLEL_LEVEL="$parallel_level" \
+  ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
 if [[ ! -f "$binding_src" ]]; then
   echo "CTest did not record the tested executable binding: $binding_src" >&2
@@ -283,7 +536,7 @@ gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
 cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
   -DBINDING="$(native_path "$evidence_binding")" \
   -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
-  -DCOMMAND_TEXT="ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
+  -DCOMMAND_TEXT="CTEST_PARALLEL_LEVEL=$parallel_level ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
   -P .github/checks/production-evidence.cmake
 cmake -DMODE=check -DMANIFEST="$manifest" \
   -DEXPECTED_REVISION="$expected_revision" -DRESULT="$gate_result" \
@@ -299,11 +552,17 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 10 and
+jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mandatory_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_reference_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_import_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

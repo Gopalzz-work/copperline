@@ -1,0 +1,38 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "dual-switch",
+  "circuit": "dual-switch.json",
+  "parts": [
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    },
+    {
+      "id": "switch",
+      "record": "switch.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "c_u1",
+      "part": "switch",
+      "fitted": true
+    },
+    {
+      "component": "c_r9",
+      "part": "resistor",
+      "value": "4k7 \"1%\"",
+      "fitted": false
+    },
+    {
+      "component": "c_a_r1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_a_r2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
