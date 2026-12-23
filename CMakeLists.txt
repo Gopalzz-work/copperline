@@ -134,6 +134,13 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/simulate.c
   engine/src/simulate_run.c
   engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_run.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -335,15 +342,17 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  # Only these sources have test faults. The linker takes the others from the
+  # library, and compile_commands.json stays below the limit of the verifier.
   add_executable(copperline-fault-cli
     engine/src/main.c
-    ${COPPERLINE_CORE_SOURCES}
+    engine/src/roundtrip.c
+    engine/src/sim_tool.c
+    engine/src/vary_cli.c
     ${COPPERLINE_PLATFORM_SOURCE})
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  if(UNIX)
-    target_link_libraries(copperline-fault-cli PRIVATE m)
-  endif()
+  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
   if(WIN32)
     target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
@@ -369,6 +378,12 @@ if(BUILD_TESTING)
   add_executable(copperline-ngspice-stub engine/tests/stub_ngspice.c)
   target_link_libraries(copperline-ngspice-stub PRIVATE copperline_core)
   set_target_properties(copperline-ngspice-stub PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  # The answers of this stub come from the values in its input.
+  add_executable(copperline-divider-stub engine/tests/stub_divider.c)
+  target_link_libraries(copperline-divider-stub PRIVATE copperline_core)
+  set_target_properties(copperline-divider-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-unit-tests engine/tests/test_text.c)
@@ -499,7 +514,8 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation sim_result spice_data spice_bench)
+      snapshot_compare expectation sim_result spice_data spice_bench
+      vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -685,6 +701,7 @@ if(BUILD_TESTING)
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
         "-DNGSPICE_STUB_EXE=$<TARGET_FILE:copperline-ngspice-stub>"
+        "-DDIVIDER_STUB_EXE=$<TARGET_FILE:copperline-divider-stub>"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
         "-DWORK=${COPPERLINE_TEST_WORK}"
@@ -800,6 +817,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
+  copperline_add_installed_case(installed_simulate_variation case_simulate_variation.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -907,6 +925,21 @@ if(BUILD_TESTING)
         "-DREAL_NGSPICE=${_cp_ngspice}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_simulate_real.cmake")
     set_tests_properties(installed_simulate_real PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      LABELS "production;installed;mandatory;real-kicad;real-ngspice")
+
+    add_test(NAME installed_variation_real
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_NGSPICE=${_cp_ngspice}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_variation_real.cmake")
+    set_tests_properties(installed_variation_real PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad;real-ngspice")
   endif()
