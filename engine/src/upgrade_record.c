@@ -285,7 +285,8 @@ static bool find_original(CpUpgrade *u)
     }
     const bool other = cp_upgrade_has_build(u, tool);
     cp_text_init(&text, message, sizeof message);
-    cp_text_add(&text, "The original project is complete and unchanged, but its KiCad ");
+    cp_text_add(&text, u->request->from != NULL ? "The revision" : "The original project");
+    cp_text_add(&text, " is complete and unchanged, but its KiCad ");
     cp_text_add(&text, tool->version);
     cp_text_add(&text, " (commit ");
     cp_text_add(&text, tool->commit);
@@ -293,7 +294,7 @@ static bool find_original(CpUpgrade *u)
                              : ") is not installed.");
     return cp_upgrade_refuse(u, CP_STATUS_ENV, other
         ? "original_libraries_changed" : "original_not_installed", message,
-        "Install this build with its official libraries next to the new one, and run the command again. The newer copy stays as it is.");
+        "Install this build with its official libraries next to the new one, and run the command again. The newer project stays as it is.");
 }
 
 /* Read the original with its own KiCad, and prove that this changed nothing. */
@@ -312,7 +313,7 @@ static bool open_original(CpUpgrade *u)
     }
     return (bool)(cp_text_is(u->files.digest, u->record.source_digest)
         || cp_upgrade_refuse(u, CP_STATUS_SCOPE, "original_changed",
-            "A file of the original project changed during the command.",
+            "A file of the original project or the revision changed during the command.",
             "Close KiCad and run the command again."));
 }
 

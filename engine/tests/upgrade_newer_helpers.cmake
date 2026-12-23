@@ -67,6 +67,16 @@ function(newer label status reason state)
   set(out "${out}" PARENT_SCOPE)
 endfunction()
 
+# One step that writes files, with the KiCad installations of path_env.
+function(step label status out_var)
+  cp_run("${newer_base}" text err result "${CMAKE_COMMAND}" -E env "${path_env}"
+    "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp" "TMP=${base}/tmp"
+    "TEMP=${base}/tmp" "KICAD_CLI=" "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${UPGRADE_CLI}" upgrade ${ARGN})
+  cp_assert_eq("${result}" "${status}" "${label}: ${text}")
+  set(${out_var} "${text}" PARENT_SCOPE)
+endfunction()
+
 # A way back has no target, so its report names no untested KiCad.
 function(no_target label)
   string(JSON text GET "${out}" summary)
@@ -131,6 +141,7 @@ string(JSON kind ERROR_VARIABLE missing TYPE "${out}" newer_copy_has_edits)
 cp_assert_eq("${kind}" "newer_copy_has_edits-NOTFOUND" "return: edits are not compared")
 set(tools new)
 newer("return without the KiCad" 7 original_not_installed "" amp --back --from good)
+cp_json_assert_match("${out}" "The revision is complete.*10.0.4 .*not installed" "return without the KiCad" error message)
 set(tools "new;old")
 file(REMOVE "${good}/copperline-toolchain.json")
 newer("return without a record" 0 "" original_ready amp --back --from good)
@@ -157,6 +168,20 @@ cp_json_assert_match("${out}" "add --from" "no copy" error recovery)
 newer("--from without --back" 2 usage "" amp --from good)
 newer("--from with --adopt" 2 usage "" amp --from good --reviewed --back)
 
+# A way back and an adoption name no untested KiCad. The first installed one is
+# supported and newer than the target.
+fresh_newer()
+file(REMOVE "${good}/copperline-toolchain.json")
+set(paths "${base}/new/bin${CP_PATH_SEP}${base}/old/bin")
+string(REPLACE ";" "\\;" path_env "PATH=${paths}")
+step("preview for the older KiCad" 3 out good --to 10.0.4)
+no_target("preview for the older KiCad")
+string(JSON digest GET "${out}" digest)
+step("adopt for the older KiCad" 0 out good --adopt "${digest}" --reviewed)
+no_target("adopt for the older KiCad")
+newer("back from the older KiCad" 0 "" original_ready good-kicad-10.0.4 --back)
+no_target("back from the older KiCad")
+
 # 4. Places with an earlier revision. Copperline only names them.
 fresh_newer()
 file(WRITE "${newer_base}/.git/HEAD" "ref\n")
@@ -170,19 +195,9 @@ cp_json_assert_eq("${out}" "kicad_history" "places" saved_by_newer_kicad earlier
 
 # 5. A copy of an upgrade knows its original, so no directory is necessary.
 fresh_newer()
-set(paths "${base}/new/bin${CP_PATH_SEP}${base}/old/bin")
-string(REPLACE ";" "\\;" path_env "PATH=${paths}")
-function(step label out_var)
-  cp_run("${newer_base}" text err result "${CMAKE_COMMAND}" -E env "${path_env}"
-    "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp" "TMP=${base}/tmp"
-    "TEMP=${base}/tmp" "KICAD_CLI=" "KICAD_SHARE=" "COPPERLINE_KICAD_TIMEOUT_MS="
-    "${UPGRADE_CLI}" upgrade ${ARGN})
-  cp_assert_eq("${result}" "0" "${label}: ${text}")
-  set(${out_var} "${text}" PARENT_SCOPE)
-endfunction()
-step("preview" text good)
+step("preview" 0 text good)
 string(JSON digest GET "${text}" digest)
-step("adopt" text good --adopt "${digest}")
+step("adopt" 0 text good --adopt "${digest}")
 # The work after the upgrade is only in the copy, and in a revision of it.
 file(APPEND "${newer_base}/good-kicad-10.0.30/bias.kicad_sch" "\n")
 file(COPY "${newer_base}/good-kicad-10.0.30/" DESTINATION "${newer_base}/later")
@@ -286,7 +301,7 @@ newer_footprint("a footprint with a quote in its name"
 file(REMOVE_RECURSE "${amp}")
 file(COPY "${good}/" DESTINATION "${amp}")
 file(COPY_FILE "${newer_base}/libraries/unused.kicad_sch" "${amp}/unused.kicad_sch")
-step("an unused sheet permits an upgrade" out amp --preview kept)
+step("an unused sheet permits an upgrade" 0 out amp --preview kept)
 cp_json_assert_match("${out}" "^ready" "an unused sheet permits an upgrade" state)
 file(REMOVE_RECURSE "${newer_base}/kept")
 not_named("an unused sheet permits an upgrade")

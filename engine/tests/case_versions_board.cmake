@@ -1,5 +1,5 @@
 # A board of a KiCad version that is not stable: Copperline reads and copies it,
-# and it refuses each question and each edit with a clear reason. KiCad is not
+# and it refuses each question with a clear reason. KiCad is not
 # needed.
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
