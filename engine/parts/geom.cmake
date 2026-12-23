@@ -20,6 +20,7 @@ copperline_part(geom
       engine/tests/test_geom_faults.c
       engine/tests/test_geom_limits.c
       engine/tests/test_geom_random.c
+      engine/tests/test_geom_touch.c
   PROGRAM copperline-geom-board-tests
     FILES
       engine/tests/test_geom_board.c

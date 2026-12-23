@@ -1,6 +1,8 @@
 /* Tests for the copper geometry with values that a person can calculate.
  * Usage: copperline-geom-tests cases|faults|random */
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "geom_testing.h"
 
@@ -209,6 +211,53 @@ static void test_arc(void)
     CHECK(cp_geom_arc(&circle, arc_points, 5U, &count) == CP_GEOM_FULL, "a small array");
     CHECK(cp_geom_arc(&large, arc_points, CP_GEOM_ARC_POINTS, &count)
         == CP_GEOM_OUT_OF_RANGE, "an arc that leaves the range");
+}
+
+/* The distance from a point to the lines of an arc. */
+static double line_distance(double x, double y, uint32_t count)
+{
+    double best = 1e30;
+    for (uint32_t i = 1U; i < count; ++i) {
+        const CpBoardPoint from = arc_points[i - 1U];
+        const double dx = (double)arc_points[i].x - (double)from.x;
+        const double dy = (double)arc_points[i].y - (double)from.y;
+        const double square = dx * dx + dy * dy;
+        const double along = square > 0.0 ? ((x - from.x) * dx + (y - from.y) * dy) / square : 0.0;
+        const double part = fmin(fmax(along, 0.0), 1.0);
+        best = fmin(best, hypot(x - from.x - part * dx, y - from.y - part * dy));
+    }
+    return best;
+}
+
+/* The lines of an arc have the permitted error for each radius, each length and each
+ * position of the middle point. The points are rounded, so the error is a little
+ * larger. */
+static void test_small_arcs(void)
+{
+    static const double radii[] = {900.0, 1000.0, 1500.0, 1905.0, 2500.0, 5000.0, 1e5, 1e6};
+    static const double lengths[] = {0.3, 1.0, 2.0, 2.893, 3.1, 3.2, 5.0, 6.2};
+    static const double middles[] = {0.02, 0.2, 0.5, 0.98};
+    for (uint32_t i = 0U; i < 8U * 8U * 4U; ++i) {
+        const double radius = radii[i % 8U];
+        const double length = lengths[i / 8U % 8U];
+        const double middle = length * middles[i / 64U];
+        const CpGeomArc arc = {
+            {(int32_t)radius, 0},
+            {(int32_t)lround(radius * cos(middle)), (int32_t)lround(radius * sin(middle))},
+            {(int32_t)lround(radius * cos(length)), (int32_t)lround(radius * sin(length))}};
+        uint32_t count = 0U;
+        double worst = 0.0;
+        CHECK(cp_geom_arc(&arc, arc_points, CP_GEOM_ARC_POINTS, &count) == CP_GEOM_OK,
+            "a small arc");
+        for (int j = 0; j <= 100; ++j) {
+            const double angle = length * (double)j / 100.0;
+            worst = fmax(worst, line_distance(radius * cos(angle), radius * sin(angle), count));
+        }
+        /* The circle through three rounded points differs more from this one when the
+         * middle point is near one end. */
+        CHECK(worst <= (double)CP_GEOM_ROUND_ERROR_NM + 2.0 + 2.0 / fmin(middle, length - middle),
+            "the error of a small arc");
+    }
 }
 
 /* ---- Copper ---------------------------------------------------------------- */
@@ -614,6 +663,33 @@ static void test_ports(void)
 }
 
 /* A mesh serves only the last net. */
+/* The width of a contact limits a way that starts or ends there. */
+static void test_contact_ports(void)
+{
+    static const CpBoardPoint corners[4] = {{0, 0}, {20 * MM, 0}, {20 * MM, 2 * MM}, {0, 2 * MM}};
+    const CpGeomShape bar = {corners, 4U, 0, true};
+    const CpGeomPort thin[2] = {
+        {{5 * MM, 900 * UM}, 0U, 300 * UM}, {{6 * MM, 900 * UM}, 0U, 500 * UM}};
+    const CpGeomPort open[2] = {{{15 * MM, MM}, 0U, 0}, {{16 * MM, MM}, 0U, 3 * MM}};
+    CpGeomNeck neck = {.width = -1};
+    board_reset();
+    CHECK(board_layer(&bar, 1U) == CP_GEOM_OK && board_net() == CP_GEOM_OK, "one bar");
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        const uint32_t count = i / 2U + 1U;
+        const CpGeomEnds ends = {
+            i % 2U == 0U ? thin : open, count, i % 2U == 0U ? open : thin, count};
+        const CpBoardPoint at = thin[count - 1U].at;
+        CHECK(cp_geom_neck(&board.net, &ends, &neck) == CP_GEOM_OK
+            && neck.width == (i < 2U ? 300 : 500) * UM && neck.link == -1
+            && neck.from.x == at.x && neck.from.y == at.y
+            && neck.to.x == at.x && neck.to.y == at.y, "the widest contact is the neck");
+    }
+    const CpGeomEnds wide = {&open[0], 1U, &open[1], 1U};
+    CHECK(cp_geom_neck(&board.net, &wide, &neck) == CP_GEOM_OK && neck.width == 2 * MM
+        && neck.from.x == neck.to.x && llabs((long long)neck.from.y - neck.to.y) == 2 * MM,
+        "the bar is narrower than the contact");
+}
+
 static void test_stamps(void)
 {
     const CpGeomPort from = {.at = {MM, MM}};
@@ -642,6 +718,7 @@ static void test_hand_cases(void)
     test_depth_and_box();
     test_input();
     test_arc();
+    test_small_arcs();
     test_join();
     test_hole();
     test_cover();
@@ -654,6 +731,7 @@ static void test_hand_cases(void)
     test_tip();
     test_layers();
     test_ports();
+    test_contact_ports();
     test_stamps();
 }
 
@@ -666,6 +744,7 @@ int main(int argc, char **argv)
         test_limits();
     } else if (strcmp(group, "faults") == 0) {
         test_corrected_faults();
+        test_touching_areas();
     } else if (strcmp(group, "random") == 0) {
         test_random_copper();
         test_moving_circle();

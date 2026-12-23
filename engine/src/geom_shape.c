@@ -422,12 +422,15 @@ static CpGeomStatus add_near(Points *list, CpBoardPoint start, Vector move)
     return add_point(list, point);
 }
 
-/* The arc is so flat that its middle point is sufficient. */
+/* The arc is so flat that its middle point is sufficient, also if this point is near
+ * one end. */
 static bool is_flat(const CpGeomArc *arc, const Circle *circle)
 {
     CpGeomSide chord = {arc->start, arc->end};
     Vector start = {-circle->center.x, -circle->center.y};
-    double height = (double)cp_geom_square(chord) / (8.0 * circle->radius);
+    const double quarter = 0.25 * (double)cp_geom_square(chord);
+    const double middle = sqrt(fmax(0.0, circle->radius * circle->radius - quarter));
+    const double height = quarter / (circle->radius + middle);
     return (bool)(!circle->full && height <= 0.99 * (double)CP_GEOM_ROUND_ERROR_NM
         && less_than_half(start, circle->end, circle->left));
 }
@@ -528,6 +531,9 @@ static double small_arc(double chord, double radius)
 CpGeomStatus cp_geom_arc_length(const CpGeomArc *arc, int64_t *length)
 {
     Circle circle = {.radius = 0.0};
+    if (arc == NULL || length == NULL) {
+        return CP_GEOM_BAD_INPUT;
+    }
     if (!cp_geom_in_range(arc->start) || !cp_geom_in_range(arc->mid)
         || !cp_geom_in_range(arc->end)) {
         return CP_GEOM_OUT_OF_RANGE;

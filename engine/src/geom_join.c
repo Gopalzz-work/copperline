@@ -682,6 +682,47 @@ static void join_corners(CpGeomMesh *mesh, const CpGeomTriangle *triangle, int32
     mesh->box.max.y = start->at.y > mesh->box.max.y ? start->at.y : mesh->box.max.y;
 }
 
+/* Give the corner of an area a vertex of its own. The area starts at this side, and
+ * ends at the next edge around the corner. */
+static bool split_corner(CpGeomMesh *mesh, CpGeomEdge edge)
+{
+    const int32_t old = mesh->triangles[edge.triangle].vertex[edge.side];
+    const int32_t made = cp_geom_tri_copy(mesh, old);
+    if (made < 0) {
+        return false;
+    }
+    CpGeomVertex *vertex = &mesh->vertices[made];
+    vertex->after = mesh->triangles[edge.triangle].vertex[cp_geom_after(edge.side)];
+    for (uint32_t i = 0U; vertex->before < 0 && i <= mesh->triangle_count; ++i) {
+        CpGeomTriangle *triangle = &mesh->triangles[edge.triangle];
+        const int32_t last = cp_geom_before(edge.side);
+        triangle->vertex[edge.side] = made;
+        if (triangle->turn[last] != 0) {
+            vertex->before = triangle->vertex[last];
+        } else {
+            edge.triangle = triangle->next[last];
+            edge.side = cp_geom_tri_corner(&mesh->triangles[edge.triangle], old);
+        }
+    }
+    return true;
+}
+
+/* Areas of copper can touch at one corner. No path goes from one to the other there, so
+ * each area gets a vertex of its own. */
+static bool split_corners(CpGeomMesh *mesh)
+{
+    bool done = true;
+    for (uint32_t i = 0U; done && i < 3U * mesh->triangle_count; ++i) {
+        const CpGeomEdge edge = {(int32_t)(i / 3U), (int32_t)(i % 3U)};
+        const CpGeomTriangle *triangle = &mesh->triangles[edge.triangle];
+        if (triangle->part > 0 && triangle->turn[edge.side] != 0
+            && mesh->vertices[triangle->vertex[edge.side]].after == CP_GEOM_MANY) {
+            done = split_corner(mesh, edge);
+        }
+    }
+    return done;
+}
+
 /* Give the triangles beside this one, without an edge between them, its number. */
 static void number_beside(CpGeomMesh *mesh, CpGeomQueue *queue, const CpGeomTriangle *triangle)
 {
@@ -755,7 +796,7 @@ CpGeomStatus cp_geom_part_area(const CpGeomMesh *mesh, int32_t part, int64_t *ar
     if (mesh->status != CP_GEOM_OK) {
         return mesh->status;
     }
-    if (part == 0 || part > (int32_t)mesh->piece_count
+    if (area == NULL || part == 0 || part > (int32_t)mesh->piece_count
         || part < -(int32_t)mesh->hole_count) {
         return CP_GEOM_BAD_INPUT;
     }
@@ -781,7 +822,8 @@ static bool build(CpGeomMesh *mesh)
         return false;
     }
     count_outlines(mesh);
-    return true;
+    number_parts(mesh);
+    return split_corners(mesh);
 }
 
 CpGeomStatus cp_geom_mesh_finish(CpGeomMesh *mesh)
@@ -796,7 +838,6 @@ CpGeomStatus cp_geom_mesh_finish(CpGeomMesh *mesh)
     if (!done) {
         return mesh->status;
     }
-    number_parts(mesh);
     mesh->status = CP_GEOM_OK;
     mesh->area = area_of(mesh, 0, true);
     mesh->memory->vertices_used += mesh->vertex_count;

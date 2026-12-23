@@ -159,7 +159,7 @@ static bool can_bend(const CpGeomMesh *mesh, int32_t index)
 {
     const CpGeomVertex *vertex = &mesh->vertices[index];
     if (vertex->before < 0 || vertex->after < 0) {
-        return (bool)(vertex->before == CP_GEOM_MANY || vertex->after == CP_GEOM_MANY);
+        return false;
     }
     CpGeomSide side = {mesh->vertices[vertex->before].at, vertex->at};
     return (bool)(cp_geom_side_of(side, mesh->vertices[vertex->after].at) < 0);

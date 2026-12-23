@@ -108,6 +108,15 @@ static int32_t add_vertex(CpGeomMesh *mesh, CpBoardPoint point)
     return index;
 }
 
+int32_t cp_geom_tri_copy(CpGeomMesh *mesh, int32_t vertex)
+{
+    if (vertex_room(mesh) == 0U) {
+        (void)cp_geom_fail(mesh, CP_GEOM_FULL);
+        return CP_GEOM_NONE;
+    }
+    return add_vertex(mesh, at(mesh, vertex));
+}
+
 bool cp_geom_tri_start(CpGeomMesh *mesh)
 {
     static const CpBoardPoint corners[4] = {

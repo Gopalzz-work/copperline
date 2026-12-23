@@ -112,6 +112,8 @@ static void test_wrong_shapes(void)
         && cp_geom_depth(&good, far[0], &value) == CP_GEOM_OUT_OF_RANGE, "a depth");
     CHECK(cp_geom_arc(NULL, list, CP_GEOM_ARC_POINTS, &count) == CP_GEOM_BAD_INPUT
         && cp_geom_arc(&beyond, list, CP_GEOM_ARC_POINTS, &count) == CP_GEOM_OUT_OF_RANGE
+        && cp_geom_arc_length(NULL, &value) == CP_GEOM_BAD_INPUT
+        && cp_geom_arc_length(&line, NULL) == CP_GEOM_BAD_INPUT
         && cp_geom_arc_length(&beyond, &value) == CP_GEOM_OUT_OF_RANGE, "an arc");
     CHECK(cp_geom_arc(&line, list, CP_GEOM_ARC_POINTS, &count) == CP_GEOM_OK && count == 3U
         && list[1].x == 3 * MM && cp_geom_arc_length(&line, &value) == CP_GEOM_OK
@@ -137,6 +139,10 @@ static void test_wrong_mesh(void)
         && cp_geom_mesh_finish(&mesh) == CP_GEOM_NOT_READY, "a mesh that is not finished");
     CHECK(board_layer(copper, 3U) == CP_GEOM_OK, "copper");
     const CpGeomMesh *good = &board.layers[0];
+    CHECK(cp_geom_mesh_distance(good, &inside, NULL) == CP_GEOM_BAD_INPUT
+        && cp_geom_edge_distance(good, &inside, CP_GEOM_EDGE_ANY, NULL) == CP_GEOM_BAD_INPUT
+        && cp_geom_part_at(good, line[0], NULL) == CP_GEOM_BAD_INPUT
+        && cp_geom_part_area(good, 1, NULL) == CP_GEOM_BAD_INPUT, "no place for the result");
     CHECK(cp_geom_mesh_distance(good, &bad, &gap) == CP_GEOM_BAD_INPUT
         && cp_geom_edge_distance(good, &bad, CP_GEOM_EDGE_ANY, &gap) == CP_GEOM_BAD_INPUT
         && cp_geom_cover(good, NULL, 2U, &cover) == CP_GEOM_BAD_INPUT

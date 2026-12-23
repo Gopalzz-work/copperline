@@ -129,7 +129,9 @@ static Vector direction(CpBoardPoint from, CpBoardPoint to)
 static CpGeomStatus add_corners(CpGeomShapes *list, const Rectangle *rectangle)
 {
     static const double middle = 0.29289321881345247560; /* 1 - sqrt(1/2) */
-    CpGeomStatus status = CP_GEOM_OK;
+    /* The differences of larger coordinates do not fit in the calculation. */
+    CpGeomStatus status = all_in_range(rectangle->corners, (uint32_t)CORNERS)
+        ? CP_GEOM_OK : CP_GEOM_OUT_OF_RANGE;
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < (uint32_t)CORNERS; ++i) {
         CpBoardPoint corner = rectangle->corners[i];
         Vector back = direction(corner, rectangle->corners[(i + 3U) % (uint32_t)CORNERS]);
@@ -815,6 +817,8 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
         }
     }
     CpGeomStatus last = cp_geom_mesh_finish(mesh);
+    mesh->hatched = list->hatched;
+    mesh->unfilled = list->unfilled;
     if (status != CP_GEOM_OK) {
         mesh->status = status;
         return status;
@@ -896,7 +900,7 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
         if (*count >= capacity) {
             return CP_GEOM_FULL;
         }
-        const CpGeomPort port = {copper->center, i};
+        const CpGeomPort port = {copper->center, i, 0};
         ports[*count] = port;
         (*count)++;
     }

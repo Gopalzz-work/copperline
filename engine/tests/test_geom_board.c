@@ -239,7 +239,7 @@ static void test_graphic_outlines(void)
         "(gr_poly (pts (xy 180 0) (xy 190 0) (xy 190 10)) (stroke (width 0) (type solid))\n"
         "  (fill no) (layer F.Cu) (uuid thin))\n"
         "(gr_circle (center 200 0) (end 205 0) (stroke (width 1) (type solid)) (fill hatch)\n"
-        "  (layer F.Cu) (uuid hatch))\n";
+        "  (layer F.Cu) (net A) (uuid hatch))\n";
     static const OutlineCase cases[] = {
         {"line", 5785398.0, 3.2, {1500000, 2600000}, {600000, -400000}},
         {"arc", 16493361.0, 34.6, {15000000, 5400000}, {15000000, 4400000}},
@@ -262,6 +262,8 @@ static void test_graphic_outlines(void)
     check((bool)(object_mesh("hatch", 0U) == CP_GEOM_OK && list.hatched == 1U
                  && list.shape_count == 1U && meshes[0].hole_count == 1U),
           "a hatched shape has only its line, and the list counts it");
+    check((bool)(net_meshes("A") == CP_GEOM_OK && meshes[0].hatched == 1U
+                 && meshes[1].hatched == 0U), "each mesh counts its hatched shapes");
     check((bool)(object_mesh("line", 1U) == CP_GEOM_OK && list.shape_count == 0U),
           "no copper on another layer");
     cp_board_workspace_release(&board);
@@ -579,9 +581,10 @@ static void test_links_and_ports(void)
     check((bool)(cp_geom_board_shapes(&board_index, object("keepout"), 0U, &list) == CP_GEOM_OK
                  && list.shape_count == 0U && list.unfilled == 0U),
           "a rule area has no copper and no missing fill");
-    cp_geom_memory_reset(&memory);
-    check((bool)(cp_geom_board_mesh(&board_index, number, 3U, &list, &memory, &meshes[0])
-                 == CP_GEOM_OK && list.unfilled == 1U), "a zone without its fill is counted");
+    /* The zone without a fill is on the first and on the last layer. */
+    check((bool)(net_meshes("A") == CP_GEOM_OK && meshes[0].unfilled == 1U
+                 && meshes[1].unfilled == 0U && meshes[2].unfilled == 0U
+                 && meshes[3].unfilled == 1U), "each mesh counts its zones without a fill");
     const CpBoardRef part = {CP_BOARD_KIND_FOOTPRINT, 0U};
     check((bool)(cp_geom_board_shapes(&board_index, part, 0U, &list) == CP_GEOM_BAD_INPUT
                  && cp_geom_board_shapes(&board_index, object("smd"), 9U, &list)
@@ -688,6 +691,10 @@ static void test_exits_in_pour(void)
                                               : fabs(distance - 2000.0) <= 1002.0),
                   "the distance of an exit");
             check((bool)(j < cases[i].middles || ports[j].layer == 0U), "the layer of an exit");
+            /* The lines around the parts of a cross go through each other. */
+            check((bool)((ports[j].width > 0) == (j >= cases[i].middles
+                                                  && strcmp(cases[i].uuid, "cross") == 0)),
+                  "a contact all around has no limit");
         }
         check((bool)(cases[i].middles != 1U || all_directions(ports, count, cases[i].width)),
               "the directions of the exits");
@@ -745,6 +752,139 @@ static void test_exits_to_tracks(void)
     cp_board_workspace_release(&board);
 }
 
+/* The round end of a track is only a little in the pad. The contact is then the
+ * narrowest place, at each position along the edge and also at a round pad. */
+static void test_thin_contact(void)
+{
+    static const double depths[] = {0.005, 0.02, 0.06};
+    static const double width = 0.5;
+    for (uint32_t i = 0U; i < 3U * 7U * 2U; ++i) {
+        static char body[TEXT_CAP / 2];
+        const double deep = depths[i % 3U];
+        const double y = 0.05 * (double)(i / 3U % 7U);
+        const bool round = (bool)(i / 21U == 1U);
+        const double edge = round ? sqrt(0.25 - y * y) : 0.5;
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd %s (at 0 0) (size 1 1) (layers F.Cu) (net A) (uuid left)))\n"
+            "(footprint b (layer F.Cu) (at 10 0)\n"
+            "(pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu) (net A) (uuid right)))\n"
+            "(segment (start %.6f %.6f) (end 10 %.6f) (width %.1f) (layer F.Cu) (net A))\n",
+            round ? "circle" : "rect",
+            round ? (0.5 + 0.5 * width - deep) * edge * 2.0 : edge + 0.5 * width - deep,
+            round ? (0.5 + 0.5 * width - deep) * y * 2.0 : y,
+            round ? (0.5 + 0.5 * width - deep) * y * 2.0 : y, width);
+        if (written <= 0 || (size_t)written >= sizeof body || !open_body(body)) {
+            check(false, "open the board with a thin contact");
+            return;
+        }
+        /* Half of the width of a circle with the radius r at the depth h is
+         * sqrt(2 * r * h - h * h). Around a round pad, the depth of both circles
+         * together is deep. The errors are those of three times the error of a curve. */
+        const double radius = round ? 1.0 / (1.0 / (0.5 * width) + 1.0 / 0.5) : 0.5 * width;
+        const double low = 1.98 * sqrt(2.0 * radius * (deep - 0.002) - deep * deep);
+        const double high = 2.02 * sqrt(2.0 * radius * (deep + 0.003));
+        const Result away = measure("left", "right");
+        const Result back = measure("right", "left");
+        check((bool)(away.neck_status == CP_GEOM_OK && back.neck_status == CP_GEOM_OK
+                     && (double)away.neck.width >= low * (double)MM
+                     && (double)away.neck.width <= high * (double)MM
+                     && away.neck.width == back.neck.width), "the width of a thin contact");
+        check((bool)(away.neck.from.x < MM && back.neck.from.x < MM), "the place of the contact");
+        cp_board_workspace_release(&board);
+    }
+}
+
+/* The end of a wide track around two corners of a pad. The largest distance in the
+ * contact is not the one between its two ends. */
+static void check_wide_tracks(double off)
+{
+    static const char *const names[] = {"right", "left", "up", "down"};
+    static CpGeomPort ports[PORTS];
+    static char body[TEXT_CAP / 2];
+    const int written = snprintf(body, sizeof body,
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd rect (at 0 0) (size 1 0.6) (layers F.Cu) (net A) (uuid right))\n"
+        "(pad 2 smd rect (at 0 9) (size 1 0.6) (layers F.Cu) (net A) (uuid left))\n"
+        "(pad 3 smd rect (at 20 0) (size 0.6 1) (layers F.Cu) (net A) (uuid up))\n"
+        "(pad 4 smd rect (at 20 9) (size 0.6 1) (layers F.Cu) (net A) (uuid down)))\n"
+        "(segment (start 0.6 %.3f) (end 5 %.3f) (width 1) (layer F.Cu) (net A))\n"
+        "(segment (start -0.6 %.3f) (end -5 %.3f) (width 1) (layer F.Cu) (net A))\n"
+        "(segment (start %.3f -0.6) (end %.3f -5) (width 1) (layer F.Cu) (net A))\n"
+        "(segment (start %.3f 9.6) (end %.3f 15) (width 1) (layer F.Cu) (net A))\n",
+        off, off, 9.0 + off, 9.0 + off, 20.0 + off, 20.0 + off, 20.0 + off, 20.0 + off);
+    if (written <= 0 || (size_t)written >= sizeof body || !open_body(body)
+        || net_meshes("A") != CP_GEOM_OK) {
+        check(false, "open the board with wide tracks");
+        return;
+    }
+    /* The contact ends 0.302 mm from the middle of the pad, at 0.6 - sqrt(0.5^2 -
+     * (0.302 - off)^2) in the other direction. The far corner is at 0.502 mm. */
+    const double side = 0.302 - fabs(off);
+    const double expected = hypot(0.604, 0.502 - 0.6 + sqrt(0.25 - side * side)) * (double)MM;
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        uint32_t count = 0U;
+        check((bool)(cp_geom_board_exits(&board_index, object(names[i]), meshes, &list, ports,
+                                         PORTS, &count) == CP_GEOM_OK && count > 2U), names[i]);
+        for (uint32_t j = 1U; j < count; ++j) {
+            check((bool)(fabs((double)ports[j].width - expected) <= 3000.0),
+                  "the width of a contact around corners");
+        }
+    }
+    cp_board_workspace_release(&board);
+}
+
+static void test_contact_around_corners(void)
+{
+    check_wide_tracks(0.0);
+    check_wide_tracks(0.05);
+    check_wide_tracks(-0.05);
+}
+
+/* The line around a large round pad has more than 100 sides. */
+static void test_large_round_pad(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd circle (at 0 0) (size 40 40) (layers F.Cu) (net A) (uuid large)))\n"
+        "(segment (start 0 0) (end 30 0) (width 0.5) (layer F.Cu) (net A))\n"
+        "(segment (start 0 0) (end 0 30) (width 0.2) (layer F.Cu) (net A))\n";
+    static CpGeomPort ports[PORTS];
+    uint32_t count = 0U;
+    if (!open_body(body) || net_meshes("A") != CP_GEOM_OK) {
+        check(false, "open the board with a large round pad");
+        return;
+    }
+    check((bool)(cp_geom_board_exits(&board_index, object("large"), meshes, &list, ports, PORTS,
+                                     &count) == CP_GEOM_OK && count == 3U
+                 && abs(ports[1].width - ports[2].width) >= 299990
+                 && abs(ports[1].width - ports[2].width) <= 300010), "one exit for each track");
+    cp_board_workspace_release(&board);
+}
+
+/* A track beside the pad with a gap of 1.5 um does not touch it. */
+static void test_no_contact(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu) (net A) (uuid left)))\n"
+        "(segment (start 0.6015 -3) (end 0.6015 3) (width 0.2) (layer F.Cu) (net A))\n"
+        "(segment (start -0.6 -3) (end -0.6 3) (width 0.2) (layer F.Cu) (net A))\n";
+    static CpGeomPort ports[PORTS];
+    uint32_t count = 0U;
+    if (!open_body(body) || net_meshes("A") != CP_GEOM_OK) {
+        check(false, "open the board with a small gap");
+        return;
+    }
+    check((bool)(cp_geom_board_exits(&board_index, object("left"), meshes, &list, ports, PORTS,
+                                     &count) == CP_GEOM_OK && count > 1U), "exits to one track");
+    for (uint32_t i = 1U; i < count; ++i) {
+        check((bool)(ports[i].at.x < 0 && ports[i].width >= MM && ports[i].width <= MM + 10000),
+              "the contact with the side of a track");
+    }
+    cp_board_workspace_release(&board);
+}
+
 /* ---- Limits ------------------------------------------------------------------ */
 
 /* Objects outside of the range of the geometry must give a status and no overflow. */
@@ -760,8 +900,14 @@ static void test_range(void)
         "  (fill no) (layer F.Cu) (net A) (uuid rect))\n"
         "(footprint a (layer F.Cu) (at 2000 2000 45)\n"
         "(pad 1 smd rect (at 0 0 45) (size 2000 2000) (layers F.Cu) (net A) (uuid pad)))\n"
+        "(footprint b (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd trapezoid (at 0 0) (size 2147 2147) (rect_delta -2147 -2147) (layers F.Cu)\n"
+        " (net A) (uuid less))\n"
+        "(pad 2 smd trapezoid (at 0 0) (size 2147 2147) (rect_delta 2147 2147) (layers F.Cu)\n"
+        " (net A) (uuid more)))\n"
         "(via (at 2100 0) (size 0.8) (drill 0.4) (layers F.Cu B.Cu) (net A) (uuid via))\n";
-    static const char *const names[] = {"track", "circle", "large", "rect", "pad", "via"};
+    static const char *const names[] = {
+        "track", "circle", "large", "rect", "pad", "less", "more", "via"};
     if (!open_body(body)) {
         check(false, "open the board with far objects");
         return;
@@ -861,6 +1007,10 @@ int main(int argc, char **argv)
     test_links_and_ports();
     test_exits_in_pour();
     test_exits_to_tracks();
+    test_thin_contact();
+    test_no_contact();
+    test_large_round_pad();
+    test_contact_around_corners();
     test_range();
     test_full();
     test_fixture();

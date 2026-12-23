@@ -190,9 +190,9 @@ CpGeomStatus cp_geom_length(const CpBoardPoint *points, uint32_t count,
 /* ---- Copper of one layer ----------------------------------------------- */
 
 /* One corner of the mesh. triangle is one triangle with this corner. before and
- * after are the corners next to it on the edge of the copper. They are -1 for
- * none and -2 when two edges touch at this corner. cost and back belong to the
- * search. */
+ * after are the corners next to it on the edge of the copper, or -1 for none.
+ * Areas of copper that only touch at a corner have a corner each, at the same
+ * place. cost and back belong to the search. */
 typedef struct {
     CpBoardPoint at;
     double cost;
@@ -253,8 +253,8 @@ typedef struct {
  * construction:
  *   vertices   8 for each mesh, all points of the shapes, 16 to 512 more for
  *              each point of a shape with a radius, and each point where
- *              outlines cross. A finished mesh has only the corners of its
- *              edge, and up to about two more for each of them.
+ *              outlines cross or areas touch. A finished mesh has only the
+ *              corners of its edge, and up to about two more for each of them.
  *   triangles  2 for each vertex
  *   lines      2 for each vertex of the largest mesh
  *   steps      for the search: 4 for each triangle of the net */
@@ -281,7 +281,9 @@ void cp_geom_memory_reset(CpGeomMemory *memory);
 /* The copper of one net, or of any other set of shapes, on one layer. area is
  * in square nanometres. The box is empty for a mesh without copper. stamp
  * belongs to the last net with this mesh. Do not copy a mesh: the copy uses the
- * same triangles, and a net does not find that another net changed them. */
+ * same triangles, and a net does not find that another net changed them. hatched
+ * and unfilled are the objects of a board that are not completely in the mesh: see
+ * cp_geom_board_mesh. They are 0 in a mesh from other shapes. */
 typedef struct {
     CpGeomMemory *memory;
     CpGeomVertex *vertices;
@@ -297,6 +299,8 @@ typedef struct {
     int32_t last;
     uint32_t stamp;
     bool building;
+    uint32_t hatched;
+    uint32_t unfilled;
 } CpGeomMesh;
 
 /* Start a mesh. A memory builds one mesh at a time: until its finish, begin of
@@ -431,10 +435,13 @@ typedef struct {
 CpGeomStatus cp_geom_net_init(CpGeomNet *net);
 
 /* A point on one layer of the net. layer is the position in CpGeomNet.layers,
- * not the layer of the board. This applies to each layer in the results also. */
+ * not the layer of the board. This applies to each layer in the results also.
+ * width is a limit for a neck that starts or ends here, for example the width of the
+ * contact between a pad and a track. 0 is no limit. A path does not use it. */
 typedef struct {
     CpBoardPoint at;
     uint32_t layer;
+    int32_t width;
 } CpGeomPort;
 
 /* The two ends of a measurement. Each one has 1 to CP_GEOM_MAX_PORTS ports: a
@@ -484,10 +491,12 @@ CpGeomStatus cp_geom_path(CpGeomNet *net, const CpGeomEnds *ends, CpGeomPath *pa
  * same point when the circle touches only one edge there. link is the link on the
  * way when its own width is the result. from and to are then its position, and
  * layer is the layer where the way enters it. In all other results link is -1.
+ * When the width of a port is the result, from and to are the position of the port.
  *
  * The copper of a pad also counts. To measure only the copper outside a pad, use
- * positions directly outside its edge as the ports of one end. The function starts
- * at the best one, and skips those without copper.
+ * positions directly outside its edge as the ports of one end, with the width of the
+ * contact: cp_geom_board_exits gives them. The function starts at the best one, and
+ * skips those without copper.
  *
  * The result has the errors in the list at the start of this file, and these:
  *   - The circle can miss a position by CP_GEOM_ROUND_ERROR_NM.

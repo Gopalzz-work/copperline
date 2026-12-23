@@ -47,5 +47,7 @@ void test_moving_circle(void);
 void test_limits(void);
 /* The properties of corrected faults. */
 void test_corrected_faults(void);
+/* Copper that touches at only one point. */
+void test_touching_areas(void);
 
 #endif

@@ -50,6 +50,8 @@ int32_t cp_geom_tri_find(const CpGeomMesh *mesh, CpBoardPoint point);
 int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point);
 /* The vertex at a point. Add it if necessary. CP_GEOM_NONE is a failure. */
 int32_t cp_geom_tri_point(CpGeomMesh *mesh, CpBoardPoint point);
+/* Add a second vertex at the place of this one. No triangle uses it. */
+int32_t cp_geom_tri_copy(CpGeomMesh *mesh, int32_t vertex);
 /* Add a line. Lines that cross get a common corner. */
 bool cp_geom_tri_line(CpGeomMesh *mesh, const CpGeomLine *line);
 /* Remove a line that is a side of a triangle. */

@@ -31,15 +31,16 @@ status = cp_geom_net_init(&geom);
 ```
 
 - For a path, take the ports of both pads from `cp_geom_board_ports`. They are in the middle of the pads.
-- For a neck, take them from `cp_geom_board_exits`. They are directly outside the edge of the pad, so a small pad does not limit the result.
+- For a neck, take them from `cp_geom_board_exits`. They are directly outside the edge of the pad, so a small pad does not limit the result. Each position also has the width of the contact there. Thus the result shows a track that touches the pad with only the end of its round part.
 - Only `CP_GEOM_OK`, `CP_GEOM_OFF_COPPER` and `CP_GEOM_NOT_CONNECTED` are results. After any other status nothing was measured. This is never a pass.
-- Before a pass, read `hatched` and `unfilled` of the list, and `cp_board_unmeasured`. If one of them is not 0, the measurement does not have all copper. Fill the zones in KiCad first.
+- Before a pass, read `hatched` and `unfilled` of each mesh, and `cp_board_unmeasured`. If one of them is not 0, the measurement does not have all copper. Fill the zones in KiCad first.
 
 ## What counts as copper
 
 - Zones count with their filled polygons, not with their outlines. Thermal reliefs and clearances are thus in the measurement.
 - The holes in pads and vias are not cut out. The real copper near them is less.
 - A pad or via can lose its unused copper on a layer. It has copper there only with a connection. The rule is the same as in KiCad 10.0.9, and [Removed copper](board-pictures.md#removed-copper) describes it.
+- Areas of copper that touch at only one point are not connected there.
 - Graphic shapes on copper count when they have the net. Texts do not have an outline in the index.
 
 ## The width of a neck
@@ -47,6 +48,7 @@ status = cp_geom_net_init(&geom);
 The width is the diameter of the largest circle that can move in the copper from one end to the other. In a straight track this is the width of the track. In a zone it is the shortest line between two edges that the way cannot avoid.
 
 - The circle must cover the position where it starts and the position where it ends. It must also cover each via that it uses.
+- The contact between a pad and other copper also limits the way.
 - A via limits the way by the circumference of its hole.
 - Ways next to each other do not add up. Four spokes of 0.5 mm give 0.5 mm.
 - The thickness of the copper has no effect.
@@ -90,7 +92,7 @@ A change needs new meshes only for the nets and layers that it touches. On the p
 
 - **Second calculation**: the tests compare random copper with a simple calculation on samples and on a grid. They also have cases with values that a person can calculate.
 - **KiCad 10.0.9**: on 19 demonstration boards, pieces, holes and areas of all 43,320 net layers agree with the filled copper of KiCad. The largest mean distance between the edges was 0.41 um. On 17 boards, the connections of 4,974 of 4,975 pad pairs agree. In the other pair, one pad is on a separate island of a zone. The KiCad interface gives only the zone and not the island.
-- **Removed copper**: 49,150 pads and vias at random positions have copper on the same layers as in KiCad.
+- **Removed copper**: 41,878 pads and vias at random positions have copper on the same layers as in KiCad. They have all kinds of holes, back drills and settings for unused copper.
 - **Deliberate faults**: about 65 changes were put into the code, one at a time. The tests find all except five. Two of these change only the time, one changes a tolerance below 12 nm, and two remove a protection that no input could reach.
 
 The comparisons with KiCad and with the Python library Shapely ran by hand. They are not in the repository.

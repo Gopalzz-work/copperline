@@ -10,7 +10,7 @@
  * number i of the board, so that a link and a port can name a layer directly:
  *
  *     cp_geom_memory_reset(&memory)
- *     cp_geom_board_mesh(index, net, layer, &list, &meshes[layer])
+ *     cp_geom_board_mesh(index, net, layer, &list, &memory, &meshes[layer])
  *     cp_geom_board_links(index, net, links, capacity, &link_count)
  *     cp_geom_net_init(&net)
  *     cp_geom_board_ports for cp_geom_path
@@ -22,7 +22,7 @@
  * The board can have copper without an outline in the index, for example a text.
  * cp_board_unmeasured gives the number of such objects on a layer. When it is not
  * 0, a measurement of the copper on this layer is not complete. The same is true
- * when hatched or unfilled of the list is not 0. */
+ * when hatched or unfilled of a mesh or of a list is not 0. */
 
 /* Shapes with their points, in arrays of the caller. */
 typedef struct {
@@ -50,9 +50,10 @@ void cp_geom_shapes_clear(CpGeomShapes *list);
 CpGeomStatus cp_geom_board_shapes(const CpBoardIndex *index, CpBoardRef ref,
                                   CpBoardLayer layer, CpGeomShapes *list);
 
-/* Build the mesh with all copper of a net on one copper layer. The function uses
- * the list as work space for one object at a time. At the end, hatched and
- * unfilled are for this mesh. */
+/* Build the mesh with all copper of a net on one copper layer. The function clears
+ * the list and uses it as work space for one object at a time. hatched and unfilled of
+ * the mesh have the same meaning as in the list. When one of them is not 0, copper is
+ * missing in the mesh, and no measurement with it is a pass. */
 CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
                                 CpBoardLayer layer, CpGeomShapes *list,
                                 CpGeomMemory *memory, CpGeomMesh *mesh);
@@ -72,9 +73,16 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
 /* The ports of a pad or via for cp_geom_neck: the same ports, and positions
  * 2,000 nm outside the edge where other copper continues. So the copper of the pad
  * itself does not limit a way that leaves it. It limits only a way through its
- * hole. meshes has the mesh of the net for each copper layer. The distance between
- * two positions is not larger than the width of the pad, or 1/64 of the length of
- * its edge. When the copper leaves the pad between two positions, the pad counts. */
+ * hole. meshes has the mesh of the net for each copper layer.
+ *
+ * Each part of the edge with other copper is one contact, and has at least one
+ * position. The width of a port is the largest distance from an end of its contact to
+ * another point of it, or 0 for a contact all around the pad. The end of a contact is
+ * 2,000 nm outside the edge. So a neck there has the errors of a curved edge in geom.h
+ * with 3 * CP_GEOM_ROUND_ERROR_NM in place of E.
+ *
+ * The distance between two positions of a contact is not larger than the width of the
+ * pad, or 1/64 of the length of its edge. */
 CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
                                  const CpGeomMesh *meshes, CpGeomShapes *list,
                                  CpGeomPort *ports, uint32_t capacity, uint32_t *count);

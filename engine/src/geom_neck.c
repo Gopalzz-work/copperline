@@ -50,6 +50,9 @@ static void measure_ports(const Search *search, const CpGeomPort *ports,
         const CpGeomMesh *mesh = &search->net->layers[ports[i].layer];
         circles[i] = triangles[i] < 0
             ? none : cp_geom_circle_at(mesh, triangles[i], ports[i].at, no_limit);
+        if (ports[i].width > 0) {
+            circles[i].width = fmin(circles[i].width, (double)ports[i].width);
+        }
     }
 }
 
@@ -205,6 +208,17 @@ static void use_circle(const Search *search, const CpGeomCircle *circle, uint32_
     neck->layer = layer;
 }
 
+/* The copper around a port limits the way, or the contact there. */
+static void use_port(const Search *search, const CpGeomPort *port, const CpGeomCircle *circle,
+                     CpGeomNeck *neck)
+{
+    use_circle(search, circle, port->layer, neck);
+    if (port->width > 0 && circle->width >= (double)port->width) {
+        neck->from = port->at;
+        neck->to = port->at;
+    }
+}
+
 /* The link before this triangle limits the way, or the copper around it on one of
  * the two layers. */
 static void use_link(const Search *search, Spot spot, CpGeomNeck *neck)
@@ -238,7 +252,7 @@ static void use_start(const Search *search, Spot spot, CpGeomNeck *neck)
             best = i;
         }
     }
-    use_circle(search, &search->from[best], ports[best].layer, neck);
+    use_port(search, &ports[best], &search->from[best], neck);
 }
 
 /* The step before this one on the way, or no triangle at the start. */
@@ -282,7 +296,7 @@ static void find_neck(const Search *search, const CpGeomStep *goal, CpGeomNeck *
     Spot spot = {end->triangle, (int32_t)layer};
     neck->width = cp_geom_round(goal->cost);
     if (triangle_at(search, spot)->cost > goal->cost) {
-        use_circle(search, end, layer, neck);
+        use_port(search, &search->ends->to[goal->root], end, neck);
         return;
     }
     Spot before = spot_before(search, spot);

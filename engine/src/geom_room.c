@@ -11,6 +11,9 @@
  * 0.86 times the circle with its center at the point: both circles are between the
  * two edges, and no point of the line between their centers is far from both. */
 
+/* Longer than each step in the range of the coordinates, in nanometres. */
+static const double no_step = 1e30;
+
 enum {
     VIEWS_MAX = 64,
     CLIMB_STEPS = 64,
@@ -321,13 +324,14 @@ static bool is_enough(const Climb *climb, const Circle *circle)
 }
 
 /* The step after which the circle just touches the point that next touches. start is
- * the circle before the step, and its center moves away from the edge. */
+ * the circle before the step, and its center moves away from the edge. Without such a
+ * step, the result is longer than each step. */
 static double step_to(const Circle *start, Vector away, const Circle *next)
 {
     const Vector way = between(next->touch, start->center);
     const double size = length_of(way);
     const double turn = start->radius - dot(way, away);
-    return turn > 0.0 ? 0.5 * (size - start->radius) * (size + start->radius) / turn : INFINITY;
+    return turn > 0.0 ? 0.5 * (size - start->radius) * (size + start->radius) / turn : no_step;
 }
 
 /* Move the center away from the edge that the circle touches, until it touches

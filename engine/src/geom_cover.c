@@ -2,11 +2,24 @@
 
 /* Questions about the copper of one finished mesh. */
 
+/* The next triangle around a point that is a corner of this one. Areas that only
+ * touch there have a vertex each, so compare the position. */
+static int32_t next_around(const CpGeomMesh *mesh, int32_t index, CpBoardPoint point)
+{
+    for (int32_t i = 0; i < 3; ++i) {
+        const CpBoardPoint at = mesh->vertices[mesh->triangles[index].vertex[i]].at;
+        if (at.x == point.x && at.y == point.y) {
+            return mesh->triangles[index].next[cp_geom_before(i)];
+        }
+    }
+    return CP_GEOM_NONE;
+}
+
 int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point)
 {
     int32_t index = cp_geom_tri_find(mesh, point);
     int32_t best = index;
-    int32_t corner = CP_GEOM_NONE;
+    bool corner = false;
     for (int32_t i = 0; i < 3; ++i) {
         CpGeomEdge edge = {index, i};
         CpGeomSide side = cp_geom_tri_side(mesh, edge);
@@ -15,17 +28,11 @@ int32_t cp_geom_tri_best(const CpGeomMesh *mesh, CpBoardPoint point)
             && mesh->triangles[next].part > mesh->triangles[best].part) {
             best = next;
         }
-        if (side.from.x == point.x && side.from.y == point.y) {
-            corner = mesh->triangles[index].vertex[i];
-        }
+        corner = (bool)(corner || (side.from.x == point.x && side.from.y == point.y));
     }
-    for (uint32_t i = 0U; corner >= 0 && i < mesh->triangle_count; ++i) {
-        const CpGeomTriangle *triangle = &mesh->triangles[index];
-        best = triangle->part > mesh->triangles[best].part ? index : best;
-        index = triangle->next[cp_geom_before(cp_geom_tri_corner(triangle, corner))];
-        if (index < 0) {
-            break;
-        }
+    for (uint32_t i = 0U; corner && index >= 0 && i < mesh->triangle_count; ++i) {
+        best = mesh->triangles[index].part > mesh->triangles[best].part ? index : best;
+        index = next_around(mesh, index, point);
     }
     return best;
 }
@@ -40,6 +47,9 @@ CpGeomStatus cp_geom_part_at(const CpGeomMesh *mesh, CpBoardPoint point,
 {
     if (mesh->status != CP_GEOM_OK) {
         return mesh->status;
+    }
+    if (part == NULL) {
+        return CP_GEOM_BAD_INPUT;
     }
     if (!cp_geom_in_range(point)) {
         return CP_GEOM_OUT_OF_RANGE;
@@ -108,8 +118,8 @@ CpGeomStatus cp_geom_mesh_distance(const CpGeomMesh *mesh, const CpGeomShape *sh
         return mesh->status;
     }
     CpGeomStatus status = cp_geom_shape_check(shape);
-    if (status != CP_GEOM_OK) {
-        return status;
+    if (status != CP_GEOM_OK || gap == NULL) {
+        return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
     }
     if (mesh->piece_count == 0U) {
         return CP_GEOM_NOT_CONNECTED;
@@ -131,8 +141,8 @@ CpGeomStatus cp_geom_edge_distance(const CpGeomMesh *mesh, const CpGeomShape *sh
         return mesh->status;
     }
     CpGeomStatus status = cp_geom_shape_check(shape);
-    if (status != CP_GEOM_OK) {
-        return status;
+    if (status != CP_GEOM_OK || gap == NULL) {
+        return status != CP_GEOM_OK ? status : CP_GEOM_BAD_INPUT;
     }
     const bool outer = (bool)(kind == CP_GEOM_EDGE_OUTER);
     CpGeomGap best = nearest_edge(mesh, shape, WANT_ANY);
@@ -181,7 +191,7 @@ static int32_t first_triangle(const CpGeomMesh *mesh, CpGeomSide line)
     if (exit_side(mesh, line, index) >= 0) {
         return index;
     }
-    int32_t corner = CP_GEOM_NONE;
+    bool corner = false;
     for (int32_t i = 0; i < 3; ++i) {
         CpGeomEdge edge = {index, i};
         CpGeomSide side = cp_geom_tri_side(mesh, edge);
@@ -190,19 +200,13 @@ static int32_t first_triangle(const CpGeomMesh *mesh, CpGeomSide line)
             && exit_side(mesh, line, next) >= 0) {
             return next;
         }
-        if (side.from.x == line.from.x && side.from.y == line.from.y) {
-            corner = mesh->triangles[index].vertex[i];
-        }
+        corner = (bool)(corner || (side.from.x == line.from.x && side.from.y == line.from.y));
     }
-    for (uint32_t i = 0U; corner >= 0 && i < mesh->triangle_count; ++i) {
-        const CpGeomTriangle *triangle = &mesh->triangles[index];
+    for (uint32_t i = 0U; corner && index >= 0 && i < mesh->triangle_count; ++i) {
         if (exit_side(mesh, line, index) >= 0) {
             return index;
         }
-        index = triangle->next[cp_geom_before(cp_geom_tri_corner(triangle, corner))];
-        if (index < 0) {
-            break;
-        }
+        index = next_around(mesh, index, line.from);
     }
     return CP_GEOM_NONE;
 }
