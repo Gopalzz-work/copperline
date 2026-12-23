@@ -70,7 +70,7 @@ static void add_oval_end(CpText *out, CpBoardPoint end, double dx, double dy, //
 /* Freerouting makes an octagon with fixed directions of a line with two points.
  * That is much larger than an oval that is not at 45 degrees. So the oval is a
  * polygon with 16 sides around the real copper, at most 2 % of its radius away. */
-static void add_oval(CpText *out, const CpBoardPoint ends[2], int32_t width,
+static void add_oval(CpText *out, const CpBoardPoint ends[2], int32_t width, // NOLINT(bugprone-easily-swappable-parameters)
                      uint32_t layer, CpBoardPoint origin)
 {
     double dx = (double)ends[1].x - (double)ends[0].x;
