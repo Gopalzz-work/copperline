@@ -18,7 +18,8 @@
  * schematic-sheet reads a project in which each file is the input, and finds
  * its nets.
  * netlist-xml and rules-json read an export and a rules report of KiCad for a
- * fixed small project. expectation and sheet-marks read those files and compare
+ * fixed small project. rules-json also reads the settings of the rules check
+ * from the same text. expectation and sheet-marks read those files and compare
  * them with themselves.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
@@ -513,6 +514,10 @@ static void fuzz_rules_json(size_t len, unsigned *sink)
     const bool good = cp_erc_read(fuzz_input, len, "10.0.8", &fuzz_snapshot,
                                   &fuzz_erc, &error);
     *sink ^= (unsigned)good ^ (unsigned)fuzz_snapshot.item_count;
+    CpError other = {0};
+    const bool known = cp_erc_settings(fuzz_input, len, &fuzz_snapshot,
+                                       &fuzz_erc, &other);
+    *sink ^= (unsigned)known ^ (unsigned)fuzz_snapshot.setting_count;
 }
 
 /* An accepted file is equal to itself. */

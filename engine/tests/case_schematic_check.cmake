@@ -32,8 +32,14 @@ foreach(pair IN ITEMS "sheets=3" "components=5" "pins=16" "findings=2")
   cp_json_assert_eq("${out}" "${number}" "baseline" ${key})
 endforeach()
 file(READ "${base}/stub/bin/settings.txt" settings)
-cp_assert_match("${settings}" "^LC_ALL=C\nLANGUAGE=\nKICAD10_SYMBOL_DIR=[^\n]*stub/share/kicad/symbols\n$"
+cp_assert_match("${settings}" "^LC_ALL=C\nLANGUAGE=\nKICAD10_SYMBOL_DIR=[^\n]*stub/share/kicad/symbols\n"
   "settings of KiCad")
+# KiCad gets a private directory for temporary files, with its lock file.
+foreach(name IN ITEMS TMPDIR TMP TEMP)
+  cp_assert_match("${settings}"
+    "\n${name}=[^\n]*[/\\]copperline-check-[0-9]+-[0-9]+[/\\]temporary\n"
+    "temporary directory of KiCad")
+endforeach()
 file(SHA256 "${base}/expect.json" first)
 refused("no replacement" 2 destination_exists generate expectation
   --project "${base}/project" --output "${base}/expect.json")
@@ -64,6 +70,83 @@ cp_json_assert_eq("${out}" "2" "same: findings" findings unchanged)
 file(TOUCH "${base}/project/dual-follower.kicad_pcb")
 copperline("board" 0 check schematic "${base}/project" --expect "${base}/expect.json")
 cp_json_assert_eq("${out}" "not_checked" "board" checks 10 result)
+cp_json_assert_eq("${out}" "board_parity" "board" not_checked 0 code)
+string(JSON summary GET "${out}" summary)
+cp_assert_match("${summary}" "The board was not compared.$" "board")
+
+# The settings of the project can hide a finding. The report of KiCad does not
+# show them, so each one that is not a default of KiCad is a difference.
+function(set_rules group value)
+  fresh()
+  file(READ "${base}/project/dual-follower.kicad_pro" text)
+  string(JSON text SET "${text}" "${group}" "${value}")
+  file(WRITE "${base}/project/dual-follower.kicad_pro" "${text}")
+endfunction()
+set(map "")
+foreach(row IN ITEMS 000000100002 020100102222 000000101012 010000112112
+    000000100002 000000000002 111110111112 000100100002 021200102222
+    020100102002 021100102002 222222222222)
+  string(REGEX REPLACE "(.)" "\\1," row "${row}")
+  string(REGEX REPLACE ",$" "" row "${row}")
+  list(APPEND map "[${row}]")
+endforeach()
+list(JOIN map "," map)
+set_rules(erc "{\"pin_map\":[${map}],\"rule_severities\":{\"pin_to_pin\":\"warning\"}}")
+design("default settings" 0 pass 0)
+string(REPLACE "[0,2,0,1,0,0,1,0,2,2,2,2]" "[0,0,0,1,0,0,1,0,2,2,2,2]" hidden
+  "${map}")
+set_rules(erc "{\"pin_map\":[${hidden}]}")
+design("pin map" 3 fail 1)
+has_difference("pin map" differences rule_setting_changed)
+string(JSON subject GET "${out}" differences items 0 subject)
+cp_assert_eq("${subject}" "pin_map.output.output" "pin map: subject")
+set_rules(erc "{\"rule_severities\":{\"pin_not_driven\":\"ignore\",\"duplicate_pins\":\"ignore\"}}")
+design("severity" 3 fail 2)
+has_difference("severity" differences rule_setting_changed)
+set_rules(schematic "{\"connection_grid_size\":10.0}")
+design("connection grid" 3 fail 1)
+has_difference("connection grid" differences rule_setting_changed)
+foreach(value IN ITEMS "{\"pin_map\":[[0,1]]}" "{\"pin_map\":7}"
+    "{\"rule_severities\":{\"pin_to_pin\":\"quiet\"}}" "[]")
+  set_rules(erc "${value}")
+  refused("settings ${value}" 2 rule_settings_malformed)
+endforeach()
+# An accepted project can have its own settings.
+set_rules(erc "{\"rule_severities\":{\"pin_not_driven\":\"warning\"}}")
+file(REMOVE "${base}/settings.json")
+copperline("own settings" 0 generate expectation --project "${base}/project"
+  --output "${base}/settings.json")
+cp_json_assert_eq("${out}" "1" "own settings" rule_settings)
+copperline("own settings" 0 check schematic "${base}/project"
+  --expect "${base}/settings.json")
+
+# A field of the user can have the name of a statement of KiCad.
+foreach(name IN ITEMS dnp exclude_from_bom exclude_from_board)
+  fresh()
+  edit_answer(netlist.xml "<property name=\"MPN\" value=\"LM358DR\"/>"
+    "<property name=\"MPN\" value=\"LM358DR\"/>\n<property name=\"${name}\"/>")
+  design("statement ${name}" 3 fail 1)
+  edit_answer(netlist.xml "<property name=\"${name}\"/>"
+    "<property name=\"${name}\" value=\"yes\"/>")
+  design("field ${name}" 0 pass 0)
+endforeach()
+
+# The netlist has the statements of one unit of a part only.
+fresh()
+file(READ "${base}/project/dual-follower.kicad_sch" text)
+string(FIND "${text}" "(unit 2)" at)
+string(SUBSTRING "${text}" 0 ${at} head)
+string(SUBSTRING "${text}" ${at} -1 tail)
+string(FIND "${tail}" "(dnp no)" found)
+string(SUBSTRING "${tail}" 0 ${found} middle)
+math(EXPR found "${found} + 8")
+string(SUBSTRING "${tail}" ${found} -1 tail)
+file(WRITE "${base}/project/dual-follower.kicad_sch"
+  "${head}${middle}(dnp yes)${tail}")
+design("units differ" 3 fail 1)
+has_difference("units differ" differences unit_attributes_differ)
+string(JSON subject GET "${out}" differences items 0 subject)
+cp_assert_eq("${subject}" "U1" "units differ: subject")
 
 # A report in another language, with the findings in another order.
 fresh()
@@ -150,6 +233,40 @@ file(WRITE "${base}/stub/bin/answers/drawings.txt"
   "dual-follower.svg\ndual-follower-LEFT.svg\n")
 refused("one drawing less" 5 drawings_partial)
 
+# Git can give the list the line ends of Windows.
+fresh()
+file(READ "${base}/stub/bin/answers/drawings.txt" text)
+string(REPLACE "\r" "" text "${text}")
+string(REPLACE "\n" "\r\n" text "${text}")
+file(WRITE "${base}/stub/bin/answers/drawings.txt" "${text}")
+design("line ends of Windows" 0 pass 0)
+
+# A signal during a run of KiCad leaves no private copy.
+if(UNIX)
+  fresh()
+  file(TOUCH "${base}/stub/bin/stub-svg-sleep")
+  file(WRITE "${base}/signal.sh" "
+TMPDIR='${base}/tmp' KICAD_CLI='${base}/stub/bin/kicad-cli' KICAD_SHARE='${base}/stub/share/kicad' PATH='${base}/empty' '${CLI}' check schematic '${base}/project' --expect '${base}/expect.json' &
+pid=$!
+n=0
+while [ $n -lt 200 ]; do
+  set -- '${base}/tmp'/copperline-check-*/project-drawings
+  [ -d \"$1\" ] && break
+  n=$((n + 1))
+  sleep 0.1
+done
+[ -d \"$1\" ] || exit 99
+sleep 0.2
+kill -TERM $pid
+wait $pid
+")
+  execute_process(COMMAND sh "${base}/signal.sh" RESULT_VARIABLE result
+    OUTPUT_QUIET ERROR_QUIET TIMEOUT 25)
+  cp_assert_match("${result}" "^143$" "signal TERM: exit")
+  file(GLOB left "${base}/tmp/copperline*")
+  cp_assert_eq("${left}" "" "signal TERM: temporary files")
+endif()
+
 # A label on another net: the rules report is the same, but the pins are not.
 fresh()
 string(CONCAT pin "      <node ref=\"U1\" pin=\"3\" pinfunction=\"+_3\" pintype=\"input\"/>\n")
@@ -211,4 +328,28 @@ refused("no expectation file" 2 unreadable_expectation check schematic
 refused("no option" 2 usage check schematic "${base}/project")
 refused("two sources" 2 usage generate expectation "${base}/plan.json"
   --project "${base}/project" --output "${base}/x.json")
+
+# The document has each reason that these commands can give.
+file(READ "${SOURCE_DIR}/docs/schematic-check.md" document)
+set(reasons "")
+foreach(name IN ITEMS check check_side check_files check_cli check_verdict
+    kicad_run erc_report netlist_read expectation)
+  file(READ "${SOURCE_DIR}/engine/src/${name}.c" text)
+  string(REPLACE ";" " " text "${text}")
+  string(REGEX MATCHALL
+    "\"[a-z]+_[a-z_]+\",[ \n]*(c->error|message|\"[A-Z])" found "${text}")
+  list(APPEND reasons ${found})
+endforeach()
+list(TRANSFORM reasons REPLACE "^\"([a-z_]+)\".*" "\\1")
+list(REMOVE_DUPLICATES reasons)
+list(LENGTH reasons count)
+if(count LESS 30)
+  cp_fail("the search found only ${count} reasons")
+endif()
+foreach(reason IN LISTS reasons)
+  string(FIND "${document}" "`${reason}`" at)
+  if(at EQUAL -1)
+    cp_fail("docs/schematic-check.md does not have the reason ${reason}")
+  endif()
+endforeach()
 message(STATUS "PASS installed_schematic_check")

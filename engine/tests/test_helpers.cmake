@@ -275,3 +275,13 @@ function(cp_json_find_cli out_var json substring)
   endif()
   set(${out_var} "${index}" PARENT_SCOPE)
 endfunction()
+
+# KiCad has a lock file in the directory for temporary files, and two programs
+# of KiCad at one time can fail because of it. Each case with the installed
+# KiCad needs its own directory. The programs of the case inherit it.
+function(cp_private_temp directory)
+  file(MAKE_DIRECTORY "${directory}/tmp")
+  foreach(name IN ITEMS TMPDIR TMP TEMP)
+    set(ENV{${name}} "${directory}/tmp")
+  endforeach()
+endfunction()

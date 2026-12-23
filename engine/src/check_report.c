@@ -7,7 +7,9 @@ enum { MAX_LISTED_FINDINGS = 256 };
 static const CpCheckLimit limits[] = {
     {"review", "The digest finds a change of the expectation. It does not prove who reviewed it."},
     {"circuit_function", "Equal connections and a clean rules check do not prove that the circuit works."},
-    {"other_statements", "The statements exclude_from_sim and in_pos_files, simulation models, and design variants are not compared."},
+    {"other_statements", "Simulation models and design variants are not compared. An expectation does not have the statements exclude_from_sim and in_pos_files. An upgrade compares them."},
+    {"units", "An expectation has the fields of a part as KiCad reads them. If the units of a part have different values for one field, KiCad uses one of them. An upgrade compares each unit."},
+    {"power_flags", "A power flag says that a net has a supply. The check does not know if this is true."},
     {"user_libraries", "Library tables of the user are not read. A finding of KiCad names each library that is not in the project or in the installation."}};
 
 size_t cp_check_limit_count(void)
@@ -116,8 +118,8 @@ static void write_part(CpJsonWriter *w, const CpCheck *c, CpComparePart part)
     if (part == CP_PART_RESAVE) {
         /* The saved target of an upgrade is the side that was compared. */
         compared = from->compared[CP_PART_CONNECTIVITY];
-        differences = c->mode == CP_CHECK_DESIGN ? from->count
-            : from->part_differences[CP_PART_CONNECTIVITY];
+        differences = c->resave.count + (c->mode == CP_CHECK_DESIGN ? 0U
+            : from->part_differences[CP_PART_CONNECTIVITY]);
     }
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "id", cp_compare_part_name(part));
@@ -137,7 +139,7 @@ static void write_parts(CpJsonWriter *w, const CpCheck *c)
     }
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "id", "board_parity");
-    cp_json_write_text(w, "result", c->sides[0].board || c->sides[1].board
+    cp_json_write_text(w, "result", cp_check_has_board(c)
         ? "not_checked" : "not_applicable");
     cp_json_write_uint(w, "compared", 0ULL);
     cp_json_write_uint(w, "differences", 0ULL);
@@ -270,25 +272,36 @@ static void write_adoption(CpJsonWriter *w, const CpCheck *c)
 {
     static const char *const states[] = {"blocked", "ready_for_confirmation",
         "blocked", "needs_review", "blocked"};
-    static const char *const bases[] = {"none", "recorded_toolchain",
-                                        "current_formats", "stored_evidence"};
+    static const char *const bases[] = {"none", "recorded_toolchain", "stored_evidence"};
     cp_json_write_object(w, "adoption");
     cp_json_write_text(w, "state", states[c->verdict]);
     cp_json_write_text(w, "source_basis", bases[c->basis]);
     cp_json_write_optional(w, "evidence_problem", c->has_expectation
         || c->basis == CP_SOURCE_NONE ? c->evidence_problem : "");
+    const char *step = cp_check_next_step(c);
+    cp_json_write_optional(w, "next_step", step == NULL ? "" : step);
     cp_json_write_bool(w, "format_conversion", c->sides[0].older);
     cp_json_write_end(w);
 }
 
-static void write_limits(CpJsonWriter *w)
+static void write_limit(CpJsonWriter *w, const CpCheckLimit *limit)
 {
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "code", limit->code);
+    cp_json_write_text(w, "message", limit->message);
+    cp_json_write_end(w);
+}
+
+static void write_limits(CpJsonWriter *w, const CpCheck *c)
+{
+    static const CpCheckLimit board = {"board_parity",
+        "The project has a board. It was not compared with the schematic."};
     cp_json_write_array(w, "not_checked");
+    if (cp_check_has_board(c)) {
+        write_limit(w, &board);
+    }
     for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
-        cp_json_write_object(w, NULL);
-        cp_json_write_text(w, "code", limits[i].code);
-        cp_json_write_text(w, "message", limits[i].message);
-        cp_json_write_end(w);
+        write_limit(w, &limits[i]);
     }
     cp_json_write_end(w);
 }
@@ -309,11 +322,9 @@ static void write_body(CpJsonWriter *w, const CpCheck *c)
     }
     write_parts(w, c);
     write_differences(w, "differences", &c->comparison);
-    if (!upgrade) {
-        write_differences(w, "resave_differences", &c->resave);
-    }
+    write_differences(w, "resave_differences", &c->resave);
     write_findings(w, c);
-    write_limits(w);
+    write_limits(w, c);
 }
 
 bool cp_check_report_write(const CpCheck *c, CpSink *sink)

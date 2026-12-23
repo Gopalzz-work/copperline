@@ -13,6 +13,18 @@ const char *cp_check_result_name(CpCheckResult result)
         ? names[result] : "not_checked";
 }
 
+/* An unchanged project must be equal after the save. The save of an upgraded
+ * target can have a difference that a person must look at. */
+static size_t save_review(const CpCheck *c)
+{
+    return c->mode == CP_CHECK_UPGRADE ? c->resave.review : 0U;
+}
+
+static size_t save_blocking(const CpCheck *c)
+{
+    return c->resave.blocking + c->resave.review - save_review(c);
+}
+
 static CpCheckResult part_result(const CpCheck *c, CpComparePart part)
 {
     const CpComparison *from = &c->comparison;
@@ -24,12 +36,13 @@ static CpCheckResult part_result(const CpCheck *c, CpComparePart part)
         from = &c->resave;
     }
     if (part == CP_PART_RESAVE) {
-        /* An unchanged project must be equal after the save. The comparison
-         * of an upgrade reads the target after the save. */
-        const size_t blocking = c->mode == CP_CHECK_UPGRADE
-            ? from->part_blocking[CP_PART_CONNECTIVITY]
-            : c->resave.blocking + c->resave.review;
-        return blocking > 0U ? CP_RESULT_FAIL : CP_RESULT_PASS;
+        /* The comparison of an upgrade reads the target after the save. */
+        const size_t nets = c->mode == CP_CHECK_UPGRADE
+            ? from->part_blocking[CP_PART_CONNECTIVITY] : 0U;
+        if (nets + save_blocking(c) > 0U) {
+            return CP_RESULT_FAIL;
+        }
+        return save_review(c) > 0U ? CP_RESULT_REVIEW : CP_RESULT_PASS;
     }
     if (from->part_blocking[part] > 0U) {
         return CP_RESULT_FAIL;
@@ -62,11 +75,32 @@ static CpVerdict find_verdict(const CpCheck *c)
     if (c->mode == CP_CHECK_UPGRADE && c->basis == CP_SOURCE_NONE) {
         return CP_VERDICT_INSPECTION;
     }
-    if (c->comparison.blocking > 0U
-        || c->resave.blocking + c->resave.review > 0U) {
+    if (c->comparison.blocking + save_blocking(c) > 0U) {
         return CP_VERDICT_FAIL;
     }
-    return c->comparison.review > 0U ? CP_VERDICT_REVIEW : CP_VERDICT_PASS;
+    return c->comparison.review + save_review(c) > 0U ? CP_VERDICT_REVIEW : CP_VERDICT_PASS;
+}
+
+bool cp_check_has_board(const CpCheck *c)
+{
+    return (bool)(c->sides[0].board || c->sides[1].board);
+}
+
+/* KiCad 10 opens an older format, but the commands cannot run the KiCad that
+ * wrote it. */
+const char *cp_check_next_step(const CpCheck *c)
+{
+    if (c->mode != CP_CHECK_UPGRADE || c->basis != CP_SOURCE_NONE
+        || c->evidence_problem[0] == '\0') {
+        return NULL;
+    }
+    if (c->sides[0].older) {
+        return "Run 'copperline roundtrip <project> --copy <new-directory> --convert' and let a person compare that copy with the project.";
+    }
+    if (!c->recorded.present) {
+        return "Run 'copperline roundtrip <project> --copy <new-directory> --toolchain-only' to record this KiCad, and check that copy.";
+    }
+    return "With the recorded KiCad, run 'copperline generate expectation --project <project> --output <file>', and give the file as --evidence.";
 }
 
 /* Summary */
@@ -90,7 +124,7 @@ static const char *headline(const CpCheck *c)
         "No design change. ",
         "The upgrade changes the design, so it stays blocked. ",
         "No electrical change, but a person must look at the list. ",
-        "Inspection only: there is no result of the KiCad that wrote the source. "};
+        "Inspection only: no accepted result of the KiCad that wrote the source. "};
     return c->mode == CP_CHECK_UPGRADE ? upgrade[c->verdict]
                                        : design[c->verdict];
 }
@@ -102,11 +136,10 @@ static void add_counts(const CpCheck *c, CpText *out)
     put_count(out, compared[CP_PART_COMPONENTS], " part and ", " parts and ");
     put_count(out, compared[CP_PART_CONNECTIVITY], " pin compared. ",
               " pins compared. ");
-    put_count(out, c->comparison.blocking + c->resave.blocking
-                       + c->resave.review,
+    put_count(out, c->comparison.blocking + save_blocking(c),
               " blocking difference. ", " blocking differences. ");
-    if (c->comparison.review > 0U) {
-        put_count(out, c->comparison.review, " difference to review. ",
+    if (c->comparison.review + save_review(c) > 0U) {
+        put_count(out, c->comparison.review + save_review(c), " difference to review. ",
                   " differences to review. ");
     }
     cp_text_add(out, "KiCad rules: ");
@@ -140,7 +173,15 @@ static void write_summary(CpCheck *c)
     if (c->verdict == CP_VERDICT_INCOMPLETE) {
         cp_text_add(&out, c->error.message);
     } else {
+        const char *step = cp_check_next_step(c);
+        if (step != NULL) {
+            cp_text_add(&out, "Next step: ");
+            cp_text_add(&out, step);
+            cp_text_char(&out, ' ');
+        }
         add_counts(c, &out);
+        cp_text_add(&out, cp_check_has_board(c)
+            ? " The board was not compared." : "");
         if (c->verdict != CP_VERDICT_PASS && has_added_ids(&c->comparison)) {
             cp_text_add(&out, " Some objects have no identifier in the source. Save the source with KiCad one time and run the check again.");
         }

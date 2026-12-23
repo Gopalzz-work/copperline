@@ -158,8 +158,34 @@ if(NOT sbin_root_CLI MATCHES "/install/sbin/copperline")
   message(FATAL_ERROR "Installed CLI path does not use CMAKE_INSTALL_BINDIR: ${sbin_root_CLI}")
 endif()
 # The main suite runs each target and each case. This part needs only the
-# command, the stub and one short installed case, two times in one build.
-cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli")
+# command and one short installed case, two times in one build. CTest does not
+# run a case if one of its programs is absent, so each program of the case is
+# in this list.
+cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli;copperline-discovery-probe;copperline-test-engine-wrapper")
+# An old CTest does not look for these programs, so this looks for each one.
+execute_process(COMMAND "${CTEST_COMMAND}" --test-dir "${sbin_build}"
+  -R "^installed_tested_builds$" --show-only=json-v1
+  OUTPUT_VARIABLE shown RESULT_VARIABLE shown_result)
+if(NOT shown_result EQUAL 0)
+  message(FATAL_ERROR "CTest does not show the short case: ${shown_result}")
+endif()
+string(JSON arguments LENGTH "${shown}" tests 0 command)
+set(programs 0)
+math(EXPR last "${arguments} - 1")
+foreach(index RANGE ${last})
+  string(JSON argument GET "${shown}" tests 0 command ${index})
+  string(REGEX REPLACE "^-D[A-Z_]+=" "" argument "${argument}")
+  string(FIND "${argument}" "${sbin_build}/copperline-" at)
+  if(at EQUAL 0)
+    math(EXPR programs "${programs} + 1")
+    if(NOT EXISTS "${argument}")
+      message(FATAL_ERROR "The short case needs a program that is not built: ${argument}")
+    endif()
+  endif()
+endforeach()
+if(programs LESS 4)
+  message(FATAL_ERROR "The short case names only ${programs} programs")
+endif()
 cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^production_install$;--output-on-failure")
 if(NOT EXISTS "${sbin_root_CLI}")
   message(FATAL_ERROR "Installed sbin executable not found: ${sbin_root_CLI}")

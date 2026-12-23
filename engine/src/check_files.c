@@ -1,10 +1,13 @@
 #include "check.h"
+#include <string.h>
 #include "library_convert.h"
 #include "text.h"
 
 /* The files of the source and of the upgraded copy. KiCad writes each sheet in
  * another form when the format changes. Such a file is format_only if none of
- * its objects and values has a difference. */
+ * its objects and values has a difference, and if this KiCad writes the same
+ * bytes from the source. The last rule also finds a change that no list has,
+ * for example of a drawing or of a cached symbol. */
 
 static bool ends_with(const char *text, const char *suffix) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -85,15 +88,48 @@ static bool same_library(CpCheck *c, const char *file)
                                      &c->convert));
 }
 
-static bool is_format_only(CpCheck *c, const char *file)
+static bool read_sheet(const CpCheckSide *side, const char *file, char *text, // NOLINT(bugprone-easily-swappable-parameters)
+                       size_t *length)
+{
+    char path[CP_PATH_CAP];
+    return (bool)(cp_path_join(path, side->directory, file)
+                  && cp_project_read_bounded(side->directory, path, text,
+                         (size_t)CP_MAX_SHEET_BYTES, length) == CP_READ_OK);
+}
+
+/* The target is saved again already. This saves the copy of the source, so it
+ * must be the last use of that copy. */
+static CpDiffKind compare_saved(CpCheck *c, size_t index)
+{
+    const char *file = c->files[index];
+    char *other = c->context->sheet_buffer;
+    size_t before = 0U;
+    size_t after = 0U;
+    if (!cp_side_resave(c, &c->sides[0], file)
+        || !read_sheet(&c->sides[0], file, c->text, &before)
+        || !read_sheet(&c->sides[1], file, other, &after)) {
+        return CP_DIFF_FILE_CHANGED;
+    }
+    if (before == after && memcmp(c->text, other, before) == 0) {
+        return CP_DIFF_FILE_FORMAT;
+    }
+    /* KiCad gives a random identifier to an object without one, so two saves
+     * of one file are not equal. */
+    return c->ids_added[index] ? CP_DIFF_FILE_UNCONFIRMED
+                               : CP_DIFF_FILE_CHANGED;
+}
+
+static CpDiffKind file_kind(CpCheck *c, const char *file)
 {
     for (size_t i = 0U; i < c->file_count; ++i) {
         if (cp_text_is(c->files[i], file)) {
-            return (bool)(!c->file_differs[i] && !has_difference(c, file));
+            return c->file_differs[i] || has_difference(c, file)
+                ? CP_DIFF_FILE_CHANGED : compare_saved(c, i);
         }
     }
-    return (bool)(cp_text_is(file, "copperline-toolchain.json")
-                  || (ends_with(file, ".kicad_sym") && same_library(c, file)));
+    return cp_text_is(file, "copperline-toolchain.json")
+            || (ends_with(file, ".kicad_sym") && same_library(c, file))
+        ? CP_DIFF_FILE_FORMAT : CP_DIFF_FILE_CHANGED;
 }
 
 static size_t find_file(const CpCopyList *files, const char *name)
@@ -122,8 +158,8 @@ static void compare_file(CpCheck *c, size_t index)
     c->comparison.compared[CP_PART_FILES]++;
     if (left->hashes[index] != right->hashes[at]) {
         (void)cp_hash_format(after, right->hashes[at]);
-        (void)cp_compare_add(&c->comparison, is_format_only(c, name)
-            ? CP_DIFF_FILE_FORMAT : CP_DIFF_FILE_CHANGED, name, before, after);
+        (void)cp_compare_add(&c->comparison, file_kind(c, name), name, before,
+                             after);
     }
 }
 
@@ -150,5 +186,5 @@ bool cp_check_files(CpCheck *c)
                                  hash);
         }
     }
-    return true;
+    return (bool)(c->error.status == CP_STATUS_OK);
 }

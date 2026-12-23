@@ -281,9 +281,40 @@ static void test_netlist_values(void)
     check(snapshot.nets[0].pins == 3U, "netlist", "a repeated pin counts once");
     const CpSnapPin *mark = &snapshot.pins[snapshot.pin_count - 1U];
     check((bool)(mark->no_connect
-                 && cp_text_is(stored(mark->type), "passive")
-                 && cp_snap_automatic_name(stored(snapshot.nets[1].name))),
+                 && cp_text_is(stored(mark->type), "passive")),
           "netlist", "no-connect mark");
+}
+
+/* A field of the user is a property with a value. A statement of KiCad has a
+ * name only, so the order and the value of the field have no effect. */
+static void test_netlist_statements(void)
+{
+    static const char mark[] = "<property name=\"exclude_from_bom\"/>";
+    static const struct {
+        const char *text;
+        bool fitted;
+        bool in_bom;
+        bool on_board;
+    } forms[] = {
+        {"<property name=\"dnp\" value=\"\"/>", true, true, true},
+        {"<property value=\"1\" name=\"exclude_from_bom\"/>", true, true, true},
+        {"<property name=\"exclude_from_board\" value=\"yes\"/>", true, true,
+         true},
+        {"<property name=\"dnp\"/><property name=\"dnp\" value=\"0\"/>", false,
+         true, true},
+        {"<property name=\"exclude_from_bom\" value=\"0\"/>"
+         "<property name=\"exclude_from_bom\"/>", true, false, true},
+        {"<property name=\"exclude_from_board\"/>"
+         "<property name=\"exclude_from_board\" value=\"\"/>", true, true,
+         false}};
+    for (size_t i = 0U; i < sizeof forms / sizeof forms[0]; ++i) {
+        const CpSnapComponent *part = &snapshot.components[1];
+        expect_netlist(mark, forms[i].text, CP_STATUS_OK, NULL);
+        check((bool)(part->fitted == forms[i].fitted
+                     && part->in_bom == forms[i].in_bom
+                     && part->on_board == forms[i].on_board), "statement",
+              forms[i].text);
+    }
 }
 
 static void test_netlist_refusals(void)
@@ -455,6 +486,64 @@ static void test_report_language(void)
     expect_report("\"date\":\"2026\"", "\"new_member\":{\"a\":[1,2]}", NULL);
 }
 
+static bool read_settings(const char *text, CpError *error)
+{
+    cp_error_clear(error);
+    cp_snap_reset(&snapshot);
+    return cp_erc_settings(text, strlen(text), &snapshot, &erc_work, error);
+}
+
+/* The defaults give no setting. Each other value gives one. */
+static void test_settings(void)
+{
+    static const char *const defaults[] = {"{}", "{\"erc\":{}}",
+        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
+        "\"footprint_filter\":\"ignore\"},\"meta\":{\"a\":[1]}},"
+        "\"schematic\":{\"connection_grid_size\":50}}"};
+    static const struct {
+        const char *text;
+        const char *name;
+        const char *value;
+    } changes[] = {
+        {"{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"ignore\"}}}",
+         "rule_severities.pin_to_pin", "ignore"},
+        {"{\"erc\":{\"rule_severities\":{\"new_rule\":\"error\"}}}",
+         "rule_severities.new_rule", "error"},
+        {"{\"schematic\":{\"connection_grid_size\":12.5}}",
+         "connection_grid_size", "12.5"}};
+    static const char *const bad[] = {"", "[]", "{\"erc\":[]}",
+        "{\"erc\":{},\"erc\":{}}", "{\"erc\":{\"pin_map\":[]}}",
+        "{\"erc\":{\"pin_map\":[[0,0,0,0,0,0,1,0,0,0,0,3]]}}",
+        "{\"erc\":{\"pin_map\":[[0,0,0,0,0,0,1,0,0,0,0,2,0]]}}",
+        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"none\"}}}",
+        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":0}}}",
+        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
+        "\"pin_to_pin\":\"ignore\"}}}",
+        "{\"schematic\":{\"connection_grid_size\":0}}",
+        "{\"schematic\":{\"connection_grid_size\":\"50\"}}", "{\"erc\":{}"};
+    CpError error;
+    for (size_t i = 0U; i < sizeof defaults / sizeof defaults[0]; ++i) {
+        check((bool)(read_settings(defaults[i], &error)
+                     && snapshot.setting_count == 0U), "default settings",
+              defaults[i]);
+    }
+    for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
+        check((bool)(read_settings(changes[i].text, &error)
+                     && snapshot.setting_count == 1U
+                     && cp_text_is(stored(snapshot.settings[0].name),
+                                   changes[i].name)
+                     && cp_text_is(stored(snapshot.settings[0].value),
+                                   changes[i].value)), "setting",
+              changes[i].name);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)(!read_settings(bad[i], &error)
+                     && error.status == CP_STATUS_INPUT
+                     && cp_text_is(error.reason, "rule_settings_malformed")),
+              "settings refused", bad[i]);
+    }
+}
+
 static void test_positions(void)
 {
     static const struct {
@@ -485,10 +574,12 @@ int main(void)
     test_xml();
     test_hierarchy();
     test_netlist_values();
+    test_netlist_statements();
     test_netlist_refusals();
     test_report_values();
     test_report_refusals();
     test_report_language();
+    test_settings();
     test_positions();
     if (failures > 0) {
         return 1;

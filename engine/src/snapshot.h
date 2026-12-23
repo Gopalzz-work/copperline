@@ -21,6 +21,7 @@ enum {
     CP_SNAP_MAX_FINDINGS = 8192,
     CP_SNAP_MAX_ITEMS = 16384,
     CP_SNAP_MAX_IGNORED = 128,
+    CP_SNAP_MAX_SETTINGS = 512,
     CP_SNAP_MAX_FILES = CP_MAX_TREE_FILES,
     CP_SNAP_NONE = -1
 };
@@ -123,6 +124,9 @@ typedef struct {
     size_t item_count;
     CpSnapText ignored[CP_SNAP_MAX_IGNORED];
     size_t ignored_count;
+    /* The settings of the rules check that are not the defaults of KiCad. */
+    CpSnapField settings[CP_SNAP_MAX_SETTINGS];
+    size_t setting_count;
     CpSnapFile drawings[CP_SNAP_MAX_FILES];
     size_t drawing_count;
     bool has_findings;
@@ -150,10 +154,13 @@ CpSnapUnit *cp_snap_add_unit(CpSnapshot *snapshot);
 CpSnapField *cp_snap_add_field(CpSnapshot *snapshot);
 CpSnapItem *cp_snap_add_item(CpSnapshot *snapshot);
 bool cp_snap_add_ignored(CpSnapshot *snapshot, const char *key);
+bool cp_snap_add_setting(CpSnapshot *snapshot, const char *name,
+                         const char *value);
 bool cp_snap_add_drawing(CpSnapshot *snapshot, const char *name,
                          const char *hash);
 
-/* Replace the findings and the ignored rules with those of another snapshot. */
+/* Replace the findings, the ignored rules and the settings of the rules check
+ * with those of another snapshot. */
 bool cp_snap_take_findings(CpSnapshot *snapshot, const CpSnapshot *source);
 
 /* The orders of a comparison. Each one ends with the index. The context is the
@@ -176,9 +183,5 @@ int cp_snap_find_pin(const CpSnapshot *snapshot, const size_t *order,
 
 int cp_snap_find_net(const CpSnapshot *snapshot, const size_t *order,
                      const char *name);
-
-/* True for a net name that KiCad made from a pin, for example
- * "unconnected-(R1-Pad2)". It changes with the reference. */
-bool cp_snap_automatic_name(const char *name);
 
 #endif
