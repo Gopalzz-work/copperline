@@ -1,5 +1,5 @@
 /* Unit tests for the recognition of circuits.
- * Usage: copperline-recognise-tests <fixtures/recognition>
+ * Usage: copperline-recognise-tests <fixtures/recognition> <layout profile>
  *        copperline-recognise-tests --counts <board>
  * The second form prints the number of matches and possible matches of each
  * kind. .github/checks/board-recognition.sh uses it. */
@@ -9,6 +9,7 @@
 #include "recognise_board.h"
 #include "recognise_cases.h"
 #include "../src/board_workspace.h"
+#include "../src/layout_obligation_file.h"
 #include "../src/recognise.h"
 #include "../src/recognise_name.h"
 
@@ -72,7 +73,7 @@ static void check_evidence(const char *label)
     for (size_t i = 0U; i < result.match_count; ++i) {
         const CpRecogMatch *match = &result.matches[i];
         check(match->fact_count > 0U, label, "a match has no fact");
-        check(match->possible == (match->missing[0] != '\0'), label, "the missing evidence is wrong");
+        check(!match->possible || match->missing[0] != '\0', label, "a possible match has no reason");
         check(match->possible == (match->number_count == 0U), label, "the obligations are wrong");
     }
     for (size_t i = 0U; i < set.count; ++i) {
@@ -111,14 +112,16 @@ static void check_objects(const char *label, CpOblRuleId rule, const char *objec
     for (size_t i = 0U; i < set.count; ++i) {
         if (set.items[i].rule == rule) {
             list_objects(&set.items[i], found);
-            if (strcmp(found, objects) == 0) {
+            if (objects != NULL && strcmp(found, objects) == 0) {
                 return;
             }
             memcpy(last, found, sizeof last);
         }
     }
-    printf("%s: expected \"%s\"\n", label, objects);
-    check(false, label, last);
+    if (objects != NULL || strcmp(last, "no obligation with this rule") != 0) {
+        printf("%s: expected \"%s\"\n", label, objects != NULL ? objects : "no obligation");
+        check(false, label, last);
+    }
 }
 
 /* The same board gives the same result, and a second run adds nothing. */
@@ -450,6 +453,181 @@ static void test_other_value(void)
     }
 }
 
+/* A circuit without a part of its loop says so. It keeps its other obligations. */
+static void test_incomplete(void)
+{
+    static const char source[] =
+        "U1|Package_SO:SOIC-8|DRV0001|s1|0|0|0\n.3|LO|output|GL1\n.4|COM|power_in|GND\n"
+        "Q1|Package_SO:SO-8|DUAL|s1|6000|0|0\n.1|S1|passive|GND\n.2|G2|input|GL1\n.3|D2|passive|COIL\n";
+    cp_obl_init(&set);
+    check(run(find_case("two channels and one input without a capacitor")->board, &set)
+              && strstr(result.matches[0].missing, "loop") != NULL
+              && result.matches[0].number_count > 0U && result.matches[1].missing[0] == '\0',
+          "incomplete", result.matches[0].missing);
+    check(run(source, &set) && result.match_count > 0U
+              && strstr(result.matches[0].missing, "source") != NULL,
+          "incomplete", "the source of another transistor is used");
+}
+
+/* ---- Identities -------------------------------------------------------- */
+
+static uint64_t identity_of(CpOblObjectKind kind, CpOblRole role, const char *uuid, const char *name)
+{
+    CpOblObject object;
+    memset(&object, 0, sizeof object);
+    object.kind = kind;
+    object.role = role;
+    object.name = name;
+    (void)snprintf(object.uuid, sizeof object.uuid, "%s", uuid);
+    if (kind == CP_OBL_OBJECT_PIN) {
+        (void)snprintf(object.pin, sizeof object.pin, "1");
+    }
+    return cp_recog_identity(&result, &board.index, &object);
+}
+
+/* The UUID of the first part. */
+static void first_uuid(char out[CP_OBL_UUID_CAP])
+{
+    check(cp_board_text_copy(&board.index, board.index.footprints[0].source.uuid, out,
+                             (size_t)CP_OBL_UUID_CAP), "identity", "no UUID");
+}
+
+typedef struct {
+    uint64_t part;
+    uint64_t pin;
+    uint64_t net;
+    uint64_t reference;
+} Identities;
+
+static Identities identities_of(const char *source)
+{
+    char uuid[CP_OBL_UUID_CAP];
+    check(run(source, NULL), "identity", error.message);
+    first_uuid(uuid);
+    Identities all = {
+        identity_of(CP_OBL_OBJECT_PART, CP_OBL_ROLE_SUBJECT, uuid, "C1"),
+        identity_of(CP_OBL_OBJECT_PIN, CP_OBL_ROLE_SUBJECT, uuid, "C1.1"),
+        identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_SUBJECT, "", "+3V3"),
+        identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_REFERENCE, "", "+3V3")
+    };
+    return all;
+}
+
+static void test_identity(void)
+{
+    static const char first[] =
+        "C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n";
+    static const struct {
+        const char *source;
+        bool part;
+        bool net;
+    } items[] = {
+        {"C1|Capacitor_SMD:C_0402|100n|s1|7000|90|90\n.1||passive|+3V3\n.2||passive|GND\n", true, true},
+        {"C1|Capacitor_SMD:C_0402|10u|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false},
+        {"C1|Capacitor_SMD:C_0805|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n", false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
+         "R1|Resistor_SMD:R_0402|1k|s1|0|0|0\n.1||passive|+3V3\n.2||passive|A\n", true, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.2||passive|+3V3\n.1||passive|GND\n", true, false}
+    };
+    Identities start = identities_of(first);
+    check(start.part != 0U && start.pin == start.part && start.net != 0U
+              && start.reference != 0U && start.reference != start.net, "identity", "one is not known");
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        Identities now = identities_of(items[i].source);
+        check((now.part == start.part) == items[i].part, "identity of a part", items[i].source);
+        check((now.net == start.net) == items[i].net, "identity of a net", items[i].source);
+        check(now.reference == start.reference, "identity of a reference", items[i].source);
+    }
+    (void)identities_of(first);
+    check(identity_of(CP_OBL_OBJECT_PART, CP_OBL_ROLE_SUBJECT, "none", "C9") == 0U
+              && identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_SUBJECT, "", "+9V") == 0U
+              && identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_REFERENCE, "", "+9V") == 0U
+              && identity_of(CP_OBL_OBJECT_SYMBOL, CP_OBL_ROLE_SUBJECT, "none", "C1") == 0U
+              && identity_of(CP_OBL_OBJECT_TRACK, CP_OBL_ROLE_SUBJECT, "none", "T") == 0U,
+          "identity", "an object that is not there has one");
+    char uuid[CP_OBL_UUID_CAP];
+    check(run(items[3].source, NULL), "identity", error.message);
+    first_uuid(uuid);
+    board.index.footprints[1].source.uuid = board.index.footprints[0].source.uuid;
+    check(cp_recognise(&result, &board.index, NULL, &error)
+              && identity_of(CP_OBL_OBJECT_PART, CP_OBL_ROLE_SUBJECT, uuid, "C1") == 0U
+              && identity_of(CP_OBL_OBJECT_NET, CP_OBL_ROLE_SUBJECT, "", "+3V3") == 0U,
+          "identity", "two parts with one UUID have one");
+}
+
+/* The basis of a value covers the identities. Keep those of one round. */
+static uint64_t bases[1024];
+
+static size_t changed_bases(bool keep)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < set.count && i < sizeof bases / sizeof bases[0]; ++i) {
+        uint64_t now = cp_obl_basis(&set, &set.items[i]);
+        count += now != bases[i] ? 1U : 0U;
+        bases[i] = keep ? now : bases[i];
+    }
+    return count;
+}
+
+/* One round: recognise, identify the rest, end. */
+static bool do_round(const char *source, bool identify)
+{
+    cp_obl_derive_begin(&set);
+    bool ok = run(source, &set)
+        && (!identify || cp_recog_identify(&result, &board.index, &set, &error));
+    cp_obl_derived(&set, result.design_hash);
+    return ok;
+}
+
+static void test_round(void)
+{
+    char source[LIST_CAP];
+    char uuid[CP_OBL_UUID_CAP];
+    CpOblObject object;
+    CpOblDraft draft;
+    uint32_t number = 0U;
+    const char *buck = find_case("buck converter")->board;
+    cp_obl_init(&set);
+    check(do_round(buck, true), "round", error.message);
+    first_uuid(uuid);
+    memset(&object, 0, sizeof object);
+    memset(&draft, 0, sizeof draft);
+    object.kind = CP_OBL_OBJECT_PART;
+    object.name = "U1";
+    (void)snprintf(object.uuid, sizeof object.uuid, "%s", uuid);
+    object.identity = identity_of(CP_OBL_OBJECT_PART, CP_OBL_ROLE_SUBJECT, uuid, "U1");
+    draft.rule = CP_OBL_HEAT_COPPER_AREA;
+    draft.origin = CP_OBL_ORIGIN_AGENT;
+    draft.statement = "The regulator has enough copper.";
+    draft.match = "An agent gave it.";
+    draft.objects = &object;
+    draft.object_count = 1U;
+    size_t engine = set.count;
+    check(cp_obl_add(&set, &draft, &number, &error) && set.count == engine + 1U, "round", error.message);
+    (void)changed_bases(true);
+    check(do_round(buck, true) && set.count == engine + 1U && changed_bases(false) == 0U,
+          "round", "the same design changed an obligation");
+    for (size_t i = 0U; i < engine; ++i) {
+        check(set.items[i].matched && !set.items[i].withdrawn, "round", "the engine does not give one");
+    }
+    check(do_round(buck, false) && changed_bases(false) == 1U, "round",
+          "the obligation of the agent keeps its identity without a call");
+    check(do_round(buck, true) && changed_bases(false) == 0U, "round", "the identity is not back");
+    /* Another chip in the same place. */
+    (void)snprintf(source, sizeof source, "%s", buck);
+    char *value = strstr(source, "LMR0001");
+    check(value != NULL, "round", "no value to change");
+    if (value != NULL) {
+        value[6] = '2';
+        check(do_round(source, true) && changed_bases(false) > 1U
+                  && cp_obl_basis(&set, &set.items[engine]) != bases[engine],
+              "round", "another chip has the same identity");
+    }
+    /* The converter is not there. */
+    check(do_round("C1|Capacitor_SMD:C_0402|1n|s1|0|0|0\n.1||passive|A\n.2||passive|B\n", true)
+              && set.items[0].withdrawn && !set.items[0].matched, "round", "an old obligation stays");
+}
+
 static void test_empty(void)
 {
     cp_obl_init(&set);
@@ -537,7 +715,9 @@ static void test_pins(void)
         {"~{RESET}", "1", CP_RC_PIN_RESET, true}, {"PRESET", "1", CP_RC_PIN_RESET, false},
         {"~{HOLD}/~{RESET}/IO_{3}", "7", CP_RC_PIN_RESET, false},
         {"SCLK", "1", CP_RC_PIN_CLOCK, true}, {"SWDCLK", "1", CP_RC_PIN_CLOCK, false},
-        {"CLKREQ#", "1", CP_RC_PIN_CLOCK, false},
+        {"CLKREQ#", "1", CP_RC_PIN_CLOCK, false}, {"SUSCLK", "1", CP_RC_PIN_CLOCK, false},
+        {"VLXSMPS", "1", CP_RC_PIN_SWITCH, true}, {"VREG_LX", "1", CP_RC_PIN_SWITCH, true},
+        {"DCDC_LX", "1", CP_RC_PIN_SWITCH, true}, {"VIN_C", "1", CP_RC_PIN_POWER_IN, true},
         {"VDD_SENSE", "1", CP_RC_PIN_SUPPLY, false}, {"VDDA", "1", CP_RC_PIN_SUPPLY, true},
         {"GND1", "1", CP_RC_PIN_GROUND, true}, {"", "", CP_RC_PIN_GROUND, false}
     };
@@ -686,6 +866,55 @@ static void check_board(const char *directory, const char *name)
     cp_board_workspace_release(&workspace);
 }
 
+/* The identity of one copper object is that of the name of its net. */
+static bool copper_has_net_identity(CpOblObjectKind kind, CpBoardText uuid, uint32_t net)
+{
+    char name[CP_OBL_NET_CAP];
+    CpOblObject object;
+    CpOblObject reference;
+    memset(&object, 0, sizeof object);
+    memset(&reference, 0, sizeof reference);
+    object.kind = kind;
+    object.name = "copper";
+    reference.kind = CP_OBL_OBJECT_NET;
+    reference.role = CP_OBL_ROLE_REFERENCE;
+    reference.name = name;
+    if (net >= saved.net_count
+        || !cp_board_text_copy(&saved, uuid, object.uuid, sizeof object.uuid)
+        || !cp_board_text_copy(&saved, saved.nets[net].name, name, sizeof name)) {
+        return false;
+    }
+    uint64_t identity = cp_recog_identity(&result, &saved, &object);
+    return identity != 0U && identity == cp_recog_identity(&result, &saved, &reference);
+}
+
+static void test_copper_identity(const char *directory)
+{
+    char path[1024];
+    size_t zones = 0U;
+    size_t tracks = 0U;
+    size_t vias = 0U;
+    (void)snprintf(path, sizeof path, "%s/../boards/kicad-10/current/all-objects.kicad_pcb", directory);
+    if (!open_board(path) || !cp_recognise(&result, &saved, NULL, &error)) {
+        check(false, "copper", error.message);
+        return;
+    }
+    for (uint32_t i = 0U; i < saved.counts.zones; ++i) {
+        zones += copper_has_net_identity(CP_OBL_OBJECT_ZONE, saved.zones[i].source.uuid,
+                                         saved.zones[i].net) ? 1U : 0U;
+    }
+    for (uint32_t i = 0U; i < saved.counts.tracks; ++i) {
+        tracks += copper_has_net_identity(CP_OBL_OBJECT_TRACK, saved.tracks[i].source.uuid,
+                                          saved.tracks[i].net) ? 1U : 0U;
+    }
+    for (uint32_t i = 0U; i < saved.counts.vias; ++i) {
+        vias += copper_has_net_identity(CP_OBL_OBJECT_VIA, saved.vias[i].source.uuid,
+                                        saved.vias[i].net) ? 1U : 0U;
+    }
+    check(zones > 0U && tracks > 0U && vias > 0U, "copper", "one kind has no identity");
+    cp_board_workspace_release(&workspace);
+}
+
 /* O1: these circuits need at least these obligations. No limit is given, so the
  * layout profile gives it or the obligation stays open. */
 static void check_o1(void)
@@ -729,6 +958,35 @@ static void check_o1(void)
     }
 }
 
+/* O1: each of these obligations has a limit with a source or a question. */
+static void check_sources(const char *path)
+{
+    static char text[262144];
+    static CpLayoutProfile profile;
+    static CpJsonTree tree;
+    static CpOblResult judged;
+    size_t sourced = 0U;
+    FILE *file = fopen(path, "rb");
+    size_t len = file == NULL ? 0U : fread(text, 1U, sizeof text - 1U, file);
+    text[len] = '\0';
+    if (file != NULL) {
+        (void)fclose(file);
+    }
+    check(len > 0U && cp_profile_load(&profile, text, len, &tree, &error), "O1", "no profile");
+    for (size_t i = 0U; i < set.count; ++i) {
+        const CpObligation *item = &set.items[i];
+        cp_obl_judge(&set, item, &profile, NULL, NULL, 1U, &judged);
+        bool asked = judged.choice.state == CP_OBL_LIMIT_ASKED && judged.choice.view_count == 0U;
+        bool source = judged.choice.view_count > 0U && judged.choice.views[0].evidence[0] != '\0';
+        check(judged.state == CP_OBL_NOT_CHECKED && (asked || source), "O1",
+              cp_obl_rule(item->rule)->name);
+        sourced += source ? 1U : 0U;
+    }
+    printf("O1: %zu obligations, %zu with a source, %zu questions\n", set.count, sourced,
+           set.count - sourced);
+    check(sourced > 0U && sourced < set.count, "O1", "all obligations are equal");
+}
+
 static int print_counts(const char *path)
 {
     size_t counts[CP_RECOG_KIND_COUNT][2] = {{0U}};
@@ -755,8 +1013,8 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--counts") == 0) {
         return print_counts(argv[2]);
     }
-    if (argc != 2) {
-        printf("Usage: copperline-recognise-tests <fixtures/recognition>\n");
+    if (argc != 3) {
+        printf("Usage: copperline-recognise-tests <fixtures/recognition> <layout profile>\n");
         return 2;
     }
     for (unsigned i = 0U; i < recognise_circuit_count; ++i) {
@@ -773,6 +1031,10 @@ int main(int argc, char **argv)
     test_full();
     test_shared();
     test_other_value();
+    test_incomplete();
+    test_identity();
+    test_copper_identity(argv[1]);
+    test_round();
     test_empty();
     test_report();
     test_long_names();
@@ -785,6 +1047,7 @@ int main(int argc, char **argv)
     check_board(argv[1], "look-alikes");
     check_board(argv[1], "common-circuits");
     check_o1();
+    check_sources(argv[2]);
     printf("%u circuits, %u decoys, %d failures\n", recognise_circuit_count, recognise_decoy_count,
            failures);
     return failures == 0 ? 0 : 1;

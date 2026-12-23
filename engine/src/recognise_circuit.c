@@ -468,6 +468,7 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
     draft->count++;
     if (item.kind == CP_BOARD_KIND_NONE) {
         object->kind = CP_OBL_OBJECT_NET;
+        object->identity = cp_rc_net_identity(c, item.index, role);
         if (!copy_whole(c, c->board->nets[item.index].name, name, (size_t)CP_OBL_NET_CAP)) {
             draft->unusable = true;
         }
@@ -477,6 +478,7 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
     uint32_t part = part_of_item(c, item);
     note_part(c->drawn, &c->drawn_count, part);
     object->kind = pin ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_PART;
+    object->identity = c->r->part_identity[part];
     item_label(c, item, name);
     if (!copy_whole(c, cp_rc_part_of(c, part)->source.uuid, object->uuid, sizeof object->uuid)
         || (pin && !copy_whole(c, cp_rc_pad_of(c, item.index)->number, object->pin,
@@ -672,16 +674,6 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
     record_number(c, number);
 }
 
-static uint32_t part_by_uuid(const CpRcCircuit *c, const char *uuid)
-{
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
-        if (cp_board_text_is(c->board, cp_rc_part_of(c, part)->source.uuid, uuid)) {
-            return part;
-        }
-    }
-    return CP_BOARD_NONE;
-}
-
 static bool names_item(const CpRcCircuit *c, const CpOblObject *object, CpRcItem item)
 {
     if (item.kind == CP_BOARD_KIND_NONE) {
@@ -718,7 +710,7 @@ static uint32_t first_subject(const CpRcCircuit *c, const CpObligation *item)
     for (size_t i = 0U; i < item->object_count; ++i) {
         const CpOblObject *object = cp_obl_object(c->set, item, i);
         if (object->role == CP_OBL_ROLE_SUBJECT) {
-            return part_by_uuid(c, object->uuid);
+            return cp_rc_part_by_uuid(c, object->uuid);
         }
     }
     return CP_BOARD_NONE;

@@ -37,6 +37,7 @@ static uint64_t hash_part(const CpRcCircuit *c, uint32_t part)
     cp_rc_hash_text(c, &hash, fp->reference);
     cp_rc_hash_text(c, &hash, fp->library_id);
     cp_rc_hash_text(c, &hash, fp->value);
+    cp_rc_hash_word(&hash, (uint32_t)(c->r->part_identity[part] & UINT32_MAX));
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         const CpBoardPad *pad = cp_rc_pad_of(c, fp->first_pad + i);
         cp_rc_hash_text(c, &hash, pad->number);
@@ -93,6 +94,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
     if (!fits(board, error)) {
         return false;
     }
+    cp_rc_circuit_identify(&c);
     result->design_hash = hash_design(&c);
     cp_rc_circuit_read_pins(&c);
     cp_rc_circuit_classify(&c);

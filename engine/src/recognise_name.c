@@ -16,13 +16,14 @@ typedef struct {
 /* The words of each pin function. '*' accepts more text and '~' accepts more
  * digits. Text after "_" is part of the word: "OSC_IN" is OSCIN. */
 static const PinRule pin_rules[PIN_RULES] = {
-    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH "},
+    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH VREGPGND "},
     {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
-    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB "},
+    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND VREGVIN VDDSMPS "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
-    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX~ LXA LXB L1 L2 HS~ "},
-    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ "},
+    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX* LXA LXB L1 L2 HS~ VREGLX"
+                      " DCDCLX "},
+    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ VREGFB VFBSMPS "},
     {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
                    " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~ "},
     {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTH OUTL VO VOUT~ "},
@@ -224,9 +225,7 @@ bool cp_rc_name_has(const char *name, const char *list)
     return false;
 }
 
-/* Get the next name of a pin with more than one name, such as "PF0-OSC_IN" or
- * "PA11/USB_DM", without its "_" marks. */
-static bool next_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
+bool cp_rc_name_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
 {
     size_t used = 0U;
     size_t i = *at;
@@ -261,7 +260,7 @@ void cp_rc_name_remove_number(char *name, const char *number)
 bool cp_rc_name_clock(const char *name)
 {
     static const char *const others[] = {"CLKREQ", "CLK_REQ", "CLKEN", "CLK_EN", "CLKSEL",
-                                         "CLK_SEL", "CLKDET", "SWCLK", "SWDCLK", "ENCLK"};
+                                         "CLK_SEL", "CLKDET", "SWCLK", "SWDCLK", "ENCLK", "SUSCLK"};
     for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
         if (cp_rc_name_contains(name, others[i])) {
             return false;
@@ -316,7 +315,7 @@ uint32_t cp_rc_name_pin(const char *function, const char *number)
         return 0U;
     }
     cp_rc_name_remove_number(name, upper);
-    for (size_t step = 0U; step < sizeof name && next_function(name, &at, word); ++step) {
+    for (size_t step = 0U; step < sizeof name && cp_rc_name_function(name, &at, word); ++step) {
         bits |= function_bits(word);
         quad = (bool)(quad || word_in(word, " HOLD~ NHOLD IO3 SIO3 DQ3 "));
     }

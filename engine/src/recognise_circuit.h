@@ -41,6 +41,12 @@ CpRcItem cp_rc_item_pad(uint32_t pad);
 /* Fill the part and net tables. */
 void cp_rc_circuit_classify(CpRcCircuit *c);
 
+/* Fill the identities and the table of the parts by UUID. */
+void cp_rc_circuit_identify(CpRcCircuit *c);
+uint64_t cp_rc_net_identity(const CpRcCircuit *c, uint32_t net, CpOblRole role);
+/* CP_BOARD_NONE if there is no part with this UUID. */
+uint32_t cp_rc_part_by_uuid(const CpRcCircuit *c, const char *uuid);
+
 /* ---- Reading ----------------------------------------------------------- */
 
 const CpBoardPad *cp_rc_pad_of(const CpRcCircuit *c, uint32_t pad);
@@ -84,19 +90,24 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 /* The position of a pad in its footprint, before the rotation. */
 CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad);
-/* The channel of a pin: the digit or letter at the end of its name, such as
- * "VIN2" or "PGNDA". 0 for a pin without one. */
-char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad);
+/* The channel of a pin: the digit or letter at the end of its name with one of
+ * the bits, such as "VIN2" or "PGNDA". 0 for a pin without one. */
+char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits);
 
 /* Which pin of a part to find. net is its net, or CP_BOARD_NONE for each net.
- * ground accepts each ground net. channel is that of a related pin, or 0. */
+ * ground accepts each ground net. channel is that of a related pin, or 0. Of two
+ * equal pins, the one nearer to the pad beside comes first, if there is one. */
 typedef struct {
     uint32_t part;
     uint32_t net;
     bool ground;
     uint32_t bits;
     char channel;
+    uint32_t beside;
 } CpRcPinQuery;
+
+/* True if the pin and the query have a channel and they are different. */
+bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query);
 
 /* How well the pin fits: 0 without one of the bits or without a net. */
 unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query);
@@ -105,17 +116,26 @@ unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery 
  * no pin. */
 uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query);
 
+/* The signal at the other end of a resistor of at most 1 kohm, or CP_BOARD_NONE. */
+uint32_t cp_rc_across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net);
+
 /* An IC pin with one of the bits on the net, or behind one series resistor of
  * at most 1 kohm. 0 accepts each IC pin. The part avoid does not count. series
  * receives the resistor or CP_BOARD_NONE. */
 uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid,
                         uint32_t *series);
+typedef enum {
+    CP_RC_MEASURE_NONE = 0,
+    CP_RC_MEASURE_UNCLEAR = 1, /* Two pins have the same name and net. */
+    CP_RC_MEASURE_FOUND = 2
+} CpRcMeasure;
+
 /* Find an IC with a pin at each end of the part, directly or behind one series
  * resistor. The pin at the end with fewer pads has one of the bits, and the pin
  * at the other end one of far_bits. pins has the order of the ends. If one end is
  * ground, a pin at the other end is sufficient and pins has CP_BOARD_NONE for
  * the ground. */
-bool cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
+CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
                     uint32_t pins[2]);
 /* The words of a pin name in capitals, without a pad number at its end. */
 void cp_rc_pad_function(const CpRcCircuit *c, uint32_t pad, char out[CP_NAME_CAP]);

@@ -296,8 +296,12 @@ static bool many_grounds(const CpRcCircuit *c, uint32_t part)
 static bool find_supply(const CpRcCircuit *c, Barrier *b)
 {
     CpRcPartClass type = cp_rc_class_of(c, b->part);
-    b->supply = (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
-                       && cp_rc_part_has(c, b->part, " CONVERTER* DCDC* DC-DC* ISOLAT* ISO* ")
+    char value[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, b->part)->value, value);
+    bool named = (bool)(cp_rc_part_has(c, b->part, " CONVERTER* DCDC* ISOLAT* ISO* ")
+                        || cp_rc_name_contains(value, "DC-DC")
+                        || cp_rc_name_contains(value, "DC/DC"));
+    b->supply = (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER) && named
                        && find_grounds(c, b->part, b->net) == 2U);
     b->named = b->supply;
     return b->supply;

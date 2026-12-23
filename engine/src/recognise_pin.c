@@ -1,5 +1,6 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
+#include "text.h"
 
 /* The pins of the parts: what each pin does, and which pin of a part is the
  * correct one if several pins have the same function. */
@@ -29,30 +30,54 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
 
 /* ---- The best pin of a part -------------------------------------------- */
 
-char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad)
+/* The channel in one name: the digit or letter at its end, or 0. */
+static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
 {
-    char name[CP_NAME_CAP];
     size_t len = 0U;
-    cp_rc_pad_function(c, pad, name);
-    while (name[len] != '\0') {
+    while (word[len] != '\0') {
         len++;
     }
     if (len < 2U) {
         return '\0';
     }
-    char last = name[len - 1U];
+    char last = word[len - 1U];
     if (last >= '0' && last <= '9') {
-        return last;
+        /* "3V3" is a voltage. */
+        bool voltage = (bool)(len > 2U && word[len - 2U] == 'V' && word[len - 3U] >= '0'
+                              && word[len - 3U] <= '9');
+        return voltage ? '\0' : last;
     }
     if (last < 'A' || last > 'D') {
         return '\0';
     }
     /* The D of "GND" is not a channel: "GN" is not a ground pin. */
-    name[len - 1U] = '\0';
-    if ((cp_rc_name_pin(name, "") & cp_rc_pad_bits(c, pad)) == 0U) {
+    word[len - 1U] = '\0';
+    if ((cp_rc_name_pin(word, "") & bits) == 0U) {
         last = '\0';
     }
     return last;
+}
+
+/* A pin can have two names, such as "S1/D2". Use the one with the function. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits)
+{
+    char name[CP_NAME_CAP];
+    char word[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    cp_rc_pad_function(c, pad, name);
+    for (size_t step = 0U; step < sizeof name && cp_rc_name_function(name, &at, word); ++step) {
+        if ((cp_rc_name_pin(word, "") & bits) != 0U) {
+            return word_channel(word, bits);
+        }
+    }
+    return '\0';
+}
+
+bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)
+{
+    char own = cp_rc_pin_channel(c, pad, query->bits);
+    return (bool)(own != '\0' && query->channel != '\0' && own != query->channel);
 }
 
 /* A pin of the same channel comes first, then a pin of all channels. A power
@@ -60,7 +85,7 @@ char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad)
 unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)
 {
     char name[CP_NAME_CAP];
-    char own = cp_rc_pin_channel(c, pad);
+    char own = cp_rc_pin_channel(c, pad, query->bits);
     unsigned score = 2U;
     if (cp_rc_pad_of(c, pad)->net == CP_BOARD_NONE || (cp_rc_pad_bits(c, pad) & query->bits) == 0U) {
         return 0U;
@@ -77,6 +102,17 @@ unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery 
         score += 2U;
     }
     return score + ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_POWER_IN) != 0U ? 1U : 0U);
+}
+
+/* The distance of two pads of a footprint, squared. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static double pads_apart(const CpRcCircuit *c, uint32_t pad, uint32_t other)
+{
+    CpBoardPoint a = cp_rc_pad_own(c, pad);
+    CpBoardPoint b = cp_rc_pad_own(c, other);
+    double x = (double)a.x - (double)b.x;
+    double y = (double)a.y - (double)b.y;
+    return (x * x) + (y * y);
 }
 
 uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
@@ -96,7 +132,10 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
         /* A pin with another function can be tied to the same net. */
         unsigned score = cp_rc_pin_score(c, pad, query);
         score = placed && score == 0U ? 1U : score;
-        if (score > best_score) {
+        bool nearer = (bool)(score > 0U && score == best_score && query->beside != CP_BOARD_NONE
+                             && pads_apart(c, pad, query->beside)
+                                 < pads_apart(c, best, query->beside));
+        if (score > best_score || nearer) {
             best = pad;
             best_score = score;
         }
@@ -117,7 +156,7 @@ static bool small_resistor(const CpRcCircuit *c, uint32_t part)
 }
 
 /* The signal at the other end of a small resistor, or CP_BOARD_NONE. */
-static uint32_t across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
+uint32_t cp_rc_across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     uint32_t other = cp_rc_part_across(c, part, net);
     return cp_rc_net_class(c, other) == CP_RC_NET_SIGNAL && small_resistor(c, part)
@@ -149,7 +188,7 @@ uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint3
     *series = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        uint32_t next = part == avoid ? CP_BOARD_NONE : across_resistor(c, part, net);
+        uint32_t next = part == avoid ? CP_BOARD_NONE : cp_rc_across_resistor(c, part, net);
         uint32_t pin = next == CP_BOARD_NONE ? CP_BOARD_NONE
             : chip_pin_on(c, next, bits, avoid);
         if (pin != CP_BOARD_NONE) {
@@ -168,6 +207,7 @@ typedef struct {
     uint32_t far;
     uint32_t bits;
     uint32_t far_bits;
+    bool unclear; /* Two pins of the IC have the same name. */
 } Measured;
 
 /* True if a series resistor connects the net of an IC pin to the far end. */
@@ -184,25 +224,109 @@ static bool leads_to(const CpRcCircuit *c, uint32_t net, const Measured *m)
     return false;
 }
 
-/* The pin of this IC at the far end. */
+/* The digits of a pin name, with a 1 before them: "SENSE12+" gives 112. 0 for a
+ * name without a digit. */
+static uint32_t name_number(const char *name)
+{
+    uint32_t number = 0U;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (name[i] >= '0' && name[i] <= '9' && number < 10000000U) {
+            number = ((number == 0U ? 1U : number) * 10U) + (uint32_t)(name[i] - '0');
+        }
+    }
+    return number;
+}
+
+static bool opposite(char a, char b)
+{
+    return (bool)((a == '+' && b == '-') || (a == '-' && b == '+') || (a == 'P' && b == 'N')
+                  || (a == 'N' && b == 'P'));
+}
+
+/* True for the two inputs of one channel, such as "SENSE1+" and "SENSE1-". */
+static bool are_pair(const char *a, const char *b)
+{
+    size_t signs = 0U;
+    size_t i = 0U;
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i]) {
+            if (!opposite(a[i], b[i])) {
+                return false;
+            }
+            signs++;
+        }
+        i++;
+    }
+    return (bool)(a[i] == b[i] && signs == 1U);
+}
+
+/* How well a pin at the far end fits the pin at the near end. 3: the inputs of
+ * one channel, 2: the same number, 1: one of them has no number, 0: another
+ * channel. A supply pin belongs to all channels. */
+static unsigned pin_fit(const char *near, const char *far, bool sense)
+{
+    uint32_t a = name_number(near);
+    uint32_t b = name_number(far);
+    if (sense && are_pair(near, far)) {
+        return 3U;
+    }
+    if (a == b) {
+        return 2U;
+    }
+    return a == 0U || b == 0U || !sense ? 1U : 0U;
+}
+
+/* True if another pin of the IC has the same net and the same name. */
+static bool repeated(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    char other[CP_NAME_CAP];
+    const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, pad)->footprint);
+    cp_rc_pad_function(c, pad, name);
+    for (uint32_t i = fp->first_pad; i < fp->first_pad + fp->pad_count; ++i) {
+        cp_rc_pad_function(c, i, other);
+        if (i != pad && cp_rc_pad_of(c, i)->net == cp_rc_pad_of(c, pad)->net
+            && cp_text_is(name, other)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The pin of this IC at the far end. If the IC has the other input of the same
+ * channel, no other sense pin is correct. */
 static uint32_t far_pin(const CpRcCircuit *c, uint32_t near, const Measured *m)
 {
+    static const uint32_t senses = (uint32_t)CP_RC_PIN_SENSE | (uint32_t)CP_RC_PIN_SENSE_WEAK;
     const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, near)->footprint);
+    char name[CP_NAME_CAP];
+    char other[CP_NAME_CAP];
+    uint32_t best = CP_BOARD_NONE;
+    unsigned best_fit = 0U;
+    cp_rc_pad_function(c, near, name);
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t pad = fp->first_pad + i;
         uint32_t net = cp_rc_pad_of(c, pad)->net;
-        if (pad != near && net != CP_BOARD_NONE && (cp_rc_pad_bits(c, pad) & m->far_bits) != 0U
-            && (net == m->far || leads_to(c, net, m))) {
-            return pad;
+        if (pad == near || net == CP_BOARD_NONE || (cp_rc_pad_bits(c, pad) & m->far_bits) == 0U) {
+            continue;
+        }
+        cp_rc_pad_function(c, pad, other);
+        unsigned fit = pin_fit(name, other, (bool)((m->far_bits & senses) != 0U));
+        bool there = (bool)(net == m->far || leads_to(c, net, m));
+        if (fit > best_fit && (there || fit == 3U)) {
+            best = there ? pad : CP_BOARD_NONE;
+            best_fit = fit;
+        } else if (fit == 3U && there && best == CP_BOARD_NONE) {
+            best = pad;
         }
     }
-    return CP_BOARD_NONE;
+    return best;
 }
 
 /* Look at the IC pins on one net. near receives the first pin with one of the
  * bits, and then the pin of the IC that also measures at the far end. Return
  * the pin at the far end. */
-static uint32_t look_near(const CpRcCircuit *c, uint32_t net, const Measured *m, uint32_t *near)
+static uint32_t look_near(const CpRcCircuit *c, uint32_t net, Measured *m, uint32_t *near)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
@@ -217,6 +341,8 @@ static uint32_t look_near(const CpRcCircuit *c, uint32_t net, const Measured *m,
             *near = pad;
         }
         if (other != CP_BOARD_NONE) {
+            m->unclear = (bool)((m->bits == m->far_bits)
+                                && (repeated(c, pad) || repeated(c, other)));
             return other;
         }
     }
@@ -224,7 +350,7 @@ static uint32_t look_near(const CpRcCircuit *c, uint32_t net, const Measured *m,
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
+CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
                     uint32_t pins[2])
 {
     const uint32_t *ends = c->r->parts[part].ends;
@@ -232,17 +358,21 @@ bool cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t
     /* Start at the end with fewer pads. A ground net has the most. */
     size_t first = ground || (cp_rc_net_class(c, ends[0]) != CP_RC_NET_GROUND
                               && cp_rc_net_pads(c, ends[0]) <= cp_rc_net_pads(c, ends[1])) ? 0U : 1U;
-    Measured m = {part, ends[1U - first], bits, far_bits};
+    Measured m = {part, ends[1U - first], bits, far_bits, false};
     uint32_t near = CP_BOARD_NONE;
     uint32_t far = look_near(c, ends[first], &m, &near);
     uint32_t pads = far == CP_BOARD_NONE ? cp_rc_net_pads(c, ends[first]) : 0U;
     for (uint32_t i = 0U; i < pads && far == CP_BOARD_NONE; ++i) {
         uint32_t series = cp_rc_pad_of(c, cp_rc_net_pad(c, ends[first], i))->footprint;
-        uint32_t next = series == part ? CP_BOARD_NONE : across_resistor(c, series, ends[first]);
+        uint32_t next = series == part ? CP_BOARD_NONE : cp_rc_across_resistor(c, series, ends[first]);
         far = next == CP_BOARD_NONE ? CP_BOARD_NONE : look_near(c, next, &m, &near);
     }
     pins[first] = near;
     pins[1U - first] = far;
-    return (bool)(near != CP_BOARD_NONE
-                  && (far != CP_BOARD_NONE || cp_rc_net_class(c, m.far) == CP_RC_NET_GROUND));
+    if (m.unclear) {
+        return CP_RC_MEASURE_UNCLEAR;
+    }
+    return near != CP_BOARD_NONE
+            && (far != CP_BOARD_NONE || cp_rc_net_class(c, m.far) == CP_RC_NET_GROUND)
+        ? CP_RC_MEASURE_FOUND : CP_RC_MEASURE_NONE;
 }

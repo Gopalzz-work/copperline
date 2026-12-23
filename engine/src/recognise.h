@@ -22,9 +22,10 @@ enum {
     CP_RECOG_MAX_NETS = 65536,
     CP_RECOG_MAX_PARTS = 16384,
     CP_RECOG_MAX_PADS = 262144,
-    CP_RECOG_MAX_MATCHES = 4096,
-    CP_RECOG_MAX_NUMBERS = 32768,
-    CP_RECOG_SEEN = 16384, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
+    CP_RECOG_MAX_MATCHES = 6144,
+    CP_RECOG_MAX_NUMBERS = 65536,
+    CP_RECOG_SEEN = 32768, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
+    CP_RECOG_PART_TABLE = 32768, /* Twice CP_RECOG_MAX_PARTS. */
     CP_RECOG_FACTS = 6,
     CP_RECOG_FACT_CAP = 224
 };
@@ -126,7 +127,7 @@ typedef struct {
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 9 MB, so keep it in static storage. The part
+/* All results of one board: about 14 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];
@@ -141,6 +142,9 @@ typedef struct {
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
     uint32_t work[CP_RECOG_MAX_NETS];
     uint32_t more[CP_RECOG_MAX_NETS];
+    uint32_t part_table[CP_RECOG_PART_TABLE]; /* By UUID: the part + 1, or 0. */
+    uint64_t part_identity[CP_RECOG_MAX_PARTS]; /* 0 if it is not known. */
+    uint64_t net_identity[CP_RECOG_MAX_NETS];
     CpRecogDraft draft;
     CpRecogSeen seen[CP_RECOG_SEEN];
 } CpRecognition;
@@ -149,11 +153,25 @@ typedef struct {
  * be NULL: then the matches have no obligations. The same board gives the same
  * result. A second run with the same set adds nothing, also after a part was
  * moved. On an error the set can have some of the obligations: do not save it.
- * The caller starts the round with cp_obl_derive_begin and ends it with
- * cp_obl_derived, because a handoff can also give obligations.
- * cp_obl_derived needs design_hash, which does not change if a part moves. */
+ *
+ * The caller has the round of the set, because a handoff can also give
+ * obligations: cp_obl_derive_begin, cp_recognise, the handoff,
+ * cp_recog_identify, and then cp_obl_derived with design_hash. That hash and
+ * the texts do not change if a part moves. */
 bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *set,
                   CpError *error);
+
+/* The identity of an object of an obligation: a hash of what it is in the
+ * design. See CpOblObject. All callers use this function, because two methods
+ * give two hashes. result must be from cp_recognise for the same board. Return
+ * 0 for an object that is not on the board, for two parts with one UUID and for
+ * a symbol. */
+uint64_t cp_recog_identity(CpRecognition *result, const CpBoardIndex *board,
+                           const CpOblObject *object);
+/* Give the current identity of the objects of all obligations, also of those
+ * that only an agent gave. Call it after all drafts of the round. */
+bool cp_recog_identify(CpRecognition *result, const CpBoardIndex *board, CpOblSet *set,
+                       CpError *error);
 
 const char *cp_recog_kind_name(CpRecogKind kind);
 const char *cp_rc_part_class_name(CpRcPartClass type);

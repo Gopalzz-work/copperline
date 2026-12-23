@@ -55,6 +55,9 @@ bool cp_rc_name_has(const char *name, const char *list);
 bool cp_rc_name_starts(const char *name, const char *start);
 bool cp_rc_name_contains(const char *name, const char *part);
 
+/* Get the next name of a pin with more than one name, such as "PF0-OSC_IN" or
+ * "PA11/USB_DM", without its "_" marks. */
+bool cp_rc_name_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP]);
 /* The bits of a pin name. number is the pad number: KiCad can add it to the
  * name of a pin that occurs more than one time. */
 uint32_t cp_rc_name_pin(const char *function, const char *number);

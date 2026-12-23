@@ -8,7 +8,9 @@ enum {
     LANES = 16,
     LANE_BITS = 8,
     LANE_EXTRA = 3, /* Two strobe nets and one mask net. */
-    LINE_PARTS = 2
+    LINE_PARTS = 2,
+    MARK_USED = 1,
+    MARK_MODULE = 2 /* The output of an oscillator module. */
 };
 
 /* The finders mark a net in the work table when it belongs to a match. */
@@ -19,12 +21,32 @@ static bool marked(const CpRcCircuit *c, uint32_t net)
 
 static void mark(CpRcCircuit *c, uint32_t net)
 {
-    c->r->work[net] = 1U;
+    c->r->work[net] = (uint32_t)MARK_USED;
 }
 
 static bool is_signal(const CpRcCircuit *c, uint32_t net)
 {
     return (bool)(cp_rc_net_real(c, net) && cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL);
+}
+
+/* ---- Critical lines ----------------------------------------------------- */
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
+{
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(net));
+    if (kind == CP_RECOG_CLOCK) {
+        cp_rc_draft_propose(c, CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "The clock is away from the board edge.");
+        cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
+        cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
+        cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
+        cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
+                            "Each ground via is close to the layer change of the clock.");
+    } else {
+        cp_rc_draft_propose(c, CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "The reset is away from the board edge.");
+    }
+    cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The trace does not cross a split of its plane.");
 }
 
 /* ---- Crystals ---------------------------------------------------------- */
@@ -182,7 +204,9 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
             x.pins[i] = cp_rc_chip_pin(c, x.nets[i], 0U, part, &series);
         }
         x.loads[i] = module ? CP_BOARD_NONE : load_capacitor(c, x.nets[i], &x.ground);
-        mark(c, x.nets[i]);
+        if (!module) {
+            mark(c, x.nets[i]);
+        }
     }
     bool reached = (bool)(usable && x.pins[0] != CP_BOARD_NONE
                           && (x.net_count == 1U
@@ -203,6 +227,11 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
         return;
     }
     propose_crystal(c, &x);
+    if (module) {
+        /* The clock finder uses the nets behind a series resistor. */
+        c->r->work[x.nets[0]] = (uint32_t)MARK_MODULE;
+        propose_line(c, x.nets[0], CP_RECOG_CLOCK);
+    }
 }
 
 void cp_rc_find_crystals(CpRcCircuit *c)
@@ -366,7 +395,9 @@ typedef struct {
     uint32_t pin;  /* A pin with the name. */
     bool net_name; /* The net has the name. */
     bool slow;     /* The clock of an I2C bus. */
-    size_t parts;  /* ICs, connectors and oscillators on the net, up to two. */
+    uint32_t series; /* A resistor to the output of an oscillator module. */
+    uint32_t first;  /* The first part at an end. */
+    size_t parts;  /* ICs, connectors and oscillators at its ends, up to two. */
 } Line;
 
 static bool line_name(const char *net, CpRecogKind kind)
@@ -386,12 +417,41 @@ static bool has_functions(const CpRcCircuit *c, uint32_t pad)
     return (bool)(cp_rc_name_contains(name, "/") || cp_rc_name_contains(name, "{SLASH}"));
 }
 
+static bool is_end(const CpRcCircuit *c, uint32_t part)
+{
+    CpRcPartClass type = cp_rc_class_of(c, part);
+    return (bool)(type == CP_RC_PART_IC || type == CP_RC_PART_CONNECTOR || type == CP_RC_PART_CRYSTAL);
+}
+
+/* The part that the line goes to: this part, or one behind this resistor. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t end_of(const CpRcCircuit *c, uint32_t net, uint32_t part)
+{
+    uint32_t next = cp_rc_across_resistor(c, part, net);
+    uint32_t pads = next == CP_BOARD_NONE ? 0U : cp_rc_net_pads(c, next);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t other = cp_rc_pad_of(c, cp_rc_net_pad(c, next, i))->footprint;
+        if (is_end(c, other)) {
+            return other;
+        }
+    }
+    return is_end(c, part) ? part : CP_BOARD_NONE;
+}
+
+/* Count the different parts, up to two. */
+static void count_end(Line *line, uint32_t part)
+{
+    if (part != CP_BOARD_NONE && part != line->first && line->parts < (size_t)LINE_PARTS) {
+        line->first = line->parts == 0U ? part : line->first;
+        line->parts++;
+    }
+}
+
 static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
 {
     char name[CP_NAME_CAP];
     char full[CP_OBL_NET_CAP];
     uint32_t pads = cp_rc_net_pads(c, net);
-    uint32_t last = CP_BOARD_NONE;
     if (cp_board_text_copy(c->board, c->board->nets[net].name, full, sizeof full)
         && cp_rc_name_net(name, sizeof name, full)) {
         const char *member = cp_rc_name_member(name);
@@ -401,15 +461,12 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        CpRcPartClass type = cp_rc_class_of(c, part);
-        if (type != CP_RC_PART_IC && type != CP_RC_PART_CONNECTOR && type != CP_RC_PART_CRYSTAL) {
-            continue;
+        count_end(line, end_of(c, net, part));
+        uint32_t next = cp_rc_across_resistor(c, part, net);
+        if (next != CP_BOARD_NONE && c->r->work[next] == (uint32_t)MARK_MODULE) {
+            line->series = part;
         }
-        if (part != last && line->parts < (size_t)LINE_PARTS) {
-            line->parts++;
-            last = part;
-        }
-        if (type == CP_RC_PART_IC && line->pin == CP_BOARD_NONE
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC && line->pin == CP_BOARD_NONE
             && (cp_rc_pad_bits(c, pad) & line->bit) != 0U
             && (line->kind != CP_RECOG_CLOCK || !has_functions(c, pad))) {
             line->pin = pad;
@@ -417,35 +474,18 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
     }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static void propose_line(CpRcCircuit *c, uint32_t net, CpRecogKind kind)
-{
-    cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(net));
-    if (kind == CP_RECOG_CLOCK) {
-        cp_rc_draft_propose(c, CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "The clock is away from the board edge.");
-        cp_rc_draft_propose(c, CP_OBL_CRITICAL_LAYERS, "The clock uses few layers.");
-        cp_rc_draft_propose(c, CP_OBL_CRITICAL_SPACING, "The clock is away from other signals.");
-        cp_rc_draft_propose(c, CP_OBL_RETURN_MISSING_GROUND_VIA, "Each layer change has a ground via.");
-        cp_rc_draft_propose(c, CP_OBL_RETURN_GROUND_VIA_DISTANCE,
-                            "Each ground via is close to the layer change of the clock.");
-    } else {
-        cp_rc_draft_propose(c, CP_OBL_CRITICAL_RESET_EDGE_DISTANCE, "The reset is away from the board edge.");
-    }
-    cp_rc_draft_propose(c, CP_OBL_RETURN_PLANE_CROSSINGS, "The trace does not cross a split of its plane.");
-}
-
 static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
 {
     bool reset = (bool)(kind == CP_RECOG_RESET);
     for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
-        Line line = {kind, bit, CP_BOARD_NONE, false, false, 0U};
+        Line line = {kind, bit, CP_BOARD_NONE, false, false, CP_BOARD_NONE, CP_BOARD_NONE, 0U};
         if (!is_signal(c, net) || marked(c, net)) {
             continue;
         }
         look_at_line(c, net, &line);
         size_t needed = kind == CP_RECOG_CLOCK ? 2U : 1U;
-        if ((line.pin == CP_BOARD_NONE && !line.net_name) || line.slow || line.parts < needed
+        bool module = (bool)(kind == CP_RECOG_CLOCK && line.series != CP_BOARD_NONE);
+        if ((line.pin == CP_BOARD_NONE && !line.net_name && !module) || line.slow || line.parts < needed
             || !cp_rc_match_begin(c, kind, CP_BOARD_NONE, net)) {
             continue;
         }
@@ -458,6 +498,10 @@ static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
             cp_rc_match_fact(c, reset ? "$1 has the net name of a reset."
                                 : "$1 has the net name of a clock.", cp_rc_item_net(net),
                              cp_rc_item_none(), cp_rc_item_none());
+        }
+        if (module) {
+            cp_rc_match_fact(c, "$1 connects $2 to the output of an oscillator.",
+                             cp_rc_item_part(line.series), cp_rc_item_net(net), cp_rc_item_none());
         }
         mark(c, net);
         propose_line(c, net, kind);

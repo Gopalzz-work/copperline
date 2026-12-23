@@ -14,7 +14,8 @@ typedef struct {
 } RecogniseCase;
 
 /* The objects of one obligation of a circuit, in their order. S is a subject, V
- * is served, R is a reference and A is something to stay away from. */
+ * is served, R is a reference and A is something to stay away from. NULL: the
+ * circuit must have no obligation with this rule. */
 typedef struct {
     const char *name; /* Of the circuit. */
     CpOblRuleId rule;
