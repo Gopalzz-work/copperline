@@ -241,7 +241,7 @@ The times of Copperline in the table are from a build with sanitizers. The board
 
 ### KiCad demonstration boards
 
-On 2026-12-23 we made jobs from 19 demonstration boards of KiCad 10.0.9. Two of them have no net for the router. We compared the copper of each pad, the holes, the outline and the drawn copper with KiCad. The largest difference is 0.01 mm, on custom pads with curves. In the boards with all tracks, the number of missing connections is that of KiCad. The largest boards have 4,800 and 6,900 pads and need 0.5 s and 0.2 s for the job.
+On 2026-12-23 we made jobs from 19 demonstration boards of KiCad 10.0.9. Two of them have no net for the router. We compared the copper of each pad, the holes, the outline and the drawn copper with KiCad. The largest difference is 0.01 mm, on custom pads with curves. In the boards with all tracks, the number of missing connections is that of KiCad. The largest boards have 4,800 and 6,900 pads and need 0.6 s and 0.4 s for the job.
 
 Then we removed all tracks and vias from 13 boards, and routed them with a limit of 60 s. KiCad filled the zones and checked each board before and after.
 
@@ -249,31 +249,33 @@ Then we removed all tracks and vias from 13 boards, and routed them with a limit
 | --- | --- | --- | --- | --- |
 | `ecc83-pp_v2` | 14 | 0 | 0 | None |
 | `ecc83-pp` | 14 | 0 | 0 | None |
-| `sonde_xilinx` | 48 | 0 | 1 | None |
-| `pic_programmer` | 86 | 2 | 3 | None |
-| `complex_hierarchy` | 87 | 2 | 6 | Thermal 2 |
-| `RoyalBlue54L-Feather` | 128 | 78 | 93 | Hole to hole 1 |
-| `StickHub` | 128 | 9 | 12 | Mask 11, Thermal 1 |
+| `sonde_xilinx` | 48 | 0 | 0 | None |
+| `pic_programmer` | 86 | 3 | 4 | None |
+| `complex_hierarchy` | 87 | 3 | 5 | Thermal 2 |
+| `RoyalBlue54L-Feather` | 128 | 78 | 92 | Hole to hole 1 |
+| `StickHub` | 128 | 5 | 7 | Mask 18, Thermal 1 |
 | `interf_u` | 161 | 0 | 4 | Thermal 7 |
 | `multichannel_mixer` | 173 | 0 | 2 | None |
-| `CM5_MINIMA_3` | 208 | 92 | 115 | None |
-| `One-Air-Max` | 279 | 12 | 57 | Mask 10 |
+| `CM5_MINIMA_3` | 208 | 93 | 113 | None |
+| `One-Air-Max` | 279 | 17 | 52 | Mask 8 |
 | `tinytapeout-demo` | 300 | 181 | 181 | None |
-| `kit-dev-coldfire-xilinx_5213` | 478 | 174 | 174 | None |
+| `kit-dev-coldfire-xilinx_5213` | 478 | 180 | 180 | Hole to hole 1 |
 
-All sessions were accepted. No new track or via had a clearance, short circuit, edge or hole clearance error. Five boards are complete. "Hole to hole" is two new vias that are too close. "Thermal" is `starved_thermal`, a zone with too few connections to a pad. "Mask" is `solder_mask_bridge` at an opening that is not part of a pad.
+All sessions were accepted. No new track or via had a clearance, short circuit, edge or hole clearance error. Five boards are complete. "Hole to hole" is two new vias of one net that are too close. "Thermal" is `starved_thermal`, a zone with too few connections to a pad. "Mask" is `solder_mask_bridge` at an opening that is not part of a pad.
 
-"Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the difference between the two numbers.
+Each number is for the nets that the router gets. "Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the difference between the two numbers.
 
 The limit of 60 s is too short for boards with more than about 80 connections.
 
-We also routed the 13 boards with their own tracks as the start. The router can change the unlocked ones.
+The router stops at its time limit, so these numbers change a little between two runs.
+
+We also routed the 13 boards with their own tracks as the start. The router can change the unlocked ones. On `RoyalBlue54L-Feather` all 183 vias stay, because their type is blind but they go through the complete board.
 
 | Result | Boards |
 | --- | --- |
 | Complete, and KiCad has 0 missing connections | `ecc83-pp`, `ecc83-pp_v2`, `sonde_xilinx`, `StickHub`, `multichannel_mixer`, `kit-dev-coldfire-xilinx_5213` |
 | Complete without the connections that a zone makes. KiCad has 2, 4 and 9 missing | `complex_hierarchy`, `interf_u`, `One-Air-Max` |
-| Partial: 1 and 3 missing, in KiCad 1 and 6 | `pic_programmer`, `RoyalBlue54L-Feather` |
+| Partial: 1 and 4 missing, in KiCad 1 and 6 | `pic_programmer`, `RoyalBlue54L-Feather` |
 | `router_timeout` after 60 s | `CM5_MINIMA_3`, `tinytapeout-demo` |
 
 The clearance errors that KiCad reports are where the unlocked tracks of the demonstration board already have them, with one exception. On `StickHub`, a track and a via have a space of 149.51 µm, and the rule is 150 µm. KiCad permits 0.5 µm less than the rule. The router has a grid of 0.1 µm, so the rounded space is 149.46 µm, and KiCad reports it. Thus an unlocked track that the router did not move can get such an error.
