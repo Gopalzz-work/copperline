@@ -127,9 +127,11 @@ file(WRITE "${base}/gitconfig" "")
 set(git_trace "${base}/git-trace.json")
 # Git for Windows waits for the disk after it writes each new object. With some
 # hundred files, "git add" can then need more than 30 seconds on a slow disk.
-# These repositories are temporary, so Git must not flush them. The trace of Git
-# counts these waits. More files need more time on a busy machine, so a Git
-# command also has its own time limit.
+# These repositories are temporary, so Git must not flush them. Git for Windows
+# turns on the older setting core.fsyncObjectFiles, which is stronger than
+# core.fsync, so both are necessary. The trace of Git counts these waits. More
+# files need more time on a busy machine, so a Git command also has its own time
+# limit.
 function(cp_git repository fsync flushes)
   file(REMOVE "${git_trace}")
   set(CP_RUN_TIMEOUT 120)
@@ -138,7 +140,7 @@ function(cp_git repository fsync flushes)
     GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=${base}/gitconfig"
     "GIT_TRACE2_EVENT=${git_trace}"
     "${git_program}" -c core.autocrlf=true -c core.safecrlf=false
-    -c "core.fsync=${fsync}" ${ARGN})
+    -c core.fsyncObjectFiles=false -c "core.fsync=${fsync}" ${ARGN})
   cp_assert_eq("${res}" "0" "git ${ARGN} (${out}${err})")
   file(READ "${git_trace}" trace)
   if(NOT trace MATCHES "\"event\":\"exit\"")
@@ -151,8 +153,8 @@ function(cp_git repository fsync flushes)
   cp_assert_eq("${found}" "${flushes}" "git ${ARGN} with core.fsync=${fsync} flushes")
 endfunction()
 
-# The trace must show the flushes of the Windows default, or its silence below
-# has no value.
+# The trace must show the flushes when they are on, or its silence below has no
+# value.
 cp_make_empty("${base}/git-flush")
 file(WRITE "${base}/git-flush/file.txt" "one\n")
 cp_git("${base}/git-flush" none FALSE init -q)
