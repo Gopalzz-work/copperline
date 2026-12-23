@@ -1,0 +1,29 @@
+# Heat
+
+The thermal pad is the pad of the subject pin, or the largest pad of the part. Other pads of the same pin belong to it if they have at least 1/4 of its area. An area is copper that is connected at least as wide as the smaller side of the thermal pad. Traces do not count.
+
+| Rule | How it measures | Error | Incomplete |
+|---|---|---|---|
+| Thermal vias (`heat.pad_vias`) | Vias and plated holes with their center in the thermal pad that connect to the area of the next rule. The note gives the vias that reach only other copper, and names the vias beside the pad. | 0 | Two or more different largest pads: name the pin. A zone without a fill |
+| Contact with a plane (`heat.plane_contact`) | The largest area of filled copper on another layer that such a via reaches. With equal areas, the one with more vias counts. The note gives the vias that connect only through spokes, and the copper behind a neck. | Below 1 mm² with straight edges. More with many curves, or if the neck is not at one clear place | The same |
+| Copper area (`heat.copper_area`) | The pad and the filled copper that connects to it on its layer. A plated pin uses the layer with the largest area. Of several largest pads, the one with the smallest area counts. | The same | A zone without a fill |
+| Distance to sensitive parts (`heat.sensitive_distance`) | The smallest distance between the courtyards of the hot part and of each listed part. Without a courtyard, the shapes of the part count. | 2 µm | A part without a courtyard and without shapes |
+| Temperature (`heat.temperature`) | The ambient temperature, as a lower limit | 0, but the value is only a lower limit | Always incomplete |
+
+**Clearance holes and spokes.** The hole around one via or pin of another net makes no neck, and also not the thermal relief of a pin or via. The check fills these holes, looks for necks, and then subtracts the area of the holes again. This also works if the reliefs of the pins of the thermal pad overlap.
+
+**Temperature.** A calculation needs the cooling of the two sides and the conductivity of the board. Neither the board file nor the obligation gives them, and the check guesses neither. So the rule fails only if the ambient temperature is above the limit.
+
+**Fixes** (thermal vias, contact with a plane)
+
+- Move vias of the net from beside the pad into it, if they have no track, are not locked and are not in another pad. Then add new vias with the size of a via of this net. They are in a grid of 1.2 mm, 1.0 mm or via size + 0.2 mm, with the nearest to the center first.
+- Each via must be completely in the pad and in the area, and 0.2 mm from other copper on all layers. A fix has at most 8 edits.
+- The new value is measured again with the edits, and it must meet the limit. There is no fix for the copper area, the distance and the temperature.
+
+**Known limits**
+
+- A plane that is narrower than the thermal pad at each via gives 0. If it is filled copper, the error is its area, but at most the square of the width of the pad, so the result is usually not decided.
+- The drill holes are not subtracted, and the vias in an area count as copper.
+- A thermal relief that joins an opening farther than 1.5 mm from the pad is no relief: its spokes are necks.
+- The smaller side of a pad with a special shape is that of its box, but not more than the largest circle in it.
+- The thermal pad itself is measured without its solder mask or paste.
