@@ -107,31 +107,35 @@ static void add_untested(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " is the newest supported one. You can still use the other one outside Copperline.");
 }
 
+/* The length of start if text starts with it, otherwise 0. */
+static size_t start_length(const char *text, const char *start)
+{
+    size_t length = 0U;
+    while (start[length] != '\0' && text[length] == start[length]) {
+        length++;
+    }
+    return start[length] == '\0' ? length : 0U;
+}
+
 /* The summary of the check without its next step, because the upgrade has other
  * ones. The complete check stays in the report, so its first sentence is
  * sufficient when the summary is too long. The sentences about reviews are never
  * left out. */
 static void add_check(const CpUpgrade *u, bool brief, CpText *out)
 {
-    static const char start[] = "Next step: ";
     const char *text = u->check->summary;
     const char *step = cp_check_next_step(u->check);
+    bool end = false;
     size_t at = 0U;
-    while (text[at] != '\0') {
-        size_t length = 0U;
-        while (step != NULL && start[length] != '\0'
-               && text[at + length] == start[length]) {
-            length++;
-        }
-        if (step != NULL && start[length] == '\0') {
+    while (text[at] != '\0' && !end) {
+        size_t length = step == NULL ? 0U : start_length(&text[at], "Next step: ");
+        if (length > 0U) {
             at += length + strlen(step) + 1U;
             step = NULL;
         } else {
             cp_text_char(out, text[at]);
+            end = brief && text[at] == '.' && text[at + 1U] == ' ';
             at++;
-            if (brief && text[at - 1U] == '.' && text[at] == ' ') {
-                return;
-            }
         }
     }
 }

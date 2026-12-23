@@ -394,7 +394,7 @@ if(BUILD_TESTING)
   set(_cp_fault_sources "")
   foreach(_cp_source IN LISTS COPPERLINE_CORE_SOURCES COPPERLINE_PLATFORM_SOURCE)
     file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
     if(_cp_fault_hook)
       list(APPEND _cp_fault_sources "${_cp_source}")
     endif()
@@ -519,7 +519,8 @@ if(BUILD_TESTING)
       target_compile_definitions(copperline-posix-fault-tests PRIVATE ${COPPERLINE_POSIX_DEFS})
     endif()
     # The core library has an entry for each engine source of this test in the
-    # compile database already, and the verifier reads at most 256 entries.
+    # compile database already, and the verifier reads at most 256 entries. So
+    # test_posix_faults.c has no entry either.
     set_target_properties(copperline-posix-fault-tests PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
       EXPORT_COMPILE_COMMANDS OFF)

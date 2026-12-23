@@ -83,7 +83,7 @@ The digest is a SHA-256 of: the source files, the reviews of the project with th
 | `transaction_pending` | An earlier change of the project is not complete: it was interrupted, or it still runs. Recover it first with [`copperline tx`](transactions.md). This also stops a preview. |
 | `preview_open` | A KiCad editor has the project of the preview open. |
 | `project_open` | A KiCad editor has the project open. This also stops a preview. |
-| `temporary_in_project` | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. This also stops a preview. |
+| `temporary_in_project` | `TMPDIR`, `TMP` or `TEMP` names a directory in the project. This also stops a preview. |
 | `upgrade_blocked` | The comparison is not complete, or it found a change of the design. |
 | `review_not_confirmed` | A `needs_review` preview without `--reviewed`. |
 | `board_incompatible` | A board has another format than the target, or the schematic needs a conversion. The preview gives this reason. |
@@ -130,10 +130,10 @@ When you qualify a new release, move the old version there. If you delete it, pr
 | `installed_upgrade` | The affected decisions of two reviews, and the refusal after each change of a review. Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command |
 | `installed_upgrade_real_kicad` | The pinned KiCad: preview, adoption, and way back. With `COPPERLINE_KICAD_EARLIER_CLI`, also a real upgrade from an older build |
 
-For the real upgrade, configure a test build with profile data that lists both releases. Do not change the profile data of the product for this:
+The profile data must list both releases. The data of the product has KiCad 10.0.9 and 10.0.8. For another pair, give a test build its own data with `-DCOPPERLINE_KICAD_BUILDS_FILE=<two-releases.json>`:
 
 ```sh
-cmake -S . -B build-two -DCOPPERLINE_KICAD_BUILDS_FILE=<two-releases.json> \
+cmake -S . -B build-two \
   -DCOPPERLINE_KICAD_CLI=<newer kicad-cli> -DCOPPERLINE_KICAD_EARLIER_CLI=<older kicad-cli>
 cmake --build build-two
 ctest --test-dir build-two -R installed_upgrade_real_kicad

@@ -758,11 +758,17 @@ file(REMOVE "${places}/bad.review.json")
 
 # The directory for temporary files is in the project.
 fresh_all()
-cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
-  "PATH=${base}/old/bin" "ProgramFiles=${base}/empty" "TMPDIR=${amp}"
-  "TMP=${amp}" "TEMP=${amp}" "KICAD_CLI=" "KICAD_SHARE=" "${cli}" upgrade amp)
-cp_assert_eq("${result}" "2" "temporary files in the project")
-cp_json_assert_eq("${out}" "temporary_in_project" "temporary files" error reason)
+foreach(name IN ITEMS TMPDIR TMP TEMP)
+  foreach(value IN ITEMS "${amp}" amp)
+    cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
+      --unset=TMPDIR --unset=TMP --unset=TEMP "PATH=${base}/old/bin"
+      "ProgramFiles=${base}/empty" "${name}=${value}" "KICAD_CLI="
+      "KICAD_SHARE=" "${cli}" upgrade amp)
+    cp_assert_eq("${result}" "2" "temporary files in the project: ${name}")
+    cp_json_assert_eq("${out}" "temporary_in_project" "temporary files: ${name}"
+      error reason)
+  endforeach()
+endforeach()
 
 # 15. Usage, and the command of the product with its own profile data.
 foreach(options IN ITEMS "" "amp;amp" "amp;--to" "amp;--to;1.2.3;--to;1.2.3"
