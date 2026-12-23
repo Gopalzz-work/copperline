@@ -191,6 +191,7 @@ A read-only format uses only the header, index, length and text rules.
 | Nested lists | 64 |
 | Distinct unknown items in a report | 32, with the total number of all items |
 | Memory | One allocation: the size of the file and 128 bytes. A command that uses the board index adds free bytes for edits (at most 16 MiB) and 4 bytes for each byte of the board plus 1 MiB. No allocation is larger than 256 MiB and 128 bytes |
+| Board for a question | The index has the memory that the board leaves. Each board up to 69 MB in the form that KiCad writes fits. A larger board fits if its objects need less memory: the 86 MB demonstration board needs 55 MB of the 183 MB that are left, but a 77 MB board of only vias stops with `limit_exceeded`. `inspect` without a question and `roundtrip` work up to 256 MiB |
 | Skipped items in a report | 32, with the total number of all items |
 | Track width | 0.000001 mm to 2147.483637 mm |
 
