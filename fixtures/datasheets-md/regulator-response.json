@@ -1,0 +1,339 @@
+{
+  "uuid": "00000000-0000-4000-8000-000000000330",
+  "revision": 3,
+  "metadata": [
+    {
+      "manufacturer": "Copperline Test Parts",
+      "part_number": "CPR330QN",
+      "category": "Synthetic regulator",
+      "package": "QFN8",
+      "description": "Fictional part for tests of Copperline"
+    }
+  ],
+  "package_dimensions": [
+    {
+      "k": "package:leadCount",
+      "name": "Lead count",
+      "value": 8,
+      "review": "unchecked"
+    },
+    {
+      "k": "package:pitch",
+      "name": "Lead pitch",
+      "nom": 0.5,
+      "unit": "mm",
+      "review": "unchecked"
+    },
+    {
+      "k": "package:bodyLength",
+      "name": "Body length",
+      "min": 2.9,
+      "nom": 3,
+      "max": 3.1,
+      "unit": "mm",
+      "review": "unchecked"
+    },
+    {
+      "k": "package:bodyWidth",
+      "name": "Body width",
+      "min": 2.9,
+      "nom": 3,
+      "max": 3.1,
+      "unit": "mm",
+      "review": "unchecked"
+    }
+  ],
+  "param_data": {
+    "$schema_version": "2.0",
+    "pin_table": [
+      {
+        "Pin Number": 1,
+        "Pin Name": "EN",
+        "Pin Type": "input",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10001",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 2,
+        "Pin Name": "IN",
+        "Pin Type": "power_in",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10002",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 3,
+        "Pin Name": "NC",
+        "Pin Type": "no_connect",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10003",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 4,
+        "Pin Name": "GND",
+        "Pin Type": "power_in",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10004",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 5,
+        "Pin Name": "FB",
+        "Pin Type": "input",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10005",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 6,
+        "Pin Name": "OUT",
+        "Pin Type": "power_out",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10006",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 7,
+        "Pin Name": "OUT",
+        "Pin Type": "power_out",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10007",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 8,
+        "Pin Name": "PG",
+        "Pin Type": "open_collector",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10008",
+          "table_uuid": "table:b10001"
+        }
+      },
+      {
+        "Pin Number": 9,
+        "Pin Name": "EP",
+        "Pin Type": "power_in",
+        "Description": "Synthetic pin",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "a10009",
+          "table_uuid": "table:b10001"
+        }
+      }
+    ],
+    "recommended_operating_conditions": [
+      {
+        "name": "Input Voltage",
+        "symbol": null,
+        "min": "2.7",
+        "typ": null,
+        "max": "5.5",
+        "unit": "V",
+        "condition": "25 degC ambient",
+        "_status": "canonical",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "c10001",
+          "table_uuid": "table:b10002"
+        }
+      },
+      {
+        "name": "Output Current",
+        "symbol": null,
+        "min": null,
+        "typ": null,
+        "max": "1",
+        "unit": "A",
+        "condition": "25 degC ambient",
+        "_status": "canonical",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "c10002",
+          "table_uuid": "table:b10002"
+        }
+      }
+    ],
+    "absolute_maximum_ratings": [
+      {
+        "name": "Input Voltage",
+        "symbol": null,
+        "min": "-0.3",
+        "typ": null,
+        "max": "6",
+        "unit": "V",
+        "condition": "25 degC ambient",
+        "_status": "canonical",
+        "_source": {
+          "kind": "table_row",
+          "row_uuid": "c20001",
+          "table_uuid": "table:b10003"
+        }
+      }
+    ],
+    "package_information": [
+      {
+        "name": "Package / Case",
+        "value": "QFN8"
+      }
+    ],
+    "_package_information_figures": [
+      "f10001"
+    ],
+    "_warnings": []
+  },
+  "cad_config": {
+    "pinout": [
+      {
+        "id": "p1",
+        "name": "EN",
+        "etype": "input",
+        "number": "1",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10001",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p2",
+        "name": "IN",
+        "etype": "power_in",
+        "number": "2",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10002",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p3",
+        "name": "NC",
+        "etype": "no_connect",
+        "number": "3",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10003",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p4",
+        "name": "GND",
+        "etype": "power_in",
+        "number": "4",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10004",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p5",
+        "name": "FB",
+        "etype": "input",
+        "number": "5",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10005",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p6",
+        "name": "OUT",
+        "etype": "power_out",
+        "number": "6",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10006",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p7",
+        "name": "OUT",
+        "etype": "power_out",
+        "number": "7",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10007",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p8",
+        "name": "PG",
+        "etype": "open_collector",
+        "number": "8",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10008",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      },
+      {
+        "id": "p9",
+        "name": "EP",
+        "etype": "power_in",
+        "number": "9",
+        "sources": [
+          {
+            "kind": "table_row",
+            "row_uuid": "a10009",
+            "table_uuid": "table:b10001"
+          }
+        ],
+        "functions": []
+      }
+    ]
+  }
+}
