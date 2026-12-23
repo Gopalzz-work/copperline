@@ -45,7 +45,8 @@ static const CpCalcModel field_model = {
     "board, losses, rough copper, the glass in the laminate, or an edge, a slot "
     "or a split in a plane. Vias must connect the copper near the trace: ground "
     "copper on the same layer at 3 heights or less from its edge, and two planes "
-    "with different dielectrics at 3 plane distances or less from the trace. The "
+    "with different dielectrics at 3 plane distances or less from the trace, and "
+    "between the traces of a pair if its gap is more than 8 plane distances. The "
     "impedance is that of the power and the current.",
     CP_CALC_ERROR_ESTIMATE,
     field_limits,

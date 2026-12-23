@@ -70,7 +70,7 @@ The size of the cross section is the sum of these lengths, in wavelengths of the
 | Skin depth at the lowest frequency | A third of the smallest side of the trace or less |
 | Size of the cross section | 0.1 wavelengths or less |
 
-For example, an outer trace is 0.39 mm wide, 35 µm thick and 0.2 mm above its plane, with a permittivity of 4.3. The calculation is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate. It is not more than 1 % too low, but it can be too high.
+For example, an outer trace is 0.39 mm wide, 35 µm thick and 0.2 mm above its plane, with a permittivity of 4.3. The calculation is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate. It can be a little too low (2 % in the worst case that we found), and then the calculator refuses that frequency. It can also be too high.
 
 The error range does not include the tolerances of the board, losses, rough copper or the glass in the laminate. The fabricator controls the width, the thickness and the permittivity, so ask for a controlled impedance if the limit is tight. The model has solid planes. An edge, a slot or a split near the trace makes the result incorrect.
 
@@ -81,7 +81,7 @@ The model connects all ground copper. The real board needs vias for this:
 
 Without these vias the impedance at a high frequency is incorrect, and the error range does not include it. For example, the impedance of a trace with ground copper changes by 5 % at 10 GHz if the vias are 5 mm away, and by much more at 7 mm.
 
-Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance has a step at that gap: usually 2 % to 4 %, and more for thick copper. The error range does not include this step.
+Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance has a step at that gap. For copper of 35 µm the step is usually 2 % to 6 %, and the largest one that we found is 8 %. It is smaller for thin copper, and can be 16 % for copper of 70 µm. The error range does not include this step.
 
 ## Width for an impedance
 

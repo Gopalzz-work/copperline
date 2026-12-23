@@ -63,7 +63,8 @@ static void test_frequency_range(void)
     /* The range is true only with these vias, so the model must name them. */
     const char *error = without_frequency(trace).impedance.model->error;
     check((bool)(strstr(error, "ground copper on the same layer at 3 heights") != NULL
-                 && strstr(error, "at 3 plane distances") != NULL),
+                 && strstr(error, "at 3 plane distances") != NULL
+                 && strstr(error, "more than 8 plane distances") != NULL),
           "the model gives the distances of the vias");
     trace.lower[0].permittivity = 1.0;
     const CpFieldLine air = without_frequency(trace);
@@ -257,8 +258,12 @@ static void test_bands(void)
     const double coated = 0.1 * light_speed / (3.0 * (390e-6 + 400e-6 + 35e-6 + 500e-6));
     check(fabs(without_frequency(trace).band_high_hz - coated) <= 0.001 * coated,
           "the solder mask is a part of the cross section");
-    /* Near the plane the effect of the copper does not increase in proportion. */
-    trace = outer_trace();
+}
+
+/* Near the plane the effect of the copper does not increase in proportion. */
+static void test_estimate(void)
+{
+    CpFieldTrace trace = outer_trace();
     trace.width_lower_nm = 100000;
     trace.width_upper_nm = 100000;
     trace.lower[0].thickness_nm = 25000;
@@ -272,6 +277,14 @@ static void test_bands(void)
     trace.pair_gap_nm = 0;
     trace.upper[0].thickness_nm = 20000;
     test_band(trace);
+    /* Here the estimate is 1.8 % too low. */
+    trace = (CpFieldTrace){
+        .width_lower_nm = 103207, .width_upper_nm = 70899, .thickness_nm = 43510,
+        .pair_gap_nm = 289761, .ground_gap_nm = 75414, .lower = {{403145, 4.3}},
+        .lower_count = 1U, .upper = {{874736, 4.3}}, .upper_count = 1U,
+        .upper_plane = true, .side_permittivity = 4.3
+    };
+    test_band(trace);
 }
 
 int main(void)
@@ -281,6 +294,7 @@ int main(void)
     test_dispersion();
     test_common();
     test_bands();
+    test_estimate();
     if (failures != 0) {
         printf("%d frequency checks failed\n", failures);
         return 1;
