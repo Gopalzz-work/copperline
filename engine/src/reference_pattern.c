@@ -22,15 +22,16 @@ static const KindRule RULES[CP_REF_KIND_COUNT] = {
     {"net", "nets", 0U, CP_REF_MAX_NETS, false,
      {"", "", "", "", "", "", "", ""}},
     {"part", "parts", 1U, CP_REF_MAX_PARTS, true,
-     {"mandatory", "unit", "orderable_ids", "pins", "", "", "", ""}},
+     {"mandatory", "unit", "manufacturer", "orderable_ids", "symbols", "pins",
+      "", ""}},
     {"parameter", "parameters", 1U, CP_REF_MAX_PARAMETERS, true,
-     {"unit", "min", "max", "", "", "", "", ""}},
+     {"unit", "min", "max", "part", "", "", "", ""}},
     {"constant", "constants", 0U, CP_REF_MAX_CONSTANTS, true,
      {"unit", "value", "min", "max", "part", "", "", ""}},
     {"calculation", "calculations", 0U, CP_REF_MAX_CALCULATIONS, true,
      {"unit", "op", "a", "b", "", "", "", ""}},
     {"limit", "limits", 1U, CP_REF_MAX_LIMITS, true,
-     {"unit", "value", "min", "max", "", "", "", ""}},
+     {"unit", "value", "min", "max", "part", "", "", ""}},
     {"placement", "placement", 1U, CP_REF_MAX_PLACEMENT, true,
      {"parts", "", "", "", "", "", "", ""}},
     {"verification", "verification", 1U, CP_REF_MAX_CHECKS, false,
@@ -108,23 +109,32 @@ static bool read_bounds(const Loader *l, int object, CpRefElement *element)
                ? cp_ref_fail(r, object, "contradictory_range") : true;
 }
 
+/* The optional part whose evidence gives the numbers of this element. */
+static bool read_owner(const Loader *l, int object, CpRefElement *element)
+{
+    char part[CP_REF_ID_CAP];
+    const CpRefField field = {"part", part, sizeof part, true};
+    if (!cp_ref_id(l->reader, object, &field)) {
+        return false;
+    }
+    if (part[0] == '\0') {
+        return true;
+    }
+    int found = cp_ref_find(l->pattern, part);
+    if (found < 0 || l->pattern->elements[found].kind != CP_REF_PART) {
+        return fail_member(l, object, "part", "unknown_part");
+    }
+    cp_ref_set_add(&element->needs, (size_t)found);
+    return true;
+}
+
 static bool read_constant(const Loader *l, int object, CpRefElement *element)
 {
     bool single = false;
-    char part[CP_REF_ID_CAP];
-    const CpRefField field = {"part", part, sizeof part, true};
-    if (!cp_ref_id(l->reader, object, &field)
+    if (!read_owner(l, object, element)
         || !cp_ref_micro(l->reader, object, "value", &element->bounds[0],
                          &single)) {
         return false;
-    }
-    if (part[0] != '\0') {
-        element->a = cp_ref_find(l->pattern, part);
-        if (element->a < 0
-            || l->pattern->elements[element->a].kind != CP_REF_PART) {
-            return fail_member(l, object, "part", "unknown_part");
-        }
-        cp_ref_set_add(&element->needs, (size_t)element->a);
     }
     if (!single) {
         return read_bounds(l, object, element);
@@ -302,20 +312,20 @@ static bool read_pins(const Loader *l, int object, CpRefElement *element)
     return true;
 }
 
-/* The exact orderable identifiers that the evidence covers. Without them, each
- * part with the same pins is possible, for example a resistor. */
-static bool read_allowed(const Loader *l, int object, CpRefElement *element)
+/* Read an optional list of texts. A stated list is not empty. */
+static bool read_texts(const Loader *l, int object, const char *key,
+                       CpRefNames *names)
 {
     const CpRefReader *r = l->reader;
     CpRefPattern *p = l->pattern;
-    const CpRefArray rule = {"orderable_ids", 0U,
-        (size_t)CP_REF_MAX_ALLOWED - p->allowed_count};
+    const CpRefArray rule = {key, 0U,
+                             (size_t)CP_REF_MAX_ALLOWED - p->name_count};
     int array = CP_REF_NONE;
     if (!cp_ref_array(r, object, &rule, &array)) {
         return false;
     }
     const CpJsonNode *node = cp_json_tree_node(r->tree, array);
-    element->allowed_first = p->allowed_count;
+    names->first = p->name_count;
     if (node == NULL) {
         return true;
     }
@@ -327,13 +337,31 @@ static bool read_allowed(const Loader *l, int object, CpRefElement *element)
         const char *text = cp_json_tree_text(r->tree, child);
         if (cp_json_tree_node(r->tree, child)->kind != CP_JSON_TOKEN_STRING
             || !cp_printable(text)
-            || !cp_copy(p->allowed[p->allowed_count],
-                        sizeof p->allowed[0], text)) {
+            || !cp_copy(p->names[p->name_count], sizeof p->names[0], text)) {
             return cp_ref_fail(r, child, "invalid_value");
         }
-        p->allowed_count++;
-        element->allowed_count++;
+        p->name_count++;
+        names->count++;
         child = cp_json_tree_node(r->tree, child)->next;
+    }
+    return true;
+}
+
+/* The evidence covers exact orderable parts of one manufacturer, or each part
+ * with one of the generic symbols, for example a resistor. */
+static bool read_covered(const Loader *l, int object, CpRefElement *element)
+{
+    const CpRefField maker = {"manufacturer", element->manufacturer,
+                              sizeof element->manufacturer, true};
+    if (!cp_ref_text(l->reader, object, &maker)
+        || !read_texts(l, object, "orderable_ids", &element->orderable)
+        || !read_texts(l, object, "symbols", &element->symbols)) {
+        return false;
+    }
+    bool exact = (bool)(element->orderable.count > 0U);
+    if (exact != (bool)(element->manufacturer[0] != '\0')
+        || (!exact && element->symbols.count == 0U)) {
+        return cp_ref_fail(l->reader, object, "missing_field");
     }
     return true;
 }
@@ -346,7 +374,7 @@ static bool read_part(const Loader *l, int object, CpRefElement *element)
     }
     return (bool)(cp_ref_bool(l->reader, object, "mandatory",
                               &element->mandatory)
-                  && read_allowed(l, object, element)
+                  && read_covered(l, object, element)
                   && read_pins(l, object, element));
 }
 
@@ -361,13 +389,15 @@ static bool read_kind(const Loader *l, int object, CpRefElement *element)
     case CP_REF_PART:
         return read_part(l, object, element);
     case CP_REF_PARAMETER:
-        return read_bounds(l, object, element);
+        return (bool)(read_owner(l, object, element)
+                      && read_bounds(l, object, element));
     case CP_REF_CONSTANT:
         return read_constant(l, object, element);
     case CP_REF_CALCULATION:
         return read_calculation(l, object, element);
     case CP_REF_LIMIT:
-        return read_limit(l, object, element);
+        return (bool)(read_owner(l, object, element)
+                      && read_limit(l, object, element));
     case CP_REF_PLACEMENT:
         return read_names(l, object, "parts", element);
     case CP_REF_CHECK:

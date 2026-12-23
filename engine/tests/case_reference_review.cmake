@@ -109,14 +109,43 @@ cp_ref_edit("${base}/case/requirements.json" "RAIL-3V3" "\"value\": 3.6"
   "\"value\": 3.7")
 cp_ref_changed("changed requirement" ${expected})
 
-# Another net of a port
+# Another net of a port can bring another load, so it opens the operating
+# conditions and all that depends on them.
+set(expected "REG1|port:OUT|changed")
+cp_ref_affected(expected REG1 parameter vin iload ambient)
+cp_ref_affected(expected REG1 calculation headroom iout p_pass p_adj p_total
+  t_rise t_junction)
+cp_ref_affected(expected REG1 limit headroom_range iout_range tj_range)
+cp_ref_affected(expected REG1 requirement RAIL-5V)
+cp_ref_affected(expected REG1 verification sim_load_step bench_vout
+  bench_heat)
 cp_ref_copy()
 cp_ref_edit("${base}/case/example.json" "\"connections\"" "\"+5V\""
   "\"+5V_A\"")
-cp_ref_check("${base}/case" "changed net" 3 example.json
+cp_ref_changed("changed net" ${expected})
+
+# A requirement that only a test proves: a change of a part that the test
+# covers, and a change of the test, open the requirement.
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"RAIL-5V\",\n          \"calculation\""
+  "\"calculation\": \"vout\"," "")
+cp_ref_check("${base}/case" "test only" 0 example.json)
+string(JSON binding GET "${out}" binding)
+file(WRITE "${base}/case/binding.json" "${binding}")
+cp_ref_edit("${base}/case/example.json" "\"part\": \"R2\"" "\"value\": 720"
+  "\"value\": 715")
+cp_ref_check("${base}/case" "part of a test" 3 example.json
   --reviewed binding.json)
-cp_part_find("${out}" "changed net" review needs_review -- instance REG1
-  item port:OUT change changed)
+cp_part_find("${out}" "part of a test" review needs_review -- instance REG1
+  item requirement:RAIL-5V change affected)
+cp_ref_edit("${base}/case/example.json" "\"part\": \"R2\"" "\"value\": 715"
+  "\"value\": 720")
+cp_ref_edit("${base}/case/circuit.json" "\"id\": \"bench_vout\""
+  "\"meaning\": \"" "\"meaning\": \"New. ")
+cp_ref_check("${base}/case" "changed test" 3 example.json
+  --reviewed binding.json)
+cp_part_find("${out}" "changed test" review needs_review -- instance REG1
+  item requirement:RAIL-5V change changed)
 
 # A changed part record with the same value
 cp_ref_copy()

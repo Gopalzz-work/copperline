@@ -61,11 +61,20 @@ typedef struct {
     uint64_t digest;
 } CpRefEdit;
 
+/* One condition of a requirement that a parameter covers, although the
+ * parameter cites another origin. */
+typedef struct {
+    char condition[CP_REQ_CONDITION_CAP];
+    int element;
+} CpRefCover;
+
 /* A requirement that the instance must meet. calculation is the result to
  * compare, or CP_REF_NONE. checks holds verification elements. */
 typedef struct {
     int requirement;
     int calculation;
+    CpRefCover covers[CP_REF_MAX_PARAMETERS];
+    size_t cover_count;
     CpRefSet checks;
     size_t position;
     uint64_t digest;
@@ -108,10 +117,12 @@ typedef struct {
 } CpRefContext;
 
 /* The numbers that an operating condition must cover: the bounds of the
- * requirement, or of one condition in each of its cases. */
+ * requirement, or of one condition in each of its cases. complete is false
+ * when a case does not state the condition. */
 typedef struct {
     CpQuantity items[CP_REF_MAX_POINTS];
     size_t count;
+    bool complete;
 } CpRefPoints;
 
 void cp_ref_requirement_points(const CpRequirement *requirement,

@@ -38,6 +38,7 @@
       "id": "U1",
       "meaning": "Adjustable regulator",
       "mandatory": true,
+      "manufacturer": "Texas Instruments",
       "orderable_ids": [
         "LM317DCY",
         "LM317DCYR"
@@ -67,6 +68,9 @@
       "meaning": "Divider resistor from the output to the adjustment pin",
       "mandatory": true,
       "unit": "ohm",
+      "symbols": [
+        "Device:R"
+      ],
       "pins": [
         {
           "number": "1",
@@ -87,6 +91,9 @@
       "meaning": "Divider resistor from the adjustment pin to the return",
       "mandatory": true,
       "unit": "ohm",
+      "symbols": [
+        "Device:R"
+      ],
       "pins": [
         {
           "number": "1",
@@ -107,6 +114,9 @@
       "meaning": "Input bypass capacitor",
       "mandatory": true,
       "unit": "uF",
+      "symbols": [
+        "Device:C"
+      ],
       "pins": [
         {
           "number": "1",
@@ -127,6 +137,9 @@
       "meaning": "Output capacitor for a better transient response. It is not needed for stability.",
       "mandatory": false,
       "unit": "uF",
+      "symbols": [
+        "Device:C"
+      ],
       "pins": [
         {
           "number": "1",
@@ -146,6 +159,9 @@
       "id": "D1",
       "meaning": "Discharge path from the output to the input. It is recommended with C2.",
       "mandatory": false,
+      "symbols": [
+        "Device:D"
+      ],
       "pins": [
         {
           "number": "1",
@@ -169,6 +185,7 @@
       "unit": "V",
       "min": 4.25,
       "max": 40,
+      "part": "U1",
       "source": "ds",
       "place": "Page 4, device comparison table, input voltage range"
     },
@@ -178,6 +195,7 @@
       "unit": "A",
       "min": 0,
       "max": 1.5,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3, output current"
     },
@@ -187,6 +205,7 @@
       "unit": "degC",
       "min": 0,
       "max": 125,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3, operating virtual junction temperature"
     }
@@ -393,6 +412,7 @@
       "unit": "V",
       "min": 1.25,
       "max": 37,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3"
     },
@@ -403,6 +423,7 @@
       "unit": "V",
       "min": 3,
       "max": 40,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3"
     },
@@ -413,6 +434,7 @@
       "unit": "mA",
       "min": 10,
       "max": 1500,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3 and page 8, table 6.6"
     },
@@ -423,6 +445,7 @@
       "unit": "degC",
       "min": 0,
       "max": 125,
+      "part": "U1",
       "source": "ds",
       "place": "Page 6, table 6.3 and page 23, section 8.5.1.1.1"
     },

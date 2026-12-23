@@ -21,6 +21,17 @@ set(good "${base}/good")
 cp_ref_prepare("${good}")
 cp_ref_check("${good}" "example" 0 example.json)
 cp_json_assert_on("${out}" "example" ok)
+cp_json_assert_on("${out}" "example" complete)
+string(JSON count LENGTH "${out}" requirements_not_compared)
+cp_assert_eq("${count}" "0" "requirements that no instance compares")
+string(JSON count LENGTH "${out}" not_checked)
+set(open "")
+math(EXPR last "${count}-1")
+foreach(_item RANGE ${last})
+  string(JSON name GET "${out}" not_checked ${_item})
+  list(APPEND open "${name}")
+endforeach()
+cp_assert_eq("${open}" "identity_and_competence_of_the_reviewer;content_of_the_cited_sources;part_records_against_the_kicad_libraries;part_values_against_the_part_records;ratings_of_the_parts;effects_between_instances_on_shared_nets;placement_and_verification_items;simulation" "what no result covers")
 cp_json_assert_off("${out}" "example" design_verified)
 cp_json_assert_eq("${out}" "REG1" "example" instances 0 id)
 cp_json_assert_eq("${out}" "REG2" "example" instances 1 id)
@@ -124,8 +135,9 @@ endfunction()
 cp_ref_case("load above the range" example.json "\"id\": \"REG2\""
   "\"max\": 50,\n          \"unit\": \"mA\"" "\"max\": 1600,\n          \"unit\": \"mA\""
   REG2 out_of_range iload REG2 limit_not_checked iout_range
-  REG2 limit_not_checked tj_range)
+  REG2 limit_not_checked tj_range REG2 requirement_not_checked RAIL-3V3)
 cp_json_assert_on("${out}" "REG1" instances 0 accepted)
+cp_json_assert_off("${out}" "a step without a result" complete)
 cp_ref_case("air that is too hot" example.json "\"id\": \"REG2\""
   "\"max\": 50,\n          \"unit\": \"degC\"" "\"max\": 100,\n          \"unit\": \"degC\""
   REG2 limit_not_checked tj_range)
@@ -135,19 +147,62 @@ cp_ref_case("small capacitor" example.json "\"part\": \"C1\""
   "\"value\": 1," "\"value\": 0.12," REG1 limit_failed c1_min)
 cp_ref_case("load below the requirement" example.json "\"id\": \"REG2\""
   "\"max\": 50," "\"max\": 40," REG2 requirement_not_covered iload
-  REG2 limit_not_checked iout_range REG2 limit_not_checked tj_range)
+  REG2 limit_not_checked iout_range REG2 limit_not_checked tj_range
+  REG2 requirement_not_checked RAIL-3V3)
 cp_ref_case("missing parameter" example.json "\"name\": \"iload\""
   "\"name\": \"iload\",\n          \"min\": 10,\n          \"max\": 100,\n          \"unit\": \"mA\",\n          \"requirement\": \"RAIL-5V\",\n          \"condition\": \"load\"\n        },\n        {\n          \"name\": \"ambient\""
   "\"name\": \"ambient\""
   REG1 missing_parameter iload REG1 limit_not_checked iout_range
-  REG1 limit_not_checked tj_range)
+  REG1 limit_not_checked tj_range REG1 condition_not_covered RAIL-5V.load
+  REG1 requirement_not_checked RAIL-5V)
+
+# The output voltage does not depend on the load in this circuit, but the
+# requirement applies to a load. An instance must cover each condition.
+set(cited "\"requirement\": \"RAIL-5V\",\n          \"condition\": \"load\"")
+cp_ref_case("condition with another origin" example.json "\"iload\""
+  "\"max\": 100,\n          \"unit\": \"mA\",\n          ${cited}"
+  "\"max\": 50, \"unit\": \"mA\", \"source\": \"Label of the load\""
+  REG1 condition_not_covered RAIL-5V.load
+  REG1 requirement_not_checked RAIL-5V)
+cp_part_find("${out}" "uncovered requirement" instances 0 requirements --
+  id RAIL-5V state not_checked reason condition_not_covered)
+set(cover "\"calculation\": \"vout\", \"conditions\": [{\"condition\": \"load\", \"parameter\": \"iload\"}]")
+cp_ref_edit("${base}/case/example.json" "\"RAIL-5V\",\n          \"calculation\""
+  "\"calculation\": \"vout\"" "${cover}")
+cp_ref_blockers("${base}/case" "stated condition that is too small"
+  example.json REG1 condition_not_covered RAIL-5V.load
+  REG1 requirement_not_checked RAIL-5V)
+cp_ref_edit("${base}/case/example.json" "\"iload\"" "\"max\": 50"
+  "\"max\": 100")
+cp_ref_check("${base}/case" "stated condition" 0 example.json)
+cp_ref_case("condition of another requirement" example.json "\"iload\""
+  "\"requirement\": \"RAIL-5V\"" "\"requirement\": \"RAIL-3V3\""
+  REG1 condition_not_covered RAIL-5V.load
+  REG1 requirement_not_checked RAIL-5V)
+cp_ref_case("operating point without the condition" requirements.json
+  "\"worst_case\"" "\"ambient\"" "\"air\""
+  REG1 requirement_not_covered ambient REG1 limit_not_checked tj_range
+  REG1 condition_not_covered RAIL-5V.air
+  REG1 requirement_not_checked RAIL-5V)
+
+# The report names a requirement that no instance compares.
+file(REMOVE_RECURSE "${base}/case")
+file(COPY "${good}/" DESTINATION "${base}/case")
+cp_ref_edit("${base}/case/example.json" "\"RAIL-3V3\",\n          \"calculation\""
+  "\"calculation\": \"vout\"," "")
+cp_ref_check("${base}/case" "requirement without a comparison" 0 example.json)
+string(JSON count LENGTH "${out}" requirements_not_compared)
+cp_assert_eq("${count}" "1" "requirements without a comparison")
+cp_json_assert_eq("${out}" "RAIL-3V3" "requirement without a comparison"
+  requirements_not_compared 0)
+
 cp_ref_case("missing mandatory part" example.json "\"part\": \"C1\""
   "\"part\": \"C1\",\n          \"record\": \"parts/capacitor-1u.json\",\n          \"value\": 1,\n          \"unit\": \"uF\",\n          \"tolerance_percent\": 20"
   "\"part\": \"C1\", \"fitted\": false, \"reason\": \"No space\""
   REG1 missing_part C1 REG1 limit_not_checked c1_min)
 cp_ref_case("optional part without a statement" example.json
-  "The load has its own"
-  "\n        },\n        {\n          \"part\": \"D1\",\n          \"fitted\": false,\n          \"reason\": \"There is no output capacitor in this instance.\""
+  "The load step is small"
+  "\n        },\n        {\n          \"part\": \"D1\",\n          \"fitted\": false,\n          \"reason\": \"There is no output capacitor in this design.\""
   ""
   REG2 part_not_stated D1)
 cp_ref_case("wrong pin function" parts/lm317dcyr.json "\"pins\""
@@ -156,6 +211,14 @@ cp_ref_case("wrong pin function" parts/lm317dcyr.json "\"pins\""
 cp_ref_case("part that the circuit does not cover" parts/lm317dcyr.json "{"
   "\"LM317DCYR\"" "\"LM317KCT\"" REG1 part_not_covered U1
   REG2 part_not_covered U1)
+cp_ref_case("part of another manufacturer" parts/lm317dcyr.json "{"
+  "\"manufacturer\": \"Texas Instruments\"" "\"manufacturer\": \"Another\""
+  REG1 part_not_covered U1 REG2 part_not_covered U1)
+cp_ref_case("capacitor as a resistor" example.json "\"part\": \"R2\""
+  "parts/resistor-720r.json" "parts/capacitor-1u.json"
+  REG1 part_kind_differs R2)
+cp_part_find("${out}" "capacitor as a resistor" instances 0 parts -- id R2
+  state fail reason part_differs)
 cp_ref_case("ports on one net" example.json "\"connections\"" "\"+5V\""
   "\"+12V\"" REG1 ports_joined OUT)
 cp_ref_case("port without a net" example.json "\"connections\""
@@ -163,6 +226,7 @@ cp_ref_case("port without a net" example.json "\"connections\""
   REG1 unconnected_port OUT)
 cp_ref_case("value outside the requirement" example.json "\"part\": \"R2\""
   "\"value\": 720" "\"value\": 820" REG1 requirement_failed RAIL-5V)
+cp_json_assert_on("${out}" "each step has a result" complete)
 cp_ref_case("changed reference" circuit.json "\"id\": \"vref\""
   "\"max\": 1.3" "\"max\": 1.31"
   REG1 stale_reference_review adjustable-linear-regulator
@@ -182,9 +246,25 @@ cp_ref_error("${base}/bad" "part record as a design" unsupported_schema
   parts/diode.json)
 file(WRITE "${base}/bad/text.json" "{")
 cp_ref_error("${base}/bad" "not JSON" invalid_json text.json)
-string(REPEAT " " 1048577 large)
-file(WRITE "${base}/bad/large.json" "${large}")
+# The largest file and one more byte
+file(READ "${good}/circuit.json" text)
+string(LENGTH "${text}" length)
+math(EXPR rest "262144-${length}")
+string(REPEAT " " ${rest} fill)
+file(WRITE "${base}/bad/large.json" "${text}${fill}")
+cp_ref_check("${base}/bad" "largest file" 0 large.json)
+file(WRITE "${base}/bad/large.json" "${text}${fill} ")
 cp_ref_error("${base}/bad" "too large" limit_exceeded large.json)
+file(READ "${good}/requirements.json" text)
+string(LENGTH "${text}" length)
+math(EXPR rest "131072-${length}")
+string(REPEAT " " ${rest} fill)
+file(WRITE "${base}/bad/requirements.json" "${text}${fill}")
+cp_ref_check("${base}/bad" "largest requirements file" 0 example.json)
+file(WRITE "${base}/bad/requirements.json" "${text}${fill} ")
+cp_ref_error("${base}/bad" "requirements file too large" limit_exceeded
+  example.json)
+file(WRITE "${base}/bad/requirements.json" "${text}")
 cp_ref_edit("${base}/bad/example.json" "{" "parts/diode.json"
   "../good/parts/diode.json")
 cp_ref_error("${base}/bad" "path outside the directory" path_escape

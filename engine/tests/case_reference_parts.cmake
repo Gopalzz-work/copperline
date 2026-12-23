@@ -97,8 +97,8 @@ cp_part_find("${out}" "letter pin" instances 0 pins -- part R1 number A1
 cp_ref_check("${base}/case" "letter pin" 4 one-divider.json --circuit-json)
 cp_json_assert_eq("${out}" "unsupported_pin_number" "letter pin" error reason)
 
-# Requirements. The limits of PWR-01 are 4.75 V to 5.25 V, and its load mode
-# is open in one of the two files.
+# Requirements. HALF applies to a supply of 10 V. Its limits are 4.75 V to
+# 5.25 V.
 set(head "\"id\": \"one-divider\",")
 function(cp_div_requirement label file link)
   file(REMOVE_RECURSE "${base}/case")
@@ -108,11 +108,33 @@ function(cp_div_requirement label file link)
   cp_ref_edit("${base}/case/one-divider.json" "{" "\"connections\""
     "\"requirements\": [${link}], \"connections\"")
 endfunction()
-set(link "{\"id\": \"PWR-01\", \"calculation\": \"vout\"}")
-cp_div_requirement("requirement" requirements-resolved.json "${link}")
+set(half "{\"id\": \"HALF\", \"calculation\": \"vout\"")
+cp_div_requirement("requirement" half-rail.json
+  "${half}, \"conditions\": [{\"condition\": \"input\", \"parameter\": \"vp\"}]}")
 cp_ref_check("${base}/case" "requirement" 0 one-divider.json)
-cp_part_find("${out}" "requirement" instances 0 requirements -- id PWR-01
+cp_part_find("${out}" "requirement" instances 0 requirements -- id HALF
   state pass)
+cp_div_requirement("condition without a statement" half-rail.json "${half}}")
+cp_ref_blockers("${base}/case" "condition without a statement"
+  one-divider.json DIV1 condition_not_covered HALF.input
+  DIV1 requirement_not_checked HALF)
+
+# The limits of a requirement as the origin of a parameter
+cp_ref_edit("${base}/case/one-divider.json" "\"name\": \"vp\""
+  "\"source\": \"Label of the test supply\"" "\"requirement\": \"HALF\"")
+cp_ref_blockers("${base}/case" "limits as the origin" one-divider.json
+  DIV1 requirement_not_covered vp DIV1 limit_not_checked imax
+  DIV1 condition_not_covered HALF.input DIV1 requirement_not_checked HALF)
+cp_ref_edit("${base}/case/one-divider.json" "\"name\": \"vp\""
+  "\"value\": 10" "\"min\": 4.75, \"max\": 10")
+cp_ref_blockers("${base}/case" "limits as the range" one-divider.json
+  DIV1 condition_not_covered HALF.input DIV1 requirement_not_checked HALF)
+
+# The load mode of PWR-01 is open in one of the two files. A changed
+# resolution opens the requirement.
+set(link "{\"id\": \"PWR-01\", \"verification\": [\"bench\"]}")
+cp_div_requirement("resolution" requirements-resolved.json "${link}")
+cp_ref_check("${base}/case" "resolution" 0 one-divider.json)
 string(JSON binding GET "${out}" binding)
 file(WRITE "${base}/case/binding.json" "${binding}")
 cp_ref_edit("${base}/case/requirements-resolved.json" "\"resolutions\""
@@ -121,19 +143,7 @@ cp_ref_check("${base}/case" "changed resolution" 3 one-divider.json
   --reviewed binding.json)
 cp_part_find("${out}" "changed resolution" review needs_review --
   item requirement:PWR-01 change changed)
-
-# The limits of a requirement as the origin of a parameter
-cp_div_requirement("limits as the origin" requirements-resolved.json "${link}")
-cp_ref_edit("${base}/case/one-divider.json" "\"name\": \"vp\""
-  "\"source\": \"Label of the test supply\"" "\"requirement\": \"PWR-01\"")
-cp_ref_blockers("${base}/case" "limits as the origin" one-divider.json
-  DIV1 requirement_not_covered vp DIV1 limit_not_checked imax
-  DIV1 requirement_not_checked PWR-01)
-cp_ref_edit("${base}/case/one-divider.json" "\"name\": \"vp\""
-  "\"value\": 10" "\"min\": 4.75, \"max\": 5.25")
-cp_ref_blockers("${base}/case" "limits as the range" one-divider.json
-  DIV1 requirement_failed PWR-01)
-
+set(link "{\"id\": \"PWR-01\", \"calculation\": \"vout\"}")
 cp_div_requirement("open load mode" requirements-ambiguous.json "${link}")
 cp_ref_blockers("${base}/case" "open load mode" one-divider.json
   DIV1 ambiguous_requirement PWR-01)
@@ -153,6 +163,11 @@ cp_part_find("${out}" "test only" instances 0 requirements -- id PWR-01
 foreach(_link IN ITEMS "missing_verification@{\"id\": \"PWR-01\"}"
     "duplicate_item@${link}, ${link}"
     "duplicate_item@{\"id\": \"PWR-01\", \"verification\": [\"bench\", \"bench\"]}"
+    "duplicate_item@{\"id\": \"PWR-01\", \"calculation\": \"vout\", \"conditions\": [{\"condition\": \"input\", \"parameter\": \"vp\"}, {\"condition\": \"input\", \"parameter\": \"vp\"}]}"
+    "unit_mismatch@{\"id\": \"PWR-01\", \"calculation\": \"vout\", \"conditions\": [{\"condition\": \"load\", \"parameter\": \"vp\"}]}"
+    "unknown_condition@{\"id\": \"PWR-01\", \"calculation\": \"vout\", \"conditions\": [{\"condition\": \"loads\", \"parameter\": \"vp\"}]}"
+    "unknown_item@{\"id\": \"PWR-01\", \"calculation\": \"vout\", \"conditions\": [{\"condition\": \"input\", \"parameter\": \"R1\"}]}"
+    "unexpected_value@{\"id\": \"PWR-01\", \"verification\": [\"bench\"], \"conditions\": [{\"condition\": \"input\", \"parameter\": \"vp\"}]}"
     "unknown_requirement@{\"id\": \"PWR-02\", \"calculation\": \"vout\"}")
   string(REPLACE "@" ";" _link "${_link}")
   list(GET _link 0 reason)

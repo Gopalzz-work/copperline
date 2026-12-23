@@ -180,16 +180,43 @@ static bool pattern_has(const CpRefSubject *s, const CpRefElement *part,
     return false;
 }
 
-static bool covered(const CpRefSubject *s, const CpRefElement *part,
-                    const char *orderable_id)
+static bool is_named(const CpRefPattern *pattern, const CpRefNames *names,
+                     const char *text)
 {
-    for (size_t i = 0U; i < part->allowed_count; ++i) {
-        if (cp_text_is(s->pattern->allowed[part->allowed_first + i],
-                       orderable_id)) {
+    for (size_t i = 0U; i < names->count; ++i) {
+        if (cp_text_is(pattern->names[names->first + i], text)) {
             return true;
         }
     }
-    return (bool)(part->allowed_count == 0U);
+    return false;
+}
+
+/* The evidence of the circuit covers exact parts, or parts of one kind. */
+static bool is_covered(const CpRefSubject *s, const CpRefElement *part,
+                       const CpPartRecord *record)
+{
+    static const Problem other = {"part_not_covered",
+        "The evidence of the circuit does not cover this orderable part.",
+        true};
+    static const Problem kind = {"part_kind_differs",
+        "The part record names no generic symbol that the circuit accepts here.",
+        true};
+    bool exact = (bool)(
+        part->orderable.count == 0U
+        || (is_named(s->pattern, &part->orderable, record->orderable_id)
+            && cp_text_is(part->manufacturer, record->manufacturer)));
+    if (!exact) {
+        block(s, &other, part->id, "");
+    }
+    bool same = (bool)(part->symbols.count == 0U);
+    for (size_t i = 0U; i < record->generic_count; ++i) {
+        same = (bool)(same || is_named(s->pattern, &part->symbols,
+                                       record->generic[i]));
+    }
+    if (!same) {
+        block(s, &kind, part->id, "");
+    }
+    return (bool)(exact && same);
 }
 
 void cp_ref_check_record(const CpRefSubject *subject, const CpRefPartUse *use,
@@ -198,9 +225,6 @@ void cp_ref_check_record(const CpRefSubject *subject, const CpRefPartUse *use,
     static const Problem incomplete = {"incomplete_record",
         "The part record has missing or conflicting statements. See check part.",
         false};
-    static const Problem other = {"part_not_covered",
-        "The evidence of the circuit does not cover this orderable identifier.",
-        true};
     static const Problem extra = {"pin_unexpected",
         "The circuit does not state a connection for this pin of the part.",
         true};
@@ -218,9 +242,7 @@ void cp_ref_check_record(const CpRefSubject *subject, const CpRefPartUse *use,
     if (!copied || issues->count > 0U) {
         block(subject, &incomplete, part->id, "");
     }
-    if (!covered(subject, part, record->orderable_id)) {
-        block(subject, &other, part->id, "");
-    }
+    result->covered = is_covered(subject, part, record);
     for (size_t i = 0U; i < part->count; ++i) {
         check_pin(subject, part, part->first + i, record);
     }
@@ -332,8 +354,7 @@ static void check_part(const CpRefSubject *s, int element, CpRefValue *value)
         return;
     }
     bool same = (bool)(pins_matched(s, part)
-                       && covered(s, part,
-                                  s->result->parts[element].orderable_id));
+                       && s->result->parts[element].covered);
     set_state(value, same ? CP_REF_PASS : CP_REF_FAIL,
               same ? "" : "part_differs");
     if (part->unit == NULL) {
@@ -389,18 +410,15 @@ static bool is_ambiguous(const CpRefSubject *s, int index)
     return false;
 }
 
-/* An operating condition must cover each number of the requirement it names. */
-static bool covers_requirement(const CpRefSubject *s, const CpRefInput *input,
-                               const CpRefRange *range)
+/* A range must cover each number of the requirement, for each of its cases. */
+static bool covers_requirement(const CpRequirement *requirement,
+                               const char *condition, const CpRefRange *range)
 {
-    if (input->requirement < 0) {
-        return true;
-    }
     CpRefPoints points;
-    cp_ref_requirement_points(
-        &s->requirements->document.requirements
-             .requirements[input->requirement],
-        input->condition, &points);
+    cp_ref_requirement_points(requirement, condition, &points);
+    if (!points.complete) {
+        return false;
+    }
     for (size_t i = 0U; i < points.count; ++i) {
         CpRefNumber number;
         const CpQuantity *point = &points.items[i];
@@ -447,7 +465,10 @@ static void check_parameter(const CpRefSubject *s, int element,
         set_state(value, CP_REF_NOT_CHECKED, "ambiguous_requirement");
         return;
     }
-    if (!covers_requirement(s, input, &value->range)) {
+    if (input->requirement >= 0
+        && !covers_requirement(&s->requirements->document.requirements
+                                    .requirements[input->requirement],
+                               input->condition, &value->range)) {
         block(s, &narrow, parameter->id, "");
         set_state(value, CP_REF_FAIL, "requirement_not_covered");
         return;
@@ -548,6 +569,63 @@ static bool bound_number(bool stated, const CpQuantity *bound, CpRefNumber *out)
                       cp_ref_unit_find(cp_unit_name(bound->unit)), out));
 }
 
+int cp_ref_cover_of(const CpRefInstance *instance, const CpRefLink *link,
+                    const char *condition)
+{
+    for (size_t i = 0U; i < link->cover_count; ++i) {
+        if (cp_text_is(link->covers[i].condition, condition)) {
+            return link->covers[i].element;
+        }
+    }
+    for (size_t i = 0U; i < instance->input_count; ++i) {
+        const CpRefInput *input = &instance->inputs[i];
+        if (input->requirement == link->requirement
+            && cp_text_is(input->condition, condition)) {
+            return input->element;
+        }
+    }
+    return CP_REF_NONE;
+}
+
+/* The comparison applies only to the conditions that the instance covers. */
+static bool check_condition(const CpRefSubject *s, const CpRefLink *link,
+                            const char *condition)
+{
+    static const Problem absent = {"condition_not_covered",
+        "No parameter of the instance states this condition of the requirement.",
+        false};
+    static const Problem narrow = {"condition_not_covered",
+        "The parameter does not include each number of this condition.", true};
+    const CpRequirement *requirement = &s->requirements->document.requirements
+                                            .requirements[link->requirement];
+    int element = cp_ref_cover_of(s->instance, link, condition);
+    if (element < 0) {
+        block(s, &absent, requirement->id, condition);
+        return false;
+    }
+    const CpRefValue *value = &s->result->values[element];
+    if (value->known
+        && !covers_requirement(requirement, condition, &value->range)) {
+        block(s, &narrow, requirement->id, condition);
+        return false;
+    }
+    return value->known;
+}
+
+static bool check_conditions(const CpRefSubject *s, const CpRefLink *link,
+                             const CpOperatingCase *point)
+{
+    bool covered = true;
+    for (size_t i = 0U; i < point->condition_count; ++i) {
+        const CpCondition *item = &point->conditions[i];
+        if (item->kind == CP_CONDITION_QUANTITY
+            && !check_condition(s, link, item->name)) {
+            covered = false;
+        }
+    }
+    return covered;
+}
+
 static void check_link(const CpRefSubject *s, const CpRefLink *link,
                        CpRefValue *value)
 {
@@ -565,6 +643,16 @@ static void check_link(const CpRefSubject *s, const CpRefLink *link,
     }
     if (link->calculation < 0) {
         set_state(value, CP_REF_NOT_CHECKED, "open_item");
+        return;
+    }
+    bool covered = true;
+    for (size_t i = 0U; i < requirement->case_count; ++i) {
+        covered = (bool)(check_conditions(s, link, &requirement->cases[i])
+                         && covered);
+    }
+    if (!covered) {
+        block(s, &open, requirement->id, "");
+        set_state(value, CP_REF_NOT_CHECKED, "condition_not_covered");
         return;
     }
     const CpRefValue *actual = &s->result->values[link->calculation];

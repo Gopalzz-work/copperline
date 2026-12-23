@@ -79,12 +79,20 @@ static uint64_t instance_digest(const CpRefSubject *s, int element)
     return 0U;
 }
 
-/* A verification case also depends on each requirement that it proves. */
+/* A net of a port brings its supply or load, so each operating condition
+ * depends on each port. A verification case also depends on each requirement
+ * that it proves. */
 static void add_needs(const CpRefSubject *s, size_t element, CpRefItem *item)
 {
     const CpRefPattern *p = s->pattern;
     for (size_t i = 0U; i < element; ++i) {
         if (cp_ref_set_has(&p->elements[element].needs, i)) {
+            cp_ref_set_add(&item->needs, item_index(s, i));
+        }
+    }
+    for (size_t i = 0U; i < element; ++i) {
+        if (p->elements[element].kind == CP_REF_PARAMETER
+            && p->elements[i].kind == CP_REF_PORT) {
             cp_ref_set_add(&item->needs, item_index(s, i));
         }
     }
@@ -111,6 +119,68 @@ static void add_elements(const CpRefSubject *s, CpRefBoundInstance *bound,
     }
 }
 
+static void add_covers(const CpRefSubject *s, const CpRefLink *link,
+                       const CpOperatingCase *point, CpRefItem *item)
+{
+    for (size_t i = 0U; i < point->condition_count; ++i) {
+        int element = cp_ref_cover_of(s->instance, link,
+                                      point->conditions[i].name);
+        if (element >= 0) {
+            cp_ref_set_add(&item->needs, item_index(s, (size_t)element));
+        }
+    }
+}
+
+/* Add what one test covers: earlier tests to proof, and other items to item. */
+static void add_test(const CpRefSubject *s, size_t test, CpRefSet *proof,
+                     CpRefItem *item)
+{
+    const CpRefPattern *p = s->pattern;
+    for (size_t k = 0U; k < test; ++k) {
+        if (!cp_ref_set_has(&p->elements[test].needs, k)) {
+            continue;
+        }
+        if (p->elements[k].kind == CP_REF_CHECK) {
+            cp_ref_set_add(proof, k);
+        } else {
+            cp_ref_set_add(&item->needs, item_index(s, k));
+        }
+    }
+}
+
+/* A test comes after the requirements. Thus the requirement takes the content
+ * of its tests and the items that they cover. A test can cover an earlier test,
+ * so the last test is first. */
+static void add_proof(const CpRefSubject *s, const CpRefLink *link,
+                      CpRefItem *item)
+{
+    const CpRefPattern *p = s->pattern;
+    CpRefSet proof = link->checks;
+    for (size_t i = p->element_count; i > first_check(p); --i) {
+        if (cp_ref_set_has(&proof, i - 1U)) {
+            cp_ref_digest_add(&item->reference, p->elements[i - 1U].digest);
+            add_test(s, i - 1U, &proof, item);
+        }
+    }
+}
+
+static void add_link(const CpRefSubject *s, const CpRefLink *link,
+                     CpRefBoundInstance *bound)
+{
+    const CpRequirement *requirement = &s->requirements->document.requirements
+                                            .requirements[link->requirement];
+    CpRefItem *item = add_item(bound, "requirement", requirement->id);
+    item->instance = link->digest;
+    add_proof(s, link, item);
+    if (link->calculation < 0) {
+        return;
+    }
+    cp_ref_set_add(&item->needs, item_index(s, (size_t)link->calculation));
+    for (size_t i = 0U; i < requirement->case_count; ++i) {
+        add_covers(s, link, &requirement->cases[i], item);
+    }
+}
+
 void cp_ref_binding_add(const CpRefSubject *subject, CpRefBinding *binding)
 {
     const CpRefPattern *p = subject->pattern;
@@ -124,15 +194,7 @@ void cp_ref_binding_add(const CpRefSubject *subject, CpRefBinding *binding)
     add_item(bound, "circuit", p->id)->reference = p->head_digest;
     add_elements(subject, bound, 0U, checks);
     for (size_t i = 0U; i < subject->instance->link_count; ++i) {
-        const CpRefLink *link = &subject->instance->links[i];
-        CpRefItem *item = add_item(bound, "requirement",
-            subject->requirements->document.requirements
-                .requirements[link->requirement].id);
-        item->instance = link->digest;
-        if (link->calculation >= 0) {
-            cp_ref_set_add(&item->needs,
-                           item_index(subject, (size_t)link->calculation));
-        }
+        add_link(subject, &subject->instance->links[i], bound);
     }
     add_elements(subject, bound, checks, p->element_count);
     binding->instance_count++;

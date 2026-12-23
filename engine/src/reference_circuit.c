@@ -3,7 +3,8 @@
 #include "text.h"
 
 /* The instances as Circuit JSON. Each instance is one group, and each name of
- * a component starts with the name of its instance, so instances stay apart. */
+ * a component starts with the name of its instance, so instances stay apart.
+ * The output has no values and no orderable identifiers. */
 
 enum { ID_CAP = 64, MAX_PIN_NUMBER = 9999 };
 

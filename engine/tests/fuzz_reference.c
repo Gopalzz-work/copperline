@@ -58,10 +58,18 @@ static void check_records(const CpRefSubject *subject)
             record->pins[k].unit = 1U;
             record->pin_count++;
         }
-        if (part->allowed_count > 0U) {
+        if (part->orderable.count > 0U) {
+            memcpy(record->manufacturer, part->manufacturer,
+                   sizeof part->manufacturer);
             memcpy(record->orderable_id,
-                   subject->pattern->allowed[part->allowed_first],
-                   sizeof subject->pattern->allowed[0]);
+                   subject->pattern->names[part->orderable.first],
+                   sizeof subject->pattern->names[0]);
+        }
+        if (part->symbols.count > 0U) {
+            memcpy(record->generic[0],
+                   subject->pattern->names[part->symbols.first],
+                   sizeof subject->pattern->names[0]);
+            record->generic_count = 1U;
         }
         cp_ref_check_record(subject, use, record, &fuzz_work.issues);
     }
@@ -85,6 +93,27 @@ static void check_design(unsigned *sink)
     *sink ^= (unsigned)(fuzz_work.blockers.count & 0xFFU);
 }
 
+/* The optional third segment is the requirements file. */
+static bool load_requirements(const char *text, size_t len)
+{
+    const CpRefReader reader = {&fuzz_work.tree, "requirements",
+                                &fuzz_work.place};
+    return (bool)(cp_ref_parse(&reader, &fuzz_work.tree, text, len)
+                  && cp_ref_requirements_read(&reader, text, len,
+                                              &fuzz_work.requirements));
+}
+
+/* The second segment is the design. Load the requirements before it. */
+static bool load_rest(char *text, size_t len)
+{
+    char *split = memchr(text, SEPARATOR, len);
+    size_t first = split == NULL ? len : (size_t)(split - text);
+    text[first] = '\0';
+    return (bool)((split == NULL
+                   || load_requirements(&text[first + 1U], len - first - 1U))
+                  && load_design(text, first));
+}
+
 void fuzz_reference_design(char *text, size_t len, unsigned *sink)
 {
     char *split = memchr(text, SEPARATOR, len);
@@ -97,7 +126,7 @@ void fuzz_reference_design(char *text, size_t len, unsigned *sink)
         status = CP_STATUS_GATE;
     }
     if (status == CP_STATUS_GATE && split != NULL) {
-        if (load_design(&text[first + 1U], len - first - 1U)) {
+        if (load_rest(&text[first + 1U], len - first - 1U)) {
             check_design(sink);
         } else {
             status = CP_STATUS_INPUT;

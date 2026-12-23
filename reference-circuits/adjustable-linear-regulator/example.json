@@ -152,12 +152,12 @@
         {
           "part": "C2",
           "fitted": false,
-          "reason": "The load has its own capacitor of 10 uF."
+          "reason": "The load step is small in this example."
         },
         {
           "part": "D1",
           "fitted": false,
-          "reason": "There is no output capacitor in this instance."
+          "reason": "There is no output capacitor in this design."
         }
       ],
       "connections": [

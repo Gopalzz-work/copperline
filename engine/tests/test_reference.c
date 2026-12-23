@@ -466,6 +466,18 @@ static void test_circuit_errors(TestState *t)
          "placement[0].parts[0]"},
         {"\"id\": \"U1\"", "\"LM317DCYR\"", "\"\"", "invalid_value",
          "parts[0].orderable_ids[1]"},
+        {"\"parts\"", "\"manufacturer\": \"Texas Instruments\",", "",
+         "missing_field", "parts[0]"},
+        {"\"parts\"", "\"orderable_ids\": [", "\"symbols\": [",
+         "missing_field", "parts[0]"},
+        {"\"id\": \"R1\"", "\"symbols\": [\n        \"Device:R\"\n      ],", "",
+         "missing_field", "parts[1]"},
+        {"\"id\": \"R1\"", "\"Device:R\"", "", "missing_item",
+         "parts[1].symbols"},
+        {"\"id\": \"R1\"", "\"Device:R\"", "7", "invalid_value",
+         "parts[1].symbols[0]"},
+        {"\"parameters\"", "\"part\": \"U1\"", "\"part\": \"vin\"",
+         "unknown_part", "parameters[0].part"},
         {"\"id\": \"R1\"", "\"mandatory\": true", "\"mandatory\": 1",
          "malformed_field", "parts[1].mandatory"},
         {"\"parameters\"", "\"min\": 4.25", "\"min\": \"4.25\"",
@@ -506,7 +518,7 @@ static void test_design_errors(TestState *t)
         {"{", "\"min\": 11.4", "\"min\": 11.4000001", "invalid_value",
          "instances[0].parameters[0].min"},
         {"{", "\"unit\": \"V\"", "\"unit\": \"A\"", "unit_mismatch",
-         "instances[0].parameters[0].requirement"},
+         "instances[0].parameters[0].condition"},
         {"{", "\"condition\": \"input\"", "\"condition\": \"inputs\"",
          "unknown_condition", "instances[0].parameters[0].condition"},
         {"{", "\"requirement\": \"RAIL-5V\",", "", "missing_origin",
@@ -558,9 +570,6 @@ static void test_design_errors(TestState *t)
 /* A constant can be one number. A review needs a date and a digest. */
 static void test_circuit_forms(TestState *t)
 {
-    static const char *const review =
-        "{\"review\": {\"reviewer\": \"T. Example\", \"date\": \"%s\", "
-        "\"statement\": \"Synthetic\", \"digest\": \"%s\"},";
     static const char *const cases[][3] = {
         {"2026-13-01", "fnv1a64:0000000000000000", "review.date"},
         {"2026-02-30", "fnv1a64:0000000000000000", "review.date"},
@@ -577,7 +586,10 @@ static void test_circuit_forms(TestState *t)
                "the value of one number");
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         char text[512];
-        (void)snprintf(text, sizeof text, review, cases[i][0], cases[i][1]);
+        (void)snprintf(text, sizeof text,
+            "{\"review\": {\"reviewer\": \"T. Example\", \"date\": \"%s\", "
+            "\"statement\": \"Synthetic\", \"digest\": \"%s\"},",
+            cases[i][0], cases[i][1]);
         check_cond(t, (bool)(replace_after(g_circuit, "{", "{", text)
                              && !load_circuit(g_text, &g_changed)
                              && strcmp(g_error.reason, "invalid_value") == 0

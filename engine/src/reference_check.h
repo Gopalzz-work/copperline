@@ -8,7 +8,10 @@
 
 /* The check of one instance against its reference circuit. */
 
-enum { CP_REF_MAX_BLOCKERS = 128 };
+enum {
+    CP_REF_MAX_BLOCKERS = 128,
+    CP_REF_MAX_ITEM_NAME = CP_REQ_ID_CAP + CP_REQ_CONDITION_CAP
+};
 
 typedef enum {
     CP_REF_NOT_CHECKED = 0,
@@ -36,6 +39,7 @@ typedef struct {
 /* The facts of one part record. The entry has the index of the pattern part. */
 typedef struct {
     bool loaded;
+    bool covered;
     char manufacturer[CP_PART_ID_CAP];
     char orderable_id[CP_PART_ID_CAP];
     char hash[32];
@@ -57,7 +61,7 @@ typedef struct {
     bool failed;
     const char *code;
     const char *message;
-    char item[CP_REF_NAME_CAP];
+    char item[CP_REF_MAX_ITEM_NAME];
 } CpRefBlocker;
 
 /* The counts include the blockers that items cannot store. */
@@ -81,6 +85,9 @@ void cp_ref_block(CpRefBlockers *blockers, const CpRefBlocker *blocker);
 /* Return the statement of the instance for an element, or NULL. */
 const CpRefInput *cp_ref_input_of(const CpRefInstance *instance, int element);
 const CpRefPartUse *cp_ref_use_of(const CpRefInstance *instance, int element);
+/* Return the parameter that covers one condition of a linked requirement. */
+int cp_ref_cover_of(const CpRefInstance *instance, const CpRefLink *link,
+                    const char *condition);
 const CpRefConnection *cp_ref_connection_of(const CpRefInstance *instance,
                                             int element);
 /* Write the net of the design, or instance/net for an internal net. */

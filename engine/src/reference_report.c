@@ -8,6 +8,7 @@ static const char *const NOT_CHECKED[] = {
     "identity_and_competence_of_the_reviewer",
     "content_of_the_cited_sources",
     "part_records_against_the_kicad_libraries",
+    "part_values_against_the_part_records",
     "ratings_of_the_parts",
     "effects_between_instances_on_shared_nets",
     "placement_and_verification_items",
@@ -598,6 +599,40 @@ static const char *summary(const CpRefWork *work, CpStatus status)
                : "The reference circuit has a current review.";
 }
 
+static bool compares(const CpRefInstance *instance, size_t requirement)
+{
+    for (size_t i = 0U; i < instance->link_count; ++i) {
+        if (instance->links[i].calculation >= 0
+            && instance->links[i].requirement == (int)requirement) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_compared(const CpRefDesign *design, size_t requirement)
+{
+    for (size_t i = 0U; i < design->instance_count; ++i) {
+        if (compares(&design->instances[i], requirement)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* No result covers these requirements. */
+static void write_not_compared(CpJsonWriter *w, const CpRefWork *work)
+{
+    const CpRequirementSet *all = &work->requirements.document.requirements;
+    cp_json_write_array(w, "requirements_not_compared");
+    for (size_t i = 0U; i < all->requirement_count; ++i) {
+        if (!is_compared(&work->design, i)) {
+            cp_json_write_text(w, NULL, all->requirements[i].id);
+        }
+    }
+    cp_json_write_end(w);
+}
+
 static void write_content(CpJsonWriter *w, const CpRefWork *work)
 {
     cp_json_write_optional(w, "design",
@@ -617,6 +652,7 @@ static void write_content(CpJsonWriter *w, const CpRefWork *work)
     write_blockers(w, work);
     write_review(w, work);
     write_binding(w, work);
+    write_not_compared(w, work);
     cp_json_write_array(w, "not_checked");
     for (size_t i = 0U; i < sizeof NOT_CHECKED / sizeof NOT_CHECKED[0]; ++i) {
         cp_json_write_text(w, NULL, NOT_CHECKED[i]);

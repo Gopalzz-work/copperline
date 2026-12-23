@@ -29,7 +29,7 @@ enum {
     CP_REF_MAX_ELEMENTS = 188,
     CP_REF_MAX_PINS = 128,
     CP_REF_MAX_PART_PINS = 64,
-    CP_REF_MAX_ALLOWED = 32,
+    CP_REF_MAX_ALLOWED = 64,
     CP_REF_NONE = -1
 };
 
@@ -64,9 +64,16 @@ typedef struct {
     int node;
 } CpRefPin;
 
+/* A list of texts in the names of the pattern. */
+typedef struct {
+    size_t first;
+    size_t count;
+} CpRefNames;
+
 /* a and b are elements: the operands of a calculation, or in a the value of a
- * limit or the part of a constant. first and count select pins of a part.
- * needs holds the elements that this element refers to. */
+ * limit. first and count select pins of a part. manufacturer and orderable name
+ * the exact parts of the evidence, and symbols the generic symbols that a part
+ * can have. needs holds the elements that this element refers to. */
 typedef struct {
     CpRefKind kind;
     char id[CP_REF_ID_CAP];
@@ -83,8 +90,9 @@ typedef struct {
     bool mandatory;
     size_t first;
     size_t count;
-    size_t allowed_first;
-    size_t allowed_count;
+    char manufacturer[CP_PART_ID_CAP];
+    CpRefNames orderable;
+    CpRefNames symbols;
     char method[CP_REF_WORD_CAP];
     char stage[CP_REF_WORD_CAP];
     CpRefSet needs;
@@ -113,8 +121,8 @@ typedef struct {
     size_t element_count;
     CpRefPin pins[CP_REF_MAX_PINS];
     size_t pin_count;
-    char allowed[CP_REF_MAX_ALLOWED][CP_PART_ID_CAP];
-    size_t allowed_count;
+    char names[CP_REF_MAX_ALLOWED][CP_PART_ID_CAP];
+    size_t name_count;
     CpRefReview review;
     char digest[32];
     uint64_t head_digest;

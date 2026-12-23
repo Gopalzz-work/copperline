@@ -8,7 +8,7 @@
     "reviewer": "R. Example",
     "date": "2026-12-23",
     "statement": "Synthetic review for a test. No engineer reviewed this circuit.",
-    "digest": "fnv1a64:eb5b2835606bbeb0"
+    "digest": "fnv1a64:baab798081c584ed"
   },
   "sources": [
     {
@@ -48,6 +48,7 @@
       "id": "U1",
       "meaning": "Dual amplifier",
       "mandatory": true,
+      "manufacturer": "Copperline Test Parts",
       "orderable_ids": [
         "CPA201DR"
       ],
@@ -101,6 +102,9 @@
       "meaning": "Top resistor",
       "mandatory": true,
       "unit": "kohm",
+      "symbols": [
+        "Device:R"
+      ],
       "pins": [
         {
           "number": "1",
@@ -121,6 +125,9 @@
       "meaning": "Bottom resistor",
       "mandatory": true,
       "unit": "kohm",
+      "symbols": [
+        "Device:R"
+      ],
       "pins": [
         {
           "number": "1",

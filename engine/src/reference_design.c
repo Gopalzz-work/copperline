@@ -153,6 +153,9 @@ static void add_resolutions(const CpRefReader *reader, const char *id,
 bool cp_ref_requirements_read(const CpRefReader *reader, const char *text,
                               size_t len, CpRefRequirements *requirements)
 {
+    if (len > (size_t)CP_REQ_JSON_MAX_BYTES) {
+        return cp_ref_fail(reader, 0, "limit_exceeded");
+    }
     CpRequirementsLoadStatus status =
         cp_requirements_load(text, len, &requirements->document);
     if (status != CP_REQ_LOAD_OK) {
@@ -212,6 +215,7 @@ void cp_ref_requirement_points(const CpRequirement *requirement,
                                const char *condition, CpRefPoints *points)
 {
     points->count = 0U;
+    points->complete = true;
     if (condition[0] == '\0') {
         if (requirement->limits.has_min) {
             add_point(points, &requirement->limits.min);
@@ -222,18 +226,20 @@ void cp_ref_requirement_points(const CpRequirement *requirement,
         return;
     }
     for (size_t i = 0U; i < requirement->case_count; ++i) {
+        size_t before = points->count;
         add_condition(points, &requirement->cases[i], condition);
+        points->complete = (bool)(points->complete && points->count > before);
     }
 }
 
 /* The requirement must have the condition, in the dimension of the value. */
-static bool check_points(const Loader *l, int object, const CpRefInput *input)
+static bool check_points(const Loader *l, int object, int requirement, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *condition, const CpRefUnit *value)
 {
     CpRefPoints points;
     cp_ref_requirement_points(
-        &l->requirements->document.requirements
-             .requirements[input->requirement],
-        input->condition, &points);
+        &l->requirements->document.requirements.requirements[requirement],
+        condition, &points);
     if (points.count == 0U) {
         return fail_member(l, object, "condition", "unknown_condition");
     }
@@ -241,8 +247,10 @@ static bool check_points(const Loader *l, int object, const CpRefInput *input)
         const CpRefUnit *unit =
             cp_ref_unit_find(cp_unit_name(points.items[i].unit));
         if (unit == NULL
-            || !cp_ref_dims_equal(&unit->dims, &input->unit->dims)) {
-            return fail_member(l, object, "requirement", "unit_mismatch");
+            || !cp_ref_dims_equal(&unit->dims, &value->dims)) {
+            return fail_member(l, object, condition[0] == '\0' ? "requirement"
+                                                         : "condition",
+                               "unit_mismatch");
         }
     }
     return true;
@@ -275,7 +283,8 @@ static bool read_origin(const Loader *l, int object, CpRefInput *input)
     }
     cp_ref_digest_add(&input->digest,
                       l->requirements->digests[input->requirement]);
-    return check_points(l, object, input);
+    return check_points(l, object, input->requirement, input->condition,
+                        input->unit);
 }
 
 static bool read_range(const Loader *l, int object, int64_t bounds[2])
@@ -540,16 +549,62 @@ static bool read_link_result(const Loader *l, int object, CpRefLink *link)
                ? true : fail_member(l, object, "calculation", "unit_mismatch");
 }
 
+static bool read_cover(const Loader *l, int object, CpRefLink *link)
+{
+    static const char *const keys[] = {"condition", "parameter"};
+    CpRefCover *cover = &link->covers[link->cover_count];
+    const CpRefField name = {"condition", cover->condition,
+                             sizeof cover->condition, false};
+    if (!cp_ref_keys(l->reader, object, keys, 2U)
+        || !cp_ref_text(l->reader, object, &name)
+        || !read_name(l, object, "parameter", CP_REF_PARAMETER,
+                      &cover->element)) {
+        return false;
+    }
+    for (size_t i = 0U; i < link->cover_count; ++i) {
+        if (cp_text_is(link->covers[i].condition, cover->condition)) {
+            return fail_member(l, object, "condition", "duplicate_item");
+        }
+    }
+    link->cover_count++;
+    return check_points(l, object, link->requirement, cover->condition,
+                        l->pattern->elements[cover->element].unit);
+}
+
+/* The conditions belong to the comparison, so they need a calculation. */
+static bool read_covers(const Loader *l, int object, CpRefLink *link)
+{
+    const CpRefArray rule = {"conditions", 0U, (size_t)CP_REF_MAX_PARAMETERS};
+    int array = CP_REF_NONE;
+    if (!cp_ref_array(l->reader, object, &rule, &array)) {
+        return false;
+    }
+    const CpJsonNode *node = cp_json_tree_node(l->reader->tree, array);
+    if (node != NULL && link->calculation < 0) {
+        return cp_ref_fail(l->reader, array, "unexpected_value");
+    }
+    int child = node == NULL ? CP_JSON_TREE_NONE : node->first;
+    for (size_t i = 0U; node != NULL && i < node->count && child >= 0; ++i) {
+        if (!read_cover(l, child, link)) {
+            return false;
+        }
+        child = cp_json_tree_node(l->reader->tree, child)->next;
+    }
+    return true;
+}
+
 static bool read_link(const Loader *l, int object, size_t position) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    static const char *const keys[] = {"id", "calculation", "verification"};
+    static const char *const keys[] = {"id", "calculation", "conditions",
+                                       "verification"};
     CpRefLink *link = &l->instance->links[position];
     link->position = position;
     link->digest = cp_ref_digest(l->reader->tree, object, NULL);
-    if (!cp_ref_keys(l->reader, object, keys, 3U)
+    if (!cp_ref_keys(l->reader, object, keys, 4U)
         || !read_requirement(l, object, "id", &link->requirement)
         || !read_link_checks(l, object, link)
-        || !read_link_result(l, object, link)) {
+        || !read_link_result(l, object, link)
+        || !read_covers(l, object, link)) {
         return false;
     }
     for (size_t i = 0U; i < position; ++i) {
