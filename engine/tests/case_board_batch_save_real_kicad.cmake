@@ -142,6 +142,13 @@ if(new STREQUAL lone OR lone MATCHES "(^| )(0a|0d) ")
   cp_fail("The board does not have only CR LF.")
 endif()
 
+# KiCad saves the board with the line endings of its system. No object changed.
+file(COPY_FILE "${board}" "${base}/applied.kicad_pcb")
+kicad_save()
+run("difference after other line endings" 0 "${BATCH_EXE}" difference amp)
+cp_assert_match("${out}" "^layout [01]\napplied 1\n$" "difference after other line endings")
+file(COPY_FILE "${base}/applied.kicad_pcb" "${board}")
+
 # 6. The undo gives the exact bytes from before the edit.
 run("show the checkpoint" 0 "${CLI}" tx amp --checkpoint "${checkpoint}")
 string(JSON digest GET "${out}" transaction digest)
