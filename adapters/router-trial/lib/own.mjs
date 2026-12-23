@@ -49,7 +49,7 @@ function pieces(trace) {
 // "slack" is 0.5 micrometres: a smaller error can come from the rounding.
 export function ownErrors(problem, traces, slack = 0.0005) {
   const count = { overlaps: 0, too_near: 0 };
-  for (const trace of traces.filter((item) => !item.isFixed)) {
+  for (const trace of traces) {
     for (const piece of pieces(trace)) {
       for (const box of problem.obstacles) {
         if (box.connectedTo.includes(root(trace.connection_name))) continue;

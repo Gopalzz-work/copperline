@@ -10,11 +10,11 @@ import { join } from "node:path";
 import { TrialError, readDesign } from "./lib/dsn.mjs";
 import { toRouteJson } from "./lib/srj.mjs";
 import { ownErrors } from "./lib/own.mjs";
-import { changedLocked, sessionItems, writeSession } from "./lib/ses.mjs";
+import { sessionItems, writeSession } from "./lib/ses.mjs";
 
 const [directory, seconds, widths = "normal", effort = "1"] = process.argv.slice(2);
 const report = { router: "tscircuit", state: "failed", error: null, notes: [],
-  locked_changed: 0, router_ms: 0 };
+  router_ms: 0 };
 
 function solve(Solver, problem) {
   const start = performance.now();
@@ -42,7 +42,6 @@ async function main() {
   report.version = AUTOROUTER_VERSION;
   const result = solve(AutoroutingPipelineSolver, problem);
   if (result === null) return;
-  report.locked_changed = changedLocked(problem, result);
   report.own_errors = ownErrors(problem, result.traces ?? []);
   const items = sessionItems(design, layers, result.traces ?? []);
   writeFileSync(join(directory, "copperline.ses"), writeSession(design, items));

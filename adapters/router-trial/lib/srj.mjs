@@ -153,45 +153,24 @@ class Builder {
     }
   }
 
-  // A locked track on a layer that the router does not see closes all its layers.
-  hiddenWire(wire) {
-    const grow = this.extra(this.clearanceOf(wire.net));
-    wire.points.slice(1).forEach((to, i) => {
-      const from = wire.points[i];
-      this.add({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2,
-        width: Math.hypot(to.x - from.x, to.y - from.y) + wire.width, height: wire.width,
-        degrees: (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI },
-      this.names, wire.net, grow);
-    });
-  }
-
-  lockedTraces() {
-    const traces = [];
-    const add = (net, route) => traces.push({ type: "pcb_trace", isFixed: true,
-      pcb_trace_id: `locked${traces.length}`, connection_name: net, connectsTo: [net], route });
+  // Locked copper is an obstacle of its net. The router also takes fixed tracks, but
+  // then it finds no way on boards where it finds one with obstacles.
+  addLocked() {
     for (const wire of this.design.wires.filter((item) => item.locked)) {
-      const [layer, ...others] = this.namesOf(wire.layer);
-      const width = mm(wire.width + 2 * this.extra(this.clearanceOf(wire.net)));
-      if (others.length > 0 && !this.layers.includes(wire.layer)) {
-        this.hiddenWire(wire);
-        continue;
-      }
-      add(wire.net, wire.points.map((p) => ({ route_type: "wire", x: mm(p.x), y: mm(p.y),
-        width, layer })));
+      const grow = this.extra(this.clearanceOf(wire.net));
+      wire.points.slice(1).forEach((to, i) => {
+        const from = wire.points[i];
+        this.add({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2,
+          width: Math.hypot(to.x - from.x, to.y - from.y) + wire.width, height: wire.width,
+          degrees: (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI },
+        this.namesOf(wire.layer), wire.net, grow);
+      });
     }
     for (const via of this.design.vias.filter((item) => item.locked)) {
       const size = Math.max(...this.design.stacks.get(via.stack).map((shape) => shape.size));
-      const [from, to] = [this.names[0], this.names.at(-1)];
-      const at = { x: mm(via.x), y: mm(via.y) };
-      const width = this.limits.width;
-      add(via.net, [
-        { route_type: "wire", ...at, width: mm(width), layer: from },
-        { route_type: "via", ...at, from_layer: from, to_layer: to, layers: this.names,
-          via_diameter: mm(size + 2 * this.extra(this.clearanceOf(via.net))) },
-        { route_type: "wire", ...at, width: mm(width), layer: to },
-      ]);
+      this.add({ x: via.x, y: via.y, width: size, height: size }, this.names, via.net,
+        this.extra(this.clearanceOf(via.net)), { shape: "circle" });
     }
-    return traces;
   }
 
   // The router ends a track in a pad also where an area without tracks covers the
@@ -256,7 +235,7 @@ class Builder {
     const { clearance, width, via } = this.limits;
     this.addPads();
     this.addAreas();
-    const traces = this.lockedTraces();
+    this.addLocked();
     return {
       layerCount: this.layers.length,
       minTraceWidth: mm(width),
@@ -277,7 +256,6 @@ class Builder {
       ...this.board(),
       obstacles: this.obstacles,
       connections: this.connections(),
-      ...(traces.length > 0 ? { traces } : {}),
     };
   }
 }

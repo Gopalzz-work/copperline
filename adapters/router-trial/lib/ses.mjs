@@ -57,22 +57,11 @@ function lockedOf(design) {
   return { wires, vias };
 }
 
-// The router returns the locked copper too. This is the number of tracks and vias
-// that it changed, removed or added with the mark of locked copper.
-export function changedLocked(problem, result) {
-  const text = ({ pcb_trace_id: id, route }) => JSON.stringify([id, route.map((step) =>
-    [step.route_type, step.x, step.y, step.width, step.layer, step.from_layer, step.to_layer])]);
-  const before = new Set((problem.traces ?? []).map(text));
-  const after = new Set((result.traces ?? []).filter((trace) => trace.isFixed).map(text));
-  const missing = [...before].filter((item) => !after.has(item)).length;
-  return missing + [...after].filter((item) => !before.has(item)).length;
-}
-
 export function sessionItems(design, layers, traces) {
   const names = new Map(layers.map((layer, i) => [routerLayer(i, layers.length), layer]));
   const layerOf = (name) => names.get(name) ?? refuse(`The layer "${name}" is unknown.`);
   const items = lockedOf(design);
-  for (const trace of traces.filter((item) => !item.isFixed)) {
+  for (const trace of traces) {
     const net = netOf(trace, design);
     const found = pieces(trace, layerOf);
     items.wires.push(...found.wires.map((wire) => ({ ...wire, net: net.name, locked: false })));

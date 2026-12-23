@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseTree, readDesign } from "../lib/dsn.mjs";
 import { toRouteJson } from "../lib/srj.mjs";
-import { changedLocked, sessionItems, writeSession } from "../lib/ses.mjs";
+import { sessionItems, writeSession } from "../lib/ses.mjs";
 import { readSession } from "../lib/board.mjs";
 import { newErrors, plainName, readReport } from "../lib/drc.mjs";
 import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
@@ -42,9 +42,7 @@ test("the second router gets no weaker limit", () => {
   // The clearance of n3 is 0.1 mm larger, so its copper is 0.1 mm larger on each side.
   const pad = problem.obstacles.find((item) => item.connectedTo.includes("n3"));
   assert.ok(near(pad.width, 1.4 * 1 + 0.2) || near(pad.height, 1.4 + 0.2));
-  const track = problem.traces.find((item) => item.connection_name === "n3");
-  assert.ok(near(track.route[0].width, 0.6003));
-  assert.equal(problem.traces.every((item) => item.isFixed), true);
+  assert.ok(near(problem.obstacles.at(-5).height, 0.6003));
   // The hole in the board has 0.5 mm: 0.3 mm more than all obstacles.
   assert.ok(problem.obstacles.some((item) => near(item.width, 2.6) && near(item.height, 1.6)));
 });
@@ -65,17 +63,19 @@ test("the router gets only the connections that are missing", () => {
   assert.throws(() => names({ connections: 3, groups: [0, 1] }), { reason: "invalid_groups" });
 });
 
-test("locked copper on a layer without routing closes the layers for the router", () => {
+test("locked copper is an obstacle of its net", () => {
   const hidden = text.replace(/\(wire \(path l0 ([\d.]+)/, "(wire (path l1 $1");
   assert.notEqual(hidden, text);
   const [open, closed] = [text, hidden].map((source) => toRouteJson(readDesign(source, settings)));
-  assert.equal(closed.problem.traces.length, open.problem.traces.length - 1);
-  assert.equal(closed.problem.obstacles.length, open.problem.obstacles.length + 1);
-  const [track] = readDesign(hidden, settings).wires.filter((item) => item.layer === "l1");
-  const box = closed.problem.obstacles.at(-1);
-  assert.deepEqual([box.layers, box.connectedTo], [["top", "bottom"], [track.net]]);
-  assert.ok(near(box.center.x, (track.points[0].x + track.points[1].x) / 2000));
-  assert.deepEqual(closed.notes, ["copper_on_hidden_layer"]);
+  // The board has four locked tracks and a locked via.
+  const [first, , , level, via] = open.problem.obstacles.slice(-5);
+  assert.deepEqual([first.layers, first.connectedTo], [["top"], ["n3"]]);
+  // From x = 5.2 mm to 7 mm, with half of the width of 0.25 mm at each end.
+  assert.ok(near(level.center.x, 6.1) && near(level.width, 2.05) && near(level.height, 0.25));
+  assert.deepEqual([via.shape, via.layers], ["circle", ["top", "bottom"]]);
+  // On a layer that the router does not see, the track closes all layers for vias.
+  assert.deepEqual(closed.problem.obstacles.at(-5).layers, ["top", "bottom"]);
+  assert.deepEqual([open.notes, closed.notes], [[], ["copper_on_hidden_layer"]]);
 });
 
 test("wide gives all tracks the largest width", () => {
@@ -110,25 +110,14 @@ test("an unknown part of a result is refused", () => {
   bad({ connection_name: "n1", route: [{ route_type: "jumper" }] });
 });
 
-test("a change of locked copper is counted", () => {
-  const { problem } = toRouteJson(design);
-  const result = structuredClone(problem);
-  assert.equal(changedLocked(problem, result), 0);
-  result.traces[0].route[0].x += 0.001;
-  assert.equal(changedLocked(problem, result), 2);
-  result.traces.shift();
-  assert.equal(changedLocked(problem, result), 1);
-});
-
 test("a result is complete only without a missing connection and a new error", () => {
   const nets = new Set(["n0"]);
-  const run = { router: "x", check: { ok: true, unrouted: 0 }, locked_changed: 0 };
+  const run = { router: "x", check: { ok: true, unrouted: 0 } };
   const clean = { counts: {}, unconnected: 0, open: [], cut: [] };
   assert.equal(judge(run, clean, nets).complete, true);
   assert.equal(judge(run, null, nets).complete, false);
   assert.equal(judge(run, { ...clean, open: ["n0"] }, nets).complete, false);
   assert.equal(judge(run, { ...clean, open: ["other"] }, nets).complete, true);
-  assert.equal(judge({ ...run, locked_changed: 1 }, clean, nets).complete, false);
   assert.equal(judge({ ...run, check: { ok: true, unrouted: 1 } }, clean, nets).complete, false);
   assert.equal(judge({ ...run, check: { ok: true, unrouted: 0, outside: 2 } }, clean, nets).complete, false);
   const refused = judge({ ...run, check: { ok: false, reason: "session_width" } }, clean, nets);
@@ -173,7 +162,7 @@ test("an open net is found by the name that KiCad writes in its report", () => {
   const { open } = report([], [error("unconnected_items", item("Pad 1 [SDI/out0] of U1 on F.Cu"),
     item("Track [no such net] on F.Cu"))]);
   assert.deepEqual(open, ["?", "SDI/out0"]);
-  const run = { router: "x", check: { ok: true, unrouted: 0 }, locked_changed: 0 };
+  const run = { router: "x", check: { ok: true, unrouted: 0 } };
   assert.deepEqual(judge(run, report([], [error("u", item("Pad 1 [SDI/out0] of U1"))]),
     new Set(["SDI/out0"])).open_nets, ["SDI/out0"]);
 });

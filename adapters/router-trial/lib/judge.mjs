@@ -8,7 +8,6 @@ export function judge(run, drc, routedNets) {
   const failed = {};
   const open = (drc?.open ?? []).filter((net) => routedNets.has(net) || net === "?");
   if (!run.check.ok && run.check.reason !== "router_no_result") failed[run.check.reason] = 1;
-  if (run.locked_changed > 0) failed.locked_changed = run.locked_changed;
   if (run.check.outside > 0) failed.copper_outside = run.check.outside;
   for (const [type, count] of Object.entries(drc?.counts ?? {})) failed[`kicad_${type}`] = count;
   return { ...run, kicad: drc, open_nets: open, failed, failed_count: sum(failed),
