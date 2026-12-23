@@ -75,7 +75,8 @@ typedef struct {
     RecordedProfile recorded;
 } CpEvalRevision;
 
-/* One changed connection of the person. It needs the decision "keep". */
+/* One change of the person that no item shows: a connection, or a value that a
+ * setting of the project changed. It needs the decision "keep". */
 typedef struct {
     char id[CP_MERGE_ID_CAP];
     size_t difference;
@@ -93,25 +94,33 @@ typedef enum {
 
 /* The net of one pin as a number that does not depend on names or on an order:
  * the sum of one hash for each pin of the net. name is the hash of the local
- * name of the net. */
+ * name of the net, and named is false if KiCad made this name from a pin. */
 typedef struct {
     uint64_t id;
     uint64_t net;
     uint64_t name;
     uint64_t net_class;
     CpEvalPick pick;
+    bool named;
     bool no_connect;
 } CpEvalPin;
 
+/* pins is in the order of the identity. ids has the identity of each pin of
+ * the snapshot. */
 typedef struct {
     CpEvalPin pins[CP_SNAP_MAX_PINS];
+    uint64_t ids[CP_SNAP_MAX_PINS];
     size_t count;
 } CpEvalPins;
 
-/* One pin in each revision. */
+/* One pin in each revision. name is 0 without a name that somebody gave. home
+ * is true if the net of this side continues the net of the baseline. */
 typedef struct {
     uint64_t id;
     uint64_t net[CP_REV_COUNT];
+    uint64_t name[CP_REV_COUNT];
+    bool home[CP_REV_COUNT];
+    bool mixed;
     bool present[CP_REV_COUNT];
     bool no_connect[CP_REV_COUNT];
     CpEvalPick pick;
@@ -132,6 +141,32 @@ typedef struct {
     /* The decision about each component of the snapshot. */
     CpEvalPick picks[CP_SNAP_MAX_COMPONENTS];
 } CpEvalPinWork;
+
+enum {
+    CP_EVAL_MAX_PARTS = (int)CP_REV_COUNT * CP_SNAP_MAX_COMPONENTS,
+    CP_EVAL_MAX_UNITS = (int)CP_REV_COUNT * CP_SNAP_MAX_UNITS
+};
+
+/* One placed unit of one revision. */
+typedef struct {
+    uint64_t hash;
+    unsigned number;
+    size_t part;
+} CpEvalUnit;
+
+/* The identity of the parts of all revisions, with one range for each. */
+typedef struct {
+    uint64_t keys[CP_EVAL_MAX_PARTS];
+    CpEvalUnit units[CP_EVAL_MAX_UNITS];
+    size_t unit_count;
+    size_t order[CP_EVAL_MAX_UNITS];
+    size_t group[CP_EVAL_MAX_PARTS];
+    unsigned first[CP_EVAL_MAX_PARTS];
+    bool fixed[CP_EVAL_MAX_PARTS];
+    bool shared[CP_EVAL_MAX_PARTS];
+    /* A part without a clear identity. */
+    size_t unclear;
+} CpEvalParts;
 
 /* The pins of the merged revision that are not on the correct net. */
 typedef struct {
@@ -172,6 +207,7 @@ typedef struct {
     /* The files that apply changes. */
     CpTxPlan plan;
     char problem_file[CP_SHEET_FILE_CAP];
+    char problem_part[CP_ERROR_CAP];
     /* The sheet of a direct edit. */
     char edited[CP_SHEET_FILE_CAP];
     char outside[CP_EVAL_MAX_SCOPES][CP_SHEET_FILE_CAP];
@@ -180,6 +216,7 @@ typedef struct {
     CpCheckSide sides[2];
     CpEvalPins pins[CP_REV_COUNT];
     CpEvalPinWork pin_work;
+    CpEvalParts parts;
     /* What the person changed, what the proposal asks for, and what the merged
      * project changes in the current one. */
     CpComparison human;
@@ -251,15 +288,35 @@ bool cp_eval_is_record(const char *file);
 bool cp_eval_replaces_edit(const CpEval *e, const char *file);
 /* Compare what KiCad reads from each revision, in eval_compare.c. */
 bool cp_eval_compare(CpEval *e);
+/* Give each part one key in all revisions, in eval_parts.c. False when the
+ * revisions put the units of a part into different parts, so that the pins
+ * cannot be compared. cp_eval_unclear then names a part. */
+bool cp_eval_identify(const CpSnapshot *const sides[CP_REV_COUNT],
+                      CpEvalPinWork *work, CpEvalParts *parts);
+/* The key of each component of one revision. */
+const uint64_t *cp_eval_keys(const CpEvalParts *parts, CpEvalRevisionId id);
+const char *cp_eval_unclear(const CpSnapshot *const sides[CP_REV_COUNT],
+                            const CpEvalParts *parts);
+/* Sets of indexes. The first item of a set is its name. */
+size_t cp_eval_find(size_t *group, size_t count, size_t item);
+void cp_eval_join(size_t *group, size_t count, size_t left, size_t right);
 /* The connections of a snapshot, sorted by pin. work->picks has the decision
  * about each component. */
-void cp_eval_pins(const CpSnapshot *snapshot, CpEvalPinWork *work,
-                  CpEvalPins *out);
-/* The identity of one pin of the snapshot. */
-uint64_t cp_eval_pin_id(const CpSnapshot *snapshot, size_t pin);
+void cp_eval_pins(const CpSnapshot *snapshot, const uint64_t *keys,
+                  CpEvalPinWork *work, CpEvalPins *out);
+/* The identity of one pin of a part with this key. */
+uint64_t cp_eval_pin_id(const CpSnapshot *snapshot, size_t pin, uint64_t key);
+/* The order of the rows by the net in one revision and then in another.
+ * CP_REV_COUNT is the expected net. */
+void cp_eval_sort_rows(CpEvalPinWork *work, CpEvalRevisionId first,
+                       CpEvalRevisionId second);
+/* Set home for this side, in eval_homes.c. If it is not clear which net
+ * continues a net of the baseline, no pin of it has a home. */
+void cp_eval_find_homes(CpEvalPinWork *work, CpEvalRevisionId side);
 /* Find the pins of the merged revision that are not on the net that both
  * changes together give. Two pins that a side joined must be on one net, and
- * two pins that a side separated must not. A pin of a part that a person
+ * two pins that a side separated must not. A pin that a side adds to a net does
+ * not hold a pin that the other side moves away from it. A pin of a part that a person
  * decided about must be on the net of the chosen side. All other pins must
  * have both changes. */
 void cp_eval_check_pins(const CpEvalPins pins[CP_REV_COUNT],
@@ -268,6 +325,11 @@ void cp_eval_check_pins(const CpEvalPins pins[CP_REV_COUNT],
  * component of the snapshot. */
 void cp_eval_pick(const CpEval *e, const CpSnapshot *snapshot,
                   CpEvalPick *picks);
+/* True for a difference of the connections. */
+bool cp_eval_is_link(CpDiffKind kind);
+/* True when an item shows this change of the person, or when the proposal has
+ * the same change. */
+bool cp_eval_is_shown(const CpEval *e, const CpDifference *item);
 /* Count the differences of the result that nobody asked for, and the requested
  * ones that it does not have. */
 void cp_eval_judge(CpEval *e);

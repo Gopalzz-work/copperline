@@ -65,9 +65,12 @@ function(cp_write_history project text)
 endfunction()
 
 # Write a text file with the line ends of KiCad. On Windows, file(WRITE) makes
-# two characters of each line end.
+# two characters of each line end. The text must end with a line end.
 function(cp_write_text path text)
   if(WIN32)
+    # A text such as @SOURCE@ must stay.
+    set(cp_at "@")
+    string(REPLACE "@" "${cp_at}cp_at${cp_at}" text "${text}")
     file(CONFIGURE OUTPUT "${path}" CONTENT "${text}" @ONLY NEWLINE_STYLE UNIX)
   else()
     file(WRITE "${path}" "${text}")
