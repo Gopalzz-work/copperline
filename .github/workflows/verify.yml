@@ -253,7 +253,8 @@ jobs:
             unit_review installed_review \
             unit_authority unit_authority_faults \
             installed_native installed_session \
-            unit_drawings installed_drawings; do
+            unit_drawings installed_drawings \
+            unit_handoff installed_handoff; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -382,7 +383,7 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz needs 30 seconds for each of 47 modes.
+    # engine-fuzz needs 30 seconds for each of 48 modes.
     timeout-minutes: ${{ matrix.check == 'engine-fuzz' && 45 || 35 }}
     strategy:
       fail-fast: false
@@ -399,6 +400,7 @@ jobs:
           - fuzz
           - performance
           - simulate
+          - engine-handoff
     env:
       CC: clang
       CXX: clang++
@@ -494,8 +496,8 @@ jobs:
       - name: Benchmark lookups and previews against full recomputation
         if: matrix.check == 'performance'
         run: bash .github/checks/engine-bench.sh engine-baseline
-      - name: ngspice and OpenModelica reference circuits
-        if: matrix.check == 'simulate'
+      - name: Install ngspice and OpenModelica
+        if: matrix.check == 'simulate' || matrix.check == 'engine-handoff'
         run: |
           curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc |
             sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
@@ -505,6 +507,15 @@ jobs:
             sudo tee /etc/apt/sources.list.d/openmodelica.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends omc ngspice
+      - name: Complete schematic workflow with two KiCad releases
+        if: matrix.check == 'engine-handoff'
+        run: |
+          bash .github/checks/kicad-linux.sh
+          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
+          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
+      - name: ngspice and OpenModelica reference circuits
+        if: matrix.check == 'simulate'
+        run: |
           bash .github/checks/simulate.sh
           bash .github/checks/engine-simulate-system-test.sh
           bash .github/checks/engine-simulate-system.sh --require-offline

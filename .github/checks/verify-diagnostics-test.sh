@@ -131,7 +131,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_authority unit_authority_faults \
   installed_eval_real_kicad installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
-  installed_schematic_real_drawings unit_drawings installed_drawings)
+  installed_schematic_real_drawings unit_drawings installed_drawings \
+  unit_handoff installed_handoff)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"

@@ -139,6 +139,7 @@ modes=(
   decision-json
   drawings-sheet
   drawings-facts
+  handoff-json
 )
 : > "$out/replay.log"
 mode_json=""

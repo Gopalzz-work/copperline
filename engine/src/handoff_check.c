@@ -156,20 +156,26 @@ static bool directory_seen(const CpHandoff *h, size_t index, size_t length) // N
     return false;
 }
 
+/* Examines each directory of one listed path that no earlier path has. */
+static void check_directories(CpHandoff *h, size_t index)
+{
+    const char *path = h->list.files.files[index].path;
+    char directory[CP_SHEET_FILE_CAP];
+    for (size_t k = 0U; path[k] != '\0'; ++k) {
+        directory[k] = path[k];
+        if (path[k] == '/' && !directory_seen(h, index, k)) {
+            directory[k] = '\0';
+            check_directory(h, directory);
+            directory[k] = '/';
+        }
+    }
+}
+
 static void check_entries(CpHandoff *h)
 {
-    char directory[CP_SHEET_FILE_CAP];
     check_directory(h, "");
     for (size_t i = 0U; i < h->list.files.count; ++i) {
-        const char *path = h->list.files.files[i].path;
-        for (size_t k = 0U; path[k] != '\0'; ++k) {
-            directory[k] = path[k];
-            if (path[k] == '/' && !directory_seen(h, i, k)) {
-                directory[k] = '\0';
-                check_directory(h, directory);
-                directory[k] = '/';
-            }
-        }
+        check_directories(h, i);
     }
 }
 

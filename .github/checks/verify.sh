@@ -434,7 +434,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_authority unit_authority_faults \
   installed_eval_real_kicad installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad \
-  installed_schematic_real_drawings unit_drawings installed_drawings)
+  installed_schematic_real_drawings unit_drawings installed_drawings \
+  unit_handoff installed_handoff)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac

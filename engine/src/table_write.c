@@ -1,12 +1,19 @@
 #include "table_write.h"
 
+static bool is_in(char value, const char *set)
+{
+    size_t k = 0U;
+    while (set[k] != '\0' && set[k] != value) {
+        k++;
+    }
+    return (bool)(set[k] != '\0');
+}
+
 static bool has_one_of(const char *text, const char *set) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; text[i] != '\0'; ++i) {
-        for (size_t k = 0U; set[k] != '\0'; ++k) {
-            if (text[i] == set[k]) {
-                return true;
-            }
+        if (is_in(text[i], set)) {
+            return true;
         }
     }
     return false;

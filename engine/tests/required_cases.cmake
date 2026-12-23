@@ -121,6 +121,8 @@ set(CP_MANDATORY_CASES_COMMON
   installed_session
   unit_drawings
   installed_drawings
+  unit_handoff
+  installed_handoff
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

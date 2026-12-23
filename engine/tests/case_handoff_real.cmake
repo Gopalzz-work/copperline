@@ -1,0 +1,286 @@
+# Ticket #27 with the real KiCad, ngspice and OpenModelica on fixtures/panel. PART
+# selects one of three independent parts:
+#   complete  the brief to the package, its offline replay, MCP, an edit, and an
+#             interrupted copy
+#   blocked   an old stock response, a failed simulation and a missing model
+#   upgrade   K1 to K4: from EARLIER_KICAD_CLI to the pinned KiCad
+# No part gives an approval. That is for a person: see docs/release-review.md.
+cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
+# No step uses a stub.
+set(STUB_EXE none)
+include("${SCRIPTS}/mcp_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/review_helpers.cmake" NO_POLICY_SCOPE)
+foreach(required CLI FAULT_CLI REAL_KICAD_CLI REAL_KICAD_SHARE REAL_NGSPICE
+    REAL_OMC PART)
+  if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
+    message(FATAL_ERROR "${required} is required")
+  endif()
+endforeach()
+set(CP_RUN_TIMEOUT 400)
+set(base "${WORK}/handoff-real-${PART}")
+cp_make_empty("${base}")
+file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd")
+set(panel "${FIXTURES}/panel")
+set(source "${base}/new/source")
+set(package "${base}/new/handoff")
+
+# Only the four programs of the workflow. Each proxy names a closed port, so a
+# program that uses a network fails.
+set(no_network "http_proxy=http://127.0.0.1:9" "https_proxy=http://127.0.0.1:9"
+  "HTTPS_PROXY=http://127.0.0.1:9" "ALL_PROXY=http://127.0.0.1:9")
+set(real "${CMAKE_COMMAND}" -E env ${no_network} "KICAD_CLI=${REAL_KICAD_CLI}"
+  "KICAD_SHARE=${REAL_KICAD_SHARE}" "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+  "COPPERLINE_NGSPICE=${REAL_NGSPICE}" "COPPERLINE_OMC=${REAL_OMC}")
+# Without KiCad and without a simulator.
+set(alone "${CMAKE_COMMAND}" -E env ${no_network} "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty" "KICAD_CLI=${base}/none" "KICAD_SHARE="
+  "COPPERLINE_NGSPICE=${base}/none" "COPPERLINE_OMC=${base}/none")
+
+function(run environment label status)
+  cp_run("${base}/cwd" out err result ${${environment}} "${CLI}" ${ARGN})
+  cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
+  cp_assert_empty_stderr("${err}" "${label}")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+function(expect_list label list value)
+  string(JSON found GET "${out}" ${list})
+  string(FIND "${found}" "\"${value}\"" at)
+  if(at EQUAL -1)
+    cp_fail("${label}: ${value} is not in ${list}: ${out}")
+  endif()
+endfunction()
+
+# The script of the example, as a person runs it.
+function(make_package label good directory)
+  file(REMOVE_RECURSE "${base}/new")
+  cp_run("${base}/cwd" out err result ${real} "${CMAKE_COMMAND}" "-DCLI=${CLI}"
+    "-DOUTPUT=${base}/new" ${ARGN} -P "${directory}/package.cmake")
+  if(good AND NOT result EQUAL 0)
+    cp_fail("${label}: ${result} ${out} ${err}")
+  elseif(NOT good AND result EQUAL 0)
+    cp_fail("${label}: the package has no error")
+  endif()
+  if(NOT EXISTS "${base}/new/handoff.json")
+    cp_fail("${label}: no report: ${out} ${err}")
+  endif()
+  file(READ "${base}/new/handoff.json" out)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+# The package has each part of the acceptance criteria.
+function(expect_complete label)
+  cp_json_assert_on("${out}" "${label}" ok)
+  cp_json_assert_on("${out}" "${label}" complete)
+  cp_json_assert_eq("${out}" "draft" "${label}" authority)
+  cp_json_assert_eq("${out}" "draft" "${label}" mark)
+  string(JSON manifest GET "${out}" manifest)
+  file(READ "${package}/handoff.json" list)
+  cp_json_assert_eq("${list}" "${manifest}" "${label}: manifest" manifest)
+  foreach(name IN ITEMS HANDOFF.html DRAFT-NOT-APPROVED.txt
+      requirements-matrix.csv panel.review.json requirements.json
+      panel/panel.kicad_pro panel/panel.kicad_sch panel/power.kicad_sch
+      panel/channel.kicad_sch panel/panel.kicad_dru panel/sym-lib-table
+      panel/Copperline_Local.kicad_sym panel/copperline-toolchain.json
+      bom/bom.csv bom/test-points.csv drawings/index.html
+      drawings/drawings/sheet-06.svg parts/regulator.json assumptions.md
+      bench-procedure.md evidence/schematic-check.json evidence/rails.json
+      evidence/stress.json evidence/stock.json evidence/circuit/report.json
+      evidence/system/report.json evidence/constraints.json)
+    if(NOT EXISTS "${package}/${name}")
+      cp_fail("${label}: the package has no ${name}")
+    endif()
+  endforeach()
+  run(alone "${label}: check" 0 check handoff "${package}")
+  cp_json_assert_eq("${out}" "${manifest}" "${label}: check" manifest)
+  cp_json_assert_eq("${out}" "0" "${label}: check" problem_count)
+  run(alone "${label}: gate" 3 check handoff "${package}" --require approved)
+  cp_json_assert_eq("${out}" "not_approved" "${label}: gate" error reason)
+  set(manifest "${manifest}" PARENT_SCOPE)
+endfunction()
+
+if(PART STREQUAL "complete")
+  make_package("complete" ON "${panel}")
+  expect_complete("complete")
+  file(READ "${package}/requirements-matrix.csv" matrix)
+  string(REGEX MATCHALL "\n[^\n]*pass" passed "${matrix}")
+  list(LENGTH passed count)
+  cp_assert_eq("${count}" "10" "rows with a result:\n${matrix}")
+
+  if(NOT "${KEEP}" STREQUAL "")
+    file(REMOVE_RECURSE "${KEEP}")
+    file(COPY "${package}/" DESTINATION "${KEEP}")
+  endif()
+
+  # The package alone, at another place, without KiCad, a simulator or a
+  # network, gives the same bytes again.
+  file(REMOVE_RECURSE "${base}/moved")
+  file(COPY "${package}/" DESTINATION "${base}/moved")
+  cp_snapshot("${base}/moved" before)
+  foreach(name IN ITEMS rails stress stock)
+    set(input "panel.${name}.json")
+    set(options "")
+    if(name STREQUAL "stock")
+      set(input stock-request.json)
+      set(options --response stock-response.json --max-age-hours 2
+        --as-of 2026-12-23T13:00:00Z)
+    endif()
+    cp_run("${base}/moved" out err result ${alone} "${CLI}" check ${name}
+      ${input} ${options})
+    cp_assert_eq("${result}" "0" "offline ${name}: ${err} ${out}")
+    file(READ "${base}/moved/evidence/${name}.json" recorded)
+    string(REPLACE "${source}" "${base}/moved" recorded "${recorded}")
+    cp_assert_eq("${out}" "${recorded}" "offline ${name}")
+  endforeach()
+  cp_snapshot("${base}/moved" after)
+  cp_assert_unchanged("${before}" "${after}" "offline replay")
+
+  # The MCP server gives the reports of the command line for the package.
+  function(mcp_environment out install)
+    set(${out} ${real} PARENT_SCOPE)
+  endfunction()
+  set(MCP_ROOT "${package}")
+  function(compare label tool verdict arguments)
+    mcp_one("" "${label}" "${tool}" "${arguments}")
+    cp_json_assert_eq("${envelope}" "${verdict}" "${label}" verdict)
+    cp_json_assert_on("${envelope}" "${label}" complete)
+    run(real "${label}" 0 ${ARGN})
+    string(REGEX REPLACE "\n$" "" report "${out}")
+    string(FIND "${answer}" "\"report\":${report}}" at)
+    if(at EQUAL -1)
+      cp_fail("${label}: the reports differ:\n${out}\n${answer}")
+    endif()
+  endfunction()
+  compare("project" inspect_project none "{\"project\":\"panel\"}"
+    inspect "${package}/panel")
+  compare("part" inspect_part none
+    "{\"project\":\"panel\",\"reference\":\"U3\"}"
+    inspect "${package}/panel" --part U3)
+  compare("net" inspect_net none "{\"project\":\"panel\",\"name\":\"V3V3\"}"
+    inspect "${package}/panel" --net V3V3)
+  compare("rails" check_rails pass "{\"model\":\"panel.rails.json\"}"
+    check rails "${package}/panel.rails.json")
+  compare("schematic" check_schematic pass
+    "{\"project\":\"panel\",\"expectation\":\"evidence/expectation.json\"}"
+    check schematic "${package}/panel" --expect
+    "${package}/evidence/expectation.json")
+
+  # A copy that stops leaves no package, and the next copy is refused until a
+  # person looked at the files that are left.
+  foreach(stop IN ITEMS 1 100)
+    cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+      "COPPERLINE_TEST_HANDOFF_STOP=${stop}" "${FAULT_CLI}" generate handoff
+      "${source}/panel.review.json" --output "${base}/stopped")
+    cp_assert_eq("${result}" "9" "stop after ${stop}")
+    cp_assert_absent("${base}/stopped" "stop after ${stop}")
+    run(alone "after a stop" 2 generate handoff "${source}/panel.review.json"
+      --output "${base}/stopped")
+    cp_json_assert_eq("${out}" "staging_exists" "after a stop" error reason)
+    run(alone "left files" 3 check handoff "${base}/stopped.copperline-stage")
+    file(REMOVE_RECURSE "${base}/stopped.copperline-stage")
+  endforeach()
+  run(alone "again" 0 generate handoff "${source}/panel.review.json"
+    --output "${base}/stopped")
+  cp_json_assert_eq("${out}" "${manifest}" "again" manifest)
+
+  # One value in one sheet: a preview, the apply, and the undo. The package of
+  # the old design is not the package of the new one.
+  cp_review_decide("${source}/panel.review.json" approve parts assumptions
+    schematic)
+  file(GLOB sheets RELATIVE "${source}/panel" "${source}/panel/*.kicad_sch")
+  foreach(name IN LISTS sheets)
+    file(SHA256 "${source}/panel/${name}" "old_${name}")
+  endforeach()
+  run(real "edit" 0 eval "${source}/panel" --edit-sheet control.kicad_sch
+    --edit-ref R6 --edit-value 1k2)
+  string(JSON digest GET "${out}" digest)
+  run(real "apply" 0 eval "${source}/panel" --apply "${digest}")
+  cp_json_assert_eq("${out}" "applied" "apply" state)
+  foreach(name IN LISTS sheets)
+    file(SHA256 "${source}/panel/${name}" hash)
+    if(name STREQUAL "control.kicad_sch" AND hash STREQUAL "${old_${name}}")
+      cp_fail("the edit did not change ${name}")
+    elseif(NOT name STREQUAL "control.kicad_sch")
+      cp_assert_eq("${hash}" "${old_${name}}" "edit: ${name}")
+    endif()
+  endforeach()
+  run(alone "changed design" 3 generate handoff "${source}/panel.review.json"
+    --output "${base}/changed")
+  cp_json_assert_eq("${out}" "incomplete_handoff" "changed design" error reason)
+  foreach(id IN ITEMS bom drawings test-points schematic-check
+      circuit-simulation)
+    expect_list("changed design" "blocking;inputs" "${id}")
+  endforeach()
+  expect_list("changed design" "blocking;rows"
+    "MON-01/worst_case/ngspice:monitor-a")
+  run(alone "old approval" 3 review "${source}/panel.review.json" --require
+    approved)
+  run(real "undo" 0 tx "${source}/panel" --checkpoint 0001)
+  string(JSON next GET "${out}" next)
+  string(REGEX MATCH "--recover ([0-9a-f]+)" found "${next}")
+  run(real "undo" 0 tx "${source}/panel" --checkpoint 0001 --recover
+    "${CMAKE_MATCH_1}")
+  run(alone "after the undo" 0 generate handoff "${source}/panel.review.json"
+    --output "${base}/undone")
+  cp_json_assert_eq("${out}" "${manifest}" "after the undo" manifest)
+  # The undo opened each decision again, so no old decision applies.
+  file(READ "${base}/undone/handoff.json" list)
+  foreach(i RANGE 2)
+    cp_json_assert_eq("${list}" "pending" "after the undo" decisions ${i} state)
+  endforeach()
+elseif(PART STREQUAL "blocked")
+  # Three days after the stock response, and with a slow regulator.
+  file(COPY "${panel}/" DESTINATION "${base}/panel")
+  file(READ "${base}/panel/panel.scenario.json" text)
+  string(REPLACE "\"name\": \"tSoft\", \"value\": 1.5"
+    "\"name\": \"tSoft\", \"value\": 9" changed "${text}")
+  if(changed STREQUAL text)
+    cp_fail("the scenario has no soft start to change")
+  endif()
+  file(WRITE "${base}/panel/panel.scenario.json" "${changed}")
+  make_package("blocked" OFF "${base}/panel" -DAS_OF=2026-12-26T12:00:00Z)
+  cp_json_assert_off("${out}" "blocked" ok)
+  cp_json_assert_off("${out}" "blocked" complete)
+  cp_json_assert_eq("${out}" "incomplete_handoff" "blocked" error reason)
+  string(JSON count LENGTH "${out}" blocking rows)
+  cp_assert_eq("${count}" "2" "blocked: rows ${out}")
+  expect_list("blocked" "blocking;rows" "SUP-01/nominal/copperline:check-stock")
+  expect_list("blocked" "blocking;rows" "SEQ-01/nominal/openmodelica:start")
+  file(READ "${source}/evidence/stock.json" text)
+  cp_json_assert_eq("${text}" "stale" "old stock" response freshness)
+  run(alone "blocked: check" 3 check handoff "${package}")
+  cp_json_assert_eq("${out}" "incomplete_handoff" "blocked: check" error reason)
+  run(alone "blocked: gate" 3 generate handoff "${source}/panel.review.json"
+    --output "${base}/gate" --require approved)
+  cp_assert_absent("${base}/gate" "blocked: gate")
+  # A decision on an incomplete revision is not possible, and no option of a
+  # command is an approval.
+  string(JSON manifest GET "${out}" manifest)
+  run(alone "blocked: approve" 3 review "${source}/panel.review.json" --approve
+    all --manifest "${manifest}" --person agent --reason "Looks good")
+  cp_json_assert_eq("${out}" "approval_blocked" "blocked: approve" error reason)
+  cp_json_assert_off("${out}" "blocked: approve" ok)
+  cp_assert_absent("${source}/panel.decisions" "blocked: approve")
+
+  # Without its model, the simulation has no result, and there is no package.
+  file(REMOVE "${source}/models/amplifier.lib")
+  cp_run("${source}" out err result ${real} "${CLI}" simulate circuit panel
+    --bench panel.bench.json --requirements requirements.json --output none)
+  if(result EQUAL 0)
+    cp_fail("a simulation without its model passed: ${out}")
+  endif()
+  cp_json_assert_off("${out}" "missing model" ok)
+  run(alone "missing model" 2 generate handoff "${source}/panel.review.json"
+    --output "${base}/none")
+  cp_json_assert_eq("${out}" "missing_input" "missing model" error reason)
+  cp_assert_absent("${base}/none" "missing model")
+elseif(PART STREQUAL "upgrade")
+  if(NOT DEFINED EARLIER_KICAD_CLI OR "${EARLIER_KICAD_CLI}" STREQUAL "")
+    message(FATAL_ERROR "EARLIER_KICAD_CLI is required")
+  endif()
+  include("${SCRIPTS}/case_handoff_upgrade.cmake" NO_POLICY_SCOPE)
+else()
+  message(FATAL_ERROR "Unknown PART: ${PART}")
+endif()
+message(STATUS "PASS real_handoff_${PART}")

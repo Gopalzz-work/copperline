@@ -91,6 +91,8 @@ copperline("" simulate circuit panel --bench panel.bench.json
   --requirements requirements.json --output evidence/circuit)
 copperline("" simulate system panel.scenario.json --output evidence/system)
 copperline("" generate bom panel --output bom)
+copperline("" generate review panel --output drawings
+  --facts panel.review-facts.json)
 
 # 3. The review file. The first one has no result. Copperline then gives the
 # digest of each input and of each operating case for the second one.
@@ -108,6 +110,7 @@ function(input id kind path)
   set(inputs "${inputs}${entry}}" PARENT_SCOPE)
 endfunction()
 input(brief file brief.md)
+input(readme file README.md)
 input(circuit file panel.circuit.json)
 input(plan file panel.plan.json)
 input(parts part parts)
@@ -119,6 +122,7 @@ input(amplifier-model model models/amplifier.lib)
 input(rail-start-model model models/PanelRails.mo)
 input(bench model panel.bench.json)
 input(scenario model panel.scenario.json)
+input(drawing-facts file panel.review-facts.json)
 input(stock-request file stock-request.json)
 input(stock-response evidence stock-response.json)
 input(assumptions assumptions assumptions.md)
@@ -129,6 +133,7 @@ input(constraints constraints evidence/constraints.json)
 input(circuit-simulation simulation evidence/circuit design)
 input(system-simulation simulation evidence/system)
 input(bom bom bom/bom.csv design)
+input(drawings drawings drawings design)
 input(test-points test_points bom/test-points.csv design)
 
 # The digest of an input in the report of the review.

@@ -70,6 +70,7 @@ set(modes
   decision-json
   drawings-sheet
   drawings-facts
+  handoff-json
 )
 set(case_count 0)
 set(mode_count 0)
@@ -135,7 +136,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
     system-scenario system-model system-variables system-series
     sheet-merge
     review-json decision-json
-    drawings-sheet drawings-facts)
+    drawings-sheet drawings-facts handoff-json)
   set(work_dir "${base}/work-${oversized_mode}")
   file(MAKE_DIRECTORY "${work_dir}")
   execute_process(
