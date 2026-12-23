@@ -195,8 +195,8 @@ fuzz_mode() {
     fail "fuzzer stats do not prove a bounded zero-crash run for mode ${mode}: ${stats}"
   fi
   execs="$(awk '$1 == "execs_done" {print $3}' "$stats")"
-  printf '{"mode":"%s","seeds":%s,"execs":%s,"crashes":0,"hangs":0}' \
-    "$mode" "$seed_count" "$execs" > "$out/mode-${mode}.json"
+  printf '{"mode":"%s","starts":%s,"seeds":%s,"execs":%s,"crashes":0,"hangs":0}' \
+    "$mode" "$attempt" "$seed_count" "$execs" > "$out/mode-${mode}.json"
   printf 'fuzz %s: seeds=%s execs=%s\n' "$mode" "$seed_count" "$execs" | tee -a "$log"
 }
 

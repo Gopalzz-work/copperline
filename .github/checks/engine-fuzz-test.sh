@@ -100,16 +100,20 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$out_root" ]] || { echo "stub afl-fuzz: missing -o" >&2; exit 2; }
+printf '%s\n' "$(basename "$out_root")" >> "$FUZZ_TEST_STARTS"
 default_dir="$out_root/default"
 mkdir -p "$default_dir/crashes" "$default_dir/hangs"
 if [[ "$mode" == "abort" ]]; then
   echo "PROGRAM ABORT : simulated fuzzer abort"
   exit 1
 fi
+if [[ "$mode" == dry_crash ]]; then
+  echo "PROGRAM ABORT : Test case 'id:000000,time:0,execs:0,orig:a.txt' results in a crash"
+  exit 1
+fi
 # A saved input that is slow in the first start only, or in each start.
 if [[ "$mode" == slow_* && "$out_root" == */library-sym-table ]]; then
-  printf 'start\n' >> "$FUZZ_TEST_STARTS"
-  if [[ "$mode" == slow_always || "$(wc -l < "$FUZZ_TEST_STARTS")" -eq 1 ]]; then
+  if [[ "$mode" == slow_always || "$(grep -Fxc library-sym-table "$FUZZ_TEST_STARTS")" -eq 1 ]]; then
     printf '[-] PROGRAM ABORT : \033[0mTest case %s results in a timeout\n' \
       "'id:000000,time:0,execs:0,orig:a.txt'"
     exit 1
@@ -230,9 +234,11 @@ for sudo_mode in fail noop; do
   printf 'PASS engine fuzz rejected core_pattern prerequisite failure: %s\n' "$sudo_mode"
 done
 
-# 4. Crash detection remains real: nonzero fuzzer exit, saved crash file and
-# nonzero saved_crashes stats must all fail the run.
-for afl_mode in abort slow_always crash_file crash_stat; do
+# 4. Crash detection remains real: nonzero fuzzer exit, a crash or hang file and
+# nonzero saved_crashes or saved_hangs stats must all fail the run. Only an input
+# that is too slow gives a second start.
+for afl_mode in abort dry_crash slow_always crash_file crash_stat hang_file \
+    hang_stat no_stats; do
   set +e
   invoke_fuzz "detect-${afl_mode}" GITHUB_ACTIONS=true \
     RUNNER_ENVIRONMENT=github-hosted \
@@ -245,25 +251,33 @@ for afl_mode in abort slow_always crash_file crash_stat; do
   [[ ! -e "$case_root/evidence/fuzz/result.json" ]] ||
     fail "crash condition ${afl_mode} wrote result evidence"
   case "$afl_mode" in
-    abort|slow_always)
+    abort|dry_crash|slow_always)
       grep -Fq "afl-fuzz failed" "$state_root/run.log" ||
         fail "abort failure message missing: $(tail -n 10 "$state_root/run.log")"
       ;;
-    crash_file)
+    crash_file|hang_file)
       grep -Fq "saved crash or hang" "$state_root/run.log" ||
         fail "crash file failure message missing: $(tail -n 10 "$state_root/run.log")"
       ;;
-    crash_stat)
+    no_stats)
+      grep -Fq "missing fuzzer stats" "$state_root/run.log" ||
+        fail "missing stats message missing: $(tail -n 10 "$state_root/run.log")"
+      ;;
+    crash_stat|hang_stat)
       grep -Fq "do not prove a bounded zero-crash run" "$state_root/run.log" ||
         fail "crash stat failure message missing: $(tail -n 10 "$state_root/run.log")"
       ;;
   esac
+  expected_twice=""
+  [[ "$afl_mode" != slow_always ]] || expected_twice="      2 library-sym-table"
+  twice="$(sort "$state_root/starts" | uniq -c | awk '$1 != 1 { printf "%7d %s\n", $1, $2 }')"
+  [[ "$twice" == "$expected_twice" ]] ||
+    fail "crash condition ${afl_mode} has a wrong number of starts: ${twice}"
   printf 'PASS engine fuzz crash detection remains real: %s\n' "$afl_mode"
 done
 
-# 5. A stop of the machine before a run starts it one time more, and only then.
-grep -Fxc start "$tmp_root/state-detect-slow_always/starts" | grep -Fxq 2 ||
-  fail "an input that is always slow did not get exactly two starts"
+# 5. A stop of the machine before a run starts it one time more, and the result
+# says so.
 set +e
 invoke_fuzz slow-once GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
   FUZZ_TEST_SUDO_MODE=write FUZZ_TEST_AFL_MODE=slow_once
@@ -279,6 +293,9 @@ grep -Fq "fuzz library-sym-table: a saved input needed more than one second" \
   fail "the log of the first start is lost"
 grep -Fq '"modes_completed":45' "$case_root/evidence/fuzz/result.json" ||
   fail "the run with a second start did not complete 45 modes"
+[[ "$(grep -o '"starts":2' "$case_root/evidence/fuzz/result.json" | wc -l)" -eq 1 ]] &&
+  grep -Fq '"mode":"library-sym-table","starts":2,' "$case_root/evidence/fuzz/result.json" ||
+  fail "the result does not name the mode with a second start"
 printf 'PASS engine fuzz starts again after one slow saved input\n'
 
 echo "PASS engine fuzz properties: ${tmp_root}"

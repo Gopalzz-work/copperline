@@ -171,22 +171,28 @@ foreach(proof IN ITEMS lost twice moved no_fixture)
   message(STATUS "PASS a fault is found: ${faults}")
 endforeach()
 
-# Each test has a time limit, and a sanitizer build has longer ones. The limit of
-# this case is 60 seconds in CMakeLists.txt.
+# Each test has a time limit, and a sanitizer build has longer ones. In
+# CMakeLists.txt, the shortest limit is 30 seconds. This case has 60 seconds and
+# unit_schematic has 240.
 file(READ "${BUILD_DIR}/CTestTestfile.cmake" list_text)
-set(expected_limit 60)
+set(shortest 30)
+set(expected_unit_test_parts 60)
+set(expected_unit_schematic 240)
 if("${C_FLAGS}" MATCHES "-fsanitize|-fprofile|--coverage")
-  set(expected_limit 180)
+  set(shortest 90)
+  set(expected_unit_test_parts 180)
+  set(expected_unit_schematic 600)
 endif()
 foreach(name IN LISTS all)
   string(REGEX MATCH "set_tests_properties\\(\\[?=*\\[?\"?${name}\\]?=*\\]?\"? [^\n]*TIMEOUT \"([0-9]+)\""
     ignored "${list_text}")
   set(limit "${CMAKE_MATCH_1}")
-  if(NOT "${limit}" MATCHES "^[1-9][0-9]*$")
+  if(NOT "${limit}" MATCHES "^[1-9][0-9]*$" OR limit LESS shortest)
     message(FATAL_ERROR "The time limit of ${name} is '${limit}'")
   endif()
-  if("${name}" STREQUAL "unit_test_parts" AND NOT limit EQUAL expected_limit)
-    message(FATAL_ERROR "The time limit is ${limit}, not ${expected_limit}")
+  if(DEFINED expected_${name} AND NOT limit EQUAL expected_${name})
+    message(FATAL_ERROR
+      "The time limit of ${name} is ${limit}, not ${expected_${name}}")
   endif()
 endforeach()
-message(STATUS "PASS each test has a time limit; unit_test_parts has ${expected_limit} seconds")
+message(STATUS "PASS each test has a time limit; unit_test_parts has ${expected_unit_test_parts} seconds and unit_schematic ${expected_unit_schematic}")
