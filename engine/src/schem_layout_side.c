@@ -107,31 +107,40 @@ static bool counts(const CpPathSet *s, const CpPath *path, int net)
                                || !s->rails[s->design->nets[net].net]));
 }
 
+/* The net number index of a bank. */
+static bool bank_net(const CpBankSet *bank, const CpBankRange *range,
+                     size_t index, int *net)
+{
+    size_t left = index;
+    size_t c = 0U;
+    while (c < range->count
+           && left >= 2U * bank->columns[range->first + c].count) {
+        left -= 2U * bank->columns[range->first + c].count;
+        c++;
+    }
+    if (c >= range->count) {
+        return false;
+    }
+    const size_t own =
+        bank->order[bank->columns[range->first + c].first + left / 2U];
+    *net = bank->parts[own].nets[left % 2U];
+    return true;
+}
+
 /* The next net of the part. index is the place of the search. */
 static bool next_net(const CpPathSet *s, const CpPathSide *part, size_t *index,
                      int *net)
 {
+    const size_t at = *index;
+    *index += 1U;
     if (part->bank) {
-        const CpBankRange *range = &s->ranges[part->at];
-        size_t left = *index;
-        for (size_t c = 0U; c < range->count; ++c) {
-            const CpBankColumn *column = &s->bank->columns[range->first + c];
-            if (left < 2U * column->count) {
-                const size_t own = s->bank->order[column->first + left / 2U];
-                *net = s->bank->parts[own].nets[left % 2U];
-                *index += 1U;
-                return true;
-            }
-            left -= 2U * column->count;
-        }
-        return false;
+        return bank_net(s->bank, &s->ranges[part->at], at, net);
     }
     const CpPathUnit *u = &s->units[part->at];
-    if (*index >= u->count) {
+    if (at >= u->count) {
         return false;
     }
-    *net = s->pins[u->first + *index].net;
-    *index += 1U;
+    *net = s->pins[u->first + at].net;
     return true;
 }
 
@@ -165,26 +174,29 @@ bool cp_side_select(const CpPathSet *set, const CpPath *path,
 
 /* Place */
 
+static bool is_flat(const CpLayoutLabel *label)
+{
+    return (bool)(label->angle == (unsigned)ANGLE_RIGHT
+                  || label->angle == (unsigned)ANGLE_LEFT);
+}
 
 /* The name on the wire of the path where the part joins. A flat one shows the
  * direction of the wire. */
 static size_t find_name(const Side *p)
 {
     const CpLayout *l = p->layout;
-    size_t best = l->label_count;
+    size_t steep = l->label_count;
     for (size_t i = 0U; i < p->from.label; ++i) {
         const CpLayoutLabel *label = &l->labels[i];
-        const bool flat = (bool)(label->angle == (unsigned)ANGLE_RIGHT
-                                 || label->angle == (unsigned)ANGLE_LEFT);
-        if ((int)label->net == p->side->net && !label->port
-            && (best == l->label_count || flat)) {
-            best = i;
-            if (flat) {
-                return best;
-            }
+        if ((int)label->net != p->side->net || label->port) {
+            continue;
         }
+        if (is_flat(label)) {
+            return i;
+        }
+        steep = steep == l->label_count ? i : steep;
     }
-    return best;
+    return steep;
 }
 
 /* The wires of the same item at the same side. */
@@ -306,10 +318,8 @@ static bool prepare(Side *p)
                                && p->sign > 0)
                               || (label.angle == (unsigned)ANGLE_RIGHT
                                   && p->sign < 0));
-    const bool flat = (bool)(label.angle == (unsigned)ANGLE_LEFT
-                             || label.angle == (unsigned)ANGLE_RIGHT);
     p->place = faces ? PLACE_LEVEL
-        : !flat && label.angle == 270U ? PLACE_ABOVE : PLACE_BELOW;
+        : !is_flat(&label) && label.angle == 270U ? PLACE_ABOVE : PLACE_BELOW;
     return true;
 }
 
@@ -349,8 +359,7 @@ static bool keeps_name(const Side *p)
         i++;
     }
     return (bool)(i < l->label_count
-                  || (p->name.angle != (unsigned)ANGLE_RIGHT
-                      && p->name.angle != (unsigned)ANGLE_LEFT));
+                  || !is_flat(&p->name));
 }
 
 /* Join the net of the place, and then the other nets of the part. The first
@@ -378,25 +387,35 @@ static bool join_part(Side *p, const CpPath *path, size_t trial)
     return true;
 }
 
-/* A wire of the path is not on the body of the new part or on its edge. */
-static bool is_clear(const Side *p)
+static bool touches(const CpLayoutWire *w, const CpSchemBox *body)
+{
+    const bool beside = (bool)((w->x1 < body->left && w->x2 < body->left)
+        || (w->x1 > body->right && w->x2 > body->right));
+    const bool over = (bool)((w->y1 < body->top && w->y2 < body->top)
+        || (w->y1 > body->bottom && w->y2 > body->bottom));
+    return (bool)(!beside && !over);
+}
+
+/* The wires of the path are not on the body of the new part or on its edge. */
+static bool item_clear(const Side *p, size_t item)
 {
     const CpLayout *l = p->layout;
-    for (size_t i = p->from.item; i < l->item_count; ++i) {
-        const CpSchemBox body = cp_layout_body_box(p->set->design,
-                                                   &l->items[i]);
-        for (size_t k = 0U; k < p->from.wire; ++k) {
-            const CpLayoutWire *w = &l->wires[k];
-            const bool beside = (bool)((w->x1 < body.left && w->x2 < body.left)
-                || (w->x1 > body.right && w->x2 > body.right));
-            const bool over = (bool)((w->y1 < body.top && w->y2 < body.top)
-                || (w->y1 > body.bottom && w->y2 > body.bottom));
-            if (!beside && !over) {
-                return false;
-            }
-        }
+    const CpSchemBox body = cp_layout_body_box(p->set->design,
+                                               &l->items[item]);
+    size_t i = 0U;
+    while (i < p->from.wire && !touches(&l->wires[i], &body)) {
+        i++;
     }
-    return true;
+    return (bool)(i == p->from.wire);
+}
+
+static bool is_clear(const Side *p)
+{
+    size_t i = p->from.item;
+    while (i < p->layout->item_count && item_clear(p, i)) {
+        i++;
+    }
+    return (bool)(i == p->layout->item_count);
 }
 
 static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NOLINT(bugprone-easily-swappable-parameters)
@@ -413,6 +432,19 @@ static bool try_place(Side *p, const CpPath *path, int step, size_t trial) // NO
                   && is_clear(p) && join_part(p, path, trial));
 }
 
+/* The odd rounds are for a part that has no place in the line of the wire. */
+static bool try_step(Side *p, const CpPath *path, int step)
+{
+    const int round = step / MAX_STEPS;
+    if (round % 2 != 0) {
+        if (p->place != PLACE_LEVEL) {
+            return false;
+        }
+        p->place = PLACE_UNDER;
+    }
+    return try_place(p, path, step % MAX_STEPS, (size_t)(round / 2));
+}
+
 bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
 {
     Side p;
@@ -426,20 +458,10 @@ bool cp_side_put(CpPathSet *set, const CpPath *path, const CpPathSide *side)
         return false;
     }
     for (int step = 0; step < ROUNDS * MAX_STEPS; ++step) {
-        const int round = step / MAX_STEPS;
-        if (!prepare(&p)) {
-            break;
-        }
-        /* The odd rounds are for a part that has no place in the line of the
-         * wire. */
-        if (round % 2 == 0 || p.place == PLACE_LEVEL) {
-            p.place = round % 2 == 0 ? p.place : PLACE_UNDER;
-            if (try_place(&p, path, step % MAX_STEPS, (size_t)(round / 2))) {
-                return true;
-            }
+        if (prepare(&p) && try_step(&p, path, step)) {
+            return true;
         }
         cp_layout_copy(p.layout, &saved_layout);
     }
-    cp_layout_copy(p.layout, &saved_layout);
     return false;
 }

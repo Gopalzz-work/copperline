@@ -314,7 +314,7 @@ static void block(Router *r, int64_t x, int64_t y) // NOLINT(bugprone-easily-swa
 }
 
 /* The cells of one wire. False if it is not on the grid. */
-static bool cells_of(const Router *r, const CpLayoutWire *w, int cells[2],
+static bool cells_of(const Router *r, const CpLayoutWire *w, int cells[2], // NOLINT(bugprone-easily-swappable-parameters)
                      int *step)
 {
     const CpSchemBox box = box_of(w);
@@ -530,6 +530,13 @@ static void visit(Router *r, int state, int direction, int sign) // NOLINT(bugpr
               + (bend && kind != CELL_SOURCE ? COST_BEND : 0), state);
 }
 
+static void visit_all(Router *r, int state)
+{
+    for (int way = 0; way < 4; ++way) {
+        visit(r, state, way / 2, way % 2 == 0 ? 1 : -1);
+    }
+}
+
 static void start_search(Router *r)
 {
     const int count = r->width * r->height;
@@ -550,21 +557,21 @@ static void start_search(Router *r)
 static int search(Router *r)
 {
     int empty = 0;
+    int bucket = 0;
     start_search(r);
-    for (int cost = 0; empty < BUCKETS; ++cost) {
-        const int bucket = cost % BUCKETS;
-        empty++;
-        while (r->heads[bucket] >= 0) {
-            const int state = r->heads[bucket];
-            unlink_state(r, state);
-            empty = 0;
-            if (r->kinds[state / 2] == (unsigned char)CELL_TARGET) {
-                return state;
-            }
-            for (int way = 0; way < 4; ++way) {
-                visit(r, state, way / 2, way % 2 == 0 ? 1 : -1);
-            }
+    while (empty < BUCKETS) {
+        const int state = r->heads[bucket];
+        if (state < 0) {
+            bucket = (bucket + 1) % BUCKETS;
+            empty++;
+            continue;
         }
+        unlink_state(r, state);
+        empty = 0;
+        if (r->kinds[state / 2] == (unsigned char)CELL_TARGET) {
+            return state;
+        }
+        visit_all(r, state);
     }
     return -1;
 }
