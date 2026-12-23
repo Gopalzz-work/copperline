@@ -141,6 +141,19 @@ bool cp_calc_length_nm(double number, const char *unit, int32_t *nm)
     return true;
 }
 
+static bool has_text(const char *text)
+{
+    return (bool)(text != NULL && text[0] != '\0');
+}
+
+static bool is_usable(const CpCalcModel *model)
+{
+    return (bool)(model != NULL && has_text(model->id) && has_text(model->method)
+                  && has_text(model->source) && has_text(model->error)
+                  && model->limit_count <= (size_t)CP_CALC_LIMIT_CAP
+                  && (model->limits != NULL || model->limit_count == 0U));
+}
+
 void cp_calc_start(CpCalcResult *result, const CpCalcModel *model,
                    CpCalcUnit unit)
 {
@@ -149,9 +162,7 @@ void cp_calc_start(CpCalcResult *result, const CpCalcModel *model,
         return;
     }
     *result = empty;
-    if (model == NULL || model->limit_count > (size_t)CP_CALC_LIMIT_CAP
-        || (model->limits == NULL && model->limit_count > 0U)
-        || unit < CP_CALC_RATIO || unit >= CP_CALC_UNIT_COUNT) {
+    if (!is_usable(model) || unit < CP_CALC_RATIO || unit >= CP_CALC_UNIT_COUNT) {
         return;
     }
     result->model = model;
@@ -207,7 +218,7 @@ bool cp_calc_require_range(CpCalcResult *result, const CpCalcLimit *range,
         cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
         return false;
     }
-    if (given >= range->low && given <= range->high) {
+    if (isfinite(given) && given >= range->low && given <= range->high) {
         return true;
     }
     if (set_reason(result, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, range->input)) {
@@ -265,11 +276,16 @@ bool cp_calc_finish(CpCalcResult *result, double value, double low, // NOLINT(bu
     }
     const bool guide = (bool)(result->state == CP_CALC_NOT_CHECKED
                               && result->reason == CP_CALC_REASON_MISSING_INPUT);
-    if (result->state != CP_CALC_OPEN && !guide) {
+    const bool usable = (bool)(isfinite(value) && isfinite(low) && isfinite(high)
+                               && low <= value && value <= high);
+    if (result->state == CP_CALC_CALCULATED) {
+        cp_calc_refuse(result, CP_CALC_REASON_UNFINISHED, NULL);
         return false;
     }
-    if (!isfinite(value) || !isfinite(low) || !isfinite(high)
-        || !(low <= value && value <= high)) {
+    if ((result->state != CP_CALC_OPEN && !guide) || (guide && !usable)) {
+        return false;
+    }
+    if (!usable) {
         cp_calc_refuse(result, CP_CALC_REASON_NOT_CONVERGED, NULL);
         return false;
     }

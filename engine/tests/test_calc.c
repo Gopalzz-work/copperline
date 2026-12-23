@@ -179,7 +179,8 @@ static void test_result(void)
     check((bool)(r.state == CP_CALC_CALCULATED && r.has_value
                  && r.reason == CP_CALC_REASON_NONE && r.model == &model
                  && cp_calc_judge(&r, &wide) == CP_CALC_VERDICT_PASS), "calculated");
-    check((bool)(!cp_calc_finish(&r, 60.0, 59.0, 61.0) && near(r.value, 50.0)),
+    check((bool)(!cp_calc_finish(&r, 50.0, 49.0, 51.0)
+                 && not_checked(&r, CP_CALC_REASON_UNFINISHED, false)),
           "finish only one time");
 
     cp_calc_start(&r, &model, CP_CALC_OHM);
@@ -190,14 +191,23 @@ static void test_result(void)
                  && not_checked(&r, CP_CALC_REASON_UNFINISHED, false)),
           "one limit is not examined");
 
-    CpCalcModel many = model;
-    many.limit_count = (size_t)CP_CALC_LIMIT_CAP + 1U;
-    const CpCalcModel *const bad_models[] = {NULL, &many};
-    for (size_t i = 0U; i < 2U; ++i) {
-        cp_calc_start(&r, bad_models[i], CP_CALC_OHM);
-        check((bool)(!cp_calc_finish(&r, 50.0, 49.0, 51.0)
+    for (int i = 0; i < 7; ++i) {
+        CpCalcModel other = model;
+        const char **const texts[] = {&other.id, &other.method, &other.source,
+                                      &other.error};
+        if (i < 4) {
+            *texts[i] = i == 1 ? "" : NULL;
+        } else if (i == 4) {
+            other.limit_count = (size_t)CP_CALC_LIMIT_CAP + 1U;
+        } else {
+            other.limits = NULL;
+        }
+        cp_calc_start(&r, i == 6 ? NULL : &other, CP_CALC_OHM);
+        check(not_checked(&r, CP_CALC_REASON_UNFINISHED, false), "no usable model");
+        check((bool)(!cp_calc_require(&r, HEIGHT, 1e-3)
+                     && !cp_calc_finish(&r, 50.0, 49.0, 51.0)
                      && not_checked(&r, CP_CALC_REASON_UNFINISHED, false)),
-              "no usable model");
+              "a calculation without a usable model");
     }
     cp_calc_start(&r, &model, CP_CALC_UNIT_COUNT);
     check(r.state == CP_CALC_NOT_CHECKED, "unknown unit");
@@ -263,6 +273,11 @@ static void test_refuse(void)
         check((bool)(!cp_calc_require(&r, HEIGHT, (double)NAN)
                      && not_checked(&r, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, false)),
               "NaN is outside");
+        const CpCalcLimit no_end = {"height", CP_CALC_METRE, 0.0, (double)INFINITY};
+        r = after == 1 ? calculated() : ready();
+        check((bool)(!cp_calc_require_range(&r, &no_end, (double)INFINITY)
+                     && not_checked(&r, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, false)),
+              "an infinite input is outside");
     }
 }
 
@@ -283,6 +298,34 @@ static void test_priority(void)
                  && not_checked(&r, CP_CALC_REASON_OUTSIDE_MODEL_RANGE, false)
                  && cp_text_is(r.subject, "height")), "the first reason stays");
 
+    r = ready();
+    cp_calc_refuse(&r, CP_CALC_REASON_MISSING_INPUT, "height");
+    check((bool)(!cp_calc_finish(&r, (double)NAN, (double)NAN, (double)NAN)
+                 && not_checked(&r, CP_CALC_REASON_MISSING_INPUT, false)
+                 && cp_text_is(r.subject, "height")),
+          "a missing input keeps its name without a value");
+}
+
+/* A result from parts has the reason of the part that is not calculated. */
+static void test_parts(void)
+{
+    for (int i = (int)CP_CALC_REASON_MISSING_INPUT; i < (int)CP_CALC_REASON_COUNT;
+         ++i) {
+        if (i == (int)CP_CALC_REASON_OUTSIDE_MODEL_RANGE) {
+            continue;
+        }
+        CpCalcResult source = ready();
+        CpCalcResult sum = ready();
+        cp_calc_refuse(&source, (CpCalcReason)i, "copper");
+        check((bool)(!cp_calc_use(&sum, &source)
+                     && !cp_calc_finish(&sum, 50.0, 49.0, 51.0)
+                     && not_checked(&sum, (CpCalcReason)i,
+                                    i == (int)CP_CALC_REASON_MISSING_INPUT)
+                     && cp_text_is(sum.subject, "copper")),
+              "reason and subject of a part");
+    }
+    CpCalcResult r = ready();
+    check(!cp_calc_require(&r, HEIGHT, 2e-2), "a part outside");
     CpCalcResult part = ready();
     CpCalcResult whole = ready();
     check((bool)(!cp_calc_use(&whole, &part)
@@ -353,6 +396,7 @@ int main(void)
     test_result();
     test_refuse();
     test_priority();
+    test_parts();
     test_judge();
     if (failures != 0) {
         printf("%d calculation checks failed\n", failures);

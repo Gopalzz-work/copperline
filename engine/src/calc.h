@@ -137,13 +137,14 @@ bool cp_calc_express(double value, CpCalcUnit from, const char *unit,
 bool cp_calc_length_nm(double number, const char *unit, int32_t *nm);
 
 /* A calculator calls start, then require for each limit of the model, then
- * finish. The result is calculated only if all limits were examined and nothing
- * refused it. The first reason stays, but each other reason replaces
- * MISSING_INPUT. */
+ * finish one time. The result is calculated only if all limits were examined and
+ * nothing refused it. Use refuse, not require, for an input that is missing. The
+ * first reason stays, but each other reason replaces MISSING_INPUT. The model
+ * must have all its texts. */
 void cp_calc_start(CpCalcResult *result, const CpCalcModel *model,
                    CpCalcUnit unit);
-/* Compare an input with a limit of the model. False if it is outside or not a
- * number. */
+/* Compare an input with a limit of the model. False if it is outside or not
+ * finite. */
 bool cp_calc_require(CpCalcResult *result, size_t limit, double given);
 /* The same for a range that depends on other inputs. */
 bool cp_calc_require_range(CpCalcResult *result, const CpCalcLimit *range,
@@ -155,9 +156,9 @@ void cp_calc_refuse(CpCalcResult *result, CpCalcReason reason,
 /* Refuse the result for the same reason as a part of it that is not calculated.
  * True if the part is calculated. */
 bool cp_calc_use(CpCalcResult *result, const CpCalcResult *part);
-/* Store the value and its error range. After MISSING_INPUT the value stays as a
- * guide. After each other reason there is no value. True if the result is
- * calculated. */
+/* Store the value and its error range. After MISSING_INPUT a usable value stays
+ * as a guide. After each other reason there is no value. A second call refuses
+ * the result. True if the result is calculated. */
 bool cp_calc_finish(CpCalcResult *result, double value, double low,
                     double high);
 
