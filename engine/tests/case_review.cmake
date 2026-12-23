@@ -255,7 +255,55 @@ foreach(item IN ITEMS "used=destination_exists" "none/out=invalid_destination"
     "${base}/${name}")
   cp_json_assert_eq("${out}" "${reason}" "${name}" error reason)
 endforeach()
+file(MAKE_DIRECTORY "${base}/new.copperline-stage")
+file(WRITE "${base}/new.copperline-stage/note.txt" "mine")
+copperline("stage" 2 generate review "${base}/project" --output "${base}/new")
+cp_json_assert_eq("${out}" "staging_exists" "stage" error reason)
+file(READ "${base}/new.copperline-stage/note.txt" note)
+cp_assert_eq("${note}" "mine" "staging directory of another run")
+cp_assert_absent("${base}/new" "stage: output")
+if(NOT CMAKE_HOST_WIN32)
+  string(REPEAT "n" 120 name)
+  copperline("long name" 2 generate review "${base}/project" --output
+    "${base}/${name}")
+  cp_json_assert_eq("${out}" "limit_exceeded" "long name" error reason)
+endif()
 file(READ "${base}/used/note.txt" note)
 cp_assert_eq("${note}" "mine" "used directory")
 cp_assert_absent("${base}/project/out" "output in the project")
+
+# A file that cannot be written: no package and no staging directory.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  function(fault label reason output)
+    cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty" "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp"
+      "TMP=${base}/tmp" "TEMP=${base}/tmp"
+      "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+      "KICAD_SHARE=${base}/stub/share/kicad" "COPPERLINE_KICAD_TIMEOUT_MS="
+      ${ARGN} "${FAULT_CLI}" generate review "${base}/project"
+      --output "${output}")
+    cp_assert_empty_stderr("${err}" "${label}")
+    cp_assert_eq("${result}" "1" "${label}: exit ${out}")
+    cp_json_assert_off("${out}" "${label}: complete" complete)
+    cp_json_assert_eq("${out}" "${reason}" "${label}: reason" error reason)
+    cp_assert_absent("${output}" "${label}: output")
+    cp_assert_absent("${output}.copperline-stage" "${label}: stage")
+  endfunction()
+  foreach(name IN ITEMS sheet-01.html sheet-02.svg index.html review.json)
+    fresh()
+    cp_snapshot("${base}/project" before)
+    fault("${name}" write_failed "${base}/fault"
+      "COPPERLINE_TEST_FAIL_CLOSE=destination:${name}:1")
+    cp_snapshot("${base}/project" after)
+    cp_assert_unchanged("${before}" "${after}" "${name}")
+  endforeach()
+  # Another directory at the path of the checked parent gets nothing.
+  file(MAKE_DIRECTORY "${base}/parent")
+  fault("parent swap" write_failed "${base}/parent/new"
+    "COPPERLINE_TEST_REVIEW_SWAP=${base}/parent-aside")
+  foreach(directory IN ITEMS parent parent-aside)
+    file(GLOB names "${base}/${directory}/*")
+    cp_assert_eq("${names}" "" "parent swap: ${directory}")
+  endforeach()
+endif()
 message(STATUS "PASS installed_review")

@@ -390,6 +390,7 @@ static size_t node_of(const CpReview *r, size_t instance, size_t net) // NOLINT(
 static bool number_uses(CpReview *r)
 {
     size_t next = (size_t)FIRST_USED;
+    groups.global_count = 0U;
     for (size_t i = 0U; i < r->instance_count; ++i) {
         const size_t count = r->files[r->instances[i].file].name_count;
         if (count > (size_t)MAX_GROUP_NODES - next) {

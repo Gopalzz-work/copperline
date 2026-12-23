@@ -204,7 +204,7 @@ static bool open_stage(Package *p)
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS
-    cp_test_stage_env_swap(p->parent_path, "COPPERLINE_TEST_PARENT_SWAP");
+    cp_test_stage_env_swap(p->parent_path, "COPPERLINE_TEST_REVIEW_SWAP");
 #endif
     if (!cp_platform_dir_open(&p->parent, p->parent_path)
         || !cp_guard_opened(&p->parent)) {

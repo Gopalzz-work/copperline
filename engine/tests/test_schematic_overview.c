@@ -721,6 +721,27 @@ static void test_motor_texts(TestState *state)
                "Role: not stated in the\nplan", "missing role");
 }
 
+/* The index marks a part that is not fitted and an open pin. A net of the
+ * controller sheet with the name of a net of the overview gets its path. */
+static void test_motor_marks(TestState *state)
+{
+    const bool good = (bool)(motor()
+        && edit_plan("\"component\": \"c_r4\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\",\n      \"fitted\": true",
+                     "\"component\": \"c_r4\", \"part\": \"resistor\", \"value\": \"10k\", \"fitted\": false")
+        && edit_plan("\"p_u2_8\",", "")
+        && edit_plan("\"file\": \"control\",", "\"file\": \"control\", \"labels\": "
+                     "[{\"name\":\"PWM_SAFE\",\"component\":\"U2\",\"pin\":13}],"));
+    check_cond(state, good, "marks plan");
+    check_text(state, harness_run(), "", "marks");
+    check_cond(state, root_layout(), "marks layout");
+    check_text(state, text_of(CP_TEXT_INDEX, "V5\nGUARD_OK\nC"),
+        "V5\nGUARD_OK\nCURRENT\nFAULT_N\nPWM_CMD\nDIR_CMD\nDRV_ENABLE\nopen\nnot used\nnot used\nnot used\nnot used\n/CONTROL/PWM_SAFE\nGND",
+        "nets with marks");
+    check_text(state, text_of(CP_TEXT_INDEX, "U3.7"),
+        "power\nU3.7 p4\nR4.1 p7 (not fitted), U5.1 p7\nR2.2 p2, U4.11 p3\nU3.1 p4\nU3.3 p4\nU4.10 p3\n\n\n\n\n\nR1.1 p2\npower",
+        "targets with marks");
+}
+
 /* A stated order is stronger than the direction of the signals. */
 static void test_stated_order(TestState *state)
 {
@@ -1620,6 +1641,32 @@ static void test_limits(TestState *state)
         && paths_complete() && jumps_named()), "many texts paths");
 }
 
+/* A note has no space for all ends of a long path. The list has them. */
+static void test_many_ends(TestState *state)
+{
+    clear_board(100, 1);
+    board.paper = "A0";
+    board.nets[0][0][4] = 0;
+    board.top = 1;
+    board.top_nets[0][0] = 0;
+    board.top_nets[0][4] = 100;
+    board.nets[0][0][0] = 100;
+    for (int b = 1; b < 100; ++b) {
+        board.nets[b][0][0] = 0;
+        board.nets[b][0][4] = b;
+        board.nets[b - 1][0][1] = b;
+    }
+    check_text(state, run_board(), "", "many ends");
+    check_cond(state, root_layout(), "many ends layout");
+    size_t more = 0U;
+    for (size_t i = 0U; i < harness.layout.text_count; ++i) {
+        more += strstr(harness.layout.texts[i].text, "more ends, see Paths")
+            != NULL ? 1U : 0U;
+    }
+    check_cond(state, (bool)(more > 0U && paths_complete() && jumps_named()),
+               "long note");
+}
+
 static void test_lane_limit(TestState *state)
 {
     clear_board(3, 24);
@@ -1770,6 +1817,7 @@ int main(void)
     test_supply_sides(&state);
     test_lanes(&state);
     test_motor_texts(&state);
+    test_motor_marks(&state);
     test_stated_order(&state);
     test_papers(&state);
     test_changes(&state);
@@ -1789,6 +1837,7 @@ int main(void)
     test_long_path(&state);
     test_reused_names(&state);
     test_limits(&state);
+    test_many_ends(&state);
     test_lane_limit(&state);
     test_order_budget(&state);
     test_too_large(&state);
