@@ -6,3 +6,5 @@
 *.yml text eol=lf
 # Keep fixture bytes stable across platforms for library fingerprints and snapshots.
 fixtures/** -text
+# The part-import seeds have a separator line, so their line ends must not change.
+engine/fuzz/corpus/part-import/** -text

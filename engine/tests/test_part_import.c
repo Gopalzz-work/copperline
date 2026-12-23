@@ -231,7 +231,7 @@ static void test_anchors(TestState *state)
 /* Return the page of an element below "## Page 2" and one more line. */
 static unsigned long page_after(const char *line)
 {
-    CpImportPlace place;
+    CpImportPlace place = {0};
     int length = snprintf(g_text, sizeof g_text,
                           "## Page 2\n%s\n{{row:x1 table=t1}}\n", line);
     bool found = (bool)(length > 0
