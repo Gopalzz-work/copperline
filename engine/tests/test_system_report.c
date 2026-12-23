@@ -84,12 +84,14 @@ static void test_items(void)
     check(work.test_of[0] == 0U && work.test_of[4] == CP_SYSTEM_NO_TEST,
           "test of a gap", "");
     check(strcmp(note("not_modelled_1"),
-                 "Current limit and short circuit of U1") == 0,
+                 "This check does not cover PROT-01. Its other methods: bench:short-circuit. Not modelled: Current limit and short circuit of U1") == 0,
           "gap", note("not_modelled_1"));
     check(strstr(note("solver_settings"), "stop time 20 ms, 200 output intervals, tolerance 1e-8")
           != NULL, "solver", note("solver_settings"));
     check(strstr(note("between_samples"), "about 0.1 ms") != NULL,
           "output step", note("between_samples"));
+    check(strstr(note("between_samples"), "a delay can miss a crossing")
+          != NULL, "delay between samples", note("between_samples"));
     check(strstr(note("review_not_verified"), "Copperline test fixture")
           != NULL, "reviewer", note("review_not_verified"));
     check(note("delay_without_minimum")[0] == '\0', "minimum is stated", "");
@@ -153,7 +155,9 @@ static void test_gaps(void)
     work.scenario.gap_count = 2U;
     check(fill(), "two gaps", error.message);
     const size_t open = count_reason(CP_SIM_REASON_UNSUPPORTED);
-    check(open > 0U && strcmp(note("not_modelled_2"), "Second") == 0,
+    check(open > 0U && strstr(note("not_modelled_2"),
+                              "PROT-01. Its other methods: bench:short-circuit. Not modelled: Second")
+              != NULL,
           "second gap", note("not_modelled_2"));
     work.scenario.gap_count = 1U;
     check(fill() && count_reason(CP_SIM_REASON_UNSUPPORTED) == open,
@@ -165,7 +169,25 @@ static void test_gaps(void)
                       sizeof r->verifications[i].name, "bench:short");
     }
     check(fill() && count_reason(CP_SIM_REASON_UNSUPPORTED) == 0U
-          && note("not_modelled_1")[0] != '\0', "gap without a method", "");
+          && strstr(note("not_modelled_1"),
+                    "This check does not cover PROT-01. Its other methods: bench:short, bench:short.")
+              != NULL, "gap without a method", note("not_modelled_1"));
+    /* A long behaviour does not hide the statement. */
+    (void)memset(work.scenario.gaps[0].behaviour, 'b', CP_SYSTEM_TEXT_CAP - 1U);
+    r->verification_count = (size_t)CP_REQ_MAX_VERIFICATIONS;
+    for (size_t i = 0U; i < r->verification_count; ++i) {
+        r->verifications[i].kind = CP_VERIFICATION_BENCH;
+        (void)memset(r->verifications[i].name, 'm', CP_REQ_METHOD_CAP - 1U);
+    }
+    check(fill() && strstr(note("not_modelled_1"),
+                           " and 6 in the requirements file. Not modelled: see the scenario.")
+              != NULL, "long behaviour", note("not_modelled_1"));
+    r->verification_count = 1U;
+    (void)cp_copy(r->verifications[0].name, sizeof r->verifications[0].name,
+                  "openmodelica:short");
+    r->verifications[0].kind = CP_VERIFICATION_SIMULATION;
+    check(fill() && strstr(note("not_modelled_1"), "It has no other method.")
+              != NULL, "no other method", note("not_modelled_1"));
 }
 
 static void test_arguments(void)
@@ -178,6 +200,60 @@ static void test_arguments(void)
     check(cp_system_simulate(&empty, &work, &report) == CP_STATUS_INTERNAL
           && !report.passed && report.error.status == CP_STATUS_INTERNAL,
           "no request", "");
+}
+
+/* What each kind of measure states. */
+static void test_measured(void)
+{
+    static const char *const wanted[] = {
+        "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
+        "Measured: maximum of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
+        "Measured: minimum of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
+        "Measured: final, only the last sample, of rail_5v from 5 ms to 14 ms. Samples in the window: 3.",
+        "Measured: delay from the start to rail_3v3 falls_to 3 V. Samples in the window: 3."};
+    if (!load("fixtures/system-simulation/scenario-pass.json") || !fill()) {
+        return;
+    }
+    CpSystemMeasure delay = work.scenario.tests[3].measure;
+    delay.has_from = false;
+    delay.to.falls = true;
+    CpSystemValue value;
+    cp_zero_bytes(&value, sizeof value);
+    value.outcome = CP_SYSTEM_MEASURED;
+    value.dimension = CP_DIM_VOLTAGE;
+    value.low = INT64_C(5000000000000);
+    value.high = value.low;
+    value.samples = 3U;
+    for (int kind = 0; kind < (int)CP_SYSTEM_MEASURE_COUNT; ++kind) {
+        CpSystemMeasure m = kind == (int)CP_SYSTEM_DELAY ? delay
+            : work.scenario.tests[0].measure;
+        m.kind = (CpSystemMeasureKind)kind;
+        const CpSystemMeasured measured = {&work.scenario, &m};
+        cp_system_report_value(&report, 0U, &measured, &value);
+        check(strcmp(report.runs[0].detail, wanted[kind]) == 0, "measured",
+              report.runs[0].detail);
+    }
+    CpSystemMeasure open = work.scenario.tests[0].measure;
+    open.has_after = false;
+    open.has_before = false;
+    const CpSystemMeasured measured = {&work.scenario, &open};
+    cp_system_report_value(&report, 0U, &measured, &value);
+    check(strstr(report.runs[0].detail, "from 0 s to 20 ms.") != NULL,
+          "open window", report.runs[0].detail);
+    /* With the longest names, the reason has the cause. */
+    for (size_t i = 0U; i < work.scenario.port_count; ++i) {
+        (void)memset(work.scenario.ports[i].name, 'p', CP_SYSTEM_PORT_CAP - 1U);
+    }
+    value.dimension = CP_DIM_TIME;
+    value.low = -value.high;
+    const CpSystemMeasured sequence = {&work.scenario,
+        &work.scenario.tests[3].measure};
+    const size_t run = report.tests[3].first_run;
+    cp_system_report_value(&report, run, &sequence, &value);
+    check(report.runs[run].reason == CP_SIM_REASON_INSUFFICIENT_RESOLUTION
+          && strncmp(report.runs[run].detail, "Measured: delay from ppp", 24U)
+              == 0 && strstr(report.runs[run].detail, "window: 3.") != NULL,
+          "long names", report.runs[run].detail);
 }
 
 /* Values. PWR-01 has a minimum and a maximum, and SEQ-01 is a delay. */
@@ -197,8 +273,9 @@ static const CpSystemMoment moment_start = {true, true, 0, 0};
 static void judge_case(const ValueCase *item)
 {
     const size_t run = report.tests[item->test].first_run;
-    cp_system_report_value(&report, run, &work.scenario.tests[item->test].measure,
-                           &item->value);
+    const CpSystemMeasured measured = {&work.scenario,
+        &work.scenario.tests[item->test].measure};
+    cp_system_report_value(&report, run, &measured, &item->value);
     const CpSimRun *r = &report.runs[run];
     check(r->state == item->state && r->reason == item->reason, item->name,
           cp_sim_reason_name(r->reason));
@@ -212,7 +289,7 @@ static void test_values(void)
     const ValueCase cases[] = {
         {"inside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 5 * volt, 5 * volt,
             true, 0, 91U, moment_none, moment_none, CP_SIM_REASON_NONE, ""},
-         CP_EVIDENCE_PASS, CP_SIM_REASON_NONE, "Samples in the window: 91."},
+         CP_EVIDENCE_PASS, CP_SIM_REASON_NONE, "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 91."},
         {"low end outside", 0U, {CP_SYSTEM_MEASURED, CP_DIM_VOLTAGE, 1 * volt,
             5 * volt, true, 0, 91U, moment_none, moment_none,
             CP_SIM_REASON_NONE, ""},
@@ -229,19 +306,20 @@ static void test_values(void)
             false, 0, 201U, moment_start, moment_start, CP_SIM_REASON_NONE,
             ""},
          CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INSUFFICIENT_RESOLUTION,
-         "smaller output step. The event from was already true at the first sample. The event to was"},
+         "smaller output step. Measured: delay from rail_5v rises_to 4.5 V (at the first sample) to rail_3v3 rises_to 3 V (at the first sample). Samples in the window: 201."},
         {"late event", 3U, {CP_SYSTEM_EVENT_MISSING, CP_DIM_TIME, 0, 0, false,
             20 * ms, 201U, moment_none, moment_none,
             CP_SIM_REASON_EVENT_MISSING, ""},
-         CP_EVIDENCE_FAIL, CP_SIM_REASON_EVENT_MISSING, "longer"},
+         CP_EVIDENCE_FAIL, CP_SIM_REASON_EVENT_MISSING, "longer than the limit. Measured: delay from rail_5v rises_to 4.5 V to rail_3v3 rises_to 3 V. Samples"},
         {"short time", 3U, {CP_SYSTEM_EVENT_MISSING, CP_DIM_TIME, 0, 0, false,
             1, 201U, moment_none, moment_none, CP_SIM_REASON_EVENT_MISSING,
             ""},
-         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_EVENT_MISSING, "too short"},
+         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_EVENT_MISSING, "too short to prove a violation. Measured: delay"},
         {"no result", 0U, {CP_SYSTEM_NO_RESULT, CP_DIM_VOLTAGE, 0, 0, false, 0,
             0U, moment_none, moment_none, CP_SIM_REASON_INVALID_VALUE,
             "A cut line."},
-         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE, "A cut line."},
+         CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE,
+         "A cut line. Measured: range of rail_5v"},
         {"no dimension", 0U, {CP_SYSTEM_MEASURED, CP_DIM_NONE, 0, 0, false, 0,
             1U, moment_none, moment_none, CP_SIM_REASON_NONE, ""},
          CP_EVIDENCE_NOT_CHECKED, CP_SIM_REASON_INVALID_VALUE, "converted"}};
@@ -259,6 +337,7 @@ int main(void)
     test_uncovered();
     test_shortened();
     test_gaps();
+    test_measured();
     test_values();
     test_arguments();
     if (printf("%u checks, %d failures\n", checks, failures) < 0) {

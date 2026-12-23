@@ -19,7 +19,10 @@
  *                            NAME@2 applies only to the run with the number 2.
  *
  * The recorded files are for the model RailSequence of the fixture. A run gets
- * the record with the same parameters. A run without a record is an error. */
+ * the record with the same parameters. A run without a record is an error.
+ *
+ * Each start checks the private environment that the engine promises. Without
+ * it, the stub ends with an error, so each case with the stub proves it. */
 enum {
     FILE_CAP = 65536,
     MAX_NAMES = 16,
@@ -193,6 +196,14 @@ static int bad_model(const char *work)
                   work, work) < 0 ? 1 : 0;
 }
 
+/* What OpenModelica says when it assumes the start value of a state. */
+static const char *start_warning(void)
+{
+    return mode("compile-warning")
+        ? "Warning: Assuming fixed start value for the following 1 variables:\n         iSlow:VARIABLE(unit = \"A\" fixed = true )  type: Real\n"
+        : "";
+}
+
 static int build(const char *self, const char *work, const char *model)
 {
     char path[CP_PATH_CAP];
@@ -205,8 +216,8 @@ static int build(const char *self, const char *work, const char *model)
         || !write_list(work, model)) {
         return 1;
     }
-    return printf("\"%s\"\ntrue\n\"\"\n{\"%s/%s\", \"%s_init.xml\"}\n\"\"\n",
-                  work, work, model, model) < 0 ? 1 : 0;
+    return printf("\"%s\"\ntrue\n\"\"\n{\"%s/%s\", \"%s_init.xml\"}\n\"%s\"\n",
+                  work, work, model, model, start_warning()) < 0 ? 1 : 0;
 }
 
 static int compile(const char *self, const char *script)
@@ -541,10 +552,62 @@ static const char *argument(int argc, char **argv, const char *flag)
     return NULL;
 }
 
+/* The environment */
+
+/* OPENMODELICALIBRARY is an empty directory in the private directory. */
+static bool private_library(const char *work)
+{
+    char library[CP_PATH_CAP];
+    char wanted[CP_PATH_CAP];
+    char names[2][CP_NAME_CAP];
+    size_t count = 0U;
+    return (bool)(cp_platform_env_get("OPENMODELICALIBRARY", library,
+                                      sizeof library) == CP_ENV_OK
+        && cp_path_join(wanted, work, "no-library")
+        && cp_text_is(library, wanted)
+        && cp_platform_list_names(library, names, 2U, &count) == CP_SCAN_OK
+        && count == 0U);
+}
+
+/* Return the first variable that is not as the engine promises, or NULL. */
+static const char *wrong_variable(void)
+{
+    static const char *const places[] = {"HOME", "TMPDIR", "TMP", "TEMP"};
+    static const char *const removed[] = {"MAKEFLAGS", "GNUMAKEFLAGS",
+        "MAKEFILES", "OMC_CFLAGS_OPTIMIZATION", "OMC_LDFLAGS_LINK_TYPE"};
+    char work[CP_PATH_CAP];
+    char value[CP_PATH_CAP];
+    if (cp_platform_env_get("COPPERLINE_OMC_WORK", work, sizeof work)
+            != CP_ENV_OK
+        || strstr(work, "copperline-simulation-") == NULL
+        || cp_platform_path_kind(work) != CP_FS_DIR) {
+        return "COPPERLINE_OMC_WORK";
+    }
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        if (cp_platform_env_get(places[i], value, sizeof value) != CP_ENV_OK
+            || !cp_text_is(value, work)) {
+            return places[i];
+        }
+    }
+    for (size_t i = 0U; i < sizeof removed / sizeof removed[0]; ++i) {
+        if (cp_platform_env_get(removed[i], value, sizeof value)
+            != CP_ENV_ABSENT) {
+            return removed[i];
+        }
+    }
+    return private_library(work) ? NULL : "OPENMODELICALIBRARY";
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
         return 2;
+    }
+    const char *wrong = wrong_variable();
+    if (wrong != NULL) {
+        (void)say("The stub found a wrong environment variable:");
+        (void)say(wrong);
+        return 3;
     }
     const char *series = argument(argc, argv, "-r=");
     if (cp_platform_env_get("COPPERLINE_OMC_STUB", stub_mode, sizeof stub_mode)

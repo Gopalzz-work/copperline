@@ -99,7 +99,7 @@ bool cp_omc_overrides(const CpOmcOverride *overrides, size_t count, char *out,
                       size_t cap, size_t *length, CpError *error);
 bool cp_omc_version_text(const char *text, size_t length,
                          char out[CP_NAME_CAP]);
-/* detail gets a constant text. */
+/* detail gets a constant text. A warning of the compile is an error. */
 CpSimReason cp_omc_compile_reason(const CpOmcOutcome *outcome,
                                   const char *model, const char **detail);
 CpSimReason cp_omc_run_reason(const CpOmcOutcome *outcome, const char **detail);

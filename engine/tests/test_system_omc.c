@@ -39,6 +39,7 @@ static void test_script(void)
 {
     static const char expected[] =
         "cd(getEnvironmentVar(\"COPPERLINE_OMC_WORK\"));\n"
+        "setCommandLineOptions(\"-d=initialization\");\n"
         "loadFile(\"model.mo\");\ngetErrorString();\n"
         "r := buildModel(RailSequence, startTime=0, stopTime=20000000e-9,"
         " numberOfIntervals=200, tolerance=1e-8, method=\"ida\","
@@ -178,6 +179,42 @@ static void test_version(void)
     }
 }
 
+/* No result and no text of a caller is a good result. */
+static void test_pointers(void)
+{
+    static const char words[] = "1.2";
+    const CpOmcOutcome empty = {CP_SPAWN_OK, 0, NULL, 0U, true};
+    const CpOmcOutcome full = {CP_SPAWN_OK, 0, words, 3U, true};
+    char name[CP_NAME_CAP] = "x";
+    static char out[CP_SIM_MESSAGES_CAP] = "x"; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    const char *detail = NULL;
+    check((bool)(!cp_omc_version_text(words, 3U, NULL)
+                 && !cp_omc_version_text(NULL, 3U, name) && name[0] == '\0'),
+          "pointers", "version");
+    check((bool)(cp_omc_compile_reason(NULL, "M", &detail)
+                     == CP_SIM_REASON_TOOL_FAILURE && detail != NULL
+                 && cp_omc_compile_reason(&empty, "M", &detail)
+                     == CP_SIM_REASON_TOOL_FAILURE
+                 && cp_omc_compile_reason(&full, NULL, &detail)
+                     == CP_SIM_REASON_TOOL_FAILURE
+                 && cp_omc_compile_reason(&full, "M", NULL)
+                     == CP_SIM_REASON_TOOL_FAILURE), "pointers", "compile");
+    detail = NULL;
+    check((bool)(cp_omc_run_reason(NULL, &detail)
+                     == CP_SIM_REASON_TOOL_FAILURE && detail != NULL
+                 && cp_omc_run_reason(&empty, &detail)
+                     == CP_SIM_REASON_TOOL_FAILURE
+                 && cp_omc_run_reason(&full, NULL)
+                     == CP_SIM_REASON_TOOL_FAILURE), "pointers", "run");
+    check((bool)(!cp_omc_clean(words, 3U, "/w", NULL)
+                 && !cp_omc_clean(NULL, 3U, "/w", out) && out[0] == '\0'
+                 && !cp_omc_clean(words, 3U, NULL, out)), "pointers",
+          "clean");
+    check((bool)(!cp_omc_list_name(NULL, name)
+                 && !cp_omc_list_name(&omc, NULL)
+                 && !cp_omc_series_name(1U, NULL)), "pointers", "names");
+}
+
 static void test_clean(void)
 {
     static char out[CP_SIM_MESSAGES_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -216,7 +253,8 @@ typedef struct {
 
 static const Rule compile_rules[] = {
     {"good", CP_SPAWN_OK, 0, true, "true\n\"\"\n{\"/w/M\", \"M_init.xml\"}\n\"\"\n", CP_SIM_REASON_NONE},
-    {"warning", CP_SPAWN_OK, 0, true, "true\n\"\"\n{\"/w/M\", \"M_init.xml\"}\n\"Warning: x\n\"\n", CP_SIM_REASON_NONE},
+    {"warning", CP_SPAWN_OK, 0, true, "true\n\"\"\n{\"/w/M\", \"M_init.xml\"}\n\"Warning: Assuming fixed start value for the following 1 variables:\n         x:VARIABLE(fixed = true )  type: Real\n\"\n", CP_SIM_REASON_COMPILE_ERROR},
+    {"warning with a place", CP_SPAWN_OK, 0, true, "{\"/w/M\", \"M_init.xml\"}\n\"[/w/model.mo:1:1-1:2:writable] Warning: x\n\"\n", CP_SIM_REASON_COMPILE_ERROR},
     {"error", CP_SPAWN_OK, 0, false, "{\"\", \"\"}\n\"Error: Class M not found in scope <top>.\n\"\n", CP_SIM_REASON_COMPILE_ERROR},
     {"error with files", CP_SPAWN_OK, 0, true, "{\"/w/M\", \"M_init.xml\"}\n\"[a] Error: x\n\"\n", CP_SIM_REASON_COMPILE_ERROR},
     {"no make", CP_SPAWN_OK, 0, false, "{\"\", \"\"}\n\"Error: Error building simulator. Build log: make: not found\n\"\n", CP_SIM_REASON_TOOL_FAILURE},
@@ -375,6 +413,7 @@ static void test_compile_failures(void)
 {
     static const StubCase cases[] = {
         {"compile-error", 0U, CP_SIM_REASON_COMPILE_ERROR},
+        {"compile-warning", 0U, CP_SIM_REASON_COMPILE_ERROR},
         {"no-compiler", 0U, CP_SIM_REASON_TOOL_FAILURE},
         {"no-output", 0U, CP_SIM_REASON_TOOL_FAILURE},
         {"compile-crash", 0U, CP_SIM_REASON_TOOL_FAILURE},
@@ -431,6 +470,53 @@ static void test_run_failures(void)
     set_mode(NULL);
 }
 
+/* Do run number 1 or more with this much of the time of all programs left. */
+static uint64_t run_with_rest(size_t number, uint64_t left, CpSimReason reason) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    uint64_t start = 0U;
+    uint64_t end = 0U;
+    check(cp_platform_clock_ms(&start), "total time", "clock");
+    omc.tool.started = start - ((uint64_t)CP_SIM_TOTAL_MS - left);
+    check((bool)(cp_omc_run(&omc, number, NULL, 0U, &result, &error)
+                 && result.reason == reason), "total time",
+          cp_sim_reason_name(result.reason));
+    check(cp_platform_clock_ms(&end), "total time", "clock");
+    return end - start;
+}
+
+/* All programs of one adapter together have a time limit. A program gets only
+ * the rest of it, and without a rest no program starts. */
+static void test_total_time(void)
+{
+    static const uint64_t total = (uint64_t)CP_SIM_TOTAL_MS;
+    uint64_t now = 0U;
+    set_mode("run-hang@2");
+    open_stub("total time");
+    check((bool)(compile_fixture() && omc.tool.started > 0U
+                 && cp_platform_clock_ms(&now)), "total time",
+          "the time of the first start is not kept");
+    if (now <= total) {
+        (void)puts("SKIP total time: the clock of this host is too young");
+        close_stub("total time");
+        set_mode(NULL);
+        return;
+    }
+    (void)run_with_rest(1U, UINT64_C(50000), CP_SIM_REASON_NONE);
+    /* The time limit of one program is 60 s, and the rest is 1 s. */
+    const uint64_t used = run_with_rest(2U, UINT64_C(1000),
+                                        CP_SIM_REASON_TIMEOUT);
+    check((bool)(used >= UINT64_C(900) && used < UINT64_C(30000)),
+          "total time", "the program did not get the rest of the time");
+    (void)run_with_rest(3U, UINT64_C(0), CP_SIM_REASON_TIMEOUT);
+    check((bool)(cp_platform_entry_kind_at(&omc.stage.root, "run-1.csv")
+                     == CP_ENTRY_FILE
+                 && cp_platform_entry_kind_at(&omc.stage.root, "run-3.csv")
+                     == CP_ENTRY_NONE), "total time",
+          "a program started after the limit");
+    close_stub("total time");
+    set_mode(NULL);
+}
+
 /* A value that no record has, and a name that the model does not have. */
 static void test_values(void)
 {
@@ -474,6 +560,45 @@ static void test_changed_series(void)
                  && strstr(file, "unit=\"V\"") == NULL), "wrong-unit", name);
     close_stub("wrong-unit");
     set_mode(NULL);
+}
+
+/* The programs get no setting of the user, and the user gets each setting back.
+ * The stub fails if it finds one of them. */
+static void test_settings(void)
+{
+    static const char *const names[] = {"HOME", "TMPDIR", "TMP", "TEMP",
+        "OPENMODELICALIBRARY", "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES",
+        "OMC_CFLAGS_OPTIMIZATION", "OMC_LDFLAGS_LINK_TYPE"};
+    enum { SETTINGS = sizeof names / sizeof names[0], TEMPORARY = 4 };
+    static char before[SETTINGS][CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char value[CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    bool had[SETTINGS];
+    for (size_t i = 0U; i < (size_t)SETTINGS; ++i) {
+        had[i] = (bool)(cp_platform_env_get(names[i], before[i],
+                                            sizeof before[i]) == CP_ENV_OK);
+        /* The private directory needs a good directory for temporary files. */
+        check((bool)((i > 0U && i < (size_t)TEMPORARY)
+                     || cp_platform_env_set(names[i], "copperline-user")),
+              "settings", names[i]);
+    }
+    open_stub("settings");
+    check((bool)(compile_fixture() && result.reason == CP_SIM_REASON_NONE),
+          "settings", result.messages);
+    close_stub("settings");
+    for (size_t i = 0U; i < (size_t)SETTINGS; ++i) {
+        const bool same = (bool)(cp_platform_env_get(names[i], value,
+                                                     sizeof value)
+                                 == CP_ENV_OK
+            && cp_text_is(value, "copperline-user"));
+        const bool kept = (bool)(cp_platform_env_get(names[i], value,
+                                                     sizeof value)
+                                 == (had[i] ? CP_ENV_OK : CP_ENV_ABSENT)
+            && (!had[i] || cp_text_is(value, before[i])));
+        check((i > 0U && i < (size_t)TEMPORARY) ? kept : same, "settings",
+              names[i]);
+        check(cp_platform_env_set(names[i], had[i] ? before[i] : NULL),
+              "settings", names[i]);
+    }
 }
 
 static void refuse_open(const char *label, CpStatus status, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
@@ -585,6 +710,7 @@ int main(int argc, char **argv)
     test_overrides();
     test_version();
     test_clean();
+    test_pointers();
     for (size_t i = 0U; i < sizeof compile_rules / sizeof compile_rules[0];
          ++i) {
         test_rule(&compile_rules[i], true);
@@ -596,6 +722,8 @@ int main(int argc, char **argv)
     test_runs();
     test_compile_failures();
     test_run_failures();
+    test_total_time();
+    test_settings();
     test_values();
     test_changed_series();
     test_open(stub);

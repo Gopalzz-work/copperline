@@ -52,11 +52,15 @@ static bool open_meter(Meter *meter, const CpSystemMeasure *m,
 
 /* Rows */
 
+/* The ends of the window are exact, and the time of a row is rounded. No time is
+ * negative, so the differences fit. */
 static void take_sample(const Meter *meter, const CpSystemRow *row,
                         CpSystemValue *value)
 {
     const int64_t sample = row->values[meter->measure->port];
-    if (row->time < meter->after || row->time > meter->before) {
+    const int64_t margin = cp_system_time_margin(row->time);
+    if (row->time < meter->after - margin
+        || row->time - margin > meter->before) {
         return;
     }
     const bool only = (bool)(value->samples == 0U

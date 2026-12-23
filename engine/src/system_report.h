@@ -29,10 +29,17 @@ typedef struct {
 bool cp_system_report_fill(CpSimReport *report, const CpSystemReportInput *in,
                            size_t test_of[CP_SIM_MAX_TESTS], CpError *error);
 
+/* A measure and its scenario, which has the names of the ports. */
+typedef struct {
+    const CpSystemScenario *scenario;
+    const CpSystemMeasure *measure;
+} CpSystemMeasured;
+
 /* Compare the measured value with the limits of its run. The detail of the run
- * states the number of samples and an event that was true at the start. */
+ * states the kind, the port, the window or the events, and the number of
+ * samples. */
 void cp_system_report_value(CpSimReport *report, size_t run,
-                            const CpSystemMeasure *measure,
+                            const CpSystemMeasured *measured,
                             const CpSystemValue *value);
 
 #endif

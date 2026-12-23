@@ -238,13 +238,18 @@ static CpSystemStep take_row(CpSystemSeries *s, CpSystemRow *row)
         : reject(s, "the end of the row is not valid.", "");
 }
 
-/* The text of the last time has at most 17 digits. The difference to the exact
- * stop time is thus below 1 ps plus one part in 10^12. */
-static CpSystemStep check_end(CpSystemSeries *s)
+/* The text of a time has at most 17 digits. The difference to the exact time is
+ * thus below 1 ps plus one part in 10^12. */
+int64_t cp_system_time_margin(int64_t time)
 {
     static const int64_t part = INT64_C(1000000000000);
     static const int64_t least = INT64_C(1000);
-    const int64_t permitted = least + s->input.stop_steps / part;
+    return least + time / part;
+}
+
+static CpSystemStep check_end(CpSystemSeries *s)
+{
+    const int64_t permitted = cp_system_time_margin(s->input.stop_steps);
     const int64_t difference = s->input.stop_steps - s->last_time;
     if (s->rows > 0U && difference <= permitted && difference >= -permitted) {
         return CP_SYSTEM_DONE;

@@ -427,7 +427,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends omc ngspice
           bash .github/checks/simulate.sh
-          bash .github/checks/engine-simulate-system.sh
+          bash .github/checks/engine-simulate-system-test.sh
+          bash .github/checks/engine-simulate-system.sh --require-offline
       - if: matrix.check == 'engine-static'
         run: |
           sudo apt-get install -y clang-tidy cppcheck

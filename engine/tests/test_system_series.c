@@ -2,6 +2,7 @@
 #include "test_system_sim.h"
 #include <stdio.h>
 #include <string.h>
+#include "../src/text.h"
 
 enum { BIG_CAP = CP_SYSTEM_SERIES_MAX_BYTES + 2 };
 
@@ -117,6 +118,46 @@ static void test_samples(TestState *state)
                && g_value.reason == CP_SIM_REASON_INVALID_VALUE
                && strstr(g_value.detail, "window") != NULL,
                "a window without a sample gives no result");
+}
+
+/* OpenModelica writes a time with 16 or 17 digits, so a sample at the edge of
+ * the window can have a time that is not exact. */
+static void test_window_edges(TestState *state)
+{
+    static const struct {
+        const char *time;
+        bool before;
+        bool after;
+    } cases[] = {
+        {"5", true, true},
+        {"5.000000000000001", true, true},
+        {"4.999999999999999", true, true},
+        {"5.00000000001", false, true},
+        {"4.99999999999", true, false}};
+    const CpQuantity edge = {5000000, CP_UNIT_S};
+    CpSystemMeasure m = sample_of(CP_SYSTEM_RANGE, 0U);
+    char text[256];
+    m.before = edge;
+    m.after = edge;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpText out;
+        cp_text_init(&out, text, sizeof text);
+        cp_text_add(&out, HEAD "0,1,1\n1,1,1\n");
+        cp_text_add(&out, cases[i].time);
+        cp_text_add(&out, ",9,1\n9,1,1\n10,1,1\n");
+        const CpSystemSeriesInput input = {ports, 2U,
+            10 * INT64_C(1000000000000000), text, out.len};
+        m.has_before = true;
+        m.has_after = false;
+        cp_system_measure(&m, &input, &g_series, &g_value);
+        check_cond(state, is_value(1 * V, (cases[i].before ? 9 : 1) * V),
+                   cases[i].time);
+        m.has_before = false;
+        m.has_after = true;
+        cp_system_measure(&m, &input, &g_series, &g_value);
+        check_cond(state, is_value(1 * V, (cases[i].after ? 9 : 1) * V),
+                   cases[i].time);
+    }
 }
 
 static bool is_moment(const CpSystemMoment *m, int64_t before, int64_t at)
@@ -432,6 +473,7 @@ static void test_judgement(TestState *state)
 void test_system_series(TestState *state)
 {
     test_samples(state);
+    test_window_edges(state);
     test_delays(state);
     test_falls(state);
     test_missing_events(state);

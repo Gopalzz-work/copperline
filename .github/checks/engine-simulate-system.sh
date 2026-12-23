@@ -2,7 +2,23 @@
 # Build the engine and run its tests with the installed OpenModelica. The tests
 # run without a network where the host permits it. The result file says which
 # isolation the run had: offline is true only after a check in the isolated run.
+#
+#   engine-simulate-system.sh [--require-offline]
+#
+# With this option, and always in GitHub Actions, a host that permits no network
+# namespace is an error.
 set -euo pipefail
+
+require_offline=false
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  require_offline=true
+fi
+if [[ "$#" -eq 1 && "$1" == "--require-offline" ]]; then
+  require_offline=true
+elif [[ "$#" -ne 0 ]]; then
+  echo "Usage: engine-simulate-system.sh [--require-offline]" >&2
+  exit 2
+fi
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
@@ -29,7 +45,7 @@ if ! omc_path="$(command -v omc)"; then
 fi
 omc_home="$(mktemp -d)"
 trap 'rm -rf -- "$omc_home"' EXIT
-omc_version="$(HOME="$omc_home" omc --version | head -n 1)"
+omc_version="$(HOME="$omc_home" "$omc_path" --version | head -n 1)"
 if [[ ! "$omc_version" =~ ^[A-Za-z0-9.+~\ _-]+$ ]]; then
   echo "OpenModelica gave no usable version" | tee -a "$log" >&2
   exit 1
@@ -39,7 +55,8 @@ echo "omc=${omc_path} version=${omc_version}" | tee -a "$log"
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
-  -DCOPPERLINE_REAL_OMC_TESTS=ON
+  -DCOPPERLINE_REAL_OMC_TESTS=ON \
+  "-DCOPPERLINE_OMC_CLI=$omc_path"
 run_logged cmake --build "$build"
 
 # A new network namespace has only a loopback device that is down. sudo can be
@@ -70,6 +87,10 @@ if [[ "$isolation" != "none" ]]; then
     exit 1
   fi
   offline=true
+elif [[ "$require_offline" == "true" ]]; then
+  echo "This host permits no network namespace, and this run must prove offline use." |
+    tee -a "$log" >&2
+  exit 1
 else
   echo "WARNING: this host permits no network namespace. The tests run with a network, so this run is no evidence for offline use." |
     tee -a "$log" >&2
@@ -87,6 +108,12 @@ if [[ "$tests" -eq 0 || "$passed" -ne "$tests" ]]; then
   echo "OpenModelica tests: ${passed} of ${tests} ran" | tee -a "$log" >&2
   exit 1
 fi
+for name in real_openmodelica real_system_simulation; do
+  if ! grep -Eq "<testcase name=\"${name}\" [^>]*status=\"run\"" "$junit"; then
+    echo "The required test ${name} did not run" | tee -a "$log" >&2
+    exit 1
+  fi
+done
 
 cat > "$out/result.json" <<EOF
 {"schema":"copperline.simulate-system.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","omc":"${omc_path}","omc_version":"${omc_version}","tests":${tests},"passed":${passed},"isolation":"${isolation}","offline":${offline}}

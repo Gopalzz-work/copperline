@@ -31,12 +31,17 @@ foreach(pair IN ITEMS "scenario=scenario-pass.json" "circuit=rails.circuit.json"
   cp_json_assert_eq("${out}" "${hash}" "input ${role}" inputs ${input} hash)
   math(EXPR input "${input} + 1")
 endforeach()
-hash_file(hash "${base}/out/evidence/run-1.csv")
-cp_json_assert_eq("${out}" "${hash}" "hash of a series"
-  tests 0 runs 0 files 0 hash)
+# The evidence has the exact bytes that the model wrote. Record 0 is the run with
+# 24 V and 1 A.
+cp_assert_file_equal("${base}/out/evidence/run-1.csv"
+  "${fixture}/recorded/run-0.csv" "series of run 1")
+cp_json_assert_eq("${out}" "1" "revision of the model" inputs 3 revision)
+check_solver("pass")
 cp_json_assert_eq("${out}" "series" "role of a series"
   tests 0 runs 0 files 0 role)
 check_measured("value by hand" 1 "4.95 V")
+cp_json_assert_eq("${out}" "Measured: range of rail_5v from 5 ms to 14 ms. Samples in the window: 91."
+  "what was measured" tests 0 runs 0 detail)
 file(RENAME "${base}/out/evidence" "${base}/again/evidence")
 simulate("again" 0 "${base}/in/scenario-pass.json" --output evidence)
 cp_snapshot("${base}/out/evidence" first)
@@ -92,6 +97,30 @@ cp_json_assert_eq("${out}" "Current limit and short circuit of U1" "partial"
   tests 4 runs 0 detail)
 count_state(passed pass)
 cp_assert_eq("${passed}" "12" "partial: runs")
+set(uncovered "This check does not cover PROT-01. Its other methods: bench:short-circuit. Not modelled: Current limit and short circuit of U1")
+string(FIND "${out}" "${uncovered}" place)
+if(place EQUAL -1)
+  cp_fail("partial: the note does not state the open requirement: ${out}")
+endif()
+
+# A requirement without a method for this command does not stop a pass, because
+# another method verifies it. The note says that this check does not cover it.
+edit(requirements.json "{\"name\": \"openmodelica:short-circuit\", \"kind\": \"simulation\", \"required_at\": [\"schematic\"]},
+        " "")
+refused("another method: review" 2 review_stale
+  "${base}/in/scenario-partial.json" --output evidence)
+approve(scenario-partial.json requirements requirements.json)
+simulate("another method" 0 "${base}/in/scenario-partial.json"
+  --output evidence)
+cp_json_assert_eq("${out}" "pass" "another method" verdict)
+string(JSON tests LENGTH "${out}" tests)
+cp_assert_eq("${tests}" "4" "another method: tests")
+string(FIND "${out}" "${uncovered}" place)
+if(place EQUAL -1)
+  cp_fail("another method: the note does not state the open requirement: ${out}")
+endif()
+file(REMOVE_RECURSE "${base}/out/evidence")
+fresh()
 
 # Without the statement in not_modelled, the coverage is missing.
 edit(scenario-partial.json
@@ -146,7 +175,7 @@ foreach(item IN ITEMS
   set(mode "${name}@3")
   set(timeout "")
   if(name STREQUAL "run-hang")
-    set(timeout "3000")
+    set(timeout "5000")
   endif()
   simulate("${name}" "${status}" "${base}/in/scenario-pass.json"
     --output evidence)
@@ -180,7 +209,8 @@ check_run("fail and crash" 1 not_checked tool_failure)
 file(REMOVE_RECURSE "${base}/out/evidence")
 
 # The compile. The evidence has what the compiler said.
-foreach(item IN ITEMS "compile-error|5|compile_error" "no-compiler|5|tool_failure"
+foreach(item IN ITEMS "compile-error|5|compile_error"
+    "compile-warning|5|compile_error" "no-compiler|5|tool_failure"
     "no-output|5|tool_failure" "compile-hang|6|timeout"
     "compile-crash|5|tool_failure" "compile-flood|5|output_limit")
   string(REPLACE "|" ";" item "${item}")
@@ -189,7 +219,7 @@ foreach(item IN ITEMS "compile-error|5|compile_error" "no-compiler|5|tool_failur
   list(GET item 2 reason)
   set(timeout "")
   if(mode STREQUAL "compile-hang")
-    set(timeout "1000")
+    set(timeout "3000")
   endif()
   simulate("${mode}" "${status}" "${base}/in/scenario-partial.json"
     --output evidence)
@@ -199,6 +229,10 @@ foreach(item IN ITEMS "compile-error|5|compile_error" "no-compiler|5|tool_failur
   check_run("${mode}" 13 not_checked unsupported)
   if(mode STREQUAL "compile-error")
     cp_json_assert_match("${out}" "Error: Variable" "${mode}" messages)
+  endif()
+  if(mode STREQUAL "compile-warning")
+    cp_json_assert_match("${out}" "Warning: Assuming fixed start.*iSlow:"
+      "${mode}" messages)
   endif()
   check_evidence("${mode}" "${base}/out/evidence")
   file(REMOVE_RECURSE "${base}/out/evidence")
@@ -214,7 +248,7 @@ foreach(item IN ITEMS "missing-variable|2|unknown_variable"
   list(GET item 1 status)
   list(GET item 2 reason)
   if(mode STREQUAL "version-hang")
-    set(timeout "1000")
+    set(timeout "3000")
   endif()
   refused("${mode}" "${status}" "${reason}" "${base}/in/scenario-pass.json"
     --output evidence)
@@ -266,24 +300,62 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   set(more_environment "COPPERLINE_TEST_FAIL_CLOSE=source:RailSequence.mo:1")
   refused("close of the model" 1 close_failed "${base}/in/scenario-pass.json"
     --output evidence)
+  # The limit of all series. The runs before the limit keep their results. The
+  # series of run 1 and run 2 are larger than the limit of this test.
+  file(SIZE "${fixture}/recorded/run-0.csv" size)
+  set(more_environment "COPPERLINE_TEST_EVIDENCE_BYTES=${size}")
+  simulate("evidence limit" 5 "${base}/in/scenario-pass.json" --output evidence)
+  cp_json_assert_eq("${out}" "incomplete" "evidence limit" verdict)
+  check_run("evidence limit" 1 pass "")
+  check_run("evidence limit" 2 pass "")
+  foreach(number RANGE 3 12)
+    check_run("evidence limit" ${number} not_checked output_limit)
+  endforeach()
+  check_evidence("evidence limit" "${base}/out/evidence")
+  file(REMOVE_RECURSE "${base}/out/evidence")
   set(more_environment "")
   set(program "${CLI}")
 endif()
 
-# A stopped command leaves no evidence with the final name. Its private
-# directories can stay.
-find_program(terminate timeout NO_CACHE)
-if(UNIX AND terminate)
-  cp_run("${base}/out" out err result "${terminate}" -s TERM 2
-    "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp" "COPPERLINE_OMC=${omc}"
-    "COPPERLINE_OMC_RECORDED=${fixture}/recorded"
-    "COPPERLINE_OMC_STUB=run-hang@2" "COPPERLINE_SIM_TIMEOUT_MS=20000"
-    "${CLI}" simulate system "${base}/in/scenario-pass.json" --output evidence)
-  cp_assert_eq("${result}" "124" "stopped command")
+# A stopped command leaves no evidence with the final name. The signal comes when
+# run 2 has its private directory and its values, so the case is not satisfied
+# by a command that stopped earlier. The private directories can stay.
+if(UNIX)
+  file(WRITE "${base}/stop.sh" [=[
+"$1" simulate system "$2" --output evidence > stopped.json &
+child=$!
+count=0
+while [ "$count" -lt 600 ]; do
+  for file in "$TMPDIR"/copperline-simulation-*/run-2.txt; do
+    if [ -f "$file" ]; then
+      kill -TERM "$child"
+      wait "$child"
+      exit "$?"
+    fi
+  done
+  count=$((count + 1))
+  sleep 0.05
+done
+kill -KILL "$child"
+exit 99
+]=])
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp"
+    "COPPERLINE_OMC=${omc}" "COPPERLINE_OMC_RECORDED=${fixture}/recorded"
+    "COPPERLINE_OMC_STUB=run-hang@2" "COPPERLINE_SIM_TIMEOUT_MS=60000"
+    sh "${base}/stop.sh" "${CLI}" "${base}/in/scenario-pass.json"
+    WORKING_DIRECTORY "${base}/out" RESULT_VARIABLE result TIMEOUT 100)
+  cp_assert_eq("${result}" "143" "stopped command: SIGTERM")
+  file(READ "${base}/out/stopped.json" out)
   cp_assert_eq("${out}" "" "stopped command: report")
   cp_assert_absent("${base}/out/evidence" "stopped command")
+  file(GLOB runs "${base}/tmp/copperline-simulation-*/run-1.csv"
+    "${base}/out/copperline-simulation-*/run-1.csv")
+  list(LENGTH runs count)
+  cp_assert_eq("${count}" "2" "stopped command: values of run 1")
   cp_make_empty("${base}/out")
   cp_make_empty("${base}/tmp")
+else()
+  message(STATUS "SKIP stopped command: this host has no POSIX signals")
 endif()
 
 include("${SCRIPTS}/system_refusals.cmake" NO_POLICY_SCOPE)

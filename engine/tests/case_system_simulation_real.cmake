@@ -21,6 +21,7 @@ foreach(item IN ITEMS "pass|0|pass|12|0" "partial|3|incomplete|12|0"
   count_state(failed fail)
   cp_assert_eq("${passed};${failed}" "${good};${bad}" "${name}: runs")
   check_evidence("${name}" "${base}/out/${name}")
+  check_solver("${name}")
   cp_json_assert_match("${out}" "[0-9]+[.][0-9]+[.][0-9]+" "${name}"
     solver version)
   # Values by hand: see the README of the fixture.
@@ -46,6 +47,13 @@ simulate("compile error" 5 "${base}/in/scenario-pass.json" --output broken)
 check_run("compile error" 1 not_checked compile_error)
 cp_json_assert_match("${out}" "missing" "compile error" messages)
 check_evidence("compile error" "${base}/out/broken")
+
+# A start value that omc assumed is never silent.
+change_model("public\n  Real drift;\nequation\n  der(drift) = 1;")
+simulate("assumed start" 5 "${base}/in/scenario-pass.json" --output assumed)
+check_run("assumed start" 1 not_checked compile_error)
+cp_json_assert_match("${out}" "Warning: .*drift" "assumed start" messages)
+check_evidence("assumed start" "${base}/out/assumed")
 
 # An assertion stops only the runs with a large load. They keep the values
 # before the stop, and these values are not a result.

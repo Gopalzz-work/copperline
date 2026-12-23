@@ -6,7 +6,7 @@
   "model": {"file": "RailSequence.mo", "name": "RailSequence", "revision": "1"},
   "reviewed": {
     "by": "Copperline test fixture",
-    "circuit": "fnv1a64:ac36ec970f4cf0b3",
+    "circuit": "fnv1a64:63e78a3db0a3a80a",
     "requirements": "fnv1a64:3a03b76b54b61a9a",
     "model": "fnv1a64:b67820e0bfabeea6"
   },
@@ -37,7 +37,9 @@
     "The input voltage is present before the start and has no ripple.",
     "U1 and U3 have no current limit, no thermal limit and no switching ripple.",
     "During the soft start, the loads take a current in proportion to the rail voltage.",
-    "The ground net has no resistance."
+    "The ground net has no resistance.",
+    "The load current of the 5 V rail includes the input current of U3.",
+    "U3 has no dropout: its output does not depend on the 5 V rail after the start."
   ],
   "not_modelled": [],
   "solver": {"stop": {"value": 20, "unit": "ms"}, "intervals": 200, "tolerance": "1e-8"},

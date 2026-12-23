@@ -216,6 +216,31 @@ static bool bind_method(const Binder *b, const Pair *pair)
         pair->test->method);
 }
 
+/* One sample, or the samples at one end, cannot show that the other limit or a
+ * steady state is met. Such a measure would pass without a check of it. */
+static bool check_kind(const Binder *b, const Pair *pair)
+{
+    const CpRequirement *r = pair->requirement;
+    const CpSystemMeasureKind kind = pair->test->measure.kind;
+    if (kind == CP_SYSTEM_MAXIMUM && r->limits.has_min) {
+        return refuse_test(b, pair, "measure_mismatch",
+            "the requirement has a minimum, and the measure maximum does not check it. Use the measure range.",
+            NULL);
+    }
+    if (kind == CP_SYSTEM_MINIMUM && r->limits.has_max) {
+        return refuse_test(b, pair, "measure_mismatch",
+            "the requirement has a maximum, and the measure minimum does not check it. Use the measure range.",
+            NULL);
+    }
+    if (kind == CP_SYSTEM_FINAL
+        && r->measurement == CP_MEASUREMENT_STEADY_STATE_VOLTAGE) {
+        return refuse_test(b, pair, "measure_mismatch",
+            "the measure final is one sample, and it does not show a steady state. Use the measure range with the member after.",
+            NULL);
+    }
+    return true;
+}
+
 static bool bind_measure(const Binder *b, const Pair *pair)
 {
     const CpSystemMeasure *m = &pair->test->measure;
@@ -235,6 +260,9 @@ static bool bind_measure(const Binder *b, const Pair *pair)
         return refuse_test(b, pair, "incompatible_unit",
             "the measure and the requirement have different dimensions. The port is ",
             port->name);
+    }
+    if (!check_kind(b, pair)) {
+        return false;
     }
     if (r->measurement == CP_MEASUREMENT_STEADY_STATE_VOLTAGE
         && !m->has_after) {

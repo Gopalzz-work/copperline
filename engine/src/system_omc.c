@@ -1,5 +1,6 @@
 #include "system_omc.h"
 #include <string.h>
+#include "sim_decimal.h"
 #include "text.h"
 
 enum {
@@ -141,34 +142,14 @@ static bool valid_tolerance(const char *text)
                   && text[end] == '\0');
 }
 
-/* Write value_micro times a power of ten in the SI unit. No digit is lost. */
+/* Write the exact value in the SI unit. */
 static bool add_quantity(CpText *text, const CpQuantity *value)
 {
-    static const signed char powers[CP_UNIT_COUNT] = {
-        [CP_UNIT_UV] = -6, [CP_UNIT_MV] = -3, [CP_UNIT_V] = 0,
-        [CP_UNIT_KV] = 3, [CP_UNIT_UA] = -6, [CP_UNIT_MA] = -3,
-        [CP_UNIT_A] = 0, [CP_UNIT_DEGC] = 0, [CP_UNIT_UW] = -6,
-        [CP_UNIT_MW] = -3, [CP_UNIT_W] = 0, [CP_UNIT_KW] = 3,
-        [CP_UNIT_UOHM] = -6, [CP_UNIT_MOHM] = -3, [CP_UNIT_OHM] = 0,
-        [CP_UNIT_KOHM] = 3, [CP_UNIT_MEGOHM] = 6, [CP_UNIT_PF] = -12,
-        [CP_UNIT_NF] = -9, [CP_UNIT_UF] = -6, [CP_UNIT_MF] = -3,
-        [CP_UNIT_F] = 0, [CP_UNIT_UH] = -6, [CP_UNIT_MH] = -3,
-        [CP_UNIT_H] = 0, [CP_UNIT_HZ] = 0, [CP_UNIT_KHZ] = 3,
-        [CP_UNIT_MHZ] = 6, [CP_UNIT_NS] = -9, [CP_UNIT_US] = -6,
-        [CP_UNIT_MS] = -3, [CP_UNIT_S] = 0
-    };
-    const int unit = (int)value->unit;
-    if (unit <= (int)CP_UNIT_NONE || unit >= (int)CP_UNIT_COUNT) {
+    char number[CP_SIM_VALUE_CAP];
+    if (!cp_sim_override_text(value, number, sizeof number)) {
         return false;
     }
-    const int power = (int)powers[unit] - 6;
-    const uint64_t bits = (uint64_t)value->value_micro;
-    if (value->value_micro < 0) {
-        cp_text_char(text, '-');
-    }
-    cp_text_uint(text, value->value_micro < 0 ? UINT64_C(0) - bits : bits);
-    cp_text_add(text, power < 0 ? "e-" : "e");
-    cp_text_uint(text, (unsigned long long)(power < 0 ? -power : power));
+    cp_text_add(text, number);
     return true;
 }
 
@@ -230,7 +211,8 @@ static void add_filter(CpText *text, const CpOmcBuild *build)
 }
 
 /* The script gets its directory from the environment, so no path is a part of
- * the program. The solver ida has no message about a coming removal. */
+ * the program. With the option, omc names each variable whose start value it
+ * assumed. The solver ida has no message about a coming removal. */
 bool cp_omc_script(const CpOmcBuild *build, char *out, size_t cap,
                    size_t *length, CpError *error)
 {
@@ -241,6 +223,7 @@ bool cp_omc_script(const CpOmcBuild *build, char *out, size_t cap,
     }
     cp_text_init(&text, out, cap);
     cp_text_add(&text, "cd(getEnvironmentVar(\"COPPERLINE_OMC_WORK\"));\n"
+                       "setCommandLineOptions(\"-d=initialization\");\n"
                        "loadFile(\"");
     cp_text_add(&text, source_name);
     cp_text_add(&text, "\");\ngetErrorString();\nr := buildModel(");
@@ -330,7 +313,13 @@ bool cp_omc_version_text(const char *text, size_t length,
 {
     size_t end = 0U;
     bool digit = false;
+    if (out == NULL) {
+        return false;
+    }
     out[0] = '\0';
+    if (text == NULL) {
+        return false;
+    }
     while (end < length && text[end] != '\n' && text[end] != '\r') {
         digit = (bool)(digit || is_digit(text[end]));
         end++;
@@ -352,6 +341,15 @@ bool cp_omc_version_text(const char *text, size_t length,
         return false;
     }
     return true;
+}
+
+static bool usable(const CpOmcOutcome *outcome, const char **detail)
+{
+    if (detail == NULL) {
+        return false;
+    }
+    *detail = "The result of the program is not known.";
+    return (bool)(outcome != NULL && outcome->text != NULL);
 }
 
 /* A result that has no text with a meaning. NONE means: look at the text. */
@@ -402,6 +400,9 @@ static bool names_list(const CpOmcOutcome *outcome, const char *model)
 CpSimReason cp_omc_compile_reason(const CpOmcOutcome *outcome, // NOLINT(bugprone-easily-swappable-parameters)
                                   const char *model, const char **detail)
 {
+    if (!usable(outcome, detail) || model == NULL) {
+        return CP_SIM_REASON_TOOL_FAILURE;
+    }
     const CpSimReason process = process_reason(outcome, detail);
     if (process != CP_SIM_REASON_NONE) {
         return process;
@@ -416,6 +417,12 @@ CpSimReason cp_omc_compile_reason(const CpOmcOutcome *outcome, // NOLINT(bugpron
     }
     if (has_text(outcome->text, outcome->length, "Error: ")) {
         *detail = "OpenModelica did not accept the model.";
+        return CP_SIM_REASON_COMPILE_ERROR;
+    }
+    /* A model with a warning compiles, but it is possibly not the model that a
+     * person reviewed: omc assumes the start value of a state without one. */
+    if (has_text(outcome->text, outcome->length, "Warning: ")) {
+        *detail = "OpenModelica gave a warning about the model. Correct the model until there is none.";
         return CP_SIM_REASON_COMPILE_ERROR;
     }
     if (!outcome->has_files || !names_list(outcome, model)) {
@@ -563,6 +570,9 @@ static bool solver_code(int code)
 CpSimReason cp_omc_run_reason(const CpOmcOutcome *outcome, const char **detail)
 {
     bool finished = false;
+    if (!usable(outcome, detail)) {
+        return CP_SIM_REASON_TOOL_FAILURE;
+    }
     CpSimReason reason = process_reason(outcome, detail);
     if (reason != CP_SIM_REASON_NONE) {
         return reason;
@@ -661,7 +671,13 @@ bool cp_omc_clean(const char *text, size_t length, const char *directory, // NOL
     char piece[8];
     size_t used = 0U;
     size_t at = 0U;
+    if (out == NULL) {
+        return false;
+    }
     out[0] = '\0';
+    if (text == NULL || directory == NULL) {
+        return false;
+    }
     while (at < length) {
         at += clean_next(&text[at], length - at, directory, piece);
         const size_t size = strlen(piece);
@@ -693,8 +709,8 @@ static bool set_environment(CpOmc *omc, CpError *error)
 {
     static const char *const places[] = {"COPPERLINE_OMC_WORK", "HOME",
                                          "TMPDIR", "TMP", "TEMP"};
-    static const char *const removed[] = {"MAKEFLAGS", "MAKEFILES",
-        "OMC_CFLAGS_OPTIMIZATION", "OMC_LDFLAGS_LINK_TYPE"};
+    static const char *const removed[] = {"MAKEFLAGS", "GNUMAKEFLAGS",
+        "MAKEFILES", "OMC_CFLAGS_OPTIMIZATION", "OMC_LDFLAGS_LINK_TYPE"};
     char library[CP_PATH_CAP];
     if (!cp_sim_stage_path(&omc->stage, library_name, library, error)) {
         return false;
@@ -777,7 +793,8 @@ bool cp_omc_close(CpOmc *omc, CpError *error)
 
 bool cp_omc_list_name(const CpOmc *omc, char out[CP_NAME_CAP])
 {
-    return (bool)(cp_copy(out, (size_t)CP_NAME_CAP, omc->model)
+    return (bool)(omc != NULL && out != NULL
+                  && cp_copy(out, (size_t)CP_NAME_CAP, omc->model)
                   && cp_append(out, (size_t)CP_NAME_CAP, "_init.xml"));
 }
 
@@ -793,7 +810,7 @@ static bool run_file(size_t number, const char *suffix, char out[CP_NAME_CAP])
 
 bool cp_omc_series_name(size_t number, char out[CP_NAME_CAP])
 {
-    return run_file(number, ".csv", out);
+    return (bool)(out != NULL && run_file(number, ".csv", out));
 }
 
 static CpEntryKind entry(const CpOmc *omc, const char *name)

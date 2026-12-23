@@ -29,13 +29,46 @@ function(edit name from to)
   file(WRITE "${base}/in/${name}" "${text}")
 endfunction()
 
+# Values of the user that break each program that gets them. make reads
+# MAKEFILES and stops at the error, and it only prints with -n.
+file(MAKE_DIRECTORY "${base}/home" "${base}/library")
+file(WRITE "${base}/library/package.mo" "This is not Modelica.\n")
+file(WRITE "${base}/hostile.mk" "$(error copperline-secret)\n")
+set(hostile "HOME=${base}/home" "OPENMODELICALIBRARY=${base}/library"
+  "MAKEFLAGS=-n" "GNUMAKEFLAGS=-n" "MAKEFILES=${base}/hostile.mk"
+  "OMC_CFLAGS_OPTIMIZATION=--copperline-secret"
+  "OMC_LDFLAGS_LINK_TYPE=copperline-secret")
+
+# The hash of a file, computed one time for the same bytes.
+function(known_hash out_var path)
+  file(SHA256 "${path}" key)
+  get_property(hash GLOBAL PROPERTY "copperline_hash_${key}")
+  if(NOT hash)
+    hash_file(hash "${path}")
+    set_property(GLOBAL PROPERTY "copperline_hash_${key}" "${hash}")
+  endif()
+  set(${out_var} "${hash}" PARENT_SCOPE)
+endfunction()
+
+# The path of the simulator in the report is the canonical path of omc.
+function(check_solver label)
+  file(REAL_PATH "${omc}" expected)
+  string(JSON actual GET "${out}" solver path)
+  string(REPLACE "\\" "/" actual "${actual}")
+  if(WIN32)
+    string(TOLOWER "${actual}" actual)
+    string(TOLOWER "${expected}" expected)
+  endif()
+  cp_assert_eq("${actual}" "${expected}" "${label}: path of the simulator")
+endfunction()
+
 # Run in the directory out, so that a relative output has the same name in two
 # directories. No private directory stays, and no input changes.
 function(simulate label status)
   cp_snapshot("${base}/in" before)
   cp_run("${base}/out" out err result "${CMAKE_COMMAND}" -E env
     "TMPDIR=${base}/tmp" "TMP=${base}/tmp" "TEMP=${base}/tmp"
-    "LANG=de_DE.UTF-8" "LC_ALL=" "LANGUAGE=de" "MAKEFLAGS=--copperline-secret"
+    "LANG=de_DE.UTF-8" "LC_ALL=" "LANGUAGE=de" ${hostile}
     "COPPERLINE_OMC=${omc}" "COPPERLINE_OMC_RECORDED=${fixture}/recorded"
     "COPPERLINE_OMC_STUB=${mode}" "COPPERLINE_SIM_TIMEOUT_MS=${timeout}"
     ${more_environment} "${program}" simulate system ${ARGN})
@@ -45,6 +78,9 @@ function(simulate label status)
   cp_assert_unchanged("${before}" "${after}" "${label}")
   file(GLOB left "${base}/tmp/copperline*" "${base}/out/copperline-simulation-*")
   cp_assert_eq("${left}" "" "${label}: private directories")
+  file(GLOB left "${base}/home/*" "${base}/home/.*")
+  list(FILTER left EXCLUDE REGEX "/[.][.]?$")
+  cp_assert_eq("${left}" "" "${label}: files in the home directory")
   foreach(private IN ITEMS "${base}/tmp" "copperline-secret")
     string(FIND "${out}" "${private}" place)
     cp_assert_eq("${place}" "-1" "${label}: private text in the report")
@@ -165,6 +201,12 @@ function(check_evidence label directory)
   set(expected "report.json")
   foreach(item IN LISTS found)
     string(REGEX REPLACE "^\"name\":\"([^\"]+)\".*$" "\\1" name "${item}")
+    string(REGEX REPLACE "^.*\"hash\":\"([^\"]+)\"$" "\\1" stated "${item}")
+    if(NOT EXISTS "${directory}/${name}")
+      cp_fail("${label}: ${name} is in the report and not in the directory")
+    endif()
+    known_hash(actual "${directory}/${name}")
+    cp_assert_eq("${stated}" "${actual}" "${label}: hash of ${name}")
     list(APPEND expected "${name}")
   endforeach()
   file(GLOB files RELATIVE "${directory}" "${directory}/*")

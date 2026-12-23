@@ -169,6 +169,9 @@ static void test_fixture(const char *fixture, bool record)
                          &error), "compile", error.message);
     check((bool)(result.reason == CP_SIM_REASON_NONE), "compile",
           cp_sim_reason_name(result.reason));
+    check((bool)(strstr(result.messages, "arning") == NULL
+                 && strstr(result.messages, "otification") == NULL),
+          "compile", "the fixture has a warning");
     check((bool)(strstr(result.messages, omc.stage.path) == NULL), "compile",
           "the messages have the private path");
     for (size_t i = 0U; i < omc_case_count; ++i) {
@@ -214,6 +217,21 @@ static const Failure failing[] = {
     {"too few equations",
      "model M parameter Real p=1; Real x; Real y; equation x=p; end M;",
      1000000, CP_SIM_REASON_COMPILE_ERROR, CP_SIM_REASON_NONE},
+    {"a state without a fixed start",
+     "model M parameter Real p=1; Real x(start=1); equation der(x)=-p*x; end M;",
+     1000000, CP_SIM_REASON_COMPILE_ERROR, CP_SIM_REASON_NONE},
+    {"a state without a start",
+     "model M parameter Real p=1; Real x; equation der(x)=-p*x; end M;",
+     1000000, CP_SIM_REASON_COMPILE_ERROR, CP_SIM_REASON_NONE},
+    {"a discrete state without a start",
+     "model M parameter Real p=1; discrete Real x; equation when time>0.01 then x=pre(x)+p; end when; end M;",
+     1000000, CP_SIM_REASON_COMPILE_ERROR, CP_SIM_REASON_NONE},
+    {"a state with a fixed start",
+     "model M parameter Real p=1; Real x(start=1,fixed=true); equation der(x)=-p*x; end M;",
+     1000000, CP_SIM_REASON_NONE, CP_SIM_REASON_NONE},
+    {"a state with an initial equation",
+     "model M parameter Real p=1; Real x; initial equation x=1; equation der(x)=-p*x; end M;",
+     1000000, CP_SIM_REASON_NONE, CP_SIM_REASON_NONE},
     {"good", "model M parameter Real p=1; Real x; equation x=p*time; end M;",
      1000000, CP_SIM_REASON_NONE, CP_SIM_REASON_NONE},
     {"zero", "model M parameter Real p=1; Real x; equation x=p*time; end M;",
@@ -257,6 +275,9 @@ static void test_failure(const Failure *item)
                          &error), item->label, error.message);
     check((bool)(result.reason == item->compile), item->label,
           cp_sim_reason_name(result.reason));
+    check((bool)(strstr(item->label, "without a") == NULL
+                 || strstr(result.messages, "x:") != NULL), item->label,
+          "the text does not name the variable");
     if (item->compile == CP_SIM_REASON_NONE) {
         check(cp_omc_run(&omc, 1U, &value, 1U, &result, &error), item->label,
               error.message);

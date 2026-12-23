@@ -339,6 +339,52 @@ static void test_wrontest_scenario_binding(TestState *state)
     }
 }
 
+/* A measure must check each limit of the requirement. Without that, a rail at
+ * 0 V passes a requirement from 4.75 V to 5.25 V with the measure maximum. */
+static void test_kinds(TestState *state)
+{
+    static const char low[] = "\"min\": {\"value\": 4.75, \"unit\": \"V\"}";
+    static const char high[] = "\"max\": {\"value\": 5.25, \"unit\": \"V\"}";
+    static const char both[] = "\"min\": {\"value\": 4.75, \"unit\": \"V\"}, \"max\": {\"value\": 5.25, \"unit\": \"V\"}";
+    static const char *const kinds[] = {"range", "minimum", "maximum",
+                                        "final"};
+    static const struct {
+        const char *limits;
+        const char *measurement;
+        bool good[4];
+    } cases[] = {
+        {low, "steady_state_voltage", {true, true, false, false}},
+        {high, "steady_state_voltage", {true, false, true, false}},
+        {both, "steady_state_voltage", {true, false, false, false}},
+        {low, "voltage", {true, true, false, true}},
+        {high, "voltage", {true, false, true, true}},
+        {both, "voltage", {true, false, false, true}}};
+    static char half[TEST_TEXT_CAP];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const Edit limit = {low, cases[i].limits, "", ""};
+        const Edit name = {"steady_state_voltage", cases[i].measurement, "",
+                           ""};
+        check_cond(state, replace_text(half, system_requirements_text, &limit)
+                   && replace_text(g_other, half, &name), "limits");
+        for (size_t k = 0U; k < sizeof kinds / sizeof kinds[0]; ++k) {
+            static const char *const wanted[] = {"",
+                "the measure minimum does not check it. Use the measure range",
+                "the measure maximum does not check it. Use the measure range",
+                "one sample, and it does not show a steady state. Use the measure range"};
+            const Edit kind = {"range", kinds[k], "measure_mismatch",
+                               wanted[k]};
+            check_cond(state, replace_text(g_text, system_scenario_text,
+                                           &kind), "kind");
+            const bool good = bind_texts(g_text, g_other);
+            if (cases[i].good[k]) {
+                check_cond(state, good, kinds[k]);
+            } else {
+                check_edit(state, good, CP_STATUS_INPUT, &kind);
+            }
+        }
+    }
+}
+
 static void test_wrong_requirement_binding(TestState *state)
 {
     static const Edit edits[] = {
@@ -386,6 +432,7 @@ static void test_binding(TestState *state)
     test_cover(state);
     test_wrontest_scenario_binding(state);
     test_wrong_requirement_binding(state);
+    test_kinds(state);
 }
 
 /* Model source */

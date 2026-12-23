@@ -1,4 +1,5 @@
 #include "system_report.h"
+#include <string.h>
 #include "text.h"
 
 static bool too_large(CpError *error)
@@ -199,7 +200,7 @@ static bool note_samples(CpSimReport *report, const CpSystemSolver *solver)
     cp_text_init(&text, line, sizeof line);
     cp_text_add(&text, "The output step is about ");
     cp_text_add(&text, step);
-    cp_text_add(&text, ". The measures range, minimum, maximum and final use only the samples, so they can miss a peak between two samples.");
+    cp_text_add(&text, ". Between two samples, the measures range, minimum, maximum and final can miss a peak, and a delay can miss a crossing that returns.");
     return (bool)(!text.failed
                   && cp_sim_add_note(report, "between_samples", line));
 }
@@ -300,8 +301,51 @@ static bool add_gap_method(CpSimReport *report, const CpSimTestRequest *request,
     return true;
 }
 
-/* The note keeps the behaviour also when the requirement has no method for
- * this command, and when two behaviours have the same requirement. */
+static void add_other_methods(CpText *text, const CpRequirement *r)
+{
+    enum { METHODS_END = 160 };
+    size_t named = 0U;
+    size_t others = 0U;
+    for (size_t i = 0U; i < r->verification_count; ++i) {
+        const CpVerificationMethod *v = &r->verifications[i];
+        if (v->kind == CP_VERIFICATION_SIMULATION && has_prefix(v->name)) {
+            continue;
+        }
+        others++;
+        if (text->len + strlen(v->name) < (size_t)METHODS_END) {
+            cp_text_add(text, named == 0U ? " Its other methods: " : ", ");
+            cp_text_add(text, v->name);
+            named++;
+        }
+    }
+    if (others > named) {
+        cp_text_add(text, named == 0U ? " Its other methods: " : " and ");
+        cp_text_uint(text, (unsigned long long)(others - named));
+        cp_text_add(text, " in the requirements file");
+    }
+    cp_text_add(text, others == 0U ? " It has no other method." : ".");
+}
+
+/* The note says that this check does not cover the requirement, and what can
+ * cover it. Only the text of the behaviour can be too long. */
+static bool note_gap(CpSimReport *report, const char *id, // NOLINT(bugprone-easily-swappable-parameters)
+                     const CpRequirement *r, const char *behaviour)
+{
+    char line[CP_SIM_DETAIL_CAP];
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, "This check does not cover ");
+    cp_text_add(&text, r->id);
+    cp_text_add(&text, ".");
+    add_other_methods(&text, r);
+    cp_text_add(&text, " Not modelled: ");
+    cp_text_add(&text, text.len + strlen(behaviour) < sizeof line
+        ? behaviour : "see the scenario.");
+    return (bool)(!text.failed && cp_sim_add_note(report, id, line));
+}
+
+/* The note is there also when the requirement has no method for this command,
+ * and when two behaviours have the same requirement. */
 static bool add_gap(CpSimReport *report, const CpSystemReportInput *in,
                     size_t index, CpError *error)
 {
@@ -310,7 +354,7 @@ static bool add_gap(CpSimReport *report, const CpSystemReportInput *in,
         &in->requirements->requirements[in->binding->gaps[index]];
     char id[CP_SIM_ID_CAP];
     if (!test_name(id, "not_modelled_", index)
-        || !cp_sim_add_note(report, id, gap->behaviour)) {
+        || !note_gap(report, id, r, gap->behaviour)) {
         return too_large(error);
     }
     const bool repeated = is_repeated(in, index);
@@ -376,48 +420,93 @@ static void judge(CpSimReport *report, size_t run, const CpSystemValue *value)
     }
 }
 
-static void add_detail(CpSimRun *run, const char *text)
+static void add_time(CpText *text, const char *word, const CpQuantity *time) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char number[CP_NAME_CAP];
+    cp_text_add(text, word);
+    cp_text_add(text, cp_quantity_format(time, number, sizeof number)
+        ? number : "a time that is not valid");
+}
+
+static void add_port(CpText *text, const CpSystemMeasured *m, size_t port)
+{
+    cp_text_add(text, port < m->scenario->port_count
+        ? m->scenario->ports[port].name : "an unknown port");
+}
+
+static void add_event(CpText *text, const CpSystemMeasured *m,
+                      const CpSystemEvent *event, const CpSystemMoment *moment)
+{
+    add_port(text, m, event->port);
+    add_time(text, event->falls ? " falls_to " : " rises_to ", &event->level);
+    cp_text_add(text, moment->seen && moment->at_start
+        ? " (at the first sample)" : "");
+}
+
+/* What was measured. Each name is a name of the scenario. */
+static void describe(CpText *text, const CpSystemMeasured *m,
+                     const CpSystemValue *value)
+{
+    static const char *const names[] = {
+        [CP_SYSTEM_RANGE] = "Measured: range of ",
+        [CP_SYSTEM_MAXIMUM] = "Measured: maximum of ",
+        [CP_SYSTEM_MINIMUM] = "Measured: minimum of ",
+        [CP_SYSTEM_FINAL] = "Measured: final, only the last sample, of ",
+        [CP_SYSTEM_DELAY] = "Measured: delay from "};
+    const CpSystemMeasure *measure = m->measure;
+    if ((int)measure->kind < 0 || measure->kind > CP_SYSTEM_DELAY) {
+        text->failed = true;
+        return;
+    }
+    cp_text_add(text, names[measure->kind]);
+    if (measure->kind == CP_SYSTEM_DELAY) {
+        if (measure->has_from) {
+            add_event(text, m, &measure->from, &value->from);
+        } else {
+            cp_text_add(text, "the start");
+        }
+        cp_text_add(text, " to ");
+        add_event(text, m, &measure->to, &value->to);
+    } else {
+        const CpQuantity start = {0, CP_UNIT_S};
+        add_port(text, m, measure->port);
+        add_time(text, " from ", measure->has_after ? &measure->after : &start);
+        add_time(text, " to ", measure->has_before ? &measure->before
+                                                   : &m->scenario->solver.stop);
+    }
+    cp_text_add(text, ". Samples in the window: ");
+    cp_text_uint(text, (unsigned long long)value->samples);
+    cp_text_add(text, ".");
+}
+
+/* Put what was measured after the cause. If there is no place for both, a cause
+ * that the reason also gives is not necessary, but the cause of a run without a
+ * value stays. */
+static void add_detail(CpSimRun *run, const CpSystemMeasured *m,
+                       const CpSystemValue *value)
 {
     char line[CP_SIM_DETAIL_CAP];
-    CpText out;
-    cp_text_init(&out, line, sizeof line);
-    cp_text_add(&out, run->detail);
-    cp_text_add(&out, run->detail[0] == '\0' ? "" : " ");
-    cp_text_add(&out, text);
-    if (!out.failed) {
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, run->detail);
+    cp_text_add(&text, run->detail[0] == '\0' ? "" : " ");
+    describe(&text, m, value);
+    if (text.failed && value->outcome != CP_SYSTEM_NO_RESULT) {
+        cp_text_init(&text, line, sizeof line);
+        describe(&text, m, value);
+    }
+    if (!text.failed) {
         (void)cp_copy(run->detail, sizeof run->detail, line);
     }
 }
 
-static void describe(CpSimRun *run, const CpSystemMeasure *measure,
-                     const CpSystemValue *value)
-{
-    char line[CP_NAME_CAP];
-    CpText text;
-    if (measure->kind == CP_SYSTEM_DELAY) {
-        if (value->from.seen && value->from.at_start) {
-            add_detail(run, "The event from was already true at the first sample.");
-        }
-        if (value->to.seen && value->to.at_start) {
-            add_detail(run, "The event to was already true at the first sample.");
-        }
-        return;
-    }
-    cp_text_init(&text, line, sizeof line);
-    cp_text_add(&text, "Samples in the window: ");
-    cp_text_uint(&text, (unsigned long long)value->samples);
-    cp_text_add(&text, ".");
-    if (!text.failed) {
-        add_detail(run, line);
-    }
-}
-
 void cp_system_report_value(CpSimReport *report, size_t run,
-                            const CpSystemMeasure *measure,
+                            const CpSystemMeasured *measured,
                             const CpSystemValue *value)
 {
     double observed = 0.0;
-    if (report == NULL || measure == NULL || value == NULL
+    if (report == NULL || measured == NULL || value == NULL
+        || measured->scenario == NULL || measured->measure == NULL
         || run >= report->run_count) {
         return;
     }
@@ -428,7 +517,6 @@ void cp_system_report_value(CpSimReport *report, size_t run,
         cp_sim_event_missing(report, run, observed);
     } else {
         cp_sim_stop(report, run, value->reason, value->detail);
-        return;
     }
-    describe(&report->runs[run], measure, value);
+    add_detail(&report->runs[run], measured, value);
 }

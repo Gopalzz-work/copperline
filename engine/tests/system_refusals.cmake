@@ -85,6 +85,9 @@ change("dimension" 2 incompatible_unit scenario-pass.json
         \"from\": {\"port\": \"rail_5v\", \"rises_to\": {\"value\": 4.5, \"unit\": \"V\"}},
         \"to\": {\"port\": \"rail_3v3\", \"rises_to\": {\"value\": 3, \"unit\": \"V\"}}"
   "\"kind\": \"final\", \"port\": \"rail_3v3\"")
+change("one limit" 2 measure_mismatch scenario-pass.json
+  "\"kind\": \"range\", \"port\": \"rail_5v\""
+  "\"kind\": \"maximum\", \"port\": \"rail_5v\"")
 change("steady state" 2 missing_information scenario-pass.json
   "\"port\": \"rail_3v3\", \"after\": {\"value\": 10, \"unit\": \"ms\"}"
   "\"port\": \"rail_3v3\"")

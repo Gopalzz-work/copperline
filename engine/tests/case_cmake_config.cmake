@@ -390,5 +390,24 @@ if(UNIX AND NOT WIN32)
     message(FATAL_ERROR "Cleanup fixture left an accepted sticky-parent root")
   endif()
 endif()
+# A wrong path of omc is named, and it never hides behind the search.
+foreach(real IN ITEMS AUTO ON)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}"
+    -B "${work}/omc-${real}" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    -DCOPPERLINE_REAL_KICAD_TESTS=OFF "-DCOPPERLINE_REAL_OMC_TESTS=${real}"
+    "-DCOPPERLINE_OMC_CLI=${work}/no-omc"
+    RESULT_VARIABLE omc_result OUTPUT_VARIABLE omc_out ERROR_VARIABLE omc_out)
+  string(REGEX REPLACE "[ \n]+" " " omc_out "${omc_out}")
+  string(FIND "${omc_out}" "does not exist: ${work}/no-omc." omc_place)
+  if(omc_place EQUAL -1)
+    message(FATAL_ERROR "omc ${real}: the wrong path is not named: ${omc_out}")
+  endif()
+  if((real STREQUAL "ON" AND omc_result EQUAL 0)
+     OR (real STREQUAL "AUTO" AND NOT omc_result EQUAL 0))
+    message(FATAL_ERROR "omc ${real}: configure gave ${omc_result}")
+  endif()
+endforeach()
+cp_read_root("${work}/omc-AUTO" omc_root)
+cp_remove_root("${omc_root}")
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_config")

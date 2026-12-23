@@ -1,4 +1,5 @@
 #include "system_operation.h"
+#include <string.h>
 #include "system_report.h"
 #include "text.h"
 
@@ -182,8 +183,28 @@ static bool finish_run(CpSystemWork *work, CpSimReport *report, size_t run,
         work->scenario.port_count, work->scenario.solver.stop_steps,
         work->text, length};
     cp_system_measure(&test->measure, &input, &work->series, &work->value);
-    cp_system_report_value(report, run, &test->measure, &work->value);
+    const CpSystemMeasured measured = {&work->scenario, &test->measure};
+    cp_system_report_value(report, run, &measured, &work->value);
     return store_series(work, report, run, "series", length);
+}
+
+/* The series of all runs have one limit. A build for tests can have a smaller
+ * limit, because 256 MiB are too much for a test. */
+static bool evidence_is_full(const CpSystemWork *work)
+{
+    unsigned long long limit = (unsigned long long)CP_SYSTEM_MAX_EVIDENCE_BYTES;
+#ifdef COPPERLINE_TEST_FAULTS
+    char text[CP_NAME_CAP];
+    int64_t value = 0;
+    if (cp_platform_env_get("COPPERLINE_TEST_EVIDENCE_BYTES", text, sizeof text)
+            == CP_ENV_OK
+        && cp_sim_decimal_parse(text, strlen(text), 0, &value)
+            == CP_SIM_DECIMAL_OK
+        && value >= 0) {
+        limit = (unsigned long long)value;
+    }
+#endif
+    return (bool)(work->stored > limit);
 }
 
 /* False only if the evidence cannot be complete. A run without a result has a
@@ -199,7 +220,7 @@ static bool do_run(CpSystemWork *work, CpSimReport *report, size_t run)
         return true;
     }
     const CpSystemTest *test = &work->scenario.tests[index];
-    if (work->stored > (unsigned long long)CP_SYSTEM_MAX_EVIDENCE_BYTES) {
+    if (evidence_is_full(work)) {
         cp_sim_stop(report, run, CP_SIM_REASON_OUTPUT_LIMIT,
                     "The series of the runs before this run are larger than the limit for one report.");
         return true;

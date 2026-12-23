@@ -286,6 +286,9 @@ bool cp_system_series_open(CpSystemSeries *series,
 /* CP_SYSTEM_DONE means that each row is valid and that the last row is at the
  * stop time. */
 CpSystemStep cp_system_series_next(CpSystemSeries *series, CpSystemRow *row);
+/* A time in a series is a rounded text. Two times are the same if their
+ * difference is not above this margin. time is not negative. */
+int64_t cp_system_time_margin(int64_t time);
 
 typedef enum {
     CP_SYSTEM_NO_RESULT = 0, /* reason and detail tell why. */
