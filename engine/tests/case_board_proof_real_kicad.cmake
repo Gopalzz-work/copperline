@@ -89,7 +89,7 @@ function(compare_command name)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
       "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
       "TMP=${base}/temporary" "TEMP=${base}/temporary"
-      "${CLI}" check board ${arguments}
+      "${CLI}" check board ${arguments} --report full
     WORKING_DIRECTORY "${base}/${name}/command"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   set(expected 3)
@@ -118,7 +118,7 @@ function(run_command name)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "KICAD_CLI=${REAL_KICAD_CLI}"
       "KICAD_SHARE=${REAL_KICAD_SHARE}" "TMPDIR=${base}/temporary"
       "TMP=${base}/temporary" "TEMP=${base}/temporary"
-      "${CLI}" check board "${base}/${name}/${stem}.kicad_pcb"
+      "${CLI}" check board "${base}/${name}/${stem}.kicad_pcb" --report full
     WORKING_DIRECTORY "${base}" OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
   string(JSON verdict GET "${json}" verdict)
   set(json "${json}" PARENT_SCOPE)

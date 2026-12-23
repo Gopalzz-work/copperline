@@ -1,7 +1,13 @@
 /* The command "check board" while another program saves the schematic. The
  * change occurs after Copperline found the sheets and before it copies them.
- *   <program> <board> <new root sheet> <root sheet> */
+ *   <program> <board> <new root sheet> <root sheet>
+ * Or the same command, and a request to stop comes at this time:
+ *   <program> check board <board>
+ * Or more than one command in this process. Each one ends with --then:
+ *   <program> calls check board <board> --then check board ... --then */
+#include <signal.h>
 #include <stdio.h>
+#include "../src/board_proof_cli.h"
 #include "../src/kicad_run.h"
 
 static bool use_after_change(CpKicadRun *run, const CpContext *context,
@@ -15,11 +21,18 @@ static bool use_after_change(CpKicadRun *run, const CpContext *context,
 static CpProofRun proof;
 static const char *new_sheet;
 static const char *old_sheet;
+static bool no_change;
 
 static bool use_after_change(CpKicadRun *run, const CpContext *context,
                              CpError *error)
 {
     char block[4096];
+    if (no_change) {
+        return cp_kicad_use(run, context, error);
+    }
+    if (new_sheet == NULL) {
+        return raise(SIGTERM) == 0 && cp_kicad_use(run, context, error);
+    }
     FILE *in = fopen(new_sheet, "rb");
     FILE *out = fopen(old_sheet, "wb");
     if (in == NULL || out == NULL) {
@@ -34,10 +47,32 @@ static bool use_after_change(CpKicadRun *run, const CpContext *context,
     return fclose(out) == 0 && good && cp_kicad_use(run, context, error);
 }
 
+static int calls(int argc, char **argv)
+{
+    CpSink sink;
+    int first = 1;
+    no_change = true;
+    cp_sink_file(&sink, stdout);
+    for (int i = 2; i < argc; ++i) {
+        if (cp_text_is(argv[i], "--then")) {
+            /* The word before the command is the name of the program. */
+            (void)cp_proof_cli_write(i - first, &argv[first], &sink);
+            first = i;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && cp_text_is(argv[1], "calls")) {
+        return calls(argc, argv);
+    }
     if (argc != 4) {
         return 1;
+    }
+    if (cp_proof_cli_accepts(argc, argv)) {
+        return cp_proof_cli_run(argc, argv, stdout);
     }
     const CpProofRequest request = {argv[1], NULL, NULL};
     new_sheet = argv[2];

@@ -6,17 +6,22 @@ Copperline uses the design rules check of KiCad as the independent proof of a bo
 
 ```sh
 copperline check board <board.kicad_pcb> [--baseline <earlier.kicad_pcb>]
+    [--from N] [--limit N] [--report short|full]
 ```
+
+An agent uses the tool [`prove_board`](mcp-server.md#board-tools). It gives the short report. The server stops each call after its `--time-limit-ms`: 2 minutes without this option, and at most 10 minutes. A large board can need more time, so start the server with a larger value, or use the command line.
 
 The project file `<board>.kicad_pro` must be in the same directory. Copperline also uses the schematic, the custom rules `<board>.kicad_dru` and the table `fp-lib-table` of this directory. With `--baseline`, it proves an earlier state of the board too, with the project files in the directory of that state, and compares the two. See [Comparison with an earlier state](#comparison-with-an-earlier-state).
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The verdict is `pass`. |
-| 3 | The proof ended with `fail` or `not_checked`. `problems` has the reasons. |
+| 3 | The proof ended with `fail` or `not_checked`. The problems have the reasons. |
 | 1, 2, 4, 5, 6, 7 | The proof did not end. See the [exit codes](architecture.md). |
 
-If the proof did not end, the document has the verdict `not_checked` and an `error` with `category`, `code`, `reason`, `message` and `recovery`. It then has no `problems`, `checks` or `findings`.
+If the proof did not end, the document has the schema `copperline.board-proof-report.v1` with each value of `--report`. It has `"ok": false`, the verdict `not_checked` and an `error`. `error` has the `reason`, the `check`, the `object` that caused it, the `measured` value of this object, the `limit`, the `message` and the `recovery`. The document then has no `checks` or `findings`. `object` is the path of the board, the sheet or the project file, and it starts with the directory that you gave for the board or for the earlier state.
+
+A request to stop, such as Ctrl+C, gives the error `stopped` and the exit code 6.
 
 Copperline refuses a project if a private copy of it can give another result than the project:
 
@@ -30,13 +35,22 @@ Copperline refuses a project if a private copy of it can give another result tha
 | `unsupported_library_table` | The `fp-lib-table` of the project contains another table, has the project variable in another form than `"${KIPRJMOD}/..."`, or cannot be read. |
 | `project_changed` | A file changed during the proof. |
 
-KiCad works in a private directory below the directory for temporary files, with its own configuration. This directory must not be in the project. Copperline removes it at the end, also after a time limit or a signal. One check of KiCad has 30 times the time of `COPPERLINE_KICAD_TIMEOUT_MS`. This is 300 seconds without a setting and at most 30 minutes.
+KiCad works in a private directory below the directory for temporary files, with its own configuration. This directory must not be in the project. `copperline check board` removes it at the end, also after a time limit or a request to stop (Ctrl+C, or SIGHUP, SIGINT or SIGTERM on POSIX). The tool `prove_board` removes it at the end, after a time limit, after a cancellation, and if the client closes the input of the server. A signal to the MCP server during the call can leave this directory with a copy of the project, and so can a program that ends Copperline by force. If Copperline cannot remove the directory, the `recovery` of the error says so. One check of KiCad has 30 times the time of `COPPERLINE_KICAD_TIMEOUT_MS`. This is 300 seconds without a setting and at most 30 minutes.
 
 KiCad compares a footprint with its library only if the project or the official libraries of KiCad have this library. A library that is only in the settings of the user gives a `lib_footprint_issues` warning for each of its footprints. If there are 199 of them, the list is cut and the verdict is `not_checked`. Add the library to the `fp-lib-table` of the project. A library with an official name always has its official path, also if the settings of the user give it another path.
 
 ## Result
 
-The result is one JSON document, `copperline.board-proof.v1`. It has `"proof": "kicad"`. It never contains a result of Copperline's own checks.
+The result is one JSON document. It has `"proof": "kicad"`. It never contains a result of Copperline's own checks.
+
+| `--report` | Schema | Content |
+| --- | --- | --- |
+| `short`, or no option | `copperline.board-proof-report.v1` | The verdict, the number of checks with each result, and one page of findings. It has at most 3,000 bytes, or 16,000 with `--limit`. |
+| `full` | `copperline.board-proof.v1` | The complete record, with the hash of each file, the name of each check and all findings. Keep this one for a release. `--from` and `--limit` have no effect on it. |
+
+In the short report, `ok` is `true` only for the verdict `pass`. `findings` has the problems and the violations in one list. First are the problems with the verdict `fail`, then the violations that block a release, the other problems, the other violations, and the violations of the earlier state that are resolved or not known. `next` is the value for `--from` of the next page, and each page runs the checks again. A text of KiCad that needs more than 400 bytes in this report is cut and has `"cut": true`. An escape such as `\u202e` has 6 bytes, and a byte outside ASCII counts as two. An entry has at most 8 objects, and `object_count` says how many there are. The complete record has the full texts and all objects.
+
+The rest of this document describes the complete record.
 
 | `verdict` | Meaning |
 | --- | --- |
@@ -341,4 +355,5 @@ We also ran the command one time on each project of the other real KiCad tests. 
 - KiCad does not say that it examined a pair, so these checks are `unproven`.
 - The proof is for the board after KiCad filled its zones again. The result does not say if the saved filled areas of the user are different. That check is part of the export. The local setting to show the prototype of a hatched zone as a solid zone has no effect on the proof.
 - KiCad gives a track without a connection to a pad the net of the copper that it touches. It reports such a track as `track_dangling`, not as a short.
+- The MCP server does not catch a signal, so a private copy of the project can stay. Close the input of the server and wait for its end.
 - Windows and macOS are not tested with a real KiCad.

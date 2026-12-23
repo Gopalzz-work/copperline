@@ -159,6 +159,8 @@ same(${short} view_board [[{"board":"board.kicad_pcb","layers":"Missing"}]]
   inspect view "${b}" --layers Missing)
 same(${short} check_obligations [[{"board":"board.kicad_pcb","obligation":"OB-099999"}]]
   check obligations "${b}" --obligation OB-099999)
+same(${short} prove_board [[{"board":"board.kicad_pcb"}]] check board "${b}")
+cp_json_assert_eq("${report}" "missing_project" "a board without a project" error reason)
 same(${short} list_requests [[{"board":"board.kicad_pcb"}]] review "${b}")
 same(${short} request_decision [[{"board":"board.kicad_pcb","action":"approve","reason":"All \"checks\" passed; go."}]]
   review "${b}" --request approve --reason "All \"checks\" passed\; go.")
@@ -182,6 +184,7 @@ function(each_tool board file ok)
   same(${short} view_board "{\"board\":\"${board}\"}" inspect view "${file}")
   cp_json_assert_eq("${report}" "${ok}" "${board}" ok)
   same(${short} check_obligations "{\"board\":\"${board}\"}" check obligations "${file}")
+  same(${short} prove_board "{\"board\":\"${board}\"}" check board "${file}")
   same(${short} list_requests "{\"board\":\"${board}\"}" review "${file}")
   cp_json_assert_eq("${report}" "${ok}" "${board}" ok)
   string(REGEX REPLACE "kicad_pcb$" "requests" requests "${file}")

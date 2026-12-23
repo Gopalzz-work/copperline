@@ -21,6 +21,7 @@ Copperline answers questions about a KiCad 10 board. You find the facts and prep
 | 6. See the open requests | `list_requests` | `copperline review` |
 | 7. Prepare a change | `edit_board` | `copperline eval` |
 | 8. See what changed since step 7 | `compare_board` | `copperline eval` |
+| 9. Prove the board | `prove_board` | `copperline check board` |
 
 The tools and the commands give the same report. Examples with a board that has a part `U1`:
 
@@ -61,6 +62,7 @@ copperline review board.kicad_pcb
 - `ok` is `false` after an error, and also if a check found a failure or is not complete. Read `error` first. If it is absent, read `findings`.
 - `error` says what refused the request: `check`, `object`, `measured`, `limit`, `message` and `recovery`. `recovery` is the next step. If you send the same request again, you get the same error.
 - A long list has pages. If `next` is not `null`, call again with `from` set to `next`. The text of `view_board` uses `next_line` and `line`. Without `limit`, a page is small.
+- `prove_board`: only `pass` is a pass. `blocking` stops a release.
 - `inspect_board` gives lengths in nanometres. 1 mm is 1000000. `view_board` gives millimetres. y goes down.
 - `hash` names the exact content of the board. If it changes, your earlier facts are old: ask again.
 
