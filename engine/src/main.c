@@ -109,6 +109,8 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline generate schematic | "
         "copperline generate expectation | "
         "copperline relayout | "
+        "copperline lookup | "
+        "copperline preview | "
         "copperline eval | "
         "copperline upgrade | "
         "copperline tx | "
