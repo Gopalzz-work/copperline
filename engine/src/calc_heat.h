@@ -94,8 +94,10 @@ void cp_heat_solve(CpSheetWork *work, const CpHeatBoard *board, CpHeatAnswer *an
 /* Solve both until the temperature of the copper and its resistance agree. The
  * copper of the net is taken between the ambient and the highest temperature of
  * the board. net needs room for CP_COPPER_MIN_LOSSES or more losses. Its temperature
- * is not used. The board must not have losses, because they are those of the net.
- * All results are estimates. If one of the two parts has no result, the other has none. */
+ * is not used. A loss has the number of its layer. So both need the same number of
+ * copper layers, also if the net has no copper on some of them. The board must not have
+ * losses, because they are those of the net. All results are estimates. If one of the
+ * two parts has no result, the other has none. */
 void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard *board,
                    CpHeatJoule *answer);
 

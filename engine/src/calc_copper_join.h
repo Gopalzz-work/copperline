@@ -8,16 +8,19 @@
  * do not touch in the drawing. The flow then takes the first false join, and the
  * other squares of the same gap seem to have no error. */
 
-/* True if a hole touches no copper in its layers, or, for heat, not the board. */
-bool cp_join_has_bare_hole(const CpSheetWork *work, const CpSheetProblem *problem);
+/* The first pad or hole that touches no copper in its layers, or, for heat, not the
+ * board. The number of contacts if there is none. */
+uint32_t cp_join_find_bare(const CpSheetWork *work, const CpSheetProblem *problem);
 /* Find work->apart for a layer. slots has the nodes of CP_SHEET_WORST, whose network
  * is in work->net. Call it for each layer in order. For heat, the board fills each gap,
  * so work->apart stays 0. */
 void cp_join_compare(CpSheetWork *work, const CpSheetProblem *problem, uint32_t layer,
                      const uint32_t *slots);
 /* Divide the squares of false joins if their two sides have a different potential in
- * CP_SHEET_WORST. If that network has no solution, divide only those of contacts. */
+ * CP_SHEET_WORST, and, for loose, if only one side has a path to the ground there. If that
+ * network has no solution, divide only those of contacts. Such a square can also be the
+ * end of narrow copper that is open only in CP_SHEET_WORST. */
 void cp_join_divide(CpSheetWork *work, const CpSheetProblem *problem, bool bounded,
-                    uint32_t max_cells);
+                    bool loose, uint32_t max_cells);
 
 #endif

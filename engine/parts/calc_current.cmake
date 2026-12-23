@@ -9,6 +9,7 @@ copperline_part(calc_current
     engine/src/calc_copper_peak.c
     engine/src/calc_copper_shape.c
     engine/src/calc_copper_sheet.c
+    engine/src/calc_copper_thin.c
     engine/src/calc_copper_tree.c
     engine/src/calc_heat.c
 
@@ -41,6 +42,10 @@ copperline_part(calc_current
   PROGRAM copperline-calc-copper-slits-tests
     FILES
       engine/tests/test_calc_copper_slits.c
+      engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-thin-tests
+    FILES
+      engine/tests/test_calc_copper_thin.c
       engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-heat-tests
     FILES
@@ -76,6 +81,9 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_slits
     RUN copperline-calc-copper-slits-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_thin
+    RUN copperline-calc-copper-thin-tests
     TIMEOUT 60
   CASE unit_calc_heat
     RUN copperline-calc-heat-tests

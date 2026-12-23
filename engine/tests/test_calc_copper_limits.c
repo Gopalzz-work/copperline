@@ -57,6 +57,53 @@ static void test_long_track(void)
     }
 }
 
+/* Two equal holes on the two sides of the axis of a turned drawing: each one has half of the
+ * current. The squares are not symmetric to this axis. */
+static void test_equal_holes(void)
+{
+    static const double turns[4] = {0.0, 0.37, 0.74, 1.23};
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        const double low = 0.137 * (double)(i + 1U);
+        const double middle = low + 1.5;
+        clear_drawing(turns[i]);
+        add_shape(box(0U, 0.0, low, 7.0, low + 3.0));
+        add_shape(box(1U, 5.8, low, 12.0, low + 3.0));
+        add_pad(box(0U, 0.1, low + 0.1, 0.6, low + 2.9), 0U, 0U);
+        add_pad(box(1U, 11.4, low + 0.1, 11.9, low + 2.9), 1U, 1U);
+        add_hole(6.4, middle - 0.9, 0.2, 1U, exactly(25e-6));
+        add_hole(6.4, middle + 0.9, 0.2, 1U, exactly(25e-6));
+        add_terminal(0.0);
+        add_terminal(4.0);
+        CpCopperNet net = make_net(2U, i % 2U == 0U ? 0.2 : 0.02);
+        net.edge = exactly(10e-6);
+        net.window_nm = 200000;
+        net.max_cells = 12000U;
+        cp_copper_solve(&work, &net, &answer);
+        check((bool)(contains(&answer.hole_current, 2.0)
+                     && answer.hole_current.high < 1.05 * answer.hole_current.low),
+              "holes: two equal ones");
+    }
+}
+
+/* Each model that has the resistivity states how it depends on the temperature. */
+static void test_temperature_law(void)
+{
+    static const char law[] = "0.00393 for each K from 20 degC";
+    CpCopperTrace trace = {0};
+    CpCalcResult ohm;
+    cp_copper_trace(&ohm, &trace);
+    CpCopperNet net = {0};
+    for (int i = 0; i < 2; ++i) {
+        net.heats = (bool)(i == 1);
+        cp_copper_start(&net, &answer);
+        check((bool)(strstr(answer.drop[1].model->source, law) != NULL
+                     && strstr(answer.power.model->source, law) != NULL
+                     && strstr(answer.density.model->source, law) != NULL
+                     && strstr(answer.hole_density.model->source, law) != NULL
+                     && strstr(ohm.model->source, law) != NULL), "models: temperature");
+    }
+}
+
 /* A hole of 1 mm with 2 A, and one of 0.2 mm with 1 A. */
 static void test_hole_sizes(void)
 {
@@ -250,6 +297,8 @@ static void test_square_between_pads(void)
 int main(void)
 {
     test_long_track();
+    test_equal_holes();
+    test_temperature_law();
     test_hole_sizes();
     test_loss_room();
     test_reasons();

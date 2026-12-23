@@ -4,6 +4,7 @@
 #include "calc_copper_join.h"
 #include "calc_copper_mesh.h"
 #include "calc_copper_peak.h"
+#include "calc_copper_thin.h"
 
 /* The flow in one triangle. An outflow is over a short side: to corner 1, then to
  * corner 2. */
@@ -341,7 +342,7 @@ static void scan_layer(Scan *scan)
     if (scan->problem->board) {
         cp_mesh_heat(work, scan->problem, scan->layer, CP_SHEET_WORST);
     }
-    cp_peak_start(work, scan->layer);
+    cp_peak_start(work);
     for (uint32_t cell = 0U; cell < work->tree.count; ++cell) {
         if (!cp_tree_leaf(&work->tree, cell)) {
             continue;
@@ -357,6 +358,7 @@ static void scan_layer(Scan *scan)
     }
     if (!scan->problem->board) {
         cp_peak_find(work, scan->layer, &scan->result->density[scan->layer]);
+        cp_thin_find(work, scan->problem, scan->layer, &scan->result->density[scan->layer]);
     }
 }
 
@@ -449,7 +451,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
                       CpSheetResult *result, CpFlowSum *sum)
 {
     const CpFlowSum none = {0.0, 0.0, 0.0};
-    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false, false};
+    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false, false, 0.0};
     Scan scan = {work, problem, result, sum, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0,
                  {{0, 0}, 0, 0U, 0.0}, 0.0, {0U, 0U}};
     *sum = none;
@@ -463,6 +465,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
         work->error[i] = 0.0;
     }
+    cp_thin_start(work);
     for (uint32_t layer = 0U; layer < problem->layer_count; ++layer) {
         result->density[layer] = empty;
         step_layer(&scan, layer, CP_SHEET_BEST);

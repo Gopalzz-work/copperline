@@ -23,17 +23,12 @@ static const double closed_part = 0.5;
  * other edge of the copper has a higher one. At a pad it can be higher, but there
  * the squares are already smaller than the pad. */
 static const double steepest = 0.5;
-/* A lower part of the flow is only the rounding of the solution. */
-static const double rounding = 1e-6;
-/* The part of the highest density or flow that a square of thin copper has. */
-static const double thin_part = 0.5;
 
-void cp_peak_start(CpSheetWork *work, uint32_t layer)
+void cp_peak_start(CpSheetWork *work)
 {
     const CpSheetTile empty = {{0.0, 0.0}, {0.0, 0.0}};
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
         work->tiles[i] = empty;
-        work->thin[i] = (bool)(layer > 0U && work->thin[i]);
     }
 }
 
@@ -112,7 +107,6 @@ static void check_window(const CpSheetWork *work, int64_t x, int64_t y, CpSheetS
     if (fmax(best, worst) > (1.0 + margin) * spots->upper) {
         spots->upper = fmax(best, worst);
         spots->top = here;
-        spots->thin = (bool)(worst < rounding * best);
     }
     if (best + worst > spots->most) {
         spots->most = best + worst;
@@ -308,34 +302,6 @@ static bool is_known(const CpSheetWork *work, const CpSheetSpots *spots)
     return true;
 }
 
-/* The flow through a leaf that is only partly copper, or 0 if the worst solution has
- * flow in it. */
-static double lost_flow(const CpSheetWork *work, uint32_t leaf, uint32_t layer) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    const double *flow = work->tiles[leaf].flow;
-    if (!cp_tree_leaf(&work->tree, leaf) || flow[CP_SHEET_WORST] > rounding * flow[CP_SHEET_BEST]
-        || ((work->tree.cells[leaf].inside >> layer) & 1U) != 0U) {
-        return 0.0;
-    }
-    return flow[CP_SHEET_BEST] / (double)cp_tree_size(&work->tree, leaf);
-}
-
-/* Copper that is narrower than its squares has no flow in the worst solution, also if
- * only one square of a track is too large. So mark all of its squares: the ones with
- * a high density, and the larger ones, where the flow is wider. */
-static void mark_thin(CpSheetWork *work, uint32_t layer, const CpSheetSpots *spots)
-{
-    double most = 0.0;
-    for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        most = fmax(most, lost_flow(work, i, layer));
-    }
-    for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        const double flow = lost_flow(work, i, layer);
-        work->thin[i] = (bool)(work->thin[i] || (flow > 0.0 && (flow > thin_part * most
-            || mean_of(&work->tiles[i], CP_SHEET_BEST) > thin_part * spots->upper)));
-    }
-}
-
 void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
 {
     CpSheetSpots *spots = &work->spots[layer];
@@ -343,7 +309,6 @@ void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
     spots->count = 0U;
     spots->most = 0.0;
     spots->upper = 0.0;
-    spots->thin = false;
     if (spots->settled) {
         check_window(work, spots->top.x, spots->top.y, spots, peak);
         spots->most = 0.0;
@@ -355,9 +320,6 @@ void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
         return;
     }
     peak->layer = layer;
-    if (spots->thin) {
-        mark_thin(work, layer, spots);
-    }
     spots->moved = (bool)(!spots->settled || spots->most > (1.0 + margin) * last);
     if (spots->moved) {
         spots->at[0] = peak->at;
@@ -403,21 +365,8 @@ static void divide_place(CpSheetWork *work, const CpSheetProblem *problem, uint3
     }
 }
 
-void cp_peak_divide_thin(CpSheetWork *work, const CpSheetProblem *problem, uint32_t max_cells)
-{
-    CpTree *tree = &work->tree;
-    const uint32_t count = tree->count;
-    for (uint32_t i = 0U; i < count && tree->count < max_cells; ++i) {
-        if (work->thin[i] && cp_tree_size(tree, i) > problem->edge_nm) {
-            (void)cp_tree_split(tree, i);
-        }
-    }
-    cp_shape_classify(&work->shapes, &problem->drawing, tree, count, problem->edge_nm);
-}
-
 void cp_peak_divide(CpSheetWork *work, const CpSheetProblem *problem, uint32_t max_cells)
 {
-    cp_peak_divide_thin(work, problem, max_cells);
     for (uint32_t layer = 0U; layer < problem->layer_count; ++layer) {
         CpSheetSpots *spots = &work->spots[layer];
         if (spots->moved) {

@@ -21,8 +21,9 @@ static CpCopperNet draw_heater(double current)
     add_pad(box(0U, 59.5, 0.0, 60.0, 10.0), 0U, 1U);
     add_terminal(0.0);
     add_terminal(current);
-    CpCopperNet net = make_net(1U, 0.04);
+    CpCopperNet net = make_net(2U, 0.04);
     drawing.sheets[0].thickness = exactly(35e-6);
+    drawing.sheets[1].thickness = exactly(35e-6);
     net.window_nm = 500000;
     net.losses = patches;
     net.loss_capacity = (uint32_t)MAX_PATCHES;
@@ -91,6 +92,13 @@ static void test_joule_inputs(void)
                  && strcmp(joule.heat.peak.subject, "losses of the board") == 0),
           "joule: the board has losses");
     board.loss_count = 0U;
+    /* The losses of a net with one layer have no place in a board with two. */
+    net.sheet_count = 1U;
+    cp_heat_joule(&work, &net, &board, &joule);
+    check((bool)(joule_refused(CP_CALC_REASON_INVALID_INPUT)
+                 && strcmp(joule.heat.peak.subject, "layers of the net") == 0),
+          "joule: the layers of the net and of the board");
+    net.sheet_count = 2U;
     net.loss_capacity = 5U;
     cp_heat_joule(&work, &net, &board, &joule);
     check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: few places for the losses");

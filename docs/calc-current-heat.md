@@ -38,9 +38,10 @@ You must give these inputs, because a board file does not have them:
 The solver does not ignore an input that it cannot use. These inputs give NOT CHECKED:
 
 - a current for the reference terminal that is not minus the sum of the other currents: the sum of all currents must be 0, within 1e-6 of the sum of their sizes. If not, a load is missing,
-- a hole that touches no copper in its layers, also if it is only 10 um beside the copper. The solver compares the drawn shapes for this, with the edge tolerance,
+- a hole or a pad that touches no copper in its layers, also if it is only a little beside the copper. The solver compares the drawn shapes for this, with the edge tolerance,
 - for heat, a hole that does not touch the board, and a piece of copper that is fully beside the box around the board outline,
-- losses in the board that you give to `cp_heat_joule`: that function calculates the losses of one net itself.
+- losses in the board that you give to `cp_heat_joule`: that function calculates the losses of one net itself,
+- a net and a board with a different number of copper layers in `cp_heat_joule`: each loss has the number of its layer.
 
 The solver does not find copper that is drawn in a cut-out of the board. For heat, it calculates that copper as not present.
 
@@ -65,9 +66,11 @@ The density of an ideal sharp inner corner is infinite, so a limit for the densi
 
     density = integral of J^2 / integral of J
 
-The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again, until the squares there are not larger than 1/8 of the window. If the memory is full before the squares are small enough for the window, the density is NOT CHECKED. A layer whose density is below a quarter of the highest one does not need small squares.
+The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again. The goal is a size of 1/8 of the window or less. If the memory is full before that, a result needs two things: the squares in the window with the highest density are not larger than 1/2 of the window, and the squares at each other place that can have the highest density are not larger than the window. If not, the density is NOT CHECKED. A layer whose density is below a quarter of the highest one does not need small squares.
 
-The range goes from the highest lower value to the highest upper value of all windows and layers. The two values of a window come from the two networks. If a piece of copper is narrower than its squares, the second network has no current in it, and its lower value is 0. The solver then divides all squares of this piece. If they stay too large, the range is wide, but it still contains the density of this piece.
+The range goes from the highest lower value to the highest upper value of all windows and layers. The two values of a window come from the two networks.
+
+If a track is narrower than its squares, the second network has no current in it. If the net has a second, wide way, its power still has an upper limit. But the first network shows the track too wide, so the real density can be higher than both values. The solver finds such copper: it has current only in the first network, and there is no full copper beside the current. It divides these squares first. If they stay too large and have more than 1/10 of the highest density, the density is NOT CHECKED with the name "squares for narrow copper". The other results stay, because their limits do not need this track. This occurs if the memory is full, and always if the track is not wider than 2 times the edge tolerance. For a width of up to 5 times the edge tolerance, it can occur.
 
 - In a neck of 1.25 windows or longer, the result is the density of the neck. The width, the position and the angle of the neck do not matter. So use a window of at most 0.8 of the length of the shortest neck.
 - In a shorter neck, the result is lower than the density of the neck. For a neck with the length of the window, it can be up to 16 % lower, also with very small squares. For a neck of half the window, it is about half of the density of the neck or more.
@@ -84,6 +87,7 @@ The tests compare the density with values that do not come from this solver:
 | A neck of half the window, 1/5 of the window wide | 0.660 of the density in the neck, from finite differences |
 | Two necks of 1/10 and 1/8 of the window with wide copper between them, 1/20 of the window wide | 0.305 and 0.350 of the density in the necks, from finite differences |
 | A track with a square bend, for windows of 1/500, 1/10 and 3/10 of its width | 9.525, 2.596 and 1.807 times the density in the track, from a conformal map |
+| Tracks of 0.02 to 0.24 mm beside a wide way of the same net | The number of squares of the two ways |
 | Two slits with nearly the same depth in the edge of a track, 0.15 to 0.35 of the window wide | The formula for the end of a crack |
 | A track with a square bend and a neck behind it | The higher one of the two exact values |
 
@@ -105,7 +109,7 @@ The tests calculate each example with its printed input. Then they change one un
 | The same, four corners | 0.9952, 0.9939, 0.9991, 0.9966 V | 0.9958, 0.9945, 0.9992, 0.9970 V |
 | [ROHM](https://techweb.rohm.com/?p=5048): track of 3 mm x 50 mm x 35 um at 25 degC | 8.17 mohm | 8.16 mohm |
 | Ganssle and others, Embedded Hardware: Know It All (2008), appendix C, as quoted in the [specification](specs/2026-12-22-phase-2-pcb.md): track of 0.25 mm in 1 oz copper at 25 degC | 19 mohm for 1 cm | 19.5 mohm for 1 cm |
-| [Chalmers, 2025](https://odr.chalmers.se/bitstreams/feaba1a8-7ebe-425c-ac44-2707e5485e9a/download), table 4.11: current density of 2 A in tracks of 0.5, 0.9 and 1.3 mm x 35 um | 114, 63.5, 44 A/mm2 | 106 to 141, 59 to 76, 41 to 52 A/mm2 |
+| [Chalmers, 2025](https://odr.chalmers.se/bitstreams/feaba1a8-7ebe-425c-ac44-2707e5485e9a/download), table 4.11: current density of 2 A in tracks of 0.5, 0.9 and 1.3 mm x 35 um | 114, 63.5, 44 A/mm2 | 106 to 128, 61 to 77, 42 to 56 A/mm2 |
 | [TI SNVA419](https://www.ti.com/lit/pdf/snva419): 1 cm square of 1 oz copper | 71.4 K/W | 71.4 K/W |
 | The same: thermal via | 261 K/W | 261 K/W |
 | The same: 1 cm square of FR-4, 0.32 mm | 13.9 K/W | 13.9 K/W |

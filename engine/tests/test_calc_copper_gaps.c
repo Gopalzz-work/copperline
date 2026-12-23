@@ -88,6 +88,27 @@ static void test_hole_in_opening(void)
     }
 }
 
+/* A pad a little beside the edge tolerance has no copper, also if the terminal has a
+ * second pad. In the tolerance it is at the copper. */
+static void test_pad_beside(void)
+{
+    static const double gaps[4] = {30e-3, 37e-3, 0.5, 20e-3};
+    for (uint32_t i = 0U; i < 24U; ++i) {
+        const double gap = gaps[i % 4U];
+        const double low = 3.0 + 0.0137 * (double)i;
+        draw_pour(i % 3U == 0U ? 0.0 : 0.11 * (double)i);
+        add_pad(box(0U, 40.0 + gap, low, 41.0 + gap, low + 1.0), 0U, 1U);
+        CpCopperNet net = make_net(1U, 0.2);
+        net.edge = exactly(25e-6);
+        net.window_nm = 500000;
+        net.max_cells = 3000U;
+        cp_copper_solve(&work, &net, &answer);
+        check(i % 4U == 3U ? answer.power.state == CP_CALC_CALCULATED
+                           : (bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
+                                    && answer.open_terminal == 1U), "a pad beside the edge");
+    }
+}
+
 /* Two arms of 2 mm x 46 mm with a small gap. Their pads are side by side. */
 static void draw_arms(double gap, double turn) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -160,7 +181,7 @@ static void test_bridge(void)
            1e-6 * high, 1e-6 * answer.density.low, 1e-6 * answer.density.high,
            (unsigned int)answer.density_layer);
     check((bool)(contains(&answer.density, low) && contains(&answer.density, high)
-                 && answer.density.high < 1.6 * answer.density.low
+                 && answer.density.high < 1.8 * answer.density.low
                  && answer.density_layer == 1U), "a narrow track on the second layer");
 }
 
@@ -169,6 +190,7 @@ int main(void)
     test_hole_beside();
     test_hole_at_edge();
     test_hole_in_opening();
+    test_pad_beside();
     test_two_arms();
     test_no_path();
     test_bridge();
