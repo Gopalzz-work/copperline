@@ -540,9 +540,9 @@ cp_expect_error("${result}" "${out}" 2 invalid_input usage "no import kind")
 # Only roundtrip is not in the list, because it has its own usage error.
 cp_run_no_cli("${base}/empty" "${base}/cwd" help err result --help)
 cp_assert_eq("${result}" "0" "main help")
-string(REGEX MATCHALL "copperline (inspect|mcp|check [a-z]+|import [a-z]+) "
-  commands "${help}")
+string(REGEX MATCHALL "copperline [a-z]+( [a-z]+)? " commands "${help}")
 list(REMOVE_DUPLICATES commands)
+list(REMOVE_ITEM commands "copperline roundtrip ")
 list(LENGTH commands count)
 list(FIND commands "copperline import part " position)
 if(count LESS 7 OR position EQUAL -1)
