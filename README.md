@@ -31,6 +31,8 @@ To move a project to a newer installed KiCad, run `copperline upgrade <project>`
 
 The `relayout` command gives one existing sheet a new layout in a copy of the project: `copperline relayout <project> --sheet <file> --output <new-directory>`. It moves connected blocks and compares all connections, symbols and texts with the source before it publishes the copy. See [the layout change](docs/relayout-cli.md).
 
+The `lookup` and `preview` commands answer from the project files: the pins of a net, or the result of a new value or a new place before the edit. In the MCP server, a repeated request starts no KiCad process. A preview writes no file and is not a verification. See [fast lookups and previews](docs/native-previews.md) and the [benchmark](docs/benchmark.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.

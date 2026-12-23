@@ -115,6 +115,16 @@ sources=(
   engine/src/schem_cli.c
   engine/src/relayout_map.c
   engine/src/relayout_blocks.c
+  engine/src/toolchain_cache.c
+  engine/src/sheet_reuse.c
+  engine/src/relayout_select.c
+  engine/src/session.c
+  engine/src/native_lookup.c
+  engine/src/native_compare.c
+  engine/src/native_preview.c
+  engine/src/native_run.c
+  engine/src/native_report.c
+  engine/src/native_cli.c
   engine/src/relayout_groups.c
   engine/src/relayout_place.c
   engine/src/relayout_files.c

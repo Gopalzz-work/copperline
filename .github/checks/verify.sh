@@ -144,6 +144,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
   relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+  toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+  native_compare.c native_preview.c native_run.c native_report.c native_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -269,7 +271,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
-  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+  toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+  native_compare.c native_preview.c native_run.c native_report.c native_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -316,7 +320,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_real_check \
   installed_eval_real_kicad installed_upgrade_real_kicad \
   installed_schematic_real_numbers installed_schematic_real_detail \
-  unit_relayout installed_relayout installed_relayout_real_kicad)
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_native installed_session installed_native_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -359,7 +364,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
   schem_cli.c sexpr_walk.c \
-  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+  toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+  native_compare.c native_preview.c native_run.c native_report.c native_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

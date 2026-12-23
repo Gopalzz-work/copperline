@@ -220,6 +220,26 @@ This section records the additions of ticket #17. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
 - `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
 
+## Ticket #26 inventory and evidence
+
+This section records the additions of ticket #26. It does not claim approval.
+
+| Item | Inventory after ticket #26 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 149 | 124 of ticket #17, 15 of ticket #14 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
+| Headers | 92 | 83 of ticket #17, 6 of ticket #14 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
+| Owned static and coverage sources | 148 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
+- **Late results:** the session compares all files again after the result. If one differs, the report has no result.
+- **Separate proof:** `native_compare.c` compares the edited project with the project before the edit. The tests compare each warm report with the report of an empty session, and all nets of the benchmark project with the netlist of KiCad.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The program has about 1,650 MB of zero storage. The session keeps two project models and the bytes of the files. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB.
+- **OS calls:** the new sources contain no OS call.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one function that the session calls before the last comparison. The installed program does not have it.
+- **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static session and report objects.
+- Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

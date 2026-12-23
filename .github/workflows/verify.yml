@@ -148,7 +148,9 @@ jobs:
             sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
             schem_files.c schem_report.c schem_cli.c sexpr_walk.c \
             relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c \
-            relayout_report.c relayout_run.c relayout_cli.c; do
+            relayout_report.c relayout_run.c relayout_cli.c \
+            toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+            native_compare.c native_preview.c native_run.c native_report.c native_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -197,7 +199,8 @@ jobs:
             unit_project_tx unit_tx_faults installed_tx \
             unit_kicad_readers unit_sheet_merge \
             unit_upgrade installed_upgrade \
-            unit_relayout installed_relayout; do
+            unit_relayout installed_relayout \
+            installed_native installed_session; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -424,6 +427,19 @@ jobs:
             lscpu
           } > evidence/revisions.txt
           bun --no-install .github/checks/performance.mjs
+      - name: Install KiCad for the benchmark of the engine
+        if: matrix.check == 'performance'
+        run: bash .github/checks/kicad-linux.sh
+      - name: Check out the engine before this change
+        if: matrix.check == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: engine-baseline
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - name: Benchmark lookups and previews against full recomputation
+        if: matrix.check == 'performance'
+        run: bash .github/checks/engine-bench.sh engine-baseline
       - name: ngspice and OpenModelica reference circuits
         if: matrix.check == 'simulate'
         run: |

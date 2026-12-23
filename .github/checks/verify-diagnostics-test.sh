@@ -106,7 +106,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic_real_check \
   installed_eval_real_kicad installed_upgrade_real_kicad \
   installed_schematic_real_numbers installed_schematic_real_detail \
-  unit_relayout installed_relayout installed_relayout_real_kicad)
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_native installed_session installed_native_real_kicad)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -156,6 +157,8 @@ write_pass_logs() {
     sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
     schem_cli.c sexpr_walk.c \
     relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+    toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+    native_compare.c native_preview.c native_run.c native_report.c native_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \

@@ -53,6 +53,7 @@
 - Corrected the simple placement: no part is in the title block.
 - Added `copperline relayout <project> --sheet <file> --output <new-directory>`. It gives the blocks of one existing sheet new places in a copy of the project, and it changes only coordinates. Each heading keeps its group, equal channels get equal distances, and `--lock <uuid>` keeps a block at its place. The command compares nets, identifiers, fields and all other bytes before publication. [Issue #14](https://github.com/Gopalzz-work/copperline/issues/14).
 - Raised the largest coordinate of the sheet reader from 1 m to 1.25 m, so the complete A0 page can be read.
+- Added fast answers from the project files: `copperline lookup` gives the pins of a net, and `copperline preview` gives the result of a new value or of a new place for one block, without a change to a file. The MCP server has them as `lookup_net`, `preview_value` and `preview_block`, and it keeps the project in memory between these calls. Each call compares all bytes of the project and of the KiCad installation, not the time stamps, and it discards a result when a file changes during the call. External checks stay open. `relayout --block` gives a new place to one block only. A pinned [benchmark](docs/benchmark.md) compares the answers and the times with a full recomputation. [Issue #26](https://github.com/Gopalzz-work/copperline/issues/26).
 
 ### Changed
 
