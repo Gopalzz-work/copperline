@@ -2,7 +2,8 @@
 # Measure the stack of the production program with GCC and -O3, and check it
 # against the limits in docs/requirements.md: at most 16,384 bytes for one
 # function and less than 32,768 bytes for one call path. The report is
-# evidence/stack/stack.log.
+# evidence/stack/stack.log. The C library, calls through a pointer, the Windows
+# adapter and other compilers are not measured.
 # Usage: stack-use.sh [--self-test]
 set -euo pipefail
 
@@ -44,13 +45,17 @@ self_test() {
   echo "$use void odd(int n); void even(int n) { char a[8]; use(a); if (n > 0) odd(n - 1); } void odd(int n) { if (n > 0) even(n - 1); }" > "$work/cycle.c"
   echo "$use void any(int n) { char a[n]; use(a); }" > "$work/array.c"
   echo "int value;" > "$work/none.c"
-  echo "a 37000" > "$work/enough.txt"
+  sed 's/$/ void caller(void) { char d[9000]; use(d); a(); }/' "$work/path.c" > "$work/caller.c"
+  printf 'a 37000\n' > "$work/enough.txt"
+  printf 'a 37000\ncaller 46000\n' > "$work/both.txt"
   echo "a 36000" > "$work/less.txt"
   expect good 0 "2 functions, largest frame 90" ""
   expect frame 1 "wide has a frame of 17" ""
   expect path 1 "a path has 36" ""
   expect path 0 "known path" "$work/enough.txt"
   expect path 1 "a path has 36" "$work/less.txt"
+  expect caller 1 "a path has 45" "$work/enough.txt"
+  expect caller 0 "known path from caller" "$work/both.txt"
   expect good 0 "a is below the limit now" "$work/enough.txt"
   expect cycle 1 "calls itself" ""
   expect array 1 "any has an array without a fixed limit" ""

@@ -2,9 +2,10 @@
 #   awk -v frame=16384 -v path=32768 -v known=<file> -f stack-use.awk *.ci
 # A frame may have at most `frame` bytes, and a call path less than `path`
 # bytes. A function that calls itself, also through other functions, and an
-# array without a fixed limit are not permitted. Functions of the C library and
-# calls through a pointer are not in the sum. The exit status is 1 after a
-# finding, and 2 if there is nothing to check.
+# array without a fixed limit are not permitted. A line "name bytes" in the known
+# file permits the path from this function up to this size. Functions of the C
+# library and calls through a pointer are not in the sum. The exit status is 1
+# after a finding, and 2 if there is nothing to check.
 
 function field(line, name,    at, rest) {
   at = index(line, name ": \"")
@@ -26,8 +27,7 @@ function finding(text) {
   findings++
 }
 
-# The bytes of the deepest path from a function. below has the deepest path that
-# does not go through a function that is above the limit itself.
+# The bytes of the deepest path from a function.
 function depth(name,    list, count, i, down) {
   if (name in total) return total[name]
   if (name in active) {
@@ -36,13 +36,11 @@ function depth(name,    list, count, i, down) {
   }
   active[name] = 1
   worst[name] = 0
-  below[name] = 0
   count = split(calls[name], list, SUBSEP)
   for (i = 2; i <= count; i++) {
     down = depth(list[i])
-    if (down > worst[name]) worst[name] = down
-    if (down < path && down >= below[name]) {
-      below[name] = down
+    if (down > worst[name]) {
+      worst[name] = down
       next_call[name] = list[i]
     }
   }
@@ -94,13 +92,12 @@ END {
   for (name in bytes) {
     if (bytes[name] > most) { most = bytes[name]; widest = name }
     if (bytes[name] > frame) finding(short(name) " has a frame of " bytes[name] " bytes, the limit is " frame)
-    depth(name)
-    own = bytes[name] + below[name]
+    own = depth(name)
     if (own > deepest) { deepest = own; longest = name }
     if (own < path) continue
     if (short(name) in permitted && own <= permitted[short(name)]) {
       used[short(name)] = 1
-      print "stack-use: known path, " own " bytes: " route(name)
+      print "stack-use: known path from " short(name) ", " own " bytes"
     } else {
       finding("a path has " own " bytes, it must be less than " path ": " route(name))
     }
@@ -108,6 +105,7 @@ END {
   for (name in permitted) {
     if (!(name in used)) print "stack-use: note: " name " is below the limit now, remove it from the list"
   }
+  if (deepest >= path) print "stack-use: the deepest path: " route(longest)
   print "stack-use: " functions " functions, largest frame " most " (" short(widest) "), deepest path " deepest " (" short(longest) ")"
   exit findings > 0 ? 1 : 0
 }
