@@ -117,6 +117,7 @@ modes=(
   expectation
   sheet-marks
   sheet-merge
+  review-json
 )
 : > "$out/replay.log"
 mode_json=""

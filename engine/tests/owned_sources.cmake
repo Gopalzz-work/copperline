@@ -119,6 +119,13 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_report.c
+  engine/src/review_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

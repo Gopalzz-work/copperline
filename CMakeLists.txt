@@ -161,6 +161,15 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_report.c
+  engine/src/review_cli.c
+  # Temporary: the decision functions of ticket 25 replace this file.
+  engine/tests/decision_stub.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -486,7 +495,7 @@ if(BUILD_TESTING)
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
       snapshot_compare expectation preview project_tx sheet_merge
-      eval upgrade)
+      eval upgrade review)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -823,6 +832,7 @@ if(BUILD_TESTING)
   set_tests_properties(installed_upgrade PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
+  copperline_add_installed_case(installed_review case_review.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)

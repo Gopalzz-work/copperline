@@ -6,7 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet
- *   netlist-xml rules-json expectation sheet-marks sheet-merge
+ *   netlist-xml rules-json expectation sheet-marks sheet-merge review-json
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -22,6 +22,8 @@
  * them with themselves.
  * sheet-merge merges three sheets. The byte 0x1E is between two of them, and a
  * missing one is equal to the one before it.
+ * review-json calls the reader of a review file. An accepted file must have only
+ * inputs and earlier items that exist.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -45,6 +47,7 @@
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/requirements.h"
+#include "../src/review_internal.h"
 #include "../src/schem_plan.h"
 #include "../src/schem_run.h"
 #include "../src/sexpr.h"
@@ -91,6 +94,8 @@ static CpCompareWork fuzz_compare; // NOLINT(cppcoreguidelines-avoid-non-const-g
 static CpComparison fuzz_result; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMarks fuzz_marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReviewFile fuzz_review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
@@ -604,6 +609,51 @@ static void fuzz_sheet_merge(size_t len, unsigned *sink)
     }
 }
 
+/* True when the accepted file points only to things that exist. */
+static bool review_is_closed(void)
+{
+    bool good = (bool)(fuzz_review.input_count <= (size_t)CP_REVIEW_MAX_INPUTS
+        && fuzz_review.item_count < (size_t)CP_REVIEW_MAX_ITEMS);
+    for (size_t i = 0U; good && i < fuzz_review.item_count; ++i) {
+        const CpReviewItem *item = &fuzz_review.items[i];
+        for (size_t k = 0U; k < item->after_count; ++k) {
+            good = (bool)(good && item->after[k] < i);
+        }
+        for (size_t k = 0U; k < item->input_count; ++k) {
+            good = (bool)(good && item->inputs[k] < fuzz_review.input_count);
+        }
+        good = (bool)(good && item->input_count > 0U);
+    }
+    for (size_t i = 0U; good && i < fuzz_review_file.result_count; ++i) {
+        const CpReviewRow *result = &fuzz_review_file.results[i];
+        for (size_t k = 0U; k < result->use_count; ++k) {
+            good = (bool)(good
+                && result->uses[k].input < fuzz_review.input_count);
+        }
+        good = (bool)(good && result->use_count > 0U
+                      && result->has_measured == !result->claimed);
+    }
+    return good;
+}
+
+static void fuzz_review_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    char project[CP_NAME_CAP];
+    cp_error_clear(&error);
+    const bool good = cp_review_parse(fuzz_input, len, &fuzz_review,
+                                      &fuzz_review_file, &error);
+    const bool named = cp_review_parse_project(fuzz_input, len, project);
+    /* An accepted file has a name, and a refused file has a reason. */
+    if ((good && (!review_is_closed() || !named
+                  || !cp_text_is(project, fuzz_review_file.project)))
+        || (!good && error.reason[0] == '\0')) {
+        *sink = 0xFFFFFFFFU;
+        return;
+    }
+    *sink ^= (unsigned)good;
+}
+
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -620,7 +670,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
-        {"sheet-merge", fuzz_sheet_merge}};
+        {"sheet-merge", fuzz_sheet_merge},
+        {"review-json", fuzz_review_json}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);
