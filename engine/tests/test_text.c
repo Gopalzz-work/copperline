@@ -616,6 +616,95 @@ static int run_sexpr_semantics_tests(void)
     return failures;
 }
 
+static int parse_connections(const char *items, SheetParseResult *result,
+                             const char *label)
+{
+    ParsedChildSheet children[1];
+    ParsedPart parts[1];
+    ParsedLabel labels[1];
+    char text[2048];
+    CpText t;
+    cp_text_init(&t, text, sizeof text);
+    cp_text_add(&t, "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")");
+    cp_text_add(&t, items);
+    cp_text_add(&t, ")");
+    /* The parser must not add to values from an earlier call. */
+    fill_bytes(result, sizeof *result, 0xA5U);
+    result->version = 0U;
+    result->uuid[0] = '\0';
+    result->children = children;
+    result->child_count = 0U;
+    result->child_cap = 1U;
+    result->parts = parts;
+    result->part_count = 0U;
+    result->part_cap = 1U;
+    result->labels = labels;
+    result->label_count = 0U;
+    result->label_cap = 1U;
+    CpSexprStatus status = t.failed ? CP_SEXPR_LIMIT
+        : cp_sheet_parse(text, t.len, "/1", result);
+    return status == CP_SEXPR_OK ? 0 : fail_status(label, CP_SEXPR_OK, status);
+}
+
+/* Equal connections give one hash for each order and each number form. A
+ * changed position, identity, kind or count gives another one. */
+static int run_connection_tests(void)
+{
+    static const char *const same[] = {
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (stroke (width 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (diameter 0) (uuid \"b\"))",
+        "(junction (at 10.0 0.00) (diameter 1) (uuid \"b\"))"
+        "(wire (pts (xy 1.2700 -2.540) (xy 010 -0)) (uuid \"a\"))",
+        "(wire (pts (xy 1.27004 -2.54001) (xy 9.99996 0)) (uuid a))"
+        "(junction (at 10 0) (uuid b))"
+    };
+    static const char *const other[] = {
+        "",
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"a\"))",
+        "(wire (pts (xy 1.27 2.54) (xy 10 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.2701 -2.54) (xy 10 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"c\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(bus (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"a\"))"
+        "(no_connect (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"a\"))"
+        "(bus_entry (at 10 0) (size 2.54 2.54) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 1x 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 10000000000000000000 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))",
+        "(wire (pts (xy 1.27 -2.54) (xy 10 0)) (uuid \"a\"))"
+        "(junction (at 10 0) (uuid \"b\"))(junction (at 10 0) (uuid \"b\"))"
+    };
+    SheetParseResult first;
+    int failures = parse_connections(same[0], &first, "connections");
+    uint64_t hash = first.connection_hash;
+    failures += check_cond(first.connection_count == 2U, "connections",
+                           "item count differs");
+    for (size_t i = 1U; i < sizeof same / sizeof same[0]; ++i) {
+        SheetParseResult result;
+        failures += parse_connections(same[i], &result, same[i]);
+        failures += check_cond(result.connection_hash == hash
+            && result.connection_count == 2U, same[i], "equal items differ");
+    }
+    for (size_t i = 0U; i < sizeof other / sizeof other[0]; ++i) {
+        SheetParseResult result;
+        failures += parse_connections(other[i], &result, other[i]);
+        failures += check_cond(result.connection_hash != hash, other[i],
+                               "a changed item is not seen");
+    }
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") (wire (pts (xy 1 1)",
+        CP_SEXPR_MALFORMED, "connection without an end");
+    return failures;
+}
+
 static int check_power_result(const char *text, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
     ParsedChildSheet children[2];
@@ -773,6 +862,7 @@ int main(void)
     failures += run_json_key_tests();
     failures += run_json_duplicate_tests();
     failures += run_sexpr_semantics_tests();
+    failures += run_connection_tests();
     failures += run_power_semantics_test();
     failures += run_name_scan_tests();
 

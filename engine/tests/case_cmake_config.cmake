@@ -211,6 +211,37 @@ foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong loose)
   file(WRITE "${refuse}/${root_name}/keep.txt" "keep\n")
 endforeach()
 file(WRITE "${refuse}/cleanup-ok/remove.txt" "remove\n")
+# Git leaves read-only files in a repository. The cleanup removes them, and it
+# removes a link without a change to the target outside the root.
+set(outside "${refuse}/outside")
+foreach(file IN ITEMS "${refuse}/cleanup-ok/read-only.txt"
+    "${refuse}/cleanup-ok/nested/deeper/read-only.txt"
+    "${outside}/read-only.txt")
+  file(WRITE "${file}" "read-only\n")
+  if(WIN32)
+    file(TO_NATIVE_PATH "${file}" native)
+    execute_process(COMMAND "$ENV{SystemRoot}/System32/attrib.exe" +R
+        "${native}" RESULT_VARIABLE read_only_result)
+  else()
+    execute_process(COMMAND chmod 400 "${file}"
+      RESULT_VARIABLE read_only_result)
+  endif()
+  if(NOT read_only_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make a fixture file read-only: ${file}")
+  endif()
+endforeach()
+if(WIN32)
+  file(TO_NATIVE_PATH "${refuse}/cleanup-ok/nested/link" native_link)
+  file(TO_NATIVE_PATH "${outside}" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET)
+else()
+  file(CREATE_LINK "${outside}" "${refuse}/cleanup-ok/nested/link"
+    RESULT link_result SYMBOLIC)
+endif()
+if(NOT link_result STREQUAL "0")
+  message(FATAL_ERROR "Cannot make a link in the fixture root: ${link_result}")
+endif()
 if(WIN32)
   set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
   execute_process(COMMAND "${icacls_exe}" "${refuse}/loose" /grant
@@ -254,6 +285,86 @@ endforeach()
 cp_run("${CMAKE_COMMAND};-DROOT=${refuse}/cleanup-ok;-DBUILD_DIR=${multi_build};-P;${fixture_cleanup}")
 if(EXISTS "${refuse}/cleanup-ok")
   message(FATAL_ERROR "cleanup fixture did not remove a matching marked root")
+endif()
+if(NOT EXISTS "${outside}/read-only.txt")
+  message(FATAL_ERROR "cleanup fixture removed the target of a link")
+endif()
+if(WIN32)
+  file(TO_NATIVE_PATH "${outside}/read-only.txt" native)
+  set(attrib_exe "$ENV{SystemRoot}/System32/attrib.exe")
+  execute_process(COMMAND "${attrib_exe}" "${native}"
+    OUTPUT_VARIABLE outside_attributes)
+  if(NOT outside_attributes MATCHES "^[A-Z ]*R[A-Z ]* [A-Z]:")
+    message(FATAL_ERROR
+      "cleanup fixture changed the target of a link: ${outside_attributes}")
+  endif()
+  execute_process(COMMAND "${attrib_exe}" -R "${native}")
+endif()
+
+# A cleanup that cannot remove all files must report a failure. On Windows an
+# open file stops the deletion. On POSIX a directory without write permission
+# stops it, but not for root. An rm that fails covers the report for each user.
+set(stuck "${refuse}/cleanup-stuck")
+copperline_test_root_guard(create "${stuck}" "${multi_build}")
+file(MAKE_DIRECTORY "${stuck}/nested")
+file(WRITE "${stuck}/nested/keep.txt" "keep\n")
+function(cp_expect_cleanup_failure label cause)
+  execute_process(COMMAND ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result EQUAL 0)
+    message(FATAL_ERROR "${label}: the cleanup reported success: ${output}")
+  endif()
+  if(NOT EXISTS "${stuck}/nested/keep.txt")
+    message(FATAL_ERROR "${label}: the file was removed, so this proves nothing")
+  endif()
+  # CMake and PowerShell divide long lines.
+  string(REGEX REPLACE "[ \r\n]+" " " text "${output}${error}")
+  if(NOT text MATCHES "Test root guard remove failed"
+     OR NOT text MATCHES "${cause}")
+    message(FATAL_ERROR "${label}: another failure: ${output}${error}")
+  endif()
+endfunction()
+set(stuck_cleanup "${CMAKE_COMMAND}" "-DROOT=${stuck}"
+  "-DBUILD_DIR=${multi_build}" -P "${fixture_cleanup}")
+if(WIN32)
+  file(WRITE "${refuse}/hold.ps1" "
+$held = [System.IO.File]::Open('${stuck}/nested/keep.txt', 'Open', 'Read', 'None')
+& '${CMAKE_COMMAND}' '-DROOT=${stuck}' '-DBUILD_DIR=${multi_build}' -P '${fixture_cleanup}'
+$code = $LASTEXITCODE
+$held.Close()
+exit $code
+")
+  cp_expect_cleanup_failure("cleanup with an open file" "keep.txt"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${refuse}/hold.ps1")
+  # The failed cleanup can have removed the marker, so the guard refuses the
+  # rest of the root.
+  file(REMOVE_RECURSE "${stuck}")
+else()
+  set(failing_bin "${refuse}/failing-bin")
+  file(WRITE "${failing_bin}/rm"
+    "#!/bin/sh\necho 'rm: test failure' >&2\nexit 1\n")
+  file(CHMOD "${failing_bin}/rm" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  cp_expect_cleanup_failure("cleanup with a failing rm" "rm: test failure"
+    "${CMAKE_COMMAND}" -E env "PATH=${failing_bin}:$ENV{PATH}"
+    ${stuck_cleanup})
+  execute_process(COMMAND id -u OUTPUT_VARIABLE user_id
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(user_id STREQUAL "0")
+    message(STATUS "SKIP cleanup of a locked directory as root; hosted non-root jobs cover it")
+    copperline_test_root_guard(remove "${stuck}" "${multi_build}")
+    if(EXISTS "${stuck}")
+      message(FATAL_ERROR "The control cleanup did not remove the root")
+    endif()
+  else()
+    file(CHMOD "${stuck}/nested" PERMISSIONS OWNER_READ OWNER_EXECUTE)
+    cp_expect_cleanup_failure("cleanup of a locked directory" "nested"
+      ${stuck_cleanup})
+    file(CHMOD "${stuck}/nested" PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(REMOVE_RECURSE "${stuck}")
+  endif()
 endif()
 
 if(WIN32)

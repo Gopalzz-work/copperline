@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "ConnectivityLocal")(type "KiCad")(uri "${KIPRJMOD}/connectivity-local.kicad_sym")(options "")(descr "Original connectivity test symbols"))
+)

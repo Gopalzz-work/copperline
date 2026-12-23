@@ -84,3 +84,14 @@ _Avoid_: Evidence, approval
 
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
+
+**Circuit review**:
+The recorded statement of an engineer about one exact content of a reference circuit. A changed circuit has no review.
+_Avoid_: Signature
+
+**Local edit**:
+A change of one pin in one instance of a reference circuit. The circuit review does not cover it.
+
+**Reference binding**:
+The digests of one accepted check of a design with reference circuits. A later check uses it to name the items that need a new review.
+_Avoid_: Approval

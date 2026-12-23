@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements` and `check part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part`, `check stock`, `check reference` and `import part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -9,7 +9,7 @@ Use CMake 3.22 or later, Ninja, a C11 compiler and the supported KiCad 10.0.9 in
 ```sh
 cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build/engine
-ctest --test-dir build/engine --no-tests=error --output-on-failure
+ctest --test-dir build/engine -j 3 --no-tests=error --output-on-failure
 cmake --install build/engine --prefix install
 install/bin/copperline inspect fixtures/inspect-mini --part R1
 install/bin/copperline inspect --circuit-json fixtures/circuit-json/dual-follower.json
@@ -23,7 +23,13 @@ The requirements command reads structured requirements, reports questions by req
 
 The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. With `--open-symbols` it lists each stock symbol that no proof rules out. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
 
+The `check stock` command compares the quantities for a build with the stock in one saved provider response. It works offline and changes no file. Old, missing or ambiguous data gives `unknown`, never a pass. Live lookup is off and not verified. See [stock check](docs/stock-check.md).
+
+The `check reference` command checks the instances of a reviewed reference circuit: operating conditions, exact pins, calculated values and limits. After a change it names each item that needs a new review. See [reference circuits](docs/reference-circuits.md) for the files, the report and the limits.
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
+
+The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
@@ -35,14 +41,14 @@ From the repository root:
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-build/checker/c-cpp local --project .
+CTEST_PARALLEL_LEVEL=3 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. On a slow computer with KiCad, the tests can need more time one after the other. Then set `CTEST_PARALLEL_LEVEL=3` for the command. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. With KiCad installed, the tests need more time than that one after the other, so `CTEST_PARALLEL_LEVEL=3` is necessary. Each test has its own work directory, and the tests can run at the same time and in any order. In PowerShell, set `$env:CTEST_PARALLEL_LEVEL = 3` first. On Linux, the synthetic cases do not see an installed KiCad, so they do not start it in each command. A new case that `copperline_add_installed_case` registers gets this default from [test_helpers.cmake](engine/tests/test_helpers.cmake). A case that tests discovery calls `cp_show_host_kicad()`, and a case that needs the real KiCad uses `add_test`. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 
-The [workflow](.github/workflows/verify.yml) runs only on GitHub-hosted runners with read-only `contents: read` permissions and commit-SHA pinned actions. The `production` job checks the exact candidate revision on `ubuntu-24.04`: it installs pinned KiCad 10.0.9, builds and installs the production CLI outside the source and build trees, runs the named mandatory CTest cases including the scanner, Circuit JSON core, inspection report and installed `--circuit-json` cases, requires the revision-bound [production evidence gate](.github/checks/production-evidence.cmake), retains failure proofs and diagnostic artifacts. `Copperline required checks` depends on `portable`, `engine`, `windows`, `engineering` and `production`.
+The [workflow](.github/workflows/verify.yml) runs only on GitHub-hosted runners with read-only `contents: read` permissions and commit-SHA pinned actions. The `production` job checks the exact candidate revision on `ubuntu-24.04`: it installs pinned KiCad 10.0.9, builds and installs the production CLI outside the source and build trees, runs the named mandatory CTest cases including the scanner, Circuit JSON core, inspection report and installed `--circuit-json` cases, requires the revision-bound [production evidence gate](.github/checks/production-evidence.cmake), retains failure proofs and diagnostic artifacts. `Copperline required checks` depends on `portable`, `engine`, `windows`, `engineering`, `production` and `authoring`. The `authoring` job tests the [optional tscircuit adapter](docs/tscircuit-adapter.md), which the engine does not need.
 
 The `engine` job builds and tests the owned engine for Linux GCC and Clang and macOS Apple Clang in Debug and Release with warnings as errors. The `windows` job builds and tests the owned engine with MSVC in Debug and Release. The `engineering` matrix also runs owned-engine `engine-static` (Safety-critical clang-tidy and Cppcheck), `engine-sanitize` (ASan plus UBSan), `engine-tsan` (explicit not-applicable or TSan evidence), `engine-coverage` (reviewed [coverage baseline](engine/coverage-baseline.json) and line/branch thresholds), `engine-fuzz` (bounded AFL++ parser fuzzing) and `engine-qualify` (redistributable-fixture qualification comparison and K2 data-only profile evidence). The existing pinned [prototype fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) jobs remain additional regression checks; neither the prototype nor verifier self-tests substitute for production evidence. Keep the prototype branch separate.
 

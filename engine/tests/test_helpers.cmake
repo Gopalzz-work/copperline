@@ -66,6 +66,54 @@ function(cp_run workdir out_var err_var res_var)
   set(${res_var} "${result}" PARENT_SCOPE)
 endfunction()
 
+# --- The KiCad of the host -------------------------------------------------
+# On POSIX, discovery also reads fixed paths such as /usr/bin/kicad-cli. If
+# KiCad is installed, each command of a synthetic case then starts it two times,
+# although the case uses a stub. This needs most of the time of the suite and
+# makes the result depend on the host.
+#
+# The default for each case that copperline_add_installed_case registers: the
+# commands do not see the KiCad of the host. A new case needs no code for this.
+# A case that tests discovery calls cp_show_host_kicad(), so that the installed
+# KiCad stays one of the candidates. A case that is registered with add_test and
+# without HOST_KICAD_HIDER, such as a real KiCad case, always sees it.
+#
+# On Windows the ProgramFiles setting of each command has the same effect. On
+# macOS, and in sanitizer and coverage builds, the host stays visible: each case
+# must give the same result with and without an installed KiCad.
+if(NOT DEFINED CP_HOST_PRELOAD)
+  set(CP_HOST_PRELOAD "$ENV{LD_PRELOAD}")
+endif()
+
+function(cp_hide_host_kicad)
+  if("${HOST_KICAD_HIDER}" STREQUAL "")
+    return()
+  endif()
+  if(NOT EXISTS "${HOST_KICAD_HIDER}")
+    message(FATAL_ERROR "the test library is missing: ${HOST_KICAD_HIDER}")
+  endif()
+  # The loader divides the list at spaces and colons and has no escape.
+  if("${HOST_KICAD_HIDER}" MATCHES "[ :]")
+    message(STATUS "The KiCad of the host stays visible: ${HOST_KICAD_HIDER}")
+    return()
+  endif()
+  if(CP_HOST_PRELOAD STREQUAL "")
+    set(ENV{LD_PRELOAD} "${HOST_KICAD_HIDER}")
+  else()
+    set(ENV{LD_PRELOAD} "${HOST_KICAD_HIDER}:${CP_HOST_PRELOAD}")
+  endif()
+endfunction()
+
+function(cp_show_host_kicad)
+  if(CP_HOST_PRELOAD STREQUAL "")
+    unset(ENV{LD_PRELOAD})
+  else()
+    set(ENV{LD_PRELOAD} "${CP_HOST_PRELOAD}")
+  endif()
+endfunction()
+
+cp_hide_host_kicad()
+
 function(cp_make_empty directory)
   file(REMOVE_RECURSE "${directory}")
   file(MAKE_DIRECTORY "${directory}")

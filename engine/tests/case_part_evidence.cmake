@@ -616,7 +616,7 @@ cp_part_edit("${broken}/share/kicad/symbols/Copperline_Other.kicad_sym"
 expect_incomplete("duplicate symbol" duplicate_symbol)
 
 # An unavailable installation is not a miss. Discovery always reads the fixed
-# standard paths, so a test cannot hide a KiCad of the host. An explicit
+# standard paths, and not each build can hide a KiCad of the host. An explicit
 # KICAD_CLI that does not exist is unavailable on each host. The supported stub
 # on PATH stands for the KiCad of the host.
 cp_run("${base}/cwd" out err res
