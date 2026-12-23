@@ -52,11 +52,11 @@ enum {
     RULE_STEPS = 1000000
 };
 
-/* The largest minimum of a constraint type. A value that Copperline cannot
- * calculate counts as unknown. */
+/* The largest minimum of a constraint type, or INT64_MIN if no rule has it. A
+ * value that Copperline cannot calculate counts as unknown. */
 static int64_t largest_minimum(const CpRules *rules, const char *type, int64_t unknown)
 {
-    int64_t largest = -1;
+    int64_t largest = INT64_MIN;
     for (size_t i = 0U; i < rules->constraint_count; ++i) {
         const CpRuleConstraint *c = &rules->constraints[i];
         if (cp_text_is(type, cp_rules_type_name(c->type))) {
@@ -67,11 +67,16 @@ static int64_t largest_minimum(const CpRules *rules, const char *type, int64_t u
     return largest;
 }
 
+/* KiCad looks for the board edge only in the largest edge clearance. A rule for
+ * the silkscreen hides the limit of the board, and the copy that shows this
+ * limit has no edge rule. */
 bool cp_proof_silk_range(const CpRules *rules, const CpProofProject *project)
 {
     const int64_t silk = largest_minimum(rules, "silk_clearance", INT64_MAX);
-    return (bool)(silk / RULE_STEPS > project->edge
-                  && silk > largest_minimum(rules, "edge_clearance", -1));
+    const int64_t rule = largest_minimum(rules, "edge_clearance", INT64_MIN) / RULE_STEPS;
+    const int64_t edge = rule > project->edge ? rule : project->edge;
+    return (bool)(silk / RULE_STEPS > edge
+                  || project->silk > (silk == INT64_MIN ? edge : project->edge));
 }
 
 /* Mark the checks of one constraint type. */

@@ -28,6 +28,7 @@ typedef enum {
     NODE_PADSTACK,
     NODE_DRILL,
     NODE_TEXT_BOX,
+    NODE_TEXT,
     NODE_KEEPOUT,
     NODE_FOOTPRINTS
 } Node;
@@ -69,7 +70,8 @@ static Node find_node(const char *text, Span name)
                  {"pts", NODE_POINTS}, {"layers", NODE_LAYERS},
                  {"via", NODE_VIA}, {"padstack", NODE_PADSTACK},
                  {"drill", NODE_DRILL}, {"gr_text_box", NODE_TEXT_BOX},
-                 {"fp_text_box", NODE_TEXT_BOX}, {"keepout", NODE_KEEPOUT},
+                 {"fp_text_box", NODE_TEXT_BOX}, {"fp_text", NODE_TEXT},
+                 {"property", NODE_TEXT}, {"keepout", NODE_KEEPOUT},
                  {"footprints", NODE_FOOTPRINTS}};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (span_is(text, name, names[i].name)) {
@@ -249,7 +251,8 @@ static void count_courtyard(const Walk *w, Parts *parts, CpProofCopyFacts *facts
         facts->no_courtyard += parts->courtyard
             || token_is(w, 3U, "\"" CP_DRC_CANARY_NAME "\"") ? 0U : 1U;
         parts->courtyard = false;
-    } else if (w->node == NODE_LAYER && w->level == 4U && w->nodes[1] == NODE_FOOTPRINT) {
+    } else if (w->node == NODE_LAYER && w->level == 4U && w->nodes[1] == NODE_FOOTPRINT
+               && w->parent != NODE_TEXT && w->parent != NODE_TEXT_BOX) {
         parts->courtyard = (bool)(parts->courtyard
             || cp_rules_text_has(w->lexer.text + w->span.start, w->span.len, ".crtyd", 6U));
     }

@@ -865,7 +865,8 @@ static void test_rule_scope(void)
 }
 
 /* These rules have no limit that KiCad can hide, but KiCad does not use them. */
-/* KiCad does not use a maximum clearance or a minimum length without coupling. */
+/* KiCad does not use a maximum clearance or a minimum length without coupling.
+ * It compares a time with a delay that is usually 0. */
 static void test_unused_ends(void)
 {
     static const struct {
@@ -881,7 +882,10 @@ static void test_unused_ends(void)
         {"physical_hole_clearance (max 1mm)", false},
         {"diff_pair_uncoupled (min 1mm)", false}, {"diff_pair_uncoupled (max 1mm)", true},
         {"track_width (opt 1mm)", true}, {"track_width (max 1mm)", true},
-        {"annular_width (max 1mm)", true}, {"hole_size (min 1mm) (max 2mm)", true}};
+        {"annular_width (max 1mm)", true}, {"hole_size (min 1mm) (max 2mm)", true},
+        {"length (max 1mm)", true}, {"length (max 1ps)", false}, {"length (min 5fs)", false},
+        {"length (min 1mm) (max 9ps)", false}, {"skew (max 1mm)", true},
+        {"skew (max \"1 ps\")", false}, {"skew (max 1ps) (within_diff_pairs)", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint %s))\n",
                        cases[i].constraint);
@@ -1359,14 +1363,25 @@ static void test_silk_range(void)
         {"(constraint silk_clearance (min 2mm)) (constraint edge_clearance (min 1mm))", "", false},
         {"(constraint silk_clearance (min 1mm+1mm)) (constraint edge_clearance (min 9mm))", "",
          false},
-        {"(constraint edge_clearance (min 0.1mm))", "", true}};
+        {"(constraint edge_clearance (min 0.1mm))", "", true},
+        /* The limit of the board. A rule for the silkscreen hides it. */
+        {"", ",\"min_silk_clearance\":0.5", true}, {"", ",\"min_silk_clearance\":0.51", false},
+        {"", ",\"min_silk_clearance\":0.2,\"min_copper_edge_clearance\":0.01", false},
+        {"", ",\"min_silk_clearance\":0.2,\"min_copper_edge_clearance\":0.2", true},
+        {"(constraint edge_clearance (min 3mm))", ",\"min_silk_clearance\":2", true},
+        {"(constraint edge_clearance (min 1mm))", ",\"min_silk_clearance\":2", false},
+        {"(constraint silk_clearance (min 0.1mm)) (constraint edge_clearance (min 3mm))",
+         ",\"min_silk_clearance\":2", false},
+        {"(constraint silk_clearance (min -0.1mm)) (constraint edge_clearance (min 3mm))",
+         ",\"min_silk_clearance\":2", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         reset();
         const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
             "{\"rules\":{\"min_clearance\":0.1%s}}}}", cases[i].edge);
         check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
                                                &project, &error), cases[i].rules);
-        (void)snprintf(scratch, sizeof scratch, V "(rule a %s)\n", cases[i].rules);
+        (void)snprintf(scratch, sizeof scratch, V "(rule a %s)\n",
+                       cases[i].rules[0] == '\0' ? "(constraint disallow via)" : cases[i].rules);
         set_rules(scratch);
         judge_needs();
         check((problem(CP_PROOF_RULE_ORDER, "silk_clearance") == NULL) == cases[i].passed
@@ -1385,7 +1400,9 @@ static void test_not_examined(void)
         " (drill oval 1 2) (padstack (mode custom))) (pad \"4\" thru_hole circle (drill 1))"
         " (pad \"5\" smd rect (padstack (mode custom)) (drill (offset 1 0)))"
         " (fp_line (layer \"F.CrtYd\"))) (footprint \"" CP_DRC_CANARY_NAME "\" (at 0 0))"
-        " (footprint \"g\" (fp_line (layer \"F.Fab\")) (fp_text_box \"a\" (layer \"B.Cu\")))"
+        " (footprint \"g\" (fp_line (layer \"F.Fab\")) (fp_text user \"a\" (layer \"F.CrtYd\"))"
+        " (property \"b\" \"c\" (layer \"F.CrtYd\")) (fp_text_box \"d\" (layer \"F.CrtYd\"))"
+        " (fp_text_box \"a\" (layer \"B.Cu\")))"
         " (footprint \"h\" (fp_poly (layer \"B.CrtYd\"))) (gr_line (layer \"F.CrtYd\"))"
         " (gr_text_box \"F.Cu\" (layer \"F.SilkS\")) (gr_text_box \"a\" (layer \"F.Cu\" knockout))"
         " (zone (keepout (pads allowed) (footprints not_allowed)))"

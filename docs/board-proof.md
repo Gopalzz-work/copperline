@@ -135,7 +135,9 @@ KiCad does not use these limits at all, so Copperline reports `rule_order` for t
 - A `max` for `clearance`, `creepage`, `hole_clearance`, `edge_clearance`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `connection_width`, `physical_clearance` or `physical_hole_clearance`. The same is true for a rule of these types without a `min`.
 - A `min` for `diff_pair_uncoupled`, or a rule of this type without a `max`.
 
-KiCad looks for the board edge near the silkscreen only up to the largest `edge_clearance` of the rules and the board. Copperline reports `rule_order` for `silk_clearance` if a rule has a larger minimum. Give `edge_clearance` the same minimum, or measure this distance.
+KiCad looks for the board edge near the silkscreen only up to the largest edge clearance of the rules and the board. Copperline reports `rule_order` for `silk_clearance` if a rule or the board has a larger minimum for the silkscreen. If a rule for `silk_clearance` hides the minimum of the board, only the edge clearance of the board counts. Give the edge clearance of the board the same value.
+
+KiCad compares a limit in `ps` or `fs` with the delay of the net. This delay is 0 without a tuning profile, so a maximum has no effect. Copperline does not calculate the delay and reports `rule_order` for each limit with a time. Use a length in `mm`.
 
 Copperline does not read a condition with a backslash and takes it for one that uses all of these.
 
@@ -156,6 +158,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
 | A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
 | A dimension with a rule for `disallow text` or `disallow graphic` | `items_not_allowed` | Not reported |
+
+A custom rule does not turn on a check that has the severity `ignore` in the project. The check is then in the list `ignored`.
 
 Many boards have slots and footprints without a courtyard, so `unproven` does not change the verdict. KiCad ignores a missing courtyard by default. To examine all footprints, give `missing_courtyard` the severity `error` and add the courtyards.
 
@@ -217,7 +221,7 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 
 - The proof does not replace a check of the manufacturer's limits or a measurement of the filled copper.
 - Copperline does not change a rule condition, so a rule with a wrong name or value, which matches nothing, stays invisible.
-- The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects in KiCad. A clearance to copper or to the solder mask needs a custom rule.
+- The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects and for the board edge in KiCad. A clearance to copper or to the solder mask needs a custom rule.
 - The copied areas have no UUID of their own for a teardrop, so `objects` has `null` for it.
 - A board with two rules for `length`, `skew`, `via_count` or `diff_pair_uncoupled` cannot get `pass` yet, also if the rules are for different nets. Copperline cannot prove that no object matches both conditions.
 - A knockout text in a filled copper zone gives a false `hidden` violation of `shorting_items`, and a rule for `physical_clearance` that has only `A` in its condition can give a false one inside a zone. The cause is the copy of the filled area. The result is then `fail`, never a false `pass`.

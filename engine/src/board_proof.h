@@ -41,8 +41,10 @@ typedef struct {
      * does not do the check. */
     bool edge_off;
     bool silk_off;
-    /* The minimum clearance of copper to the board edge in nanometres. */
+    /* The minimum clearances of copper to the board edge and of the silkscreen
+     * in nanometres. */
     int64_t edge;
+    int64_t silk;
     CpRulesClasses classes;
 } CpProofProject;
 

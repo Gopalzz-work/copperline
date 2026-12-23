@@ -667,6 +667,33 @@ elseif(PART STREQUAL "not-examined")
       expect(silk-0.5 not_checked "rule_order|silk_clearance|||")
     endif()
   endforeach()
+  # The silkscreen clearance of the board settings.
+  foreach(edge 0.5 3)
+    make_project(silk-board-${edge} BOARD "${silk}" REPLACE "\"min_clearance\": 0.1"
+      "\"min_clearance\": 0.1, \"min_silk_clearance\": 3.0, \"min_copper_edge_clearance\": ${edge}"
+      "\"rule_severities\": {}" "\"rule_severities\": {\"silk_edge_clearance\": \"error\"}")
+    prove(silk-board-${edge})
+    if(edge EQUAL 3)
+      expect(silk-board-3 fail "violations|silk_edge_clearance|1||")
+    else()
+      expect(silk-board-0.5 not_checked "rule_order|silk_clearance|||")
+    endif()
+  endforeach()
+  # A length as a time. The net has no tuning profile, so its delay is 0.
+  foreach(length 1mm 1ps)
+    make_project(length-${length} RULES
+      "${rule_start}(rule \"length\" (condition \"A.NetName == 'A'\") (constraint length (max ${length})))\n")
+    prove(length-${length})
+    if(length STREQUAL "1mm")
+      get_problems("${json}" problems)
+      cp_assert_eq("${verdict}" "fail" "length-1mm (${problems})")
+      if(NOT problems MATCHES "violations\\|length_out_of_range\\|")
+        message(FATAL_ERROR "length-1mm: ${problems}")
+      endif()
+    else()
+      expect(length-1ps not_checked "rule_order|length|||")
+    endif()
+  endforeach()
 elseif(PART STREQUAL "project-limits")
   # L1: the net IN has the classes HV (1 mm) and Signal (0.2 mm). KiCad uses the
   # clearance of the class with the lower number, not the larger one.

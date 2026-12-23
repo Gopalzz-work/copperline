@@ -80,6 +80,13 @@ static bool wrong_end(const CpRuleConstraint *c)
                       && (minimum || !maximum)));
 }
 
+/* True if the limit is a time. KiCad compares it with the delay of the net, and
+ * this delay is 0 without a tuning profile. */
+static bool is_time(const CpRuleConstraint *c)
+{
+    return (bool)((c->min.known && c->min.time) || (c->max.known && c->max.time));
+}
+
 /* True if KiCad possibly uses the limit of another object, or does not use the
  * rule. */
 static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
@@ -89,7 +96,7 @@ static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
                   || (rule->second && cp_rules_type_is(c->type, CP_RULE_ONE_OBJECT))
                   || cp_rules_type_is(c->type, CP_RULE_NEVER)
                   || rule->mixed || c->unsafe_test
-                  || wrong_layer(rule, c->type) || wrong_end(c));
+                  || wrong_layer(rule, c->type) || wrong_end(c) || is_time(c));
 }
 
 void cp_rules_facts(const CpRules *rules, CpRulesFacts *facts)
