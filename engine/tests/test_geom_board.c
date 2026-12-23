@@ -346,6 +346,42 @@ static void test_unused_slots(void)
     gt_close();
 }
 
+/* An unplated pad keeps the copper of a via only when it has copper around its own hole.
+ * KiCad 10.0.9 compares the sizes of a circle and an oval in the middle of the hole, and for
+ * a circle only its width. */
+static void test_unused_unplated(void)
+{
+#define PAIR(place, pad, name) \
+        "(footprint a (layer F.Cu) (at 0 " place ")\n" \
+        "(pad 1 np_thru_hole " pad " (layers *.Cu) (net A)))\n" \
+        "(via (at 0.15 " place ".2) (size 1.2) (drill 0.4) (layers F.Cu B.Cu)\n" \
+        " (remove_unused_layers yes) (keep_end_layers no) (net A) (uuid " name "))\n"
+    static const char body[] =
+        PAIR("0", "circle (at 0 0) (size 1.4 1.4) (drill 1.39)", "ring")
+        PAIR("5", "circle (at 0 0) (size 1.4 1.4) (drill 1.4)", "no_ring")
+        PAIR("10", "circle (at 0 0) (size 1.4 1.4) (drill oval 1.5 0.5)", "wide_slot")
+        PAIR("15", "circle (at 0 0) (size 1.4 1.4) (drill oval 0.5 1.6)", "high_slot")
+        PAIR("20", "circle (at 0 0) (size 1.4 1.4) (drill 1.6 (offset 0.1 0))", "moved")
+        PAIR("25", "oval (at 0 0) (size 1 2) (drill oval 1 2)", "no_oval")
+        PAIR("30", "oval (at 0 0) (size 1.2 2) (drill oval 1 2)", "wide_oval")
+        PAIR("35", "oval (at 0 0) (size 1 2.2) (drill oval 1 2)", "high_oval")
+        PAIR("40", "rect (at 0 0) (size 1.4 1.4) (drill 1.6)", "corners");
+#undef PAIR
+    static const char *const expected[][2] = {
+        {"ring", "+---"}, {"no_ring", "----"}, {"wide_slot", "----"}, {"high_slot", "+---"},
+        {"moved", "+---"}, {"no_oval", "----"}, {"wide_oval", "+---"}, {"high_oval", "+---"},
+        {"corners", "+---"}
+    };
+    if (!gt_open(body)) {
+        gt_check(false, "open the board with unplated pads");
+        return;
+    }
+    for (size_t i = 0U; i < sizeof expected / sizeof expected[0]; ++i) {
+        check_layers(expected[i][0], expected[i][1]);
+    }
+    gt_close();
+}
+
 /* ---- Measurements on a board ------------------------------------------------ */
 
 /* A pour of 20 x 10 mm between two pads, with a slot from the lower and one from
@@ -615,6 +651,7 @@ int main(int argc, char **argv)
     test_unused_pairs();
     test_unused_drills();
     test_unused_slots();
+    test_unused_unplated();
     test_pour();
     test_links();
     test_ports();

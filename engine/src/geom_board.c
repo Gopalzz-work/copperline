@@ -480,7 +480,8 @@ static bool boxes_touch(CpBoardBox left, CpBoardBox right)
  *     with the size of the back drill on the layers of the back drill.
  *     Two pads of the same part do not count, and also not two pads that can both
  *     lose copper on some layers. A pad without a plated hole counts only for its
- *     first copper layer. Its touch can be on another layer.
+ *     first copper layer. Its touch can be on another layer. Without copper around
+ *     its hole it does not count.
  * Zones have their own list in the index, and graphic shapes do not count.
  *
  * range has the layers for which the pad or via counts. box has the copper and the
@@ -558,6 +559,22 @@ static CpBoardLayerSet first_layer(const CpBoardIndex *index, CpBoardLayerSet la
     return first;
 }
 
+/* KiCad connects nothing with an unplated pad without copper around its hole. It finds only
+ * a circle and an oval in the middle of the hole, and for a circle only the x direction. */
+static bool has_copper_around(const CpBoardIndex *index, const CpBoardPad *pad)
+{
+    bool around = true;
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpBoardCopper *copper = &index->copper[pad->first_copper + i];
+        const bool circle = (bool)(copper->outline == CP_BOARD_OUTLINE_CIRCLE);
+        const bool small = (bool)(copper->size.x <= pad->drill.x
+            && copper->center.x == pad->position.x && copper->center.y == pad->position.y);
+        around = around && !(small && (circle || (copper->outline == CP_BOARD_OUTLINE_OVAL
+                                                  && copper->size.y <= pad->drill.y)));
+    }
+    return around;
+}
+
 static bool ring_of(const CpBoardIndex *index, CpBoardRef ref, Ring *ring)
 {
     ring->ref = ref;
@@ -573,10 +590,11 @@ static bool ring_of(const CpBoardIndex *index, CpBoardRef ref, Ring *ring)
         ring->box = ring_box(index, via->first_copper, via->copper_count, ring);
         return true;
     }
-    if (ref.kind != CP_BOARD_KIND_PAD) {
+    const CpBoardPad *pad = ref.kind == CP_BOARD_KIND_PAD ? &index->pads[ref.index] : NULL;
+    if (pad == NULL
+        || (pad->type == CP_BOARD_PAD_NP_THRU_HOLE && !has_copper_around(index, pad))) {
         return false;
     }
-    const CpBoardPad *pad = &index->pads[ref.index];
     const bool plated = (bool)(pad->type == CP_BOARD_PAD_THRU_HOLE);
     const bool hole = (bool)(plated || pad->type == CP_BOARD_PAD_NP_THRU_HOLE);
     ring->layers = pad->layers;
