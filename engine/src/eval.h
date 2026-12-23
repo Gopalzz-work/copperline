@@ -16,7 +16,10 @@
 enum {
     CP_EVAL_MAX_SCOPES = 64,
     CP_EVAL_MAX_LINKS = 512,
-    CP_EVAL_MAX_BROKEN = 16
+    CP_EVAL_MAX_BROKEN = 16,
+    /* The classes in one list, and the changed classes. */
+    CP_EVAL_MAX_CLASSES = 64,
+    CP_EVAL_CLASS_NETS = 16
 };
 
 #define CP_EVAL_SUFFIX ".copperline-preview"
@@ -75,12 +78,56 @@ typedef struct {
 } CpEvalRevision;
 
 /* One change of the person that no item shows: a connection, or a value that a
- * setting of the project changed. It needs the decision "keep". */
+ * setting of the project changed. It needs the decision "keep". If the
+ * proposal replaces this value, id is that of its item, which needs a decision
+ * for one of the two sides. */
 typedef struct {
     char id[CP_MERGE_ID_CAP];
     size_t difference;
     bool kept;
+    bool replaced;
 } CpEvalLink;
+
+/* One class that nets of the result do not have although both changes together
+ * give it, or that they have although no change gives it. A decision about a
+ * statement can be the reason, and a person must then accept these nets.
+ * requested is true if only the proposal gave the class. */
+typedef struct {
+    char id[CP_MERGE_ID_CAP];
+    char name[CP_NAME_CAP];
+    bool missing;
+    bool requested;
+    bool kept;
+    /* The first nets of the merged snapshot. */
+    size_t nets[CP_EVAL_CLASS_NETS];
+    size_t net_count;
+} CpEvalClassChange;
+
+/* complete is false if there are too many classes. */
+typedef struct {
+    CpEvalClassChange items[CP_EVAL_MAX_CLASSES];
+    size_t count;
+    bool complete;
+} CpEvalClasses;
+
+/* One net of one revision, with one bit for each class of its list. */
+typedef struct {
+    /* The net continues one of the baseline that had the class. */
+    uint64_t inherited;
+    /* A pin that shows the net expects the class, or a change took it away.
+     * moved is the same as expected for a pin from another net. */
+    uint64_t expected;
+    uint64_t removed;
+    uint64_t moved;
+    /* The changes that have this net. */
+    uint64_t wrong;
+    /* The net continues a net of the baseline. */
+    bool home;
+} CpEvalClassNet;
+
+typedef struct {
+    CpEvalClassNet nets[CP_REV_COUNT][CP_SNAP_MAX_NETS];
+} CpEvalClassWork;
 
 /* What the result follows for one part: both changes together, or only one
  * side because of a decision of a person about this part. An open conflict
@@ -93,12 +140,13 @@ typedef enum {
 
 /* The net of one pin as a number that does not depend on names or on an order:
  * the sum of one hash for each pin of the net. name is the hash of the local
- * name of the net, and named is false if KiCad made this name from a pin. */
+ * name of the net, and named is false if KiCad made this name from a pin. at is
+ * the index of the pin in its snapshot. */
 typedef struct {
     uint64_t id;
     uint64_t net;
     uint64_t name;
-    uint64_t net_class;
+    size_t at;
     CpEvalPick pick;
     bool named;
     bool no_connect;
@@ -227,6 +275,10 @@ typedef struct {
     CpEvalLink links[CP_EVAL_MAX_LINKS];
     size_t link_count;
     CpEvalPinResult pin_result;
+    CpEvalClassWork class_work;
+    CpEvalClasses classes;
+    /* The classes are not correct, also if an open item hides the list. */
+    bool wrong_classes;
     char broken[CP_COMPARE_TEXT_CAP];
     char decided[CP_COMPARE_TEXT_CAP];
     bool person_connections;
@@ -237,8 +289,6 @@ typedef struct {
     size_t missing;
     /* For each item of effect: the request or a decision asks for it. */
     bool asked[CP_COMPARE_STORED];
-    /* For each item: it explains one lost class of a net. */
-    bool used_items[CP_MERGE_MAX_ITEMS];
     bool compared;
     bool findings_read;
     size_t open_decisions;
@@ -308,6 +358,8 @@ void cp_eval_pins(const CpSnapshot *snapshot, const uint64_t *keys,
                   CpEvalPinWork *work, CpEvalPins *out);
 /* The identity of one pin of a part with this key. */
 uint64_t cp_eval_pin_id(const CpSnapshot *snapshot, size_t pin, uint64_t key);
+/* The pin with this identity in one revision, or NULL. */
+const CpEvalPin *cp_eval_find_pin(const CpEvalPins *pins, uint64_t id);
 /* The order of the rows by the net in one revision and then in another.
  * CP_REV_COUNT is the expected net. The net of the baseline is the last key. */
 void cp_eval_sort_rows(CpEvalPinWork *work, CpEvalRevisionId first,
@@ -329,18 +381,29 @@ void cp_eval_pick(const CpEval *e, const CpSnapshot *snapshot,
                   CpEvalPick *picks);
 /* The side that the result follows for this item. */
 CpEvalPick cp_eval_pick_of(const CpMergeItem *item);
-/* True when a directive with another decision is about this class of a net, in
- * eval_class.c. */
-bool cp_eval_has_directive(const CpMergeList *items, const CpDifference *item,
-                           CpEvalPick pick);
-/* True when a directive that the person did not accept is the reason for this
- * lost class. Each directive explains one difference. */
-bool cp_eval_use_directive(CpEval *e, const CpDifference *item);
+/* Compare the classes of the merged nets with those that both changes give, in
+ * eval_class.c. rows has the result of cp_eval_check_pins. */
+void cp_eval_check_classes(const CpSnapshot *const sides[CP_REV_COUNT],
+                           const CpEvalPins pins[CP_REV_COUNT],
+                           const CpEvalPinWork *rows, CpEvalClassWork *work,
+                           CpEvalClasses *result);
+/* True when the person changed an object that can give a net a class. */
+bool cp_eval_has_directive(const CpMergeList *items);
 /* True for a difference of the connections. */
 bool cp_eval_is_link(CpDiffKind kind);
 /* True when an item shows this change of the person, or when the proposal has
  * the same change. */
 bool cp_eval_is_shown(const CpEval *e, const CpDifference *item);
+/* The proposal replaces a value that the person changed with a setting. Return
+ * the item of the proposal without a decision, or NULL. */
+const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
+                                            const CpDifference *item);
+/* The value of the proposal or of the result for a change of the person, or an
+ * empty text. */
+const char *cp_eval_value_in(const CpComparison *comparison,
+                             const CpDifference *item);
+/* True when an earlier link has the same decision. */
+bool cp_eval_is_repeated(const CpEval *e, size_t link);
 /* Count the differences of the result that nobody asked for, and the requested
  * ones that it does not have. */
 void cp_eval_judge(CpEval *e);

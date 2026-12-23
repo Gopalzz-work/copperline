@@ -147,19 +147,20 @@ static void link_id(const CpDifference *item, char out[CP_MERGE_ID_CAP])
     out[CP_MERGE_ID_CAP - 1] = '\0';
 }
 
-static bool decide_link(CpEval *e, CpEvalLink *link)
+/* These changes have only one decision. */
+static bool accept(CpEval *e, const char *id, bool *kept)
 {
     for (size_t i = 0U; i < e->choices.count; ++i) {
         CpMergeChoice *choice = &e->choices.items[i];
-        if (!cp_text_is(choice->id, link->id)) {
+        if (!cp_text_is(choice->id, id)) {
             continue;
         }
         choice->used = true;
-        link->kept = (bool)(choice->decision == CP_MERGE_KEEP);
-        if (!link->kept) {
+        *kept = (bool)(choice->decision == CP_MERGE_KEEP);
+        if (!*kept) {
             return cp_eval_refuse(e, CP_STATUS_INPUT, "invalid_decision",
                 "A change that no single statement shows has only the decision --keep.",
-                "To use the state of the proposal, restore it in KiCad and make a new preview.");
+                "To use another state, correct the project in KiCad and make a new preview.");
         }
     }
     return true;
@@ -183,9 +184,15 @@ static bool list_links(CpEval *e)
         CpEvalLink *link = &e->links[e->link_count];
         link->difference = i;
         link->kept = false;
-        link_id(item, link->id);
+        const CpMergeItem *other = cp_eval_find_replacement(e, item);
+        link->replaced = (bool)(other != NULL);
         e->link_count++;
-        if (!decide_link(e, link)) {
+        if (other != NULL) {
+            (void)cp_copy(link->id, sizeof link->id, other->id);
+            continue;
+        }
+        link_id(item, link->id);
+        if (!accept(e, link->id, &link->kept)) {
             return false;
         }
     }
@@ -255,6 +262,42 @@ static bool differs(const CpEvalPins *left, const CpEvalPins *right)
     return false;
 }
 
+static bool has_open_item(const CpEval *e)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        if (cp_merge_needs_decision(&e->items.items[i])
+            && e->items.items[i].decision == CP_MERGE_UNDECIDED) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The decision about an open item can still change the classes, so the list
+ * comes after the last one of these decisions. */
+static bool check_classes(CpEval *e)
+{
+    const CpSnapshot *sides[CP_REV_COUNT];
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        sides[i] = &side_of(e, (CpEvalRevisionId)i)->snapshot;
+    }
+    cp_eval_check_classes(sides, e->pins, &e->pin_work, &e->class_work,
+                          &e->classes);
+    e->wrong_classes = (bool)(e->classes.count > 0U || !e->classes.complete);
+    if (has_open_item(e)) {
+        e->classes.count = 0U;
+        e->classes.complete = true;
+        return true;
+    }
+    for (size_t i = 0U; i < e->classes.count; ++i) {
+        CpEvalClassChange *change = &e->classes.items[i];
+        if (!accept(e, change->id, &change->kept)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void check_connections(CpEval *e)
 {
     const CpEvalPinResult *r = &e->pin_result;
@@ -322,6 +365,9 @@ bool cp_eval_compare(CpEval *e)
             "Give a project with at least one part.");
     }
     check_connections(e);
+    if (e->mode == CP_EVAL_REGENERATE && !check_classes(e)) {
+        return false;
+    }
     cp_eval_judge(e);
     cp_compare_findings(&side_of(e, CP_REV_CURRENT)->snapshot,
                         &side_of(e, CP_REV_MERGED)->snapshot,

@@ -38,8 +38,13 @@ static void add_decisions(CpText *t, const CpEval *e)
         }
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
-        if (!e->links[i].kept) {
+        if (!e->links[i].kept && !cp_eval_is_repeated(e, i)) {
             cp_command_option(t, "--keep", e->links[i].id);
+        }
+    }
+    for (size_t i = 0U; i < e->classes.count; ++i) {
+        if (!e->classes.items[i].kept) {
+            cp_command_option(t, "--keep", e->classes.items[i].id);
         }
     }
 }

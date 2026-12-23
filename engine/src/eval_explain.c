@@ -206,6 +206,13 @@ static const CpDifference *find_same(const CpComparison *list,
     return NULL;
 }
 
+const char *cp_eval_value_in(const CpComparison *list, const CpDifference *d)
+{
+    const CpDifference *same = list == NULL || d == NULL || !can_use_settings(d)
+        ? NULL : find_same(list, d);
+    return same != NULL ? same->actual : "";
+}
+
 static bool has_same(const CpComparison *list, const CpDifference *item)
 {
     return (bool)(find_same(list, item) != NULL);
@@ -383,9 +390,7 @@ static bool has_statement(const CpEval *e, const Place *place)
 static bool is_decided(const CpEval *e, const CpDifference *d, CpEvalPick pick)
 {
     const Place place = place_of(e, d);
-    const bool settings = d->kind == CP_DIFF_NET_CLASS
-        ? !cp_eval_has_directive(&e->items, d, pick)
-        : can_use_settings(d) && !has_statement(e, &place);
+    const bool settings = can_use_settings(d) && !has_statement(e, &place);
     for (size_t i = 0U; i < e->items.count; ++i) {
         const CpMergeItem *item = &e->items.items[i];
         if (cp_eval_pick_of(item) == pick
@@ -413,16 +418,50 @@ static bool has_open_settings(const CpEval *e)
     return false;
 }
 
-/* An item shows a change if a person must decide about it, or if only the
- * person made it. Equal statements of both sides can give different values. */
+/* The result has another value than the person gave. */
+static bool is_replaced(const CpEval *e, const CpDifference *d)
+{
+    return (bool)(can_use_settings(d) && has_same(&e->effect, d));
+}
+
+const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
+                                            const CpDifference *d)
+{
+    if (e == NULL || d == NULL || !is_replaced(e, d)) {
+        return NULL;
+    }
+    const Place place = place_of(e, d);
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (item->source == CP_MERGE_PROPOSED
+            && item->decision == CP_MERGE_UNDECIDED
+            && !cp_text_is(item->object, "file") && explains(item, &place)) {
+            return item;
+        }
+    }
+    return NULL;
+}
+
+/* An item shows a change if a person decided or must decide about it, or if
+ * only the person made it. Equal statements of both sides can give different
+ * values. */
+static bool shows(const CpMergeItem *item, const Place *place)
+{
+    const bool own = (bool)(item->source == CP_MERGE_CURRENT
+                            && !cp_text_is(item->object, "file"));
+    return (bool)((own || cp_merge_needs_decision(item)
+                   || item->decision != CP_MERGE_UNDECIDED)
+                  && explains(item, place));
+}
+
 bool cp_eval_is_shown(const CpEval *e, const CpDifference *d)
 {
-    if (e == NULL || d == NULL) {
+    if (e == NULL || d == NULL || cp_eval_find_replacement(e, d) != NULL) {
         return false;
     }
     if (d->kind == CP_DIFF_NET_CLASS) {
         return (bool)(has_open_settings(e)
-                      && !cp_eval_has_directive(&e->items, d, CP_PICK_PROPOSED));
+                      && !cp_eval_has_directive(&e->items));
     }
     if (cp_eval_is_link(d->kind)) {
         return false;
@@ -434,17 +473,24 @@ bool cp_eval_is_shown(const CpEval *e, const CpDifference *d)
     }
     const Place place = place_of(e, d);
     for (size_t i = 0U; i < e->items.count; ++i) {
-        const CpMergeItem *item = &e->items.items[i];
-        const bool own = (bool)(item->source == CP_MERGE_CURRENT
-                                && !cp_text_is(item->object, "file"));
-        if ((own || cp_merge_needs_decision(item)) && explains(item, &place)) {
+        if (shows(&e->items.items[i], &place)) {
             return true;
         }
     }
     return false;
 }
 
-/* Names and classes of nets */
+bool cp_eval_is_repeated(const CpEval *e, size_t link)
+{
+    for (size_t i = 0U; e != NULL && i < link; ++i) {
+        if (cp_text_is(e->links[i].id, e->links[link].id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Names of nets */
 
 static uint64_t text_hash(const char *text)
 {
@@ -453,36 +499,14 @@ static uint64_t text_hash(const char *text)
     return hash;
 }
 
-/* The pin in one revision, or NULL. The pins are in the order of their
- * identity. */
-static const CpEvalPin *find_pin(const CpEvalPins *pins, uint64_t id)
+/* The name of the net of a pin. 0 is a missing pin. */
+static uint64_t label_of(const CpEval *e, CpEvalRevisionId id, uint64_t pin) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    size_t low = 0U;
-    size_t high = pins->count;
-    while (low < high) {
-        const size_t middle = low + (high - low) / 2U;
-        if (pins->pins[middle].id < id) {
-            low = middle + 1U;
-        } else {
-            high = middle;
-        }
-    }
-    return low < pins->count && pins->pins[low].id == id ? &pins->pins[low]
-                                                         : NULL;
+    const CpEvalPin *found = cp_eval_find_pin(&e->pins[id], pin);
+    return found != NULL ? found->name : 0U;
 }
 
-/* The name or the class of the net of a pin. 0 is a missing pin. */
-static uint64_t label_of(const CpEval *e, CpEvalRevisionId id, uint64_t pin, // NOLINT(bugprone-easily-swappable-parameters)
-                         CpDiffKind kind)
-{
-    const CpEvalPin *found = find_pin(&e->pins[id], pin);
-    if (found == NULL) {
-        return 0U;
-    }
-    return kind == CP_DIFF_NET_CLASS ? found->net_class : found->name;
-}
-
-/* The proposal changed the name or the class of the net of this pin. */
+/* The proposal changed the name of the net of this pin. */
 typedef struct {
     bool asked;
     /* The person did not change it, and the result does not have it. */
@@ -490,16 +514,16 @@ typedef struct {
     uint64_t wanted;
 } NetChange;
 
-static NetChange change_of(const CpEval *e, uint64_t pin, CpDiffKind kind)
+static NetChange change_of(const CpEval *e, uint64_t pin)
 {
-    const uint64_t before = label_of(e, CP_REV_BASELINE, pin, kind);
-    const uint64_t wanted = label_of(e, CP_REV_PROPOSED, pin, kind);
-    const uint64_t merged = label_of(e, CP_REV_MERGED, pin, kind);
+    const uint64_t before = label_of(e, CP_REV_BASELINE, pin);
+    const uint64_t wanted = label_of(e, CP_REV_PROPOSED, pin);
+    const uint64_t merged = label_of(e, CP_REV_MERGED, pin);
     const bool asked = (bool)(before != 0U && wanted != 0U
                               && before != wanted);
     const NetChange change = {asked, (bool)(asked && merged != 0U
         && merged != wanted
-        && label_of(e, CP_REV_CURRENT, pin, kind) == before), wanted};
+        && label_of(e, CP_REV_CURRENT, pin) == before), wanted};
     return change;
 }
 
@@ -509,14 +533,13 @@ static bool has_net_change(const CpEval *e, CpEvalRevisionId first,
                            const CpDifference *d, bool lost)
 {
     const CpSnapshot *s = snapshot_of(e, (size_t)first);
-    const uint64_t result = text_hash(d->kind == CP_DIFF_NET_CLASS
-        ? d->actual : local_name(d->actual));
+    const uint64_t result = text_hash(local_name(d->actual));
     for (size_t i = 0U; i < s->pin_count; ++i) {
         if (!cp_text_is(cp_snap_text(s, s->nets[s->pins[i].net].name),
                         d->subject)) {
             continue;
         }
-        const NetChange change = change_of(e, e->pins[first].ids[i], d->kind);
+        const NetChange change = change_of(e, e->pins[first].ids[i]);
         if (lost ? change.lost : change.asked && change.wanted == result) {
             return true;
         }
@@ -529,15 +552,19 @@ static bool has_net_change(const CpEval *e, CpEvalRevisionId first,
 typedef enum {
     /* The nets, which the comparison of the pins checks. */
     CHECK_PINS = 0,
-    CHECK_NETS = 1,
-    CHECK_LIST = 2
+    CHECK_NAMES = 1,
+    CHECK_LIST = 2,
+    /* The comparison of the classes checks them. */
+    CHECK_CLASSES = 3
 } CheckKind;
 
 static CheckKind check_of(const CpDifference *d)
 {
-    if (d->kind == CP_DIFF_NET_CLASS || d->kind == CP_DIFF_NET_NAME
-        || d->kind == CP_DIFF_NET_NAME_MOVED) {
-        return CHECK_NETS;
+    if (d->kind == CP_DIFF_NET_CLASS) {
+        return CHECK_CLASSES;
+    }
+    if (d->kind == CP_DIFF_NET_NAME || d->kind == CP_DIFF_NET_NAME_MOVED) {
+        return CHECK_NAMES;
     }
     return cp_diff_part(d->kind) == CP_PART_CONNECTIVITY
         && d->kind != CP_DIFF_PIN_DEFINITION ? CHECK_PINS : CHECK_LIST;
@@ -553,7 +580,9 @@ static bool is_asked(const CpEval *e, const CpDifference *d)
     switch (check_of(d)) {
     case CHECK_PINS:
         return (bool)(e->pin_result.wrong == 0U);
-    case CHECK_NETS:
+    case CHECK_CLASSES:
+        return (bool)!e->wrong_classes;
+    case CHECK_NAMES:
         return (bool)(has_net_change(e, CP_REV_CURRENT, d, false)
                       || is_decided(e, d, CP_PICK_PROPOSED));
     case CHECK_LIST:
@@ -579,15 +608,15 @@ static bool is_removed(const CpEval *e, const CpDifference *d)
 
 /* True when the result does not have this change of the proposal, and neither
  * the person nor a decision is the reason. */
-static bool is_missing(CpEval *e, const CpDifference *d)
+static bool is_missing(const CpEval *e, const CpDifference *d)
 {
     switch (check_of(d)) {
     case CHECK_PINS:
+    case CHECK_CLASSES:
         return false;
-    case CHECK_NETS:
+    case CHECK_NAMES:
         return (bool)(has_net_change(e, CP_REV_BASELINE, d, true)
-                      && !is_decided(e, d, CP_PICK_CURRENT)
-                      && !cp_eval_use_directive(e, d));
+                      && !is_decided(e, d, CP_PICK_CURRENT));
     case CHECK_LIST:
     default:
         return (bool)(!has_same(&e->effect, d) && !has_same(&e->human, d)
@@ -608,6 +637,23 @@ size_t cp_eval_omitted(const CpComparison *c)
     return c->blocking + c->review - stored;
 }
 
+/* A person can accept a class of a net only after a decision about a statement,
+ * which can be the reason. Without one, the merge is not correct. */
+static void judge_classes(CpEval *e)
+{
+    bool decided = false;
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        decided = (bool)(decided || cp_eval_pick_of(&e->items.items[i])
+                                        != CP_PICK_BOTH);
+    }
+    for (size_t i = 0U; i < e->classes.count && !decided; ++i) {
+        const bool requested = e->classes.items[i].requested;
+        e->missing += requested ? 1U : 0U;
+        e->incidental += requested ? 0U : 1U;
+    }
+    e->incidental += e->classes.complete ? 0U : 1U;
+}
+
 void cp_eval_judge(CpEval *e)
 {
     if (e == NULL) {
@@ -617,7 +663,8 @@ void cp_eval_judge(CpEval *e)
     for (size_t i = 0U; i < e->effect.stored; ++i) {
         const CpDifference *d = &e->effect.items[i];
         e->asked[i] = is_asked(e, d);
-        if (!e->asked[i] && d->level == CP_LEVEL_BLOCKING) {
+        if (!e->asked[i] && d->level == CP_LEVEL_BLOCKING
+            && (e->mode == CP_EVAL_EDIT || d->kind != CP_DIFF_NET_CLASS)) {
             e->incidental++;
         }
     }
@@ -627,7 +674,7 @@ void cp_eval_judge(CpEval *e)
         return;
     }
     e->missing = cp_eval_omitted(&e->requested) + e->pin_result.lost;
-    cp_zero_bytes(e->used_items, sizeof e->used_items);
+    judge_classes(e);
     for (size_t i = 0U; i < e->requested.stored; ++i) {
         const CpDifference *d = &e->requested.items[i];
         if (d->level == CP_LEVEL_BLOCKING && is_missing(e, d)) {

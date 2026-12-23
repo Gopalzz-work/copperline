@@ -44,7 +44,11 @@ void cp_eval_conclude(CpEval *e)
         return;
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
-        e->open_decisions += e->links[i].kept ? 0U : 1U;
+        e->open_decisions += e->links[i].kept || cp_eval_is_repeated(e, i)
+            ? 0U : 1U;
+    }
+    for (size_t i = 0U; i < e->classes.count; ++i) {
+        e->open_decisions += e->classes.items[i].kept ? 0U : 1U;
     }
     (void)cp_copy(e->block_reason, sizeof e->block_reason, find_block(e));
     if (e->block_reason[0] != '\0') {

@@ -1,108 +1,343 @@
 #include "eval.h"
 #include "text.h"
 
-/* The directives that give a net a class. A sheet does not show the net of a
- * directive. So one decision about a directive explains the class of one net,
- * and only if the directive has this class. */
+/* The classes of the nets in the merged project, compared with those that both
+ * changes together give. A sheet does not show the net of a directive, so the
+ * comparison uses only the netlists. */
 
-static size_t length_of(const char *text)
+/* One name in the class list of a net, for example "HV" in "HV,Default". */
+typedef struct {
+    const char *text;
+    size_t length;
+} Name;
+
+/* One pin and the class list of its net in each revision that has it. */
+typedef struct {
+    const CpEvalRow *row;
+    const char *lists[CP_REV_COUNT];
+    size_t nets[CP_REV_COUNT];
+} Place;
+
+static bool next_name(const char *list, size_t *at, Name *out)
 {
-    size_t length = 0U;
-    while (text[length] != '\0') {
-        length++;
+    out->text = &list[*at];
+    out->length = 0U;
+    while (out->text[out->length] != '\0' && out->text[out->length] != ',') {
+        out->length++;
     }
-    return length;
+    *at += out->length + (out->text[out->length] == ',' ? 1U : 0U);
+    return (bool)(out->length > 0U);
 }
 
-/* The place after the first occurrence, or NULL. */
-static const char *after(const char *text, const char *part) // NOLINT(bugprone-easily-swappable-parameters)
+static bool same_name(const Name *left, const Name *right)
 {
-    const size_t length = length_of(part);
-    for (size_t i = 0U; text[i] != '\0'; ++i) {
-        size_t k = 0U;
-        while (k < length && text[i + k] == part[k]) {
-            k++;
-        }
-        if (k == length) {
-            return &text[i + k];
-        }
+    size_t i = 0U;
+    while (i < left->length && i < right->length
+           && left->text[i] == right->text[i]) {
+        i++;
     }
-    return NULL;
+    return (bool)(i == left->length && i == right->length);
 }
 
-/* True when the list, for example "HV,Default", has the name that ends with a
- * quotation mark. */
-static bool lists_class(const char *list, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
+/* Each net has this class below its other ones, so it shows no change. */
+static bool is_default(const Name *name)
 {
-    size_t start = 0U;
-    for (size_t i = 0U; name[0] != '"'; ++i) {
-        if (list[i] != ',' && list[i] != '\0') {
-            continue;
-        }
-        size_t k = 0U;
-        while (start + k < i && name[k] == list[start + k]) {
-            k++;
-        }
-        if (start + k == i && name[k] == '"') {
-            return true;
-        }
-        if (list[i] == '\0') {
-            return false;
-        }
-        start = i + 1U;
-    }
-    return false;
+    static const Name other = {"Default", 7U};
+    return same_name(name, &other);
 }
 
-/* The class in the text of a field, or of a complete directive. A text that is
- * cut before the class has none. */
-static bool has_class(const CpMergeItem *item, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
-                      const char *list)
+static bool lists(const char *list, const Name *name)
 {
-    const char *name = after(text, item->attribute[0] == '\0'
-        ? "(property \"Netclass\" \"" : "\"");
-    return (bool)(name != NULL && lists_class(list, name));
-}
-
-/* Each label can have the field of a directive. */
-static bool is_directive(const CpMergeItem *item)
-{
-    return (bool)(cp_text_is(item->attribute, "Netclass")
-                  || (item->attribute[0] == '\0'
-                      && item->class_of == CP_MERGE_WIRING));
-}
-
-static bool is_about_class(const CpMergeItem *item, const CpDifference *d)
-{
-    return (bool)(is_directive(item)
-        && (has_class(item, item->baseline, d->expected)
-            || has_class(item, item->current, d->expected)
-            || has_class(item, item->current, d->actual)
-            || has_class(item, item->proposed, d->actual)));
-}
-
-bool cp_eval_has_directive(const CpMergeList *items, const CpDifference *d,
-                           CpEvalPick pick)
-{
-    for (size_t i = 0U; items != NULL && d != NULL && i < items->count; ++i) {
-        if (cp_eval_pick_of(&items->items[i]) != pick
-            && is_about_class(&items->items[i], d)) {
+    size_t at = 0U;
+    Name item;
+    while (next_name(list, &at, &item)) {
+        if (same_name(&item, name)) {
             return true;
         }
     }
     return false;
 }
 
-bool cp_eval_use_directive(CpEval *e, const CpDifference *d)
+/* The state of one revision. A side without the pin has no change. */
+static bool state_of(const Place *p, CpEvalRevisionId id, const Name *name)
 {
-    if (e == NULL || d == NULL || d->kind != CP_DIFF_NET_CLASS) {
+    if (p->lists[id] != NULL) {
+        return lists(p->lists[id], name);
+    }
+    return (bool)(id != CP_REV_BASELINE && p->lists[CP_REV_BASELINE] != NULL
+                  && lists(p->lists[CP_REV_BASELINE], name));
+}
+
+static bool is_expected(const Place *p, const Name *name)
+{
+    const bool current = state_of(p, CP_REV_CURRENT, name);
+    return current == state_of(p, CP_REV_BASELINE, name)
+        ? state_of(p, CP_REV_PROPOSED, name) : current;
+}
+
+/* A decided part can follow one side. */
+static bool is_allowed(const Place *p, const Name *name)
+{
+    return (bool)(is_expected(p, name)
+        || (p->row->pick == CP_PICK_CURRENT
+            && state_of(p, CP_REV_CURRENT, name))
+        || (p->row->pick == CP_PICK_PROPOSED
+            && state_of(p, CP_REV_PROPOSED, name)));
+}
+
+static const CpEvalClassNet *net_of(const Place *p, const CpEvalClassWork *w,
+                                    CpEvalRevisionId id)
+{
+    return &w->nets[id][p->nets[id]];
+}
+
+/* The position of the name in the list, or CP_EVAL_MAX_CLASSES. */
+static size_t bit_of(const char *list, const Name *name)
+{
+    size_t at = 0U;
+    Name item;
+    for (size_t bit = 0U; bit < (size_t)CP_EVAL_MAX_CLASSES
+         && next_name(list, &at, &item); ++bit) {
+        if (same_name(&item, name)) {
+            return bit;
+        }
+    }
+    return (size_t)CP_EVAL_MAX_CLASSES;
+}
+
+/* The pin has the class on this side only because the side joined its net with
+ * a net that already had the class. */
+static bool is_inherited(const Place *p, const CpEvalClassWork *w,
+                         CpEvalRevisionId side, const Name *name)
+{
+    if (p->lists[side] == NULL || state_of(p, CP_REV_BASELINE, name)) {
         return false;
     }
-    for (size_t i = 0U; i < e->items.count; ++i) {
-        const CpMergeItem *item = &e->items.items[i];
-        if (!e->used_items[i] && cp_eval_pick_of(item) == CP_PICK_CURRENT
-            && is_about_class(item, d)) {
-            e->used_items[i] = true;
+    const size_t bit = bit_of(p->lists[side], name);
+    return (bool)(bit < (size_t)CP_EVAL_MAX_CLASSES
+                  && (net_of(p, w, side)->inherited >> bit & 1U) != 0U);
+}
+
+/* True when the pin shows the class of the net of this side: the side did not
+ * put the pin on another net, or the side gave this class to a new net. */
+static bool shows_side(const Place *p, const CpEvalClassWork *w,
+                       CpEvalRevisionId side, const Name *name)
+{
+    if (p->lists[side] == NULL) {
+        return true;
+    }
+    const bool state = state_of(p, side, name);
+    if (!p->row->away[side]
+        && state == state_of(p, CP_REV_BASELINE, name)) {
+        return true;
+    }
+    const bool added = (bool)(state && p->row->pick == CP_PICK_BOTH
+                              && !net_of(p, w, side)->home);
+    return (bool)((p->row->home[side] || added)
+                  && !is_inherited(p, w, side, name));
+}
+
+static bool shows_net(const Place *p, const CpEvalClassWork *w,
+                      const Name *name)
+{
+    return (bool)(shows_side(p, w, CP_REV_CURRENT, name)
+                  && shows_side(p, w, CP_REV_PROPOSED, name));
+}
+
+static bool read_place(const CpSnapshot *const sides[CP_REV_COUNT],
+                       const CpEvalPins pins[CP_REV_COUNT],
+                       const CpEvalRow *row, Place *out)
+{
+    out->row = row;
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        const CpEvalPin *pin = cp_eval_find_pin(&pins[i], row->id);
+        const CpSnapshot *s = sides[i];
+        out->nets[i] = pin != NULL ? s->pins[pin->at].net : 0U;
+        out->lists[i] = pin != NULL
+            ? cp_snap_text(s, s->nets[out->nets[i]].net_class) : NULL;
+    }
+    return (bool)(out->lists[CP_REV_MERGED] != NULL);
+}
+
+/* The nets of the sides. */
+static void read_sides(const Place *p, CpEvalClassWork *w, CpEvalClasses *out)
+{
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        CpEvalClassNet *net = &w->nets[i][p->nets[i]];
+        size_t at = 0U;
+        size_t bit = 0U;
+        Name name;
+        while (p->lists[i] != NULL && next_name(p->lists[i], &at, &name)
+               && bit < (size_t)CP_EVAL_MAX_CLASSES) {
+            net->inherited |= p->row->home[i]
+                && state_of(p, CP_REV_BASELINE, &name)
+                ? (uint64_t)1U << bit : 0U;
+            bit++;
+        }
+        net->home = (bool)(net->home || p->row->home[i]);
+        out->complete = (bool)(out->complete
+                               && bit < (size_t)CP_EVAL_MAX_CLASSES);
+    }
+}
+
+/* What the pin expects from the merged net. */
+static void read_merged(const Place *p, CpEvalClassWork *w)
+{
+    CpEvalClassNet *net = &w->nets[CP_REV_MERGED][p->nets[CP_REV_MERGED]];
+    size_t at = 0U;
+    Name name;
+    for (size_t bit = 0U; bit < (size_t)CP_EVAL_MAX_CLASSES
+         && next_name(p->lists[CP_REV_MERGED], &at, &name); ++bit) {
+        const uint64_t mask = (uint64_t)1U << bit;
+        const bool shown = shows_net(p, w, &name);
+        if (is_allowed(p, &name)) {
+            net->expected |= shown ? mask : 0U;
+            net->moved |= shown ? 0U : mask;
+        } else if (shown && state_of(p, CP_REV_BASELINE, &name)) {
+            net->removed |= mask;
+        }
+    }
+}
+
+/* Add the net to the change of this class. */
+static void add_change(const CpEvalClassChange *change, size_t net,
+                       CpEvalClassWork *w, CpEvalClasses *out)
+{
+    size_t at = 0U;
+    while (at < out->count
+           && !(out->items[at].missing == change->missing
+                && cp_text_is(out->items[at].name, change->name))) {
+        at++;
+    }
+    if (at >= (size_t)CP_EVAL_MAX_CLASSES || change->name[0] == '\0') {
+        out->complete = false;
+        return;
+    }
+    if (at == out->count) {
+        out->items[at] = *change;
+        out->count++;
+    }
+    out->items[at].requested = (bool)(out->items[at].requested
+                                      || change->requested);
+    w->nets[CP_REV_MERGED][net].wrong |= (uint64_t)1U << at;
+}
+
+static CpEvalClassChange change_of(const Name *name, bool missing)
+{
+    CpEvalClassChange change;
+    cp_zero_bytes(&change, sizeof change);
+    change.missing = missing;
+    for (size_t i = 0U; i < name->length && name->length < sizeof change.name;
+         ++i) {
+        change.name[i] = name->text[i];
+    }
+    return change;
+}
+
+static void test_missing(const Place *p, const Name *name, CpEvalClassWork *w,
+                         CpEvalClasses *out)
+{
+    if (is_default(name) || lists(p->lists[CP_REV_MERGED], name)
+        || !is_expected(p, name) || !shows_net(p, w, name)) {
+        return;
+    }
+    CpEvalClassChange change = change_of(name, true);
+    change.requested = (bool)!state_of(p, CP_REV_CURRENT, name);
+    add_change(&change, p->nets[CP_REV_MERGED], w, out);
+}
+
+static void find_missing(const Place *p, CpEvalClassWork *w,
+                         CpEvalClasses *out)
+{
+    for (size_t i = 0U; i < (size_t)CP_REV_MERGED; ++i) {
+        size_t at = 0U;
+        Name name;
+        while (p->lists[i] != NULL && next_name(p->lists[i], &at, &name)) {
+            test_missing(p, &name, w, out);
+        }
+    }
+}
+
+static void find_extra(const Place *p, CpEvalClassWork *w, CpEvalClasses *out)
+{
+    const CpEvalClassNet *net = net_of(p, w, CP_REV_MERGED);
+    const uint64_t good = net->expected | (net->moved & ~net->removed);
+    size_t at = 0U;
+    Name name;
+    for (size_t bit = 0U; bit < (size_t)CP_EVAL_MAX_CLASSES
+         && next_name(p->lists[CP_REV_MERGED], &at, &name); ++bit) {
+        if (!is_default(&name) && (good >> bit & 1U) == 0U) {
+            const CpEvalClassChange change = change_of(&name, false);
+            add_change(&change, p->nets[CP_REV_MERGED], w, out);
+        }
+    }
+}
+
+/* Count the nets of one change and make its identity, which has each name. */
+static void list_nets(const CpSnapshot *s, const CpEvalClassWork *w,
+                      size_t index, CpEvalClassChange *change)
+{
+    char digest[CP_SHA256_CAP];
+    CpSha256 hash;
+    cp_sha256_init(&hash);
+    cp_sha256_line(&hash, change->missing ? "class missing" : "class extra");
+    cp_sha256_line(&hash, change->name);
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        if ((w->nets[CP_REV_MERGED][i].wrong >> index & 1U) == 0U) {
+            continue;
+        }
+        cp_sha256_line(&hash, cp_snap_text(s, s->nets[i].name));
+        if (change->net_count < (size_t)CP_EVAL_CLASS_NETS) {
+            change->nets[change->net_count] = i;
+        }
+        change->net_count++;
+    }
+    cp_sha256_final(&hash, digest);
+    for (size_t i = 0U; i + 1U < sizeof change->id; ++i) {
+        change->id[i] = digest[i];
+    }
+}
+
+void cp_eval_check_classes(const CpSnapshot *const sides[CP_REV_COUNT],
+                           const CpEvalPins pins[CP_REV_COUNT],
+                           const CpEvalPinWork *rows, CpEvalClassWork *w,
+                           CpEvalClasses *out)
+{
+    Place place;
+    if (sides == NULL || pins == NULL || rows == NULL || w == NULL
+        || out == NULL) {
+        return;
+    }
+    cp_zero_bytes(out, sizeof *out);
+    out->complete = true;
+    cp_zero_bytes(w, sizeof *w);
+    for (size_t i = 0U; i < rows->row_count; ++i) {
+        (void)read_place(sides, pins, &rows->rows[i], &place);
+        read_sides(&place, w, out);
+    }
+    for (size_t i = 0U; i < rows->row_count; ++i) {
+        if (read_place(sides, pins, &rows->rows[i], &place)) {
+            read_merged(&place, w);
+        }
+    }
+    for (size_t i = 0U; i < rows->row_count; ++i) {
+        if (read_place(sides, pins, &rows->rows[i], &place)) {
+            find_missing(&place, w, out);
+            find_extra(&place, w, out);
+        }
+    }
+    for (size_t i = 0U; i < out->count; ++i) {
+        list_nets(sides[CP_REV_MERGED], w, i, &out->items[i]);
+    }
+}
+
+bool cp_eval_has_directive(const CpMergeList *items)
+{
+    for (size_t i = 0U; items != NULL && i < items->count; ++i) {
+        const CpMergeItem *item = &items->items[i];
+        if (item->source != CP_MERGE_PROPOSED
+            && (item->class_of == CP_MERGE_WIRING
+                || cp_text_is(item->object, "rule_area"))) {
             return true;
         }
     }
