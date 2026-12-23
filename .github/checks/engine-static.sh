@@ -83,9 +83,45 @@ sources=(
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
+  engine/src/rail_math.c
+  engine/src/rail_model.c
+  engine/src/rail_join.c
+  engine/src/rail_load.c
+  engine/src/rail_inputs.c
+  engine/src/rail_eval.c
+  engine/src/rail_figures.c
+  engine/src/rail_budget.c
+  engine/src/rail_requirements.c
+  engine/src/rail_signal.c
+  engine/src/rail_order.c
+  engine/src/rail_text.c
+  engine/src/rail_report.c
+  engine/src/rail_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -95,6 +131,23 @@ sources=(
   engine/src/schem_source.c
   engine/src/schem_generate.c
   engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_arrange.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
+  engine/src/schem_layout_flow.c
+  engine/src/schem_layout_route.c
+  engine/src/schem_layout_side.c
+  engine/src/schem_layout_path.c
+  engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -106,6 +159,14 @@ sources=(
   engine/src/schem_files.c
   engine/src/schem_report.c
   engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
   engine/src/check_cli.c
   engine/src/check_report.c
@@ -129,6 +190,7 @@ sources=(
   engine/src/command_text.c
   engine/src/eval.c
   engine/src/eval_apply.c
+  engine/src/eval_class.c
   engine/src/eval_cli.c
   engine/src/eval_compare.c
   engine/src/eval_edit.c

@@ -258,6 +258,12 @@ bool cp_test_stage_env_identity_fail(const char *stage_path,
 typedef bool (*CpInterruptCheck)(void *context);
 void cp_platform_set_interrupt(CpInterruptCheck check, void *context);
 bool cp_platform_interrupted(void);
+/* POSIX: if a signal ends this process while a child runs, the adapter stops
+ * the child and calls cleanup one time before the process ends. It is a normal
+ * call and not a part of a signal handler. NULL removes it. */
+typedef void (*CpEndCleanup)(void *context);
+void cp_platform_set_cleanup(CpEndCleanup cleanup, void *context);
+void cp_platform_run_cleanup(void);
 
 typedef enum {
     CP_STREAM_DATA = 0,

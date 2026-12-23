@@ -1,5 +1,5 @@
 # Ticket #17 without KiCad: a preview of a change, and its apply. The stub gives
-# recorded answers of KiCad 10.0.8 for each revision of the project.
+# recorded answers of KiCad for each revision of the project.
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/eval")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
@@ -118,6 +118,17 @@ endforeach()
 copperline("help" 0 eval --help)
 cp_assert_match("${out}" "^Usage: copperline eval" "help")
 
+# The directory for temporary files is in one of the projects.
+file(COPY "${source}/project/" DESTINATION "${base}/before")
+file(COPY "${source}/project/" DESTINATION "${base}/new")
+foreach(directory IN ITEMS project before new)
+  refused_temporary("temporary files in ${directory}" "${base}/${directory}"
+    eval "${project}" --baseline "${base}/before" --proposed "${base}/new"
+    --scope all)
+endforeach()
+refused_temporary("temporary files at an apply" "${project}" eval "${project}"
+  --apply "${digest}")
+
 # The value of one part. Only its sheet changes.
 start()
 merged_value(22k)
@@ -197,8 +208,11 @@ cp_return_file("${library}")
 copperline("apply" 0 eval "${project}" --apply "${second}")
 cp_json_assert_eq("${out}" "applied" "apply" state)
 cp_json_assert_eq("${out}" "0001" "apply" checkpoint)
-cp_json_assert_eq("${out}" "copperline tx ${project} --checkpoint 0001"
-  "apply: undo" undo)
+# A short Windows path has "~", and the command then has the path in quotes.
+string(JSON undo GET "${out}" undo)
+string(REPLACE "\"${project}\"" "${project}" undo "${undo}")
+cp_assert_eq("${undo}" "copperline tx ${project} --checkpoint 0001"
+  "apply: undo")
 cp_schem_same_files("${project}" "${preview}/project" "apply")
 no_apply("apply again" 4 already_applied "${second}")
 
@@ -451,6 +465,22 @@ cp_json_assert_eq("${out}" "1" "new finding" findings new)
 cp_json_assert_eq("${out}" "1" "new finding: fixed" findings fixed)
 apply("new finding")
 
+# Another setting of the rules check can hide a finding. The answers of KiCad are
+# the same.
+foreach(setting IN ITEMS
+    "\"erc\": {\"rule_severities\": {\"pin_not_driven\": \"ignore\"}}"
+    "\"schematic\": {\"connection_grid_size\": 25.0}")
+  start()
+  file(READ "${base}/new/dual-follower.kicad_pro" text)
+  string(REPLACE "  \"schematic\": {},\n" "  ${setting},\n" text "${text}")
+  cp_write_text("${base}/new/dual-follower.kicad_pro" "${text}")
+  evaluate("setting of the rules" 3 needs_review ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "0" "setting of the rules" findings new)
+  cp_json_assert_eq("${out}" "rule_setting_changed" "setting of the rules"
+    findings items 0 kind)
+  cp_json_assert_eq("${out}" "0" "setting of the rules" design_changes count)
+endforeach()
+
 # KiCad fails.
 start()
 file(TOUCH "${base}/stub/bin/stub-erc-fail")
@@ -501,6 +531,65 @@ function(answer_of side)
   endwhile()
   cp_write_text("${base}/stub/bin/answers/${side}-netlist.xml" "${text}")
 endfunction()
+
+# The fitted state of a part. The statement can be there or not, and only this
+# statement of the sheet changes. The sheet has two places.
+function(set_fitted file from to)
+  file(READ "${file}" text)
+  string(FIND "${text}" "\"R301\"" at)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  string(FIND "${head}" "${from}" at REVERSE)
+  string(LENGTH "${from}" length)
+  string(SUBSTRING "${head}" 0 ${at} start)
+  math(EXPR at "${at} + ${length}")
+  string(SUBSTRING "${head}" ${at} -1 head)
+  cp_write_text("${file}" "${start}${to}${head}${tail}")
+endfunction()
+function(answer_fitted side)
+  file(READ "${source}/answers/netlist.xml" text)
+  string(REGEX REPLACE "(<comp ref=\"R[23]01\">\n      <value>10k</value>)"
+    "\\1\n      <property name=\"dnp\"/>" text "${text}")
+  cp_write_text("${base}/stub/bin/answers/${side}-netlist.xml" "${text}")
+endfunction()
+set(fit --edit-sheet bias.kicad_sch --edit-ref R301 --fitted)
+foreach(statement IN ITEMS "(dnp no)" "(dnp yes)" "")
+  start()
+  set(target "${project}/bias.kicad_sch")
+  if(statement STREQUAL "(dnp yes)")
+    set_fitted("${target}" "(dnp no)" "(dnp yes)")
+    answer_fitted(current)
+    set(state yes)
+    set(result "(dnp no)")
+  else()
+    if(statement STREQUAL "")
+      set_fitted("${target}" "\t\t(dnp no)\n" "")
+    endif()
+    answer_fitted(merged)
+    set(state no)
+    set(result "(dnp yes)")
+  endif()
+  evaluate("fitted ${state} '${statement}'" 0 ready_for_confirmation ${fit}
+    ${state})
+  cp_json_assert_eq("${out}" "fitted" "fitted" items 0 class)
+  cp_json_assert_eq("${out}" "2" "fitted" design_changes count)
+  cp_json_assert_eq("${out}" "fitted_changed" "fitted" design_changes items 0
+    kind)
+  file(READ "${target}" text)
+  file(READ "${preview}/project/bias.kicad_sch" changed)
+  if(statement STREQUAL "")
+    string(REPLACE "(dnp yes)" "" rest "${changed}")
+    string(REGEX REPLACE "[ \t\n]" "" rest "${rest}")
+    string(REGEX REPLACE "[ \t\n]" "" text "${text}")
+    cp_assert_eq("${rest}" "${text}" "fitted, new statement: other bytes")
+  else()
+    set_fitted("${target}" "${statement}" "${result}")
+    file(READ "${target}" text)
+    cp_assert_eq("${changed}" "${text}" "fitted: the sheet")
+  endif()
+endforeach()
+start()
+evaluate("fitted already" 0 no_change ${fit} yes)
 
 # --keep for each open item and each other change of the report.
 function(keep_all out_options)
@@ -696,6 +785,25 @@ endforeach()
 # The person can decide against it.
 set(flag_start "\t(netclass_flag \"\"\n\t\t(length 2.54)\n\t\t(shape round)\n\t\t(at 50.8 50.8 0)\n\t\t(uuid \"33333333-2222-4333-8444-555555555555\")\n\t\t(property \"Netclass\" \"")
 set(flag_end "\"\n\t\t\t(at 50.8 50.8 0)\n\t\t)\n\t)\n")
+function(class_change class result net out_id)
+  set(found "")
+  cp_json_length("${out}" count net_class_changes)
+  foreach(index RANGE ${count})
+    if(index LESS count)
+      string(JSON item GET "${out}" net_class_changes ${index})
+      string(JSON name GET "${item}" class)
+      string(JSON state GET "${item}" result)
+      string(JSON first GET "${item}" nets 0)
+      if("${name} ${state} ${first}" STREQUAL "${class} ${result} ${net}")
+        string(JSON found GET "${item}" id)
+      endif()
+    endif()
+  endforeach()
+  if(found STREQUAL "")
+    cp_fail("No change: ${class} ${result} ${net}\n${out}")
+  endif()
+  set(${out_id} "${found}" PARENT_SCOPE)
+endfunction()
 foreach(kind IN ITEMS directive field)
   start()
   propose(22k)
@@ -727,12 +835,111 @@ foreach(kind IN ITEMS directive field)
   endforeach()
   file(COPY_FILE "${base}/place.txt"
     "${base}/stub/bin/answers/merged-netlist.xml")
-  evaluate("class with a ${kind}, kept" 0 ready_for_confirmation ${from_plan}
+  # The sheet does not show the net of a directive, so the report names it.
+  evaluate("class with a ${kind}, kept" 3 needs_reconciliation ${from_plan}
     --scope ${bias} ${keep})
+  class_change(HV missing /BIAS_A accept)
+  evaluate("class with a ${kind}, accepted" 0 ready_for_confirmation
+    ${from_plan} --scope ${bias} ${keep} --keep "${accept}")
+  file(REMOVE_RECURSE "${preview}")
+  no_preview("class with a ${kind}, taken" 2 invalid_decision ${from_plan}
+    --scope ${bias} ${keep} --take "${accept}")
   # Without the decision, the same result does not have the request.
   evaluate("class with a ${kind}, lost" 3 blocked ${from_plan} --scope ${bias})
   cp_json_assert_eq("${out}" "requested_change_missing" "${kind}" blocked_by)
 endforeach()
+
+# A decision about one directive says nothing about the class of another net.
+function(add_directives directory)
+  foreach(pair IN ITEMS "HV=3" "LV=4")
+    string(REPLACE "=" ";" pair "${pair}")
+    list(GET pair 0 name)
+    list(GET pair 1 digit)
+    string(REPLACE "33333333-" "${digit}3333333-" flag
+      "${flag_start}${name}${flag_end}")
+    edit_first("${base}/${directory}/${bias}" "\t(symbol\n\t\t(lib_id"
+      "${flag}\t(symbol\n\t\t(lib_id")
+  endforeach()
+endfunction()
+set(other_from "name=\"/BIAS_B\" class=\"Default\"")
+set(other_to "name=\"/BIAS_B\" class=\"LV\"")
+function(find_directive class out_id)
+  cp_json_length("${out}" count items)
+  foreach(index RANGE ${count})
+    if(index LESS count)
+      string(JSON item GET "${out}" items ${index})
+      if(item MATCHES "Netclass" AND item MATCHES "${class}")
+        string(JSON id GET "${item}" id)
+        set(${out_id} "${id}" PARENT_SCOPE)
+      endif()
+    endif()
+  endforeach()
+endfunction()
+start()
+propose(22k)
+merged_value(22k proposed)
+add_directives(new)
+answer_of(proposed "${class_from}" "${class_to}" "${other_from}" "${other_to}")
+evaluate("two directives lost" 3 blocked ${from_plan} --scope ${bias})
+find_directive(HV high)
+find_directive(LV low)
+foreach(item IN ITEMS ${high} ${low})
+  evaluate("two directives, one decision" 3 needs_reconciliation ${from_plan}
+    --scope ${bias} --keep "${item}")
+  cp_json_assert_eq("${out}" "2" "directives" open_decisions)
+  class_change(HV missing /BIAS_A lost_high)
+  class_change(LV missing /BIAS_B lost_low)
+endforeach()
+evaluate("two directives, one class accepted" 3 needs_reconciliation
+  ${from_plan} --scope ${bias} --keep "${high}" --keep "${lost_high}")
+cp_json_assert_eq("${out}" "1" "directives" open_decisions)
+# The result has the class of the other directive.
+answer_of(merged "${other_from}" "${other_to}")
+evaluate("two directives, two decisions" 0 ready_for_confirmation ${from_plan}
+  --scope ${bias} --keep "${high}" --keep "${lost_high}")
+# The directives of the person.
+start()
+propose(22k)
+merged_value(22k proposed)
+add_directives(project)
+answer_of(current "${class_from}" "${class_to}" "${other_from}" "${other_to}")
+evaluate("two directives of the person" 3 blocked ${from_plan}
+  --scope ${bias})
+cp_json_assert_eq("${out}" "unexpected_change" "directives" blocked_by)
+find_directive(HV high)
+keep_all(keep)
+evaluate("two directives of the person, one taken" 3 needs_reconciliation
+  ${from_plan} --scope ${bias} --take "${high}" ${keep})
+cp_json_assert_eq("${out}" "2" "directives" open_decisions)
+class_change(HV missing /BIAS_A lost_high)
+class_change(LV missing /BIAS_B lost_low)
+
+# A directive is on another net in the result. The decision about the settings
+# says nothing about this.
+start()
+propose(22k)
+merged_value(22k proposed)
+foreach(side IN ITEMS baseline current proposed)
+  answer_of(${side} "${class_from}" "${class_to}")
+endforeach()
+answer_of(merged "name=\"/BIAS_B\" class=\"Default\""
+  "name=\"/BIAS_B\" class=\"HV\"")
+settings_conflict()
+evaluate("directive beside the settings" 3 needs_reconciliation ${from_plan}
+  --scope all)
+cp_json_assert_eq("${out}" "0" "directive beside the settings"
+  design_changes not_requested)
+string(JSON item GET "${out}" items 0 id)
+foreach(option IN ITEMS --keep --take)
+  evaluate("directive beside the settings ${option}" 3 needs_reconciliation
+    ${from_plan} --scope all ${option} "${item}")
+  class_change(HV missing /BIAS_A lost)
+  class_change(HV extra /BIAS_B added)
+endforeach()
+string(FIND "${out}" "\"requested\":false" at)
+if(at EQUAL -1)
+  cp_fail("directive beside the settings: each change is a requested one")
+endif()
 
 # The value of a part is a variable of the project settings, and the person
 # changed the variable. No statement of a sheet shows this change.
@@ -773,6 +980,129 @@ file(COPY_FILE "${base}/before/dual-follower.kicad_pro"
 evaluate("value of the settings lost" 3 blocked ${from_plan} --scope ${bias})
 cp_json_assert_eq("${out}" "unexpected_change" "settings" blocked_by)
 
+# The person changed the variable, and the proposal replaces the statement. The
+# item of the proposal needs a decision, and the report has the three values. The
+# sheet has two places, so two parts have this one item.
+start()
+propose(22k)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+merged_value(33k current)
+merged_value(22k proposed)
+evaluate("replaced variable" 3 needs_reconciliation ${from_plan}
+  --scope ${bias})
+cp_json_assert_eq("${out}" "1" "replaced variable" open_decisions)
+foreach(pair IN ITEMS "baseline=10k" "current=33k" "proposed=22k" "result=22k")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 value)
+  cp_json_assert_eq("${out}" "${value}" "replaced variable" other_changes 0
+    ${name})
+endforeach()
+string(JSON item GET "${out}" items 0 id)
+cp_json_assert_eq("${out}" "${item}" "replaced variable" other_changes 0 id)
+string(JSON next GET "${out}" next)
+if(NOT next MATCHES " --keep ${item}$")
+  cp_fail("replaced variable: ${next}")
+endif()
+evaluate("replaced variable, taken" 0 ready_for_confirmation ${from_plan}
+  --scope ${bias} --take "${item}")
+merged_value(33k)
+evaluate("replaced variable, kept" 0 no_change ${from_plan}
+  --scope ${bias} --keep "${item}")
+
+# The same with a field that the proposal removes or empties. The report must not
+# say that the result has the value of the person.
+function(answer_field side value)
+  file(READ "${source}/answers/netlist.xml" text)
+  if(value STREQUAL "removed")
+    set(field "")
+    set(property "")
+  else()
+    set(field "<field name=\"MPN\">${value}</field>")
+    set(property "<property name=\"MPN\" value=\"${value}\"/>")
+  endif()
+  foreach(reference IN ITEMS R201 R301)
+    string(FIND "${text}" "<comp ref=\"${reference}\">" at)
+    string(SUBSTRING "${text}" 0 ${at} head)
+    string(SUBSTRING "${text}" ${at} -1 tail)
+    string(FIND "${tail}" "</comp>" at)
+    string(SUBSTRING "${tail}" 0 ${at} part)
+    string(SUBSTRING "${tail}" ${at} -1 tail)
+    string(REPLACE "<field name=\"MPN\">CPT-R0603-10K</field>" "${field}"
+      part "${part}")
+    string(REPLACE "<property name=\"MPN\" value=\"CPT-R0603-10K\"/>"
+      "${property}" part "${part}")
+    set(text "${head}${part}${tail}")
+  endforeach()
+  cp_write_text("${base}/stub/bin/answers/${side}-netlist.xml" "${text}")
+endfunction()
+
+foreach(change IN ITEMS removed "")
+  set(label "field with the change '${change}'")
+  start()
+  file(READ "${base}/new/${bias}" text)
+  string(FIND "${text}" "\n\t\t(property \"MPN\"" at REVERSE)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  if(change STREQUAL "removed")
+    string(FIND "${tail}" "\n\t\t)" at)
+    math(EXPR at "${at} + 4")
+    string(SUBSTRING "${tail}" ${at} -1 tail)
+  else()
+    string(REPLACE "\"CPT-R0603-10K\"" "\"\"" tail "${tail}")
+  endif()
+  cp_write_text("${base}/new/${bias}" "${head}${tail}")
+  file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+  answer_field(current NEW-10K)
+  answer_field(proposed "${change}")
+  answer_field(merged "${change}")
+  evaluate("${label}" 3 needs_reconciliation ${from_plan} --scope ${bias})
+  cp_json_assert_eq("${out}" "1" "${label}" open_decisions)
+  cp_json_assert_eq("${out}" "NEW-10K" "${label}" other_changes 0 current)
+  foreach(name IN ITEMS proposed result)
+    if(change STREQUAL "removed")
+      cp_json_assert_type("${out}" NULL "${label}" other_changes 0 ${name})
+    else()
+      cp_json_assert_type("${out}" STRING "${label}" other_changes 0 ${name})
+      cp_json_assert_eq("${out}" "" "${label}" other_changes 0 ${name})
+    endif()
+  endforeach()
+  string(JSON item GET "${out}" items 0 id)
+  cp_json_assert_eq("${out}" "${item}" "${label}" other_changes 0 id)
+  evaluate("${label}, taken" 0 ready_for_confirmation ${from_plan}
+    --scope ${bias} --take "${item}")
+  answer_field(merged NEW-10K)
+  evaluate("${label}, kept" 0 no_change ${from_plan}
+    --scope ${bias} --keep "${item}")
+endforeach()
+
+# Both sides use the same new variable in a value, but their settings give it
+# different texts. The equal statements do not show this.
+foreach(sides IN ITEMS "project;new" "new")
+  start()
+  foreach(directory IN LISTS sides)
+    set_value("${base}/${directory}/${bias}" "\${RVAL}")
+  endforeach()
+  file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+  merged_value(22k proposed)
+  if(sides STREQUAL "new")
+    # The variable of the person was not in use before the proposal.
+    merged_value(33k)
+    evaluate("other variable" 3 blocked ${from_plan} --scope ${bias})
+    cp_json_assert_eq("${out}" "unexpected_change" "variable" blocked_by)
+    string(JSON item GET "${out}" items 0 id)
+    evaluate("other variable, taken" 3 blocked ${from_plan} --scope ${bias}
+      --take "${item}")
+  else()
+    merged_value(33k current)
+    cp_write_text("${base}/new/copperline-schematic.json" "{}\n")
+    evaluate("same variable" 3 needs_reconciliation ${from_plan}
+      --scope ${bias})
+    cp_json_assert_eq("${out}" "2" "same variable" open_decisions)
+    cp_json_assert_eq("${out}" "33k" "same variable" other_changes 0 current)
+  endif()
+endforeach()
+
 # A new resistor R5 in one revision.
 function(add_part directory digit)
   edit_first("${base}/${directory}/dual-follower.kicad_sch"
@@ -795,6 +1125,240 @@ cp_json_assert_match("${out}" "^The person and the proposal gave .*R5" "R5"
   error message)
 cp_json_assert_match("${out}" "Change the reference of this part" "R5" error
   recovery)
+
+# The proposal adds a part with a text that a setting of the person changes. The
+# part is not the one that the proposal asks for.
+foreach(kind IN ITEMS value field none)
+  start()
+  file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+  add_part(new 2)
+  answer_of(current)
+  foreach(side IN ITEMS proposed merged)
+    answer_part(${side} 2)
+    set(text 10k)
+    if(side STREQUAL "merged" AND NOT kind STREQUAL "none")
+      set(text 33k)
+    endif()
+    if(kind STREQUAL "value")
+      answer_of(${side} "<value>2k</value>" "<value>${text}</value>")
+    else()
+      answer_of(${side} "<value>2k</value>"
+        "<value>2k</value><fields><field name=\"Tol\">${text}</field></fields>")
+    endif()
+  endforeach()
+  if(kind STREQUAL "none")
+    evaluate("new part" 0 ready_for_confirmation ${from_plan} --scope all)
+  else()
+    evaluate("new part with another ${kind}" 3 blocked ${from_plan} --scope all)
+    cp_json_assert_eq("${out}" "unexpected_change" "new part" blocked_by)
+    string(JSON item GET "${out}" items 0 id)
+    evaluate("new part with another ${kind}, taken" 3 blocked ${from_plan}
+      --scope all --take "${item}")
+  endif()
+endforeach()
+
+# The proposal removes a part with a value from the settings, and also a wire
+# and another part. The next command keeps the first part and the wire.
+start()
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+foreach(directory IN ITEMS before project)
+  add_part(${directory} 3)
+  file(READ "${base}/${directory}/dual-follower.kicad_sch" text)
+  string(REPLACE "\"R5\"" "\"R6\"" text "${text}")
+  cp_write_text("${base}/${directory}/dual-follower.kicad_sch" "${text}")
+  add_part(${directory} 1)
+endforeach()
+answer_of(merged)
+foreach(side IN ITEMS baseline current)
+  answer_part(${side} 3)
+  answer_of(${side} "\"R5\"" "\"R6\"")
+  answer_part(${side} 1)
+endforeach()
+answer_of(current "<value>1k</value>" "<value>33k</value>")
+answer_of(proposed)
+file(READ "${base}/new/dual-follower.kicad_sch" text)
+string(FIND "${text}" "\n\t(wire\n" at)
+string(SUBSTRING "${text}" 0 ${at} head)
+string(SUBSTRING "${text}" ${at} -1 tail)
+string(FIND "${tail}" "\n\t)\n" at)
+math(EXPR at "${at} + 3")
+string(SUBSTRING "${tail}" ${at} -1 tail)
+cp_write_text("${base}/new/dual-follower.kicad_sch" "${head}${tail}")
+evaluate("removed part" 3 needs_reconciliation ${from_plan} --scope all)
+cp_json_assert_eq("${out}" "1" "removed part" open_decisions)
+cp_json_assert_type("${out}" NULL "removed part" other_changes 0 result)
+string(JSON next GET "${out}" next)
+string(REGEX MATCHALL "--keep" keeps "${next}")
+list(LENGTH keeps count)
+cp_assert_eq("${count}" "2" "removed part: next")
+string(REGEX REPLACE "^.* --scope all " "" keeps "${next}")
+string(REPLACE " " ";" keeps "${keeps}")
+answer_part(merged 1)
+answer_of(merged "<value>1k</value>" "<value>33k</value>")
+evaluate("removed part, kept" 0 ready_for_confirmation ${from_plan} --scope all
+  ${keeps})
+cp_json_assert_eq("${out}" "1" "removed part, kept" design_changes count)
+cp_json_assert_eq("${out}" "R6" "removed part, kept" design_changes items 0
+  subject)
+
+# One side adds a second place of a sheet, and the other side changes a value in
+# this sheet. The new part has this value too, but never a third one.
+function(cut text_name from to)
+  set(text "${${text_name}}")
+  string(FIND "${text}" "${from}" at)
+  if(at EQUAL -1)
+    cp_fail("nothing to cut: ${from}")
+  endif()
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  string(FIND "${tail}" "${to}" at)
+  string(LENGTH "${to}" length)
+  math(EXPR at "${at} + ${length}")
+  string(SUBSTRING "${tail}" ${at} -1 tail)
+  set(${text_name} "${head}${tail}" PARENT_SCOPE)
+endfunction()
+function(one_place directory side)
+  set(name "${base}/${directory}/dual-follower.kicad_sch")
+  file(READ "${name}" text)
+  cut(text "\t(sheet\n" "\n\t)\n")
+  cp_write_text("${name}" "${text}")
+  file(READ "${base}/${directory}/${bias}" text)
+  foreach(part IN ITEMS R302 R301)
+    cut(text "\t\t\t\t(path \"/9d9cc497-5188-5798-98a3-64cb51260943/50f72d94"
+      "\n\t\t\t\t)\n")
+  endforeach()
+  cp_write_text("${base}/${directory}/${bias}" "${text}")
+  answer_of(${side})
+  set(name "${base}/stub/bin/answers/${side}-netlist.xml")
+  file(READ "${name}" text)
+  cut(text "    <sheet number=\"3\"" "    </sheet>\n")
+  foreach(part IN ITEMS R301 R302)
+    cut(text "    <comp ref=\"${part}\">" "    </comp>\n")
+  endforeach()
+  string(REGEX REPLACE "      <node ref=\"R30[12]\"[^\n]*\n" "" text "${text}")
+  cp_write_text("${name}" "${text}")
+  file(READ "${source}/answers/rules.json" text)
+  cut(text ",\n        {\n            \"path\": \"/RIGHT/\"" "\n        }")
+  cp_write_text("${base}/stub/bin/answers/${side}-rules.json" "${text}")
+endfunction()
+function(answer_value side reference value)
+  answer_of(${side} "<comp ref=\"${reference}\">\n      <value>10k</value>"
+    "<comp ref=\"${reference}\">\n      <value>${value}</value>")
+endfunction()
+foreach(place_of IN ITEMS new project)
+  set(label "new place of ${place_of}")
+  start()
+  one_place(before baseline)
+  if(place_of STREQUAL "new")
+    one_place(project current)
+    set_value("${project}/${bias}" 33k)
+    answer_value(current R201 33k)
+    answer_of(proposed)
+  else()
+    one_place(new proposed)
+    propose(33k)
+    answer_value(proposed R201 33k)
+    answer_of(current)
+  endif()
+  answer_of(merged)
+  answer_value(merged R201 33k)
+  file(COPY_FILE "${base}/stub/bin/answers/merged-netlist.xml"
+    "${base}/one.xml")
+  answer_value(merged R301 47k)
+  evaluate("${label}, other value" 3 blocked ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "unexpected_change" "${label}" blocked_by)
+  file(COPY_FILE "${base}/one.xml"
+    "${base}/stub/bin/answers/merged-netlist.xml")
+  answer_value(merged R301 33k)
+  evaluate("${label}" 3 needs_reconciliation ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "0" "${label}" design_changes not_requested)
+  keep_all(keep)
+  evaluate("${label}, kept" 0 ready_for_confirmation ${from_plan} --scope all
+    ${keep})
+  # Two parts with one reference beside a new place. The report must also name
+  # a new part of the sheet as a possible cause.
+  add_part(project 1)
+  add_part(new 2)
+  answer_part(current 1)
+  answer_part(proposed 2)
+  no_preview("${label}, one reference" 3 duplicate_reference ${from_plan}
+    --scope all)
+  cp_json_assert_match("${out}" "added a place of this sheet.*R5" "${label}"
+    error message)
+  cp_json_assert_match("${out}" "Make the proposal again" "${label}" error
+    recovery)
+endforeach()
+# A connection that the person changed is not at the new place.
+start()
+one_place(before baseline)
+one_place(project current)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+answer_of(proposed)
+set(ground "      <node ref=\"R202\" pin=\"2\" pintype=\"passive\"/>\n")
+set(output "      <node ref=\"U1\" pin=\"1\" pintype=\"output\"/>\n")
+foreach(side IN ITEMS current merged)
+  answer_of(${side} "${ground}" " " "${output}" "${output}${ground}")
+endforeach()
+string(REPLACE "R202" "R302" ground "${ground}")
+answer_of(merged "${ground}" " " "${output}" "${output}${ground}")
+evaluate("new place and moved pin" 3 blocked ${from_plan} --scope all)
+cp_json_assert_eq("${out}" "connection_conflict" "new place" blocked_by)
+cp_json_assert_match("${out}" "make the proposal again from the current"
+  "new place" summary)
+
+# The proposal removes a place with a value from the settings. The next command
+# also keeps the references of this place.
+start()
+one_place(new proposed)
+file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+answer_of(baseline)
+answer_of(current)
+answer_value(current R201 33k)
+answer_value(current R301 33k)
+file(COPY_FILE "${base}/stub/bin/answers/proposed-netlist.xml"
+  "${base}/stub/bin/answers/merged-netlist.xml")
+file(COPY_FILE "${base}/stub/bin/answers/proposed-rules.json"
+  "${base}/stub/bin/answers/merged-rules.json")
+answer_value(merged R201 33k)
+evaluate("removed place" 3 needs_reconciliation ${from_plan} --scope all)
+string(JSON next GET "${out}" next)
+string(REGEX REPLACE "^.* --scope all " "" keeps "${next}")
+string(REPLACE " " ";" keeps "${keeps}")
+file(COPY_FILE "${base}/stub/bin/answers/current-netlist.xml"
+  "${base}/stub/bin/answers/merged-netlist.xml")
+file(REMOVE "${base}/stub/bin/answers/merged-rules.json")
+evaluate("removed place, kept" 0 no_change ${from_plan} --scope all ${keeps})
+
+# Each side changes only connections. The proposal removes the first pins of a
+# net, and the net has only a pin that the person put there. It is not clear if
+# somebody took the class away, so the person decides.
+start()
+propose(22k)
+merged_value(22k proposed)
+answer_of(baseline "${class_from}" "${class_to}")
+answer_of(current "${class_from}" "${class_to}")
+move_pin(current)
+foreach(side IN ITEMS current merged)
+  file(READ "${base}/stub/bin/answers/${side}-netlist.xml" text)
+  set(node "      <node ref=\"R302\" pin=\"2\" pintype=\"passive\"/>\n")
+  string(REPLACE "${node}" "" text "${text}")
+  string(REPLACE "      <node ref=\"R201\" pin=\"2\""
+    "${node}      <node ref=\"R201\" pin=\"2\"" text "${text}")
+  cp_write_text("${base}/stub/bin/answers/${side}-netlist.xml" "${text}")
+endforeach()
+foreach(side IN ITEMS proposed merged)
+  file(READ "${base}/stub/bin/answers/${side}-netlist.xml" text)
+  set(nodes "      <node ref=\"R201\" pin=\"2\" pintype=\"passive\"/>\n      <node ref=\"R202\" pin=\"1\" pintype=\"passive\"/>\n      <node ref=\"U1\" pin=\"3\" pinfunction=\"+_3\" pintype=\"input\"/>\n")
+  string(REPLACE "${nodes}" "" text "${text}")
+  string(REGEX REPLACE "    <net [^>]*>\n    </net>\n" "" text "${text}")
+  cp_write_text("${base}/stub/bin/answers/${side}-netlist.xml" "${text}")
+endforeach()
+evaluate("class of a net without its first pins" 3 needs_reconciliation
+  ${from_plan} --scope ${bias})
+class_change(HV missing /BIAS_A accept)
+keep_all(keep)
+evaluate("class of a net without its first pins, kept" 0
+  ready_for_confirmation ${from_plan} --scope ${bias} ${keep} --keep "${accept}")
 
 # The person adds a part to two nets, and the proposal moves a pin from one of
 # them to another net. The moved pin does not hold the added one.
@@ -824,6 +1388,28 @@ keep_all(keep)
 evaluate("added part and moved pin, kept" 0 ready_for_confirmation
   ${from_plan} --scope ${bias} ${keep})
 
+# The sheets and answers without the unit with the first UUID.
+function(without_unit directories answers)
+  file(READ "${source}/project/dual-follower.kicad_sch" text)
+  string(FIND "${text}" "49480d81-0193-58a2-9e05-8fd2ffe45412" at)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(FIND "${head}" "\n\t(symbol\n" at REVERSE)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  string(FIND "${tail}" "\n\t)\n" at)
+  math(EXPR at "${at} + 3")
+  string(SUBSTRING "${tail}" ${at} -1 tail)
+  foreach(directory IN LISTS directories)
+    cp_write_text("${base}/${directory}/dual-follower.kicad_sch"
+      "${head}${tail}")
+  endforeach()
+  foreach(answer IN LISTS answers)
+    answer_of(${answer} " 49480d81-0193-58a2-9e05-8fd2ffe45412" " "
+      "      <node ref=\"U1\" pin=\"4\" pinfunction=\"V-_4\" pintype=\"power_in\"/>\n" " "
+      "      <node ref=\"U1\" pin=\"8\" pinfunction=\"V+_8\" pintype=\"power_in\"/>\n" " ")
+  endforeach()
+endfunction()
+
 # One side adds a unit to a part, and its UUID is the first one. A connection of
 # the other side to this part must not be lost.
 function(join_output side)
@@ -845,24 +1431,7 @@ foreach(side IN ITEMS current proposed)
     # The sheet of the proposal is the baseline, so only the answers differ.
     set(good no_change)
   endif()
-  file(READ "${source}/project/dual-follower.kicad_sch" text)
-  string(FIND "${text}" "49480d81-0193-58a2-9e05-8fd2ffe45412" at)
-  string(SUBSTRING "${text}" 0 ${at} head)
-  string(FIND "${head}" "\n\t(symbol\n" at REVERSE)
-  string(SUBSTRING "${text}" 0 ${at} head)
-  string(SUBSTRING "${text}" ${at} -1 tail)
-  string(FIND "${tail}" "\n\t)\n" at)
-  math(EXPR at "${at} + 3")
-  string(SUBSTRING "${tail}" ${at} -1 tail)
-  foreach(directory IN LISTS small)
-    cp_write_text("${base}/${directory}/dual-follower.kicad_sch"
-      "${head}${tail}")
-  endforeach()
-  foreach(answer IN LISTS small_answers)
-    answer_of(${answer} " 49480d81-0193-58a2-9e05-8fd2ffe45412" " "
-      "      <node ref=\"U1\" pin=\"4\" pinfunction=\"V-_4\" pintype=\"power_in\"/>\n" " "
-      "      <node ref=\"U1\" pin=\"8\" pinfunction=\"V+_8\" pintype=\"power_in\"/>\n" " ")
-  endforeach()
+  without_unit("${small}" "${small_answers}")
   join_output(${side})
   evaluate("added unit, lost connection: ${side}" 3 blocked ${from_plan}
     --scope all)
@@ -874,6 +1443,82 @@ foreach(side IN ITEMS current proposed)
   join_output(merged)
   evaluate("added unit, both: ${side}" 0 ${good} ${from_plan} --scope all
     ${keep})
+endforeach()
+
+# KiCad reads the value of a part from its first unit, but each unit has the
+# statement. A decision about one unit is not enough. In the second pass, the
+# person also added the unit with the first UUID, and in the third one, the
+# proposal added it.
+foreach(added IN ITEMS none current proposed)
+  set(label "value of each unit, added ${added}")
+  start()
+  file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+  answer_of(current)
+  answer_of(merged)
+  answer_of(proposed "<value>LM358DR</value>" "<value>LM2904DR</value>")
+  if(added STREQUAL "current")
+    without_unit("before;new" "baseline;proposed")
+  elseif(added STREQUAL "proposed")
+    without_unit("before;project" "baseline;current")
+  endif()
+  file(READ "${base}/new/dual-follower.kicad_sch" text)
+  string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM2904DR\"" text
+    "${text}")
+  cp_write_text("${base}/new/dual-follower.kicad_sch" "${text}")
+  answer_of(current "<value>LM358DR</value>" "<value>LM358B</value>")
+  answer_of(merged "<value>LM358DR</value>" "<value>LM2904DR</value>")
+  evaluate("${label}" 3 needs_reconciliation ${from_plan} --scope all)
+  cp_json_length("${out}" count other_changes)
+  if(count LESS 2)
+    cp_fail("${label}: ${count} entries")
+  endif()
+  keep_all(keep)
+  list(SUBLIST keep 0 2 first)
+  answer_of(merged "<value>LM2904DR</value>" "<value>LM358B</value>")
+  evaluate("${label}, one unit" 3 needs_reconciliation ${from_plan} --scope all
+    ${first})
+  if(added STREQUAL "proposed")
+    evaluate("${label}, each unit" 0 ready_for_confirmation ${from_plan}
+      --scope all ${keep})
+  else()
+    evaluate("${label}, each unit" 0 no_change ${from_plan} --scope all ${keep})
+  endif()
+  # The units of one part cannot have different decisions.
+  list(GET keep -3 one)
+  list(GET keep -1 other)
+  no_preview("${label}, two decisions" 2 invalid_decision ${from_plan}
+    --scope all --keep "${one}" --take "${other}")
+  answer_of(merged "<value>LM358B</value>" "<value>LM2904DR</value>")
+  evaluate("${label}, one taken" 3 needs_reconciliation ${from_plan} --scope all
+    --take "${one}")
+  cp_json_assert_match("${out}" "--take ${one}.* --take ${other}" "${label}"
+    next)
+endforeach()
+foreach(side IN ITEMS both current)
+  start()
+  answer_of(current "<value>LM358DR</value>" "<value>LM358B</value>")
+  answer_of(merged "<value>LM358DR</value>" "<value>LM358B</value>")
+  file(READ "${source}/project/dual-follower.kicad_sch" sheet)
+  string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM358B\"" text
+    "${sheet}")
+  cp_write_text("${project}/dual-follower.kicad_sch" "${text}")
+  if(side STREQUAL "both")
+    answer_of(proposed "<value>LM358DR</value>" "<value>LM2904DR</value>")
+    string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM2904DR\"" text
+      "${sheet}")
+    cp_write_text("${base}/new/dual-follower.kicad_sch" "${text}")
+  else()
+    propose(22k)
+    merged_value(22k proposed)
+    answer_of(merged "<value>LM358DR</value>" "<value>LM358B</value>")
+  endif()
+  evaluate("unit values of ${side}" 3 needs_reconciliation ${from_plan}
+    --scope all)
+  keep_all(keep)
+  list(GET keep 1 one)
+  list(GET keep 3 other)
+  no_preview("unit values of ${side}, two decisions" 2 invalid_decision
+    ${from_plan} --scope all --keep "${one}" --take "${other}")
 endforeach()
 
 # A sheet can be in a directory with a name of a backup. It is a design file.

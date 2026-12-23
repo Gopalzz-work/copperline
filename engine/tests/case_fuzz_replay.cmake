@@ -41,9 +41,15 @@ set(modes
   klib-symbol
   klib-footprint
   mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
   schematic-plan
   schematic-manifest
   schematic-sheet
+  relayout-sheet
+  rail-model
   netlist-xml
   rules-json
   expectation
@@ -104,7 +110,10 @@ string(REPEAT "{" 1048600 oversized_json)
 file(WRITE "${base}/oversized.json" "${oversized_json}")
 foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
     requirements-json part-record klib-symbol klib-footprint mcp-message
-    schematic-plan schematic-manifest schematic-sheet netlist-xml
+    stock reference-design reference-binding
+    part-import
+    schematic-plan schematic-manifest schematic-sheet
+    relayout-sheet rail-model netlist-xml
     rules-json expectation sheet-marks sheet-merge
     review-json decision-json)
   set(work_dir "${base}/work-${oversized_mode}")
@@ -128,7 +137,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
   math(EXPR case_count "${case_count}+1")
 endforeach()
 
-if(NOT mode_count EQUAL 28 OR case_count LESS 20)
+if(NOT mode_count EQUAL 34 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()

@@ -61,6 +61,7 @@ typedef enum {
     CP_DIFF_EXCLUSION_REMOVED,
     CP_DIFF_RULE_IGNORED,
     CP_DIFF_RULE_ACTIVE,
+    CP_DIFF_RULE_SETTING,
     CP_DIFF_DRAWING_MISSING,
     CP_DIFF_DRAWING_EXTRA,
     CP_DIFF_DRAWING_CHANGED,
@@ -73,10 +74,14 @@ typedef enum {
     CP_DIFF_OBJECT_MOVED,
     CP_DIFF_OBJECT_TEXT,
     CP_DIFF_LINES,
+    CP_DIFF_OBJECT_FIELD,
+    CP_DIFF_OBJECT_STATE,
+    CP_DIFF_UNIT_STATE,
     CP_DIFF_FILE_FORMAT,
     CP_DIFF_FILE_CHANGED,
     CP_DIFF_FILE_MISSING,
     CP_DIFF_FILE_EXTRA,
+    CP_DIFF_FILE_UNCONFIRMED,
     CP_DIFF_KIND_COUNT
 } CpDiffKind;
 
@@ -153,6 +158,8 @@ typedef struct {
     size_t group_order[CP_SNAP_MAX_PINS];
     int left_net[CP_SNAP_MAX_NETS];
     int right_net[CP_SNAP_MAX_NETS];
+    bool left_automatic[CP_SNAP_MAX_NETS];
+    bool right_automatic[CP_SNAP_MAX_NETS];
     size_t left_names[CP_SNAP_MAX_NETS];
     size_t right_names[CP_SNAP_MAX_NETS];
     size_t left_list[CP_SNAP_MAX_FINDINGS];
@@ -180,8 +187,8 @@ CpDifference *cp_compare_add(CpComparison *comparison, CpDiffKind kind,
 /* Compare the sheets, components, fields, fitted states and connected pins. */
 void cp_compare_design(const CpSnapshot *expected, const CpSnapshot *actual,
                        CpCompareWork *work, CpComparison *comparison);
-/* Compare the findings and the ignored rules by identity. The items of each
- * finding are put into a fixed order first. */
+/* Compare the findings, the ignored rules and the settings by identity. The
+ * items of each finding are put into a fixed order first. */
 void cp_compare_findings(CpSnapshot *expected, CpSnapshot *actual,
                          CpCompareWork *work, CpComparison *comparison);
 void cp_compare_drawings(const CpSnapshot *expected, const CpSnapshot *actual,

@@ -1,6 +1,5 @@
-# Ticket #17 with the pinned KiCad 10. With EARLIER_KICAD_CLI, the case also makes
-# a real upgrade from that build to the pinned one. The profile data of the build
-# must then list both, and the case does not run without it.
+# Ticket #17 with the pinned KiCad 10. With EARLIER_KICAD_CLI, for example a KiCad
+# 10.0.8, the case also makes a real upgrade from that build to the pinned one.
 cmake_policy(SET CMP0054 NEW)
 set(real_case "upgrade-real")
 set(NETS_EXE none)
@@ -14,8 +13,13 @@ function(unchanged label)
 endfunction()
 
 # The preview, the adoption and the way back. Nothing changes the original.
+# Without a recorded KiCad, the adoption needs --reviewed as the last argument.
 function(complete_upgrade label file)
-  cp_json_assert_eq("${out}" "ready_for_confirmation" "${label}" state)
+  if(ARGN)
+    cp_json_assert_eq("${out}" "needs_review" "${label}" state)
+  else()
+    cp_json_assert_eq("${out}" "ready_for_confirmation" "${label}" state)
+  endif()
   cp_json_assert_eq("${out}" "0" "${label}" changes rewritten_files)
   cp_json_assert_eq("${out}" "0" "${label}" comparison blocking)
   cp_json_assert_eq("${out}" "0" "${label}" comparison review)
@@ -23,7 +27,7 @@ function(complete_upgrade label file)
   string(JSON digest GET "${out}" digest)
   unchanged("${label}: preview")
   tool("${label}: adopt" 0 upgrade "${amp}" --adopt "${digest}"
-    --output "${base}/copy")
+    --output "${base}/copy" ${ARGN})
   cp_assert_file_equal("${amp}/${file}" "${base}/copy/${file}" "${label}: file")
   tool("${label}: back" 0 upgrade "${base}/copy" --back)
   cp_json_assert_eq("${out}" "original_ready" "${label}" state)
@@ -41,17 +45,17 @@ file(COPY "${FIXTURES}/schematic-check/project/" DESTINATION "${amp}")
 cp_snapshot("${amp}" original)
 cp_review_place("${base}" amp amp)
 cp_review_decide("${base}/amp.review.json" approve part-u1 schematic)
-tool("no record" 0 upgrade "${amp}")
+tool("no record" 3 upgrade "${amp}")
 cp_review_effects(found "${out}" 4 decisions)
 cp_assert_eq("${found}" "part-u1=unchanged;schematic=obsolete" "no record: review")
-complete_upgrade("no record" bias.kicad_sch)
+complete_upgrade("no record" bias.kicad_sch --reviewed)
 
 # Nested sheets, a sheet with several instances and a library of the project (K3).
 file(REMOVE_RECURSE "${amp}" "${base}/copy" "${amp}.copperline-upgrade")
 file(COPY "${FIXTURES}/connectivity-mini/" DESTINATION "${amp}")
 cp_snapshot("${amp}" original)
-tool("local library" 0 upgrade "${amp}")
-complete_upgrade("local library" connectivity-local.kicad_sym)
+tool("local library" 3 upgrade "${amp}")
+complete_upgrade("local library" connectivity-local.kicad_sym --reviewed)
 
 if(DEFINED EARLIER_KICAD_CLI AND NOT "${EARLIER_KICAD_CLI}" STREQUAL "")
   function(with_cli cli label status)

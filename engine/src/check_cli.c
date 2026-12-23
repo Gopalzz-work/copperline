@@ -293,6 +293,7 @@ static bool write_expectation_report(const CpCheck *c, const Arguments *a,
         cp_json_write_uint(&w, "pins", s->pin_count);
         cp_json_write_uint(&w, "nets", s->net_count);
         cp_json_write_uint(&w, "findings", s->finding_count);
+        cp_json_write_uint(&w, "rule_settings", s->setting_count);
         cp_json_write_text(&w, "summary",
             "The file states what a schematic must have. Review it before you use it for a check.");
         cp_json_write_null(&w, "error");

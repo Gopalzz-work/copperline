@@ -314,11 +314,26 @@ static bool read_library(const Netlist *n)
         : store(n, &n->s->components[n->component].library, w->value);
 }
 
+/* KiCad writes each field of the user as a property with a value. A statement of
+ * KiCad has a name only, so a field with the name of one is not a statement. */
+static bool has_value(const CpXmlReader *r)
+{
+    for (size_t i = 0U; i < r->attribute_count; ++i) {
+        if (cp_xml_is(r, &r->attributes[i].name, "value")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool read_property(const Netlist *n)
 {
     CpSnapComponent *item = &n->s->components[n->component];
     if (!attribute(n, "name", n->w->text)) {
         return false;
+    }
+    if (has_value(&n->w->reader)) {
+        return true;
     }
     item->fitted = (bool)(item->fitted && !cp_text_is(n->w->text, "dnp"));
     item->in_bom = (bool)(item->in_bom

@@ -2,6 +2,7 @@
 #include "command_text.h"
 #include "json_write.h"
 #include "text.h"
+#include <string.h>
 
 /* The report of each step. It starts with the state, one summary and the exact
  * next command. */
@@ -106,32 +107,52 @@ static void add_untested(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " is the newest supported one. You can still use the other one outside Copperline.");
 }
 
+/* The summary of the check without its next step, because the upgrade has other
+ * ones. The complete check stays in the report, so its first sentence is
+ * sufficient when the summary is too long. The sentences about reviews are never
+ * left out. */
+static void add_check(const CpUpgrade *u, bool brief, CpText *out)
+{
+    static const char start[] = "Next step: ";
+    const char *text = u->check->summary;
+    const char *step = cp_check_next_step(u->check);
+    size_t at = 0U;
+    while (text[at] != '\0') {
+        size_t length = 0U;
+        while (step != NULL && start[length] != '\0'
+               && text[at + length] == start[length]) {
+            length++;
+        }
+        if (step != NULL && start[length] == '\0') {
+            at += length + strlen(step) + 1U;
+            step = NULL;
+        } else {
+            cp_text_char(out, text[at]);
+            at++;
+            if (brief && text[at - 1U] == '.' && text[at] == ' ') {
+                return;
+            }
+        }
+    }
+}
+
 static void add_missing_evidence(const CpUpgrade *u, CpText *out)
 {
-    if (u->check->basis != CP_SOURCE_NONE || !u->check->complete) {
+    if (u->check->basis != CP_SOURCE_NONE || !u->check->complete
+        || (!u->recorded.present && !u->conversion
+            && u->evidence == CP_EVIDENCE_NONE)) {
         return;
     }
     if (u->conversion) {
         cp_text_add(out, " The project has an older file format, and this upgrade is only for KiCad 10 and newer projects. Save it with KiCad 10 first.");
+    } else if (!u->recorded.present) {
+        cp_text_add(out, " The project has no recorded KiCad, so the evidence cannot be checked. Run the command again without --evidence.");
     } else if (u->evidence != CP_EVIDENCE_NONE) {
         cp_text_add(out, " The evidence is not for these files or not from the recorded KiCad.");
     } else {
         cp_text_add(out, " The recorded KiCad ");
         cp_text_add(out, u->source_tool.version);
         cp_text_add(out, " is not installed with its libraries. Install it next to the new one, or give a file of 'copperline generate expectation --project' with --evidence, and run the command again.");
-    }
-}
-
-/* The complete check stays in the report, so its first sentence is sufficient
- * when the summary is too long. The sentences about reviews are never left out. */
-static void add_check(const CpUpgrade *u, bool brief, CpText *out)
-{
-    const char *text = u->check->summary;
-    for (size_t i = 0U; i < sizeof u->check->summary && text[i] != '\0'; ++i) {
-        cp_text_char(out, text[i]);
-        if (brief && text[i] == '.' && text[i + 1U] == ' ') {
-            return;
-        }
     }
 }
 
@@ -153,8 +174,8 @@ static void add_preview(const CpUpgrade *u, bool brief, CpText *out)
         cp_text_add(out, count == 1U ? " file is rewritten in the copy."
                                      : " files are rewritten in the copy.");
     }
-    if (!u->recorded.present) {
-        cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target.");
+    if (!u->recorded.present && u->evidence == CP_EVIDENCE_NONE) {
+        cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);
     cp_review_affected_summary(&u->affected, out);

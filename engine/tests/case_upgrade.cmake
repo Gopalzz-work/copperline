@@ -19,10 +19,10 @@ set(stop "")
 function(install name version build)
   cp_install_stub("${base}/${name}" "${version}" "${build}")
   file(COPY "${source}/answers" DESTINATION "${base}/${name}/bin")
-  cp_schem_edit("${base}/${name}/bin/answers/netlist.xml" "Eeschema 10.0.8"
+  cp_schem_edit("${base}/${name}/bin/answers/netlist.xml" "Eeschema 10.0.9"
     "Eeschema ${version}")
   cp_schem_edit("${base}/${name}/bin/answers/rules.json"
-    "\"kicad_version\": \"10.0.8\"" "\"kicad_version\": \"${version}\"")
+    "\"kicad_version\": \"10.0.9\"" "\"kicad_version\": \"${version}\"")
   file(TOUCH "${base}/${name}/bin/stub-answers" "${base}/${name}/bin/stub-upgrade")
 endfunction()
 
@@ -594,12 +594,32 @@ if(UNIX)
   file(REMOVE "${preview}")
 endif()
 
-# 13. A project without a record: the preview records the selection.
+# 13. A project without a record: the preview records the selection. No result of
+# an earlier KiCad can exist, so a person must confirm that.
 fresh_all()
 file(REMOVE "${amp}/copperline-toolchain.json")
-make_preview("no record")
+cp_run("${base}/work" text err result "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/old/bin" "ProgramFiles=${base}/empty" "KICAD_CLI="
+  "KICAD_SHARE=" "TMPDIR=${base}/tmp" "TMP=${base}/tmp" "TEMP=${base}/tmp"
+  "${cli}" generate expectation --project amp --output no-record.json)
+cp_assert_eq("${result}" "0" "no record: evidence: ${text}")
+command("no record with evidence" 3 blocked amp --evidence no-record.json)
+cp_json_assert_match("${out}" "again without --evidence" "no record" summary)
+command("no record" 3 needs_review amp)
 cp_json_assert_type("${out}" NULL "no record" source_toolchain)
-command("no record" 0 adopted amp --adopt "${digest}")
+cp_json_assert_eq("${out}" "inspection_only" "no record" comparison verdict)
+cp_json_assert_eq("${out}" "no_recorded_toolchain" "no record" comparison
+  evidence_problem)
+cp_json_assert_match("${out}" "no recorded KiCad" "no record" summary)
+string(JSON text GET "${out}" summary)
+if(text MATCHES "roundtrip|generate expectation|is not installed")
+  cp_fail("no record: another next step in ${text}")
+endif()
+string(JSON digest GET "${out}" digest)
+cp_json_assert_match("${out}" "--adopt ${digest} --reviewed$" "no record" next)
+refuse_upgrade("no record, not confirmed" 3 review_not_confirmed
+  --adopt "${digest}")
+command("no record" 0 adopted amp --adopt "${digest}" --reviewed)
 command("no record" 0 original_ready amp-kicad-10.0.30 --back)
 
 # 14. The reviews next to the project (K2, K4). A patch makes only those decisions
@@ -736,6 +756,14 @@ file(RENAME "${places}/one.json" "${places}/amp.decisions/0001.json")
 refuse_upgrade("damaged history: repaired" 4 stale_preview --adopt "${digest}")
 file(REMOVE "${places}/bad.review.json")
 
+# The directory for temporary files is in the project.
+fresh_all()
+cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/old/bin" "ProgramFiles=${base}/empty" "TMPDIR=${amp}"
+  "TMP=${amp}" "TEMP=${amp}" "KICAD_CLI=" "KICAD_SHARE=" "${cli}" upgrade amp)
+cp_assert_eq("${result}" "2" "temporary files in the project")
+cp_json_assert_eq("${out}" "temporary_in_project" "temporary files" error reason)
+
 # 15. Usage, and the command of the product with its own profile data.
 foreach(options IN ITEMS "" "amp;amp" "amp;--to" "amp;--to;1.2.3;--to;1.2.3"
     "amp;--output;x" "amp;--reviewed" "amp;--back;--reviewed" "amp;--none"
@@ -750,8 +778,15 @@ set(cli "${CLI}")
 file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
   "${amp}/copperline-toolchain.json")
 install(old 10.0.8 e432beac2668303194ba2040274f9e5efe773fc0)
-command("product" 0 up_to_date amp)
+# A KiCad of the host can also be visible, so each command names its build.
+command("product" 0 up_to_date amp --to 10.0.8+e432)
 cp_json_assert_match("${out}" "10.0.30 is also installed" "product" summary)
+install(new 10.0.9 dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3)
+command("product: next release" 0 ready_for_confirmation amp
+  --to 10.0.9+dbb3)
+string(JSON digest GET "${out}" digest)
+command("product: next release" 0 adopted amp --adopt "${digest}")
+command("product: next release" 0 original_ready amp-kicad-10.0.9 --back)
 install(new 10.0.8 0000000000000000000000000000000000000000)
 command("product: other build" 0 ready_for_confirmation amp --to 10.0.8+0000)
 string(JSON digest GET "${out}" digest)
