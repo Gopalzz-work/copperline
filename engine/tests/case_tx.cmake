@@ -2,6 +2,7 @@
 # finished change. The fault program makes the change, because each production
 # command that makes one needs KiCad. The installed program recovers it.
 include("${CMAKE_CURRENT_LIST_DIR}/test_helpers.cmake" NO_POLICY_SCOPE)
+include("${CMAKE_CURRENT_LIST_DIR}/review_helpers.cmake" NO_POLICY_SCOPE)
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 
@@ -10,6 +11,9 @@ set(project "${base}/my project")
 set(content "${base}/content")
 set(state "${project}.copperline")
 set(STOPPED 99)
+set(amp "${base}/amp.review.json")
+set(second "${base}/second.review.json")
+set(other "${base}/other.review.json")
 
 # One replaced, one deleted and one new file.
 function(tx_start)
@@ -142,6 +146,161 @@ cp_json_assert_eq("${json}" "restored" "undo" "transaction" "state")
 cp_snapshot("${project}" found)
 cp_assert_unchanged("${old_files}" "${found}" "undo")
 cp_assert_eq("$ENV{COPPERLINE_TEST_TX_STOP}" "" "environment")
+
+foreach(list IN ITEMS approvals_reopened approvals_not_reopened)
+  cp_json_length("${json}" count ${list})
+  cp_assert_eq("${count}" "0" "no review: ${list}")
+endforeach()
+
+# Two reviews of the project with decisions about its old files, a review without
+# a decision, and a review of another project.
+function(tx_reviews)
+  tx_start()
+  file(COPY "${content}/" DESTINATION "${base}/other")
+  cp_review_place("${base}" amp "my project")
+  cp_review_place("${base}" second "my project")
+  cp_review_place("${base}" empty "my project")
+  cp_review_place("${base}" other other)
+  cp_review_decide("${amp}" approve part-u1 power-stage schematic)
+  cp_review_decide("${amp}" waive "PWR-1/worst_case/ngspice:dc-load")
+  cp_review_decide("${second}" reject part-u1)
+  cp_review_decide("${other}" approve part-u1)
+endfunction()
+
+# The number of the records of each review.
+function(expect_records label)
+  foreach(file IN ITEMS "${amp}" "${second}" "${other}")
+    list(POP_FRONT ARGN wanted)
+    cp_review_records(count "${file}")
+    cp_assert_eq("${count}" "${wanted}" "${label}: records of ${file}")
+  endforeach()
+endfunction()
+
+function(expect_open label file item)
+  cp_review_report(report "${file}")
+  cp_json_assert_off("${report}" "${label}: history" history damaged)
+  cp_json_assert_eq("${report}" "pending" "${label}" items ${item} state)
+  cp_json_assert_eq("${report}" "reopen" "${label}" items ${item} decision action)
+endfunction()
+
+tx_reviews()
+tx_apply(result 0)
+cp_assert_eq("${result}" "0" "change with reviews")
+tx_run(json result "${CLI}" 0 tx "my project" --checkpoint 0001 --recover ${zeros})
+cp_expect_error("${result}" "${json}" 4 "stale_preview" "stale_digest" "stale")
+expect_records("refused recovery" 2 1 1)
+tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+cp_assert_eq("${result}" "0" "undo with reviews: ${json}")
+cp_snapshot("${project}" found)
+cp_assert_unchanged("${old_files}" "${found}" "undo with reviews")
+cp_json_assert_off("${json}" "undo with reviews" approvals_restored)
+cp_json_length("${json}" count approvals_reopened)
+cp_assert_eq("${count}" "2" "undo with reviews: ${json}")
+cp_json_length("${json}" count approvals_not_reopened)
+cp_assert_eq("${count}" "0" "undo with reviews: ${json}")
+cp_json_assert_eq("${json}" "amp.review.json" "undo" approvals_reopened 0 file)
+cp_json_assert_eq("${json}" "second.review.json" "undo" approvals_reopened 1
+  file)
+cp_json_assert_match("${json}" "checkpoint 0001" "undo" approvals_reopened 0
+  reason)
+cp_json_assert_eq("${json}" "1" "undo" approvals_reopened 0 new_records)
+expect_records("undo" 3 2 1)
+cp_assert_absent("${base}/empty.decisions" "undo")
+file(READ "${base}/amp.decisions/0003.json" text)
+cp_json_assert_eq("${text}" "reopen" "record" action)
+cp_json_assert_match("${text}" "checkpoint 0001" "record" reason)
+cp_json_length("${text}" count targets)
+cp_assert_eq("${count}" "4" "record: targets")
+foreach(item RANGE 0 2)
+  expect_open("undo" "${amp}" ${item})
+endforeach()
+# A rejection has an effect without a proof, and it does not come back.
+expect_open("undo" "${second}" 0)
+tx_show(json --checkpoint 0001)
+string(JSON digest GET "${json}" transaction digest)
+tx_run(json result "${CLI}" 0 tx "my project" --checkpoint 0001 --recover
+  ${digest})
+cp_expect_error("${result}" "${json}" 2 "invalid_input" "nothing_to_recover"
+  "undo again")
+expect_records("undo again" 3 2 1)
+
+# A recovery that stops at each step and runs again adds one record only.
+tx_reviews()
+file(COPY "${base}/amp.decisions" "${base}/second.decisions" DESTINATION
+  "${base}/kept")
+math(EXPR late "${stop} - 4")
+set(again 1)
+set(done FALSE)
+set(earlier 0)
+while(NOT done AND again LESS 80)
+  file(REMOVE_RECURSE "${project}" "${state}" "${base}/amp.decisions"
+    "${base}/second.decisions")
+  file(COPY "${base}/kept/" DESTINATION "${base}")
+  file(MAKE_DIRECTORY "${project}")
+  file(WRITE "${project}/mini.kicad_pro" "{}\n")
+  file(WRITE "${project}/notes.txt" "notes\n")
+  file(WRITE "${project}/mini.kicad_sch" "old root\n")
+  file(WRITE "${project}/gone.kicad_sch" "old sheet\n")
+  tx_apply(result ${late})
+  cp_assert_eq("${result}" "${STOPPED}" "reviews: late stop")
+  cp_snapshot("${project}" after_change)
+  tx_recover(json result "${FAULT_CLI}" ${again})
+  if(result EQUAL 0)
+    set(done TRUE)
+  else()
+    cp_assert_eq("${result}" "${STOPPED}" "reviews: stop ${again}")
+    if(EXISTS "${state}/pending")
+      cp_review_records(count "${second}")
+      cp_snapshot("${project}" found)
+      if(NOT "${found}" STREQUAL "${after_change}" AND earlier EQUAL 0)
+        # The first file moved, so each decision is open already.
+        cp_assert_eq("${count}" "2" "reviews: before the first move")
+        set(earlier ${again})
+      endif()
+      tx_recover(json result "${CLI}" 0)
+      cp_assert_eq("${result}" "0" "reviews: second run ${again}: ${json}")
+      cp_json_length("${json}" count approvals_reopened)
+      cp_assert_eq("${count}" "2" "reviews: second run ${again}: ${json}")
+      cp_json_assert_match("${json}" "interrupted transaction" "second run"
+        approvals_reopened 1 reason)
+    endif()
+  endif()
+  expect_records("reviews: stop ${again}" 3 2 1)
+  math(EXPR again "${again} + 1")
+endwhile()
+if(NOT done OR again LESS 20 OR earlier EQUAL 0)
+  cp_fail("the recovery with reviews did not stop at each step: ${again}")
+endif()
+expect_open("reviews: last" "${amp}" 2)
+
+# A damaged history and an unreadable review do not stop the recovery. The report
+# and the summary name them.
+tx_reviews()
+file(RENAME "${base}/second.decisions/0001.json"
+  "${base}/second.decisions/0002.json")
+file(WRITE "${base}/bad.review.json" "{\"project\":")
+tx_apply(result 0)
+tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+cp_assert_eq("${result}" "0" "bad reviews: ${json}")
+cp_snapshot("${project}" found)
+cp_assert_unchanged("${old_files}" "${found}" "bad reviews")
+cp_json_length("${json}" count approvals_reopened)
+cp_assert_eq("${count}" "1" "bad reviews: ${json}")
+cp_json_assert_eq("${json}" "amp.review.json" "bad reviews" approvals_reopened 0
+  file)
+cp_json_length("${json}" count approvals_not_reopened)
+cp_assert_eq("${count}" "2" "bad reviews: ${json}")
+cp_json_assert_eq("${json}" "second.review.json" "bad reviews"
+  approvals_not_reopened 0 file)
+cp_json_assert_eq("${json}" "history_damaged" "bad reviews"
+  approvals_not_reopened 0 reason)
+cp_json_assert_eq("${json}" "bad.review.json" "bad reviews"
+  approvals_not_reopened 1 file)
+cp_json_assert_eq("${json}" "invalid_review" "bad reviews"
+  approvals_not_reopened 1 reason)
+cp_json_assert_match("${json}" "A person must examine.*Reviews: 2\\.$"
+  "bad reviews" summary)
+expect_records("bad reviews" 3 1 1)
 
 # A person changes a file after the interruption. It stays and is reported, and
 # the other files go back. The last stop before the marker has all new files.
