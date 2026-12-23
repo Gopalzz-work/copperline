@@ -505,8 +505,11 @@ static void test_difference_after_apply(void)
     check(!compare(board_text) && strcmp(error.reason, "damaged_transaction") == 0,
           "a damaged checkpoint can be that of the preview");
     put_text("p/p.kicad_pcb", board_text);
-    check(four_edits() && store() && compare(board_text) && difference.listed == 0U,
-          "a damaged checkpoint before the preview");
+    check(four_edits() && store() && apply(name), "a damaged checkpoint before the preview");
+    (void)get("p/p.kicad_pcb");
+    check(cp_board_save_difference(directory, NULL, &context, &work, &difference, &error)
+              && work.applied && difference.listed == 0U,
+          "the newer checkpoint is found before the damaged one");
 }
 
 /* The person puts the old files back without an undo. */
@@ -548,6 +551,49 @@ static void test_difference_again(void)
     "\t\t\t(type solid)\n\t\t)\n\t\t(fill no)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"" uuid \
     "\")\n\t)\n"
 
+static bool one_edit(const char *uuid)
+{
+    CpBoardOp edit = edit_of(CP_EDIT_MOVE, uuid);
+    return (bool)(run(&edit, 1U) && store());
+}
+
+static bool same(void)
+{
+    cp_error_clear(&error);
+    return (bool)(cp_board_save_difference(directory, NULL, &context, &work, &difference,
+                                           &error)
+                  && difference.listed == 0U);
+}
+
+/* A person deletes a checkpoint, and the next one gets its number. */
+static void test_deleted_checkpoint(void)
+{
+    static char old[TEXT_CAP];
+    char name[CP_TX_NAME_CAP];
+    char first[CP_PATH_CAP];
+    char digest[CP_SHA256_CAP];
+    check(cp_path_join(first, root, "p.copperline/0001"), "path");
+    start(board_text);
+    check(one_edit(ID "01") && apply(name) && one_edit(ID "02"), "a preview after an apply");
+    (void)snprintf(old, sizeof old, "%s", get("p/p.kicad_pcb"));
+    clear(first);
+    check(apply(name) && strcmp(name, "0001") == 0, "the number is used again");
+    check(same() && work.applied, "the checkpoint with the same number");
+    (void)cp_copy(digest, sizeof digest, save.digest);
+    put_text("p/p.kicad_pcb", old);
+    check(one_edit(ID "02") && strcmp(digest, save.digest) != 0 && same() && !work.applied,
+          "the same edit again has another digest");
+    start(board_text);
+    check(one_edit(ID "01") && apply(name) && one_edit(ID "02") && apply(name)
+              && strcmp(name, "0002") == 0, "two checkpoints");
+    clear(first);
+    check(same() && work.applied, "the first checkpoint is deleted");
+    put_text("p/p.kicad_pcb", board_text);
+    check(undo(name) && strcmp(view.name, "0001") == 0 && strcmp(view.state, "review") == 0,
+          "an undo with the number of the deleted checkpoint");
+    check(!same() && strcmp(error.reason, "undo_incomplete") == 0, "the undo is refused");
+}
+
 /* A turned rectangle becomes a polygon. The board of the person had a rectangle. */
 static void test_difference_type(void)
 {
@@ -577,7 +623,7 @@ static void test_difference_type(void)
 #define TYPE "\"segment\""
 #define UUID "\"0a0b0c0d-0000-4000-8000-000000000001\""
 #define SCHEMA "{\"schema\":\"copperline.board-edit.v1\",\"base\":\"fnv1a64:00000000000000ff\","
-#define BASE SCHEMA "\"checkpoint\":null,"
+#define BASE SCHEMA "\"checkpoints\":\"x\","
 #define ONE "\"fnv1a64:0123456789abcdef\""
 #define GOOD ROW("\"changed\"", TYPE, UUID, ONE, ONE)
 
@@ -629,9 +675,6 @@ static void test_report(void)
         bool good;
     } reports[] = {
         {BASE "\"other\":{\"a\":[1]}," OBJECTS "]}", true},
-        {SCHEMA "\"checkpoint\":\"0001\"," OBJECTS "]}", true},
-        {SCHEMA "\"checkpoint\":\"\"," OBJECTS "]}", false},
-        {SCHEMA OBJECTS "]}", false},
         {BASE OBJECTS "]", false},
         {BASE OBJECTS "]} x", false},
         {BASE "\"objects\":1}", false},
@@ -678,11 +721,14 @@ static void test_report_size(void)
     check(work.change_count == most, "the number of the objects");
 }
 
+/* The first object of write_many. */
+static size_t many_start;
+
 /* The text of a board with many objects. skip and other name one object. */
 static void write_many(size_t count, size_t skip, size_t other)
 {
     int len = snprintf(many, sizeof many, "(kicad_pcb");
-    for (size_t i = 0U; i < count && len > 0; ++i) {
+    for (size_t i = many_start; i < count && len > 0; ++i) {
         size_t at = i;
         if (i != skip) {
             len += snprintf(many + len, sizeof many - (size_t)len,
@@ -742,9 +788,37 @@ static void undo_many(size_t count, size_t made, bool last)
     check(!cp_board_digest_undo(&digests[1], &changes[1], 1U, 0U), "an unknown object");
 }
 
+/* The batch deleted the last object, which the digest does not know, and created
+ * the object 50. Then a person deleted the first hundred, so the new digest knows all objects. */
+static void undo_unknown(void)
+{
+    static CpDigestUndo changes[2];
+    const size_t count = (size_t)MANY;
+    write_many(count, 50U, count);
+    digest_many(&digests[0]);
+    changes[0].action = CP_BATCH_DELETED;
+    changes[0].item = item_of(&digests[0], count - 1U);
+    changes[0].before = changes[0].item;
+    changes[1].action = CP_BATCH_CREATED;
+    write_many(count - 1U, count, count);
+    digest_many(&digests[1]);
+    changes[1].item = item_of(&digests[1], 50U);
+    check(cp_board_digest_undo(&digests[1], changes, 2U, digests[0].board),
+          "undo of the last object");
+    many_start = 100U;
+    write_many(count, count, count);
+    many_start = 0U;
+    digest_many(&digests[0]);
+    cp_board_digest_compare(&digests[1], &digests[0], &difference);
+    check(digests[1].total == count - 1U && difference.deleted == 99U
+              && difference.created == 0U && difference.changed == 0U && !difference.complete,
+          "objects that a digest does not know");
+}
+
 static void test_digest_undo(void)
 {
     const size_t most = (size_t)CP_DIGEST_MAX_OBJECTS;
+    undo_unknown();
     undo_many(100U, 50U, false);
     undo_many(most, 50U, false);
     undo_many(most + 1U, 50U, false);
@@ -773,6 +847,7 @@ int main(int argc, char **argv)
     test_difference();
     test_difference_after_apply();
     test_difference_again();
+    test_deleted_checkpoint();
     test_difference_type();
     test_report();
     test_report_size();

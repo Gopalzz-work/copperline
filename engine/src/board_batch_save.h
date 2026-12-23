@@ -55,9 +55,10 @@ typedef struct {
     CpPreviewBinding binding;
     CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
     size_t checkpoint_count;
-    /* The newest checkpoint before the preview, or an empty text. The report has
-     * it, so the digest of the preview is never that of an older checkpoint. */
-    char checkpoint[CP_TX_NAME_CAP];
+    /* The hash of the journals of all checkpoints before the preview. A journal has
+     * the digest of its preview, and the report has this hash. So the digest of a
+     * new preview is not that of a checkpoint that is there. */
+    char history[CP_SHA256_CAP];
     /* The digest that confirms the preview. */
     char digest[CP_SHA256_CAP];
 } CpBoardSave;
@@ -95,8 +96,8 @@ typedef struct {
 /* Compare the board of the project with the board that a preview started from.
  * If the project has the changes of the preview, compare it with the board of the
  * preview. So the difference does not have the changes of the batch. The
- * checkpoints that are newer than the preview tell if it was applied. If somebody
- * deleted the checkpoint, the changes of the batch are in the difference. project
+ * checkpoints tell if the preview was applied, and each one is read. If somebody
+ * deleted that checkpoint, the changes of the batch are in the difference. project
  * and preview are as for cp_board_save_preview. Use it when an apply is refused
  * with stale_preview. */
 bool cp_board_save_difference(const char *project, const char *preview,

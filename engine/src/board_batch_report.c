@@ -92,7 +92,7 @@ static bool write_report(const void *context, CpSink *sink)
     cp_json_write_text(&w, "state", save->binding.state);
     cp_json_write_text(&w, "project", save->binding.project);
     cp_json_write_text(&w, "board", save->board);
-    cp_json_write_optional(&w, "checkpoint", save->checkpoint);
+    cp_json_write_text(&w, "checkpoints", save->history);
     write_hash(&w, "base", batch->base, true);
     write_hash(&w, "result", batch->result, true);
     cp_json_write_bool(&w, "refill_needed", batch->refill_needed);
@@ -280,11 +280,6 @@ static bool read_member(CpBoardSaveCheck *check, unsigned *seen)
         return (bool)(cp_json_pull_once(pull, seen, 2U) && cp_json_pull_value(pull)
                       && read_hash(pull, &check->base));
     }
-    if (cp_text_is(pull->text, "checkpoint")) {
-        return (bool)(cp_json_pull_once(pull, seen, 8U) && cp_json_pull_value(pull)
-                      && read_optional(pull, check->save.checkpoint,
-                                       sizeof check->save.checkpoint));
-    }
     if (cp_text_is(pull->text, "objects")) {
         return (bool)(cp_json_pull_once(pull, seen, 4U) && cp_json_pull_value(pull)
                       && read_objects(check));
@@ -306,5 +301,5 @@ bool cp_board_save_parse(CpBoardSaveCheck *check, size_t len)
             return false;
         }
     }
-    return (bool)(cp_json_pull_finish(&check->pull) && seen == 15U);
+    return (bool)(cp_json_pull_finish(&check->pull) && seen == 7U);
 }

@@ -6,11 +6,14 @@
 #include "preview_files.h"
 #include "project_tx.h"
 #include "text.h"
+#include "tx_journal.h"
 
 /* The same place as the previews of "eval", so that "copperline eval --apply"
  * finds it. */
 #define SUFFIX ".copperline-preview"
 #define KIND "edit"
+/* The directory of the transactions is "<project>.copperline". */
+#define STATE ".copperline"
 
 enum {
     CHUNK = 16384,
@@ -81,6 +84,12 @@ static bool check_batch(const Work *w)
     return true;
 }
 
+static bool long_path(CpError *error)
+{
+    return refuse(error, "invalid_project_path", "A path of the project is too long.",
+                  "Use a shorter path.");
+}
+
 /* Find the project and the names of its two files. */
 static bool open_project(CpContext *context, const char *project, CpBoardSave *save,
                          CpError *error)
@@ -97,8 +106,7 @@ static bool open_project(CpContext *context, const char *project, CpBoardSave *s
         || !cp_copy(save->board, sizeof save->board, context->project_name)
         || !cp_append(save->board, sizeof save->board, ".kicad_pcb")
         || !cp_copy(save->project, sizeof save->project, context->project_filename)) {
-        return refuse(error, "invalid_project_path", "A path of the project is too long.",
-                      "Use a shorter path.");
+        return long_path(error);
     }
     return true;
 }
@@ -109,15 +117,31 @@ static bool read_checkpoints(CpBoardSave *save, CpError *error)
                              error);
 }
 
-/* The checkpoint that is the newest one before the preview. */
-static bool find_checkpoint(CpBoardSave *save, CpError *error)
+/* The hash of all journals. A damaged checkpoint can have none. */
+static bool hash_checkpoints(CpBoardSave *save, CpError *error)
 {
+    char root[CP_PATH_CAP];
+    CpSha256 all;
     if (!read_checkpoints(save, error)) {
         return false;
     }
-    const size_t count = save->checkpoint_count;
-    return (bool)(count == 0U || cp_copy(save->checkpoint, sizeof save->checkpoint,
-                                         save->checkpoints[count - 1U].name));
+    if (!cp_copy(root, sizeof root, save->directory) || !cp_append(root, sizeof root, STATE)) {
+        return long_path(error);
+    }
+    cp_sha256_init(&all);
+    for (size_t i = 0U; i < save->checkpoint_count; ++i) {
+        const char *name = save->checkpoints[i].name;
+        char directory[CP_PATH_CAP];
+        char path[CP_PATH_CAP];
+        char hash[CP_SHA256_CAP] = {0};
+        if (!cp_path_join(directory, root, name) || !cp_path_join(path, directory, CP_TX_JOURNAL_FILE)) {
+            return long_path(error);
+        }
+        cp_sha256_line(&all, name);
+        cp_sha256_line(&all, cp_project_file_hash(root, path, hash) ? hash : "");
+    }
+    cp_sha256_final(&all, save->history);
+    return true;
 }
 
 static bool is_file_hash(const CpProjectFiles *files, const char *name, CpSha256 *hash)
@@ -373,7 +397,7 @@ bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
         return false;
     }
     return (bool)(check_batch(&w) && open_project(context, request->project, save, error)
-                  && find_checkpoint(save, error)
+                  && hash_checkpoints(save, error)
                   && cp_project_files_read(save->directory, &save->current, error)
                   && check_files(&w) && make_preview(&w));
 }
@@ -474,9 +498,6 @@ static bool find_apply(CpBoardSaveCheck *check, CpError *error)
     }
     for (size_t i = save->checkpoint_count; i > 0U; --i) {
         const CpTxCheckpoint *item = &save->checkpoints[i - 1U];
-        if (cp_text_is(item->name, save->checkpoint)) {
-            break;
-        }
         /* A damaged checkpoint has no kind. It can be that of the preview. */
         if (item->kind[0] != '\0' && !cp_text_is(item->kind, KIND)) {
             continue;
