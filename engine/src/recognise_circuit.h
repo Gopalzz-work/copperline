@@ -108,6 +108,9 @@ extern const char cp_rc_high_returns[];
 /* True for a gate driver of a half bridge: it has the output for the high
  * transistor or a pin for the supply of this output. */
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part);
+/* True for the return pin of the high output of a gate driver, if its name can also
+ * be that of a supply. */
+bool cp_rc_is_high_return(const CpRcCircuit *c, uint32_t pad);
 
 /* True if the value of a resistor is above zero and at most 1 ohm. */
 bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part);

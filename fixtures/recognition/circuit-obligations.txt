@@ -1848,6 +1848,98 @@ current.copper_width current.density | S:GL
 ## power receiver with a coil and a converter with the pin L
 switching.node_area current.copper_width current.density current.via_count | S:SWX
 current.copper_width current.density current.via_count | S:+5V
+## full bridge with a charge pump and capacitors at the motor
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R1.1 S:R1.2 S:C1.2 V:OUT1
+switching.node_area | S:OUT1
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:OUT1
+switching.loop_length switching.loop_layers | S:C1.1 S:Q3.5 S:Q3.1 S:Q4.5 S:Q4.1 S:R1.1 S:R1.2 S:C1.2 V:OUT2
+switching.node_area current.copper_width current.density current.via_count | S:OUT2
+switching.loop_length switching.loop_layers | S:U1.5 S:Q1.4 S:Q1.1 S:U1.6
+current.copper_width current.density | S:GH1
+switching.loop_length switching.loop_layers | S:U1.7 S:Q2.4 S:Q2.1 S:U1.8
+current.copper_width current.density | S:GL1
+switching.loop_length switching.loop_layers | S:U1.12 S:Q3.4 S:Q3.1 S:U1.11
+current.copper_width current.density | S:GH2
+switching.loop_length switching.loop_layers | S:U1.10 S:Q4.4 S:Q4.1 S:U1.8
+current.copper_width current.density | S:GL2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## half bridge controller whose supply comes from a transistor
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:HB
+switching.node_area | S:HB
+current.copper_width current.density current.via_count | S:+400V
+current.copper_width current.density current.via_count | S:HB
+switching.loop_length switching.loop_layers | S:U1.15 S:Q1.1 S:Q1.3 S:U1.14
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.11 S:Q2.1 S:Q2.3 S:U1.10
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.12 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## half bridge of a processor that measures its output
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:+3V3
+current.copper_width current.density current.via_count | S:PH
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## half bridge of a processor that measures with a numbered input
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:+3V3
+current.copper_width current.density current.via_count | S:PH
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## two parallel transistors with one gate net at the input
+switching.node_area current.copper_width current.density current.via_count | S:PH
+current.copper_width current.density current.via_count | S:+5V
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.3
+current.copper_width current.density | S:G
+switching.loop_length switching.loop_layers | S:U1.2 S:Q2.4 S:Q2.1 S:U1.3
+switching.loop_length switching.loop_layers | S:U1.6 S:Q3.4 S:Q3.1 S:U1.4
+current.copper_width current.density | S:GL
+## half bridge with a gate resistor to a supply that another transistor uses
+switching.loop_length switching.loop_layers | S:C1.1 S:Q3.2 S:Q3.3 S:Q4.3 S:Q4.2 S:C1.2 V:LAMP
+switching.node_area | S:LAMP
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:LAMP
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.3 S:Q2.2 S:C1.2 V:PH
+switching.node_area current.copper_width current.density current.via_count | S:PH
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## gas discharge tube with three poles at a connector
+protection.connector_distance protection.path_order protection.side_branch protection.trace_width | S:T1.1 V:J1.1
+protection.connector_distance protection.path_order protection.side_branch protection.trace_width | S:T1.3 V:J1.2
+protection.ground_via_distance | S:T1.2 R:EARTH
+## driver with an unknown return pin and the supply VS
+switching.loop_length switching.loop_layers | S:C2.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C2.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:PH
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.4
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.3 S:Q2.4 S:Q2.1 S:U1.5
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## driver with an unknown return pin and a measured supply
+switching.loop_length switching.loop_layers | S:C2.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C2.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:PH
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.4
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.3 S:Q2.4 S:Q2.1 S:U1.5
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
@@ -2107,3 +2199,12 @@ decoupling.thin_connection | S:C1.1 S:C1.2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:HGND
 decoupling.own_ground_via | S:C1.2 R:HGND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## a rectifier with a controller with mains pins is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.4 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## a transformer for gates is not a protection part
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:OA
+switching.node_area | S:OA
+current.copper_width current.density current.via_count | S:+48V
+current.copper_width current.density current.via_count | S:OA

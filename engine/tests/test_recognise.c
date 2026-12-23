@@ -560,6 +560,27 @@ static void test_large_nets(void)
     check_time("many supply pins with a capacitor", 1U);
 }
 
+/* The facts of a match are the same with and without a set for the obligations. */
+static void test_same_facts(void)
+{
+    large_used = 0U;
+    ADD_LARGE("U1|Package_BGA:BGA|MCU|s1|0|0|0\n.G|GND|power_in|GND\n");
+    for (unsigned i = 1U; i <= 20U; ++i) {
+        ADD_LARGE(".A%u|VDD|power_in|+1V8|%u|0\n", i, i * 10000U);
+    }
+    for (unsigned i = 1U; i <= 20U; ++i) {
+        ADD_LARGE("C%u|Capacitor_SMD:C|1u|s1|%u|0|0\n.1||passive|+1V8\n.2||passive|GND\n", i, i * 10000U);
+    }
+    bool good = run(large, NULL);
+    again = result;
+    good = good && run(large, &set) && result.match_count == 1U && again.match_count == 1U;
+    check(good, "facts without a set", "no match");
+    /* The number of the obligations differs. */
+    again.matches[0].number_count = result.matches[0].number_count;
+    check(good && same_matches(&again.matches[0], &result.matches[0]), "facts without a set", "differ");
+    check(good && result.matches[0].fact_count > 2U, "facts without a set", "too few");
+}
+
 /* Too many matches or obligations give an error, never a partial success. */
 static void test_full(void)
 {
@@ -997,6 +1018,15 @@ static void test_high_names(void)
         {"BSTB", "VS", true}, {"BSTC", "VS", true}, {"BOOT", "VS", true}, {"BOOST", "TS", true},
         {"VBST", "VS", true}, {"VBOOT", "VS", true}, {"CBOOT", "VS", true}, {"V_{B}", "V_{S}", true},
         {"SEL", "SW", true}, {"SEL", "VS", false}, {"SEL", "TS", false}, {"HGATE", "VS", false},
+        {"HDRVA", "VS", true}, {"HDRVB", "VS", true}, {"HDRVC", "VS", true}, {"TGA", "VS", true},
+        {"TGB", "VS", true}, {"TGC", "VS", true}, {"UGATEA", "VS", true}, {"UGATEB", "VS", true},
+        {"UGATEC", "VS", true}, {"HG1", "VS", true}, {"HGA", "VS", true}, {"HGB", "VS", true},
+        {"HGC", "VS", true}, {"HVG", "VS", true}, {"GH1", "VS", true}, {"GHA", "VS", true},
+        {"GHB", "VS", true}, {"GHC", "VS", true}, {"GATEH", "VS", true}, {"DRVH", "VS", true},
+        {"DRVHA", "VS", true}, {"DRVHB", "VS", true}, {"DRVHC", "VS", true}, {"DRVHI", "VS", true},
+        {"DH", "VS", true}, {"DHA", "VS", true}, {"DHB", "VS", true}, {"DHC", "VS", true},
+        {"UG", "VS", true}, {"UGA", "VS", true}, {"UGB", "VS", true}, {"UGC", "VS", true},
+        {"SEL", "SH1", true}, {"SEL", "SH", true}, {"HGATEA", "VS", false},
         {"HO", "OUT", true}, {"VBOOT", "BRIDGE", true}, {"SEL", "OUT", false}, {"HO", "VSENSE", false}
     };
     static char source[LINES_CAP];
@@ -1342,7 +1372,9 @@ static void test_pins(void)
         {"V_{IN+}", "1", CP_RC_PIN_SENSE_WEAK, true}, {"+VIN", "1", CP_RC_PIN_POWER_IN, true},
         {"+VIN", "1", CP_RC_PIN_SENSE_WEAK, false}, {"+", "1", CP_RC_PIN_SENSE_WEAK, true},
         {"V_{CC}", "1", CP_RC_PIN_SUPPLY, true}, {"L_{X}", "1", CP_RC_PIN_SWITCH, true},
-        {"D_{L}", "1", CP_RC_PIN_SWITCH, false}, {"L3", "1", CP_RC_PIN_SWITCH, true},
+        {"SH1", "1", CP_RC_PIN_SWITCH, true}, {"HGA", "1", CP_RC_PIN_DRIVE, true},
+        {"LG_B", "1", CP_RC_PIN_DRIVE, true}, {"UGATEC", "1", CP_RC_PIN_DRIVE, true},
+        {"DRVLA", "1", CP_RC_PIN_DRIVE, true}, {"D_{L}", "1", CP_RC_PIN_SWITCH, false}, {"L3", "1", CP_RC_PIN_SWITCH, true},
         {"IN1", "1", CP_RC_PIN_SENSE_WEAK, false}, {"MDI[0]+", "1", CP_RC_PIN_SENSE_WEAK, false},
         {"C1^{+}", "1", CP_RC_PIN_SENSE_WEAK, false},
         {"VDD_SENSE", "1", CP_RC_PIN_SUPPLY, false}, {"VDDA", "1", CP_RC_PIN_SUPPLY, true},
@@ -1714,6 +1746,7 @@ int main(int argc, char **argv)
     test_flipped();
     test_large();
     test_large_nets();
+    test_same_facts();
     test_full();
     test_shared();
     test_other_value();

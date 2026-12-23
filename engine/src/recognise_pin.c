@@ -96,8 +96,10 @@ static bool has_high_output(const CpRcCircuit *c, uint32_t part)
     bool high = false;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && !high; ++pad) {
         cp_rc_pad_function(c, pad, name);
-        high = cp_rc_name_has(name, " HO~ HOA HOB HOC AHO BHO HIDRV~ HDRV~ TG~ UGATE~ VB~ HB~ AHB BHB"
-                                    " BS~ BST~ BSTA BSTB BSTC BOOT~ BOOST~ VBST~ VBOOT~ CBOOT~ ");
+        high = cp_rc_name_has(name, " HO~ HOA HOB HOC AHO BHO HIDRV~ HDRV~ HDRVA HDRVB HDRVC TG~ TGA TGB TGC"
+                                    " UGATE~ UGATEA UGATEB UGATEC HG~ HGA HGB HGC HVG GH~ GHA GHB GHC GATEH"
+                                    " DRVH~ DRVHA DRVHB DRVHC DRVHI DH~ DHA DHB DHC UG~ UGA UGB UGC"
+                                    " VB~ HB~ AHB BHB BS~ BST~ BSTA BSTB BSTC BOOT~ BOOST~ VBST~ VBOOT~ CBOOT~ ");
     }
     return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
 }
@@ -138,6 +140,8 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         if (c->r->parts[part].high) {
             mark_return(c, part);
         }
+        c->r->parts[part].floating = (bool)(c->r->parts[part].high
+            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE);
     }
 }
 

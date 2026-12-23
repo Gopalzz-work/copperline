@@ -186,21 +186,20 @@ static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *star
     return cp_rc_name_starts(name, start);
 }
 
-const char cp_rc_high_returns[] = " VS~ HS~ SH~ TS~ VSA VSB VSC HSA HSB HSC ";
+const char cp_rc_high_returns[] = " VS~ HS~ TS~ VSA VSB VSC HSA HSB HSC ";
 
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
 {
     return c->r->parts[part].high;
 }
 
-/* True for the return pin of the high output of a gate driver. Its name can also be
- * that of a supply. */
-static bool is_high_return(const CpRcCircuit *c, uint32_t pad)
+/* "VS" is the supply if the driver has another return pin, such as "OUT". */
+bool cp_rc_is_high_return(const CpRcCircuit *c, uint32_t pad)
 {
     char name[CP_NAME_CAP];
     cp_rc_pad_function(c, pad, name);
-    return (bool)(cp_rc_name_has(name, cp_rc_high_returns)
-                  && cp_rc_drives_high(c, cp_rc_pad_of(c, pad)->footprint));
+    return (bool)(c->r->parts[cp_rc_pad_of(c, pad)->footprint].floating
+                  && cp_rc_name_has(name, cp_rc_high_returns));
 }
 
 /* A net is a supply if an IC has a power pin on it and a capacitor connects it
@@ -214,7 +213,7 @@ static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
         uint32_t pad = cp_rc_net_pad(c, net, i);
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
         if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_IC
-            && starts_with(c, item->pin_type, "POWER_") && (!switched || !is_high_return(c, pad))
+            && starts_with(c, item->pin_type, "POWER_") && (!switched || !cp_rc_is_high_return(c, pad))
             && (cp_rc_pad_bits(c, pad)
                 & ((uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH)) == 0U) {
             return (bool)(cp_rc_net_capacitors(c, net) > 0U);
@@ -231,7 +230,7 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered, bool sw
     static const uint32_t ends = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_POWER_OUT;
     uint32_t bits = cp_rc_pad_bits(c, pad);
     if ((bits & ((uint32_t)CP_RC_PIN_SWITCH | (uint32_t)CP_RC_PIN_GROUND)) != 0U
-        || (switched && is_high_return(c, pad))) {
+        || (switched && cp_rc_is_high_return(c, pad))) {
         return false;
     }
     if (filtered) {

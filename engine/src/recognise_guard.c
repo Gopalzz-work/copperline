@@ -8,6 +8,7 @@
 enum {
     CONNECTOR_PINS = 48, /* Of the 64 objects of an obligation. */
     CHOKE_NETS = 4, /* Two windings. */
+    TUBE_PADS = 5, /* A gas discharge tube with three poles has few pads. */
     SIDE_PADS_MIN = 4,
     SIDE_PADS_MAX = 64,
     COIL_NET_PADS = 64, /* A net with more pads is not only for a coil. */
@@ -27,11 +28,13 @@ enum {
 /* The names of protection parts and of the common series of such parts. */
 bool cp_rc_protection_name(const CpRcCircuit *c, uint32_t part)
 {
-    if (cp_rc_reference_has(c, part, " TVS ESD ")) {
+    /* "GDT" is a gas discharge tube or, with more pads, a transformer for gates. */
+    if (cp_rc_reference_has(c, part, " TVS ESD ")
+        || (cp_rc_part_of(c, part)->pad_count <= (uint32_t)TUBE_PADS && cp_rc_part_has(c, part, " GDT "))) {
         return true;
     }
     return cp_rc_part_has(c, part,
-        " TVS* ESD* VARISTOR* MOV SUPPRESSOR* SURGE* GDT SMAJ* SMBJ* SMCJ* SMDJ* P6KE* P4KE*"
+        " TVS* ESD* VARISTOR* MOV SUPPRESSOR* SURGE* SMAJ* SMBJ* SMCJ* SMDJ* P6KE* P4KE*"
         " P6SMB* P4SMA* SM4T* SM6T* SM15T* SMLJ* 5KE* 5SMC* 5KP* 1N62XX* 1N627* 1N628*"
         " 1N629* 1N630* BZW* PTVS* UCLAMP* CDNBS* CM1213* ECMF* PESD* USBLC* TPD* RCLAMP* PRTR* SRV05*"
         " SP05* NUP* SZNUP* IP42* PUSB* SM712* CDSOT* SN6524* SP7538* DT1240* ");

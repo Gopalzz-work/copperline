@@ -1857,7 +1857,89 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|SWX\n.2||passive|+5V\nC1|C|10u\n.1||passive|+5V\n.2||passive|GND\n"
      "C2|C|10u\n.1||passive|VR\n.2||passive|GND\nC3|C|1n\n.1||passive|COIL1\n"
      ".2||passive|GND\nJ1|Conn|COIL\n.1||passive|COIL1\n.2||passive|COIL2\n",
-     "converter U1;"}
+     "converter U1;"},
+    {"full bridge with a charge pump and capacitors at the motor",
+     "U1|QFN-24|DRIVER\n.1|VM|power_in|+24V\n.2|VCP|power_out|VCP\n.3|CPH|passive|CPH\n"
+     ".4|CPL|passive|CPL\n.5|GH1|output|GH1\n.6|SH1|input|OUT1\n.7|GL1|output|GL1\n"
+     ".8|SP|input|SHN\n.9|SN|input|GND\n.10|GL2|output|GL2\n.11|SH2|input|OUT2\n"
+     ".12|GH2|output|GH2\n.13|GND|power_in|GND\nQ1|SO8|NMOS\n.4|G|input|GH1\n"
+     ".5|D|passive|+24V\n.1|S|passive|OUT1\nQ2|SO8|NMOS\n.4|G|input|GL1\n"
+     ".5|D|passive|OUT1\n.1|S|passive|SHN\nQ3|SO8|NMOS\n.4|G|input|GH2\n"
+     ".5|D|passive|+24V\n.1|S|passive|OUT2\nQ4|SO8|NMOS\n.4|G|input|GL2\n"
+     ".5|D|passive|OUT2\n.1|S|passive|SHN\nR1|R_2512|10m\n.1||passive|SHN\n"
+     ".2||passive|GND\nC1|C_1210|100u\n.1||passive|+24V\n.2||passive|GND\nC3|C_0603|1u\n"
+     ".1||passive|VCP\n.2||passive|+24V\nC6|C_0603|10n\n.1||passive|OUT1\n"
+     ".2||passive|GND\nC7|C_0603|10n\n.1||passive|OUT2\n.2||passive|GND\nJ1|Conn|MOTOR\n"
+     ".1||passive|OUT1\n.2||passive|OUT2\n",
+     "converter OUT1;converter OUT2;gate_driver U1;gate_driver U1;gate_driver U1;gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"half bridge controller whose supply comes from a transistor",
+     "U1|SO16|L6598\n.1|CSS|passive|CSS\n.2|RFSTART|passive|RS\n.3|CF|passive|CF\n"
+     ".4|RFMIN|passive|RF\n.5|OPOUT|output|OPO\n.6|OPIN-|input|OM\n.7|OPIN+|input|OP\n"
+     ".8|EN1|input|E1\n.9|EN2|input|E2\n.10|GND|power_in|GND\n.11|LVG|output|LG\n"
+     ".12|VS|power_in|Net-(Q3-C)\n.13|NC|passive|\n.14|OUT|input|HB\n.15|HVG|output|HG\n"
+     ".16|VBOOT|input|VB\nQ1|TO220|STF8\n.1|G|input|HG\n.2|D|passive|+400V\n"
+     ".3|S|passive|HB\nQ2|TO220|STF8\n.1|G|input|LG\n.2|D|passive|HB\n.3|S|passive|GND\n"
+     "Q3|SOT23|BC807\n.1|B|input|ONB\n.2|C|passive|Net-(Q3-C)\n.3|E|passive|+15V\n"
+     "C1|C|100u\n.1||passive|+400V\n.2||passive|GND\nC2|C|10u\n.1||passive|Net-(Q3-C)\n"
+     ".2||passive|GND\nC3|C|100n\n.1||passive|VB\n.2||passive|HB\nJ1|Conn|T\n"
+     ".1||passive|HB\n.2||passive|GND\nR1|R|10k\n.1||passive|ONB\n.2||passive|+15V\n",
+     "converter HB;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"half bridge of a processor that measures its output",
+     "U1|TSSOP|MSP430G2553\n.1|DVCC|power_in|+3V3\n.2|DVSS|power_in|GND\n"
+     ".3|P1.6/TA0.1/A6|bidirectional|GHx\n.4|P2.1/TA1.1|bidirectional|GLx\n"
+     ".5|P1.0/TA0CLK/ACLK/A0/CA0|bidirectional|PH\nQ1|SOT23|P\n.1|G|input|GHx\n"
+     ".2|S|passive|+3V3\n.3|D|passive|PH\nQ2|SOT23|N\n.1|G|input|GLx\n.2|D|passive|PH\n"
+     ".3|S|passive|GND\nC1|C|10u\n.1||passive|+3V3\n.2||passive|GND\nJ1|Conn|M\n"
+     ".1||passive|PH\n.2||passive|GND\n",
+     "converter PH;decoupling U1;"},
+    {"half bridge of a processor that measures with a numbered input",
+     "U1|TSSOP|MSP430G2553\n.1|DVCC|power_in|+3V3\n.2|DVSS|power_in|GND\n"
+     ".3|P1.6/TA0.1/A6|bidirectional|GHx\n.4|P2.1/TA1.1|bidirectional|GLx\n"
+     ".5|PA0/IN1|bidirectional|PH\nQ1|SOT23|P\n.1|G|input|GHx\n.2|S|passive|+3V3\n"
+     ".3|D|passive|PH\nQ2|SOT23|N\n.1|G|input|GLx\n.2|D|passive|PH\n.3|S|passive|GND\n"
+     "C1|C|10u\n.1||passive|+3V3\n.2||passive|GND\nJ1|Conn|M\n.1||passive|PH\n"
+     ".2||passive|GND\n",
+     "converter PH;decoupling U1;"},
+    {"two parallel transistors with one gate net at the input",
+     "U1|SOIC-8|CONTROLLER\n.1|IN|power_in|RAW\n.2|TG|output|G\n.3|SW|passive|PH\n"
+     ".4|GND|power_in|GND\n.5|FB|input|FB\n.6|BG|output|GL\n.7|BST|passive|BS\n"
+     "Q1|SO8|NMOS\n.4|G|input|G\n.5|D|passive|RAW\n.1|S|passive|PH\nQ2|SO8|NMOS\n"
+     ".4|G|input|G\n.5|D|passive|RAW\n.1|S|passive|PH\nQ3|SO8|NMOS\n.4|G|input|GL\n"
+     ".5|D|passive|PH\n.1|S|passive|GND\nL1|L_1210|10u\n.1||passive|PH\n.2||passive|+5V\n"
+     "C1|C|10u\n.1||passive|+5V\n.2||passive|GND\nJ1|Conn|IN\n.1||passive|RAW\n"
+     ".2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;gate_driver U1;"},
+    {"half bridge with a gate resistor to a supply that another transistor uses",
+     "U1|QFP|MCU\n.1|VDD|power_in|+3V3\n.2|GND|power_in|GND\n.3|PA1|bidirectional|GP\n"
+     ".4|PA2|bidirectional|GN\nQ1|SOT-23|PMOS\n.1|G|input|GP\n.2|S|passive|+12V\n"
+     ".3|D|passive|PH\nQ2|SOT-23|NMOS\n.1|G|input|GN\n.2|S|passive|GND\n.3|D|passive|PH\n"
+     "Q3|SOT-23|PMOS\n.1|G|input|PH\n.2|S|passive|+12V\n.3|D|passive|LAMP\nR1|R_0603|10k\n"
+     ".1||passive|GP\n.2||passive|+12V\nC1|C_0603|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C_0603|1u\n.1||passive|+3V3\n.2||passive|GND\nQ4|SOT-23|NMOS\n.1|G|input|PH\n.2|S|passive|GND\n.3|D|passive|LAMP\n"
+     "R2|R_0603|10k\n.1||passive|GN\n.2||passive|GND\nJ1|Conn|X\n.1||passive|PH\n"
+     ".2||passive|LAMP\n.3||passive|GND\n",
+     "converter LAMP;converter PH;decoupling U1;"},
+    {"gas discharge tube with three poles at a connector",
+     "T1|GDT|GDT\n.1||passive|LINE_A\n.2||passive|EARTH\n.3||passive|LINE_B\n"
+     "J1|Conn|X\n.1||passive|LINE_A\n.2||passive|LINE_B\n.3||passive|EARTH\n",
+     "protection T1;"},
+    {"driver with an unknown return pin and the supply VS",
+     "U1|QFN-24|DRIVER\n.1|VS|power_in|RAIL\n.2|HO|output|GH\n.3|LO|output|GL\n"
+     ".4|BMA|passive|PH\n.5|GND|power_in|GND\nQ1|SO8|NMOS\n.4|G|input|GH\n"
+     ".5|D|passive|+24V\n.1|S|passive|PH\nQ2|SO8|NMOS\n.4|G|input|GL\n"
+     ".5|D|passive|PH\n.1|S|passive|GND\nC1|C_0603|1u\n.1||passive|RAIL\n"
+     ".2||passive|GND\nC2|C_0603|10u\n.1||passive|+24V\n.2||passive|GND\nJ1|Conn|M\n"
+     ".1||passive|PH\n.2||passive|GND\n",
+     "converter PH;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"driver with an unknown return pin and a measured supply",
+     "U1|QFN-24|DRIVER\n.1|VS|passive|VBAT_SW\n.2|HO|output|GH\n.3|LO|output|GL\n"
+     ".4|BMA|passive|PH\n.5|GND|power_in|GND\nQ1|SO8|NMOS\n.4|G|input|GH\n"
+     ".5|D|passive|+24V\n.1|S|passive|PH\nQ2|SO8|NMOS\n.4|G|input|GL\n"
+     ".5|D|passive|PH\n.1|S|passive|GND\nC1|C_0603|1u\n.1||passive|VBAT_SW\n"
+     ".2||passive|GND\nC2|C_0603|10u\n.1||passive|+24V\n.2||passive|GND\nU2|LQFP|MCU\n"
+     ".1|PA3|bidirectional|VBAT_SW\n.2|VSS|power_in|GND\nJ1|Conn|M\n"
+     ".1||passive|PH\n.2||passive|GND\n",
+     "converter PH;gate_driver U1;gate_driver U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -2492,7 +2574,25 @@ const RecogniseCase recognise_decoys[] = {
      "U1|SOIC-8|NCP1200\n.1|ADJ|input|AD\n.2|FB|input|FB\n.3|CS|input|CS\n"
      ".4|GND|power_in|HGND\n.5|DRV|output|G\n.6|VCC|power_in|VC\n.7|NC|no_connect|\n"
      ".8|HV|power_in|HV\n",
-     "decoupling U1;"}
+     "decoupling U1;"},
+    {"a rectifier with a controller with mains pins is not a converter",
+     "J1|Conn|AC\n.1||passive|A0\n.2||passive|B0\nU1|SOIC-16|CONTROLLER\n"
+     ".1|ACL|passive|A0\n.2|ACN|passive|B0\n.3|GND|power_in|GND\n.4|VCC|power_in|VCC\n"
+     ".5|GH1|output|G1\n.6|GL1|output|G2\n.7|GH2|output|G3\n.8|GL2|output|G4\n"
+     "Q1|SO8|NMOS\n.4|G|input|G1\n.5|D|passive|HV\n.1|S|passive|A0\nQ2|SO8|NMOS\n"
+     ".4|G|input|G2\n.5|D|passive|A0\n.1|S|passive|GND\nQ3|SO8|NMOS\n.4|G|input|G3\n"
+     ".5|D|passive|HV\n.1|S|passive|B0\nQ4|SO8|NMOS\n.4|G|input|G4\n.5|D|passive|B0\n"
+     ".1|S|passive|GND\nC1|C|100u\n.1||passive|HV\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|VCC\n.2||passive|GND\n",
+     "decoupling U1;"},
+    {"a transformer for gates is not a protection part",
+     "Q1|SO8|N\n.1|G|input|G1\n.2|D|passive|+48V\n.3|S|passive|OA\nQ2|SO8|N\n"
+     ".1|G|input|G2\n.2|D|passive|OA\n.3|S|passive|GND\nT1|GDT|GDT\n.1||passive|PA\n"
+     ".2||passive|PB\n.3||passive|G1x\n.4||passive|OA\n.5||passive|G2x\n.6||passive|GND\n"
+     "R1|R|10\n.1||passive|G1x\n.2||passive|G1\nR2|R|10\n.1||passive|G2x\n.2||passive|G2\n"
+     "C1|C|10u\n.1||passive|+48V\n.2||passive|GND\nJ1|Conn|M\n.1||passive|OA\n"
+     ".2||passive|GND\n",
+     "converter OA;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 

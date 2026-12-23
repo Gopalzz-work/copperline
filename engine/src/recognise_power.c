@@ -1,5 +1,7 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
+
+#include <string.h>
 #include "text.h"
 
 /* Converters, gate drivers, sense resistors, thermal pads and decoupling. */
@@ -392,18 +394,16 @@ static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
  * "SW" or "AHS" is only a return. "VS" can also be a supply pin. */
 static bool driver_returns(const CpRcCircuit *c, uint32_t net)
 {
-    char name[CP_NAME_CAP];
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        cp_rc_pad_function(c, pad, name);
         if (cp_rc_class_of(c, part) != CP_RC_PART_IC) {
             continue;
         }
         bool back = (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U
             ? (bool)(cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE)
-            : (bool)(cp_rc_name_has(name, cp_rc_high_returns) && cp_rc_drives_high(c, part));
+            : cp_rc_is_high_return(c, pad);
         if (back) {
             return true;
         }
@@ -652,11 +652,11 @@ static bool drives_two(const CpRcCircuit *c, uint32_t chip, uint32_t net)
 
 /* True if an IC takes its input from the net and drives two transistors there. It
  * replaces the diodes of a bridge rectifier. A gate driver has its input at
- * another net. The two lines of a rectifier can have the names "L" and "R". */
+ * another net. The two lines of a rectifier can have the names "L" and "R". A pin
+ * such as "PA0/IN1" of a processor has several functions and only measures. */
 static bool is_rectified(const CpRcCircuit *c, uint32_t net)
 {
-    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_DRIVE_IN
-        | (uint32_t)CP_RC_PIN_ANODE | (uint32_t)CP_RC_PIN_MAINS;
+    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_DRIVE_IN;
     char name[CP_NAME_CAP];
     uint32_t last = CP_BOARD_NONE;
     uint32_t pads = cp_rc_net_pads(c, net);
@@ -664,7 +664,9 @@ static bool is_rectified(const CpRcCircuit *c, uint32_t net)
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
         cp_rc_pad_function(c, pad, name);
-        bool line = (bool)((cp_rc_pad_bits(c, pad) & input) != 0U
+        uint32_t bits = cp_rc_pad_bits(c, pad);
+        bool line = (bool)((bits & (uint32_t)CP_RC_PIN_MAINS) != 0U
+                           || ((bits & input) != 0U && strchr(name, '/') == NULL)
                            || (cp_rc_name_has(name, " L ") && has_pin_name(c, part, " R "))
                            || (cp_rc_name_has(name, " R ") && has_pin_name(c, part, " L ")));
         if (!line || part == last || cp_rc_class_of(c, part) != CP_RC_PART_IC) {
