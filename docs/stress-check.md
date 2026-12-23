@@ -80,7 +80,7 @@ A number is as in the rail model: `cases`, then `value` or `min` and `max`, `uni
 | `thermal_resistance`, in K/W to the ambient | | | | yes |
 | `not_relevant`: the reason, and no other member | yes | yes | yes | yes |
 
-- `between` takes the largest difference of the two nets. A signal has 0 V to its highest level.
+- `between` is the voltage of the first pin less that of the second. A signal has 0 V to its highest level. If the limit has a lowest value of zero or less, both ends are compared with their sign, so give the pins in the order of the rating. Without a lowest value, the check compares the larger distance from zero with the highest value. A limit with a negative highest value is `negative_limit`.
 - Each part has one voltage comparison. For a second voltage, such as drain to source beside gate to source, use `withstands` or examine it separately.
 - `source` takes the demand of the rail behind the source. The loss of a linear regulator is (highest input - lowest output) x current. The loss of a switching regulator is the output power x (1 - efficiency) / efficiency. The loss of a switch or a series part is its drop x current. The current of the regulator itself is added.
 - `from: voltage` is V x V / R with the lowest resistance. `from: current` is I x I x R with the highest one.
@@ -124,7 +124,7 @@ Each other part on the tap can change the output. The regulator of a `feedback` 
 | `barrier` | `blocks` (the voltages that it blocks), `let_through` (what stays behind it) | `reverse_input`, `surge`, `esd`, `short`, `open` |
 | `current_limit` | `fault_current` (the highest current), `path_current` (what the path takes) | `short` |
 
-A clamp protects only if its rating has the same `standard` text as the fault, if its rating is sufficient, and if the circuit connects it between the net and a return. A clamp that is too weak can fail open, so the full level stays on the net. A clamp with a voltage inside the normal range of its net is `clamp_below_supply`.
+A clamp protects only if its rating has the same `standard` text as the fault, if its rating is sufficient, and if the circuit connects it between the net and a return. A clamp that is too weak can fail open, so the full level stays on the net. A clamp with a voltage inside the normal range of its net is `clamp_below_supply`. If the normal voltage of the net is not known, the result is `unknown_net_voltage`.
 
 A barrier with only negative voltages in `blocks` lets positive voltages through. If `blocks` starts away from zero, the voltages between zero and that start also go through.
 
@@ -137,23 +137,25 @@ A part can have a clamp rating for each test standard. Two protections of the sa
 | `open` | `component`, `pins` | The pins have no connection. |
 | `short` | `component`, two `pins` | The nets of the pins are connected. |
 | `reverse_input` | `component`, `pins` | The voltage of the pin has the opposite sign. |
-| `surge` | `component`, `pins`, `level`, `impedance`, `standard` | The level is on the pin. The range also has 0 V. |
+| `surge` | `component`, `pins`, `level`, `impedance`, `standard` | The level is on the pin. On a rail, the range starts at the lowest normal voltage. On a signal, it starts at 0 V. |
 | `esd` | `component`, `pins`, `level`, `standard` | The largest magnitude of the level is on the pin with both signs. |
 
 The check follows the fault from net to net:
 
 1. A clamp on a net limits the voltage.
-2. A series part of the rail model, such as a transistor, a ferrite or a fuse, takes the voltage to its other side in both directions. A barrier changes it.
+2. A series part of the rail model, such as a transistor, a ferrite or a fuse, takes the voltage to its other side in both directions. A barrier changes only what goes from its input to its output. In the other direction, the full voltage stays.
 3. A regulator keeps the fault from its output only if its own input survives the voltage. If not, its output can have the full input voltage.
 4. A regulator can conduct from its output to its input. If its output has more than the normal input voltage, or if its output pin does not survive, the voltage goes to its input.
 5. A regulator without its feedback or its return can give its input voltage. This also applies to an open or shorted resistor of its `feedback` network. A short from the tap to another net also puts the voltage of that net on the tap.
-6. A part with two pins between two signals takes the voltage to its other side.
+6. Another part with two pins takes the voltage to its other side. This also applies to the part on which a surge or a discharge starts.
 7. A driver or a pull-up takes a raised or a negative supply to its signal.
 8. A net without a supply removes the supply of all rails behind it.
 
 **Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model.
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
+
+In a short of a rail to a return, `path_current` is for the path from the external source through the part with the `current_limit`. Each switch or series part between this part and the short has its own result: the fault current with the nominal rating and the curve in its `current` member, without the policy.
 
 ### Necessary faults
 
@@ -199,14 +201,14 @@ Each result has a stable `id`. The same input gives the same bytes.
 
 | `id` | Comparison |
 | --- | --- |
-| `ambient:<requirement>/<case>` | The ambient range of the model with that of the requirement |
+| `ambient:<requirement>/<case>` | The ambient range of the model with that of the requirement. `ambient:requirements/<case>` is an operating case without such a requirement. |
 | `voltage:<part>/<component>/<case>`, `current:...`, `power:...` | The applied value with the derated limit |
 | `temperature:<part>/<component>/<case>` | The temperature with the limit less the margin |
 | `tolerance:<network>/<case>` | The extreme outputs with the permitted range |
 | `protection:<fault>/<protection>/<case>` and `protection:<fault>/<protection>.<net>/<case>` for each other net of the part | The pulse with the rating of the clamp, or the voltage with the range of the barrier |
 | `fault:<fault>/<component>.<pin>/<case>` | The voltage during the fault with the voltage that the pin survives |
 | `back_power:<fault>/<component>.<pin>/<case>` | The level of the signal with the limit of a pin without a supply |
-| `short_circuit:<fault>/<component>/<case>`, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
+| `short_circuit:<fault>/<component>/<case>`, also for each series part, and `<component>.<pin>` for an output on a signal | The current of the short with the current of the path |
 | `scope:component/<id>`, `scope:<fault>/<component>.<pin>`, `scope:network/<component>.<pin>` | An item that the model does not have or excludes |
 
 | Member | Content |
@@ -273,6 +275,8 @@ Each result has a stable `id`. The same input gives the same bytes.
 | `undeclared_network` | Two resistors set the output of this regulator, and the model has no feedback network with them. |
 | `network_load` | Another part is on the tap of this network, and its current can change the output. |
 | `clamp_below_supply` | The clamp voltage is inside the normal voltage range of the net, so the clamp also conducts without a fault. |
+| `negative_limit` | The highest permitted value is negative. State the limit as a range with the sign of the applied value. |
+| `no_ambient_requirement` | No requirement states the ambient temperature of this operating case, so the range of the model has no comparison. |
 | `missing_supply_pin` | The rail model does not say which supply this signal pin has, and the fault changes a supply of its part. |
 
 ### Results that do not apply

@@ -131,6 +131,10 @@ bool cp_stress_power_vi(int64_t voltage, int64_t current, int64_t *out);
 bool cp_stress_curve_limit(const CpStressPoint *points, size_t count,
                            const CpStressRange *temperature, int64_t *out);
 
+/* The highest current of a part in a short, without the policy. */
+bool cp_stress_part_current(const CpStressItem *item, CpStressResult *r,
+                            int64_t *out);
+
 void cp_stress_check_parts(const CpStressEval *e);
 void cp_stress_check_networks(const CpStressEval *e);
 void cp_stress_check_ambient(const CpStressEval *e);

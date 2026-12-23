@@ -276,6 +276,11 @@ CpStressResult *cp_stress_begin(const CpStressEval *e, const CpStressKey *key)
 
 void cp_stress_finish(CpStressResult *r, CpStressCode reason)
 {
+    /* Without a comparison there is no pass. */
+    if (r->trace.blocker_count == 0U && reason == CP_STRESS_CODE_NONE
+        && !r->measured) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_OVERFLOW, r->id);
+    }
     if (r->trace.blocker_count > 0U) {
         r->state = CP_EVIDENCE_NOT_CHECKED;
         r->reason = r->trace.blockers[0].code;
@@ -290,11 +295,12 @@ void cp_stress_finish(CpStressResult *r, CpStressCode reason)
 
 void cp_stress_not_applicable(CpStressResult *r, CpStressCode reason)
 {
-    cp_stress_finish(r, CP_STRESS_CODE_NONE);
-    if (r->state == CP_EVIDENCE_PASS) {
-        r->state = CP_EVIDENCE_NOT_APPLICABLE;
-        r->reason = reason;
+    if (r->trace.blocker_count > 0U) {
+        cp_stress_finish(r, CP_STRESS_CODE_NONE);
+        return;
     }
+    r->state = CP_EVIDENCE_NOT_APPLICABLE;
+    r->reason = reason;
 }
 
 void cp_stress_compare(CpStressResult *r, const int64_t pair[2], bool minimum,

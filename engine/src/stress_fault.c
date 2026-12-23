@@ -57,6 +57,12 @@ bool cp_stress_opened(const CpStressFault *f, int component, const char *pin)
 
 /* Admission */
 
+bool cp_stress_supplies(const CpRailFacts *r, size_t pin)
+{
+    return (bool)(r->pins[pin].use == CP_RAIL_USE_LOAD
+                  || r->pins[pin].use == CP_RAIL_USE_INPUT);
+}
+
 /* True when the trace has something that other does not have. */
 static bool trace_grew(const CpStressTrace *trace, const CpStressTrace *other)
 {
@@ -95,7 +101,8 @@ bool cp_stress_admit(const CpStressFault *f, int net, CpStressWave *wave)
     }
     n->lost = (bool)(n->lost || wave->lost);
     n->shorted = (bool)(n->shorted || wave->shorted);
-    if (!n->affected) {
+    /* The path to a voltage is of more use than that to a lost supply. */
+    if (!n->affected || (wave->stressed && !old.stressed)) {
         n->from = wave->from;
         n->via = wave->via;
         n->affected = true;
@@ -462,6 +469,18 @@ static void back_converter(const CpStressFault *f, int source, // NOLINT(bugpron
                                                       : normal.high;
 }
 
+/* True when the net has something that the other net does not have. A net
+ * does not send back what it only got from there. */
+static bool sends(const CpStressFault *f, int from, int to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpStressNet *a = &f->nets[from];
+    const CpStressNet *b = &f->nets[to];
+    int64_t low = b->stressed && b->low < 0 ? b->low : 0;
+    int64_t high = b->stressed && b->high > 0 ? b->high : 0;
+    return (bool)(a->affected && (a->from != to
+        || (a->stressed && (a->low < low || a->high > high))));
+}
+
 /* Take what is on a net to the other side of a part. */
 static void leave(const CpStressFault *f, int net, int component, // NOLINT(bugprone-easily-swappable-parameters)
                   CpStressWave *wave)
@@ -496,7 +515,7 @@ static bool through_source(const CpStressFault *f, int source)
     }
     bool converter = (bool)(d->choice == (unsigned)CP_RAIL_LINEAR
                             || d->choice == (unsigned)CP_RAIL_SWITCHING);
-    if (f->nets[in].affected && f->nets[in].from != out) {
+    if (sends(f, in, out)) {
         leave(f, in, component, &wave);
         if (converter) {
             through_converter(f, source, in, &wave);
@@ -505,13 +524,13 @@ static bool through_source(const CpStressFault *f, int source)
         }
         changed = cp_stress_admit(f, out, &wave);
     }
-    if (converter && f->nets[out].stressed && f->nets[out].from != in) {
+    if (converter && f->nets[out].stressed && sends(f, out, in)) {
         const int nets[2] = {in, out};
         leave(f, out, component, &wave);
         back_converter(f, source, nets, &wave);
         changed = (bool)(cp_stress_admit(f, in, &wave) || changed);
     }
-    if (!converter && f->nets[out].affected && f->nets[out].from != in) {
+    if (!converter && sends(f, out, in)) {
         leave(f, out, component, &wave);
         wave.lost = (bool)(d->choice == (unsigned)CP_RAIL_PASS
                            && f->nets[out].shorted);
@@ -525,11 +544,15 @@ static bool through_source(const CpStressFault *f, int source)
 
 /* A part with two pins on two nets takes a voltage to the other net. A pull-up
  * is not in this group, because its resistance limits the effect on the rail,
- * and the level of the signal follows the rail. */
+ * and the level of the signal follows the rail. An open or a shorted part does
+ * not connect its nets in this way. */
 static bool couples(const CpStressFault *f, int component)
 {
+    bool failed = (bool)(component == f->component
+        && (f->fault->choice == (unsigned)CP_STRESS_SHORT
+            || f->fault->choice == (unsigned)CP_STRESS_OPEN));
     const int *nets = f->eval->facts->ends[component];
-    return (bool)(nets[0] >= 0 && component != f->component
+    return (bool)(nets[0] >= 0 && !failed
                   && (f->nets[nets[0]].stressed || f->nets[nets[1]].stressed)
                   && f->eval->facts->coupled[component]
                   && cp_stress_fitted(f->eval, component));
@@ -546,7 +569,7 @@ static bool through_part(const CpStressFault *f, int component)
         int from = nets[i];
         int to = nets[1U - i];
         CpStressWave wave;
-        if (!f->nets[from].stressed || f->nets[from].from == to) {
+        if (!f->nets[from].stressed || !sends(f, from, to)) {
             continue;
         }
         leave(f, from, component, &wave);
@@ -557,14 +580,14 @@ static bool through_part(const CpStressFault *f, int component)
     return changed;
 }
 
-/* The stressed net of a load pin of the component, or CP_STRESS_NONE. */
-static int stressed_load(const CpStressFault *f, int component)
+/* The stressed net of a supply pin of the component, or CP_STRESS_NONE. */
+static int stressed_supply(const CpStressFault *f, int component)
 {
     const CpRailFacts *r = f->eval->rails.facts;
     for (size_t i = 0U; i < r->graph.pin_count; ++i) {
         int net = r->graph.pins[i].net_index;
         if ((int)r->graph.pins[i].component_index == component && net >= 0
-            && r->pins[i].use == CP_RAIL_USE_LOAD && f->nets[net].stressed) {
+            && cp_stress_supplies(r, i) && f->nets[net].stressed) {
             return net;
         }
     }
@@ -582,7 +605,7 @@ static void raise_from(const CpStressFault *f, int pin, CpStressWave *wave)
         return;
     }
     if (supply < 0) {
-        supply = stressed_load(f, component);
+        supply = stressed_supply(f, component);
         if (supply < 0) {
             return;
         }

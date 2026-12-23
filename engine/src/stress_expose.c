@@ -19,9 +19,12 @@ CpStressResult *cp_stress_fault_result(const CpStressFault *f,
 void cp_stress_set_path(const CpStressFault *f, int net, CpStressResult *r)
 {
     int back[CP_CIRCUIT_MAX_NETS] = {0};
+    bool seen[CP_CIRCUIT_MAX_NETS] = {false};
     size_t count = 0U;
     int at = net;
-    while (at >= 0 && count < (size_t)CP_CIRCUIT_MAX_NETS) {
+    /* Two nets can send to each other. */
+    while (at >= 0 && !seen[at] && count < (size_t)CP_CIRCUIT_MAX_NETS) {
+        seen[at] = true;
         back[count] = at;
         count++;
         at = f->nets[at].from;
@@ -162,14 +165,14 @@ static bool pin_lost(const CpStressFault *f, int component, int net,
                   || cp_stress_opened(f, component, pin));
 }
 
-/* True when a load pin of the component has no supply. */
+/* True when a supply pin of the component has no supply. */
 static bool load_lost(const CpStressFault *f, int component)
 {
     const CpRailFacts *r = f->eval->rails.facts;
     for (size_t i = 0U; i < r->graph.pin_count; ++i) {
         const CpCircuitPin *pin = &r->graph.pins[i];
         if ((int)pin->component_index == component
-            && r->pins[i].use == CP_RAIL_USE_LOAD
+            && cp_stress_supplies(r, i)
             && pin_lost(f, component, pin->net_index, pin->number)) {
             return true;
         }
@@ -232,8 +235,7 @@ static void check_lost(const Exposure *x)
 {
     const CpRailFacts *rails = x->fault->eval->rails.facts;
     const CpRailPin *pin = &rails->pins[x->pin];
-    bool supply = (bool)(pin->use == CP_RAIL_USE_LOAD
-                         || pin->use == CP_RAIL_USE_INPUT);
+    bool supply = cp_stress_supplies(rails, (size_t)x->pin);
     CpStressResult *r = supply || pin->port >= 0 ? begin(x, "fault") : NULL;
     if (r != NULL) {
         cp_stress_not_applicable(r, supply ? CP_STRESS_CODE_SUPPLY_LOST

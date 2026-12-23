@@ -53,6 +53,35 @@ static void check_case(const CpStressEval *e, const CpRequirement *requirement,
                       CP_STRESS_CODE_AMBIENT);
 }
 
+static bool case_stated(const CpRequirement *requirement, int point)
+{
+    for (size_t i = 0U; i < requirement->case_count; ++i) {
+        if ((int)requirement->cases[i].point == point
+            && ambient_condition(&requirement->cases[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An operating case without an ambient requirement. */
+static void check_stated(const CpStressEval *e, int point)
+{
+    const CpRequirementSet *set = &e->rails.facts->requirements.requirements;
+    const CpStressKey key = {"ambient", "requirements", "", "", point};
+    for (size_t i = 0U; i < set->requirement_count; ++i) {
+        if (case_stated(&set->requirements[i], point)) {
+            return;
+        }
+    }
+    CpStressResult *r = cp_stress_case_used(e, point)
+        ? cp_stress_begin(e, &key) : NULL;
+    if (r != NULL) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_NO_REQUIREMENT, r->id);
+        cp_stress_finish(r, CP_STRESS_CODE_NONE);
+    }
+}
+
 void cp_stress_check_ambient(const CpStressEval *e)
 {
     const CpRequirementSet *set = &e->rails.facts->requirements.requirements;
@@ -61,5 +90,8 @@ void cp_stress_check_ambient(const CpStressEval *e)
         for (size_t k = 0U; k < requirement->case_count; ++k) {
             check_case(e, requirement, &requirement->cases[k]);
         }
+    }
+    for (int point = 0; point < CP_OPERATING_COUNT; ++point) {
+        check_stated(e, point);
     }
 }

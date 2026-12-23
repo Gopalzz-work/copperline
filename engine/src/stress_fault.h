@@ -41,6 +41,8 @@ int64_t cp_stress_magnitude(const CpStressRange *range);
 /* The level of a surge, or a discharge with both signs. */
 bool cp_stress_fault_level(const CpStressFault *f, CpStressTrace *trace,
                            CpStressRange *out);
+/* True when the part takes its supply from this pin. */
+bool cp_stress_supplies(const CpRailFacts *r, size_t pin);
 bool cp_stress_opened(const CpStressFault *f, int component, const char *pin);
 
 /* The protection declaration of a component for this fault. kind is a

@@ -33,37 +33,44 @@ static bool stated_value(const CpStressItem *item, CpStressTrace *trace,
     return good;
 }
 
-/* The largest voltage between two pins. The two nets are independent. */
-static bool pin_voltage(const CpStressItem *item, CpStressTrace *trace,
-                        int64_t *out)
+/* The voltage of the first pin less that of the second. The two nets are
+ * independent. */
+static bool pin_range(const CpStressItem *item, CpStressTrace *trace,
+                      CpStressRange *out)
 {
     const CpStressQuantity *q =
         &declaration(item)->quantities[CP_STRESS_VOLTAGE];
     CpStressRange ends[2] = {{0, 0}, {0, 0}};
-    int64_t ways[2] = {0, 0};
     bool good = true;
     int nets[2] = {CP_STRESS_NONE, CP_STRESS_NONE};
+    *out = (CpStressRange){0, 0};
     for (size_t i = 0U; i < 2U; ++i) {
         nets[i] = cp_stress_net_of(item->eval, item->component, q->pins[i]);
         good = (bool)(cp_stress_net_range(item->eval, trace, nets[i],
                                           item->point, &ends[i]) && good);
     }
-    if (!good) {
-        return false;
+    if (!good || nets[0] == nets[1]) {
+        return good;
     }
-    if (nets[0] == nets[1]) {
-        *out = 0;
-        return true;
-    }
-    if (!cp_rail_subtract(ends[0].high, ends[1].low, &ways[0])
-        || !cp_rail_subtract(ends[1].high, ends[0].low, &ways[1])) {
+    if (!cp_rail_subtract(ends[0].high, ends[1].low, &out->high)
+        || !cp_rail_subtract(ends[0].low, ends[1].high, &out->low)) {
         cp_stress_block(trace, CP_STRESS_CODE_OVERFLOW,
                         cp_stress_component_id(item->eval, item->component));
         return false;
     }
-    *out = ways[0] > ways[1] ? ways[0] : ways[1];
-    *out = *out > 0 ? *out : 0;
     return true;
+}
+
+/* The larger distance from zero. The range is inside +/-INT64_MAX. */
+static bool pin_voltage(const CpStressItem *item, CpStressTrace *trace,
+                        int64_t *out)
+{
+    CpStressRange range = {0, 0};
+    int64_t down = 0;
+    bool good = pin_range(item, trace, &range);
+    good = (bool)(cp_rail_subtract(0, range.low, &down) && good);
+    *out = range.high > down ? range.high : down;
+    return good;
 }
 
 static int source_index(const CpStressItem *item, const CpStressQuantity *q)
@@ -311,9 +318,22 @@ static int64_t curve_top(const CpStressModel *m, int curve)
     return top;
 }
 
-/* The limit after the curve and the policy, rounded down. */
+/* The limit after the policy, rounded to zero. */
+static bool reduce(CpStressResult *r, const CpStressDeclaration *policy,
+                   int64_t limit, int64_t *out)
+{
+    if (limit < 0) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_NEGATIVE_LIMIT, r->id);
+        return false;
+    }
+    return cp_rail_scale(limit, policy->factor, (int64_t)MICRO, CP_ROUND_DOWN,
+                         out);
+}
+
+/* The limits after the curve and the policy. low is that of a rating with a
+ * lowest value of zero or less, and otherwise zero. */
 static bool derated_limit(const CpStressItem *item, CpStressResult *r,
-                          CpStressQuantityKind quantity, int64_t *out)
+                          CpStressQuantityKind quantity, CpStressRange *out)
 {
     const CpStressEval *e = item->eval;
     CpStressSlot curve = slot_of(CP_STRESS_SLOT_CURVE, quantity);
@@ -344,9 +364,45 @@ static bool derated_limit(const CpStressItem *item, CpStressResult *r,
     }
     r->has_nominal = true;
     r->nominal = stated ? rated.high : curve_top(&e->facts->model, r->curve);
-    least = rated.high < least ? rated.high : least;
-    return cp_rail_scale(least, policy->factor, (int64_t)MICRO, CP_ROUND_DOWN,
-                         out);
+    int64_t down = 0;
+    if (rated.low < 0 && !cp_rail_subtract(0, rated.low, &down)) {
+        return false;
+    }
+    down = down < least ? down : least;
+    good = reduce(r, policy, down, &down);
+    out->low = -down;
+    return (bool)(reduce(r, policy, rated.high < least ? rated.high : least,
+                         &out->high) && good);
+}
+
+/* The current that the part survives in a short: its rating without a policy,
+ * at the highest ambient temperature. */
+bool cp_stress_part_current(const CpStressItem *item, CpStressResult *r,
+                            int64_t *out)
+{
+    const CpStressEval *e = item->eval;
+    CpStressSlot curve = slot_of(CP_STRESS_SLOT_CURVE, CP_STRESS_CURRENT);
+    CpStressRange rated = {0, INT64_MAX};
+    int64_t least = INT64_MAX;
+    const CpStressAsk ask = {item->declaration,
+        slot_of(CP_STRESS_SLOT_LIMIT, CP_STRESS_CURRENT), item->point,
+        CP_RAIL_NEED_HIGH};
+    bool curved = cp_stress_states(e, item->declaration, curve, item->point);
+    bool stated = cp_stress_states(e, item->declaration, ask.slot,
+                                   item->point);
+    bool good = (bool)(curved || stated);
+    if (!good) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_MISSING_LIMIT, r->id);
+    }
+    (void)cp_stress_read(e, &r->trace, item->declaration);
+    if (stated) {
+        good = (bool)(rated_limit(item, r, &ask, true, &rated) && good);
+    }
+    if (curved) {
+        good = (bool)(curve_limit(item, r, curve, &least) && good);
+    }
+    *out = rated.high < least ? rated.high : least;
+    return good;
 }
 
 /* Results */
@@ -394,13 +450,41 @@ static CpDimension dimension_of(CpStressQuantityKind quantity)
     return cp_stress_slot_dimension(slot_of(CP_STRESS_SLOT_LIMIT, quantity));
 }
 
+/* A rating with a lowest value has a sign, so the direction of the voltage
+ * between the two pins counts. */
+static bool has_direction(const CpStressItem *item, const CpStressResult *r)
+{
+    const CpStressModel *m = &item->eval->facts->model;
+    return (bool)(declaration(item)->quantities[CP_STRESS_VOLTAGE].method
+                      == CP_STRESS_FROM_PINS
+                  && r->number >= 0 && m->numbers[r->number].has_low
+                  && m->numbers[r->number].low <= 0);
+}
+
+static void compare_direction(const CpStressItem *item, CpStressResult *r,
+                              const CpStressRange *limit)
+{
+    CpStressRange value = {0, 0};
+    CpStressTrace unused;
+    int64_t low = item->eval->facts->model.numbers[r->number].low;
+    cp_zero_bytes(&unused, sizeof unused);
+    (void)pin_range(item, &unused, &value);
+    const CpStressCode reasons[2] = {
+        value.low < low ? CP_STRESS_CODE_ABOVE_RATING
+                        : CP_STRESS_CODE_ABOVE_DERATED,
+        value.high > r->nominal ? CP_STRESS_CODE_ABOVE_RATING
+                                : CP_STRESS_CODE_ABOVE_DERATED};
+    cp_stress_compare_range(r, &value, limit, CP_DIM_VOLTAGE, reasons);
+    r->nominal = r->limit_is_minimum ? low : r->nominal;
+}
+
 /* A loss below a nominal rating is not a pass when nothing says how the rating
  * changes with the temperature. */
 static void check_limit(const CpStressItem *item, CpStressResult *r,
                         CpStressQuantityKind quantity)
 {
     int64_t value = 0;
-    int64_t limit = 0;
+    CpStressRange limit = {0, 0};
     /* A part with a thermal path often has no power rating. */
     if (quantity == CP_STRESS_POWER && !has_power_limit(item)
         && has_thermal_path(item)) {
@@ -418,11 +502,15 @@ static void check_limit(const CpStressItem *item, CpStressResult *r,
         cp_stress_finish(r, CP_STRESS_CODE_NONE);
         return;
     }
-    if (quantity == CP_STRESS_POWER && value <= limit && r->curve < 0
+    if (quantity == CP_STRESS_POWER && value <= limit.high && r->curve < 0
         && !has_thermal_path(item)) {
         cp_stress_block(&r->trace, CP_STRESS_CODE_THERMAL_DATA, r->id);
     }
-    const int64_t pair[2] = {value, limit};
+    if (quantity == CP_STRESS_VOLTAGE && has_direction(item, r)) {
+        compare_direction(item, r, &limit);
+        return;
+    }
+    const int64_t pair[2] = {value, limit.high};
     cp_stress_compare(r, pair, false, dimension_of(quantity),
                       value > r->nominal ? CP_STRESS_CODE_ABOVE_RATING
                                          : CP_STRESS_CODE_ABOVE_DERATED);
