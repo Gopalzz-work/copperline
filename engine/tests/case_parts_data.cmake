@@ -258,7 +258,9 @@ set(script "${root}/engine/tests/case_zz_sample.cmake")
 file(READ "${script}" script_text)
 file(WRITE "${root}/engine/tests/test_zz_${more}.c" "\n")
 foreach(comment "# also see test_zz_${more}.c" "  #test_zz_${more}.c"
-    "set(x 1) # test_zz_${more}.c")
+    "set(x 1) # test_zz_${more}.c" "set(x 1) #test_zz_${more}.c"
+    "set(x 1)# test_zz_${more}.c" "set(x 1)#test_zz_${more}.c"
+    "#[[\ntest_zz_${more}.c\n]]" "set(x 1)#[==[\n  test_zz_${more}.c ]==]")
   file(WRITE "${script}" "${script_text}${comment}\n")
   cp_expect_part_error(unregistered_file)
 endforeach()

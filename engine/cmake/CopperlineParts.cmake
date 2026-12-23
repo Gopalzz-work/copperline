@@ -61,16 +61,20 @@ function(cp_part_unique part kind name list shared_text pattern)
   endif()
 endfunction()
 
-# Read the shared files without the comments of CMake and shell files. A name in
-# a comment does not register anything.
+# Read the shared files. A name in a comment does not register anything, so all
+# text after a # on a line is left out, and all text after the start of a bracket
+# comment. This also leaves out a name after a # in a string. That gives a false
+# error, which is visible. A name in a comment would hide a missing test.
 function(cp_part_shared_text out_var)
   set(text "")
   foreach(path IN LISTS ARGN)
     if(EXISTS "${CP_PARTS_ROOT}/${path}")
       file(READ "${CP_PARTS_ROOT}/${path}" part_text)
+      if(path MATCHES "\\.(txt|cmake)$")
+        string(REGEX REPLACE "#\\[=*\\[.*" "" part_text "${part_text}")
+      endif()
       if(path MATCHES "\\.(txt|cmake|sh)$")
-        string(REGEX REPLACE "(^|\n)[ \t]*#[^\n]*" "\\1" part_text "${part_text}")
-        string(REGEX REPLACE "[ \t]#[ \t][^\n]*" "" part_text "${part_text}")
+        string(REGEX REPLACE "#[^\n]*" "" part_text "${part_text}")
       endif()
       string(APPEND text "\n${part_text}\n")
     endif()
@@ -457,5 +461,5 @@ foreach(_cp_path IN LISTS _cp_corpora)
 endforeach()
 if(_cp_unregistered)
   list(JOIN _cp_unregistered ", " _cp_unregistered)
-  cp_part_fail("unregistered_file" "No part and no shared list has the complete name of: ${_cp_unregistered}.")
+  cp_part_fail("unregistered_file" "No part and no shared list has the complete name of: ${_cp_unregistered}. A name after a # does not count.")
 endif()

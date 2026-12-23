@@ -181,14 +181,14 @@ endforeach()
 # Replace @NAME@ with the value of the build variable. An unknown name is an
 # error, because a test with an empty value can pass without a check. The pattern
 # has all characters that string(CONFIGURE) accepts. A name with other characters
-# than A-Z, 0-9 and _ or a name of a function argument is not a build variable.
+# than A-Z, 0-9 and _ or a name that CMake sets itself is not a build variable.
 function(copperline_part_expand out_var case)
   set(result "")
   foreach(value IN LISTS ARGN)
     string(REGEX MATCHALL "@[A-Za-z0-9/_.+-]+@" names "${value}")
     foreach(name IN LISTS names)
       string(REPLACE "@" "" name "${name}")
-      if(NOT name MATCHES "^[A-Z][A-Z0-9_]+$" OR name MATCHES "^ARG"
+      if(NOT name MATCHES "^[A-Z][A-Z0-9_]+$" OR name MATCHES "^(ARG|CMAKE_MATCH_)"
          OR "${${name}}" STREQUAL "")
         cp_part_fail("unknown_variable" "Case '${case}' uses @${name}@, but the build has no such value.")
       endif()

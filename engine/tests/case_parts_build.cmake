@@ -19,9 +19,7 @@ cp_parts_copy("${SOURCE_DIR}" "${root}")
 
 # Each configuration makes a private test directory in the temporary directory.
 set(test_roots "")
-function(cp_step label out_var)
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp" ${ARGN}
-    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 240)
+macro(cp_collect_roots)
   foreach(build build local)
     if(EXISTS "${base}/${build}/copperline-test-root.txt")
       file(STRINGS "${base}/${build}/copperline-test-root.txt" lines)
@@ -29,6 +27,11 @@ function(cp_step label out_var)
       list(APPEND test_roots "${test_root}")
     endif()
   endforeach()
+endmacro()
+function(cp_step label out_var)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp" ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 240)
+  cp_collect_roots()
   set(test_roots "${test_roots}" PARENT_SCOPE)
   if(NOT result EQUAL 0)
     file(REMOVE_RECURSE ${test_roots})
@@ -53,15 +56,17 @@ cp_step("the build without a command" out "${CMAKE_COMMAND}" --build "${base}/bu
 file(WRITE "${root}/engine/parts/board.cmake" "${board_text}")
 cp_parts_add_sample("${root}")
 # A name between two @ that is not a build variable stops the configuration. The
-# last two are names inside the function that replaces them.
+# last three are names inside the function that replaces them.
 file(READ "${root}/engine/parts/zz_sample.cmake" part_text)
-foreach(name "nope" "NOPE2" "no-pe/x.y+1" "value" "ARGN")
+foreach(name "nope" "NOPE2" "no-pe/x.y+1" "value" "ARGN" "CMAKE_MATCH_0")
   string(REPLACE "ARGS \"@WORK@\"" "ARGS \"x@${name}@\" \"--help\"" changed "${part_text}")
   file(WRITE "${root}/engine/parts/zz_sample.cmake" "${changed}")
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/tmp"
       "${CMAKE_COMMAND}" -S "${root}" -B "${base}/build"
     RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE err)
+  cp_collect_roots()
   if(result EQUAL 0 OR NOT err MATCHES "\\(unknown_variable\\)")
+    file(REMOVE_RECURSE ${test_roots})
     message(FATAL_ERROR "@${name}@ gives exit ${result} and not unknown_variable:\n${err}")
   endif()
 endforeach()
