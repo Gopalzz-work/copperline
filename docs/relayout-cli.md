@@ -42,7 +42,7 @@ A field that covers its own symbol stays there, because this is the choice of th
 
 A heading names the block directly below it. The other blocks below and to the right of the heading are in the same group if each is less than 20.32 mm from another block of a group. If a block is below more than one heading, the lowest row of headings comes first, and in this row the nearest heading to the left. No other heading can be between a heading and its block.
 
-The group stays together. The block directly below the heading stays first, and all texts of the heading keep their places above it. So a note above one part does not go to another part.
+The group stays together. The block directly below the heading stays first, and all texts of the heading keep their places above it. If an equal block has a longer text there, the heading goes higher. So a note above one part does not go to another part.
 
 ### Order on the page
 
@@ -62,7 +62,7 @@ The blocks stay in groups by function in this order. A group with a heading is a
 | Power flags | References that start with `#` |
 | Test points | `TP` |
 
-A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The upper edges of the blocks of a row have a difference of less than 5.08 mm.
+A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The upper edges of the blocks of a row are at one height, with a difference of one or two grid steps. Equal blocks have the space for their longest text above them.
 
 The command uses the regions of a [generated sheet](schematic-generation.md): first the space for the circuit, then the page below the heading, and then the full page. If the groups do not fit, each block gets its own place. The title block stays free. The paper and the sizes of the texts do not change.
 

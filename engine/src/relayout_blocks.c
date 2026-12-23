@@ -589,18 +589,19 @@ static int64_t distance(int64_t a, int64_t b)
     return a > b ? a - b : b - a;
 }
 
-/* The distance from the left lower corner of a text to the left upper corner of
- * a block below it, or a negative value when the text is not directly above.
- * The space above the block for the longest text of the equal blocks belongs to
- * the block. */
+/* The distance from the left lower corner of a text to the upper edge of a block
+ * below it, or a negative value when the text is not directly above. The space
+ * above the block for the longest text of the equal blocks belongs to the
+ * block. A text that starts above the block has no distance to the side. */
 static int64_t heading_distance(const CpSchemBox *text, const CpBlock *block)
 {
     const CpSchemBox *box = &block->box;
     const bool above = (bool)(text->left < box->right
         && box->left < text->right && box->top >= text->bottom
         && block->reach.top - text->bottom < (int64_t)CP_BLOCK_HEADING);
+    const int64_t side = box->left - text->left;
     return above ? distance(block->reach.top, text->bottom)
-                       + distance(box->left, text->left)
+                       + (side > 0 ? side : 0)
                  : -1;
 }
 

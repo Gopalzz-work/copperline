@@ -526,6 +526,47 @@ static void test_two_texts(TestState *state)
     divider("R2", "10k", 60, 52);
     finish();
     check_owners(state, "texts in two lines");
+    begin(" (paper \"A3\")");
+    note("Gain is 10", 75, 46);
+    symbol("U", "U1", "Device", 60, 60);
+    wire(66, 58, 72, 58);
+    label("OUTPUT", 72, 58, 0);
+    divider("R5", "10k", 94, 58);
+    divider("R6", "10k", 110, 58);
+    finish();
+    check_owners(state, "text over the right half");
+    begin(" (paper \"A3\")");
+    note("A long note that starts at the left", 30, 46);
+    divider("R4", "10k", 50, 58);
+    divider("R5", "10k", 66, 58);
+    note("Next", 96, 46);
+    divider("R6", "10k", 98, 58);
+    finish();
+    check_owners(state, "text from the left");
+}
+
+/* Two wide groups in two rows, and a narrow one that has space next to the
+ * first. It goes to the second row, because its heading comes later. */
+static void test_rows(TestState *state)
+{
+    static const int counts[] = {9, 11, 2};
+    char name[16];
+    int number = 1;
+    begin(" (paper \"A4\")");
+    for (int k = 0; k < 3; ++k) {
+        (void)snprintf(name, sizeof name, "Group %d", k + 1);
+        note(name, 12, 26 + k * 28);
+        for (int i = 0; i < counts[k]; ++i) {
+            (void)snprintf(name, sizeof name, "R%d", number);
+            number++;
+            divider(name, "10k", 14 + i * 15, 37 + k * 28);
+        }
+    }
+    finish();
+    check_owners(state, "rows");
+    check_cond(state, heading_place("Group 1").y < heading_place("Group 2").y
+               && heading_place("Group 2").y == heading_place("Group 3").y,
+               "rows: no group is in the space of an earlier row");
 }
 
 /* The last parts of a lower group are below the heading of another group with
@@ -966,12 +1007,12 @@ static void random_cell(unsigned *seed, unsigned *number, int x, int y) // NOLIN
         (void)snprintf(name, sizeof name, "%s %u",
                        next_random(seed) % 2U == 0U ? "Note" : "A longer note",
                        *number);
-        note(name, x, y - 11);
+        note(name, x - (int)(next_random(seed) % 3U) * 4, y - 11);
         if (next_random(seed) % 3U == 0U) {
             note("Line", x + (int)(next_random(seed) % 5U), y - 14);
         }
         if (next_random(seed) % 4U == 0U) {
-            note("More", x + 18 + (int)(next_random(seed) % 9U), y - 11);
+            note("More", x + 18 + (int)(next_random(seed) % 20U), y - 11);
         }
     }
     if (next_random(seed) % 6U == 0U) {
@@ -1013,7 +1054,7 @@ static void test_groups_random(TestState *state)
         begin(" (paper \"A1\")");
         for (int cell = 0; cell < 9; ++cell) {
             random_cell(&seed, &number,
-                        (int)(design % 3U) * 10 + (cell % 3) * 110,
+                        8 + (int)(design % 3U) * 10 + (cell % 3) * 110,
                         60 + (cell / 3) * 60
                             + (int)(next_random(&seed) % 6U));
         }
@@ -1105,6 +1146,7 @@ int main(void)
     test_heights(&state);
     test_two_texts(&state);
     test_three_groups(&state);
+    test_rows(&state);
     test_left_of_page(&state);
     test_odd_channel(&state);
     test_crossings(&state);
