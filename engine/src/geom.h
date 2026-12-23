@@ -2,7 +2,6 @@
 #define COPPERLINE_GEOM_H
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #include "board_types.h"
 
@@ -39,21 +38,24 @@
  *     where they cross. An edge can differ by CP_GEOM_GRID_ERROR_NM and a neck
  *     by two times this. A track of 250,000 nm at 45 degrees has a neck of
  *     249,999 nm. The order of the shapes can change a result by this error.
- *   - Lines take the place of curves, with an error of CP_GEOM_ROUND_ERROR_NM.
- *     Round pads, vias and ends of tracks are smaller by it in a mesh, and so
- *     is their area. A distance to them from outside is larger, and a distance
- *     from inside to their edge is smaller. cp_geom_distance and cp_geom_depth
- *     use the exact radius.
- *   - An arc in the line of points of a shape moves by it to the center of its
- *     circle, in each function. For a track with an arc, a distance to the
- *     outer side of the bend is larger, and a distance to the inner side is
- *     smaller. The errors of two curved objects add up.
- *   - A neck between two round edges that are almost parallel is smaller by up
- *     to two times the error. A neck where two round outlines cross can be much
- *     smaller: by up to 8 * CP_GEOM_ROUND_ERROR_NM * r / width, where r is the
- *     smaller radius. Two shapes that overlap by less than two times the error
- *     can have no connection in the mesh. CP_GEOM_NOT_CONNECTED and
- *     CP_GEOM_OFF_COPPER then do not decide: use cp_geom_distance.
+ *   - Lines take the place of a curve, with an error of CP_GEOM_ROUND_ERROR_NM
+ *     to the center of the curve. In a mesh, round pads, vias, ends of tracks
+ *     and the outer side of an arc lose copper. The inner side of an arc gets
+ *     copper. So each curved edge can make a distance larger or smaller by this
+ *     error, and a neck between two curved edges differs by up to two times the
+ *     error. cp_geom_distance, cp_geom_depth and cp_geom_box use the exact
+ *     radius: there, only an arc in the points of a shape has the error.
+ *   - Where two curved edges cross, a small error of the edge moves the corner
+ *     far. The error of a neck at this corner is up to
+ *     8 * CP_GEOM_ROUND_ERROR_NM * r / width: r is the smaller radius, and width
+ *     is the result. When one edge is the inner side of an arc with radius q,
+ *     and r is smaller than q, multiply this by q / (q - r). Use int64_t for
+ *     it. The length of a path around the corner can differ by the same error.
+ *   - When this error is not smaller than the width of the neck, the connection
+ *     itself is not sure: the mesh can lose an overlap that is smaller than two
+ *     times CP_GEOM_ROUND_ERROR_NM, and at the inner side of an arc it can close
+ *     a gap that is smaller than the error. Use cp_geom_distance for such
+ *     shapes, also after CP_GEOM_NOT_CONNECTED or CP_GEOM_OFF_COPPER.
  *   - A length along arcs is smaller. For each full turn, cp_geom_length is
  *     smaller by up to 2,100 nm and cp_geom_path by up to 6,300 nm. The errors
  *     of all arcs add up. cp_geom_arc_length is exact.
@@ -68,7 +70,7 @@ enum {
     CP_GEOM_MAX_LAYERS = 32,
     CP_GEOM_MAX_PORTS = 64,
     /* The points of a line for a curve are on the curve. The line is at most
-     * this far from it, on the inner side. */
+     * this far from it, on the side of the center. */
     CP_GEOM_ROUND_ERROR_NM = 1000,
     /* The tolerance for the position of an edge in a mesh. Each point where
      * outlines cross is rounded, and very thin gaps between shapes that almost
@@ -90,8 +92,11 @@ typedef enum {
     /* A work array of the caller is too small. There is no result. Make the
      * arrays larger and start again. */
     CP_GEOM_FULL = 4,
-    /* An outline crosses itself, so inside and outside are not clear.
-     * cp_geom_mesh_finish finds it. */
+    /* An outline crosses itself and goes around a part of its area in the wrong
+     * direction, so inside and outside are not clear. cp_geom_mesh_finish finds
+     * it where the mesh would lose copper. It can miss it only where a second
+     * polygon with inner corners, or more than 60 other shapes, cover the same
+     * part. An outline can go around an area more than once. */
     CP_GEOM_CROSSED = 5,
     /* The point, or each port of one end, is not on copper. */
     CP_GEOM_OFF_COPPER = 6,
@@ -137,7 +142,7 @@ CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *secon
 
 /* How deep a point is in a shape: the distance to the edge, negative outside.
  * A via with radius r is completely in a pad when the depth is at least r. At the
- * inner side of a bend the value is a lower limit. Use a mesh and
+ * inner side of a corner the value is a lower limit. Use a mesh and
  * cp_geom_edge_distance for a zone or for a pad of several shapes. */
 CpGeomStatus cp_geom_depth(const CpGeomShape *shape, CpBoardPoint point,
                            int64_t *depth);
@@ -155,7 +160,8 @@ typedef struct {
 } CpGeomArc;
 
 /* The points of an arc, with its start and its end. The complete arc must be in
- * the range. */
+ * the range. A capacity of CP_GEOM_ARC_POINTS is always sufficient. An array that
+ * is too small gives CP_GEOM_FULL. */
 CpGeomStatus cp_geom_arc(const CpGeomArc *arc, CpBoardPoint *points,
                          uint32_t capacity, uint32_t *count);
 
@@ -328,8 +334,9 @@ typedef struct {
  * line itself is examined, not the width of the track. A line on the edge of the
  * copper is on the copper. length is the length of the line. A line without a
  * length gives CP_GEOM_BAD_INPUT, because nothing was examined. A mesh without
- * copper is one opening. count and open_length are for all openings. With
- * CP_GEOM_CUT they are correct, and the array has the first capacity openings. */
+ * copper is one opening. The caller sets openings and capacity. count and
+ * open_length are for all openings. With CP_GEOM_CUT they are correct, and the
+ * array has the first capacity openings. */
 typedef struct {
     CpGeomOpening *openings;
     uint32_t capacity;
@@ -418,12 +425,12 @@ typedef struct {
     uint32_t layer;
 } CpGeomStop;
 
-/* The shortest path in the copper. stops has the corners of the path, with the
- * two ports. A change of the layer is two stops at the same point. length
- * contains vertical, the depth between the layers. ports_skipped is the number
- * of ports without copper, also with CP_GEOM_OFF_COPPER and
- * CP_GEOM_NOT_CONNECTED. With CP_GEOM_CUT all numbers are correct, but stops is
- * not written. */
+/* The shortest path in the copper. The caller sets stops and stop_capacity.
+ * stops has the corners of the path, with the two ports. A change of the layer
+ * is two stops at the same point. length contains vertical, the depth between
+ * the layers. ports_skipped is the number of ports without copper, also with
+ * CP_GEOM_OFF_COPPER and CP_GEOM_NOT_CONNECTED. With CP_GEOM_CUT all numbers are
+ * correct, but stops is not written. */
 typedef struct {
     CpGeomStop *stops;
     uint32_t stop_capacity;
@@ -439,17 +446,25 @@ CpGeomStatus cp_geom_path(CpGeomNet *net, const CpGeomEnds *ends, CpGeomPath *pa
 /* The narrowest neck of the widest way between the ports: no wider track fits.
  * from and to are the two edges of the copper at the neck.
  *
- * A neck does not count when the circle with the line from - to as its diameter
- * is completely in one of the areas of a port: the pad then has this copper
- * itself. The connection of a track to its pad always counts. For a pad of
- * several shapes, a neck where two of them meet also counts.
+ * A neck is a line from edge to edge that does not get shorter when one of its
+ * ends moves along the edge. Where the way goes through a link, the copper at
+ * the link counts also, on the two layers that it connects there: this is the
+ * shortest straight line through the link from edge to edge. So a straight track
+ * between two vias has its width as the neck.
+ *
+ * A pad has its own copper itself. A neck does not count when the circle with
+ * the line from - to as its diameter is completely in one of the areas of a
+ * port. A line through a link does not count when one of the areas contains it.
+ * The connection of a track to its pad always counts. For a pad of several
+ * shapes, a neck where two of them meet also counts.
  *
  * link is the link that limits the way, or -1. from and to are then its
  * position, and layer is the layer where the way enters it.
  *
- * no_neck is true when all copper between the ports is as wide as the copper
- * around them. width is then the copper at the narrower port: from the nearest
- * edge through the port to the other side.
+ * no_neck is true when nothing between the ports counts. width is then the
+ * copper at the narrower port: the shortest straight line through the port from
+ * edge to edge. When the areas of a port contain this line, it counts only if
+ * the other port has no line outside its areas.
  *
  * Several ways next to each other do not add up: four spokes of 0.5 mm give
  * 0.5 mm. The thickness of the copper is not compared. ports_skipped is the same
