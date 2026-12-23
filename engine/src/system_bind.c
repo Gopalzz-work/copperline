@@ -1,6 +1,18 @@
 #include "system_sim.h"
 #include "text.h"
 
+const char cp_system_method_prefix[] = "openmodelica:";
+
+bool cp_system_is_method(const char *name)
+{
+    const char *prefix = cp_system_method_prefix;
+    size_t i = 0U;
+    while (prefix[i] != '\0' && name[i] == prefix[i]) {
+        i++;
+    }
+    return (bool)(prefix[i] == '\0');
+}
+
 /* The checks of a scenario against the circuit, the requirements and the
  * digests of the files. */
 typedef struct {
@@ -190,22 +202,12 @@ static bool refuse_test(const Binder *b, const Pair *pair, const char *reason, /
     return refuse(b, &p);
 }
 
-static bool has_prefix(const char *text)
-{
-    static const char prefix[] = CP_SYSTEM_METHOD_PREFIX;
-    size_t i = 0U;
-    while (prefix[i] != '\0' && text[i] == prefix[i]) {
-        i++;
-    }
-    return (bool)(prefix[i] == '\0');
-}
-
 static bool bind_method(const Binder *b, const Pair *pair)
 {
     const CpRequirement *r = pair->requirement;
     for (size_t i = 0U; i < r->verification_count; ++i) {
         const CpVerificationMethod *v = &r->verifications[i];
-        if (v->kind == CP_VERIFICATION_SIMULATION && has_prefix(v->name)
+        if (v->kind == CP_VERIFICATION_SIMULATION && cp_system_is_method(v->name)
             && cp_text_is(v->name, pair->test->method)) {
             pair->bound->verification = i;
             return true;

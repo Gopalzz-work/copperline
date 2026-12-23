@@ -3,6 +3,10 @@
 #include "system_report.h"
 #include "text.h"
 
+const char cp_system_operation[] = "simulate_system";
+const char cp_system_solver[] = "openmodelica";
+static const char report_file[] = "report.json";
+
 /* Messages */
 
 static bool internal(CpError *error, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
@@ -349,7 +353,7 @@ static bool publish(CpSystemWork *work, CpSimReport *report)
         return internal(&report->error, "report_failed",
                         "The report cannot be written.");
     }
-    return (bool)((cp_sim_stage_store(&work->output, CP_SYSTEM_REPORT_FILE,
+    return (bool)((cp_sim_stage_store(&work->output, report_file,
                                       work->text, sink.len, &report->error)
                    && cp_sim_stage_publish(&work->output, &report->error))
                   || internal(&report->error, "publish_failed",
@@ -389,7 +393,7 @@ CpStatus cp_system_simulate(const CpSystemRequest *request, CpSystemWork *work,
     if (report == NULL) {
         return CP_STATUS_INTERNAL;
     }
-    cp_sim_report_reset(report, CP_SYSTEM_OPERATION, CP_SYSTEM_SOLVER);
+    cp_sim_report_reset(report, cp_system_operation, cp_system_solver);
     if (request == NULL || work == NULL || request->scenario == NULL
         || request->output == NULL) {
         return fail(report);

@@ -18,9 +18,9 @@ enum {
     CP_SYSTEM_MAX_EVIDENCE_BYTES = 268435456
 };
 
-#define CP_SYSTEM_OPERATION "simulate_system"
-#define CP_SYSTEM_SOLVER "openmodelica"
-#define CP_SYSTEM_REPORT_FILE "report.json"
+/* The names of the operation and of the solver in the report. */
+extern const char cp_system_operation[];
+extern const char cp_system_solver[];
 
 typedef struct {
     const char *scenario;

@@ -40,7 +40,7 @@ static bool fill(void)
         &work.requirements.requirements, &work.current, work.file,
         work.digest};
     cp_error_clear(&error);
-    cp_sim_report_reset(&report, CP_SYSTEM_OPERATION, CP_SYSTEM_SOLVER);
+    cp_sim_report_reset(&report, cp_system_operation, cp_system_solver);
     return cp_system_report_fill(&report, &input, work.test_of, &error);
 }
 
@@ -81,7 +81,7 @@ static void test_items(void)
           && count_reason(CP_SIM_REASON_NOT_RUN) > 0U
           && count_reason(CP_SIM_REASON_MISSING_COVERAGE) == 0U,
           "reasons", "");
-    check(work.test_of[0] == 0U && work.test_of[4] == CP_SYSTEM_NO_TEST,
+    check(work.test_of[0] == 0U && work.test_of[4] == (size_t)CP_SYSTEM_NO_TEST,
           "test of a gap", "");
     check(strcmp(note("not_modelled_1"),
                  "This check does not cover PROT-01. Its other methods: bench:short-circuit. Not modelled: Current limit and short circuit of U1") == 0,

@@ -280,6 +280,9 @@ static const Failure failing[] = {
      3000000, CP_SIM_REASON_NONE, CP_SIM_REASON_TOOL_FAILURE},
     {"final parameter",
      "model M final parameter Real p=1; Real x; equation x=p*time; end M;",
+     3000000, CP_SIM_REASON_NONE, CP_SIM_REASON_TOOL_FAILURE},
+    {"parameter with an initial equation",
+     "model M parameter Real p(fixed=false,start=1); Real x; initial equation p=1; equation x=p*time; end M;",
      3000000, CP_SIM_REASON_NONE, CP_SIM_REASON_TOOL_FAILURE}
 };
 

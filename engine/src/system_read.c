@@ -277,7 +277,7 @@ bool cp_system_quantity(const CpSystemLoader *l, int node,
 {
     static const char *const keys[] = {"value", "unit"};
     CpDimension found = CP_DIM_NONE;
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
         || !cp_system_value(l, node, out)) {
         return false;
     }

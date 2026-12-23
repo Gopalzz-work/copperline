@@ -33,9 +33,13 @@ foreach(item IN ITEMS "pass|0|pass|12|0" "partial|3|incomplete|12|0"
 endforeach()
 cp_json_assert_eq("${out}" "below_min" "fault" tests 3 runs 0 reason)
 
-# Replace the end of the model and give the scenario its new digest.
+# Replace the end of the model, and optionally one more text from ARGV1 to
+# ARGV2, and give the scenario its new digest.
 function(change_model text)
   file(COPY_FILE "${fixture}/RailSequence.mo" "${base}/in/RailSequence.mo")
+  if(ARGC EQUAL 3)
+    edit(RailSequence.mo "${ARGV1}" "${ARGV2}")
+  endif()
   edit(RailSequence.mo "end RailSequence;" "${text}\nend RailSequence;")
   hash_file(hash "${base}/in/RailSequence.mo")
   file(READ "${base}/in/scenario-pass.json" scenario)
@@ -56,6 +60,17 @@ simulate("assumed start" 5 "${base}/in/scenario-pass.json" --output assumed)
 check_run("assumed start" 1 not_checked compile_error)
 cp_json_assert_match("${out}" "Warning: .*drift" "assumed start" messages)
 check_evidence("assumed start" "${base}/out/assumed")
+
+# An initial equation calculates this parameter, so OpenModelica would ignore the
+# value of the requirement. The result with the value of the model would pass.
+change_model("initial equation\n  iLoad33 = 0.5;"
+  "iLoad33(unit=\"A\") = 0.5" "iLoad33(unit=\"A\", fixed=false)")
+simulate("calculated parameter" 2 "${base}/in/scenario-pass.json"
+  --output calculated)
+cp_json_assert_eq("${out}" "unsupported_variable" "calculated parameter"
+  error reason)
+cp_assert_absent("${base}/out/calculated" "calculated parameter")
+cp_json_assert_match("${out}" "iLoad33" "calculated parameter" error message)
 
 # An assertion stops only the runs with a large load. They keep the values
 # before the stop, and these values are not a result.

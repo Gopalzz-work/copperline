@@ -356,16 +356,6 @@ static bool add_tests(CpSimReport *report, const CpSystemReportInput *in,
     return true;
 }
 
-static bool has_prefix(const char *text)
-{
-    static const char prefix[] = CP_SYSTEM_METHOD_PREFIX;
-    size_t i = 0U;
-    while (prefix[i] != '\0' && text[i] == prefix[i]) {
-        i++;
-    }
-    return (bool)(prefix[i] == '\0');
-}
-
 /* True if a gap before this one has the same requirement. */
 static bool is_repeated(const CpSystemReportInput *in, size_t index)
 {
@@ -399,7 +389,7 @@ static void add_other_methods(CpText *text, const CpRequirement *r)
     size_t others = 0U;
     for (size_t i = 0U; i < r->verification_count; ++i) {
         const CpVerificationMethod *v = &r->verifications[i];
-        if (v->kind == CP_VERIFICATION_SIMULATION && has_prefix(v->name)) {
+        if (v->kind == CP_VERIFICATION_SIMULATION && cp_system_is_method(v->name)) {
             continue;
         }
         others++;
@@ -453,7 +443,7 @@ static bool add_gap(CpSimReport *report, const CpSystemReportInput *in,
         const CpVerificationMethod *v = &r->verifications[i];
         const CpSimTestRequest request = {id, r, v->name,
             (unsigned)CP_SIM_ALL_POINTS, NULL, 0U};
-        if (v->kind == CP_VERIFICATION_SIMULATION && has_prefix(v->name)
+        if (v->kind == CP_VERIFICATION_SIMULATION && cp_system_is_method(v->name)
             && !add_gap_method(report, &request, gap->behaviour, error)) {
             return false;
         }
@@ -468,7 +458,7 @@ bool cp_system_report_fill(CpSimReport *report, const CpSystemReportInput *in,
         return false;
     }
     for (size_t i = 0U; i < (size_t)CP_SIM_MAX_TESTS; ++i) {
-        test_of[i] = CP_SYSTEM_NO_TEST;
+        test_of[i] = (size_t)CP_SYSTEM_NO_TEST;
     }
     if (!add_inputs(report, in) || !add_ports(report, in->scenario)
         || !add_assumptions(report, in->scenario)
@@ -483,7 +473,7 @@ bool cp_system_report_fill(CpSimReport *report, const CpSystemReportInput *in,
             return false;
         }
     }
-    return cp_sim_add_missing(report, in->requirements, CP_SYSTEM_METHOD_PREFIX,
+    return cp_sim_add_missing(report, in->requirements, cp_system_method_prefix,
                               error);
 }
 

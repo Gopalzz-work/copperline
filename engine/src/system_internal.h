@@ -34,8 +34,6 @@ typedef struct {
     int first;
 } CpSystemList;
 
-#define CP_SYSTEM_COUNT(array) (sizeof(array) / sizeof((array)[0]))
-
 /* Refuse the node with a reason and one sentence. */
 bool cp_system_fail(const CpSystemLoader *l, int node, const char *reason,
                     const char *text);

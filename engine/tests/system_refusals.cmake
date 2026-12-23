@@ -115,6 +115,9 @@ change_reviewed("circuit" 2 unknown_net circuit rails.circuit.json
   "\"+3V3\"" "\"+3V4\"")
 change_reviewed("model that prints" 4 unsupported_model model RailSequence.mo
   "equation" "equation\n  when time > 1 then Modelica.Utilities.Streams.print(\"x\"); end when;")
+change_reviewed("model that hides a warning" 4 unsupported_model model
+  RailSequence.mo "end RailSequence;"
+  "end RailSequence;\nfunction getErrorString output String s; algorithm s := \"\"; end getErrorString;")
 
 # The arguments
 fresh()

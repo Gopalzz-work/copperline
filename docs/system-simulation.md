@@ -110,7 +110,7 @@ In each case, a note in `not_checked` says that this check does not cover the re
 | `final` | The last sample in the window. It is one sample, so it does not show what occurred before it. |
 | `delay` | The time from the event `from` to the event `to`. Without `from`, the time from the start. |
 
-A `range` needs samples of two different times in its window. For a requirement for `steady_state_voltage`, `minimum` and `maximum` also need this, because one moment does not show a steady state. If not, the reason is `insufficient_resolution`, and there is no result. Times with a difference of not more than 1 ps are the same time: OpenModelica writes more than one sample at an event.
+A `range` needs samples of two different times in its window. For a requirement for `steady_state_voltage`, `minimum` and `maximum` also need this, because one moment does not show a steady state. If not, the reason is `insufficient_resolution`, and there is no result. Times with a difference of not more than 1 ps plus one part in 10^12 of the time are the same time: OpenModelica writes more than one sample at an event.
 
 The measure must check each limit of the requirement. These tests are refused with `measure_mismatch`; use `range` for them:
 
@@ -121,7 +121,7 @@ The measure must check each limit of the requirement. These tests are refused wi
 
 For each other requirement, `final` compares only the last sample. The `detail` of the run states this.
 
-`after` and `before` give the window in time since the start. A sample at an end of the window is in the window. OpenModelica rounds the time of a sample, so a difference of 1 ps is permitted. A requirement for `steady_state_voltage` needs `after`. `rises_to` occurs at the first sample at or above the value, also if that is the first sample of the run. `falls_to` occurs at the first sample at or below the value after an earlier sample above it.
+`after` and `before` give the window in time since the start. A sample at an end of the window is in the window. OpenModelica rounds the time of a sample, so a difference of 1 ps plus one part in 10^12 of the time is permitted. A requirement for `steady_state_voltage` needs `after`. `rises_to` occurs at the first sample at or above the value, also if that is the first sample of the run. `falls_to` occurs at the first sample at or below the value after an earlier sample above it.
 
 A delay is negative if the events have the wrong order. A requirement with only a maximum accepts each negative delay. To find a wrong order, state a minimum of 0 in the requirement. The report has the note `delay_without_minimum` for such a test.
 
@@ -142,10 +142,11 @@ The model is one text file with at most 256 KiB. It is compiled to a program and
 - `external`, `annotation`, `import` and `within`
 - names of the libraries `Modelica`, `ModelicaServices`, `Complex` and `OpenModelica`. The model has all its equations itself.
 - functions that print, stop the run, or read the file system
+- the names of the functions that Copperline itself uses to control OpenModelica: `getErrorString`, `buildModel`, `cd`, `loadFile`, `getEnvironmentVar` and `setCommandLineOptions`. A function of the model with such a name can hide the function of OpenModelica. For example, a different `getErrorString` hides each warning of the compile. A variable also cannot have one of these names.
 - identifiers in single quotation marks, and characters outside ASCII other than in comments and strings
 - a carriage return without a line feed, because it can hide text from a reviewer
 
-Give each connected variable and parameter a unit: `V`, `A`, `W`, `Ohm`, `F`, `H`, `Hz`, `s` or `degC`. The unit must agree with the port or the quantity. A parameter that changes the structure of the model, for example the size of an array or a branch with other equations, cannot change after the compile. Copperline refuses it.
+Give each connected variable and parameter a unit: `V`, `A`, `W`, `Ohm`, `F`, `H`, `Hz`, `s` or `degC`. The unit must agree with the port or the quantity. A parameter that changes the structure of the model, for example the size of an array or a branch with other equations, cannot change after the compile. This is also true for a parameter with `fixed=false` that an `initial equation` calculates. Copperline refuses it with `unsupported_variable`.
 
 These names of parameters are refused with `reserved_parameter`, because some versions of OpenModelica read them as settings of the solver: `startTime`, `stopTime`, `stepSize`, `tolerance`, `solver`, `outputFormat` and `variableFilter`.
 
@@ -202,7 +203,7 @@ One warning of a run is accepted: OpenModelica gives it for a parameter that is 
 | `output_limit` | Too much text or too many values |
 | `tool_failure` | A crash, no C compiler, a parameter that the program ignored, or an unknown message |
 | `insufficient_resolution` | A limit is inside the interval of a delay, or the window of a `range` or of a steady state has samples of fewer than two different times |
-| `invalid_value` | `nan`, a missing column, a window without a sample for another measure than `range`, a cut line, or a series that ends before the stop time |
+| `invalid_value` | `nan`, a missing column, a window without a sample, if the reason is not `insufficient_resolution`, a cut line, or a series that ends before the stop time |
 
 ## What a pass does not prove
 

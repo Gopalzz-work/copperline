@@ -237,7 +237,7 @@ static void test_valid_binding(TestState *state)
                                  test_scenario.tests[0].parameters[0].condition)
                    != NULL, "the runs of the shared report");
     check_cond(state, cp_sim_add_missing(&g_report, &g_document.requirements,
-                                         CP_SYSTEM_METHOD_PREFIX, &test_error)
+                                         cp_system_method_prefix, &test_error)
                && g_report.runs[3].reason == CP_SIM_REASON_MISSING_COVERAGE
                && g_report.runs[3].point == CP_OPERATING_TRANSIENT,
                "the shared report states what is not covered");
@@ -328,7 +328,7 @@ static void check_two_tests(TestState *state)
     const size_t runs = g_report.run_count;
     check_cond(state, runs == 4U
                && cp_sim_add_missing(&g_report, &g_document.requirements,
-                                     CP_SYSTEM_METHOD_PREFIX, &test_error),
+                                     cp_system_method_prefix, &test_error),
                "the runs of two tests");
     for (size_t i = runs; i < g_report.run_count; ++i) {
         check_cond(state, strcmp(g_report.tests[g_report.runs[i].test]
@@ -747,7 +747,7 @@ static void test_permitted_source(TestState *state)
         "model A Real x[2,3]; equation x .+ 1 <> {0}; a.b^2 >= -1; end A;",
         "model A equation assert(time < 1, \"x\"); when sample(0, 1) then end when; end A;",
         "/**/ model A end A; //",
-        "model A Real my_Modelica; stream Real h; Real annotations; end A;",
+        "model A Real cdRail; Real getError; Real my_Modelica; stream Real h; Real annotations; end A;",
         "\t\n"};
     for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
         check_cond(state, cp_system_source_check(good[i], strlen(good[i]),
@@ -761,7 +761,8 @@ static void test_forbidden_names(TestState *state)
         "external", "annotation", "import", "within", "pure", "impure",
         "Modelica", "ModelicaServices", "Complex", "ExternalObject",
         "loadResource", "terminate", "print", "classDirectory",
-        "getInstanceName", "OpenModelica", "OpenModelica_x",
+        "getInstanceName", "getErrorString", "buildModel", "cd", "loadFile",
+        "getEnvironmentVar", "setCommandLineOptions", "OpenModelica", "OpenModelica_x",
         "ModelicaInternal_print", "OMC", "OMC_x", "__OpenModelica_x", "__x"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         char text[128];

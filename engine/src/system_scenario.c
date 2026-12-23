@@ -24,7 +24,8 @@ static bool read_header(const CpSystemLoader *l)
                               "unsupported_schema",
                               "Only copperline.scenario/1 is supported.");
     }
-    return (bool)(cp_system_texts(l, 0, fields, CP_SYSTEM_COUNT(fields))
+    return (bool)(cp_system_texts(l, 0, fields,
+                                  sizeof fields / sizeof fields[0])
                   && (cp_json_tree_member(l->tree, 0, "reference") < 0
                       || cp_system_texts(l, 0, &reference, 1U)));
 }
@@ -43,8 +44,9 @@ static bool read_model(const CpSystemLoader *l)
     if (node < 0) {
         return false;
     }
-    return (bool)(cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
-                  && cp_system_texts(l, node, fields, CP_SYSTEM_COUNT(fields)));
+    return (bool)(cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
+                  && cp_system_texts(l, node, fields,
+                                     sizeof fields / sizeof fields[0]));
 }
 
 static bool read_review(const CpSystemLoader *l)
@@ -63,8 +65,9 @@ static bool read_review(const CpSystemLoader *l)
     if (node < 0) {
         return false;
     }
-    return (bool)(cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
-                  && cp_system_texts(l, node, fields, CP_SYSTEM_COUNT(fields)));
+    return (bool)(cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
+                  && cp_system_texts(l, node, fields,
+                                     sizeof fields / sizeof fields[0]));
 }
 
 /* Ports */
@@ -77,8 +80,9 @@ static bool read_pin(const CpSystemLoader *l, int item, CpSystemPort *port)
         {"component", pin->component, sizeof pin->component,
          CP_SYSTEM_TEXT_ANY},
         {"pin", pin->pin, sizeof pin->pin, CP_SYSTEM_TEXT_ANY}};
-    if (!cp_system_known(l, item, keys, CP_SYSTEM_COUNT(keys))
-        || !cp_system_texts(l, item, fields, CP_SYSTEM_COUNT(fields))) {
+    if (!cp_system_known(l, item, keys, sizeof keys / sizeof keys[0])
+        || !cp_system_texts(l, item, fields,
+                            sizeof fields / sizeof fields[0])) {
         return false;
     }
     for (size_t i = 0U; i < port->pin_count; ++i) {
@@ -145,8 +149,8 @@ static bool read_port(const CpSystemLoader *l, int item, size_t index) // NOLINT
          CP_SYSTEM_TEXT_VARIABLE},
         {"unit", unit, sizeof unit, CP_SYSTEM_TEXT_ANY},
         {"net", port->net, sizeof port->net, CP_SYSTEM_TEXT_ANY}};
-    if (!cp_system_known(l, item, keys, CP_SYSTEM_COUNT(keys))
-        || !cp_system_texts(l, item, fields, CP_SYSTEM_COUNT(fields))
+    if (!cp_system_known(l, item, keys, sizeof keys / sizeof keys[0])
+        || !cp_system_texts(l, item, fields, sizeof fields / sizeof fields[0])
         || !read_pins(l, item, port) || !check_port_unit(l, item, port)) {
         return false;
     }
@@ -226,8 +230,9 @@ static bool read_gaps(const CpSystemLoader *l)
              CP_SYSTEM_TEXT_ANY},
             {"requirement", gap->requirement, sizeof gap->requirement,
              CP_SYSTEM_TEXT_ANY}};
-        if (!cp_system_known(l, item, keys, CP_SYSTEM_COUNT(keys))
-            || !cp_system_texts(l, item, fields, CP_SYSTEM_COUNT(fields))) {
+        if (!cp_system_known(l, item, keys, sizeof keys / sizeof keys[0])
+            || !cp_system_texts(l, item, fields,
+                                sizeof fields / sizeof fields[0])) {
             return false;
         }
         item = cp_system_next(l, item);
@@ -301,7 +306,7 @@ static bool read_solver(const CpSystemLoader *l)
     if (node < 0) {
         return false;
     }
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
         || !read_intervals(l, node) || !cp_system_texts(l, node, &field, 1U)
         || !check_tolerance(l, cp_json_tree_member(l->tree, node, "tolerance"),
                             solver->tolerance)) {
@@ -351,7 +356,7 @@ bool cp_system_scenario_load(const char *text, size_t len, CpJsonTree *tree,
     cp_zero_bytes(scenario, sizeof *scenario);
     const CpSystemLoader l = {tree, scenario, error};
     return (bool)(parse_tree(tree, text, len, &l)
-                  && cp_system_known(&l, 0, keys, CP_SYSTEM_COUNT(keys))
+                  && cp_system_known(&l, 0, keys, sizeof keys / sizeof keys[0])
                   && read_header(&l) && read_model(&l) && read_review(&l)
                   && read_ports(&l) && read_assumptions(&l) && read_gaps(&l)
                   && read_solver(&l) && cp_system_tests(&l));

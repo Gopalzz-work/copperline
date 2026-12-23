@@ -10,7 +10,7 @@
  * measured value to its run. */
 
 /* A test of the report has no test of the scenario. */
-#define CP_SYSTEM_NO_TEST ((size_t)CP_SYSTEM_MAX_TESTS)
+enum { CP_SYSTEM_NO_TEST = CP_SYSTEM_MAX_TESTS };
 
 /* file and digest are those of the scenario. current has the digests of the
  * other inputs. */

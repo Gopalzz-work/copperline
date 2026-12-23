@@ -30,7 +30,7 @@ static bool find_port(const CpSystemLoader *l, int object, size_t *port)
 static bool read_event(const CpSystemLoader *l, int node, CpSystemEvent *event)
 {
     static const char *const keys[] = {"port", "rises_to", "falls_to"};
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
         || !find_port(l, node, &event->port)) {
         return false;
     }
@@ -52,7 +52,7 @@ static bool read_event(const CpSystemLoader *l, int node, CpSystemEvent *event)
 static bool read_delay(const CpSystemLoader *l, int node, CpSystemMeasure *m)
 {
     static const char *const keys[] = {"kind", "from", "to"};
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))) {
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])) {
         return false;
     }
     const int from = cp_json_tree_member(l->tree, node, "from");
@@ -83,7 +83,7 @@ static bool read_sample(const CpSystemLoader *l, int node, CpSystemMeasure *m)
 {
     static const char *const keys[] = {"kind", "port", "after", "before"};
     int order = -1;
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
         || !find_port(l, node, &m->port)) {
         return false;
     }
@@ -149,11 +149,13 @@ static bool read_parameter(const CpSystemLoader *l, int item,
                                   CP_SYSTEM_TEXT_ANY};
     if (cp_json_tree_member(l->tree, item, "condition") >= 0) {
         return (bool)(cp_system_known(l, item, by_condition,
-                                      CP_SYSTEM_COUNT(by_condition))
+                                      sizeof by_condition
+                                      / sizeof by_condition[0])
                       && cp_system_texts(l, item, &name, 1U)
                       && cp_system_texts(l, item, &condition, 1U));
     }
-    if (!cp_system_known(l, item, by_value, CP_SYSTEM_COUNT(by_value))
+    if (!cp_system_known(l, item, by_value,
+                         sizeof by_value / sizeof by_value[0])
         || !cp_system_texts(l, item, &name, 1U)) {
         return false;
     }
@@ -170,7 +172,7 @@ static bool is_setting(const char *name)
 {
     static const char *const names[] = {"startTime", "stopTime", "stepSize",
         "tolerance", "solver", "outputFormat", "variableFilter"};
-    for (size_t i = 0U; i < CP_SYSTEM_COUNT(names); ++i) {
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         if (cp_text_is(name, names[i])) {
             return true;
         }
@@ -243,8 +245,9 @@ static bool read_mode(const CpSystemLoader *l, int test_node,
     if (node < 0) {
         return true;
     }
-    if (!cp_system_known(l, node, keys, CP_SYSTEM_COUNT(keys))
-        || !cp_system_texts(l, node, fields, CP_SYSTEM_COUNT(fields))) {
+    if (!cp_system_known(l, node, keys, sizeof keys / sizeof keys[0])
+        || !cp_system_texts(l, node, fields,
+                            sizeof fields / sizeof fields[0])) {
         return false;
     }
     test->has_mode = true;
@@ -269,8 +272,9 @@ static bool read_test(const CpSystemLoader *l, int item, size_t index) // NOLINT
         {"requirement", test->requirement, sizeof test->requirement,
          CP_SYSTEM_TEXT_ANY},
         {"method", test->method, sizeof test->method, CP_SYSTEM_TEXT_ANY}};
-    if (!cp_system_known(l, item, keys, CP_SYSTEM_COUNT(keys))
-        || !cp_system_texts(l, item, fields, CP_SYSTEM_COUNT(fields))) {
+    if (!cp_system_known(l, item, keys, sizeof keys / sizeof keys[0])
+        || !cp_system_texts(l, item, fields,
+                            sizeof fields / sizeof fields[0])) {
         return false;
     }
     return (bool)(read_parameters(l, item, test) && read_mode(l, item, test)

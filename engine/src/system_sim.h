@@ -41,7 +41,9 @@ enum {
 };
 
 /* The names of the verification methods of this operation start with this. */
-#define CP_SYSTEM_METHOD_PREFIX "openmodelica:"
+/* The start of the name of each method that this command evaluates. */
+extern const char cp_system_method_prefix[];
+bool cp_system_is_method(const char *name);
 
 typedef struct {
     char component[CP_CIRCUIT_ID_CAP]; /* The source_component_id. */

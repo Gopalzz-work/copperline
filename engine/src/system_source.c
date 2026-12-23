@@ -134,16 +134,20 @@ static bool starts_with(const char *text, const char *prefix) // NOLINT(bugprone
     return (bool)(prefix[i] == '\0');
 }
 
-/* Names that load code or files, print, end the run early, or show a path.
- * The scripting functions of OpenModelica are only in the package
- * OpenModelica, so the name of the package is sufficient. */
+/* Names that load code or files, print, end the run early, or show a path. The
+ * other scripting functions of OpenModelica are only in the package
+ * OpenModelica, so a model cannot call them without the name of the package.
+ * But a function of the model with the name of a function of the script build.mos
+ * can hide it: with an own getErrorString, OpenModelica 1.28 does not show a
+ * warning of the compile. So a model cannot use the names of the script. */
 static bool is_forbidden(const char *word)
 {
     static const char *const words[] = {
         "external", "annotation", "import", "within", "pure", "impure",
         "Modelica", "ModelicaServices", "Complex", "ExternalObject",
         "loadResource", "terminate", "print", "classDirectory",
-        "getInstanceName"};
+        "getInstanceName", "getErrorString", "buildModel", "cd", "loadFile",
+        "getEnvironmentVar", "setCommandLineOptions"};
     static const char *const prefixes[] = {
         "OpenModelica", "ModelicaInternal", "OMC", "__"};
     for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {

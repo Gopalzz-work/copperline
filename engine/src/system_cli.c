@@ -87,7 +87,7 @@ static int write_report(FILE *out, CpStatus status)
 
 static int usage_error(const char *problem, FILE *out)
 {
-    cp_sim_report_reset(&cli_report, CP_SYSTEM_OPERATION, CP_SYSTEM_SOLVER);
+    cp_sim_report_reset(&cli_report, cp_system_operation, cp_system_solver);
     cp_error_set(&cli_report.error, CP_STATUS_INPUT, "invalid_input", "usage",
                  problem, usage);
     return write_report(out, cp_sim_conclude(&cli_report));
