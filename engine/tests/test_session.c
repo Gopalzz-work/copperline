@@ -493,7 +493,7 @@ static void test_random(TestState *state)
         for (size_t i = 0U; i < (size_t)ANSWERS; ++i) {
             const Answer *warm = &passes[0][step][i];
             const Answer *full = &passes[1][step][i];
-            char label[LINE_CAP];
+            char label[2U * (size_t)LINE_CAP];
             (void)snprintf(label, sizeof label, "step %zu answer %zu: %s, %s",
                            step, i, warm->reason, full->reason);
             check_cond(state, warm->status == full->status
