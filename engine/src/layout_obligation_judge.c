@@ -175,6 +175,17 @@ bool cp_obl_choice_profile(const CpOblChoice *choice)
     return (bool)(used || !cp_obl_choice_own(choice));
 }
 
+static bool differs_from(const CpOblLimit *list, size_t count,
+                         const CpOblLimit *limit)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (bounds_differ(&list[i], limit)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Views that need an unknown plane height are compared as they are written. */
 static bool views_disagree(const CpOblChoice *choice,
                            const CpOblBoardFacts *board)
@@ -186,10 +197,8 @@ static bool views_disagree(const CpOblChoice *choice,
             continue;
         }
         (void)absolute(&choice->views[i].limit, board, &limits[count]);
-        for (size_t k = 0U; k < count; ++k) {
-            if (bounds_differ(&limits[k], &limits[count])) {
-                return true;
-            }
+        if (differs_from(limits, count, &limits[count])) {
+            return true;
         }
         count++;
     }

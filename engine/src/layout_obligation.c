@@ -226,8 +226,7 @@ static bool same_item(const CpOblSet *set, const CpObligation *item,
 
 /* Return the slot of the item with this key, or the first empty slot. A slot
  * has the position + 1. At least half of the slots are empty. No two items have
- * the same key, so a file with keys that were made equal does not make the
- * search slow. */
+ * the same key, so equal keys do not make the search slow. */
 static size_t find_slot(const CpOblSet *set, uint64_t key)
 {
     size_t slot = (size_t)((key ^ (key >> 32U)) & (uint64_t)(CP_OBL_SLOTS - 1));
@@ -708,15 +707,26 @@ static bool same_input(const CpOblInput *left, const CpOblInput *right)
                   && cp_text_is(left->evidence, right->evidence));
 }
 
+/* The place of the input of the same kind and origin, or input_count. */
+static size_t find_input(const CpOblSet *set, const CpObligation *item,
+                         const CpOblInput *input)
+{
+    size_t i = 0U;
+    while (i < item->input_count
+           && (set->inputs[item->inputs[i]].kind != input->kind
+               || set->inputs[item->inputs[i]].origin != input->origin)) {
+        i++;
+    }
+    return i;
+}
+
 /* Add an input, or replace that of the same kind and origin. */
 static bool put_input(CpOblSet *set, CpObligation *item,
                       const CpOblInput *input, bool *changed, CpError *error)
 {
-    for (size_t i = 0U; i < item->input_count; ++i) {
-        CpOblInput *old = &set->inputs[item->inputs[i]];
-        if (old->kind != input->kind || old->origin != input->origin) {
-            continue;
-        }
+    size_t index = find_input(set, item, input);
+    if (index < item->input_count) {
+        CpOblInput *old = &set->inputs[item->inputs[index]];
         if (!same_input(old, input)) {
             *old = *input;
             *changed = true;
@@ -802,6 +812,19 @@ static bool old_input(const CpOblInput *input, const CpOblDraft *draft)
         }
     }
     return true;
+}
+
+/* Count the inputs of the draft that need a new place. */
+static size_t new_inputs(const CpOblSet *set, const CpObligation *item,
+                         const CpOblDraft *draft)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < draft->input_count; ++i) {
+        CpOblInput input = draft->inputs[i];
+        input.origin = draft->origin;
+        count += find_input(set, item, &input) == item->input_count ? 1U : 0U;
+    }
+    return count;
 }
 
 static size_t old_limits(const CpOblSet *set, const CpObligation *item,
@@ -912,7 +935,7 @@ static bool merge(CpOblSet *set, CpObligation *item, const CpOblDraft *draft,
     }
     if (kept + added > (size_t)CP_OBL_LIMITS_EACH
         || added > (size_t)CP_OBL_MAX_LIMITS - set->limit_count
-        || draft->input_count
+        || new_inputs(set, item, draft)
             > (size_t)CP_OBL_MAX_INPUTS - set->input_count) {
         return refuse(error, "limit_exceeded",
             "The obligation or the project has the largest permitted number of stated limits or inputs.");
@@ -1138,6 +1161,7 @@ bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
     }
     CpOblStated own = *stated;
     own.origin = CP_OBL_ORIGIN_AGENT;
+    own.withdrawn = false;
     if (!stated_valid(cp_obl_rule(item->rule), &own, error)
         || !put_limit(set, item, &own, &changed, error)) {
         return false;

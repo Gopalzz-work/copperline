@@ -29,8 +29,9 @@ static uint32_t first_gap(const CpOblSet *set)
 }
 
 /* The first active obligation after one number and before another, or 0. */
-static uint32_t first_active(const CpOblSet *set, uint32_t after,
-                             uint32_t before)
+static uint32_t first_active(const CpOblSet *set,
+                             // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+                             uint32_t after, uint32_t before)
 {
     size_t index = after == 0U ? 0U : cp_obl_find(set, after) + 1U;
     for (; index < set->count && set->items[index].number < before; ++index) {

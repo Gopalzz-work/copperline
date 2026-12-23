@@ -894,7 +894,7 @@ static void test_fit(void)
     const char *text = finding(&r);
     check((bool)(has(text, "\"possible\":false")
                  && has(text, "at most 1 mm from the trace, for example with four copper layers")
-                 && has(text, "0.25 mm, the rule needs 5 mm")
+                 && has(text, "0.25 mm, the rule needs 5 mm from each edge.")
                  && has(text, "at least 61.2 mm")), "what would fit");
     facts.plane_height = 210000;
     facts.copper_layers = 4U;
@@ -1995,8 +1995,9 @@ static void test_board_hash(void)
     uint64_t hash = cp_obl_board_hash(BOARD, 1U);
     check((bool)(hash != 0U && hash == cp_obl_board_hash(BOARD, 1U)
                  && hash != cp_obl_board_hash(BOARD, 2U)
+                 && hash != cp_obl_board_hash(BOARD + 1U, 1U)
                  && hash != cp_obl_board_hash(1U, BOARD)),
-          "the settings are a part of the board");
+          "the board and its settings");
 }
 
 /* A wrong limit of the design does not come back with each recognition. */
@@ -2397,6 +2398,8 @@ static void test_person_check(void)
           "each statement is a check of its own");
     check((bool)(judge(second, NULL, NULL, NULL).state == CP_OBL_NOT_CHECKED),
           "nobody checked it");
+    CpOblResult ask = judge(second, NULL, NULL, NULL);
+    check(has(finding(&ask), "An engineer must check it"), "the question");
     CpOblMeasurement m = measured(0);
     m.kicad.verdict = CP_OBL_KICAD_CLEAN;
     m.kicad.board_hash = BOARD;
@@ -2409,7 +2412,8 @@ static void test_person_check(void)
     check((bool)(judge(second, NULL, NULL, &m).state == CP_OBL_NOT_CHECKED),
           "only an engineer can end it");
     check(decide(CP_OBL_DECISION_WAIVE, second, NULL, &engineer), "waive");
-    check((bool)(judge(second, NULL, NULL, &m).state == CP_OBL_WAIVED),
+    r = judge(second, NULL, NULL, &m);
+    check((bool)(r.state == CP_OBL_WAIVED && !has(finding(&r), "\"question\"")),
           "an engineer accepts the open risk");
 }
 
@@ -3697,21 +3701,23 @@ static void test_old_check(void)
 static void test_o8_bounds(void)
 {
     static const struct {
+        bool first_min;
         bool min;
         int64_t first;
         int64_t second;
         bool disagree;
     } cases[] = {
-        {false, MM(1), MM(5), false}, {false, MM(5), MM(5), false},
-        {false, MM(6), MM(5), true}, {true, MM(5), MM(5), false},
-        {true, MM(5), MM(6), true}
+        {true, false, MM(1), MM(5), false}, {true, false, MM(5), MM(5), false},
+        {true, false, MM(6), MM(5), true}, {true, true, MM(5), MM(5), false},
+        {true, true, MM(5), MM(6), true}, {false, false, MM(5), MM(5), false},
+        {false, false, MM(5), MM(6), true}
     };
     CpOblMeasurement m = measured(MM(3));
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (int order = 0; order < 2; ++order) {
             cp_obl_init(&set);
-            CpOblStated one = stated(CP_OBL_SOURCE_DATASHEET, true,
-                                     cases[i].first, "Data sheet X, page 1");
+            CpOblStated one = stated(CP_OBL_SOURCE_DATASHEET,
+                                     cases[i].first_min, cases[i].first, "Data sheet X, page 1");
             CpOblStated two = stated(CP_OBL_SOURCE_HANDOFF, cases[i].min,
                                      cases[i].second, "Handoff 2");
             uint32_t number = add(CP_OBL_GENERAL_DISTANCE, "T1",
@@ -3866,6 +3872,258 @@ static void test_more_blocks(void)
                  && r.advisory), "only the object is not known");
 }
 
+/* A new input is a change, and the correct one of two leaves. */
+static void test_input_changes(void)
+{
+    Design d;
+    CpOblInput both[2] = {current(CP_OBL_SOURCE_HANDOFF, MM(1)),
+                          current(CP_OBL_SOURCE_HANDOFF, 25 * CP_OBL_SCALE)};
+    both[1].kind = CP_OBL_INPUT_AMBIENT;
+    cp_obl_init(&set);
+    design(&d, CP_OBL_ORIGIN_HANDOFF);
+    d.draft.rule = CP_OBL_HEAT_TEMPERATURE;
+    d.draft.limit_count = 0U;
+    d.draft.inputs = &both[1];
+    check(readd(&d), "the ambient only");
+    uint32_t change = set.change;
+    d.draft.inputs = both;
+    d.draft.input_count = 2U;
+    check((bool)(!readd(&d) && set.change == change), "a current");
+    both[0].kind = CP_OBL_INPUT_POWER;
+    check((bool)(readd(&d) && set.change != change
+                 && set.items[0].input_count == 2U), "a new input");
+    d.draft.inputs = &both[0];
+    d.draft.input_count = 1U;
+    check((bool)(readd(&d) && set.items[0].input_count == 1U
+                 && set.inputs[set.items[0].inputs[0]].kind
+                     == CP_OBL_INPUT_POWER), "the ambient leaves");
+    both[0].evidence[0] = '\0';
+    check((bool)!readd(&d), "an input needs evidence");
+    (void)cp_copy(both[0].evidence, sizeof both[0].evidence, "Handoff 7");
+    set.input_count = (size_t)CP_OBL_MAX_INPUTS;
+    check(readd(&d), "an equal draft needs no new place");
+    d.draft.inputs = both;
+    d.draft.input_count = 2U;
+    d.draft.statement = "Another statement";
+    check((bool)(!readd(&d) && cp_text_is(error.reason, "limit_exceeded")
+                 && !cp_text_is(set.items[0].statement, "Another statement")),
+          "a full project changes nothing");
+    cp_obl_init(&set);
+    CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, false, MM(2), "Page 9");
+    limit.withdrawn = true;
+    uint32_t number = add(CP_OBL_DECOUPLING_PIN_DISTANCE, "VDD", NULL, 0U);
+    check((bool)(cp_obl_state_limit(&set, number, &limit, &error)
+                 && !set.limits[set.items[0].limits[0]].withdrawn),
+          "a caller cannot give a withdrawn limit");
+}
+
+/* Two equal parts are two obligations, also without another difference. */
+static void test_two_parts(void)
+{
+    CpOblObject part;
+    CpOblDraft draft;
+    uint32_t first = 0U;
+    uint32_t second = 0U;
+    memset(&part, 0, sizeof part);
+    memset(&draft, 0, sizeof draft);
+    part.kind = CP_OBL_OBJECT_PART;
+    part.name = "U1";
+    (void)cp_copy(part.uuid, sizeof part.uuid, uuid_a);
+    draft.rule = CP_OBL_HEAT_PAD_VIAS;
+    draft.statement = "s";
+    draft.match = "m";
+    draft.objects = &part;
+    draft.object_count = 1U;
+    cp_obl_init(&set);
+    check(cp_obl_add(&set, &draft, &first, &error), "one part");
+    uint64_t key = set.items[0].key;
+    part.uuid[0] = part.uuid[0] == 'a' ? 'b' : 'a';
+    check((bool)(cp_obl_add(&set, &draft, &second, &error) && second != first
+                 && set.items[1].key != key), "another part");
+}
+
+/* The flags again, so that a change of the table alone fails. For example, an
+ * agent can remove an obligation of a rule that is not mandatory. An M is mandatory, K needs KiCad, B is for the board, N permits none found. */
+static void test_rule_flags(void)
+{
+    static const char *const flags[CP_OBL_RULE_COUNT] = {
+        "decoupling.pin_distance M--- 2 0 0",
+        "decoupling.loop_inductance M--- 6 0 0",
+        "decoupling.own_ground_via M--- 4 0 0",
+        "decoupling.thin_connection M--- 0 0 0",
+        "decoupling.value_ratio ---- 2 0 0",
+        "decoupling.value_order ---- 2 0 0",
+        "switching.loop_length M--- 0 0 0",
+        "switching.loop_layers M--- 0 0 0",
+        "switching.node_area M--- 0 0 0",
+        "switching.feedback_distance M--N 8 0 2",
+        "oscillator.chip_distance M--- 2 0 0",
+        "oscillator.other_side M--- 2 0 0",
+        "oscillator.board_edge_distance M--- 0 0 1",
+        "oscillator.plane_edge_distance M--- 4 0 1",
+        "oscillator.connector_distance M--N 0 0 2",
+        "oscillator.ground_gaps M--- 4 0 0",
+        "oscillator.signals_beneath M--- 4 0 0",
+        "oscillator.signal_distance M--N 4 0 2",
+        "matching.group_spread MK-- 0 0 0",
+        "matching.pair_skew MK-- 0 0 0",
+        "matching.via_difference MK-- 0 0 0",
+        "matching.layers M--- 0 0 0",
+        "pair.width M--- 0 0 0",
+        "pair.gap MK-- 0 0 0",
+        "pair.uncoupled_length MK-- 0 0 0",
+        "pair.unpaired_vias M--- 0 0 0",
+        "pair.spacing M--N 0 0 2",
+        "impedance.single M--- 0 0 0",
+        "impedance.differential M--- 0 0 0",
+        "impedance.trace_width MK-- 0 0 0",
+        "return.plane_crossings M--- 0 0 0",
+        "return.missing_ground_via M--- 4 0 0",
+        "return.ground_via_distance M--N 4 0 0",
+        "return.unconnected_copper M-B- 0 0 0",
+        "return.ground_splits M-B- 4 0 0",
+        "stackup.plane_distance M-B- 0 0 3",
+        "stackup.asymmetry M-B- 0 0 0",
+        "critical.clock_edge_distance M--- 0 0 1",
+        "critical.reset_edge_distance M--- 0 0 1",
+        "critical.layers ---- 0 0 0",
+        "critical.spacing MK-N 0 0 2",
+        "critical.guard_ring_gaps M--- 4 0 0",
+        "current.copper_width MK-- 0 0 0",
+        "current.via_count M--N 0 0 0",
+        "current.voltage_drop M--- 0 5 0",
+        "current.density M--- 0 1 0",
+        "current.temperature M--- 0 5 0",
+        "heat.pad_vias M--- 0 0 0",
+        "heat.plane_contact M--- 0 0 0",
+        "heat.copper_area ---- 0 0 0",
+        "heat.sensitive_distance M--- 8 0 2",
+        "heat.temperature M--- 0 6 0",
+        "protection.connector_distance M--- 2 0 0",
+        "protection.path_order M--- 2 0 0",
+        "protection.side_branch M--- 0 0 0",
+        "protection.trace_width M--- 0 0 0",
+        "protection.ground_via_distance M--- 4 0 0",
+        "protection.filter_coupling M--- 2 0 0",
+        "isolation.clearance MK-- 4 0 2",
+        "isolation.creepage MK-- 4 0 0",
+        "isolation.bridges M--- 4 0 0",
+        "sense.off_pad_starts M--- 2 0 0",
+        "sense.unpaired_length M--- 2 0 0",
+        "sense.parts_between M--- 2 0 0",
+        "mechanics.lock_offset M--- 0 24 0",
+        "mechanics.height M--- 0 0 0",
+        "mechanics.courtyard_overlaps MKB- 0 0 0",
+        "mechanics.polarity M--- 0 0 0",
+        "mechanics.test_access M-B- 0 0 0",
+        "general.trace_length -K-- 0 0 0",
+        "general.via_count -K-- 0 0 0",
+        "general.distance ---- 8 0 2",
+        "general.person_check --B- 0 0 0"
+    };
+    for (int i = 0; i < (int)CP_OBL_RULE_COUNT; ++i) {
+        const CpOblRule *rule = cp_obl_rule((CpOblRuleId)i);
+        char text[128];
+        (void)snprintf(text, sizeof text, "%s %s%s%s%s %u %u %d", rule->name,
+                       rule->mandatory ? "M" : "-", rule->kicad ? "K" : "-",
+                       rule->board_wide ? "B" : "-",
+                       rule->none_passes ? "N" : "-", rule->roles, rule->inputs,
+                       (int)rule->fit_by);
+        check(cp_text_is(text, flags[i]), text);
+    }
+}
+
+static const char exact_finding[] =
+    "{\"obligation\":\"OB-001\",\"rule\":\"current.density\",\"state\":\"fa"
+    "il\",\"reason\":\"above_max\",\"mandatory\":true,\"advisory\":true,\"s"
+    "tatement\":\"The path to U3 is wide.\",\"match\":\"Supply of U3, part "
+    "A1\",\"measured\":{\"value\":0.06,\"unit\":\"A/mm2\"},\"examined\":1,"
+    "\"skipped\":0,\"places\":[{\"x\":{\"value\":1,\"unit\":\"mm\"},\"y\":{"
+    "\"value\":-2.5,\"unit\":\"mm\"},\"layer\":\"F.Cu\",\"uuid\":\"11111111"
+    "-2222-4333-8444-555555555555\",\"other\":\"GND\"}],\"places_cut\":fals"
+    "e,\"note\":\"Too thin.\",\"limit\":{\"max\":0.05,\"unit\":\"A/mm2\",\""
+    "max_source\":\"datasheet\"},\"sources\":[{\"source\":\"datasheet\",\"m"
+    "ax\":0.05,\"unit\":\"A/mm2\",\"evidence\":\"Data sheet U3, page 4\",\""
+    "used\":true}],\"sources_disagree\":false,\"objects\":[{\"role\":\"subj"
+    "ect\",\"kind\":\"net\",\"name\":\"+5V\"}],\"inputs\":[{\"origin\":\"ha"
+    "ndoff\",\"input\":\"current\",\"value\":1.2,\"unit\":\"A\",\"case\":\""
+    "full load\",\"source\":\"handoff\",\"evidence\":\"Handoff 7\"}]}\n";
+static const char exact_release[] =
+    "{\"advisory\":true,\"approvable\":false,\"passed\":0,\"failed\":1,\"no"
+    "t_checked\":0,\"not_applicable\":0,\"waived\":0,\"removed\":0,\"disput"
+    "ed\":0,\"blocked_by\":[{\"reason\":\"failed\",\"count\":1,\"first\":\""
+    "OB-001\"},{\"reason\":\"profile_missing\",\"count\":1},{\"reason\":\"l"
+    "imit_not_accepted\",\"count\":1,\"first\":\"OB-001\"}]}\n";
+
+/* The complete reply, so that no member can go away without a test. */
+static void test_exact_reply(void)
+{
+    static const CpOblPlace place = {
+        .has_point = true, .x = 1000000, .y = -2500000, .layer = "F.Cu",
+        .uuid = "11111111-2222-4333-8444-555555555555", .other = "GND"
+    };
+    Design d;
+    cp_obl_init(&set);
+    design(&d, CP_OBL_ORIGIN_HANDOFF);
+    cp_obl_derive_begin(&set);
+    check(readd(&d), "one obligation");
+    cp_obl_derived(&set, DESIGN);
+    CpOblMeasurement m = measured(60000);
+    m.places = &place;
+    m.place_count = 1U;
+    m.note = "Too thin.";
+    CpOblResult r = judge(1U, NULL, NULL, &m);
+    if (!cp_text_is(finding(&r), exact_finding)) {
+        (void)fprintf(stderr, "%s\n", text_a);
+        check(false, "the exact finding");
+    }
+    CpOblRelease out = release(NULL, &engineer, DESIGN, 60000);
+    if (!cp_text_is(summary(&out), exact_release)) {
+        (void)fprintf(stderr, "%s\n", text_a);
+        check(false, "the exact release");
+    }
+}
+
+/* The file keeps each value that a result depends on. */
+static void test_stored_members(void)
+{
+    CpOblStated limit = stated(CP_OBL_SOURCE_CALCULATION, false, MM(2),
+                               "Calculation 4");
+    limit.stackup = 77U;
+    cp_obl_init(&set);
+    (void)add(CP_OBL_DECOUPLING_PIN_DISTANCE, "VDD", &limit, 1U);
+    CpOblDecision waiver;
+    memset(&waiver, 0, sizeof waiver);
+    waiver.kind = CP_OBL_DECISION_WAIVE;
+    waiver.number = 1U;
+    waiver.board_hash = BOARD;
+    waiver.profile_hash = 78U;
+    waiver.has_accepted = true;
+    waiver.accepted_low = 3;
+    waiver.accepted_high = 4;
+    (void)cp_copy(waiver.by, sizeof waiver.by, "Test engineer");
+    (void)cp_copy(waiver.reason, sizeof waiver.reason, "Tested");
+    (void)cp_copy(waiver.risk, sizeof waiver.risk, "Noise");
+    (void)cp_copy(waiver.record, sizeof waiver.record, "record-8");
+    (void)cp_copy(waiver.expires, sizeof waiver.expires, "2027-01-31");
+    check(cp_obl_claim(&set, &waiver, &error), "a claim");
+    size_t len = store(&set, text_a);
+    check((bool)(cp_obl_load(&copy, text_a, len, &tree, &error)
+                 && copy.decision_count == 1U && copy.limit_count == 1U),
+          "load it");
+    const CpOblDecision *now = &copy.decisions[0];
+    check((bool)(copy.limits[0].stackup == 77U && now->board_hash == BOARD
+                 && now->profile_hash == 78U && now->has_accepted
+                 && now->accepted_low == 3 && now->accepted_high == 4
+                 && !now->accepts_absent && !now->proven
+                 && cp_text_is(now->by, waiver.by)
+                 && cp_text_is(now->reason, waiver.reason)
+                 && cp_text_is(now->risk, waiver.risk)
+                 && cp_text_is(now->record, waiver.record)
+                 && cp_text_is(now->expires, waiver.expires)),
+          "each member is the same");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2 || !load_starter(argv[1])) {
@@ -3908,6 +4166,9 @@ int main(int argc, char **argv)
     test_changed_value();
     test_each_change();
     test_signed_content();
+    test_input_changes();
+    test_two_parts();
+    test_rule_flags();
     test_agent_and_design();
     test_part_unknown();
     test_design_change();
@@ -3940,6 +4201,7 @@ int main(int argc, char **argv)
     test_full_limits();
     test_bad_decisions();
     test_change_of_decision();
+    test_stored_members();
     test_capacity();
     test_file_size();
     test_long_line();
@@ -3947,6 +4209,7 @@ int main(int argc, char **argv)
     test_bounds();
     test_finding();
     test_old_check();
+    test_exact_reply();
     test_profile();
     test_profile_changes();
     if (failures != 0) {

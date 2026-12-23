@@ -709,12 +709,12 @@ typedef enum {
 
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
- * time. CP_OBL_IMPEDANCE_TRACE_WIDTH always needs it. After a change of the
- * stackup, or if the stackup is not known, the limit is outdated. It is 0 for
- * all other limits. A limit or an input never comes from a measurement of the
- * current layout, because an edit does not end it. The only exception is the
- * position of a part that a person locked. The set writes origin and withdrawn,
- * so a caller leaves them 0. */
+ * time. Each calculated CP_OBL_IMPEDANCE_TRACE_WIDTH needs it. After a change
+ * of the stackup, or if the stackup is not known, the limit is outdated. It is
+ * 0 for all other limits. A limit or an input never comes from a measurement
+ * of the current layout, because an edit does not end it. The only exception
+ * is the position of a part that a person locked. The set writes origin and
+ * withdrawn, so a caller leaves them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;

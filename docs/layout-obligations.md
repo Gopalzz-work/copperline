@@ -43,7 +43,7 @@ A minimum distance can be a multiple of the height above the reference plane, wi
 
 ### A rule that cannot fit
 
-`fit` compares the limit with the board. On a two-layer board of 50 mm by 40 mm with a plane height of 1.53 mm, 20 heights are 30.6 mm from each edge. That needs a board of 61.2 mm. The reply says so and suggests a plane at most 1 mm away, for example with four layers. With the plane distance of the profile, 0.25 mm, the rule needs 5 mm. `possible` means only that the outline does not exclude the rule.
+`fit` compares the limit with the board. On a two-layer board of 50 mm by 40 mm with a plane height of 1.53 mm, 20 heights are 30.6 mm from each edge. That needs a board of 61.2 mm. The reply says so and suggests a plane at most 1 mm away, for example with four layers. With the plane distance of the profile, 0.25 mm, the rule needs 5 mm from each edge. `possible` means only that the outline does not exclude the rule.
 
 ## Who decides
 

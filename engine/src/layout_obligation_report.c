@@ -85,7 +85,7 @@ static void write_choice(CpJsonWriter *w, const CpOblRule *rule,
 
 /* ---- Fit --------------------------------------------------------------- */
 
-static void suggest(const CpOblFit *fit, CpText *text)
+static void suggest(const CpOblRule *rule, const CpOblFit *fit, CpText *text)
 {
     if (fit->plane_height_max > 0) {
         cp_text_add(text, "Put the reference plane at most ");
@@ -99,7 +99,8 @@ static void suggest(const CpOblFit *fit, CpText *text)
         add_mm(text, fit->profile_height);
         cp_text_add(text, ", the rule needs ");
         add_mm(text, fit->profile_needed);
-        cp_text_add(text, ". ");
+        cp_text_add(text, rule->fit_by == CP_OBL_FIT_BY_EDGE
+            ? " from each edge. " : ". ");
     }
     if (fit->side_min > 0) {
         cp_text_add(text, "A board of at least ");
@@ -109,7 +110,8 @@ static void suggest(const CpOblFit *fit, CpText *text)
     cp_text_add(text, "If the limit is wrong for this board, give one from a data sheet or a calculation.");
 }
 
-static void write_fit(CpJsonWriter *w, const CpOblFit *fit)
+static void write_fit(CpJsonWriter *w, const CpOblRule *rule,
+                      const CpOblFit *fit)
 {
     char message[MESSAGE_CAP];
     CpText text;
@@ -123,7 +125,7 @@ static void write_fit(CpJsonWriter *w, const CpOblFit *fit)
     cp_obl_value_write(w, "available", CP_OBL_LENGTH, fit->available);
     if (!possible) {
         cp_text_init(&text, message, sizeof message);
-        suggest(fit, &text);
+        suggest(rule, fit, &text);
         cp_json_write_text(w, "suggestion", message);
     }
     cp_json_write_end(w);
@@ -170,12 +172,18 @@ static void ask_input(const CpOblSet *set, const CpObligation *item,
 
 static void write_question(CpJsonWriter *w, const CpOblSet *set,
                            const CpObligation *item, const CpOblRule *rule,
-                           CpOblReason reason)
+                           const CpOblResult *result)
 {
     char message[MESSAGE_CAP];
     CpText text;
+    CpOblReason reason = result->reason;
     cp_text_init(&text, message, sizeof message);
-    if (reason == CP_OBL_REASON_NO_LIMIT) {
+    if (rule->id == CP_OBL_GENERAL_PERSON_CHECK) {
+        if (result->state != CP_OBL_NOT_CHECKED) {
+            return;
+        }
+        cp_text_add(&text, "No checker can check this statement. An engineer must check it and then waive the missing check for this board.");
+    } else if (reason == CP_OBL_REASON_NO_LIMIT) {
         ask_limit(rule, &text);
     } else if (reason == CP_OBL_REASON_NO_INPUT) {
         ask_input(set, item, rule, &text);
@@ -362,8 +370,8 @@ void cp_obl_result_write(CpJsonWriter *w, const char *key, const CpOblSet *set,
     cp_json_write_text(w, "match", item->match);
     write_measurement(w, rule, result, cp_obl_basis(set, item));
     write_choice(w, rule, &result->choice);
-    write_fit(w, &result->fit);
-    write_question(w, set, item, rule, result->reason);
+    write_fit(w, rule, &result->fit);
+    write_question(w, set, item, rule, result);
     cp_obl_objects_write(w, set, item, false);
     cp_obl_inputs_write(w, set, item, true);
     if (item->dispute[0] != '\0') {
