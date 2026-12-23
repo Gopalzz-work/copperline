@@ -34,6 +34,7 @@ enum {
     /* A curve is at most this far from its line of points, up to a radius of
      * 13 mm. Above it, CP_GEOM_MAX_ROUND gives a radius / 13280. */
     CP_GEOM_ROUND_ERROR_NM = 1000,
+    CP_GEOM_ARC_POINTS = 4099,
     /* The largest radius of a shape in a mesh. */
     CP_GEOM_MAX_RADIUS_NM = 500000000
 };
@@ -51,7 +52,9 @@ typedef enum {
     /* A port is not on copper of its layer. */
     CP_GEOM_OFF_COPPER = 5,
     /* There is no copper between the ports. */
-    CP_GEOM_NOT_CONNECTED = 6
+    CP_GEOM_NOT_CONNECTED = 6,
+    /* The work limit was reached before there was a result. */
+    CP_GEOM_LIMIT = 7
 } CpGeomStatus;
 
 /* ---- Shapes ------------------------------------------------------------ */
@@ -83,7 +86,8 @@ CpGeomStatus cp_geom_distance(const CpGeomShape *first, const CpGeomShape *secon
                               CpGeomGap *gap);
 
 /* How deep a point is in a shape: the distance to the edge, negative outside.
- * A via with radius r is completely in a pad when the depth is at least r. */
+ * A via with radius r is completely in a pad when the depth is at least r. Use
+ * a mesh for a zone, because its double lines count as edges here. */
 CpGeomStatus cp_geom_depth(const CpGeomShape *shape, CpBoardPoint point,
                            int64_t *depth);
 
@@ -92,7 +96,8 @@ CpGeomStatus cp_geom_box(const CpGeomShape *shape, CpBoardBox *box);
 
 /* An arc in three points: start, a point on the arc, and end. The three points
  * are on one line for a straight track. The result has at most capacity
- * points, with the first and the last point of the arc. */
+ * points, with the first and the last point of the arc. CP_GEOM_ARC_POINTS are
+ * always sufficient. */
 typedef struct {
     CpBoardPoint start;
     CpBoardPoint mid;
@@ -107,26 +112,32 @@ int64_t cp_geom_length(const CpBoardPoint *points, uint32_t count);
 
 /* ---- Copper of one layer ----------------------------------------------- */
 
-/* One corner of the mesh. triangle is one triangle with this corner. The other
- * fields belong to the search. */
+/* One corner of the mesh. triangle is one triangle with this corner. before and
+ * after are the corners next to it on the edge of the copper, which is on the
+ * left. They are -1 for none and -2 when two edges touch at this corner. cost
+ * and back belong to the search. */
 typedef struct {
     CpBoardPoint at;
-    int32_t triangle;
-    int32_t back;
     double cost;
+    int32_t back;
+    int32_t triangle;
+    int32_t before;
+    int32_t after;
 } CpGeomVertex;
 
 /* A triangle has its corners counterclockwise for x to the right and y up.
  * next[i] and turn[i] belong to the side from corner i to corner i + 1.
  * part is the number of the copper piece, from 1. It is 0 for the area around
- * the copper, and negative for a hole in the copper: each hole has a number. */
+ * the copper, and negative for a hole in the copper: each hole has a number.
+ * queued, port, back and cost belong to the construction and the search. */
 typedef struct {
     int32_t vertex[3];
     int32_t next[3];
     int16_t turn[3];
-    int16_t flags;
+    int16_t queued;
     int32_t part;
     int32_t port;
+    int32_t back;
     double cost;
 } CpGeomTriangle;
 
@@ -159,6 +170,7 @@ typedef struct {
     uint32_t triangles_used;
     CpGeomLine *lines;
     uint32_t line_capacity;
+    uint32_t lines_used;
     CpGeomStep *steps;
     uint32_t step_capacity;
 } CpGeomMemory;
@@ -291,7 +303,9 @@ CpGeomStatus cp_geom_path(CpGeomNet *net, const CpGeomEnds *ends, CpGeomPath *pa
 /* The narrowest neck of the widest way between the ports. No wider track fits
  * from one port to the other. from and to are the two edges of the copper at
  * the neck. link is the via that limits the way, or -1. Several ways next to
- * each other do not add up: four spokes of 0.5 mm give 0.5 mm. */
+ * each other do not add up: four spokes of 0.5 mm give 0.5 mm. The pads
+ * themselves are not a neck. When no edge comes between the ports, the result
+ * is the narrower width of the copper at the two ports. */
 typedef struct {
     int64_t width;
     CpBoardPoint from;
