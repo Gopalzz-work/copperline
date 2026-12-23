@@ -29,9 +29,9 @@ static size_t smaller(size_t left, size_t right)
 
 /* Divide the space after the board. No allocation is larger than the one for a
  * board of the largest size. The free bytes for edits come first. The index
- * gets INDEX_RATIO bytes for each byte of the board if they are available. A via
- * that KiCad writes needs 2.4 bytes for each of its bytes, which is the most of
- * all objects. A system gives memory to the used part only. */
+ * gets INDEX_RATIO bytes for each byte of the board if they are available. Short
+ * vias need the most: up to 3.2 bytes for each of their bytes, with the free
+ * records. A system gives memory to the used part only. */
 static size_t divide(CpBoardWorkspace *workspace, size_t size, const Request *request)
 {
     size_t left = (size_t)CP_BOARD_MAX_BYTES - size;
