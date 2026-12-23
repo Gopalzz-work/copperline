@@ -15,6 +15,7 @@
 #include "status.h"
 #include "text.h"
 #include "tx_cli.h"
+#include "upgrade_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -48,6 +49,7 @@ static bool write_usage(FILE *out)
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
+        "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
         "       copperline mcp --root <directory>\n"
         "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
@@ -58,6 +60,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Preview of a design change and apply of exactly this preview with eval.\n"
+        "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Recovery of an interrupted change and undo of a finished change with tx.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
@@ -225,7 +228,8 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP, false, NULL};
+                                  CP_RT_MODE_ROUND_TRIP, false, false,
+                                  NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
@@ -367,6 +371,9 @@ static int later_cli(CpContext *context, int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "eval")) {
         return cp_eval_cli_run(argc, argv, context, stdout);
     }
+    if (argc >= 2 && cp_text_is(argv[1], "upgrade")) {
+        return cp_upgrade_cli_run(argc, argv, context, stdout);
+    }
     if (argc >= 2 && cp_text_is(argv[1], "tx")) {
         return cp_tx_cli_run(argc, argv, context, stdout);
     }
@@ -381,7 +388,6 @@ static int later_cli(CpContext *context, int argc, char **argv)
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
-    int status = 0;
     cp_context_init(context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
         if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
@@ -431,7 +437,7 @@ int copperline_main(int argc, char **argv)
     if (circuit_json != NULL) {
         return run_circuit_inspect(circuit_json);
     }
-    status = cp_inspect_run(context, &request);
+    int status = cp_inspect_run(context, &request);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }

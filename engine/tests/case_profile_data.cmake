@@ -266,4 +266,31 @@ cp_expect_profile_fail(duplicate_ci "duplicate"
 cp_expect_profile_fail(duplicate_ci_reversed "duplicate"
   "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"${official_upper}\",\"${ubuntu}\",\"${official}\"]}")
 
+# An upgrade needs an older release and a newer one. Packages of two releases can
+# have the same commit text.
+set(two_profile "${base}/two.json")
+set(two_head "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.10\",\"builds\":[\"${ubuntu}\"]")
+file(WRITE "${two_profile}" "${two_head},\"earlier\":[{\"version\":\"10.0.9\",\"builds\":[\"${ubuntu}\",\"${official}\"]}]}")
+copperline_load_build_profile("${two_profile}" t_version t_builds
+  "${base}/generated/two.h")
+cp_assert_eq("${t_version}" "10.0.10" "two releases: newest version")
+cp_assert_eq("${t_builds}" "${ubuntu}" "two releases: builds of the newest")
+cp_assert_contains("${base}/generated/two.h"
+  "#define COPPERLINE_TESTED_BUILD_COUNT 3U" "two releases: count")
+cp_assert_contains("${base}/generated/two.h" "{\"10.0.9\", \"${official}\"}"
+  "two releases: older build")
+cp_assert_contains("${base}/generated/two.h" "{\"10.0.10\", \"${ubuntu}\"}"
+  "two releases: newer build")
+cp_expect_profile_fail(earlier_type "invalid_earlier" "${two_head},\"earlier\":7}")
+cp_expect_profile_fail(earlier_newer "invalid_earlier_version"
+  "${two_head},\"earlier\":[{\"version\":\"10.0.11\",\"builds\":[\"${ubuntu}\"]}]}")
+cp_expect_profile_fail(earlier_equal "invalid_earlier_version"
+  "${two_head},\"earlier\":[{\"version\":\"10.0.10\",\"builds\":[\"${official}\"]}]}")
+cp_expect_profile_fail(earlier_twice "invalid_earlier_version"
+  "${two_head},\"earlier\":[{\"version\":\"10.0.9\",\"builds\":[\"${ubuntu}\"]},{\"version\":\"10.0.9\",\"builds\":[\"${official}\"]}]}")
+cp_expect_profile_fail(earlier_no_version "invalid_earlier_version"
+  "${two_head},\"earlier\":[{\"builds\":[\"${ubuntu}\"]}]}")
+cp_expect_profile_fail(earlier_no_builds "invalid_builds"
+  "${two_head},\"earlier\":[{\"version\":\"10.0.9\"}]}")
+
 message(STATUS "PASS unit_profile_data")

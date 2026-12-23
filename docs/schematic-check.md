@@ -38,7 +38,7 @@ An exit of 0 from `kicad-cli` alone never gives a pass.
 | `inspection_only` | `blocked` | 3 | There is no accepted result of the KiCad that wrote the source. The comparison is information only. |
 | `incomplete` | `blocked` | 3 to 7 | A part of the comparison has no result. |
 
-The command does not adopt the upgrade. That is [issue #17](https://github.com/Gopalzz-work/copperline/issues/17). To get the upgraded files, use [`roundtrip`](roundtrip-cli.md), and give that copy as `--target`.
+This command only compares. To upgrade a project, use [`copperline upgrade`](upgrade.md). It makes the evidence and the copy, runs this comparison, and adopts the result after a confirmation.
 
 ### Which source results are accepted
 
@@ -53,7 +53,7 @@ The upgrade needs a correct result for the source. `adoption.source_basis` names
 
 Evidence that does not agree is never ignored: `evidence_problem` gives `not_a_project_baseline`, `other_inputs`, `no_recorded_toolchain`, `other_toolchain` or `other_libraries`, and the basis is `none`. An older source without evidence gives `no_evidence`.
 
-**Limit:** Copperline supports KiCad 10 only, so it cannot make evidence with KiCad 9. A project in a KiCad 9 format is always `inspection_only`. Before you upgrade from one KiCad 10 build to the next, make evidence with the current build:
+**Limit:** Copperline supports KiCad 10 only, so it cannot make evidence with KiCad 9. A project in a KiCad 9 format is always `inspection_only`. [`copperline upgrade`](upgrade.md) makes the evidence if the old build is still installed. If the new build replaces it, make the evidence before that:
 
 ```sh
 copperline generate expectation --project <project> --output <project>-evidence.json

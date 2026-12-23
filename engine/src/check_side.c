@@ -69,7 +69,7 @@ bool cp_side_copy(CpCheck *c, CpCheckSide *side, const char *project,
                   CpRoundtripMode mode, bool older)
 {
     CpRoundtripRequest request = {project, side->directory, NULL, NULL, NULL,
-                                  false, mode, older, &side->files};
+                                  false, mode, older, false, &side->files};
     if (!cp_kicad_path(&c->kicad, side->name, side->directory, &c->error)) {
         return false;
     }
@@ -279,6 +279,7 @@ static bool read_drawing(CpCheck *c, CpCheckSide *side, const char *folder, // N
                       "KiCad wrote a drawing that is not complete.");
     }
     length = cp_kicad_drawing_settle(c->text, length);
+    length = cp_kicad_drawing_unversion(c->text, length);
     cp_symbol_hash(c->text, length, hash);
     return (bool)(cp_snap_add_drawing(&side->snapshot, name, hash)
                   || refuse(c, CP_STATUS_INPUT, "limit_exceeded",

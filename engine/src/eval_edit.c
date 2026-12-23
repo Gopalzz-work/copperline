@@ -12,7 +12,8 @@ static bool copy_edited(CpEval *e, const char *destination, const char *value) /
     const CpEvalRequest *r = e->request;
     const CpRoundtripRequest request = {
         e->revisions[CP_REV_CURRENT].directory, destination, r->sheet,
-        r->reference, value, true, CP_RT_MODE_ROUND_TRIP, false, NULL};
+        r->reference, value, true, CP_RT_MODE_ROUND_TRIP, false, false,
+        NULL};
     cp_context_init(e->context);
     if (!cp_roundtrip_run(e->context, &request, &e->check.copy)) {
         e->error = e->context->error;

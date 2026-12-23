@@ -102,9 +102,12 @@ binaries=(
   "$build/copperline-kicad-readers-tests"
   "$build/copperline-snapshot-compare-tests"
   "$build/copperline-expectation-tests"
+  "$build/copperline-preview-tests"
   "$build/copperline-project-tx-tests"
   "$build/copperline-tx-fault-tests"
   "$build/copperline-eval-tests"
+  "$build/copperline-upgrade-tests"
+  "$build/copperline-upgrade-cli"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

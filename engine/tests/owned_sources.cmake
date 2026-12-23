@@ -83,6 +83,9 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/erc_report.c
   engine/src/json_pull.c
   engine/src/netlist_read.c
+  engine/src/sha256.c
+  engine/src/project_files.c
+  engine/src/preview_binding.c
   engine/src/preview_files.c
   engine/src/command_text.c
   engine/src/eval.c
@@ -110,6 +113,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/sheet_merge_item.c
   engine/src/sheet_merge_read.c
   engine/src/sheet_merge_write.c
+  engine/src/upgrade_tools.c
+  engine/src/upgrade.c
+  engine/src/upgrade_record.c
+  engine/src/upgrade_adopt.c
+  engine/src/upgrade_report.c
+  engine/src/upgrade_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

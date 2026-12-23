@@ -217,7 +217,8 @@ bool cp_eval_stage(CpEval *e)
     CpEvalRevision *merged = &e->revisions[CP_REV_MERGED];
     const CpEvalRevision *current = &e->revisions[CP_REV_CURRENT];
     const CpRoundtripRequest request = {current->directory, merged->directory,
-        NULL, NULL, NULL, false, CP_RT_MODE_ROUND_TRIP, false, NULL};
+        NULL, NULL, NULL, false, CP_RT_MODE_ROUND_TRIP, false, false,
+        NULL};
     cp_context_init(e->context);
     if (!cp_roundtrip_run(e->context, &request, &e->check.copy)) {
         e->error = e->context->error;
