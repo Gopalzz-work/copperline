@@ -1,0 +1,62 @@
+#ifndef COPPERLINE_SCHEM_LAYOUT_PARTS_H
+#define COPPERLINE_SCHEM_LAYOUT_PARTS_H
+
+#include "schem_layout.h"
+
+/* What the layout styles share. Each style has its own file and one function
+ * here, and cp_layout_sheet calls it. The writer does not use this header. */
+enum {
+    CP_LAYOUT_PAPERS = 5,
+    CP_LAYOUT_GRID = 1270000,
+    CP_LAYOUT_PITCH = 2540000,
+    CP_LAYOUT_TEXT_SIZE = 1270000
+};
+
+/* Styles. */
+bool cp_layout_simple(const CpSchematic *design, size_t sheet,
+                      CpLayout *layout, CpSchemError *error);
+/* Append the components and the power flags of a sheet below top on the paper of
+ * the layout. bottom is the first free place below them, and it can be below
+ * the page: false without an error means that a component is too wide for the
+ * page. For a style that places the other elements itself. */
+bool cp_layout_parts(const CpSchematic *design, size_t sheet, CpLayout *layout,
+                     int64_t top, int64_t *bottom, CpSchemError *error);
+
+/* Remove all elements and select a paper: 0 is A4 and 4 is A0. This also sets
+ * the regions. */
+void cp_layout_start(CpLayout *layout, size_t paper);
+/* The width of one line of text at the usual size. */
+int64_t cp_layout_text_width(const char *text);
+
+/* Append one element. False without space for it. */
+bool cp_layout_add_item(CpLayout *layout, const CpLayoutItem *item,
+                        size_t *index);
+bool cp_layout_add_wire(CpLayout *layout, const CpLayoutWire *wire);
+bool cp_layout_add_junction(CpLayout *layout, const CpLayoutPoint *point);
+bool cp_layout_add_no_connect(CpLayout *layout, const CpLayoutPoint *point);
+bool cp_layout_add_label(CpLayout *layout, const CpLayoutLabel *label);
+bool cp_layout_add_sheet_pin(CpLayout *layout, const CpLayoutSheetPin *pin);
+bool cp_layout_add_text(CpLayout *layout, const CpLayoutText *text);
+
+/* The local net of the pin of an element, or CP_SCHEM_NONE for an open pin. */
+int cp_layout_owner_net(const CpSchematic *design, size_t sheet,
+                        const CpLayout *layout, const CpLayoutOwner *owner);
+/* The area on the sheet of the body and the pins of an item. */
+CpSchemBox cp_layout_item_box(const CpSchematic *design, const CpLayoutItem *item);
+/* The body alone. right is below left for a symbol without graphics. */
+CpSchemBox cp_layout_body_box(const CpSchematic *design, const CpLayoutItem *item);
+CpSchemBox cp_layout_label_box(const CpSchematic *design,
+                               const CpLayoutLabel *label);
+CpSchemBox cp_layout_text_box(const CpLayoutText *text);
+
+/* Compare the finished layout with the rules of the approved style. Each style
+ * calls this as its last step. The refusal names the object:
+ *   layout_off_page  an element is outside the page or in the title block
+ *   layout_overlap   two bodies or texts overlap, or a wire goes through one
+ *   layout_contact   elements of two nets touch, or a wire touches an open pin
+ *   layout_crossing  a crossing is too near to another mark to read it, or four
+ *                    wires of one net meet at one point */
+bool cp_layout_check(const CpSchematic *design, size_t sheet,
+                     const CpLayout *layout, CpSchemError *error);
+
+#endif

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "schem_harness.h"
+#include "../src/schem_layout_parts.h"
 #include "../src/text.h"
 
 enum {
@@ -334,6 +335,21 @@ static void make_design(void)
     }
 }
 
+/* Each sheet obeys the rules of the layout. They come from another file than the
+ * placement. */
+static bool rules_obeyed(void)
+{
+    for (size_t i = 0U; i < harness.design.sheet_count; ++i) {
+        if (!cp_layout_sheet(&harness.design, i, &harness.layout,
+                             &harness.error)
+            || !cp_layout_check(&harness.design, i, &harness.layout,
+                                &harness.error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* No drawn object of the last sheet touches another one, and all are on the
  * paper. */
 static bool layout_clean(void)
@@ -379,8 +395,9 @@ static bool run_once(uint32_t start)
     make_design();
     write_texts();
     const char *reason = harness_run();
-    if (reason[0] != '\0' || !layout_clean()) {
-        (void)fprintf(stderr, "FAIL seed %u: %s %s: %s\n", start, reason,
+    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()) {
+        (void)fprintf(stderr, "FAIL seed %u: %s%s %s: %s\n", start, reason,
+                      harness.error.error.reason,
                       harness.error.subject, harness.error.error.message);
         return false;
     }
