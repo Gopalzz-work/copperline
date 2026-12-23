@@ -52,8 +52,8 @@ static bool original_object(const CpBatchPlanner *planner, size_t start, CpObjec
     CpObjectWalk walk;
     object->data = planner->board.data + start;
     object->len = planner->board.len - start;
-    cp_walk_init(&walk, *object);
-    if (cp_walk_next(&walk) != CP_WALK_OPEN || !cp_walk_skip(&walk)) {
+    cp_object_init(&walk, *object);
+    if (cp_object_next(&walk) != CP_WALK_OPEN || !cp_object_skip(&walk)) {
         return false;
     }
     object->len = walk.token.start + 1U;
@@ -194,9 +194,9 @@ static size_t find_part(CpObjectText object, const char *uuid, CpObjectSpan *par
 {
     CpObjectWalk walk;
     size_t found = 0U;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -204,7 +204,7 @@ static size_t find_part(CpObjectText object, const char *uuid, CpObjectSpan *par
             continue;
         }
         CpObjectSpan span = {walk.token.start, 0U};
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             break;
         }
         span.end = walk.token.start + 1U;
@@ -234,10 +234,10 @@ static bool has_deep_part(CpObjectText object, const char *uuid)
     CpObjectWalk walk;
     CpWalkEvent event = CP_WALK_OPEN;
     bool found = false;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len && !found && event != CP_WALK_END
              && event != CP_WALK_BAD; ++step) {
-        event = cp_walk_next(&walk);
+        event = cp_object_next(&walk);
         CpObjectText token = {object.data + walk.token.start, walk.token.len};
         found = (bool)(event == CP_WALK_VALUE && walk.names[walk.depth] == CP_NAME_UUID
                        && cp_object_uuid_is(token, uuid));
@@ -300,8 +300,8 @@ bool cp_batch_conflict(CpBatchPlanner *planner, CpObjectText object, const char 
     char uuid[CP_OBJECT_UUID_CAP];
     CpObjectWalk walk;
     cp_text_init(&text, planner->batch->conflict, sizeof planner->batch->conflict);
-    cp_walk_init(&walk, object);
-    if (cp_walk_next(&walk) == CP_WALK_OPEN && cp_batch_copy_uuid(object, uuid)) {
+    cp_object_init(&walk, object);
+    if (cp_object_next(&walk) == CP_WALK_OPEN && cp_batch_copy_uuid(object, uuid)) {
         cp_object_add(&text, object.data, walk.name.start, walk.name.start + walk.name.len);
         cp_text_char(&text, ' ');
         cp_text_add(&text, uuid);
@@ -357,14 +357,14 @@ static bool check_parts(CpBatchPlanner *planner, CpObjectText footprint, bool fi
 {
     CpObjectWalk walk;
     CpWalkEvent event = CP_WALK_BAD;
-    cp_walk_init(&walk, footprint);
+    cp_object_init(&walk, footprint);
     for (size_t step = 0U; step <= footprint.len; ++step) {
-        event = cp_walk_next(&walk);
+        event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
         CpObjectSpan span = {walk.token.start, 0U};
-        if (event != CP_WALK_OPEN || walk.depth != 2U || !cp_walk_skip(&walk)) {
+        if (event != CP_WALK_OPEN || walk.depth != 2U || !cp_object_skip(&walk)) {
             continue;
         }
         span.end = walk.token.start + 1U;
@@ -405,9 +405,9 @@ static bool ends_with(CpObjectText value, const char *end, size_t len)
 static bool has_knockout(CpObjectText part)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, part);
+    cp_object_init(&walk, part);
     for (size_t step = 0U; step <= part.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -447,16 +447,16 @@ static bool first_point(const CpBatchTarget *target, CpObjectText part, CpBoardP
     if (target->nested) {
         return false;
     }
-    cp_walk_init(&walk, part);
+    cp_object_init(&walk, part);
     for (size_t step = 0U; step <= part.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
         CpObjectName name = event == CP_WALK_VALUE ? walk.names[walk.depth] : CP_NAME_OTHER;
         if (name == CP_NAME_START || name == CP_NAME_CENTER || name == CP_NAME_XY) {
             CpObjectText x = {part.data + walk.token.start, walk.token.len};
-            bool more = (bool)(cp_walk_next(&walk) == CP_WALK_VALUE);
+            bool more = (bool)(cp_object_next(&walk) == CP_WALK_VALUE);
             CpObjectText y = {part.data + walk.token.start, walk.token.len};
             return (bool)(more && cp_object_length_parse(x, &point->x)
                 && cp_object_length_parse(y, &point->y));

@@ -132,8 +132,8 @@ static void add_item(CpBoardDigest *digest, CpObjectText object)
     item.has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
         && read_uuid(cp_object_part(object, uuid), item.identity));
     if (!item.has_uuid) {
-        cp_walk_init(&walk, object);
-        (void)cp_walk_next(&walk);
+        cp_object_init(&walk, object);
+        (void)cp_object_next(&walk);
         item.identity[0] = cp_board_hash_start();
         cp_hash_fnv1a_update(&item.identity[0],
             (const unsigned char *)object.data + walk.name.start, walk.name.len);
@@ -149,9 +149,9 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board)
     digest->board = cp_batch_hash(board);
     digest->count = 0U;
     digest->total = 0U;
-    cp_walk_init(&walk, text);
+    cp_object_init(&walk, text);
     for (size_t step = 0U; step <= text.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }

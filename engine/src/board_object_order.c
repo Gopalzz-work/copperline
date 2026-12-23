@@ -36,14 +36,14 @@ static bool add_order(CpObjectText run, const CpObjectLayers *layers, CpObjectTe
 {
     CpObjectWalk walk;
     size_t next = SIZE_MAX;
-    cp_walk_init(&walk, run);
+    cp_object_init(&walk, run);
     for (size_t step = 0U; step <= run.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         CpObjectSpan span = {walk.token.start, 0U};
         if (event == CP_WALK_END) {
             break;
         }
-        if (event != CP_WALK_OPEN || !cp_walk_skip(&walk)) {
+        if (event != CP_WALK_OPEN || !cp_object_skip(&walk)) {
             return false;
         }
         span.end = walk.token.start + 1U;
@@ -68,12 +68,12 @@ static bool skip_run(CpObjectWalk *walk, CpObjectSpan *run)
     CpWalkEvent event = CP_WALK_OPEN;
     run->start = walk->token.start;
     while (event == CP_WALK_OPEN && ahead.depth == depth && ahead.names[depth] == name) {
-        if (!cp_walk_skip(&ahead)) {
+        if (!cp_object_skip(&ahead)) {
             return false;
         }
         *walk = ahead;
         run->end = ahead.token.start + 1U;
-        event = cp_walk_next(&ahead);
+        event = cp_object_next(&ahead);
     }
     return true;
 }
@@ -105,9 +105,9 @@ bool cp_object_sort_fills(CpObjectText object, const CpObjectLayers *layers, CpT
 {
     CpObjectWalk walk;
     size_t copied = 0U;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             cp_object_add(out, object.data, copied, object.len);
             return true;

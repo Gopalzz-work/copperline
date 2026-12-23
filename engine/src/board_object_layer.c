@@ -71,9 +71,9 @@ bool cp_object_layers_read(CpObjectText table, CpObjectLayers *layers)
     CpObjectWalk walk;
     layers->copper_count = 0U;
     layers->other_count = 0U;
-    cp_walk_init(&walk, table);
+    cp_object_init(&walk, table);
     for (size_t step = 0U; step <= table.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             break;
         }
@@ -84,7 +84,7 @@ bool cp_object_layers_read(CpObjectText table, CpObjectLayers *layers)
             continue;
         }
         CpObjectSpan row = {walk.token.start, 0U};
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
         row.end = walk.token.start + 1U;

@@ -41,9 +41,9 @@ static bool find_group(CpObjectText footprint, const char *uuid, CpObjectText *g
     bool inside = false;
     bool found = false;
     *same = 0U;
-    cp_walk_init(&walk, footprint);
+    cp_object_init(&walk, footprint);
     for (size_t step = 0U; step <= footprint.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -134,15 +134,15 @@ static bool leave(CpBatchPlanner *planner, size_t place, const char *uuid, Leavi
         return false;
     }
     size_t start = cp_batch_begin(planner->batch);
-    cp_walk_init(&walk, footprint.top);
+    cp_object_init(&walk, footprint.top);
     for (size_t step = 0U; step <= footprint.top.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
         CpObjectSpan span = {walk.token.start, 0U};
         if (event != CP_WALK_OPEN || walk.depth != 2U || walk.names[2] != CP_NAME_GROUP
-            || !cp_walk_skip(&walk)) {
+            || !cp_object_skip(&walk)) {
             continue;
         }
         span.end = walk.token.start + 1U;

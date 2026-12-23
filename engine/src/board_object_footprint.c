@@ -140,9 +140,9 @@ static bool read_pads(CpObjectText old, CpObjectPads *pads)
     static const CpObjectSpan none = {0U, 0U};
     CpObjectWalk walk;
     pads->count = 0U;
-    cp_walk_init(&walk, old);
+    cp_object_init(&walk, old);
     for (size_t step = 0U; step <= old.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             return true;
         }
@@ -154,7 +154,7 @@ static bool read_pads(CpObjectText old, CpObjectPads *pads)
         }
         CpObjectName name = walk.names[2];
         size_t start = walk.token.start;
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             break;
         }
         if (name != CP_NAME_PAD) {
@@ -334,7 +334,7 @@ static bool copy_pad_list(Builder *builder, CpObjectText pad, CpObjectWalk *walk
     }
     if (is_link(name)) {
         copy_part(builder, pad, *copied, cp_object_with_space(pad.data, span).start);
-        if (!cp_walk_skip(walk)) {
+        if (!cp_object_skip(walk)) {
             return incomplete(builder);
         }
         *copied = walk->token.start + 1U;
@@ -391,13 +391,13 @@ static bool board_owns(CpObjectName name)
 /* Read the next child of the footprint: a list in its first level. */
 static bool next_child(CpObjectWalk *walk, CpObjectText footprint, CpObjectSpan *span)
 {
-    CpWalkEvent event = cp_walk_next(walk);
+    CpWalkEvent event = cp_object_next(walk);
     for (size_t step = 0U; step <= footprint.len && event != CP_WALK_END
              && event != CP_WALK_BAD && (event != CP_WALK_OPEN || walk->depth != 2U); ++step) {
-        event = cp_walk_next(walk);
+        event = cp_object_next(walk);
     }
     span->start = walk->token.start;
-    if (event != CP_WALK_OPEN || walk->depth != 2U || !cp_walk_skip(walk)) {
+    if (event != CP_WALK_OPEN || walk->depth != 2U || !cp_object_skip(walk)) {
         return false;
     }
     span->end = walk->token.start + 1U;
@@ -414,7 +414,7 @@ static bool old_property(const Builder *builder, CpObjectText property)
     if (!cp_object_value(property, 0U, &name)) {
         return false;
     }
-    cp_walk_init(&walk, builder->old);
+    cp_object_init(&walk, builder->old);
     for (size_t i = 0U; i <= builder->old.len && next_child(&walk, builder->old, &span); ++i) {
         CpObjectText old = cp_object_part(builder->old, span);
         /* cp_object_library_check and check_fields accept only names in one form. */
@@ -446,7 +446,7 @@ static bool write_table(Builder *builder)
     CpObjectSpan span;
     CpObjectSpan uuid;
     size_t start = out->len;
-    cp_walk_init(&walk, builder->library);
+    cp_object_init(&walk, builder->library);
     for (size_t i = 0U; i <= builder->library.len
              && next_child(&walk, builder->library, &span); ++i) {
         CpObjectText child = cp_object_part(builder->library, span);
@@ -474,7 +474,7 @@ static bool copy_members(Builder *builder, CpObjectText group, CpObjectWalk *wal
     copy_part(builder, group, *copied, walk->token.start);
     cp_text_add(out, "(members");
     size_t start = out->len;
-    CpWalkEvent event = cp_walk_next(walk);
+    CpWalkEvent event = cp_object_next(walk);
     for (size_t step = 0U; step <= group.len && event == CP_WALK_VALUE; ++step) {
         CpObjectSpan name = {walk->token.start, walk->token.start + walk->token.len};
         size_t record = out->len;
@@ -485,7 +485,7 @@ static bool copy_members(Builder *builder, CpObjectText group, CpObjectWalk *wal
                                      out->data + record) != 1U) {
             out->len = record;
         }
-        event = cp_walk_next(walk);
+        event = cp_object_next(walk);
     }
     if (event != CP_WALK_CLOSE) {
         return incomplete(builder);
@@ -514,9 +514,9 @@ static bool copy_child(Builder *builder, CpObjectText child)
         copy_part(builder, child, 0U, child.len);
         return true;
     }
-    cp_walk_init(&walk, child);
+    cp_object_init(&walk, child);
     for (size_t step = 0U; step <= child.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         size_t start = walk.token.start;
         if (event == CP_WALK_CLOSE && walk.depth == 1U) {
             return add_links(builder, child, start, &copied, &linked)
@@ -621,7 +621,7 @@ static bool build(Builder *builder, CpObjectText uuid)
     cp_object_add(builder->out, uuid.data, 0U, uuid.len);
     cp_text_add(builder->out, ")\n\t\t(at 0 0)");
     add_attributes(builder);
-    cp_walk_init(&walk, library);
+    cp_object_init(&walk, library);
     for (size_t i = 0U; i <= library.len && next_child(&walk, library, &span); ++i) {
         CpObjectText child = cp_object_part(library, span);
         if (!is_header(cp_object_type(child)) && !keeps_old(builder, child)
@@ -665,7 +665,7 @@ static void add_named(const Builder *builder, CpObjectText footprint, CpObjectNa
 {
     CpObjectWalk walk;
     CpObjectSpan span;
-    cp_walk_init(&walk, footprint);
+    cp_object_init(&walk, footprint);
     for (size_t i = 0U; i <= footprint.len && next_child(&walk, footprint, &span); ++i) {
         CpObjectText child = cp_object_part(footprint, span);
         if (cp_object_type(child) != name
@@ -684,9 +684,9 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
     CpObjectWalk walk;
     CpWalkEvent event = CP_WALK_BAD;
     bool variants = false;
-    cp_walk_init(&walk, moved);
+    cp_object_init(&walk, moved);
     for (size_t step = 0U; step <= moved.len; ++step) {
-        event = cp_walk_next(&walk);
+        event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -695,7 +695,7 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
         }
         CpObjectName name = walk.names[2];
         size_t start = walk.token.start;
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
         if (start < from || in_header(name)) {
@@ -744,7 +744,7 @@ static bool check_fields(CpObjectText footprint, CpError *error)
     CpObjectWalk walk;
     CpObjectSpan span;
     CpObjectSpan name;
-    cp_walk_init(&walk, footprint);
+    cp_object_init(&walk, footprint);
     for (size_t i = 0U; i <= footprint.len && next_child(&walk, footprint, &span); ++i) {
         CpObjectText field = cp_object_part(footprint, span);
         if (cp_object_type(field) == CP_NAME_PROPERTY

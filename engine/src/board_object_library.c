@@ -33,7 +33,7 @@ static bool ahead_part(const Reader *reader, CpObjectSpan *span)
 {
     CpObjectWalk ahead = reader->walk;
     span->start = reader->walk.token.start;
-    if (!cp_walk_skip(&ahead)) {
+    if (!cp_object_skip(&ahead)) {
         return false;
     }
     span->end = ahead.token.start + 1U;
@@ -58,7 +58,7 @@ static bool drop_list(Reader *reader)
 {
     CpObjectSpan none = {reader->walk.token.start, reader->walk.token.start};
     copy_to(reader, cp_object_with_space(reader->in.data, none).start);
-    if (!cp_walk_skip(&reader->walk)) {
+    if (!cp_object_skip(&reader->walk)) {
         return incomplete(reader->error);
     }
     reader->copied = reader->walk.token.start + 1U;
@@ -121,7 +121,7 @@ static const char *next_layer(const Reader *reader, CpObjectText list, size_t *f
 static bool write_zone_layers(Reader *reader)
 {
     CpObjectSpan span;
-    if (!ahead_part(reader, &span) || !cp_walk_skip(&reader->walk)) {
+    if (!ahead_part(reader, &span) || !cp_object_skip(&reader->walk)) {
         return incomplete(reader->error);
     }
     CpObjectText list = cp_object_part(reader->in, span);
@@ -168,7 +168,7 @@ static bool add_at_end(Reader *reader, const char *value)
         return incomplete(reader->error);
     }
     for (size_t step = 0U; step <= span.end - span.start && event == CP_WALK_VALUE; ++step) {
-        event = cp_walk_next(&inside);
+        event = cp_object_next(&inside);
     }
     CpObjectSpan none = {inside.token.start, inside.token.start};
     reader->end = span.end - 1U;
@@ -303,7 +303,7 @@ static bool write_pad_layers(Reader *reader)
     char name[CP_OBJECT_LAYER_CAP];
     CpObjectSpan span;
     CpObjectSpan kind;
-    if (!ahead_part(reader, &span) || !cp_walk_skip(&reader->walk)
+    if (!ahead_part(reader, &span) || !cp_object_skip(&reader->walk)
         || !cp_object_value(reader->in, 1U, &kind)) {
         return incomplete(reader->error);
     }
@@ -493,7 +493,7 @@ static bool read_child(Reader *reader)
         return valid ? true : incomplete(reader->error);
     }
     for (size_t step = 0U; step <= reader->in.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&reader->walk);
+        CpWalkEvent event = cp_object_next(&reader->walk);
         if (event == CP_WALK_END) {
             copy_to(reader, reader->in.len);
             return true;
@@ -552,14 +552,14 @@ static bool is_replaced(CpObjectText library, const Fields *fields, size_t field
 /* Read the next list of the footprint that is not about the file. */
 static bool next_list(CpObjectWalk *walk, CpObjectText library, CpObjectSpan *span)
 {
-    CpWalkEvent event = cp_walk_next(walk);
+    CpWalkEvent event = cp_object_next(walk);
     for (size_t step = 0U; step <= library.len && event != CP_WALK_END && event != CP_WALK_BAD
              && (event != CP_WALK_OPEN || walk->depth != 2U || is_file_list(walk->names[2]));
          ++step) {
-        event = cp_walk_next(walk);
+        event = cp_object_next(walk);
     }
     span->start = walk->token.start;
-    if (event != CP_WALK_OPEN || !cp_walk_skip(walk)) {
+    if (event != CP_WALK_OPEN || !cp_object_skip(walk)) {
         return false;
     }
     span->end = walk->token.start + 1U;
@@ -572,7 +572,7 @@ static bool read_fields(CpObjectText library, Fields *fields)
     CpObjectSpan span;
     bool valid = true;
     fields->count = 0U;
-    cp_walk_init(&walk, library);
+    cp_object_init(&walk, library);
     for (size_t i = 0U; valid && i <= library.len && next_list(&walk, library, &span); ++i) {
         valid = (bool)(cp_object_type(cp_object_part(library, span)) != CP_NAME_PROPERTY
                        || add_field(library, span, fields));
@@ -591,11 +591,11 @@ bool cp_object_library_read(CpObjectText library, const CpObjectLayers *layers, 
     if (!read_fields(library, &fields)) {
         return refuse(error, "The library footprint has too many fields.");
     }
-    cp_walk_init(&walk, library);
+    cp_object_init(&walk, library);
     for (size_t i = 0U; i <= library.len && next_list(&walk, library, &span); ++i) {
         Reader reader = {cp_object_part(library, span), 0U, walk, layers, out, error, NULL,
                          0U, {0U, 0U}};
-        cp_walk_init(&reader.walk, reader.in);
+        cp_object_init(&reader.walk, reader.in);
         bool empty = is_empty(&reader, reader.in);
         if (cp_object_type(reader.in) == CP_NAME_PROPERTY) {
             empty = is_replaced(library, &fields, field);

@@ -25,14 +25,14 @@ static bool next_group(const CpBatchPlanner *planner, size_t *from, CpObjectSpan
     if (range.start >= range.end) {
         return false;
     }
-    cp_walk_init(&walk, cp_object_part(planner->board, range));
+    cp_object_init(&walk, cp_object_part(planner->board, range));
     for (size_t step = 0U; step <= range.end - range.start; ++step) {
-        if (cp_walk_next(&walk) != CP_WALK_OPEN) {
+        if (cp_object_next(&walk) != CP_WALK_OPEN) {
             return false;
         }
         bool found = (bool)(cp_batch_class(walk.names[1]) == CP_CLASS_GROUP);
         group->start = range.start + walk.token.start;
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
         group->end = range.start + walk.token.start + 1U;
@@ -54,11 +54,11 @@ static CpBatchKey *key_of(CpBatchPlanner *planner, CpObjectText object)
 /* Read the next member. The walk starts in the text of the group. */
 static bool next_member(CpObjectWalk *walk, CpObjectText group, CpObjectText *member)
 {
-    CpWalkEvent event = cp_walk_next(walk);
+    CpWalkEvent event = cp_object_next(walk);
     for (size_t step = 0U; step <= group.len && event != CP_WALK_END && event != CP_WALK_BAD
              && (event != CP_WALK_VALUE || walk->depth != 2U
                  || walk->names[2] != CP_NAME_MEMBERS); ++step) {
-        event = cp_walk_next(walk);
+        event = cp_object_next(walk);
     }
     member->data = group.data + walk->token.start;
     member->len = walk->token.len;
@@ -70,7 +70,7 @@ static void mark_members(CpBatchPlanner *planner, CpObjectText group, size_t num
 {
     CpObjectWalk walk;
     CpObjectText member;
-    cp_walk_init(&walk, group);
+    cp_object_init(&walk, group);
     for (size_t i = 0U; i <= group.len && next_member(&walk, group, &member); ++i) {
         CpBatchKey *key = cp_batch_find_token(planner->batch, member, false);
         if (key != NULL) {
@@ -199,7 +199,7 @@ static bool count_members(CpBatchPlanner *planner)
         if (key == NULL || key->gone) {
             continue;
         }
-        cp_walk_init(&walk, group);
+        cp_object_init(&walk, group);
         for (size_t j = 0U; j <= group.len && next_member(&walk, group, &member); ++j) {
             size_t edit = 0U;
             bool gone = is_gone(planner, member, &edit);
@@ -229,7 +229,7 @@ static bool rewrite(CpBatchPlanner *planner, const CpBatchKey *key)
         return false;
     }
     size_t start = cp_batch_begin(planner->batch);
-    cp_walk_init(&walk, group.top);
+    cp_object_init(&walk, group.top);
     for (size_t i = 0U; !key->gone && i <= group.top.len
              && next_member(&walk, group.top, &member); ++i) {
         size_t edit = 0U;

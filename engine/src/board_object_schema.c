@@ -991,9 +991,9 @@ static size_t count_items(CpObjectText object, CpObjectName name)
         return 0U;
     }
     CpObjectText list = cp_object_part(object, span);
-    cp_walk_init(&walk, list);
+    cp_object_init(&walk, list);
     for (size_t step = 0U; step <= list.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -1046,10 +1046,10 @@ static bool stack_bit(CpObjectText name, size_t *bit)
 static bool read_stack(CpObjectText stack, uint64_t *layers)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, stack);
+    cp_object_init(&walk, stack);
     *layers = 0U;
     for (size_t step = 0U; step <= stack.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return event == CP_WALK_END;
         }
@@ -1116,9 +1116,9 @@ static bool check_image(CpObjectText image)
         }
         known = (bool)(known || starts[i][len] == '\0');
     }
-    cp_walk_init(&walk, data);
+    cp_object_init(&walk, data);
     for (size_t step = 0U; known && step <= data.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             return true;
         }
@@ -1163,9 +1163,9 @@ static bool check_outline(CpObjectText outline)
     CpObjectWalk walk;
     CpBoardPoint points[2] = {{0, 0}, {0, 0}};
     size_t count = 0U;
-    cp_walk_init(&walk, outline);
+    cp_object_init(&walk, outline);
     for (size_t step = 0U; step <= outline.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }

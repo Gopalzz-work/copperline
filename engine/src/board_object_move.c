@@ -134,7 +134,7 @@ static bool read_point(CpObjectWalk *walk, CpObjectText in, PointList *list)
     list->count = 0U;
     list->angle = 0;
     for (size_t step = 0U; step < 4U; ++step) {
-        CpWalkEvent event = cp_walk_next(walk);
+        CpWalkEvent event = cp_object_next(walk);
         if (event == CP_WALK_CLOSE) {
             return (bool)(list->count >= 2U
                 && read_length(in, list->spans[0], &list->point.x)
@@ -162,8 +162,8 @@ static bool child_point(CpObjectText object, CpObjectName name, PointList *list)
         return false;
     }
     CpObjectText part = cp_object_part(object, span);
-    cp_walk_init(&walk, part);
-    return (bool)(cp_walk_next(&walk) == CP_WALK_OPEN && read_point(&walk, part, list));
+    cp_object_init(&walk, part);
+    return (bool)(cp_object_next(&walk) == CP_WALK_OPEN && read_point(&walk, part, list));
 }
 
 /* Replace one number. The text stays the same if the value is the same. */
@@ -351,14 +351,14 @@ static bool mirror_layers(Mover *mover)
     size_t number = 0U;
     CpObjectSpan range = {mover->walk.token.start, 0U};
     CpObjectWalk ahead = mover->walk;
-    if (!cp_walk_skip(&ahead)) {
+    if (!cp_object_skip(&ahead)) {
         return damaged(mover->error);
     }
     range.end = ahead.token.start + 1U;
     CpObjectText list = cp_object_part(mover->in, range);
     for (size_t step = 0U; step <= mover->in.len; ++step) {
         char name[CP_OBJECT_LAYER_CAP];
-        CpWalkEvent event = cp_walk_next(&mover->walk);
+        CpWalkEvent event = cp_object_next(&mover->walk);
         const CpBoardToken *token = &mover->walk.token;
         CpObjectSpan span = {token->start, token->start + token->len};
         if (event == CP_WALK_CLOSE) {
@@ -390,7 +390,7 @@ static bool mirror_sides(Mover *mover)
     CpObjectSpan list = {mover->walk.token.start, 0U};
     CpObjectSpan front;
     CpObjectSpan back;
-    if (!cp_walk_skip(&mover->walk)) {
+    if (!cp_object_skip(&mover->walk)) {
         return damaged(mover->error);
     }
     list.end = mover->walk.token.start + 1U;
@@ -416,7 +416,7 @@ static bool mirror_chamfer(Mover *mover)
     bool found[4] = {false, false, false, false};
     CpObjectSpan range = {0U, 0U};
     for (size_t step = 0U; step < 6U; ++step) {
-        CpWalkEvent event = cp_walk_next(&mover->walk);
+        CpWalkEvent event = cp_object_next(&mover->walk);
         const CpBoardToken *token = &mover->walk.token;
         CpObjectSpan span = {token->start, token->start + token->len};
         if (event != CP_WALK_VALUE) {
@@ -507,7 +507,7 @@ static bool change_effects(Mover *mover, bool mirror)
     CpObjectSpan list = {mover->walk.token.start, 0U};
     CpObjectSpan font;
     CpObjectSpan old;
-    if (!cp_walk_skip(&mover->walk)) {
+    if (!cp_object_skip(&mover->walk)) {
         return damaged(mover->error);
     }
     list.end = mover->walk.token.start + 1U;
@@ -582,7 +582,7 @@ static bool enter_text(Mover *mover)
     if (!turned(mover->motion)) {
         return true;
     }
-    if (!cp_walk_skip(&ahead)) {
+    if (!cp_object_skip(&ahead)) {
         return damaged(mover->error);
     }
     span.end = ahead.token.start + 1U;
@@ -638,7 +638,7 @@ static bool enter_cache(Mover *mover)
     if (!turned(mover->motion)) {
         return true;
     }
-    if (!cp_walk_skip(&ahead)) {
+    if (!cp_object_skip(&ahead)) {
         return damaged(mover->error);
     }
     list.end = ahead.token.start + 1U;
@@ -667,7 +667,7 @@ static bool move_box_angle(Mover *mover)
     CpObjectName parent = mover->walk.names[mover->walk.depth - 1U];
     int64_t angle = 0;
     int64_t after = 0;
-    if (cp_walk_next(&mover->walk) != CP_WALK_VALUE) {
+    if (cp_object_next(&mover->walk) != CP_WALK_VALUE) {
         return damaged(mover->error);
     }
     const CpBoardToken *token = &mover->walk.token;
@@ -678,7 +678,7 @@ static bool move_box_angle(Mover *mover)
     size_t end = token->start + token->len;
     if (after == 0 && angle != 0) {
         copy_to(mover, cp_object_with_space(mover->in.data, list).start);
-        if (!cp_walk_skip(&mover->walk)) {
+        if (!cp_object_skip(&mover->walk)) {
             return damaged(mover->error);
         }
         skip_to(mover, mover->walk.token.start + 1U);
@@ -734,7 +734,7 @@ static bool enter_arc(Mover *mover, bool rectangle)
     CpObjectWalk ahead = mover->walk;
     PointList start;
     PointList end;
-    if (!cp_walk_skip(&ahead)) {
+    if (!cp_object_skip(&ahead)) {
         return damaged(mover->error);
     }
     span.end = ahead.token.start + 1U;
@@ -794,7 +794,7 @@ static bool enter_list(Mover *mover, size_t *text_start)
     mover->spaces[depth] = child_space(mover);
     bool fixed = (bool)(mover->spaces[depth] == SPACE_FIXED);
     if (name == CP_NAME_MODEL) {
-        return cp_walk_skip(&mover->walk) ? true : damaged(mover->error);
+        return cp_object_skip(&mover->walk) ? true : damaged(mover->error);
     }
     if (mover->text.missing_angle != 0 && name == CP_NAME_LAYER
         && depth == mover->text.depth + 1U) {
@@ -839,7 +839,7 @@ static bool move_lists(Mover *mover)
 {
     size_t text_start = 0U;
     for (size_t step = 0U; step <= mover->in.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&mover->walk);
+        CpWalkEvent event = cp_object_next(&mover->walk);
         if (event == CP_WALK_END) {
             copy_to(mover, mover->in.len);
             return true;
@@ -865,9 +865,9 @@ static bool check_footprint(CpObjectText object, const CpObjectMotion *motion,
                             CpError *error)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             return true;
         }
@@ -1140,7 +1140,7 @@ static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion 
     mover->arc_start = zero;
     mover->arc_end = zero;
     mover->spaces[0] = SPACE_BOARD;
-    cp_walk_init(&mover->walk, object);
+    cp_object_init(&mover->walk, object);
 }
 
 bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,

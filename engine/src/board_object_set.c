@@ -43,9 +43,9 @@ static void copy_object(CpObjectText object, CpText *out)
 static bool first_child(CpObjectText object, CpObjectSpan *span)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
@@ -101,9 +101,9 @@ static bool after_layers(CpObjectText object, CpObjectSpan *place)
     CpObjectWalk walk;
     bool group = (bool)(cp_object_type(object) == CP_NAME_GROUP);
     bool layers = false;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
@@ -121,7 +121,7 @@ static bool after_layers(CpObjectText object, CpObjectSpan *place)
         layers = (bool)(layers || walk.names[2] == CP_NAME_LAYERS
                         || walk.names[2] == CP_NAME_LAYER
                         || (group && walk.names[2] == CP_NAME_UUID));
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
     }
@@ -320,9 +320,9 @@ static void drop_copper(CpText *out, size_t start)
     if (out->failed) {
         return;
     }
-    cp_walk_init(&walk, zone);
+    cp_object_init(&walk, zone);
     for (size_t step = 0U; step <= zone.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         CpObjectSpan span = {walk.token.start, walk.token.start + walk.token.len};
         bool last = (bool)(event == CP_WALK_END || event == CP_WALK_BAD);
         bool copper = (bool)(event == CP_WALK_OPEN && walk.depth == 2U
@@ -330,7 +330,7 @@ static void drop_copper(CpText *out, size_t start)
         bool filled = (bool)(event == CP_WALK_VALUE && walk.depth == 2U
                              && walk.names[2] == CP_NAME_FILL
                              && cp_object_is(zone, span, "yes"));
-        if (copper && cp_walk_skip(&walk)) {
+        if (copper && cp_object_skip(&walk)) {
             span.end = walk.token.start + 1U;
         }
         if (last || copper || filled) {
@@ -848,9 +848,9 @@ static bool find_member(CpObjectText members, const char *uuid, CpObjectSpan *sp
     CpObjectWalk walk;
     bool found = false;
     *count = 0U;
-    cp_walk_init(&walk, members);
+    cp_object_init(&walk, members);
     for (size_t step = 0U; step <= members.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }

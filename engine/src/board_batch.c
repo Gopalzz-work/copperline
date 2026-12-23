@@ -42,9 +42,9 @@ void cp_board_batch_init(CpBoardBatch *batch, char *memory, size_t size)
 static bool is_one_list(CpObjectText text)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, text);
-    return (bool)(text.len > 0U && text.data[0] == '(' && cp_walk_next(&walk) == CP_WALK_OPEN
-                  && cp_walk_skip(&walk) && cp_walk_next(&walk) == CP_WALK_END);
+    cp_object_init(&walk, text);
+    return (bool)(text.len > 0U && text.data[0] == '(' && cp_object_next(&walk) == CP_WALK_OPEN
+                  && cp_object_skip(&walk) && cp_object_next(&walk) == CP_WALK_END);
 }
 
 /* Order by position. A new object comes before an object that is deleted at the

@@ -254,9 +254,9 @@ static void add_owners(CpBatchPlanner *planner)
         CpObjectSpan span = {key->start, planner->board.len};
         CpObjectText object = cp_object_part(planner->board, span);
         CpObjectWalk walk;
-        cp_walk_init(&walk, object);
-        if (key->net || key->matches != 1U || cp_walk_next(&walk) != CP_WALK_OPEN
-            || !cp_walk_skip(&walk)) {
+        cp_object_init(&walk, object);
+        if (key->net || key->matches != 1U || cp_object_next(&walk) != CP_WALK_OPEN
+            || !cp_object_skip(&walk)) {
             continue;
         }
         object.len = walk.token.start + 1U;
@@ -325,9 +325,9 @@ bool cp_batch_survey(CpBatchPlanner *planner)
     CpObjectSpan object = {0U, 0U};
     *survey = empty;
     survey->crlf = uses_crlf(board);
-    cp_walk_init(&walk, board);
+    cp_object_init(&walk, board);
     for (size_t step = 0U; step <= board.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             add_owners(planner);
             return (bool)(survey->layers.end > 0U && survey->setup.end > 0U);

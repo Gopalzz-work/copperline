@@ -156,8 +156,8 @@ static void add_shape(CpObjectText object, bool box, CpText *out)
 {
     CpObjectWalk walk;
     Rectangle rectangle;
-    cp_walk_init(&walk, object);
-    if (!read_rectangle(object, &rectangle) || cp_walk_next(&walk) != CP_WALK_OPEN) {
+    cp_object_init(&walk, object);
+    if (!read_rectangle(object, &rectangle) || cp_object_next(&walk) != CP_WALK_OPEN) {
         cp_object_add(out, object.data, 0U, object.len);
         return;
     }
@@ -181,9 +181,9 @@ bool cp_object_add_corners(CpObjectText object, CpText *out)
 {
     CpObjectWalk walk;
     size_t copied = 0U;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             cp_object_add(out, object.data, copied, object.len);
             return true;
@@ -198,7 +198,7 @@ bool cp_object_add_corners(CpObjectText object, CpText *out)
             continue;
         }
         CpObjectSpan span = {walk.token.start, 0U};
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
         span.end = walk.token.start + 1U;

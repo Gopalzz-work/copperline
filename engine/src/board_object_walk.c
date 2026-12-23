@@ -56,7 +56,7 @@ CpObjectName cp_object_name(const char *text, size_t len)
     return CP_NAME_OTHER;
 }
 
-void cp_walk_init(CpObjectWalk *walk, CpObjectText text)
+void cp_object_init(CpObjectWalk *walk, CpObjectText text)
 {
     cp_board_lex_init(&walk->lexer, text.data, text.len);
     walk->token.kind = CP_BOARD_END;
@@ -95,7 +95,7 @@ static CpWalkEvent open_list(CpObjectWalk *walk)
     return CP_WALK_OPEN;
 }
 
-CpWalkEvent cp_walk_next(CpObjectWalk *walk)
+CpWalkEvent cp_object_next(CpObjectWalk *walk)
 {
     if (walk->closing) {
         walk->closing = false;
@@ -120,12 +120,12 @@ CpWalkEvent cp_walk_next(CpObjectWalk *walk)
     return CP_WALK_VALUE;
 }
 
-bool cp_walk_skip(CpObjectWalk *walk)
+bool cp_object_skip(CpObjectWalk *walk)
 {
     size_t depth = walk->depth;
     /* Every token uses at least one byte, so the text length bounds the loop. */
     for (size_t step = 0U; step <= walk->lexer.len; ++step) {
-        CpWalkEvent event = cp_walk_next(walk);
+        CpWalkEvent event = cp_object_next(walk);
         if (event == CP_WALK_CLOSE && walk->depth == depth) {
             return true;
         }
@@ -139,8 +139,8 @@ bool cp_walk_skip(CpObjectWalk *walk)
 CpObjectName cp_object_type(CpObjectText object)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, object);
-    return cp_walk_next(&walk) == CP_WALK_OPEN ? walk.names[1] : CP_NAME_OTHER;
+    cp_object_init(&walk, object);
+    return cp_object_next(&walk) == CP_WALK_OPEN ? walk.names[1] : CP_NAME_OTHER;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -149,9 +149,9 @@ bool cp_object_child(CpObjectText object, CpObjectName name, size_t nth,
 {
     CpObjectWalk walk;
     size_t seen = 0U;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
@@ -160,7 +160,7 @@ bool cp_object_child(CpObjectText object, CpObjectName name, size_t nth,
         }
         size_t start = walk.token.start;
         bool wanted = (bool)(walk.names[2] == name);
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             return false;
         }
         if (wanted && seen == nth) {
@@ -176,9 +176,9 @@ bool cp_object_child(CpObjectText object, CpObjectName name, size_t nth,
 bool cp_object_value(CpObjectText object, size_t index, CpObjectSpan *span)
 {
     CpObjectWalk walk;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (size_t step = 0U; step <= object.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
@@ -187,7 +187,7 @@ bool cp_object_value(CpObjectText object, size_t index, CpObjectSpan *span)
             span->end = walk.token.start + walk.token.len;
             return true;
         }
-        if (event == CP_WALK_OPEN && walk.depth == 2U && !cp_walk_skip(&walk)) {
+        if (event == CP_WALK_OPEN && walk.depth == 2U && !cp_object_skip(&walk)) {
             return false;
         }
     }

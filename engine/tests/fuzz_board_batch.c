@@ -65,9 +65,9 @@ static size_t collect(CpObjectText board)
 {
     CpObjectWalk walk;
     size_t count = 0U;
-    cp_walk_init(&walk, board);
+    cp_object_init(&walk, board);
     for (size_t step = 0U; step <= board.len && count < (size_t)MAX_EDITS; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }

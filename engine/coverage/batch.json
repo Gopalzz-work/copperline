@@ -20,7 +20,7 @@
     "engine/src/board_object_limit.c": {"line_percent": 94.0, "branch_percent": 76.0, "measured_line_percent": 95.50, "measured_branch_percent": 78.42},
     "engine/src/board_object_move.c": {"line_percent": 90.0, "branch_percent": 81.0, "measured_line_percent": 91.74, "measured_branch_percent": 82.88},
     "engine/src/board_object_order.c": {"line_percent": 83.0, "branch_percent": 75.0, "measured_line_percent": 84.85, "measured_branch_percent": 76.79},
-    "engine/src/board_object_schema.c": {"line_percent": 94.0, "branch_percent": 84.0, "measured_line_percent": 96.43, "measured_branch_percent": 86.08},
+    "engine/src/board_object_schema.c": {"line_percent": 94.0, "branch_percent": 84.0, "measured_line_percent": 96.45, "measured_branch_percent": 86.04},
     "engine/src/board_object_set.c": {"line_percent": 94.0, "branch_percent": 79.0, "measured_line_percent": 96.39, "measured_branch_percent": 81.17},
     "engine/src/board_object_walk.c": {"line_percent": 91.0, "branch_percent": 81.0, "measured_line_percent": 93.27, "measured_branch_percent": 82.86}
   }

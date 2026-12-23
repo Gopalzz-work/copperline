@@ -334,9 +334,9 @@ static uint64_t hash_object(CpObjectText object)
     uint64_t sum = 0U;
     uint64_t hash = cp_board_hash_start();
     uint64_t ordered = 0U;
-    cp_walk_init(&walk, object);
+    cp_object_init(&walk, object);
     for (;;) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END) {
             return mix(sum + mix(hash) + mix(ordered));
         }
@@ -344,7 +344,7 @@ static uint64_t hash_object(CpObjectText object)
             return 0U;
         }
         if (event == CP_WALK_OPEN && walk.names[walk.depth] == CP_NAME_RENDER_CACHE) {
-            (void)cp_walk_skip(&walk);
+            (void)cp_object_skip(&walk);
             continue;
         }
         bool footprint = (bool)(walk.names[1] == CP_NAME_FOOTPRINT && walk.depth == 2U);
@@ -386,9 +386,9 @@ static Outline read_outline(CpObjectText text)
     Outline outline = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}, 0U};
     CpBoardPoint point = {0, 0};
     CpObjectWalk walk;
-    cp_walk_init(&walk, text);
-    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
-         event = cp_walk_next(&walk)) {
+    cp_object_init(&walk, text);
+    for (CpWalkEvent event = cp_object_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_object_next(&walk)) {
         CpObjectText token = {text.data + walk.token.start, walk.token.len};
         if (event != CP_WALK_VALUE || walk.names[walk.depth] != CP_NAME_XY) {
             continue;
@@ -427,9 +427,9 @@ static bool find_outlines(CpObjectText board, const char *uuid, CpObjectText *ou
     size_t text = 0U;
     size_t found = 0U;
     CpObjectWalk walk;
-    cp_walk_init(&walk, board);
-    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
-         event = cp_walk_next(&walk)) {
+    cp_object_init(&walk, board);
+    for (CpWalkEvent event = cp_object_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_object_next(&walk)) {
         CpObjectText token = {board.data + walk.token.start, walk.token.len};
         CpObjectName name = walk.names[walk.depth];
         if (event == CP_WALK_OPEN) {
@@ -439,7 +439,7 @@ static bool find_outlines(CpObjectText board, const char *uuid, CpObjectText *ou
             text = starts[walk.depth - 1U];
         } else if (event == CP_WALK_OPEN && name == CP_NAME_RENDER_CACHE) {
             found = starts[walk.depth - 1U];
-            (void)cp_walk_skip(&walk);
+            (void)cp_object_skip(&walk);
             outlines->data = token.data;
             outlines->len = walk.token.start + 1U - (size_t)(token.data - board.data);
         }
@@ -458,9 +458,9 @@ static size_t compare_outlines(CpObjectText first, CpObjectText second)
     size_t different = 0U;
     size_t compared = 0U;
     CpObjectWalk walk;
-    cp_walk_init(&walk, first);
-    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
-         event = cp_walk_next(&walk)) {
+    cp_object_init(&walk, first);
+    for (CpWalkEvent event = cp_object_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_object_next(&walk)) {
         CpObjectName name = walk.names[walk.depth];
         CpObjectText left = {first.data + walk.token.start, walk.token.len};
         CpObjectText right;
@@ -470,7 +470,7 @@ static size_t compare_outlines(CpObjectText first, CpObjectText second)
         if (event != CP_WALK_OPEN || name != CP_NAME_RENDER_CACHE) {
             continue;
         }
-        (void)cp_walk_skip(&walk);
+        (void)cp_object_skip(&walk);
         left.len = walk.token.start + 1U - (size_t)(left.data - first.data);
         compared++;
         if (!find_outlines(second, uuid, &right) || !same_outlines(left, right)) {
@@ -493,13 +493,13 @@ static void hash_board(const CpBoardWorkspace *board, HashedBoard *hashed)
 {
     CpObjectText text = {board->data, board->len};
     CpObjectWalk walk;
-    cp_walk_init(&walk, text);
-    for (CpWalkEvent event = cp_walk_next(&walk);
+    cp_object_init(&walk, text);
+    for (CpWalkEvent event = cp_object_next(&walk);
          event != CP_WALK_END && event != CP_WALK_BAD && hashed->count < (size_t)MAX_OBJECTS;
-         event = cp_walk_next(&walk)) {
+         event = cp_object_next(&walk)) {
         if (event == CP_WALK_OPEN && walk.depth == 2U) {
             CpObjectSpan span = {walk.token.start, 0U};
-            (void)cp_walk_skip(&walk);
+            (void)cp_object_skip(&walk);
             span.end = walk.token.start + 1U;
             hashed->items[hashed->count].text = cp_object_part(text, span);
             hashed->items[hashed->count].hash = hash_object(hashed->items[hashed->count].text);

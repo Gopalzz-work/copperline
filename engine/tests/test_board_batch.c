@@ -281,9 +281,9 @@ static void list_objects(void)
     CpObjectWalk walk;
     CpObjectSpan value;
     object_count = 0U;
-    cp_walk_init(&walk, text);
+    cp_object_init(&walk, text);
     for (size_t step = 0U; step <= text.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
+        CpWalkEvent event = cp_object_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
@@ -291,7 +291,7 @@ static void list_objects(void)
             continue;
         }
         CpObjectSpan span = {walk.token.start, 0U};
-        if (!cp_walk_skip(&walk)) {
+        if (!cp_object_skip(&walk)) {
             break;
         }
         span.end = walk.token.start + 1U;

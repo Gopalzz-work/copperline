@@ -193,10 +193,10 @@ typedef struct {
     size_t values[CP_BOARD_MAX_DEPTH + 1];
 } CpObjectWalk;
 
-void cp_walk_init(CpObjectWalk *walk, CpObjectText text);
-CpWalkEvent cp_walk_next(CpObjectWalk *walk);
+void cp_object_init(CpObjectWalk *walk, CpObjectText text);
+CpWalkEvent cp_object_next(CpObjectWalk *walk);
 /* After CP_WALK_OPEN: go to the end of this list. */
-bool cp_walk_skip(CpObjectWalk *walk);
+bool cp_object_skip(CpObjectWalk *walk);
 CpObjectName cp_object_name(const char *text, size_t len);
 
 /* The type of the object: the name of its list. */
