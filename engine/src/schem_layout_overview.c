@@ -1148,7 +1148,7 @@ static bool draw_title(CpDrawing *g)
     return (bool)(cp_draw_text(g, &title, name)
         && cp_draw_text(g, &path, g->sheet->instance_count == 1U
                ? g->design->instances[g->sheet->first].path : g->sheet->file)
-        && cp_draw_text(g, &legend, "Signals go from left to right. Power is above the blocks, and feedback is below them."));
+        && cp_draw_text(g, &legend, cp_layout_overview_legend));
 }
 
 /* Remove the result of the last paper. */
