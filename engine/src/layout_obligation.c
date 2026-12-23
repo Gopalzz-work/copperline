@@ -170,12 +170,30 @@ static bool same_object(const CpOblObject *left, const CpOblObject *right)
                       || same_name(left->name, right->name)));
 }
 
-/* The order of the objects does not change the key. */
+/* FNV-1a changes only a few bits for another last character. In a sum, such
+ * small differences of two objects, for example the next pin and the next net,
+ * cancel each other. This step (the last one of MurmurHash3) changes all bits
+ * and gives different results for different values. */
+static uint64_t mix(uint64_t hash)
+{
+    hash ^= hash >> 33U;
+    hash *= UINT64_C(0xFF51AFD7ED558CCD);
+    hash ^= hash >> 33U;
+    hash *= UINT64_C(0xC4CEB9FE1A85EC53);
+    hash ^= hash >> 33U;
+    return hash;
+}
+
+/* The order of the objects does not change the key. A UUID and each part of a
+ * path have a fixed length, and a pin is shorter than one part of a path, so the
+ * texts need no mark between them. */
 static uint64_t draft_key(const CpOblDraft *draft)
 {
-    uint64_t key = (uint64_t)draft->rule;
+    uint64_t key = mix((uint64_t)draft->rule);
     if (draft->rule == CP_OBL_GENERAL_PERSON_CHECK) {
-        cp_hash_fnv1a_text(&key, draft->statement);
+        uint64_t hash = UINT64_C(14695981039346656037);
+        cp_hash_fnv1a_text(&hash, draft->statement);
+        key += mix(hash);
     }
     for (size_t i = 0U; i < draft->object_count; ++i) {
         const CpOblObject *object = &draft->objects[i];
@@ -190,7 +208,7 @@ static uint64_t draft_key(const CpOblDraft *draft)
         cp_hash_fnv1a_text(&hash, text_or_empty(object->path));
         cp_hash_fnv1a_text(&hash, object->kind == CP_OBL_OBJECT_NET
             ? object->name : "");
-        key += hash;
+        key += mix(hash);
     }
     return key;
 }
