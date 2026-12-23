@@ -441,15 +441,20 @@ static bool store_binding(CpUpgrade *u)
     return cp_preview_store(u->preview, b, &u->error);
 }
 
-/* Read the files of the source, and note an older format. */
+/* This is before the search for KiCad, because the installer of a newer KiCad
+ * can have removed each supported one. */
+static bool list_source(CpUpgrade *u)
+{
+    return (bool)(cp_project_files_read(u->directory, &u->files, &u->error)
+                  && cp_upgrade_check_lock(u, &u->files)
+                  && cp_upgrade_is_settled(u) && cp_upgrade_check_newer(u));
+}
+
+/* Read the sheets of the source, and note an older format. */
 static bool read_source(CpUpgrade *u)
 {
     CpContext *context = u->context;
     cp_context_init(context);
-    if (!cp_project_files_read(u->directory, &u->files, &u->error)
-        || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
-        return false;
-    }
     if (!cp_project_open_files(context, u->request->project,
                                CP_SHEET_FORMATS_UPGRADE, &u->error)
         || !cp_project_files_have_sheets(&u->files, context, &u->error)) {
@@ -475,64 +480,14 @@ static bool is_board_name(const char *name)
     return (bool)(length > tail && cp_text_is(&name[length - tail], suffix));
 }
 
-static size_t skip_blank(const char *text, size_t at)
-{
-    while (text[at] == ' ' || text[at] == '\t' || text[at] == '\r'
-           || text[at] == '\n') {
-        at++;
-    }
-    return at;
-}
-
-/* Return the place after the word, or 0. */
-static size_t skip_word(const char *text, size_t at, const char *word)
-{
-    size_t i = 0U;
-    while (word[i] != '\0' && text[at + i] == word[i]) {
-        i++;
-    }
-    return word[i] == '\0' ? at + i : 0U;
-}
-
-/* The format of a board is in its first line: (kicad_pcb (version N). */
-static bool board_ok(const CpUpgrade *u, const char *name)
-{
-    char path[CP_PATH_CAP];
-    char head[257];
-    size_t length = 0U;
-    CpPlatformFile file = {-1, NULL, false, {0}};
-    unsigned long version = 0UL;
-    if (!cp_path_join(path, u->directory, name)
-        || cp_platform_file_open(&file, u->directory, path) != CP_FILE_OK) {
-        return false;
-    }
-    const CpFileResult read = cp_platform_file_read(&file, head,
-                                                    sizeof head - 1U, &length);
-    if (!cp_platform_file_close(&file) || read != CP_FILE_OK) {
-        return false;
-    }
-    head[length] = '\0';
-    size_t at = skip_word(head, skip_blank(head, 0U), "(kicad_pcb");
-    at = at == 0U ? 0U : skip_word(head, skip_blank(head, at), "(version");
-    if (at == 0U) {
-        return false;
-    }
-    at = skip_blank(head, at);
-    for (size_t i = 0U; i < 9U && head[at] >= '0' && head[at] <= '9'; ++i) {
-        version = version * 10UL + (unsigned long)(head[at] - '0');
-        at++;
-    }
-    /* KiCad gives one format to boards and footprints. */
-    return (bool)(version == (unsigned long)cp_adapter_footprint_format()
-                  && !(head[at] >= '0' && head[at] <= '9'));
-}
-
 /* A copy with a board is only possible when nothing converts one of the two. */
 static bool check_boards(CpUpgrade *u)
 {
     for (size_t i = 0U; i < u->files.count; ++i) {
         const char *name = u->files.names[i];
-        if (is_board_name(name) && (u->conversion || !board_ok(u, name))) {
+        if (is_board_name(name) && (u->conversion
+                || cp_upgrade_format(u->directory, name)
+                    != cp_adapter_footprint_format())) {
             char message[CP_ERROR_CAP];
             CpText text;
             cp_text_init(&text, message, sizeof message);
@@ -579,7 +534,7 @@ static void set_status(CpUpgrade *u)
 bool cp_upgrade_preview(CpUpgrade *u)
 {
     CpError ignored;
-    if (!cp_upgrade_find_tools(u, u->directory)
+    if (!list_source(u) || !cp_upgrade_find_tools(u, u->directory)
         || !cp_upgrade_choose_target(u) || !read_source(u)) {
         return false;
     }
@@ -629,7 +584,8 @@ CpStatus cp_upgrade_run(const CpUpgradeRequest *request, CpContext *context,
     } else if (good && request->mode == CP_UPGRADE_ADOPT) {
         good = cp_upgrade_adopt(u);
     } else if (good) {
-        good = cp_upgrade_back(u);
+        good = request->from != NULL ? cp_upgrade_return(u)
+                                     : cp_upgrade_back(u);
     }
     cp_toolchain_pin(NULL);
     if (!good) {

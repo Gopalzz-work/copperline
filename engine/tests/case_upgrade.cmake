@@ -798,4 +798,7 @@ command("product: other build" 0 ready_for_confirmation amp --to 10.0.8+0000)
 string(JSON digest GET "${out}" digest)
 command("product: other build" 0 adopted amp --adopt "${digest}")
 command("product: other build" 0 original_ready amp-kicad-10.0.8 --back)
+
+# 16. A newer KiCad saved the project first.
+include("${SCRIPTS}/upgrade_newer_helpers.cmake")
 message(STATUS "PASS installed_upgrade")

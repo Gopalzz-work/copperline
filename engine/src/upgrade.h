@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "check.h"
+#include "json_write.h"
 #include "preview_binding.h"
 #include "project_files.h"
 #include "review_affected.h"
@@ -20,7 +21,10 @@
 #define CP_UPGRADE_EVIDENCE "evidence.json"
 #define CP_UPGRADE_DIR_SUFFIX ".copperline-upgrade"
 
-enum { CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP };
+enum {
+    CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP,
+    CP_UPGRADE_NEWER_SHOWN = 16
+};
 
 typedef enum {
     CP_UPGRADE_PREVIEW = 0,
@@ -39,6 +43,8 @@ typedef struct {
     const char *digest;
     /* NULL for "<project>-kicad-<version>". */
     const char *output;
+    /* For the way back: the directory of the last good revision, or NULL. */
+    const char *from;
     bool reviewed;
 } CpUpgradeRequest;
 
@@ -66,6 +72,24 @@ typedef struct {
     /* The two approval statements must be false. */
 } CpUpgradeRecord;
 
+/* One design file with a newer format than the supported one. */
+typedef struct {
+    char name[CP_SHEET_FILE_CAP];
+    const char *kind;
+    unsigned format;
+    unsigned supported;
+    /* The KiCad that wrote the file, for example "12.0", or an empty text. */
+    char version[CP_VERSION_CAP];
+} CpUpgradeNewerFile;
+
+/* What a newer KiCad saved. files has the first ones of total. */
+typedef struct {
+    CpUpgradeNewerFile files[CP_UPGRADE_NEWER_SHOWN];
+    size_t total;
+    bool board;
+    char version[CP_VERSION_CAP];
+} CpUpgradeNewer;
+
 /* State and result of one command. It is too large for the stack. */
 typedef struct {
     const CpUpgradeRequest *request;
@@ -89,6 +113,7 @@ typedef struct {
     CpUpgradeRecord record;
     /* What the copy means for the reviews next to the project. */
     CpAffected affected;
+    CpUpgradeNewer newer;
     char digest[CP_SHA256_CAP];
     char preview[CP_PATH_CAP];
     char output[CP_PATH_CAP];
@@ -117,6 +142,8 @@ bool cp_upgrade_report_write(const CpUpgrade *upgrade, bool stored,
 bool cp_upgrade_preview(CpUpgrade *upgrade);
 bool cp_upgrade_adopt(CpUpgrade *upgrade);
 bool cp_upgrade_back(CpUpgrade *upgrade);
+/* The way back to the revision of --from, after a newer KiCad saved the project. */
+bool cp_upgrade_return(CpUpgrade *upgrade);
 
 /* Shared steps. Each returns false after it set the error. */
 bool cp_upgrade_refuse(CpUpgrade *upgrade, CpStatus status, const char *reason,
@@ -150,6 +177,19 @@ bool cp_upgrade_write_file(CpUpgrade *upgrade, const char *directory,
 void cp_upgrade_request_digest(const CpPreviewTool *target,
                                CpEvidenceKind evidence, const char *reviews,
                                char out[CP_SHA256_CAP]);
+
+/* Open the revision in output with the KiCad of source_tool, and prove that its
+ * files still have the digest of the record. */
+bool cp_upgrade_open_kept(CpUpgrade *upgrade);
+
+/* A project that a newer KiCad saved. The check refuses it with the state
+ * "newer_project" and both choices. It needs the list of the files. */
+bool cp_upgrade_check_newer(CpUpgrade *upgrade);
+/* The format of a schematic, board, symbol library or footprint, or 0. */
+unsigned cp_upgrade_format(const char *directory, const char *name);
+void cp_upgrade_newer_summary(const CpUpgrade *upgrade, CpText *out);
+void cp_upgrade_newer_command(const CpUpgrade *upgrade, CpText *out);
+void cp_upgrade_newer_write(const CpUpgrade *upgrade, CpJsonWriter *writer);
 
 /* copperline-upgrade.json */
 bool cp_upgrade_record_write(CpUpgrade *upgrade, const char *directory);

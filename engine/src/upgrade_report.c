@@ -70,6 +70,8 @@ static void write_commands(CpUpgrade *u)
     } else if (cp_text_is(u->state, "original_ready")) {
         cp_text_add(&next, "copperline inspect");
         cp_command_argument(&next, u->output);
+    } else if (cp_text_is(u->state, "newer_project")) {
+        cp_upgrade_newer_command(u, &back);
     }
     if (next.failed || back.failed) {
         u->next[0] = '\0';
@@ -199,7 +201,9 @@ static void add_success(const CpUpgrade *u, CpText *out)
         cp_text_add(out, u->target_tool.version);
         cp_text_add(out, " is ready. Continue in the copy. The original project is unchanged. No approval of the original applies to the copy.");
     } else if (cp_text_is(u->state, "original_ready")) {
-        cp_text_add(out, "The original project is unchanged");
+        cp_text_add(out, u->request->from == NULL
+            ? "The original project is unchanged"
+            : "The last good revision is complete and unchanged");
         if (u->source_tool.version[0] != '\0') {
             cp_text_add(out, ", and its KiCad ");
             cp_text_add(out, u->source_tool.version);
@@ -207,7 +211,9 @@ static void add_success(const CpUpgrade *u, CpText *out)
         } else {
             cp_text_add(out, ". It has no recorded KiCad, so use the one that you had before");
         }
-        cp_text_add(out, ". Continue in the original directory. The newer copy stays as it is.");
+        cp_text_add(out, u->request->from == NULL
+            ? ". Continue in the original directory. The newer copy stays as it is."
+            : ". Continue in its directory. The files of the newer KiCad stay as they are, and work that was done there is not in this revision.");
         if (u->copy_changed) {
             cp_text_add(out, " The newer copy has edits that are not in the original.");
         }
@@ -220,6 +226,8 @@ static bool write_summary(CpUpgrade *u, bool brief)
     cp_text_init(&out, u->summary, sizeof u->summary);
     if (u->checked) {
         add_preview(u, brief, &out);
+    } else if (cp_text_is(u->state, "newer_project")) {
+        cp_upgrade_newer_summary(u, &out);
     } else if (u->error.status != CP_STATUS_OK) {
         cp_text_add(&out, u->error.message);
     } else {
@@ -472,7 +480,8 @@ static void write_body(CpJsonWriter *w, const CpUpgrade *u, bool stored)
     write_tool(w, "target_toolchain", &u->target_tool, mode == CP_UPGRADE_BACK
         ? (bool)(cp_upgrade_find_tool(u, &u->target_tool) < count)
         : (bool)(u->target_index < count));
-    if (!stored) {
+    /* The search for KiCad is after the check for newer files. */
+    if (!stored && !cp_text_is(u->state, "newer_project")) {
         write_installed(w, u);
     }
     if (u->checked) {
@@ -482,7 +491,9 @@ static void write_body(CpJsonWriter *w, const CpUpgrade *u, bool stored)
     if (u->checked || cp_text_is(u->state, "adopted")) {
         write_approvals(w, u);
     }
-    if (mode == CP_UPGRADE_BACK && u->state[0] != '\0') {
+    cp_upgrade_newer_write(u, w);
+    if (mode == CP_UPGRADE_BACK && u->state[0] != '\0'
+        && u->request->from == NULL) {
         cp_json_write_bool(w, "newer_copy_has_edits", u->copy_changed);
     }
     if (stored) {

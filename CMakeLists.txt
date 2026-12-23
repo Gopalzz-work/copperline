@@ -237,6 +237,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/upgrade_adopt.c
   engine/src/upgrade_report.c
   engine/src/upgrade_cli.c
+  engine/src/upgrade_newer.c
   engine/src/decision_record.c
   engine/src/decision_log.c
   engine/src/review.c

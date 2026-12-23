@@ -258,7 +258,7 @@ bool cp_upgrade_record_read(CpUpgrade *u, const char *directory)
     if (!joined || cp_platform_entry_kind(path) == CP_ENTRY_NONE) {
         return cp_upgrade_refuse(u, CP_STATUS_INPUT, "not_upgraded",
             "The project is not a copy that 'copperline upgrade --adopt' made.",
-            "Give the directory of the upgraded copy.");
+            "Give the directory of the upgraded copy. If a newer KiCad saved this project, add --from with the directory of the last good revision.");
     }
     if (cp_project_read_bounded(directory, path, text, (size_t)RECORD_BYTES,
                                 &length) != CP_READ_OK
@@ -334,6 +334,13 @@ static bool find_directory(CpUpgrade *u)
     return true;
 }
 
+bool cp_upgrade_open_kept(CpUpgrade *u)
+{
+    return (bool)(cp_upgrade_find_tools(u, u->output) && find_original(u)
+                  && open_original(u)
+                  && cp_copy(u->state, sizeof u->state, "original_ready"));
+}
+
 bool cp_upgrade_back(CpUpgrade *u)
 {
     char digest[CP_SHA256_CAP];
@@ -353,7 +360,5 @@ bool cp_upgrade_back(CpUpgrade *u)
             "The original project was changed after the upgrade, so it is not the revision that Copperline kept.",
             "Compare it with your version control. Copperline does not change either project.");
     }
-    return (bool)(cp_upgrade_find_tools(u, u->output) && find_original(u)
-                  && open_original(u)
-                  && cp_copy(u->state, sizeof u->state, "original_ready"));
+    return cp_upgrade_open_kept(u);
 }

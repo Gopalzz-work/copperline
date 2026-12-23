@@ -10,13 +10,16 @@ static CpUpgrade cli_upgrade; // NOLINT(cppcoreguidelines-avoid-non-const-global
 static const char usage_text[] =
     "Usage: copperline upgrade <project> [--to <version>[+<commit>]] [--evidence <file>] [--preview <new-directory>]\n"
     "       copperline upgrade <project> --adopt <digest> [--reviewed] [--preview <directory>] [--output <new-directory>]\n"
-    "       copperline upgrade <copy> --back\n";
+    "       copperline upgrade <copy> --back\n"
+    "       copperline upgrade <project> --back --from <directory>\n";
 
 static const char help_text[] =
     "\nMove a KiCad project to a newer installed KiCad in two steps. The first\n"
     "command makes a preview and compares it with the original. Its member 'next'\n"
     "has the second command. That command makes a new directory. The original and\n"
     "its KiCad stay as they are, and --back opens the original again.\n"
+    "If a newer KiCad saved the project, the first command explains the choices.\n"
+    "--back --from then opens the last good revision in another directory.\n"
     "Without --to, the target is the newest installed KiCad that Copperline\n"
     "supports. Copperline does not install software.\n"
     "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -49,7 +52,7 @@ static const char **find_slot(CpUpgradeRequest *r, const char *name)
     } options[] = {
         {"--to", &r->target}, {"--evidence", &r->evidence},
         {"--preview", &r->preview}, {"--adopt", &r->digest},
-        {"--output", &r->output}};
+        {"--output", &r->output}, {"--from", &r->from}};
     for (size_t i = 0U; i < sizeof options / sizeof options[0]; ++i) {
         if (cp_text_is(options[i].name, name)) {
             return options[i].slot;
@@ -111,7 +114,10 @@ static const char *check_arguments(Arguments *a)
         r->mode = CP_UPGRADE_BACK;
         return r->target != NULL || r->evidence != NULL || r->preview != NULL
             || r->digest != NULL || r->output != NULL || r->reviewed
-            ? "The option --back goes with no other option." : NULL;
+            ? "The option --back goes with no other option than --from." : NULL;
+    }
+    if (r->from != NULL) {
+        return "The option --from needs --back.";
     }
     if (r->digest == NULL) {
         return r->output != NULL || r->reviewed
@@ -140,7 +146,8 @@ int cp_upgrade_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     if (argc < 2 || argv == NULL || context == NULL || out == NULL) {
         return (int)CP_STATUS_INTERNAL;
     }
-    Arguments a;
+    /* This is the start of the longest call paths. The engine has one thread. */
+    static Arguments a; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     cp_zero_bytes(&a, sizeof a);
     for (int i = 2; i < argc && a.problem == NULL && !a.help; ++i) {
         i = read_argument(argc, argv, i, &a);
