@@ -497,9 +497,9 @@ static bool read_settings(const char *text, CpError *error)
 static void test_settings(void)
 {
     static const char *const defaults[] = {"{}", "{\"erc\":{}}",
-        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
+        ("{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
         "\"footprint_filter\":\"ignore\"},\"meta\":{\"a\":[1]}},"
-        "\"schematic\":{\"connection_grid_size\":50}}"};
+        "\"schematic\":{\"connection_grid_size\":50}}")};
     static const struct {
         const char *text;
         const char *name;
@@ -517,8 +517,8 @@ static void test_settings(void)
         "{\"erc\":{\"pin_map\":[[0,0,0,0,0,0,1,0,0,0,0,2,0]]}}",
         "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"none\"}}}",
         "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":0}}}",
-        "{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
-        "\"pin_to_pin\":\"ignore\"}}}",
+        ("{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
+        "\"pin_to_pin\":\"ignore\"}}}"),
         "{\"schematic\":{\"connection_grid_size\":0}}",
         "{\"schematic\":{\"connection_grid_size\":\"50\"}}", "{\"erc\":{}"};
     CpError error;
