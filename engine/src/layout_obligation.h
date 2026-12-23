@@ -24,7 +24,7 @@ enum {
     CP_OBL_OBJECTS_EACH = 64,
     CP_OBL_LIMITS_EACH = 8,
     CP_OBL_MAX_INPUTS = 1536,
-    CP_OBL_INPUTS_EACH = 6,
+    CP_OBL_INPUTS_EACH = 6, /* Two kinds from each of three origins. */
     CP_OBL_TEXT_CAP = 256,
     CP_OBL_UUID_CAP = 40,
     CP_OBL_PIN_CAP = 32,
@@ -33,7 +33,7 @@ enum {
     CP_OBL_ID_CAP = 48,
     CP_OBL_PERSON_CAP = 128,
     CP_OBL_REASON_CAP = 512,
-    CP_OBL_NUMBER_MAX = 999999,
+    CP_OBL_NUMBER_MAX = 999999, /* The last ID of a project. */
     CP_OBL_FILE_MAX_BYTES = 50331648,
     CP_OBL_CONTENT_CAP = 196608,
     CP_OBL_SCALE = 1000000
@@ -42,7 +42,8 @@ enum {
 /* ---- Values ------------------------------------------------------------ */
 
 /* Each value is an integer in millionths of the base unit of its quantity.
- * Thus a length is in nanometres, and one via is CP_OBL_SCALE. */
+ * Thus a length is in nanometres, and one via is CP_OBL_SCALE. That constant is
+ * an int, so convert a factor to int64_t before the multiplication. */
 typedef enum {
     CP_OBL_COUNT = 0,       /* count */
     CP_OBL_LENGTH = 1,      /* mm, so the value is in nm */
@@ -108,7 +109,8 @@ typedef enum {
      * and planes. */
     CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
     /* mm, max: Distance along the copper from the ground pad of the capacitor
-     * to a ground via that no other part uses. */
+     * to a ground via that no other part uses. Without such a via, set
+     * absent. */
     CP_OBL_DECOUPLING_OWN_GROUND_VIA,
     /* count, max: Capacitor pads with a trace narrower than the pad between
      * the pad and its via. */
@@ -143,8 +145,8 @@ typedef enum {
     CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
     /* mm, min: Smallest distance from the oscillator copper to a connector. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
-    /* count, max: Gaps in the connected ground copper beneath the
-     * oscillator. */
+    /* count, max: Gaps in the connected ground copper beneath the oscillator.
+     * No copper at all is one gap. */
     CP_OBL_OSCILLATOR_GROUND_GAPS,
     /* count, max: Other signals beneath the oscillator, on any layer above its
      * ground plane. */
@@ -206,8 +208,8 @@ typedef enum {
     CP_OBL_CRITICAL_LAYERS,
     /* mm, min: Smallest distance from the trace to another signal. */
     CP_OBL_CRITICAL_SPACING,
-    /* count, max: Gaps in the guard ring of a high-impedance input, or a ring
-     * at another voltage. */
+    /* count, max: Gaps in the guard ring of a high-impedance input. No ring,
+     * or a ring at another voltage, is one gap. */
     CP_OBL_CRITICAL_GUARD_RING_GAPS,
     /* mm, min: Narrowest copper in the path of the current. */
     CP_OBL_CURRENT_COPPER_WIDTH,
@@ -364,10 +366,11 @@ typedef enum {
 
 /* name is the net name, or a label for a person such as "U3.7". The label of
  * an object with a UUID or a path does not identify it, and it can be NULL. A
- * net name that is too long is refused. path is for the symbol kinds only:
- * the "path" of the footprint, "/<sheet>/<symbol>" with all sheet UUIDs. It
- * is NULL for the other kinds. cp_obl_add copies both texts into the set, and
- * the pointers of a stored object end there. Do not copy a set by value. */
+ * net name that is too long is refused. path is for the symbol kinds only: the
+ * "path" of the footprint, "/<sheet>/<symbol>" with all sheet UUIDs, and at
+ * most 1023 bytes. It is NULL for the other kinds. cp_obl_add copies both
+ * texts into the set, and the pointers of a stored object end there. Do not
+ * copy a set by value. */
 typedef struct {
     CpOblObjectKind kind;
     CpOblRole role;
@@ -397,13 +400,14 @@ typedef enum {
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
  * time. After a change of the stackup, or if the stackup is not known, the
- * limit is outdated. It is 0 for all other limits. The set writes origin, so a
- * caller leaves it 0. */
+ * limit is outdated. It is 0 for all other limits. The set writes origin and
+ * withdrawn, so a caller leaves them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
     uint64_t stackup;
     CpOblOrigin origin;
+    bool withdrawn; /* Taken back. It is not used, but the engineer sees it. */
     char evidence[CP_OBL_TEXT_CAP];
 } CpOblStated;
 
@@ -446,8 +450,9 @@ typedef struct {
     CpOblOrigin origin;
     bool mandatory;
     bool unconfirmed;
-    bool withdrawn; /* A limit was taken back. */
+    bool withdrawn; /* A limit was taken back or is not given any more. */
     bool matched;   /* match is from the engine. */
+    uint8_t given;  /* The origins of this round, as bits. Not in a file. */
     uint64_t key;   /* The rule and the objects. See cp_obl_add. */
     size_t first_object;
     size_t object_count;
@@ -477,7 +482,8 @@ typedef enum {
  * It has no effect on any other board, thus it ends with each edit. expires is
  * a date, "revision" or empty; the authority refuses a date that is over. With
  * has_accepted, it covers a failure with all values from accepted_low to
- * accepted_high. Without it, it covers a missing check only. board_hash is 0
+ * accepted_high. Without it, it covers a missing check only. It never covers a
+ * violation that KiCad reports or something that is absent. board_hash is 0
  * for the other kinds. */
 typedef struct {
     CpOblDecisionKind kind;
@@ -535,6 +541,7 @@ struct CpOblSet {
     uint32_t next;    /* The next number. A number is never used again. */
     size_t missing;   /* Numbers below next without an obligation. */
     uint64_t derived; /* See cp_obl_derived. It is not in the file. */
+    bool deriving;    /* A round is open. */
     uint32_t change;  /* Changes with each change of the set. */
     uint64_t adopted_hash; /* The hash of the profile with a proof, or 0. */
     char names[CP_OBL_NAMES_CAP];
@@ -554,30 +561,42 @@ void cp_obl_init(CpOblSet *set);
  * it is the check. No draft makes an obligation optional.
  *
  * A draft of an agent then only adds limits and inputs. A draft of the engine
- * or the handoff is the current design. It replaces all limits and inputs that
- * the same origin gave before, also those that it does not have any more. The
- * result is then advisory, as after cp_obl_withdraw_limit. Thus give all
- * limits and inputs of one origin in one draft. statement and unconfirmed come
+ * or the handoff is the current design, so add it in a round (see below). It
+ * replaces all limits and inputs that the same origin gave before, also those
+ * that it does not have any more. The result is then advisory, as after
+ * cp_obl_withdraw_limit. Thus give all limits and inputs of one origin for one
+ * obligation in one draft. statement and unconfirmed come
  * from the handoff, or else from the engine, or else from an agent. match
  * comes from the engine, or else in the same order.
  *
- * An equal draft changes nothing. Each other draft ends the proof of all
+ * A draft that is equal to the last one of its origin changes nothing. A limit
+ * that was taken back then stays so. Each other draft ends the proof of all
  * decisions about the obligation, also of a removal.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
 bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
                 uint32_t *number, CpError *error);
-/* Say that the recognition and the import of the handoff added all obligations
- * of one design to this set. design_hash is a hash of the parts, values, pins
- * and nets that the recognition read, and never 0. A release needs it for the
- * current design, because the file cannot show that somebody deleted its last
- * obligations or added a part. Do not call this function if one item of the
- * handoff has no rule here and was left out. */
+/* A round gives the complete current design to the set: begin the round, add
+ * all drafts of the engine and of the handoff, also those that did not change,
+ * and then call cp_obl_derived. That call ends the round. It takes back each
+ * limit and input that the engine or the handoff gave before and did not give
+ * in this round, as a changed draft does. The obligation itself stays until
+ * somebody who may do so removes it.
+ *
+ * design_hash is never 0. It is a hash of all that the two read: the parts,
+ * values, pins and nets, and the complete content of the handoff with its
+ * limits, inputs and statements. A release needs it for the current design,
+ * because the file cannot show that somebody deleted its last obligations or
+ * added a part. A draft of the engine or the handoff outside a round, or a
+ * call without a round, means that the set is not derived. Do not end the
+ * round if one item of the handoff has no rule here and was left out. */
+void cp_obl_derive_begin(CpOblSet *set);
 void cp_obl_derived(CpOblSet *set, uint64_t design_hash);
-/* Answer an open obligation, or add a source that disagrees. A statement with
- * the same source and evidence as an earlier one replaces it. The result is
- * advisory until an engineer accepts the obligation with this limit. */
+/* Answer an open obligation, or add a source that disagrees, as an agent. A
+ * statement with the same source and evidence as an earlier one of an agent
+ * replaces it. One of the design stays, and both must then be met. The result
+ * is advisory until an engineer accepts the obligation with this limit. */
 bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
                         const CpOblStated *stated, CpError *error);
 /* Give a value that the checker needs, as an agent. It replaces an earlier one
@@ -585,8 +604,9 @@ bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
  * The result is advisory until an engineer accepts the obligation with it. */
 bool cp_obl_state_input(CpOblSet *set, uint32_t number,
                         const CpOblInput *input, CpError *error);
-/* Take back a limit with a mistake in it. The result is also advisory until
- * an engineer accepts the obligation without this limit. */
+/* Take back each limit with this source and evidence, because of a mistake in
+ * it. The result is also advisory until an engineer accepts the obligation
+ * without this limit. */
 bool cp_obl_withdraw_limit(CpOblSet *set, uint32_t number,
                            CpOblSourceKind source, const char *evidence,
                            CpError *error);
@@ -609,7 +629,8 @@ bool cp_obl_restore(CpOblSet *set, uint32_t number, CpError *error);
 size_t cp_obl_find(const CpOblSet *set, uint32_t number);
 /* Return the input, or NULL if no source gave it. The better source wins, as
  * for a limit. If they are equal, the handoff wins over the engine, and the
- * engine over an agent. */
+ * engine over an agent. This pointer and that of cp_obl_object are valid until
+ * the set changes. */
 const CpOblInput *cp_obl_input(const CpOblSet *set, const CpObligation *item,
                                CpOblInputKind kind);
 const CpOblObject *cp_obl_object(const CpOblSet *set,
@@ -739,6 +760,7 @@ typedef enum {
     CP_OBL_REASON_OUTSIDE_MODEL,
     CP_OBL_REASON_UNDECIDED,
     CP_OBL_REASON_NO_VALUE,
+    CP_OBL_REASON_ABSENT,
     CP_OBL_REASON_ABOVE_MAX,
     CP_OBL_REASON_BELOW_MIN,
     CP_OBL_REASON_KICAD_VIOLATION,
@@ -802,6 +824,9 @@ typedef struct {
     size_t examined;       /* The number of items that were compared. */
     size_t skipped;        /* Items that were not compared. No PASS if > 0. */
     bool object_missing;   /* An object of the obligation is not there. */
+    bool absent;           /* What the rule needs is not on the board, such as
+                            * a via. It gives FAIL without a value, so give a
+                            * note. */
     bool incomplete;       /* A list was cut short, or a part did not run. */
     bool estimate;         /* An estimate never gives PASS. */
     bool outside_model;    /* The method is not valid for this geometry. */
