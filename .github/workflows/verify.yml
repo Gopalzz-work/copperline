@@ -150,6 +150,21 @@ jobs:
             eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
             expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+            pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c \
+            pcb_trace.c pcb_width.c pcb_spacing.c pcb_eval.c pcb_nets.c \
+            pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+            sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+            sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+            system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+            system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+            spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+            spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+            vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
+            stress_math.c stress_read.c stress_model.c stress_join.c \
+            stress_load.c stress_eval.c stress_values.c stress_ambient.c \
+            stress_part.c stress_network.c stress_guard.c stress_fault.c \
+            stress_expose.c stress_scope.c stress_text.c stress_report.c \
+            stress_cli.c \
             project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             decision_record.c decision_log.c \
@@ -216,11 +231,20 @@ jobs:
             unit_rail installed_rail_check \
             installed_upgrade_check \
             installed_schematic_check \
+            unit_sim_result unit_system_sim unit_system_omc unit_system_report \
+            installed_system_simulation \
             unit_snapshot_compare \
+            unit_expectation \
+            unit_kicad_readers \
+            unit_pcb installed_constraints \
+            unit_spice_data unit_spice_bench \
+            installed_simulate_circuit \
+            unit_vary_math unit_vary_study installed_simulate_variation \
+            unit_stress installed_stress_check \
             unit_eval installed_eval \
-            unit_expectation unit_preview \
+            unit_preview \
             unit_project_tx unit_tx_faults installed_tx \
-            unit_kicad_readers unit_sheet_merge \
+            unit_sheet_merge \
             unit_upgrade installed_upgrade \
             unit_decision unit_decision_faults \
             unit_review installed_review \
@@ -407,7 +431,7 @@ jobs:
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
-          sudo apt-get install -y clang-tidy cppcheck
+          sudo apt-get install -y clang-tidy cppcheck ngspice
           clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
             -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
           cppcheck --std=c11 --enable=warning,performance,portability \
@@ -477,6 +501,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends omc ngspice
           bash .github/checks/simulate.sh
+          bash .github/checks/engine-simulate-system-test.sh
+          bash .github/checks/engine-simulate-system.sh --require-offline
       - if: matrix.check == 'engine-static'
         run: |
           sudo apt-get install -y clang-tidy cppcheck
@@ -528,7 +554,7 @@ jobs:
       - name: Prepare production build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev openssh-client
+          sudo apt-get install -y ninja-build jq libjq-dev ngspice openssh-client
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
       - name: Confirm production evidence names the candidate revision

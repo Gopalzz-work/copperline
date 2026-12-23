@@ -1,0 +1,10 @@
+Title: copperline circuit simulation
+Date: Thu Jan  1 00:00:00  2026
+Plotname: Operating Point
+Flags: real
+No. Variables: 1
+No. Points: 1       
+Variables:
+	0	v(n4)	voltage
+Values:
+0		2.499974987750248e+00

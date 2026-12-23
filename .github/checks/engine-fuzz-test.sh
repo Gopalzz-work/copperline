@@ -106,6 +106,15 @@ if [[ "$mode" == "abort" ]]; then
   echo "PROGRAM ABORT : simulated fuzzer abort"
   exit 1
 fi
+# A saved input that is slow in the first start only, or in each start.
+if [[ "$mode" == slow_* && "$out_root" == */library-sym-table ]]; then
+  printf 'start\n' >> "$FUZZ_TEST_STARTS"
+  if [[ "$mode" == slow_always || "$(wc -l < "$FUZZ_TEST_STARTS")" -eq 1 ]]; then
+    printf '[-] PROGRAM ABORT : \033[0mTest case %s results in a timeout\n' \
+      "'id:000000,time:0,execs:0,orig:a.txt'"
+    exit 1
+  fi
+fi
 if [[ "$mode" == "no_stats" ]]; then
   exit 0
 fi
@@ -148,6 +157,7 @@ invoke_fuzz() {
       FUZZ_TEST_REAL_CC="$real_cc" \
       FUZZ_TEST_PATTERN_FILE="$state_root/core_pattern" \
       FUZZ_TEST_SUDO_LOG="$state_root/sudo.log" \
+      FUZZ_TEST_STARTS="$state_root/starts" \
       COPPERLINE_CORE_PATTERN_FILE="$state_root/core_pattern" \
       "$@" \
       bash .github/checks/engine-fuzz.sh
@@ -175,8 +185,8 @@ grep -Fq "sysctl -w kernel.core_pattern=core" "$state_root/sudo.log" ||
   fail "hosted success did not write fuzz result evidence"
 grep -Fq '"ok":true' "$case_root/evidence/fuzz/result.json" ||
   fail "hosted fuzz result is not ok"
-grep -Fq '"modes_completed":34' "$case_root/evidence/fuzz/result.json" ||
-  fail "hosted fuzz result did not complete 34 modes"
+grep -Fq '"modes_completed":45' "$case_root/evidence/fuzz/result.json" ||
+  fail "hosted fuzz result did not complete 45 modes"
 printf 'PASS engine fuzz hosted prerequisite sets core_pattern and clears bypass\n'
 
 # 2. Pipe core_pattern outside a disposable GitHub-hosted runner must fail
@@ -222,7 +232,7 @@ done
 
 # 4. Crash detection remains real: nonzero fuzzer exit, saved crash file and
 # nonzero saved_crashes stats must all fail the run.
-for afl_mode in abort crash_file crash_stat; do
+for afl_mode in abort slow_always crash_file crash_stat; do
   set +e
   invoke_fuzz "detect-${afl_mode}" GITHUB_ACTIONS=true \
     RUNNER_ENVIRONMENT=github-hosted \
@@ -235,7 +245,7 @@ for afl_mode in abort crash_file crash_stat; do
   [[ ! -e "$case_root/evidence/fuzz/result.json" ]] ||
     fail "crash condition ${afl_mode} wrote result evidence"
   case "$afl_mode" in
-    abort)
+    abort|slow_always)
       grep -Fq "afl-fuzz failed" "$state_root/run.log" ||
         fail "abort failure message missing: $(tail -n 10 "$state_root/run.log")"
       ;;
@@ -250,5 +260,25 @@ for afl_mode in abort crash_file crash_stat; do
   esac
   printf 'PASS engine fuzz crash detection remains real: %s\n' "$afl_mode"
 done
+
+# 5. A stop of the machine before a run starts it one time more, and only then.
+grep -Fxc start "$tmp_root/state-detect-slow_always/starts" | grep -Fxq 2 ||
+  fail "an input that is always slow did not get exactly two starts"
+set +e
+invoke_fuzz slow-once GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted \
+  FUZZ_TEST_SUDO_MODE=write FUZZ_TEST_AFL_MODE=slow_once
+rc=$?
+set -e
+state_root="$tmp_root/state-slow-once"
+case_root="$tmp_root/case-slow-once"
+[[ "$rc" -eq 0 ]] ||
+  fail "one slow start failed the run (exit ${rc}): $(tail -n 10 "$state_root/run.log")"
+grep -Fq "fuzz library-sym-table: a saved input needed more than one second" \
+  "$state_root/run.log" || fail "the second start is not in the log"
+[[ -s "$case_root/evidence/fuzz/fuzz-library-sym-table-first.log" ]] ||
+  fail "the log of the first start is lost"
+grep -Fq '"modes_completed":34' "$case_root/evidence/fuzz/result.json" ||
+  fail "the run with a second start did not complete 34 modes"
+printf 'PASS engine fuzz starts again after one slow saved input\n'
 
 echo "PASS engine fuzz properties: ${tmp_root}"

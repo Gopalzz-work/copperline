@@ -113,14 +113,15 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_C_COMPILER="${CC:-clang}" \
   -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
 junit="$out/junit.xml"
 export TSAN_OPTIONS="halt_on_error=1"
-# Two tests at a time, because one after the other they need most of the time of
-# the hosted job.
+# Four tests at a time, because a hosted runner has four processors. With two, the
+# tests needed 928 seconds of the 25 minutes of the hosted job.
 set +e
-ctest --test-dir "$build" --parallel 2 --no-tests=error --output-on-failure --output-junit "$junit" 2>&1 | tee -a "$log"
+ctest --test-dir "$build" --parallel 4 --no-tests=error --output-on-failure --output-junit "$junit" 2>&1 | tee -a "$log"
 ctest_rc=${PIPESTATUS[0]}
 set -e
 if [[ "$ctest_rc" -ne 0 ]]; then

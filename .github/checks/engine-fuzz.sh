@@ -87,7 +87,8 @@ run_logged() {
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=afl-clang-fast \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build" --target copperline-fuzz-parser
 
 modes=(
@@ -122,6 +123,17 @@ modes=(
   rules-json
   expectation
   sheet-marks
+  constraint-model
+  system-scenario
+  system-model
+  system-variables
+  system-series
+  circuit-bench
+  spice-model
+  spice-raw
+  variation-study
+  variation-samples
+  stress-model
   sheet-merge
   review-json
   decision-json
@@ -148,12 +160,24 @@ for mode in "${modes[@]}"; do
     fi
   done < <(find "$seed_dir" -maxdepth 1 -type f | sort)
 
-  set +e
-  afl-fuzz -V 30 -m none -i "$seed_dir" -o "$fuzz_root/$mode" -- \
-    "$build/copperline-fuzz-parser" "$mode" "$work_dir" \
-    > "$out/fuzz-${mode}.log" 2>&1
-  fuzz_rc=$?
-  set -e
+  # AFL++ stops if a saved input needs more than one second before the run
+  # starts. All of them need some milliseconds, so this is a stop of the machine.
+  # Start one time more. If an input is really slow, the second start fails too.
+  for attempt in 1 2; do
+    set +e
+    afl-fuzz -V 30 -m none -i "$seed_dir" -o "$fuzz_root/$mode" -- \
+      "$build/copperline-fuzz-parser" "$mode" "$work_dir" \
+      > "$out/fuzz-${mode}.log" 2>&1
+    fuzz_rc=$?
+    set -e
+    if [[ "$fuzz_rc" -eq 0 || "$attempt" -eq 2 ]] ||
+       ! grep -Eq "Test case 'id:[^']*' results in a timeout" "$out/fuzz-${mode}.log"; then
+      break
+    fi
+    echo "fuzz ${mode}: a saved input needed more than one second; second start" | tee -a "$log"
+    cp "$out/fuzz-${mode}.log" "$out/fuzz-${mode}-first.log"
+    rm -rf -- "${fuzz_root:?}/$mode"
+  done
   if [[ "$fuzz_rc" -ne 0 ]]; then
     fail "afl-fuzz failed for mode ${mode} (exit ${fuzz_rc}); see ${out}/fuzz-${mode}.log"
   fi

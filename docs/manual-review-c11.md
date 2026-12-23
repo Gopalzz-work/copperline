@@ -251,6 +251,25 @@ This section records the additions of ticket #18. It does not claim approval.
 - **Accepted risk:** a digest finds accidental changes. It does not resist a person who makes a collision on purpose, and it does not prove who wrote a review.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #22 inventory and evidence
+
+This section records the additions of ticket #22. It does not claim approval.
+
+| Item | Inventory after ticket #22 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 100 | 85 before ticket #22 plus 15: `engine/src/pcb_read.c`, `pcb_model.c`, `pcb_math.c`, `pcb_load.c`, `pcb_join.c`, `pcb_trace.c`, `pcb_width.c`, `pcb_spacing.c`, `pcb_eval.c`, `pcb_nets.c`, `pcb_rules.c`, `pcb_files.c`, `pcb_text.c`, `pcb_report.c` and `pcb_cli.c`. |
+| Headers | 64 | 59 before ticket #22 plus 5: `pcb.h`, `pcb_model.h`, `pcb_read.h`, `pcb_math.h` and `pcb_eval.h`. |
+| Owned static and coverage sources | 99 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check runs as it is, and its results are read. The sheet reader finds the nets of the schematic, and the staged publication, the bounded file reader, the JSON tree, the JSON writer and the hash are the existing ones.
+- **Exact values:** `pcb_math.c` uses integers only. The power formula uses a binary logarithm with 28 binary places and a bound of 2 units for its error, and each use takes the side that makes the width larger. The search for the width has at most 64 steps. The products stay below 2^57, and the comment of the function gives the reason (CERT INT30-C, INT32-C).
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object has about 99 MB of zero storage in `pcb_cli.c`. Most of it is the existing sheet reader and rail check, and a check without `--project` does not touch the sheet reader.
+- **Stack:** the largest frame of the new sources is 4624 bytes, in `cp_pcb_publish`. The deepest path is `cp_pcb_cli_run` with 22864 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library and without calls through a pointer). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call. They use the functions of `platform/`.
+- **Text for KiCad:** one error in a rule file disables all of its rules without a message. A class name has letters, digits, `-` and `_` only. A net name in a rule cannot have a quotation mark, a backslash, a wildcard or the start of a KiCad variable (`${`, `@{`). The KiCad case does the design rule check of a board that violates each kind of rule.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the behaviour of the rules comes from tests with KiCad 10.0.8 and 10.0.9. A later version can change it. The registered KiCad case finds that when it runs with the new version.
+
 ## Ticket #16 inventory and evidence
 
 This section records the additions of ticket #16. It does not claim approval.
@@ -332,6 +351,84 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #21 inventory and evidence
+
+This section records the additions of ticket #21, and the sources that it shares with ticket #20. It does not claim approval. The numbers are those of ticket #21 on ticket #16 alone. With tickets #13, #14, #18 and #20 there are 184 owned C sources, 119 headers, 183 static and coverage sources and 38 modes of `fuzz_replay`.
+
+| Item | Inventory after ticket #21 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 106 | 89 after ticket #16, 3 shared with ticket #20 (`engine/src/sim_result.c`, `sim_report.c` and `sim_tool.c`) and 14: `sim_decimal.c`, `system_read.c`, `system_scenario.c`, `system_scenario_tests.c`, `system_bind.c`, `system_source.c`, `system_variables.c`, `system_series.c`, `system_measure.c`, `system_omc.c`, `system_report.c`, `system_inputs.c`, `system_operation.c` and `system_cli.c`. |
+| Headers | 77 | 68 after ticket #16 and 9: `sim_result.h`, `sim_tool.h`, `sim_decimal.h`, `system_sim.h`, `system_internal.h`, `system_omc.h`, `system_report.h`, `system_operation.h` and `system_cli.h`. |
+| Owned static and coverage sources | 105 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static. It has one buffer of 16 MiB, which holds one file at a time.
+- **Stack:** the deepest path of `simulate system` has 20280 bytes, and the largest frame of the new sources has 4592 bytes, in `cp_omc_run` (GCC, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Numbers:** the scenario, the values for the model and the series are integers with a fixed number of decimal places. A measured value becomes a floating-point number only for the comparison in `sim_result.c`, which accepts a difference below a part in 10^12 as a rounding error (CERT FLP).
+- **External program:** a model is code that runs as the user. The filter of the language, the private directory and the limits are not a sandbox. The [document](system-simulation.md#isolation) tells this to the user. Five variables that change the build are removed, and each variable is restored (CERT ENV).
+- **OS calls:** they are only in `platform/`. The new sources use the spawn adapter and the directory functions of `sim_tool.c`.
+- **Paths:** each input is opened inside the directory of the scenario, and the open file is checked, so a link cannot leave it (CERT FIO). The output is a new directory next to its final name and gets that name last.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects of `system_cli.c`.
+- **Accepted risk:** the reviewer of a scenario is a stated text, and the hashes do not resist a collision on purpose. A command that is stopped by a signal can leave a private directory.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with Clang, clang-tidy and Cppcheck with zero findings, the 29-mode `fuzz_replay`, tests with OpenModelica 1.28.0-dev.beta.2, and deliberate errors in the operation and the report, each found by a test. MSVC, AFL++ and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #20 inventory and evidence
+
+This section records the additions of ticket #20. It does not claim approval. The table has the numbers of the ticket alone. After the merge with tickets #13, #14, #16 and #18 there are 170 owned production C sources, 112 headers, 169 static and coverage sources, and 34 modes of `fuzz_replay`. The program then has about 1,062 MB of zero storage.
+
+| Item | Inventory after ticket #20 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 109 | 89 before ticket #20 plus 20: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_syntax.c`, `spice_expression.c`, `spice_element.c`, `spice_source.c`, `spice_names.c`, `spice_scope.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
+| Headers | 80 | 68 before ticket #20 plus 12: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_syntax.h`, `spice_expression.h`, `spice_element.h`, `spice_names.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
+| Owned static and coverage sources | 107 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy and the netlist are those of the schematic check (`cp_check_netlist`). The requirements loader, the JSON tree, the spawn adapter and the publication of a directory are the existing ones. `platform/` is not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static, and the command uses the storage of the schematic check. The program has about 820 MB of zero storage. The system gives memory only for the pages that a run uses.
+- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate circuit` has 23624 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). No frame is above 16384 bytes. MSVC was not measured.
+- **Floating point:** a measured value is a `double` until its comparison. It is then rounded to a millionth of the unit of the limit. A value that is not finite never has a result (CERT FLP03-C and FLP04-C). The numbers in the input of ngspice are integers with an exponent.
+- **Child process:** ngspice gets four environment variables, which are restored later. It gets no start file of the user, and no text of a model or a bench without a filter (CERT STR02-C and ENV03-C).
+- **Accepted risk:** ngspice is not isolated by the system. The time, the memory and the size of its files are limited as for `kicad-cli`. The hashes find accidental changes only.
+- Local evidence includes a build with GCC and with Clang, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, all tests with KiCad 10.0.9 and ngspice 42, the `fuzz_replay`, libFuzzer runs with more than 24 million inputs for the model reader, comparisons of the model reader with ngspice 42, and deliberate errors in the guards.
+- The complete case with recorded answers also ran with a Windows build of MinGW in Wine. The Windows program `ngspice_con` was not tested. AFL++ did not run locally. Human review is pending.
+
+## Ticket #23 inventory and evidence
+
+This section records the additions of ticket #23. It does not claim approval. The table has the numbers after ticket #20 alone. After the merge with tickets #13, #14, #16 and #18 there are 182 owned production C sources, 117 headers and 180 sources in the static and coverage lists.
+
+| Item | Inventory after ticket #23 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 121 | 109 before ticket #23 plus 12: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c`, `vary_cli.c`, `platform/stop_posix.c` and `platform/stop_win32.c`. |
+| Headers | 85 | 80 before ticket #23 plus 5: `vary.h`, `vary_study.h`, `vary_run.h`, `vary_cli.h` and `platform/stop.h`. |
+| Owned static and coverage sources | 119 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+
+- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` has the new files `stop.h`, `stop_posix.c` and `stop_win32.c`. Its other files are not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 1,079 MB of zero storage after the merge, and 17 MB of it are from this ticket.
+- **Stack:** the deepest path of the command line has 30168 bytes after the merge, as before this ticket, and the path of `simulate variation` has 24616 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Floating point:** the samples need only basic operations, `erfc`, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `erfc` and `log` in another way. The report has whole millionths only.
+- **Function pointers (rule 9):** `CpVaryStop` asks if the study must stop, and `CpVaryWatch` starts and ends the use of the signals. Both have one level and are set only by `vary_cli.c`. They keep the signals out of the study, so another caller can use it. This is a recorded exception.
+- **Signals:** on POSIX, the handler only sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). `sigaction` keeps it after a signal, so a burst of signals does not end the program, and there is no exception to CERT SIG34-C. An ignored signal is never caught. On Windows, the console handler runs in another thread and only sets an interlocked flag. Both are installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command, and on Windows the job does.
+- **Children and Ctrl+C:** on POSIX, each child has its own process group. On Windows, each child starts with `CREATE_NO_WINDOW`, so it has another console, and in a job that ends with the command. Thus a Ctrl+C in the terminal does not reach a simulator.
+- **Accepted risk:** the digest of a review finds accidental changes only.
+- `platform/win32.c` and Ctrl+C on Windows were not tested locally. `platform/stop_win32.c` was only compiled, with mingw-w64 GCC. In the tests on Windows, the program calls its console handler directly, because a real event goes to each process of the console. AFL++ did not run locally. Human review is pending.
+
+## Ticket #19 inventory and evidence
+
+This section records the additions of ticket #19. It does not claim approval.
+
+| Item | Inventory after ticket #19 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 167 | 150 before ticket #19 plus 17: `engine/src/stress_model.c`, `stress_read.c`, `stress_join.c`, `stress_load.c`, `stress_math.c`, `stress_values.c`, `stress_eval.c`, `stress_ambient.c`, `stress_part.c`, `stress_network.c`, `stress_guard.c`, `stress_fault.c`, `stress_expose.c`, `stress_scope.c`, `stress_text.c`, `stress_report.c` and `stress_cli.c`. |
+| Headers | 105 | 100 before ticket #19 plus 5: `stress.h`, `stress_eval.h`, `stress_fault.h`, `stress_model.h` and `stress_read.h`. |
+| Owned static and coverage sources | 166 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check, its scaling and its text of values, the JSON tree and writer, the record loader, the units and the hash are the existing ones. No source of the rail check changed.
+- **Exact values:** `stress_math.c` uses the scaling of `rail_math.c` with 128-bit products. Each rounding makes the margin smaller. There is no floating-point number.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The search for the nets of a fault stops after 64 passes. If the state is not stable then, the result is `no_effect_model` and not a pass. The operation object has about 30 MB of zero storage in `stress_cli.c`.
+- **Stack:** the largest frame of the new sources is 7136 bytes, in `check_fault`. The deepest path is `cp_stress_cli_run` with 27104 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the fault rules are a static model of the declared parts. A path through a part with more than two pins that the rail model does not state as a source is not followed. `not_checked` says so in each report.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 32-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
 ## Shared command storage
 
 This section records a change of the static storage after tickets #13, #14, #16, #17 and #18. It does not claim approval.
@@ -377,6 +474,21 @@ This section records the additions of ticket #26. It does not claim approval.
 - **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static session and report objects.
 - Human review is pending.
+
+## All tickets up to #26 together
+
+The sections of the tickets count each one alone or on an earlier base. This section has the numbers after the merge of tickets #17, #19 to #23, #25 and #26. It does not claim approval.
+
+| Item | Inventory | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 290 | 212 with ticket #26, 17 of ticket #19, 20 of ticket #20, 14 of ticket #21, 15 of ticket #22 and 12 of ticket #23 |
+| Headers | 162 | 128 with ticket #26, 5 of ticket #19, 12 of ticket #20, 7 of ticket #21, 5 of ticket #22 and 5 of ticket #23 |
+| Owned static and coverage sources | 288 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+
+- **Static storage:** the program needs about 934 MiB (`size`, GCC 13.3.0, `-O3`). The objects of `check constraints`, `generate constraints`, `check stress`, `simulate circuit`, `simulate system` and `simulate variation` are members of `CpCommandStorage` too. `pcb_cli.c`, `stress_cli.c`, `simulate_cli.c`, `system_cli.c` and `vary_cli.c` name it. The netlist check that `simulate circuit` and `simulate variation` need is in the same struct as their own object.
+- **Stack:** the deepest path of the command line has 30,848 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The recovery text of an error now has 1,024 bytes instead of 512.
+- **Fuzzing:** `fuzz_replay` has 45 modes.
+- **Verifier:** the bundled verifier reads 512 source entries. The build has more than 256.
 
 ## Human review record
 
