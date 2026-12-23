@@ -212,7 +212,7 @@ static bool read_state(CpCheck *c, const char *path, CpMarkKind kind,
     if (mark == NULL) {
         return unit_absent(c, path);
     }
-    *out = mark->state & (unsigned)UNIT_STATES;
+    *out = mark->state & c->unit_states;
     return true;
 }
 
@@ -223,7 +223,7 @@ static bool read_sheet_states(CpCheck *c, const char *file)
     for (size_t i = 0U; i < c->marks[0].count; ++i) {
         const CpMark *mark = &c->marks[0].marks[i];
         areas |= mark->kind == CP_MARK_RULE_AREA
-            ? mark->state & (unsigned)UNIT_STATES : 0U;
+            ? mark->state & c->unit_states : 0U;
     }
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         if (is_in_file(s, i, file)) {
@@ -321,8 +321,9 @@ static bool compare_part(CpCheck *c, const CpSnapComponent *part)
 
 /* The netlist of KiCad has the statements of one unit only. If another unit
  * has others, it depends on KiCad which part is fitted. */
-bool cp_check_units(CpCheck *c)
+bool cp_check_units(CpCheck *c, unsigned states)
 {
+    c->unit_states = states;
     const CpSnapshot *s = &c->sides[0].snapshot;
     if (!find_parents(c)) {
         return false;
@@ -402,7 +403,7 @@ static bool check_design(CpCheck *c, const CpCheckRequest *request)
             side->snapshot.drawing_count;
     }
     c->done[CP_PART_DRAWINGS] = true;
-    if (!cp_check_units(c) || !save_again(c)) {
+    if (!cp_check_units(c, (unsigned)UNIT_STATES) || !save_again(c)) {
         return false;
     }
     c->done[CP_PART_IDENTIFIERS] = true;

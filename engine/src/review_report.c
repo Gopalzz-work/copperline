@@ -239,11 +239,13 @@ static void write_function(CpJsonWriter *w, const CpReview *r, size_t pin)
     cp_json_write_optional(w, "function", function);
 }
 
-/* The units with other attributes than the first unit of the part. */
+/* The units with another state than the first unit of the part. The list can
+ * be shorter than the count. */
 static void write_units(CpJsonWriter *w, const CpReview *r)
 {
     const CpComparison *c = &r->check.comparison;
     write_error(w, "unfitted_problem", &r->units);
+    cp_json_write_uint(w, "unit_difference_count", c->count);
     cp_json_write_array(w, "unit_differences");
     for (size_t i = 0U; i < c->stored; ++i) {
         cp_json_write_object(w, NULL);
@@ -263,6 +265,9 @@ static void write_open_pins(CpJsonWriter *w, const CpReview *r)
         /* An empty list would say that there are none. */
         cp_json_write_null(w, "open_pins");
         cp_json_write_null(w, "unfitted_parts");
+        cp_json_write_null(w, "unfitted_problem");
+        cp_json_write_null(w, "unit_difference_count");
+        cp_json_write_null(w, "unit_differences");
         return;
     }
     cp_json_write_array(w, "open_pins");

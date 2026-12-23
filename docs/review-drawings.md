@@ -37,13 +37,13 @@ The electrical result and the drawing result are separate. The result of the rev
 | Result | Meaning |
 | --- | --- |
 | `errors` | At least one error |
-| `incomplete` | A part of the review has no result. `problem` gives the reason. |
+| `incomplete` | A part of the review has no result. `problem` or `unfitted_problem` gives the reason. |
 | `no_errors` | The review is complete and has no error |
 | `warnings`, `no_findings` | Results of the drawing part only |
 
 **Electrical part.** The netlist and the rules check come from KiCad. The package shows the errors, the warnings and the excluded findings of KiCad, the open pins and the unfitted parts in separate lists. An open pin has no other pin on its net and no no-connect mark. The pins of a symbol that are at one place and go to no other pin are open too, although KiCad gives them one net. If a label or a power symbol gives a name to the net of an open pin, the list has the name. `review.json` has the identifier of each object in a finding of KiCad. KiCad can list a finding under the sheet above its object. The package puts the mark on the sheet that has the object. If more than one page uses the file and KiCad does not say which use it is, the finding is on each of these pages.
 
-The netlist of KiCad has the attributes of one unit of a part only. If the units of a part do not have the same attributes, it depends on KiCad if the part is fitted. The electrical result is then `incomplete`, or `errors` if there is an error, `unfitted_problem` has the reason `unit_attributes_differ`, and `unit_differences` lists the units. The attributes are those of the symbol and of the sheets above it. A rule area with attributes on a sheet with such a unit gives `rule_area_units`.
+The netlist of KiCad has the attributes of one unit of a part only. If "do not populate" is not the same on all units of a part, it depends on KiCad if the part is fitted. The electrical result is then `incomplete`, or `errors` if there is an error. `unfitted_problem` has the reason `unit_attributes_differ`, `unit_difference_count` has the number of differences, and `unit_differences` lists a maximum of 511 of them. The state is that of the symbol and of the sheets above it. A rule area with "do not populate" on a sheet with a unit of such a part gives `rule_area_units`, because Copperline cannot find which units are in the area. A unit that the sheet files do not have gives `unit_not_found`. The other attributes do not change which parts are fitted, and only `check schematic` compares them.
 
 An ignored rule hides its findings. The package lists all rules that KiCad ignores. If the project turns off a rule that KiCad has on in a new project, the review is not complete: the electrical result is `incomplete` with `rules_turned_off`, or `errors` if there is an error.
 

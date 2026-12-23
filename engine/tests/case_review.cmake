@@ -106,8 +106,22 @@ cp_json_assert_eq("${out}" "U2" "units differ" electrical unit_differences 0
   reference)
 cp_json_assert_eq("${out}" "do not populate" "units differ" electrical
   unit_differences 0 this_unit)
+cp_json_assert_eq("${out}" "1" "units differ" electrical unit_difference_count)
 page_has("units differ" index.html "NOT CERTAIN. The units of a part")
 page_has("units differ" index.html "<p>KiCad states none.</p>")
+# Other attributes do not change which parts are fitted.
+foreach(pair IN ITEMS "(in_bom yes)=(in_bom no)" "(on_board yes)=(on_board no)")
+  string(REPLACE "=" ";" pair "${pair}")
+  fresh(units)
+  clean_rules()
+  set_statement("${base}/project/outer.kicad_sch" ${pair} "(sheet\n"
+    "\"LEFT\"" "(sheet\n")
+  add_area("${base}/project/units.kicad_sch" ${pair})
+  review("units ${pair}" 0)
+  results("units ${pair}" no_errors no_errors warnings TRUE)
+  cp_json_assert_eq("${out}" "0" "units ${pair}" electrical
+    unit_difference_count)
+endforeach()
 # Copperline cannot find which units are in a rule area.
 fresh(units)
 clean_rules()
@@ -252,6 +266,11 @@ cp_json_assert_eq("${out}" "broken_sheet_link" "missing sheet" drawing findings 
   rule)
 cp_json_assert_eq("${out}" "missing_sheet" "missing sheet" electrical problem
   reason)
+foreach(member IN ITEMS open_pins unfitted_parts unfitted_problem
+    unit_difference_count unit_differences)
+  string(JSON type TYPE "${out}" electrical ${member})
+  cp_assert_eq("${type}" "NULL" "missing sheet: ${member}")
+endforeach()
 page_has("missing sheet" index.html "FILE MISSING")
 cp_assert_absent("${base}/out/drawings/sheet-02.svg" "missing sheet: drawing")
 file(REMOVE "${base}/bias.kicad_sch")

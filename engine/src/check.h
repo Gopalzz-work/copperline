@@ -107,6 +107,8 @@ typedef struct {
     /* For each unit of the first side: its sheet, and its statements. */
     size_t unit_sheet[CP_SNAP_MAX_UNITS];
     unsigned unit_state[CP_SNAP_MAX_UNITS];
+    /* The attributes that the comparison of the units uses. */
+    unsigned unit_states;
     char drawings[CP_MAX_SHEETS + 1][CP_NAME_CAP];
     char text[CP_JSON_PULL_BYTES + 1];
     char other[CP_CONVERT_MAX_BYTES + 1];
@@ -126,9 +128,10 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
 CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
                            CpCheck *check);
 
-/* Compare the attributes of the units of each part of the first side. The
- * comparison has the differences. False when they are not known. */
-bool cp_check_units(CpCheck *check);
+/* Compare the units of each part of the first side. states has the CpMarkState
+ * bits to compare. The comparison has the differences. False when the state of
+ * a unit is not known. */
+bool cp_check_units(CpCheck *check, unsigned states);
 
 /* Steps of a side, in check_side.c. */
 bool cp_side_copy(CpCheck *check, CpCheckSide *side, const char *project,

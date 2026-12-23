@@ -311,16 +311,17 @@ static bool open_copy(CpReview *r)
     return same_source(r);
 }
 
-/* KiCad states one unit of a part. If another unit has other attributes, the
- * list of unfitted parts is not certain. */
+/* KiCad states one unit of a part. If "do not populate" is not the same on all
+ * units, the list of unfitted parts is not certain. */
 static void check_units(CpReview *r)
 {
     CpCheck *c = &r->check;
-    if (note(r, &r->units, cp_check_units(c)) && c->comparison.count > 0U) {
+    if (note(r, &r->units, cp_check_units(c, (unsigned)CP_STATE_NOT_FITTED))
+        && c->comparison.count > 0U) {
         cp_error_set(&r->units, CP_STATUS_GATE, "incomplete_check",
             "unit_attributes_differ",
-            "The units of a part do not have the same attributes, so it depends on KiCad if the part is fitted.",
-            "Give each unit of the part, and each sheet above it, the same attributes in KiCad.");
+            "The units of a part do not have the same attribute \"do not populate\", so it depends on KiCad if the part is fitted.",
+            "Give each unit of the part the same attribute \"do not populate\" in KiCad. Examine the sheets above the unit too.");
     }
 }
 
