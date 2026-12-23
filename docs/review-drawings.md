@@ -28,7 +28,7 @@ The command uses the toolchain discovery and the machine settings of [the inspec
 | `drawings/sheet-NN.svg` | The drawing from KiCad in black on white, with a draft mark in the margin. Copperline does not change the drawing. |
 | `review.json` | The same content for a program, with the schema `copperline.review.v1` |
 
-The pages have no script and load nothing from a network. The same input with the same KiCad build gives the same bytes.
+The pages have no script and load nothing from a network. The same input with the same KiCad build gives the same bytes. If nets have names that conflict, KiCad can write another netlist or another order of its findings in a new run, and the review follows it.
 
 ## Results
 
@@ -126,6 +126,7 @@ An unknown member is an error. All values are text. A component with a reference
 - KiCad writes one drawing file for two sheets if their names differ only in the case of a letter, in a slash and a hyphen, or in a backslash and an underscore. The review shows none of the two drawings and is `incomplete` with `drawing_name_shared`. Change one of the names.
 - The file name of a child sheet that is absolute, or has a backslash, an empty part, `.` or `..`, is refused with `path_escape`.
 - If a sheet file has several uses and a pin index names a part that is not on that sheet or below it, the names are compared with the first use.
+- For a wire without a pin, the netlist does not say which net it is. If such a wire has two names of different nets, or its name is on two nets, the check of a pin index can be wrong for that name.
 - All sheet files together can have 262,144 names of nets, and all uses of the sheets together 1,048,576. A larger design is refused with `limit_exceeded`.
 - A project with several top-level sheets is not supported. The review shows only the sheets below the main schematic and is `incomplete`.
 - The rules check uses the severities, the exclusions and the pin conflict map of the project. A changed severity is not marked.

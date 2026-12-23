@@ -1133,6 +1133,10 @@ static void test_two_nets(void)
 {
     static const char child[] = PART("/root/A") "P IN 38.1 25.4\nX" POWER("V5", "38.1 25.4 0") "\n";
     static const char variable[] = PART("/root/A") "P IN 38.1 25.4\n" GLOBAL("${SHEETNAME}_V", "38.1 25.4");
+    static const char two_powers[] = PART_8 "R R9 76.2 110.49 /root 45\nX" POWER("V5", "139.7 25.4 0") "\n" SHEET_A
+        "X" POWER("V3", "76.2 106.68 0") "\n";
+    static const char pin_v5[] = PART_8 "R R9 76.2 110.49 /root 45\nX" POWER("V5", "139.7 25.4 0") "\n"
+        "S A c.kicad_sch 101.6 101.6\nI V5 101.6 106.68\nE /root 2\nW 76.2 106.68 101.6 106.68\nX" POWER("V3", "76.2 106.68 0") "\n";
     static const char uses[] = PART_8 "L VB 139.7 25.4\nW 139.7 25.4 139.7 12.7\nW 139.7 12.7 63.5 12.7\n"
         "W 63.5 12.7 63.5 157.48\nW 63.5 157.48 76.2 157.48\n" SHEET_A SHEET_B PIN_NAME("VA") INDEX_OF_R9;
     static const struct {
@@ -1143,6 +1147,13 @@ static void test_two_nets(void)
         {{V3_V5(INDEX_OF("R9")), child, "", "/root/A", "V3", "V5", "stale_index 1"}, "V5"},
         {{V3_V5(INDEX_OF("R8")), child, "", "/root/A", "V3", "V5", ""}, "V5"},
         {{V3_V5(INDEX_OF("R8")), child, "", "/root/A", "V3", "V3", "stale_index 1"}, "V5"},
+        /* A wire of the child sheet without a pin: the port decides, and not
+         * the global name. */
+        {{two_powers, "P IN 38.1 25.4\nX" POWER("V5", "38.1 25.4 0") "\n" INDEX_OF("R9"), "", "/root", "V3", "V5", ""}, "V5"},
+        {{two_powers, "P IN 38.1 25.4\nX" POWER("V5", "38.1 25.4 0") "\n" INDEX_OF("R8"), "", "/root", "V3", "V5", "stale_index 1"}, "V5"},
+        /* The port and the power symbol of the child sheet are one net. */
+        {{pin_v5, "P V5 38.1 25.4\nX" POWER("V5", "139.7 25.4 0") "\n" INDEX_OF("R9"), "", "/root", "V3", "V5", ""}, "V5"},
+        {{pin_v5, "P V5 38.1 25.4\nX" POWER("V5", "139.7 25.4 0") "\n" INDEX_OF("R8"), "", "/root", "V3", "V5", "stale_index 1"}, "V5"},
         /* KiCad can give two names of one sheet to two nets. */
         {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R9"), "", "", "/root", "/N1", "N1", ""}, "N3"},
         {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R8"), "", "", "/root", "/N1", "N3", ""}, "N3"},

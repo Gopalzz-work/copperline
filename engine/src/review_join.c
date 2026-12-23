@@ -71,7 +71,9 @@ static struct {
     uint32_t above[MAX_GROUP_NODES];
     uint32_t owner[MAX_GROUP_NODES];
     size_t used[CP_MAX_SHEETS];
+    /* All names in order, and then one entry for each global name. */
     size_t order[CP_RV_MAX_NET_NAMES];
+    size_t global_count;
 } groups; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static size_t top_of(size_t node)
@@ -461,23 +463,27 @@ static int order_kept(const void *context, size_t left, size_t right)
     return order != 0 ? order : (left < right ? -1 : (int)(left > right));
 }
 
-/* A global name is one net on all sheets. */
+/* A global name is one node, and many sheets can have it. */
 static void join_globals(const CpReview *r)
 {
     cp_index_order(groups.order, r->net_name_count, order_kept, r);
-    size_t last = r->net_name_count;
+    groups.global_count = 0U;
     for (size_t i = 0U; i < r->net_name_count; ++i) {
         const size_t at = groups.order[i];
         if (!r->net_names[at].global) {
             continue;
         }
-        if (last < r->net_name_count
+        const size_t last = groups.global_count == 0U ? at
+            : groups.order[groups.global_count - 1U];
+        if (last != at
             && cp_text_is(cp_review_word(r, r->net_names[last].name),
                           cp_review_word(r, r->net_names[at].name))) {
             join_group((size_t)FIRST_GLOBAL + last,
-                 (size_t)FIRST_GLOBAL + at);
+                       (size_t)FIRST_GLOBAL + at);
+        } else {
+            groups.order[groups.global_count] = at;
+            groups.global_count++;
         }
-        last = at;
     }
 }
 
@@ -526,11 +532,11 @@ static void join_global_label(const CpReview *r, size_t net)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const char *name = cp_snap_text(s, s->nets[net].name);
-    for (size_t i = 0U; i < r->net_name_count; ++i) {
-        if (r->net_names[i].global
-            && cp_review_same_name(cp_review_word(r, r->net_names[i].name),
-                                   name)) {
-            join_group(net, (size_t)FIRST_GLOBAL + i);
+    for (size_t i = 0U; i < groups.global_count; ++i) {
+        const size_t at = groups.order[i];
+        if (cp_review_same_name(cp_review_word(r, r->net_names[at].name),
+                                name)) {
+            join_group(net, (size_t)FIRST_GLOBAL + at);
         }
     }
 }
@@ -556,6 +562,7 @@ bool cp_review_groups(CpReview *review)
     if (!number_uses(review)) {
         return false;
     }
+    join_globals(review);
     join_pins(review);
     for (size_t i = 0U; i < s->net_count; ++i) {
         join_global_label(review, i);
@@ -569,7 +576,6 @@ bool cp_review_groups(CpReview *review)
     for (size_t i = 0U; i < review->instance_count; ++i) {
         join_ports(review, i);
     }
-    join_globals(review);
     for (size_t i = 0U; i < review->instance_count; ++i) {
         join_used_globals(review, i);
     }
