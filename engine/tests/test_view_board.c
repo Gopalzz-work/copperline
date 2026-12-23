@@ -1097,6 +1097,35 @@ static void test_cover(void)
           "the work of the sum");
 }
 
+/* Only a shown layer with filled copper has a line. A teardrop has none. */
+static void test_layers_without_cover(void)
+{
+#define COVER_ZONE(name, id) \
+    "\t(zone (net \"" name "\") (layers \"F.Cu\" \"In1.Cu\" \"B.Cu\") (uuid \"" id "\")" \
+    " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)" \
+    " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))" \
+    " (polygon (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18)))" \
+    " (filled_polygon (layer \"F.Cu\") (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18)))" \
+    " (filled_polygon (layer \"B.Cu\") (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18)))"
+    static const char body[] =
+        COVER_ZONE("A", "39000000-0000-4000-8000-000000000001") ")\n"
+        COVER_ZONE("B", "39000000-0000-4000-8000-000000000002") " (attr (teardrop (type padvia))))\n";
+#undef COVER_ZONE
+    if (!board("cover-shown", body)) {
+        return;
+    }
+    CpViewRequest area = area_request(4000, 4000, 4000, 4000);
+    check(draw(&area), "an area of a zone with a layer without fill");
+    expect("\nCopper of zone A on F.Cu: 100 % of this area\n");
+    expect("\nCopper of zone A on B.Cu: 100 % of this area\n");
+    expect_not("Copper of zone A on In1.Cu");
+    expect_not("Copper of zone B");
+    area.layers = "F.Cu";
+    check(draw(&area), "an area of a zone on one layer");
+    expect("\nCopper of zone A on F.Cu: 100 % of this area\n");
+    expect_not("Copper of zone A on B.Cu");
+}
+
 /* The text has one line for each of 32 layers. */
 static void test_many_cover_layers(void)
 {
@@ -1691,6 +1720,7 @@ int main(int argc, char **argv)
     test_other_layer();
     test_pad_stack();
     test_cover();
+    test_layers_without_cover();
     test_many_cover_layers();
     test_empty_outline();
     test_near_text();

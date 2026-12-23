@@ -69,7 +69,7 @@ The text describes the area of the picture. All positions and sizes are exact an
 - The board outline. For a complete board, all its corners. For another crop, only the pieces that are near the area, and the box around the complete outline. This box can be 1 nm larger beside an arc, and it has the control points of a curve.
 - Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad. A part without a pin on the picture is only in a list with its side.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. For a selected area, each filled zone also has one line for each layer, with the part of the area that its copper covers. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
+- Each track, via, zone, copper shape and text. For a selected area, each filled zone also has one line for each shown layer with a fill, with the part of the area that its copper covers. A teardrop has no such line, because its copper has the form of its outline. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 

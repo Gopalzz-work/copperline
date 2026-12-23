@@ -2,7 +2,7 @@
 
 This record belongs to test G1 of the [Phase 2 specification](specs/2026-12-22-phase-2-pcb.md) and to the [board pictures](board-pictures.md). A new agent gets only the [guide for agents](agent-guide.md) and one task. It must finish without scripts, KiCad syntax or help.
 
-**Status: G1 passed. Three of four agents met all rules. The third agent gave the correct facts, but it called the tool in a shell loop, so its run does not count as a pass. The text of the pictures was changed after run 2 and after run 3.**
+**Status: G1 passed. Three of four agents met all rules. The third agent gave the correct facts, but it called the tool in a shell loop, so its run does not count as a pass. The text of the pictures was changed after runs 2, 3 and 4. No agent used the present text and guide.**
 
 ## Setup
 
