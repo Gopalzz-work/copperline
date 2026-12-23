@@ -481,6 +481,26 @@ static void test_page(TestState *state)
     }
 }
 
+/* Two texts with one identifier are a difference. */
+static void test_text_identifier(TestState *state)
+{
+    char ids[2][37] = {"", ""};
+    const HarnessFile *file = harness_file("inputs.kicad_sch");
+    const char *at = file == NULL ? NULL : &harness.store[file->start];
+    for (size_t i = 0U; i < 2U && at != NULL; ++i) {
+        at = strstr(at, "\n\t(text ");
+        at = at == NULL ? NULL : strstr(at, "(uuid \"");
+        if (at != NULL) {
+            (void)memcpy(ids[i], &at[7], 36U);
+        }
+    }
+    check_cond(state, (bool)(at != NULL && strcmp(ids[0], ids[1]) != 0
+        && harness_change("inputs.kicad_sch", ids[1], ids[0])
+        && harness_read() && !harness_verify()), "repeated text identifier");
+    check_text(state, harness.error.error.reason, "readback_mismatch",
+               "repeated text identifier");
+}
+
 static void test_detail(TestState *state)
 {
     harness_vertical = true;
@@ -489,6 +509,7 @@ static void test_detail(TestState *state)
     test_regions(state);
     test_bypass(state);
     test_page(state);
+    test_text_identifier(state);
     harness_vertical = false;
     /* Parts with horizontal pins are not turned. */
     check_text(state, run_stage(NULL, NULL), "", "detail style, flat parts");
