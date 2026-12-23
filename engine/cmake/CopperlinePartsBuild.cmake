@@ -173,12 +173,12 @@ target_include_directories(copperline_core PRIVATE "${_cp_generated}")
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
 target_sources(copperline_core PRIVATE ${_cp_absolute})
-# As in CMakeLists.txt, the fault program compiles only the sources with a fault
-# hook again.
+# As in CMakeLists.txt and with its pattern, the fault program compiles only the
+# sources with a fault hook again.
 if(BUILD_TESTING)
   foreach(_cp_source IN LISTS _cp_absolute)
     file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
+      LIMIT_COUNT 1 REGEX "${_cp_fault_hooks}")
     if(_cp_fault_hook)
       target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
     endif()
@@ -192,7 +192,6 @@ endif()
 # Engine sources can call functions of the math library. Some test programs
 # compile engine sources and do not use copperline_core.
 if(UNIX)
-  target_link_libraries(copperline_core PUBLIC m)
   get_property(_cp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_cp_target IN LISTS _cp_targets)
     get_target_property(_cp_type ${_cp_target} TYPE)

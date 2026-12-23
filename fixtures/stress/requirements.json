@@ -1,0 +1,33 @@
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/stress/README.md",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [{"reference": "brief#logic-rail", "excerpt": "The logic rail is 3.3 V within 5 percent."}],
+      "subject": "V3V3",
+      "measurement": "steady_state_voltage",
+      "limits": {"min": {"value": 3.135, "unit": "V"}, "max": {"value": 3.465, "unit": "V"}},
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "ambient", "min": 25, "max": 25, "unit": "degC"},
+            {"name": "load", "min": 0, "max": 200, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        },
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"},
+            {"name": "load", "min": 0, "max": 200, "unit": "mA"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [{"name": "copperline:check-rails", "kind": "calculation", "required_at": ["schematic"]}],
+      "mandatory": true
+    }
+  ]
+}

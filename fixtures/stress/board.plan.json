@@ -1,0 +1,35 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "stress-board",
+  "circuit": "board.circuit.json",
+  "parts": [
+    {"id": "connector", "record": "parts/connector.json"},
+    {"id": "surge-clamp", "record": "parts/surge-clamp.json"},
+    {"id": "esd-clamp", "record": "parts/esd-clamp.json"},
+    {"id": "transistor", "record": "parts/transistor.json"},
+    {"id": "regulator", "record": "parts/regulator.json"},
+    {"id": "ferrite", "record": "parts/ferrite.json"},
+    {"id": "controller", "record": "parts/controller.json"},
+    {"id": "sensor", "record": "parts/sensor.json"},
+    {"id": "driver", "record": "parts/driver.json"},
+    {"id": "resistor", "record": "parts/resistor.json"},
+    {"id": "capacitor", "record": "parts/capacitor.json"}
+  ],
+  "components": [
+    {"component": "c_j1", "part": "connector", "fitted": true},
+    {"component": "c_d1", "part": "surge-clamp", "fitted": true},
+    {"component": "c_d2", "part": "esd-clamp", "fitted": true},
+    {"component": "c_q1", "part": "transistor", "fitted": true},
+    {"component": "c_u1", "part": "regulator", "fitted": true},
+    {"component": "c_fb1", "part": "ferrite", "fitted": true},
+    {"component": "c_u2", "part": "controller", "fitted": true},
+    {"component": "c_u3", "part": "sensor", "fitted": true},
+    {"component": "c_u4", "part": "driver", "fitted": true},
+    {"component": "c_r1", "part": "resistor", "fitted": true},
+    {"component": "c_r2", "part": "resistor", "fitted": true},
+    {"component": "c_r3", "part": "resistor", "fitted": true},
+    {"component": "c_r4", "part": "resistor", "fitted": true},
+    {"component": "c_c1", "part": "capacitor", "fitted": true},
+    {"component": "c_c2", "part": "capacitor", "fitted": true}
+  ]
+}

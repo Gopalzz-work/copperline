@@ -44,9 +44,11 @@ Add-Content -Path $logPath -Value "revision=$revision"
 Add-Content -Path $logPath -Value "tree=$tree"
 Invoke-Logged "configure" {
   cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Mode" `
-    -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCOPPERLINE_REAL_OMC_TESTS=OFF `
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 }
-Invoke-Logged "build" { cmake --build $build }
+# One run shows the errors of all files. An error still fails the step.
+Invoke-Logged "build" { cmake --build $build -- -k 0 }
 Invoke-Logged "ctest" {
   ctest --test-dir $build --no-tests=error --output-on-failure --output-junit $junitPath
 }

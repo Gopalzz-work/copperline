@@ -1,0 +1,23 @@
+{"schema": "copperline.scenario/1", "name": "rail-start",
+"circuit": "rails.circuit.json", "requirements": "requirements.json",
+"model": {"file": "RailSequence.mo", "name": "RailSequence", "revision": "1"},
+"reviewed": {"by": "A. Reviewer", "circuit": "fnv1a64:0000000000000001",
+"requirements": "fnv1a64:0000000000000002", "model": "fnv1a64:0000000000000003"},
+"reference": "GND",
+"ports": [
+{"name": "rail_5v", "variable": "v5", "unit": "V", "net": "+5V", "pins": [{"component": "c_u1", "pin": "3"}, {"component": "c_u2", "pin": "1"}]},
+{"name": "rail_3v3", "variable": "b.v[2]", "unit": "V", "net": "+3V3", "pins": [{"component": "c_u2", "pin": "3"}]},
+{"name": "in_5v", "variable": "i", "unit": "A", "net": "+5V", "pins": [{"component": "c_u2", "pin": "1"}]}],
+"assumptions": ["The source has no current limit."],
+"not_modelled": [{"behaviour": "Current limit of U1", "requirement": "PROT-01"}],
+"solver": {"stop": {"value": 20, "unit": "ms"}, "intervals": 2000, "tolerance": "1e-8"},
+"tests": [
+{"requirement": "SEQ-01", "method": "openmodelica:start-sequence",
+"parameters": [{"name": "iLoad", "condition": "load"}, {"name": "tDelay", "value": 2, "unit": "ms", "source": "U2 data sheet, table 5"}],
+"load_mode": {"condition": "load_mode", "mode": "continuous"},
+"measure": {"kind": "delay",
+"from": {"port": "rail_5v", "rises_to": {"value": 4.5, "unit": "V"}},
+"to": {"port": "rail_3v3", "rises_to": {"value": 3.0, "unit": "V"}}}},
+{"requirement": "PWR-01", "method": "openmodelica:steady",
+"parameters": [{"name": "vIn", "condition": "input"}],
+"measure": {"kind": "range", "port": "rail_5v", "after": {"value": 30, "unit": "ms"}}}]}
