@@ -528,6 +528,12 @@ static CpKlibStatus read_child_field(Reader *r, const char *word,
     }
     char name[CP_NAME_CAP];
     CpKlibStatus status = cp_walk_text(&r->reader, name, sizeof name);
+    /* KiCad reads the first field with the file, also with its old name. */
+    if (status == CP_KLIB_OK
+        && (cp_text_is(name, "Sheet file")
+            || (cp_text_is(name, "Sheetfile") && child->file[0] != '\0'))) {
+        return CP_KLIB_MALFORMED;
+    }
     if (status == CP_KLIB_OK && cp_text_is(name, "Sheetname")) {
         status = cp_walk_text(&r->reader, child->name, sizeof child->name);
     } else if (status == CP_KLIB_OK && cp_text_is(name, "Sheetfile")) {
