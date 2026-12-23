@@ -397,6 +397,10 @@ static void legend_openings(CpFabWork *work, const CpFabLayer *mask, const CpFab
 static void legend_lines(CpFabWork *work, const CpFabLayer *silk)
 {
     cp_fab_find_edges(work, silk);
+    if (work->grid.incomplete) {
+        cp_fab_block(&work->results, CP_FAB_SILK_LINE_WIDTH, CP_FAB_LIMIT_REACHED, "legend");
+        return;
+    }
     for (size_t i = silk->first; i < silk->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);

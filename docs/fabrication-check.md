@@ -135,7 +135,7 @@ A distance between two objects and the ring of a hole can only have `min` and `r
 | `board_length`, `board_width` | The longer and the shorter side of the outline |
 | `board_thickness` | The thickness in the job file |
 | `track_width` | Width of each track and arc. The thin lines and arcs that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. At a filled polygon that crosses itself, a side can be outside of the area. Such a side is thin copper and is measured. A filled circle is measured with its diameter. |
-| `clearance` | Distance between copper of different nets on one layer |
+| `clearance` | Distance between copper of different nets on one layer, and between two pieces of copper that are not connected |
 | `hole_size`, `npth_hole_size` | Diameter of a hole with and without plating |
 | `slot_width`, `npth_slot_width` | Width of a slot with and without plating |
 | `via_diameter` | Copper diameter of a via |
@@ -281,6 +281,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Files, and size of one file | 128 files, 64 MiB |
 | Length of a name in a Gerber file | 255 bytes |
 | Copper layers | 64 |
+| Apertures, and aperture macros, of one Gerber file | 1,024 and 1,024 |
 | Gerber objects, and points of them, in all layers | 524,288 and 4,194,304 |
 | Steps of the searches for names and apertures in all files | 1,000,000,000 |
 | Names of nets, parts and pins, together | 4 MiB |
@@ -293,7 +294,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Objects near one place in one search | 65,536 |
 | Steps of all searches of one check | 1,000,000,000 |
 
-Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 19 percent of the steps.
+Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 9 percent of the steps. A test board with four filled planes and 2,500 vias needs 31 percent, and one with 4,900 vias needs 71 percent.
 
 The check does not find these faults:
 
@@ -310,7 +311,7 @@ The check does not find these faults:
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
 - **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
-- **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
+- **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, the least height of a legend text, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
 - **Thick boards:** JLCPCB offers a thickness of 2.5 mm and more for 12 and more layers. The profile does not have these values, so such a board gives `not_offered`.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone or a filled drawing.
@@ -320,6 +321,7 @@ The check does not find these faults:
 - **Text, filled shapes and target marks on the outline layer:** they give failures, also in a good package. A dashed line does too.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
 - **Curves and round corners of the outline:** a difference of less than 0.0075 mm is not found, and at large curves not one of less than 1/800 of the radius. A straight line is compared with a step of 0.0015 mm. A circle or an arc of the board is compared at some of its points.
+- **Arcs in the shape of a free pad:** when the middle point of such an arc is not near its middle, KiCad draws another arc than the board has. The check then gives `pad_differs`.
 - **Arcs of tracks that are almost straight:** KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than 0.1 degrees, as a straight line. The check accepts the line when it is at most 0.05 mm away from the arc of the board. A line that is farther away gives `track_missing`.
 - **Vias without a setting:** when the board does not say if the mask covers its vias, a via with an opening and a via without one are both correct.
 - **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.

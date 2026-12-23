@@ -30,8 +30,14 @@ foreach(part "%TO.N,T0*%\n;left" "%TD*%\n%TO.N,Q*%\n;right")
   endforeach()
 endforeach()
 cp_fab_draw("${p}/fab-margins-F_Cu.gtl" "${text}")
+# The lines at the side of a filled drawing have no width of their own. After the
+# last step, the check does not know which lines they are.
+cp_fab_draw("${p}/fab-margins-F_Silkscreen.gto" "%ADD98C,0.1*%\nD98*\nX1000000Y-1000000D02*
+X2000000D01*\nY-2000000D01*\nX1000000D01*\nY-1000000D01*\nG36*\nX1000000Y-1000000D02*
+X2000000D01*\nY-2000000D01*\nX1000000D01*\nY-1000000D01*\nG37*\n")
 cp_fab_timed("many nets of a net tie" "${p}" --board "${fab_fixture}/fab-margins.kicad_pcb")
 cp_fab_expect_reason("${report}" "drill" "limit_reached" "" "many nets of a net tie")
+cp_fab_expect_reason("${report}" "silk_line_width" "limit_reached" "" "many nets of a net tie")
 
 # An outline with many curves near many lines of the file.
 cp_make_empty("${p}")

@@ -54,6 +54,15 @@ static bool gerber_body(const char *body)
     return written > 0 && (size_t)written < sizeof scratch && gerber(scratch, (size_t)written);
 }
 
+/* The same for a body that is longer than scratch. */
+static bool gerber_long(const char *body)
+{
+    static char text[1048576];
+    int written = snprintf(text, sizeof text,
+        "%%FSLAX46Y46*%%\n%%MOMM*%%\n%%LPD*%%\nG01*\n%sM02*\n", body);
+    return written > 0 && (size_t)written < sizeof text && gerber(text, (size_t)written);
+}
+
 static double gap_at(double x, double y, uint32_t object)
 {
     CpGerberPoint at = {(int32_t)lround(x * MM), (int32_t)lround(y * MM)};
@@ -703,6 +712,80 @@ static void test_measured_steps(void)
     check(cp_gerber_probe_gap(&grid, &slot, 0U) > (double)CP_GERBER_MAX_NM, "gap after the last step");
 }
 
+/* The cells of the grid give the same gap and the same ring as all edges of a
+ * large area. They need at least "faster" times fewer steps, and never many more. */
+static void compare_searches(uint64_t faster, const char *label)
+{
+    uint64_t cells = 0U;
+    uint64_t edges = 0U;
+    for (int i = 0; i < 400; ++i) {
+        CpGerberPoint a = {random_to(100 * MM) - (5 * MM), random_to(100 * MM) - (5 * MM)};
+        CpGerberPoint b = {a.x + random_to(2 * MM), a.y - random_to(2 * MM)};
+        CpGerberProbe probe = {a, i % 2 == 0 ? a : b, random_to(MM)};
+        size_t columns = grid.columns;
+        grid.steps = 0U;
+        double gap = cp_gerber_probe_gap(&grid, &probe, 0U);
+        double ring = cp_gerber_probe_ring(&grid, &probe, 0U);
+        cells += grid.steps;
+        /* Without its columns, the grid has no cells. */
+        grid.columns = 0U;
+        grid.steps = 0U;
+        double all_gap = cp_gerber_probe_gap(&grid, &probe, 0U);
+        double all_ring = cp_gerber_probe_ring(&grid, &probe, 0U);
+        edges += grid.steps;
+        grid.columns = columns;
+        check(near(gap, all_gap, 0.0) && near(ring, all_ring, 0.0), label);
+    }
+    check(cells > 0U && cells * faster < edges && cells < edges * 2U, label);
+}
+
+static void test_large_area(void)
+{
+    enum { CORNERS = 6000, TEETH = 5000, BARS = 50, NOTCHES = 50 };
+    int used = snprintf(input, sizeof input, "G36*\n");
+    for (int i = 0; i <= (int)CORNERS; ++i) {
+        double angle = 2.0 * 3.14159265358979 * (double)(i % (int)CORNERS) / (double)CORNERS;
+        double radius = (double)(i % (int)CORNERS == 0 ? 20 * MM : 20 * MM + random_to(20 * MM));
+        used += snprintf(&input[used], sizeof input - (size_t)used, "X%ldY%ldD0%d*\n",
+                         lround(40.0 * MM + radius * cos(angle)),
+                         lround(40.0 * MM + radius * sin(angle)), i == 0 ? 2 : 1);
+    }
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "G37*\nG36*\nX0Y0D02*\nX90000000D01*\nY90000000D01*\nX0Y0D01*\nG37*\n");
+    check(gerber_long(input) && store.shapes[0].count >= (uint32_t)CORNERS, "large area");
+    cp_gerber_grid_init(&grid, &store);
+    check(cp_gerber_grid_build(&grid, &store, 0U, store.object_count, MM), "grid of a large area");
+    compare_searches(0U, "search in a large area");
+    /* So many long edges need a grid with larger cells. */
+    used = snprintf(input, sizeof input, "G36*\nX-1000000Y0D02*\n");
+    for (int i = 0; i < (int)TEETH; ++i) {
+        used += snprintf(&input[used], sizeof input - (size_t)used, "X0Y%dD01*\nX100000000Y%dD01*\n",
+                         i * 20000, i * 20000 + 10000);
+    }
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000D01*\nY0D01*\nG37*\n");
+    check(gerber_long(input), "area with long teeth");
+    cp_gerber_grid_init(&grid, &store);
+    check(cp_gerber_grid_build(&grid, &store, 0U, 1U, MM), "grid with larger cells");
+    check(grid.cell > 2 * (int64_t)CP_GERBER_GRID_MIN_CELL_NM, "size of the cells");
+    compare_searches(0U, "search with larger cells");
+    /* Bars with many small notches, as an area around the pads of other nets. */
+    used = snprintf(input, sizeof input, "G36*\nX-1000000Y0D02*\n");
+    for (int i = 0; i < (int)BARS * (int)NOTCHES; ++i) {
+        int x = i % (int)NOTCHES * 2 * MM;
+        int y = i / (int)NOTCHES * 2 * MM;
+        used += snprintf(&input[used], sizeof input - (size_t)used,
+                         "X%dY%dD01*\nY%dD01*\nX%dD01*\nY%dD01*\n", x + MM, y, y + 500000, x + 1500000, y);
+        if ((i + 1) % (int)NOTCHES == 0) {
+            used += snprintf(&input[used], sizeof input - (size_t)used,
+                             "X100000000D01*\nY%dD01*\nX0D01*\nY%dD01*\n", y + MM, y + (2 * MM));
+        }
+    }
+    (void)snprintf(&input[used], sizeof input - (size_t)used, "X-1000000D01*\nY0D01*\nG37*\n");
+    check(gerber_long(input), "area with notches");
+    cp_gerber_grid_init(&grid, &store);
+    check(cp_gerber_grid_build(&grid, &store, 0U, 1U, MM), "grid of an area with notches");
+    compare_searches(8U, "search in an area with notches");
+}
+
 /* A long name, and a file that selects its apertures or tools without an end. */
 static void test_reader_limits(void)
 {
@@ -719,6 +802,14 @@ static void test_reader_limits(void)
     store.read_steps = (uint64_t)CP_GERBER_READ_STEPS - 1U;
     check(cp_gerber_name(&store, "GND", 3U) != 0U && !store.names_lost, "last step");
     check(cp_gerber_name(&store, "GND", 3U) == 0U && store.names_lost, "too many steps");
+    /* KiCad writes one macro for each form of a free pad. */
+    for (int extra = 0; extra < 2; ++extra) {
+        int size = 0;
+        for (int i = 0; i < (int)CP_GERBER_MAX_MACROS + extra; ++i) {
+            size += snprintf(&input[size], sizeof input - (size_t)size, "%%AMP%d*1,1,1,0,0*%%\n", i);
+        }
+        check(gerber_long(input) == (extra == 0), "largest number of macros");
+    }
     static const char drill[] = "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC\nT1C0.3\n%\n";
     size_t used = sizeof drill - 1U;
     memcpy(input, drill, used);
@@ -754,6 +845,7 @@ int main(int argc, char **argv)
     test_steps();
     test_macro_budget();
     test_measured_steps();
+    test_large_area();
     test_reader_limits();
     if (failures > 0) {
         printf("%d checks failed\n", failures);
