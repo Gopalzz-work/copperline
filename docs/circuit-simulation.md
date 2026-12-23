@@ -162,6 +162,8 @@ The output directory is new and outside the project. It gets its name only when 
 
 The report has the hash of each input and each file, the nets and the pins of each terminal, the settings of each corner, the value and its margin. A value is rounded to a millionth of its unit. `netlist.xml` and the logs can have paths of the computer. The report has only the path of the output and of ngspice.
 
+Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It is `null` if nothing states it, for example for a method without a test. It does not change the result.
+
 The margin of a violation is always negative, also if the value rounds to the limit.
 
 `not_checked` lists the limits of the evidence:

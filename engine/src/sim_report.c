@@ -137,6 +137,7 @@ static void write_test(CpJsonWriter *w, const CpSimReport *r,
     cp_json_write_text(w, "subject", test->subject);
     cp_json_write_text(w, "measurement",
                        cp_measurement_name(test->measurement));
+    cp_json_write_optional(w, "measured_as", test->measured_as);
     cp_json_write_object(w, "limits");
     write_quantity(w, "min", &test->limits.min, test->limits.has_min);
     write_quantity(w, "max", &test->limits.max, test->limits.has_max);
