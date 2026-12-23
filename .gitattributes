@@ -6,5 +6,3 @@
 *.yml text eol=lf
 # Keep fixture bytes stable across platforms for library fingerprints and snapshots.
 fixtures/** -text
-# Keep line ends in the fuzz corpus: some cases use CRLF.
-engine/fuzz/corpus/** -text

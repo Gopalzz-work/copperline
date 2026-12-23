@@ -20,7 +20,7 @@ source_url="${COPPERLINE_KICAD_SOURCE:-https://gitlab.com/kicad/code/kicad.git}"
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 engine="$(realpath -- "${1:?Usage: board-demos.sh <copperline-executable>}")"
-out="$repo_root/evidence/board-demos"
+out="$repo_root/evidence/parts/board-demos"
 rm -rf -- "$out"
 mkdir -p "$out"
 log="$out/board-demos.log"

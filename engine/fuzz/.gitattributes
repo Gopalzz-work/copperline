@@ -1,0 +1,2 @@
+# Keep line ends in the saved inputs: some cases use CRLF.
+corpus/** -text
