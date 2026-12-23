@@ -127,7 +127,7 @@ static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
     return 0;
 }
 
-static double length_mm(const CpSession *session)
+static double length_mm(const CpRouterSession *session)
 {
     double sum = 0.0;
     for (uint32_t i = 0U; i < session->wire_count; ++i) {
@@ -146,7 +146,7 @@ static double grid_um(int32_t nm)
 
 /* The tracks and vias that Copperline would put on the board, in the units of the
  * design file. */
-static bool save_tracks(const char *directory, const CpSession *session)
+static bool save_tracks(const char *directory, const CpRouterSession *session)
 {
     char path[CP_PATH_CAP];
     const char *comma = "";
@@ -186,7 +186,7 @@ static bool save_tracks(const char *directory, const CpSession *session)
 static int check_session(const char *directory, CpError *error)
 {
     char path[CP_PATH_CAP];
-    CpSession session = {wires, ITEM_CAP, 0U, vias, ITEM_CAP, 0U,
+    CpRouterSession session = {wires, ITEM_CAP, 0U, vias, ITEM_CAP, 0U,
                          components, sizeof components, 0U, CP_BOARD_NONE};
     CpSesResult result;
     FILE *file = cp_path_join(path, directory, "copperline.ses") ? fopen(path, "rb") : NULL;
