@@ -115,7 +115,7 @@ A check that measures an obligation gets its objects by role:
 
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
-| 158 circuits and 69 look-alikes in the unit test, each in four orders of the parts | All expected | 0 | 0 |
+| 161 circuits and 69 look-alikes in the unit test, each in four orders of the parts | All expected | 0 | 0 |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 

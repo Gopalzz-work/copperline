@@ -1562,7 +1562,30 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|LX2\n.2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\n"
      "C1|C|10u\n.1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n"
      ".2||passive|GND\n",
-     "converter U1;?sense_resistor RS1;decoupling U1;"}
+     "converter U1;?sense_resistor RS1;decoupling U1;"},
+    {"a step-down converter with a fixed voltage whose sense pin is behind the inductor",
+     "U1|SOIC-8|CONVERTER\n.1|VIN|power_in|+24V\n.2|GND|power_in|GND\n.4|FB|input|LOAD\n"
+     ".5|ON|input|GND\n.6|OUT|power_out|OUT\nD1|D_SMB|SS34\n.1|K|passive|OUT\n"
+     ".2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n"
+     ".1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "J1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"a step-down converter with an output pin and a resistor for its frequency",
+     "U1|SOIC-8|CONVERTER\n.1|VIN|power_in|+24V\n.2|GND|power_in|GND\n.4|RT|passive|RT\n"
+     ".5|ON|input|GND\n.6|OUT|power_out|OUT\nR2|R|10k\n.1||passive|RT\n.2||passive|GND\n"
+     "D1|D_SMB|SS34\n.1|K|passive|OUT\n.2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n"
+     ".2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"a step-up controller with an output pin and an oscillator at RC",
+     "U1|SOIC-8|CONTROLLER\n.1|COMP|output|CMP\n.2|FB|input|FB\n.4|RC|passive|RC\n"
+     ".5|GND|power_in|GND\n.6|OUT|output|DRV\n.7|VCC|power_in|+12V\nR3|R|10\n"
+     ".1||passive|DRV\n.2||passive|G\nQ1|SO-8|NMOS\n.4|G|input|G\n.5|D|passive|SW\n"
+     ".1|S|passive|GND\nL1|L_1210|10u\n.1||passive|+12V\n.2||passive|SW\nD1|D_SMA|SS34\n"
+     ".1|K|passive|+24V\n.2|A|passive|SW\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "C2|C|10u\n.1||passive|+12V\n.2||passive|GND\nR1|R|90k\n.1||passive|+24V\n"
+     ".2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 

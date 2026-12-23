@@ -1569,6 +1569,37 @@ current.copper_width current.density current.via_count | S:LX2
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-down converter with a fixed voltage whose sense pin is behind the inductor
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.1 S:U1.6 S:D1.1 S:D1.2 S:C1.2 V:OUT
+switching.node_area | S:OUT
+general.person_check | S:U1.4 A:OUT A:L1
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:OUT
+current.copper_width current.density current.via_count | S:LOAD
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-down converter with an output pin and a resistor for its frequency
+switching.loop_length switching.loop_layers | S:C1.1 S:U1.1 S:U1.6 S:D1.1 S:D1.2 S:C1.2 V:OUT
+switching.node_area | S:OUT
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:OUT
+current.copper_width current.density current.via_count | S:LOAD
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-up controller with an output pin and an oscillator at RC
+switching.loop_length switching.loop_layers | S:C1.1 S:D1.1 S:D1.2 S:Q1.5 S:Q1.1 S:C1.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+12V
+switching.loop_length switching.loop_layers | S:U1.6 S:R3.1 S:R3.2 S:Q1.4 S:Q1.1 S:U1.5
+current.copper_width current.density | S:G
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.7 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
