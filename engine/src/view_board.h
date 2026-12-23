@@ -92,6 +92,9 @@ bool cp_view_scene_find(CpViewScene *scene, const CpBoardIndex *index,
  * text. */
 bool cp_view_render(CpView *view, const CpBoardIndex *index,
                     const CpViewRequest *request, CpError *error);
+/* False with the reason limit_exceeded when a picture or its text needs more than
+ * CP_CANVAS_MAX_WORK. */
+bool cp_view_work_fits(uint64_t work, CpError *error);
 /* Write the picture as a PNG file to view->file. Call it one time after
  * cp_view_render, because it changes the pixels. */
 bool cp_view_encode(CpView *view, CpError *error);

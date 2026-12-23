@@ -12,7 +12,8 @@
 /* Write the lines of view_facts.h. Text goes to one line at a time. A complete
  * line goes to the page if it belongs there. */
 
-/* subject is true while the objects of the subject are written. */
+/* subject is true while the objects of the subject are written. work is the work
+ * of the picture and its text. After the limit, slow work is skipped. */
 typedef struct {
     CpViewFacts *facts;
     const CpView *view;
@@ -21,6 +22,7 @@ typedef struct {
     CpText line;
     char buffer[CP_VIEW_LINE_CAP];
     bool subject;
+    uint64_t work;
 } CpViewWriter;
 
 void cp_say(CpViewWriter *w, const char *text);

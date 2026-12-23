@@ -1,6 +1,7 @@
 #ifndef COPPERLINE_VIEW_FACTS_H
 #define COPPERLINE_VIEW_FACTS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include "board_index.h"
 #include "view_board.h"
@@ -28,8 +29,10 @@ typedef struct {
 } CpViewFacts;
 
 /* Write the page that starts with a line. Call it after cp_view_render, because
- * it also says which names the picture does not show. */
-void cp_view_facts_write(CpViewFacts *facts, const CpView *view,
-                         const CpBoardIndex *index, size_t first);
+ * it also says which names the picture does not show. The search for removed
+ * copper adds to the work of the picture: return false with the reason
+ * limit_exceeded when the sum is above the limit. */
+bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
+                         const CpBoardIndex *index, size_t first, CpError *error);
 
 #endif

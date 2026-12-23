@@ -10,11 +10,14 @@
 #include "../src/text.h"
 #include "../src/view_board.h"
 #include "../src/view_facts.h"
+#include "../src/view_text.h"
 
 enum {
     TEXT_CAP = 400000,
     ALL_TEXT = 1000000,
-    MANY = 40000
+    MANY = 40000,
+    WORK_TRACKS = 45000,
+    WORK_PADS = 1500
 };
 
 static int failures = 0;
@@ -48,6 +51,14 @@ static void check(bool ok, const char *label)
         printf("FAIL %s (%s: %s)\n", label, error.reason, error.message);
     }
 }
+
+/* The same with ten copper layers. */
+static const char many_layers[] =
+    "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n"
+    "\t(general (thickness 1.6))\n\t(paper \"A4\")\n\t(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal)"
+    " (6 \"In2.Cu\" signal) (8 \"In3.Cu\" signal) (10 \"In4.Cu\" signal) (12 \"In5.Cu\" signal)"
+    " (14 \"In6.Cu\" signal) (16 \"In7.Cu\" signal) (18 \"In8.Cu\" signal) (2 \"B.Cu\" signal)"
+    " (25 \"Edge.Cuts\" user))\n\t(setup (pad_to_mask_clearance 0))\n";
 
 static const char *board_header = header;
 
@@ -129,7 +140,7 @@ static void read_text(void)
     text_len = 0U;
     text_lines = 0U;
     for (size_t page = 0U; page < 2000U && next > 0U; ++page) {
-        cp_view_facts_write(&facts, &view, &index_storage, next);
+        check(cp_view_facts_write(&facts, &view, &index_storage, next, &error), "work of the text");
         check(facts.first == next && facts.len == strlen(facts.text), "page");
         if (text_len + facts.len >= sizeof text) {
             check(false, "text is too long for this test");
@@ -566,6 +577,8 @@ static void test_back_drills(void)
     static const char body[] =
         PART("J1", "F.Cu", "5 5", "26000000-0000-4000-8000-000000000001",
              DRILLED("1", "(at 0 0)", BACK, "26000000-0000-4000-8000-000000000002")
+             DRILLED("4", "(at 0 -3)", " (backdrill (size 0.7) (layers \"B.Cu\" \"In2.Cu\"))",
+                     "26000000-0000-4000-8000-000000000006")
              DRILLED("2", "(at 3 0)", "", "26000000-0000-4000-8000-000000000003")
              DRILLED("3", "(at 6 0)", " (back_post_machining countersink (size 1.5) (angle 90))",
                      "26000000-0000-4000-8000-000000000004"))
@@ -582,6 +595,8 @@ static void test_back_drills(void)
     check(draw(&area), "back drills from the top");
     (void)snprintf(line, sizeof line, "Pads of J1, 1%s, back drill 0.8 on In2.Cu, B.Cu,"
                    " on F.Cu, In1.Cu, In2.Cu, B.Cu, no ring on In2.Cu, B.Cu\n", form);
+    expect(line);
+    (void)snprintf(line, sizeof line, "Pads of J1, 4%s, back drill 0.7 on In2.Cu, B.Cu,", form);
     expect(line);
     (void)snprintf(line, sizeof line, "Pads of J1, 2%s, on F.Cu, In1.Cu, In2.Cu, B.Cu\n", form);
     expect(line);
@@ -600,6 +615,62 @@ static void test_back_drills(void)
     check(draw(&area), "back drills on the back layer");
     check(is_empty_at(5300, 5000) && is_empty_at(5600, 5000) && is_empty_at(5550, 9000)
           && !is_empty_at(8300, 5000), "no copper on a drilled layer");
+}
+
+/* A trapezoid that is wide at the bottom. KiCad 10.0.9 gives the same rings. */
+static void test_trapezoid_rings(void)
+{
+    static const char body[] =
+        PART("U10", "F.Cu", "8 16", "24000000-0000-4000-8000-000000000023",
+             PAD("1", "smd", "trapezoid", "(at 0 0) (size 2 2) (layers \"In1.Cu\") (rect_delta 0 1)"
+                 " (net \"V\")", "24000000-0000-4000-8000-000000000024"))
+        VIA_OF(" (net \"V\")", "6.7", "16.9", "24000000-0000-4000-8000-000000000025")
+        VIA_OF(" (net \"V\")", "9.3", "16.9", "24000000-0000-4000-8000-000000000026")
+        VIA_OF(" (net \"V\")", "6.9", "15.1", "24000000-0000-4000-8000-000000000027")
+        VIA_OF(" (net \"V\")", "9.1", "15.1", "24000000-0000-4000-8000-000000000028");
+    static const char *const lines[4] = {
+        "Via V at (6.7, 16.9) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n",
+        "Via V at (9.3, 16.9) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n",
+        "Via V at (6.9, 15.1) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n",
+        "Via V at (9.1, 15.1) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n"
+    };
+    if (!board("trapezoid-rings", body)) {
+        return;
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole), "a trapezoid and holes");
+    for (size_t i = 0U; i < 4U; ++i) {
+        expect(lines[i]);
+    }
+}
+
+/* Only the nets of the file count. KiCad gives the via the net of the track
+ * while it opens this board. Sizes of 0 have a hole outline. The area of a board
+ * without an outline has no silkscreen. */
+static void test_odd_vias(void)
+{
+    static const char body[] =
+        VIA_OF("", "5", "5", "27000000-0000-4000-8000-000000000001")
+        TRACK("(start 5 5) (end 9 5)", "In1.Cu", "A", "27000000-0000-4000-8000-000000000002")
+        /* This track without a net is near, but does not touch the hole. */
+        "\t(segment (start 5.4 5.4) (end 5.45 5.45) (width 0.1) (layer \"In1.Cu\")"
+        " (uuid \"27000000-0000-4000-8000-000000000005\"))\n"
+        "\t(via (at 9 9) (size 1) (drill 0) (layers \"F.Cu\" \"B.Cu\") (net \"C\")"
+        " (remove_unused_layers yes) (keep_end_layers yes)"
+        " (uuid \"27000000-0000-4000-8000-000000000006\"))\n"
+        TRACK("(start 9 9) (end 12 9)", "In1.Cu", "C", "27000000-0000-4000-8000-000000000007")
+        "\t(via (at 5 9) (size 0) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"B\")"
+        " (uuid \"27000000-0000-4000-8000-000000000003\"))\n"
+        "\t(gr_line (start 1 90) (end 90 90) (stroke (width 0.2) (type default)) (layer \"F.SilkS\")"
+        " (uuid \"27000000-0000-4000-8000-000000000004\"))\n";
+    if (!board("odd-vias", body)) {
+        return;
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole) && view.scene.frame.span < 20000000, "vias without a net or a size");
+    expect("Via no net at (5, 5) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n");
+    expect("Via C at (9, 9) size 1 hole 0 F.Cu to B.Cu, no ring on In2.Cu\n");
+    check(!is_empty_at(5203, 9000), "outline of the hole of a via without a size");
 }
 
 /* Arcs near slots and round holes, compared with KiCad 10.0.9. Positions are in
@@ -958,17 +1029,57 @@ static void test_single_net(void)
     check(draw(&finding) && has_label("too near"), "note at the second object");
 }
 
+/* Compare the last text of the legend with a drawing of the text. It clears a
+ * part of the picture. */
+static bool legend_number_is(const char *text_wanted, int32_t after)
+{
+    const CpViewFrame *frame = &view.scene.frame;
+    int32_t top = frame->map.bottom + CP_VIEW_RULER_HEIGHT + 4;
+    int32_t from = frame->width;
+    int32_t dark = 0;
+    /* The text starts after the last wide space. */
+    for (int32_t x = after + 13; x < frame->width; ++x) {
+        bool lit = false;
+        for (int32_t y = top; y < top + 12; ++y) {
+            lit = (bool)(lit || cp_canvas_pixel(&view.canvas, x, y).red > 150U);
+        }
+        from = lit && dark > 12 ? x : from;
+        dark = lit ? 0 : dark + 1;
+    }
+    bool found[2][12][20];
+    for (size_t pass = 0U; pass < 2U; ++pass) {
+        int32_t start = pass == 0U ? from : frame->width;
+        if (pass == 1U) {
+            const CpCanvasPoint corner = {0, top * CP_CANVAS_UNIT};
+            const CpCanvasPoint end = {frame->width * CP_CANVAS_UNIT, (top + 12) * CP_CANVAS_UNIT};
+            const CpCanvasColour panel = {24U, 32U, 44U, 255U};
+            const CpCanvasColour letters = {225U, 230U, 236U, 255U};
+            CpCanvasText number = {text_wanted, strlen(text_wanted),
+                                   {40 * CP_CANVAS_UNIT, (top + 1) * CP_CANVAS_UNIT}, 10 * CP_CANVAS_UNIT};
+            (void)cp_canvas_box(&view.canvas, corner, end);
+            cp_canvas_paint(&view.canvas, panel);
+            (void)cp_canvas_text(&view.canvas, &number, 0);
+            cp_canvas_paint(&view.canvas, letters);
+            for (int32_t i = 0; i < 100 * 12; ++i) {
+                int32_t x = i % 100;
+                bool lit = cp_canvas_pixel(&view.canvas, x, top + (i / 100)).red > 150U;
+                start = lit && x < start ? x : start;
+            }
+        }
+        for (int32_t i = 0; i < 12 * 20; ++i) {
+            int32_t x = start + (i % 20);
+            found[pass][i / 20][i % 20] = (bool)(x < frame->width
+                && cp_canvas_pixel(&view.canvas, x, top + (i / 20)).red > 150U);
+        }
+    }
+    return (bool)(memcmp(found[0], found[1], sizeof found[0]) == 0);
+}
+
 /* The legend has the colour of each layer that has space, and then the number
  * of the others. */
 static void test_legend(void)
 {
-    static const char many[] =
-        "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n"
-        "\t(general (thickness 1.6))\n\t(paper \"A4\")\n\t(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal)"
-        " (6 \"In2.Cu\" signal) (8 \"In3.Cu\" signal) (10 \"In4.Cu\" signal) (12 \"In5.Cu\" signal)"
-        " (14 \"In6.Cu\" signal) (16 \"In7.Cu\" signal) (18 \"In8.Cu\" signal) (2 \"B.Cu\" signal)"
-        " (25 \"Edge.Cuts\" user))\n\t(setup (pad_to_mask_clearance 0))\n";
-    board_header = many;
+    board_header = many_layers;
     bool ok = board("legend", TRACK("(start 1 5) (end 9 5)", "F.Cu", "A",
                                     "42000000-0000-4000-8000-000000000001"));
     board_header = header;
@@ -1009,7 +1120,29 @@ static void test_legend(void)
         dark = lit ? 0 : dark + 1;
     }
     check(shown == 4U && last > frame->width / 2 && more, "four layers and the number of the others");
+    check(legend_number_is("+6", last), "the number of the other layers");
     expect("Copper layers: F.Cu, In1.Cu, In2.Cu, In3.Cu, In4.Cu, In5.Cu, In6.Cu, In7.Cu, In8.Cu, B.Cu.\n");
+}
+
+/* The name of a part on the box of another part has a line. */
+static void test_part_on_part(void)
+{
+    static const char body[] =
+        PART("U1", "F.Cu", "10 10", "43000000-0000-4000-8000-000000000001",
+             PAD("1", "smd", "rect", "(at -9 -9) (size 1 1) (layers \"F.Cu\")", "43000000-0000-4000-8000-000000000002")
+             PAD("2", "smd", "rect", "(at 9 9) (size 1 1) (layers \"F.Cu\")", "43000000-0000-4000-8000-000000000003"))
+        PART("R1", "F.Cu", "10 14", "43000000-0000-4000-8000-000000000004",
+             PAD("1", "smd", "rect", "(at 0 0) (size 0.2 0.2) (layers \"F.Cu\")", "43000000-0000-4000-8000-000000000005"));
+    if (!board("part-on-part", body)) {
+        return;
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole) && has_label("U1") && has_label("R1"), "names of two parts");
+    for (size_t i = 0U; i < view.labels.count; ++i) {
+        const CpViewLabel *label = &view.labels.items[i];
+        check(strcmp(label->text, "R1") != 0 || label->leader, "a line for the name of the small part");
+        check(strcmp(label->text, "U1") != 0 || !label->leader, "no line for the name of the large part");
+    }
 }
 
 /* ---- Objects that are easy to miss --------------------------------------- */
@@ -1025,7 +1158,14 @@ static void test_omitted(void)
         PART("LOGO1", "F.Cu", "5 15", "50000000-0000-4000-8000-000000000007", "")
         TRACK("(start 40 5) (end 49 5)", "F.Cu", "B", "50000000-0000-4000-8000-000000000008")
         TRACK("(start 40 6) (end 49 6)", "F.Cu", "B", "50000000-0000-4000-8000-000000000009")
-        VIA("40", "9", "50000000-0000-4000-8000-000000000010");
+        VIA("40", "9", "50000000-0000-4000-8000-000000000010")
+        "\t(zone (net \"B\") (layer \"F.Cu\") (uuid \"50000000-0000-4000-8000-000000000011\")"
+        " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
+        " (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+        " (polygon (pts (xy 40 1) (xy 45 1) (xy 45 4) (xy 40 4))))\n"
+        /* The position of this part is outside, but its pin is inside. */
+        PART("R3", "F.Cu", "30 15", "50000000-0000-4000-8000-000000000012",
+             PAD("1", "smd", "rect", "(at -15 0) (size 1 1) (layers \"F.Cu\")", "50000000-0000-4000-8000-000000000013"));
     char path[CP_PATH_CAP];
     FILE *out = start_board(path, "omitted");
     if (out != NULL) {
@@ -1037,12 +1177,17 @@ static void test_omitted(void)
     }
     CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
     check(draw(&whole), "a part outside the outline");
-    expect("Parts outside this area: R2 (60, 10)\nAlso outside this area: 2 tracks, 1 via.\n"
+    expect("Parts outside this area: R2 (60, 10)\nAlso outside this area: 2 tracks, 1 via, 1 zone.\n"
            "Parts with nothing to draw: LOGO1 (5, 15)\n");
     CpViewRequest area = area_request(0, 0, 20000, 20000);
     check(draw(&area), "an area with a part that has only texts");
     expect("Parts with nothing to draw: LOGO1 (5, 15)\n");
     expect_not("outside this area");
+    whole.layers = "B.Cu";
+    check(draw(&whole), "only the back layer");
+    expect("Also outside this area: 1 via.\n");
+    expect("Parts outside this area: R2 (60, 10)\n");
+    whole.layers = NULL;
     check(draw(&whole), "the complete board again");
     expect("Not on the picture: objects with 1 reference to layers that the board does not define.\n");
     if (board("no-outline", TRACK("(start 1 5) (end 9 5)", "F.Cu", "A",
@@ -1083,9 +1228,55 @@ static void test_many_vias(void)
     CpViewRequest all = request(CP_VIEW_BOARD, NULL);
     start = clock();
     check(cp_view_render(&view, &index_storage, &all, &error), "many vias on all layers");
-    cp_view_facts_write(&facts, &view, &index_storage, 1U);
-    check(facts.total > (size_t)MANY && facts.next > 0U && seconds(start) < 10.0,
+    check(cp_view_facts_write(&facts, &view, &index_storage, 1U, &error)
+          && facts.total > (size_t)MANY && facts.next > 0U && seconds(start) < 10.0,
           "text for many vias");
+}
+
+/* The search for removed copper in the text is part of the work limit. One long
+ * track on each inner layer makes each pad look at all tracks of the net. */
+static void test_text_work(void)
+{
+    char path[CP_PATH_CAP];
+    board_header = many_layers;
+    FILE *out = start_board(path, "text-work");
+    board_header = header;
+    for (int i = 1; i <= 8 && out != NULL; ++i) {
+        (void)fprintf(out, "\t(segment (start 0 60) (end 60 120) (width 0.2) (layer \"In%d.Cu\")"
+                           " (net \"A\") (uuid \"44000000-0000-4000-8000-%012d\"))\n", i, i);
+    }
+    for (int i = 0; i < WORK_TRACKS && out != NULL; ++i) {
+        (void)fprintf(out, "\t(segment (start %d.%02d 130) (end %d.%02d 130.1) (width 0.1)"
+                           " (layer \"F.Cu\") (net \"A\") (uuid \"45000000-0000-4000-8000-%012d\"))\n",
+                      i / 100, i % 100, i / 100, i % 100, i);
+    }
+    if (out != NULL) {
+        (void)fputs("\t(footprint \"T:B\" (layer \"F.Cu\") (at 0 0)"
+                    " (uuid \"46000000-0000-4000-8000-000000000001\")"
+                    " (property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\")"
+                    " (uuid \"46000000-0000-4000-8000-000000000002\")"
+                    " (effects (font (size 1 1) (thickness 0.15))))\n", out);
+    }
+    for (int i = 0; i < WORK_PADS && out != NULL; ++i) {
+        (void)fprintf(out, "\t\t(pad \"%d\" thru_hole circle (at %d %d) (size 0.6 0.6) (drill 0.3)"
+                           " (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes)"
+                           " (net \"A\") (uuid \"47000000-0000-4000-8000-%012d\"))\n",
+                      i, i % 50, i / 50, i);
+    }
+    if (out != NULL) {
+        (void)fputs("\t)\n", out);
+    }
+    if (!open_board(out, path)) {
+        return;
+    }
+    CpViewRequest part = request(CP_VIEW_PART, "U1");
+    clock_t start = clock();
+    check(cp_view_render(&view, &index_storage, &part, &error), "picture of a part with many pads");
+    check(!cp_view_facts_write(&facts, &view, &index_storage, 1U, &error)
+          && strcmp(error.reason, "limit_exceeded") == 0 && seconds(start) < 60.0,
+          "limit for the work of the text");
+    part.layers = "F.Cu,B.Cu";
+    check(draw(&part), "the same part with fewer layers");
 }
 
 /* Many wide arcs that each cover the complete picture. */
@@ -1122,6 +1313,8 @@ int main(int argc, char **argv)
     test_corner_rings();
     test_arc_rings();
     test_back_drills();
+    test_trapezoid_rings();
+    test_odd_vias();
     test_corners();
     test_findings();
     test_other_layer();
@@ -1132,9 +1325,11 @@ int main(int argc, char **argv)
     test_names();
     test_single_net();
     test_legend();
+    test_part_on_part();
     test_omitted();
     test_many_vias();
     test_wide_arcs();
+    test_text_work();
     close_board();
     if (failures > 0) {
         printf("%d checks failed\n", failures);

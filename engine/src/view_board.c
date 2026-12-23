@@ -386,6 +386,17 @@ static void draw_subject_frames(const Painter *painter)
     }
 }
 
+bool cp_view_work_fits(uint64_t work, CpError *error)
+{
+    if (work > CP_CANVAS_MAX_WORK) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "The area needs too much work for one picture and its text.",
+            "Use a smaller area, fewer layers or a smaller size.");
+        return false;
+    }
+    return true;
+}
+
 bool cp_view_render(CpView *view, const CpBoardIndex *index,
                     const CpViewRequest *request, CpError *error)
 {
@@ -419,13 +430,7 @@ bool cp_view_render(CpView *view, const CpBoardIndex *index,
     draw_selected_shapes(&painter);
     draw_subject_frames(&painter);
     cp_view_names_draw(view, index);
-    if (cp_canvas_too_much_work(&view->canvas)) {
-        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
-            "The area needs too much drawing work for one picture.",
-            "Use a smaller area, fewer layers or a smaller size.");
-        return false;
-    }
-    return true;
+    return cp_view_work_fits(view->canvas.work, error);
 }
 
 bool cp_view_encode(CpView *view, CpError *error)

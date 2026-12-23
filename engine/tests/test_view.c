@@ -800,8 +800,9 @@ static void test_hidden_part(void)
     }
     check(add_part(large, 1U, "A long name of a part") && labels.items[0].leader
           && outside_box(small, labels.items[0].anchor_x, labels.items[0].anchor_y) > 0
+          && outside_box(small, labels.items[0].anchor_x, labels.items[0].anchor_y) <= 20
           && outside_box(large, labels.items[0].anchor_x, labels.items[0].anchor_y) == 0,
-          "line from a free place");
+          "line from the nearest free place");
     cp_view_labels_start(&labels, map);
     cp_view_labels_body(&labels, large, 1U);
     cp_view_labels_body(&labels, cover, 2U);

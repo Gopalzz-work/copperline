@@ -80,7 +80,9 @@ int cp_fuzz_view(const CpFuzzInput *input, unsigned *sink)
     size_t next = 1U;
     for (int page = 0; page < (int)MAX_PAGES && next > 0U; ++page) {
         size_t first = next;
-        cp_view_facts_write(&facts, &view, &board_index, first);
+        if (!cp_view_facts_write(&facts, &view, &board_index, first, &error)) {
+            return 0;
+        }
         check_page(first);
         next = facts.next;
         *sink += (unsigned)facts.total;

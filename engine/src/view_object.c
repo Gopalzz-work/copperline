@@ -130,7 +130,7 @@ static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
 
 /* The shown layers where a pad or via lost its copper, because it is not
  * connected there or because of a back drill. */
-static CpBoardLayerSet missing_rings(const CpViewWriter *w, CpBoardRef ref)
+static CpBoardLayerSet missing_rings(CpViewWriter *w, CpBoardRef ref)
 {
     CpBoardLayerSet missing = {{0U, 0U}};
     bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
@@ -138,12 +138,11 @@ static CpBoardLayerSet missing_rings(const CpViewWriter *w, CpBoardRef ref)
     CpBoardLayerSet layers = via ? w->index->vias[ref.index].layers : w->index->pads[ref.index].layers;
     CpBoardLayerSet drilled = via ? w->index->vias[ref.index].drills.layers
         : w->index->pads[ref.index].drills.layers;
-    for (uint32_t i = 0U; i < w->index->copper_count; ++i) {
-        uint64_t steps = 0U;
+    for (uint32_t i = 0U; i < w->index->copper_count && w->work <= CP_CANVAS_MAX_WORK; ++i) {
         CpBoardLayer layer = (CpBoardLayer)i;
         if ((unused != CP_BOARD_UNUSED_ALWAYS || cp_board_layer_has(drilled, layer))
             && cp_board_layer_has(layers, layer) && cp_board_layer_has(w->scene->copper, layer)
-            && cp_view_ring(w->index, &w->view->table, ref, layer, &steps) == NULL) {
+            && cp_view_ring(w->index, &w->view->table, ref, layer, &w->work) == NULL) {
             missing.bits[i / 64U] |= (uint64_t)1U << (i % 64U);
         }
     }

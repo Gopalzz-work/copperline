@@ -264,7 +264,9 @@ static bool make_view(const ViewArgs *args, const CpViewRequest *request,
     if (!cp_view_render(&view, index, request, &result->error)) {
         return false;
     }
-    cp_view_facts_write(&facts, &view, index, result->first_line);
+    if (!cp_view_facts_write(&facts, &view, index, result->first_line, &result->error)) {
+        return false;
+    }
     if (result->first_line > facts.total) {
         return fail_value(&result->error, "The text has fewer lines than the value of --line.");
     }

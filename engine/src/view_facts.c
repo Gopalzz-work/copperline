@@ -470,10 +470,11 @@ static void write_pass(CpViewWriter *w)
     write_areas(w);
 }
 
-void cp_view_facts_write(CpViewFacts *facts, const CpView *view,
-                         const CpBoardIndex *index, size_t first)
+bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
+                         const CpBoardIndex *index, size_t first, CpError *error)
 {
-    CpViewWriter w = {facts, view, &view->scene, index, {NULL, 0U, 0U, false}, {0}, true};
+    CpViewWriter w = {facts, view, &view->scene, index, {NULL, 0U, 0U, false}, {0}, true,
+                      view->canvas.work};
     facts->first = first > 0U ? first : 1U;
     facts->next = 0U;
     facts->total = 0U;
@@ -504,4 +505,5 @@ void cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     w.subject = false;
     write_pass(&w);
     write_texts(&w);
+    return cp_view_work_fits(w.work, error);
 }
