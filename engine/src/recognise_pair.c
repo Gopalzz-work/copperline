@@ -7,7 +7,8 @@
 
 enum {
     CHAIN_CAP = 16,
-    CHAIN_ENDS = 8
+    CHAIN_ENDS = 8,
+    LINE_PADS = 64
 };
 
 typedef struct {
@@ -120,10 +121,11 @@ static uint32_t partner_pad(const CpRcCircuit *c, uint32_t pad)
     return CP_BOARD_NONE;
 }
 
+/* A line of a pair has few pads. */
 static uint32_t partner_by_pins(const CpRcCircuit *c, uint32_t net)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
+    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS; ++i) {
         uint32_t other = partner_pad(c, cp_rc_net_pad(c, net, i));
         uint32_t found = other == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, other)->net;
         if (found != net && found != CP_BOARD_NONE) {

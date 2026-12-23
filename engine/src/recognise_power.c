@@ -2293,6 +2293,10 @@ static void check_supply(CpRcCircuit *c, uint32_t part, uint32_t first)
     }
     uint32_t pads = cp_rc_part_of(c, part)->pad_count;
     uint32_t pin = first;
+    /* Without a set, the pins behind the last fact change nothing. */
+    if (c->set == NULL && pads > (uint32_t)CP_RECOG_FACTS) {
+        pads = (uint32_t)CP_RECOG_FACTS + 1U;
+    }
     for (uint32_t i = 0U; i < pads && pin != CP_BOARD_NONE && !c->failed; ++i) {
         propose_decoupling(c, pin);
         pin = next_supply_pin(c, part, net, pin + 1U);

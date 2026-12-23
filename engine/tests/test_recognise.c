@@ -546,10 +546,18 @@ static void test_large_nets(void)
     ADD_LARGE("U1|Package_BGA:BGA|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|HO|output|G\n.3|N|input|A\n");
     for (unsigned i = 1U; i <= 12000U; ++i) {
         ADD_LARGE(".A%u|VS|power_in|VRAW\n.B%u|L|power_in|LINE\n", i, i);
+        ADD_LARGE(".C%u|SWP|output|LINEP\n", i);
     }
     ADD_LARGE("Q1|Package_TO:TO-252|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n.3|S|passive|VRAW\n");
     ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|VRAW\n.2||passive|GND\n");
     check_time("many pins with a return or mains name", 1U);
+    large_used = 0U;
+    ADD_LARGE("U1|Package_BGA:BGA|MCU|s1|0|0|0\n.1|GND|power_in|GND\n");
+    for (unsigned i = 1U; i <= 20000U; ++i) {
+        ADD_LARGE(".A%u|VDD|power_in|+1V8\n", i);
+    }
+    ADD_LARGE("C1|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|+1V8\n.2||passive|GND\n");
+    check_time("many supply pins with a capacitor", 1U);
 }
 
 /* Too many matches or obligations give an error, never a partial success. */
