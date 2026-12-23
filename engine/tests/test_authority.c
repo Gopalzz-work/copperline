@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -1543,8 +1544,20 @@ static const char *run_command(const char *key)
     return code == 0 ? "" : "refused";
 }
 
-/* In the child: get the terminal, sign, and send the reason. */
-static void session_child(const Session *s, const char *name, int result)
+/* The process that has the session. Its end takes the terminal away on macOS,
+ * so it stays until the parent has seen the state of the terminal. */
+static void session_leader(pid_t worker, int done)
+{
+    char end = '\0';
+    bool good = (bool)(worker > 0 && waitpid(worker, NULL, 0) == worker);
+    good = (bool)(read(done, &end, 1U) == 0 && good);
+    _exit(good ? 0 : 1);
+}
+
+/* In the child: get the terminal, sign in a process of its own, and send the
+ * reason. */
+static void session_child(const Session *s, const char *name, int result,
+                          int done)
 {
     bool ready = (bool)(setsid() > 0);
     if (s->terminal != TERMINAL_NONE) {
@@ -1553,13 +1566,17 @@ static void session_child(const Session *s, const char *name, int result)
                        && dup2(fd, STDIN_FILENO) >= 0
                        && dup2(fd, STDERR_FILENO) >= 0);
     }
+    /* The keyboard stops the worker only. */
+    ready = (bool)(signal(SIGINT, SIG_IGN) != SIG_ERR && ready);
+    const pid_t worker = fork();
+    if (worker != 0) {
+        (void)close(result);
+        session_leader(worker, done);
+    }
+    ready = (bool)(signal(SIGINT, SIG_DFL) != SIG_ERR && close(done) == 0
+                   && ready);
     if (s->terminal == TERMINAL_BACK) {
-        const pid_t worker = fork();
-        if (worker > 0) {
-            (void)waitpid(worker, NULL, 0);
-            _exit(0);
-        }
-        ready = (bool)(ready && worker == 0 && setpgid(0, 0) == 0);
+        ready = (bool)(ready && setpgid(0, 0) == 0);
     }
     const char *const reason = !ready ? "no session"
         : (s->command ? run_command(s->key) : sign_record(s->key));
@@ -1593,11 +1610,13 @@ static bool session_step(const Session *s, int screen, int result, Outcome *o)
 static void run_session(const Session *s, Outcome *o)
 {
     int ends[2] = {-1, -1};
+    int done[2] = {-1, -1};
     struct termios mode = {0};
     cp_zero_bytes(o, sizeof *o);
     const int screen = posix_openpt(O_RDWR | O_NOCTTY);
     const bool ready = (bool)(screen >= 0 && grantpt(screen) == 0
-        && unlockpt(screen) == 0 && pipe(ends) == 0);
+        && unlockpt(screen) == 0 && pipe(ends) == 0
+        && pipe(done) == 0);
     const char *const name = ready ? ptsname(screen) : NULL; // NOLINT(concurrency-mt-unsafe)
     check((bool)(name != NULL), "session", "terminal");
     if (name == NULL) {
@@ -1607,10 +1626,11 @@ static void run_session(const Session *s, Outcome *o)
     const int keep = open(name, O_RDWR | O_NOCTTY);
     const pid_t child = fork();
     if (child == 0) {
-        session_child(s, name, ends[1]);
+        (void)close(done[1]);
+        session_child(s, name, ends[1], done[0]);
     }
-    check((bool)(keep >= 0 && child > 0 && close(ends[1]) == 0), "session",
-          "start");
+    check((bool)(keep >= 0 && child > 0 && close(ends[1]) == 0
+                 && close(done[0]) == 0), "session", "start");
     for (unsigned i = 0U; i < 1000U && session_step(s, screen, ends[0], o);
          ++i) {
     }
@@ -1619,7 +1639,8 @@ static void run_session(const Session *s, Outcome *o)
     check((bool)(got >= 0), "session", "result");
     o->echo = (bool)(tcgetattr(keep, &mode) == 0
                      && (mode.c_lflag & (tcflag_t)ECHO) != 0);
-    check((bool)(waitpid(child, NULL, 0) == child && close(ends[0]) == 0
+    check((bool)(close(done[1]) == 0 && waitpid(child, NULL, 0) == child
+                 && close(ends[0]) == 0
                  && close(keep) == 0 && close(screen) == 0), "session", "end");
 }
 
