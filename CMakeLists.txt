@@ -93,6 +93,23 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/rail_text.c
   engine/src/rail_report.c
   engine/src/rail_cli.c
+  engine/src/stress_math.c
+  engine/src/stress_read.c
+  engine/src/stress_model.c
+  engine/src/stress_join.c
+  engine/src/stress_load.c
+  engine/src/stress_eval.c
+  engine/src/stress_values.c
+  engine/src/stress_ambient.c
+  engine/src/stress_part.c
+  engine/src/stress_network.c
+  engine/src/stress_guard.c
+  engine/src/stress_fault.c
+  engine/src/stress_expose.c
+  engine/src/stress_scope.c
+  engine/src/stress_text.c
+  engine/src/stress_report.c
+  engine/src/stress_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
@@ -414,6 +431,12 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/rail-scratch/parts")
 
+  add_executable(copperline-stress-tests engine/tests/test_stress.c)
+  target_link_libraries(copperline-stress-tests PRIVATE copperline_core)
+  set_target_properties(copperline-stress-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/stress-scratch/parts")
+
   add_executable(copperline-part-library-tests
     engine/tests/test_part_library.c)
   target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
@@ -504,6 +527,12 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:copperline-rail-tests>
       "${CMAKE_BINARY_DIR}/rail-scratch")
   set_tests_properties(unit_rail PROPERTIES
+    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_stress
+    COMMAND $<TARGET_FILE:copperline-stress-tests>
+      "${CMAKE_BINARY_DIR}/stress-scratch")
+  set_tests_properties(unit_stress PROPERTIES
     TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_part_library
@@ -725,6 +754,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic case_schematic.cmake)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_rail_check case_rail_check.cmake)
+  copperline_add_installed_case(installed_stress_check case_stress_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)

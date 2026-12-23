@@ -113,6 +113,7 @@ modes=(
   schematic-manifest
   schematic-sheet
   rail-model
+  stress-model
 )
 : > "$out/replay.log"
 mode_json=""

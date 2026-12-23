@@ -95,6 +95,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
   unit_rail installed_rail_check \
+  unit_stress installed_stress_check \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers)
 
@@ -135,6 +136,10 @@ write_pass_logs() {
     mcp_server.c mcp_cli.c \
     rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
     rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+    stress_math.c stress_read.c stress_model.c stress_join.c stress_load.c \
+    stress_eval.c stress_values.c stress_ambient.c stress_part.c stress_network.c \
+    stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
+    stress_report.c stress_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

@@ -66,6 +66,8 @@ set(CP_MANDATORY_CASES_COMMON
   installed_schematic_review
   unit_rail
   installed_rail_check
+  unit_stress
+  installed_stress_check
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

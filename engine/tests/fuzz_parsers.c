@@ -6,6 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet rail-model
+ *   stress-model
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -19,6 +20,8 @@
  * rail-model loads a rail model, joins it to the fixed board of
  * fuzz_rail_board.h, evaluates all rules and writes the report. It accepts each
  * review, because a changed number would make each review stale.
+ * stress-model does the same for a stress model, with the fixed rail model of
+ * fuzz_stress.h.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -47,6 +50,7 @@
 #include "../src/sheet_read.h"
 #include "../src/sink.h"
 #include "fuzz_rail_board.h"
+#include "fuzz_stress.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -475,6 +479,11 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
     *sink ^= (unsigned)cp_rail_report_write_sink(&fuzz_rail, &report);
 }
 
+static void fuzz_stress_model(size_t len, unsigned *sink)
+{
+    fuzz_stress_text(fuzz_input, len, &fuzz_tree, sink);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -493,7 +502,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"schematic-plan", fuzz_schematic_plan},
         {"schematic-manifest", fuzz_schematic_manifest},
         {"schematic-sheet", fuzz_schematic_sheet},
-        {"rail-model", fuzz_rail_model}};
+        {"rail-model", fuzz_rail_model},
+        {"stress-model", fuzz_stress_model}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);
