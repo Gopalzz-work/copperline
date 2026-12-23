@@ -316,7 +316,7 @@ static bool search_plane(CpMeasure *m, const Feedback *work, const Bodies *bodie
 {
     CpMeasureCover cover;
     const Bodies back = {bodies->other, bodies->own};
-    if (!cp_measure_cover(m, work->ground, plane, &cover)) {
+    if (!cp_measure_cover(m, work->ground, plane, NULL, &cover)) {
         return false;
     }
     Search first = {&cover, layers->one, layers->two, false};
@@ -342,7 +342,7 @@ static bool is_open_for_all(CpMeasure *m, const Feedback *work, const Near *pair
         CpMeasureCover cover;
         Search search = {&cover, 0U, 0U, false};
         if ((planes & (1U << i)) != 0U) {
-            open = (bool)(cp_measure_cover(m, work->ground, (CpBoardLayer)i, &cover)
+            open = (bool)(cp_measure_cover(m, work->ground, (CpBoardLayer)i, NULL, &cover)
                           && !is_hidden(m, &search, line));
         }
     }

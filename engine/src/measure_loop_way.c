@@ -309,7 +309,8 @@ double cp_measure_loop_radius(const CpGeomLink *link)
 
 /* ---- Other ways ------------------------------------------------------------------------------ */
 
-bool cp_measure_loop_one_link(const CpGeomNet *net, const CpGeomStop *stop)
+bool cp_measure_loop_one_link(const CpMeasureLoop *loop, const CpGeomNet *net,
+                              const CpGeomStop *stop)
 {
     const CpGeomMesh *mesh = &net->layers[stop->layer];
     int32_t own = 0;
@@ -322,7 +323,7 @@ bool cp_measure_loop_one_link(const CpGeomNet *net, const CpGeomStop *stop)
         count += (net->links[i].layers & (1U << stop->layer)) != 0U && triangle >= 0
             && mesh->triangles[triangle].part == own ? 1U : 0U;
     }
-    return (bool)(count < 2U);
+    return (bool)(count < 2U && !(loop->cut && cp_measure_leaves_area(mesh, own, &loop->area)));
 }
 
 /* ---- A way ---------------------------------------------------------------------------------- */
@@ -345,7 +346,7 @@ bool cp_measure_loop_add(CpMeasure *m, CpLoopWay *way, const CpMeasureLoopEnds *
         /* At a pad, the current has no other way if the copper has no second via. */
         const bool pad = (bool)((first == 0U && ends->pads[0]) || (last && ends->pads[1]));
         const Line line = {start, i - first, {width, last ? ends->widths[1] : 2.0 * radius},
-                           (bool)(pad && cp_measure_loop_one_link(net, start))};
+                           (bool)(pad && cp_measure_loop_one_link(&m->loop, net, start))};
         if (!add_line(m, way, &line)
             || (!last && !cp_measure_loop_via(&m->loop, way, end, m->stops[i].layer, radius))) {
             return false;

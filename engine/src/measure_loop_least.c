@@ -47,10 +47,9 @@ static double next_copper(const CpMeasureLoopCut *cut, double edge, bool left)
     return edge >= reach - 1e-5 ? 1e-5 : 0.0;
 }
 
-/* Some copper is not farther than reach from the middle of the line. */
-static bool has_copper(const CpMeasureLoopCut *cut, double reach)
+/* Some copper is not farther than most from the middle of the line. */
+static bool has_copper(const CpMeasureLoopCut *cut, double most)
 {
-    const double most = fmin(reach, CP_LOOP_REACH_MM);
     double open = 0.0;
     for (uint32_t i = 0U; i < cut->count; ++i) {
         open += fmax(0.0, fmin(cut->from[i], most) - fmax(cut->to[i], -most));
@@ -69,7 +68,7 @@ static bool look_beside(CpMeasure *m, const CpLoopWay *way, const CpLoopPlace *p
         if (mesh == NULL || !cp_measure_loop_cut(m, mesh, place, &cut)) {
             return false;
         }
-        if (way->side == CP_LOOP_PARTS && has_copper(&cut, place->left)) {
+        if (way->side == CP_LOOP_PARTS && has_copper(&cut, fmin(place->left, CP_LOOP_REACH_MM))) {
             around->covered = true;
         }
         around->space.left = fmin(around->space.left, next_copper(&cut, place->left, true));
@@ -78,11 +77,11 @@ static bool look_beside(CpMeasure *m, const CpLoopWay *way, const CpLoopPlace *p
     return true;
 }
 
-/* One of the nets has copper on a layer, near enough to the place for its height. */
+/* One of the nets has copper on a layer, up to the largest distance that this file looks at. The
+ * layer then counts as a complete plane. This makes the bound only smaller, because more copper
+ * never makes the inductance larger. Without this copper, no wall is nearer than that distance. */
 static bool layer_has_copper(CpMeasure *m, const CpLoopPlace *place, uint32_t layer, bool *found)
 {
-    const double high = (double)cp_measure_stack_between(&m->stack, place->layer, layer) * NM;
-    const double reach = (place->left + place->right) / 2.0 + 3.0 * high;
     *found = false;
     for (uint32_t i = 0U; i < 2U; ++i) {
         CpMeasureLoopCut cut;
@@ -90,7 +89,7 @@ static bool layer_has_copper(CpMeasure *m, const CpLoopPlace *place, uint32_t la
         if (mesh == NULL || !cp_measure_loop_cut(m, mesh, place, &cut)) {
             return false;
         }
-        *found = (bool)(*found || has_copper(&cut, reach));
+        *found = (bool)(*found || has_copper(&cut, CP_LOOP_REACH_MM));
     }
     return true;
 }
@@ -212,22 +211,34 @@ static bool add_place(CpMeasure *m, CpMeasureLoopSum *sum, const CpLoopWay *way,
 
 /* The first layer where the current of a hole can go to other copper, on the way from one layer
  * to another one. An inner layer without a second hole in its copper has no current. */
-static uint32_t next_layer(const CpGeomNet *net, CpBoardPoint at, uint32_t from, uint32_t to)
+static uint32_t next_layer(const CpMeasureLoop *loop, const CpGeomNet *net,
+                           const CpGeomStop *start, uint32_t to)
 {
+    const uint32_t from = start->layer;
     const uint32_t steps = to > from ? to - from : from - to;
     for (uint32_t i = 1U; i < steps; ++i) {
-        const CpGeomStop stop = {at, to > from ? from + i : from - i};
-        if (!cp_measure_loop_one_link(net, &stop)) {
+        const CpGeomStop stop = {start->at, to > from ? from + i : from - i};
+        if (!cp_measure_loop_one_link(loop, net, &stop)) {
             return stop.layer;
         }
     }
     return to;
 }
 
+/* The distance to the edge of the area in mm. Farther away, the copper is not known. */
+static double to_edge(const CpMeasureLoop *loop, CpBoardPoint at)
+{
+    const double x = fmin((double)at.x - (double)loop->area.min.x,
+                          (double)loop->area.max.x - (double)at.x);
+    const double y = fmin((double)at.y - (double)loop->area.min.y,
+                          (double)loop->area.max.y - (double)at.y);
+    return loop->cut ? fmax(0.0, fmin(x, y) * NM) : INFINITY;
+}
+
 /* Half of the distance from a hole to the nearest other hole of both nets, in mm. */
 static double half_way(CpMeasure *m, CpBoardPoint at)
 {
-    double least = 2.0 * CP_LOOP_REACH_MM;
+    double least = fmin(2.0 * CP_LOOP_REACH_MM, to_edge(&m->loop, at));
     for (uint32_t i = 0U; i < 2U; ++i) {
         const CpGeomNet *net = cp_measure_loop_net(m, (CpLoopSide)i);
         for (uint32_t k = 0U; net != NULL && k < net->link_count; ++k) {
@@ -247,10 +258,10 @@ static double around_via(CpMeasure *m, const CpLoopWay *way, const CpLoopPiece *
     const CpGeomStop stop = {cp_measure_loop_point(&m->loop, piece->from[0], piece->from[1]),
                              from};
     const CpGeomNet *net = cp_measure_loop_net(m, way->side);
-    if (net == NULL || !cp_measure_loop_one_link(net, &stop)) {
+    if (net == NULL || !cp_measure_loop_one_link(&m->loop, net, &stop)) {
         return 0.0;
     }
-    const uint32_t to = next_layer(net, stop.at, from, back ? piece->first : piece->last);
+    const uint32_t to = next_layer(&m->loop, net, &stop, back ? piece->first : piece->last);
     const double ratio = half_way(m, stop.at) / (piece->radius + COAT);
     double high = 0.0;
     for (uint32_t i = from < to ? from : to; i < (from < to ? to : from); ++i) {

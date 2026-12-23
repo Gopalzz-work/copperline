@@ -41,14 +41,31 @@ static double beside(double length, double distance)
                    - sqrt(length * length + distance * distance) + distance);
 }
 
-/* The field of one piece at a point, integrated along the piece. soft is the square of a small
- * distance that takes the place of the width of both pieces. */
+/* The field of one piece at a point, integrated along the piece, is the logarithm of this number.
+ * soft is the square of a small distance that takes the place of the width of both pieces. */
 static double field_at(const CpLoopWire *wire, double length, CpLoopPoint at, double soft)
 {
     const CpLoopPoint first = minus(at, wire->from);
     const CpLoopPoint second = minus(at, wire->to);
     const double sum = sqrt(dot(first, first) + soft) + sqrt(dot(second, second) + soft);
-    return log((sum + length) / (sum - length));
+    return (sum + length) / (sum - length);
+}
+
+/* The point at a part of the length of a piece. */
+static CpLoopPoint point_of(const CpLoopWire *wire, double part)
+{
+    const CpLoopPoint along = minus(wire->to, wire->from);
+    const CpLoopPoint point = {wire->from.x + part * along.x, wire->from.y + part * along.y,
+                               wire->from.z + part * along.z};
+    return point;
+}
+
+/* The distance between the two pieces is more than about three times their length. */
+static bool is_far(const CpLoopWire *one, const CpLoopWire *two, double lengths)
+{
+    enum { TIMES = 4 };
+    const CpLoopPoint apart = minus(point_of(one, 0.5), point_of(two, 0.5));
+    return (bool)(dot(apart, apart) > (double)TIMES * (double)TIMES * lengths * lengths / 4.0);
 }
 
 /* The square of the distance that takes the place of the widths of two pieces.
@@ -70,14 +87,16 @@ static double soft_of(const CpLoopWire *one, const CpLoopWire *two)
         + high * (sqrt(high * high + 4.0 * large * large) - high) / 2.0;
 }
 
-/* The energy between two pieces. The numeric integral has eight places along the second piece.
- * soft is that of field_at. */
+/* The energy between two pieces. The numeric integral has eight places along the second piece, or
+ * two if it is far away: the error is then below 1/10000 of the result. soft is that of
+ * field_at. */
 static double between(const CpLoopWire *one, const CpLoopWire *two, double soft)
 {
-    static const double places[POINTS] = {
-        0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363};
-    static const double weights[POINTS] = {
-        0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763};
+    static const double places[POINTS + 1] = {
+        0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363,
+        0.5773502691896257};
+    static const double weights[POINTS + 1] = {
+        0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763, 1.0};
     const CpLoopPoint first = minus(one->to, one->from);
     const CpLoopPoint second = minus(two->to, two->from);
     const double length = length_of(one);
@@ -86,12 +105,11 @@ static double between(const CpLoopWire *one, const CpLoopWire *two, double soft)
     if (fabs(turn) < 1e-9 * length) {
         return 0.0;
     }
-    for (int i = 0; i < 2 * (int)POINTS; ++i) {
-        const double side = i % 2 == 0 ? places[i / 2] : -places[i / 2];
-        const double part = (1.0 + side) / 2.0;
-        const CpLoopPoint at = {two->from.x + part * second.x, two->from.y + part * second.y,
-                                two->from.z + part * second.z};
-        sum += weights[i / 2] / 2.0 * field_at(one, length, at, soft);
+    const bool far = is_far(one, two, length + length_of(two));
+    for (int i = far ? (int)POINTS : 0; i < (far ? (int)POINTS + 1 : (int)POINTS); ++i) {
+        const double low = field_at(one, length, point_of(two, (1.0 - places[i]) / 2.0), soft);
+        const double high = field_at(one, length, point_of(two, (1.0 + places[i]) / 2.0), soft);
+        sum += weights[i] / 2.0 * log(low * high);
     }
     return UNIT / 2.0 * turn / length * sum;
 }
@@ -180,6 +198,21 @@ double cp_loop_slot(const CpLoopSlot *slot)
     const double turn = half * half - 2.0 * (x * x - up);
     const double edges = sqrt(fmax(0.0, middle * middle + half * half * turn));
     const double more = edges * (1.0 + turn / (edges + middle)) / (2.0 * up);
+    return more > 1.0 ? UNIT / 2.0 * log(more) : 0.0;
+}
+
+/* A strip of copper has a similar map on a circle. It depends only on the distances from the line
+ * to the two edges of the strip. */
+double cp_loop_neck(const CpLoopSlot *neck)
+{
+    const double width = neck->right - neck->left;
+    const double one = hypot(neck->left, neck->height);
+    const double two = hypot(neck->right, neck->height);
+    if (width <= 0.0) {
+        return INFINITY;
+    }
+    const double part = width * neck->height;
+    const double more = ((one + two) * (one + two) - width * width) * one * two / (part * part);
     return more > 1.0 ? UNIT / 2.0 * log(more) : 0.0;
 }
 

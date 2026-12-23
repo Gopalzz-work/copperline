@@ -11,6 +11,8 @@
 static const double NM = 1e-6;
 /* A smaller piece of copper is no mirror: 25 mm2 in square nanometres. */
 static const int64_t PLANE_AREA = 25000000000000;
+/* A via that is farther from a pad does not count for the area of a loop. */
+static const double NEAREST = 5000000.0;
 
 static CpBoardRef pad_ref(uint32_t pad)
 {
@@ -81,6 +83,21 @@ static uint32_t read_ports(CpMeasure *m, const End *end, CpGeomPort *ports)
                                (uint32_t)CP_GEOM_MAX_LAYERS, &count) == CP_GEOM_OK ? count : 0U;
 }
 
+/* All of the last way is so far from the edge of the area that the copper beside it is known. A
+ * piece can be MORE beside the way, and the bounds look CP_LOOP_REACH_MM farther. */
+static bool is_known(CpMeasure *m, uint32_t stop_count)
+{
+    enum { MORE = 1600000 };
+    const CpBoardBox inner = cp_measure_larger_box(
+        m->loop.area, -(int64_t)MORE - (int64_t)llround(CP_LOOP_REACH_MM / NM));
+    bool known = true;
+    for (uint32_t i = 0U; m->loop.cut && known && i < stop_count; ++i) {
+        known = cp_measure_box_has(inner, m->stops[i].at);
+    }
+    m->loop.outside = (bool)(m->loop.outside || !known);
+    return known;
+}
+
 /* Add the shortest way between two ends. Return false without one. */
 static bool add_path(CpMeasure *m, CpLoopWay *way, const End *from, const End *to)
 {
@@ -97,6 +114,9 @@ static bool add_path(CpMeasure *m, CpLoopWay *way, const End *from, const End *t
     }
     if (status != CP_GEOM_OK) {
         cp_measure_geom_failed(m, status);
+        return false;
+    }
+    if (!is_known(m, path.stop_count)) {
         return false;
     }
     const CpGeomStop first = {m->stops[0].at, from->stop.layer};
@@ -158,7 +178,33 @@ static uint32_t nearest_link(const CpGeomNet *net, const End *pad, uint32_t laye
     return best;
 }
 
-/* Add the way through the nearest holes to a plane, and straight in the plane. */
+/* Add the shortest way between two holes in the copper of one layer. Return false without one. */
+static bool add_in_plane(CpMeasure *m, CpLoopWay *way, const CpGeomStop stops[2],
+                         const CpMeasureLoopEnds *ends)
+{
+    const CpGeomNet *net = cp_measure_loop_net(m, way->side);
+    CpGeomNet plane;
+    CpGeomPath path = {.stops = m->stops, .stop_capacity = (uint32_t)CP_MEASURE_STOPS};
+    const CpGeomPort ports[2] = {{stops[0].at, 0U, 0}, {stops[1].at, 0U, 0}};
+    const CpGeomEnds both = {&ports[0], 1U, &ports[1], 1U};
+    if (net == NULL || cp_geom_net_layer(net, stops[0].layer, &plane) != CP_GEOM_OK) {
+        return false;
+    }
+    const CpGeomStatus status = cp_geom_path(&plane, &both, &path);
+    if (status != CP_GEOM_OK) {
+        if (status != CP_GEOM_OFF_COPPER && status != CP_GEOM_NOT_CONNECTED) {
+            cp_measure_geom_failed(m, status);
+        }
+        return false;
+    }
+    for (uint32_t i = 0U; i < path.stop_count; ++i) {
+        m->stops[i].layer = stops[0].layer;
+    }
+    return (bool)(is_known(m, path.stop_count)
+                  && cp_measure_loop_add(m, way, ends, path.stop_count));
+}
+
+/* Add the way through the nearest holes to a plane, and in the plane. */
 static bool add_plane_way(CpMeasure *m, CpLoopWay *way, const End ends[2], uint32_t layer)
 {
     const CpGeomNet *net = cp_measure_loop_net(m, way->side);
@@ -177,13 +223,9 @@ static bool add_plane_way(CpMeasure *m, CpLoopWay *way, const End ends[2], uint3
     const End back = {CP_BOARD_NONE, {net->links[second].at, ends[1].stop.layer}, 2.0 * two};
     const CpGeomStop stops[2] = {{out.stop.at, layer}, {back.stop.at, layer}};
     const CpMeasureLoopEnds flat = {{false, false}, {2.0 * one, 2.0 * two}};
-    if (!add_path(m, way, &ends[0], &out)
-        || !cp_measure_loop_via(&m->loop, way, &out.stop, layer, one)) {
-        return false;
-    }
-    m->stops[0] = stops[0];
-    m->stops[1] = stops[1];
-    return (bool)(cp_measure_loop_add(m, way, &flat, 2U)
+    return (bool)(add_path(m, way, &ends[0], &out)
+                  && cp_measure_loop_via(&m->loop, way, &out.stop, layer, one)
+                  && add_in_plane(m, way, stops, &flat)
                   && cp_measure_loop_via(&m->loop, way, &stops[1], back.stop.layer, two)
                   && add_path(m, way, &back, &ends[1]));
 }
@@ -245,14 +287,77 @@ static bool make_parts(CpMeasure *m, const End supply[2], const End ground[2])
                                           fmin(ground[1].width, supply[0].width)));
 }
 
+/* Read all copper of both nets. */
+static bool read_all(CpMeasure *m)
+{
+    const uint32_t *nets = m->loop.nets;
+    m->loop.trials[0] = nets[0];
+    m->loop.trials[1] = nets[1];
+    if (m->fix.count > 0U) {
+        /* The second trial needs its net in the store: no other check has read it perhaps. */
+        return (bool)(cp_measure_net(m, nets[1]) != NULL && cp_measure_trial(m, nets[0]) != NULL
+                      && cp_measure_trial_more(m, nets[1]) != NULL);
+    }
+    return (bool)(cp_measure_net(m, nets[0]) != NULL && cp_measure_net(m, nets[1]) != NULL);
+}
+
+/* The box of a pad and of the via that is the nearest to it. The current goes to a plane there. */
+static CpBoardBox box_of_pad(const CpMeasure *m, uint32_t number)
+{
+    const CpBoardPad *pad = &m->index->pads[number];
+    const uint32_t count = m->index->nets[pad->net].via_count + m->fix.count;
+    CpBoardBox nearest = pad->box;
+    double least = NEAREST;
+    for (uint32_t i = 0U; i < count; ++i) {
+        CpBoardPoint at = {0, 0};
+        if (!cp_measure_trial_via(m, pad->net, &at, i)) {
+            continue;
+        }
+        const CpBoardBox via = {at, at};
+        const double gap = cp_measure_box_gap(pad->box, via);
+        if (gap < least) {
+            least = gap;
+            nearest = via;
+        }
+    }
+    return cp_measure_both_boxes(pad->box, nearest);
+}
+
+bool cp_measure_loop_read(CpMeasure *m, const CpMeasureLoopPads *pads, uint32_t attempt)
+{
+    enum { AROUND = 5500000 };
+    cp_measure_trial_end(m);
+    m->loop.outside = false;
+    m->loop.full = false;
+    m->loop.nets[CP_LOOP_SUPPLY] = m->index->pads[pads->capacitor[CP_LOOP_SUPPLY]].net;
+    m->loop.nets[CP_LOOP_GROUND] = m->index->pads[pads->capacitor[CP_LOOP_GROUND]].net;
+    m->loop.cut = (bool)(attempt + 1U < (uint32_t)CP_LOOP_TRIES);
+    if (!m->loop.cut) {
+        return (bool)(attempt < (uint32_t)CP_LOOP_TRIES && read_all(m));
+    }
+    if (!cp_measure_trial_start(m)) {
+        return false;
+    }
+    const CpBoardBox supply = cp_measure_both_boxes(box_of_pad(m, pads->capacitor[0]),
+                                                    box_of_pad(m, pads->chip[0]));
+    const CpBoardBox ground = cp_measure_both_boxes(box_of_pad(m, pads->capacitor[1]),
+                                                    box_of_pad(m, pads->chip[1]));
+    m->loop.area = cp_measure_larger_box(cp_measure_both_boxes(supply, ground),
+                                         (int64_t)AROUND * ((int64_t)attempt + 1));
+    m->loop.trials[0] = m->loop.nets[0];
+    m->loop.trials[1] = m->loop.nets[1];
+    for (uint32_t i = 0U; i < 2U; ++i) {
+        cp_measure_reads_copper(m, m->loop.nets[i], cp_measure_layer_set(cp_measure_all_layers(m)),
+                                &m->loop.area);
+    }
+    return cp_measure_trial_area(m, m->loop.nets, &m->loop.area);
+}
+
 bool cp_measure_loop_bounds(CpMeasure *m, const CpMeasureLoopPads *pads, CpMeasureLoopSum *best)
 {
     End supply[2];
     End ground[2];
     m->loop.origin = m->index->pads[pads->capacitor[CP_LOOP_SUPPLY]].position;
-    m->loop.nets[CP_LOOP_SUPPLY] = m->index->pads[pads->capacitor[CP_LOOP_SUPPLY]].net;
-    m->loop.nets[CP_LOOP_GROUND] = m->index->pads[pads->capacitor[CP_LOOP_GROUND]].net;
-    m->loop.full = false;
     best->most = INFINITY;
     if (!find_planes(m) || !pad_end(m, pads->capacitor[0], &supply[0])
         || !pad_end(m, pads->chip[0], &supply[1]) || !pad_end(m, pads->chip[1], &ground[0])

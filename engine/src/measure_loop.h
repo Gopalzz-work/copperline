@@ -48,6 +48,8 @@ typedef struct {
     double height;
 } CpLoopSlot;
 double cp_loop_slot(const CpLoopSlot *slot);
+/* The same for a plane that has copper only from left to right. */
+double cp_loop_neck(const CpLoopSlot *neck);
 
 /* A lower bound for each mm of a trace that has all of the current. Other copper is not nearer
  * than the walls on the left and on the right, measured from the edges of the trace, and not
@@ -72,6 +74,8 @@ enum {
     CP_LOOP_WIRES = 3 * CP_LOOP_PIECES,
     CP_LOOP_WAYS = 5,
     CP_LOOP_OPENINGS = 32,
+    CP_LOOP_TRIANGLES = 1024,
+    CP_LOOP_SEEN = 2048, /* A power of two, above CP_LOOP_TRIANGLES. */
     CP_LOOP_REACH_MM = 3 /* The largest distance to each side of a way. */
 };
 
@@ -109,7 +113,8 @@ typedef struct {
 } CpLoopPlace;
 
 /* The current between two pads of one net, or in the two parts. mirrors has the layers for the
- * two values CpLoopPiece.more, or CP_BOARD_NONE. */
+ * two values CpLoopPiece.more, or CP_BOARD_NONE. copper is the piece of each mirror below the
+ * way, or 0 if there is only an opening. */
 typedef struct {
     bool found;
     CpLoopSide side;
@@ -118,6 +123,14 @@ typedef struct {
     CpLoopPlace places[CP_LOOP_PLACES];
     uint32_t place_count;
     uint32_t mirrors[2];
+    int32_t copper[2];
 } CpLoopWay;
+
+/* The triangles of one opening of a mirror. seen has the number + 1 of each of them. */
+typedef struct {
+    int32_t queue[CP_LOOP_TRIANGLES];
+    int32_t seen[CP_LOOP_SEEN];
+    uint32_t count;
+} CpLoopFlood;
 
 #endif

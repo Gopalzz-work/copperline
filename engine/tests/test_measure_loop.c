@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../src/measure_work.h"
+#include "test_measure_loop.h"
 
 /* The inductance of the loop of a decoupling capacitor. The numbers for the comparison come from
  * closed formulas and from separate calculations of the field without code of the engine:
@@ -288,17 +289,17 @@ static void test_layouts(void)
     static const Layout layouts[] = {
         {.edge = 22, .known = 2.128, .low = 1.397, .high = 2.171},
         {.edge = 22, .ground = 2, .known = 2.597, .low = 1.809, .high = 2.616},
-        {.edge = 22, .hole = 0.7974, .known = 2.309, .low = 1.397, .high = 2.465},
-        {.edge = 22, .hole = 0.7974, .across = 0.5, .known = 2.162, .low = 1.397, .high = 2.208},
+        {.edge = 22, .hole = 0.7974, .known = 2.309, .low = 1.397, .high = 2.454},
+        {.edge = 22, .hole = 0.7974, .across = 0.5, .known = 2.162, .low = 1.397, .high = 2.218},
         {.edge = 22, .hole = 0.7974, .across = 0.8, .known = 2.132, .low = 1.397, .high = 2.175},
-        {.edge = 22, .hole = 0.443, .known = 2.180, .low = 1.397, .high = 2.247},
-        {.edge = 31.6, .known = 2.337, .low = 1.397, .high = 2.524},
-        {.edge = 31.2, .known = 2.146, .low = 1.397, .high = 2.197},
+        {.edge = 22, .hole = 0.443, .known = 2.180, .low = 1.397, .high = 2.239},
+        {.edge = 31.6, .known = 2.337, .low = 1.397, .high = 2.649},
+        {.edge = 31.2, .known = 2.146, .low = 1.397, .high = 2.217},
         {.edge = 32.0, .known = 3.213, .low = 1.397, .high = 4.937},
         {.no_plane = true, .top = true, .known = 4.560, .low = 3.469, .high = 4.815},
         {.edge = 22, .top = true, .known = 1.979, .low = 1.199, .high = 2.171},
-        {.edge = 22, .supply = true, .cut = true, .known = 2.055, .low = 0.694, .high = 2.324},
-        {.edge = 22, .supply = true, .known = 1.431, .low = 0.372, .high = 2.181}};
+        {.edge = 22, .supply = true, .cut = true, .known = 2.055, .low = 0.694, .high = 2.339},
+        {.edge = 22, .supply = true, .known = 1.431, .low = 0.372, .high = 2.199}};
     static const char *const names[] = {
         "vias beside the pads", "a longer ground trace", "a hole below the trace",
         "a hole 0.5 mm beside it", "a hole 0.8 mm beside it", "a smaller hole",
@@ -446,7 +447,7 @@ static void test_shared_via(void)
         draw_other_use(kind);
         CHECK(mt_open(), "another use of the via");
         /* Both sides are necessary for this limit. */
-        const uint32_t item = loop_obligation(3800000);
+        const uint32_t item = loop_obligation(3900000);
         CHECK(mt_judge(item)->state == CP_OBL_FAIL, "thin traces fail");
         CHECK(mt_fix_move(item, "vc2", &to), "the via of the supply moves");
         CHECK(mt_fix_move(item, "vc1", &to) == own, "the ground via moves without other uses");
@@ -470,12 +471,123 @@ static void test_long_line(void)
     mt_add("(via (at 34.4 25.2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (locked yes)"
            " (net \"VDD\") (uuid vc2))\n");
     CHECK(mt_open(), "three tracks and a locked via");
-    const uint32_t item = loop_obligation(3800000);
+    const uint32_t item = loop_obligation(3900000);
     CHECK(mt_judge(item)->state == CP_OBL_FAIL, "thin traces fail");
     CHECK(!mt_fix_move(item, "vc1", &to) && !mt_fix_move(item, "vc2", &to), "both vias stay");
     CHECK(strstr(mt_fix(item), "\"type\":\"via\",\"net\":\"GND\"") != NULL
               && strstr(mt_fix(item), "\"type\":\"via\",\"net\":\"VDD\"") != NULL, "two new vias");
     check_fix(item, CP_OBL_PASS);
+}
+
+/* A zone area at the supply via vc2 or its track. */
+typedef struct {
+    const char *layer;
+    CpBoardBox area;
+    CpBoardPoint pad; /* A part that is only on this area. */
+    bool second;      /* The area has a second via. */
+    bool moves;       /* The fix can move vc2. */
+    const char *label;
+} Use;
+
+static CpBoardRef pad_of(const CpBoardIndex *index, const char *part_name, const char *name)
+{
+    const uint32_t footprint = cp_board_footprint_find(index, part_name, 0U);
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, cp_board_pad_find(index, footprint, name, 0U)};
+    return ref;
+}
+
+static bool deletes(uint32_t item, const char *name)
+{
+    char uuid[CP_OBL_UUID_CAP];
+    char edit[CP_OBL_UUID_CAP + 32];
+    mt_uuid(name, strlen(name), uuid);
+    (void)snprintf(edit, sizeof edit, "{\"edit\":\"delete\",\"uuid\":\"%s\"", uuid);
+    return (bool)(strstr(mt_fix(item), edit) != NULL);
+}
+
+static bool has_supply(uint32_t item)
+{
+    CpMeasure *m = mt_work(item);
+    CpMeasureWay way = {.found = false};
+    return (bool)(cp_measure_way(m, pad_of(m->index, "R9", "1"), pad_of(m->index, "C1", "2"), &way)
+                  && way.found);
+}
+
+/* An area of a zone that gets its net only through the via or its track keeps its connection. */
+static void test_zone_at_via(void)
+{
+    const Use uses[] = {
+        {"B.Cu", box(33.4, 23, 37, 26), {36000000, 24000000}, false, false, "on the bottom"},
+        {"B.Cu", box(33.4, 23, 39, 26), {36000000, 24000000}, true, true, "with a second via"},
+        {"B.Cu", box(33.4, 23, 37, 29), {36000000, 24000000}, false, true, "up to the new place"},
+        {"F.Cu", box(34.3, 25.8, 37, 27), {36000000, 26400000}, false, false, "at the track"},
+        {"In1.Cu", box(34.0, 24.8, 34.8, 25.6), {0, 0}, false, false, "in a hole of a plane"}};
+    CpBoardPoint to = {0, 0};
+    mt_board();
+    for (size_t i = 0U; i < sizeof uses / sizeof uses[0]; ++i) {
+        const Use *use = &uses[i];
+        mt_again();
+        draw_chip();
+        draw_capacitor(4.0, 0.15);
+        mt_plane("VDD", use->layer, use->area, NULL, 0U);
+        if (use->second) {
+            mt_via("vx", point(38, 25.4), "VDD");
+        }
+        if (use->pad.x > 0) {
+            mt_add("(footprint \"T:R\" (layer \"%s\") (uuid R9) (at %.6f %.6f)\n"
+                   "(property \"Reference\" \"R9\" (at 0 0) (layer \"F.SilkS\"))\n"
+                   "(pad \"1\" smd rect (at 0 0) (size 0.6 0.6) (layers \"%s\") (net \"VDD\")"
+                   " (uuid R9_1)))\n", use->layer, (double)use->pad.x / MM,
+                   (double)use->pad.y / MM, use->layer);
+        }
+        CHECK(mt_open(), use->label);
+        const uint32_t item = loop_obligation(3900000);
+        CHECK(mt_judge(item)->state == CP_OBL_FAIL, use->label);
+        CHECK(use->pad.x == 0 || has_supply(item), use->label);
+        CHECK(mt_fix_move(item, "vc2", &to) == use->moves, use->label);
+        CHECK((strstr(mt_fix(item), "\"type\":\"via\"") == NULL) == use->moves, use->label);
+        CHECK(deletes(item, "tc2") == use->moves, use->label);
+        check_fix(item, CP_OBL_PASS);
+        CHECK(use->pad.x == 0 || has_supply(item), use->label);
+    }
+}
+
+/* The fix moves no locked track, no via that is only on some layers, and no larger via. */
+static void test_other_vias(void)
+{
+    static const char *const ways[] = {
+        "(segment (start 34.4 29.2) (end 34.4 25.2) (width 0.15) (layer \"F.Cu\") (net \"VDD\")"
+        " (uuid tc2))\n(via (at 34.4 25.2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+        " (net \"VDD\") (uuid vc2))\n",
+        "(segment (start 34.4 29.2) (end 34.4 25.2) (width 0.15) (locked yes) (layer \"F.Cu\")"
+        " (net \"VDD\") (uuid tc2))\n(via (at 34.4 25.2) (size 0.6) (drill 0.3)"
+        " (layers \"F.Cu\" \"B.Cu\") (net \"VDD\") (uuid vc2))\n",
+        "(segment (start 34.4 29.2) (end 34.4 25.2) (width 0.15) (layer \"F.Cu\") (net \"VDD\")"
+        " (uuid tc2))\n(via blind (at 34.4 25.2) (size 0.6) (drill 0.3)"
+        " (layers \"F.Cu\" \"In2.Cu\") (net \"VDD\") (uuid vc2))\n",
+        "(segment (start 34.4 29.2) (end 34.4 25.2) (width 0.15) (layer \"F.Cu\") (net \"VDD\")"
+        " (uuid tc2))\n(via (at 34.4 25.2) (size 0.61) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+        " (net \"VDD\") (uuid vc2))\n"};
+    static const char *const labels[] = {"an own via", "a locked track", "a blind via",
+                                         "a larger via"};
+    CpBoardPoint to = {0, 0};
+    mt_board();
+    for (size_t i = 0U; i < sizeof ways / sizeof ways[0]; ++i) {
+        mt_again();
+        draw_chip();
+        mt_two_pads("C1", "100n", point(34.4, 30), 90, "GND", "VDD");
+        track("tc1", point(34.4, 30.8), point(34.4, 34.8), 0.15, "GND");
+        mt_via("vc1", point(34.4, 34.8), "GND");
+        mt_add("%s", ways[i]);
+        CHECK(mt_open(), labels[i]);
+        const uint32_t item = loop_obligation(3900000);
+        CHECK(mt_judge(item)->state == CP_OBL_FAIL, labels[i]);
+        CHECK(mt_fix_move(item, "vc2", &to) == (i == 0U), labels[i]);
+        CHECK(deletes(item, "tc2") == (i == 0U), labels[i]);
+        CHECK((strstr(mt_fix(item), "\"type\":\"via\",\"net\":\"VDD\"") != NULL) == (i != 0U),
+              labels[i]);
+        check_fix(item, CP_OBL_PASS);
+    }
 }
 
 /* No fix is better than one that does not help. */
@@ -1060,6 +1172,8 @@ void test_measure_loop(void)
     test_new_via();
     test_shared_via();
     test_long_line();
+    test_zone_at_via();
+    test_other_vias();
     test_no_fix();
     test_objects();
     test_copper();
@@ -1077,4 +1191,6 @@ void test_measure_loop(void)
     test_patch();
     test_other_shapes();
     test_large_parts();
+    test_loop_planes();
+    test_loop_areas();
 }

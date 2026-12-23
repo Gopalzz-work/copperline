@@ -6,6 +6,8 @@
 #include "board_index.h"
 #include "calc_field.h"
 #include "geom.h"
+#include "geom_board.h"
+#include "measure_stretch.h"
 
 /* The cross-sections of a trace for the calculation of its impedance. */
 
@@ -13,8 +15,10 @@ enum {
     CP_MEASURE_SECTIONS = 4096,
     CP_MEASURE_RAYS = 2 * CP_MEASURE_SECTIONS,
     CP_MEASURE_WALLS = 32768,
+    CP_MEASURE_WALL_POINTS = 16 * CP_MEASURE_WALLS,
     CP_MEASURE_FIELD_LINKS = 65536,
     CP_MEASURE_GROUPS = 64,
+    CP_MEASURE_JOINTS = 8 * CP_MEASURE_SECTIONS,
     CP_MEASURE_LINES = 1024 /* A power of two. */
 };
 
@@ -27,9 +31,11 @@ typedef enum {
     CP_MEASURE_SECTION_MODEL = 4     /* The calculator refuses it. */
 } CpMeasureSectionState;
 
-/* One cross-section. The sections of a track follow each other. at is the middle of the trace,
- * or of the two traces of a pair, and x and y are the direction across the trace. half is the
- * distance from at to the outer edge of the copper. A pair can have two widths.
+/* One cross-section. The sections of a track follow each other. own is the middle of the trace.
+ * at is the same, or the middle between the two traces of a pair, and x and y are the direction
+ * across the trace. reach is the distance from at to the outer edge of the copper on each side:
+ * number 1 is in the direction x and y. A pair can have two widths, and second is the net of its
+ * other trace, or CP_BOARD_NONE.
  *
  * lower is the nearest plane layer. close and far are for the other side of an inner trace: the
  * nearest layer with any copper there, and the nearest one with a complete plane. Each of them
@@ -44,10 +50,12 @@ typedef struct {
     uint32_t lower;
     uint32_t close;
     uint32_t far;
+    uint32_t second;
+    CpBoardPoint own;
     CpBoardPoint at;
     double x;
     double y;
-    double half;
+    double reach[2];
     double length; /* Of the part of the trace that it stands for. */
     double beside;
     double ground;
@@ -56,7 +64,6 @@ typedef struct {
     int32_t wide;
     int32_t gap; /* Of a pair, or 0. */
     bool bare;   /* The solder mask is open. */
-    bool pitch;  /* The pair has the pitch of two pads or vias here. */
     CpMeasureSectionState state;
 } CpMeasureSection;
 
@@ -77,19 +84,36 @@ typedef struct {
     uint32_t plane;
 } CpMeasureLevel;
 
-/* A pad, via, track or shape on one layer near the traces. straight has the bits 1 and 2 if
- * the start and the end of the track go to a pad or via of its net without a bend. */
+/* A pad, via, track or shape on one layer near the traces. */
 typedef struct {
     CpBoardBox box;
     CpBoardRef ref;
     uint32_t net;
     uint32_t layer;
-    uint32_t shape; /* In CpMeasure.others. */
-    unsigned straight;
+    uint32_t shape; /* In the shapes of the field. */
 } CpMeasureWall;
 
+/* The sections of one track, and where its ends are. ports has the pad or via at each end. */
+typedef struct {
+    uint32_t first;
+    uint32_t count;
+    CpMeasureStretch piece;
+    CpBoardBox box;
+    CpBoardRef ports[2];
+} CpMeasureRun;
+
+/* A section has two sides, and side 1 is in the direction x and y. The number of a side is two
+ * times that of the section, or one more. A joint is from one side to the side of a section on
+ * the next track. next is the next joint of the same side, or CP_BOARD_NONE. */
+typedef struct {
+    uint32_t to;
+    uint32_t next;
+} CpMeasureJoint;
+
 /* Cross-sections with the same layers and widths. smallest and largest have the bounds of the
- * smallest and of the largest impedance, and low and high are sections where they can be. */
+ * smallest and of the largest impedance. low and high are sections that limit them from the other
+ * side. lowest and highest are the sections with the copper that gives smallest[0] and
+ * largest[1]. */
 typedef struct {
     CpMeasureSection key; /* Its layers and widths are those of the group. */
     double beside_least;  /* The extremes of all sections. */
@@ -99,6 +123,8 @@ typedef struct {
     double edge_most;
     uint32_t low;
     uint32_t high;
+    uint32_t lowest;
+    uint32_t highest;
     double smallest[2];
     double largest[2];
 } CpMeasureGroup;
@@ -121,11 +147,22 @@ typedef struct {
     uint32_t own_count; /* The walls before this one belong to the traces. */
     CpGeomLink links[CP_MEASURE_FIELD_LINKS]; /* The vias of the net beside the traces. */
     CpMeasureWall walls[CP_MEASURE_WALLS];
+    /* The outlines of the walls. A list of their own, because the steps between the first and the
+     * last use of a wall look into the holes of the planes, and use the lists of CpMeasure. */
+    CpGeomShapes shapes;
+    CpGeomShape shape_store[CP_MEASURE_WALLS];
+    CpBoardPoint point_store[CP_MEASURE_WALL_POINTS];
+    bool text; /* The answer already names a text near the traces. */
     uint32_t group_count;
     CpMeasureGroup groups[CP_MEASURE_GROUPS];
-    /* Distances on the two sides of each section, and a copy of one list. */
+    /* Distances on the two sides of each section, and a copy of two lists. */
     double sides[4][CP_MEASURE_SECTIONS];
-    double saved[CP_MEASURE_SECTIONS];
+    double saved[2][CP_MEASURE_SECTIONS];
+    uint32_t run_count;
+    CpMeasureRun runs[CP_MEASURE_SECTIONS];
+    uint32_t joint_count;
+    uint32_t joint_of[2 * CP_MEASURE_SECTIONS]; /* The first joint of each side. */
+    CpMeasureJoint joints[CP_MEASURE_JOINTS];
     CpMeasureLine lines[CP_MEASURE_LINES]; /* A store for all obligations. */
     CpFieldWork work;
 } CpMeasureField;

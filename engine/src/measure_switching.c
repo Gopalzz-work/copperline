@@ -327,10 +327,21 @@ static bool find_position(CpMeasure *m, const Ring *ring, uint32_t i, Position *
                   && found.net != found.other && is_capacitor(m, found.part));
 }
 
+/* The part has other pins of the loop, so it cannot be at this position too. */
+static bool is_elsewhere(const CpMeasure *m, const Position *at, uint32_t part, const Ring *ring)
+{
+    bool found = false;
+    for (uint32_t i = 0U; i < ring->count; ++i) {
+        found = (bool)(found || (i != at->pin && i != after(ring, at->pin)
+                                 && part_of(m, first_pad(ring, i)) == part));
+    }
+    return found;
+}
+
 /* Put another capacitor into the loop, if it is in parallel and is fitted. */
 static bool exchange(CpMeasure *m, const Position *at, uint32_t part, Ring *ring)
 {
-    if (!is_capacitor(m, part) || !is_fitted(m, part)) {
+    if (!is_capacitor(m, part) || !is_fitted(m, part) || is_elsewhere(m, at, part, ring)) {
         return false;
     }
     const uint32_t first = m->index->footprints[part].first_pad;
@@ -499,6 +510,9 @@ static void place_ways(CpMeasure *m, const Ring *ring, const Loop *loop)
 {
     uint32_t done = 0U;
     uint32_t next = longest_way(ring, loop, done);
+    if (next == CP_BOARD_NONE) {
+        return;
+    }
     const CpMeasurePlace first = place_of(ring, loop, next);
     cp_measure_say(m, "Its longest way is ");
     cp_measure_say_mm(m, (int64_t)(loop->pieces[next].length + 0.5));

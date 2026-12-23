@@ -16,12 +16,9 @@ enum {
 static const double NM = 1e-6;
 static const double UNIT = 0.2; /* The magnetic constant divided by 2 pi, in nH for each mm. */
 /* The errors of the model, from the comparison in docs/layout-measurements.md: for pieces
- * above a plane, for vias between two planes, and for openings. */
+ * above a plane, and for vias between two planes. measure_loop_slot.c has that for openings. */
 static const double CORE_MORE = 1.05;
 static const double MIDDLE_MORE = 1.15;
-static const double SLOT_MORE = 1.3;
-static const double SLOT_STEP = 0.25;
-static const double SLOT_END = 1.5;
 
 /* ---- Pieces above a mirror ----------------------------------------------------------------- */
 
@@ -130,74 +127,13 @@ static void add_region(CpMeasure *m, const CpMeasureLoopSum *sum, const Region *
 
 /* ---- Openings of a mirror --------------------------------------------------------------- */
 
-/* What the openings of a mirror add at one place, for each mm. half is half of the width of
- * the largest opening. */
-typedef struct {
-    double more;
-    double half;
-} Slots;
-
-/* Return false if the plane is not there. */
-static bool read_slots(CpMeasure *m, const CpGeomMesh *mesh, const CpLoopPlace *place,
-                       double height, Slots *slots)
-{
-    const double far = 4.0 * CP_LOOP_REACH_MM;
-    CpMeasureLoopCut cut;
-    const Slots none = {0.0, 0.0};
-    *slots = none;
-    if (!cp_measure_loop_cut(m, mesh, place, &cut)) {
-        return false;
-    }
-    for (uint32_t i = 0U; i < cut.count; ++i) {
-        const bool left = (bool)(cut.from[i] > CP_LOOP_REACH_MM - 1e-3);
-        const bool right = (bool)(cut.to[i] < 1e-3 - CP_LOOP_REACH_MM);
-        /* An opening that goes to the end of the line is possibly longer. If it goes to both
-         * ends, the current cannot go below the way at all. */
-        const CpLoopSlot slot = {right ? -far : cut.to[i], left ? far : cut.from[i], height};
-        if (left && right) {
-            return false;
-        }
-        slots->more += cp_loop_slot(&slot);
-        slots->half = fmax(slots->half, (slot.right - slot.left) / 2.0);
-    }
-    return true;
-}
-
-/* Calculate the value more of one piece for one mirror. The current in the plane also goes
- * around both ends of an opening, and this is similar to a longer opening. last has the
- * opening at the end of the piece before. */
-static bool read_more(CpMeasure *m, const CpGeomMesh *mesh, CpLoopPiece *piece, double height,
-                      Slots *last, double *more)
-{
-    const double x = piece->to[0] - piece->from[0];
-    const double y = piece->to[1] - piece->from[1];
-    const double length = hypot(x, y);
-    const int count = (int)fmin(200.0, ceil(length / SLOT_STEP));
-    double sum = 0.0;
-    for (int i = 0; i < count; ++i) {
-        const double part = ((double)i + 0.5) / (double)count;
-        const CpLoopPlace place = {.at = {piece->from[0] + part * x, piece->from[1] + part * y},
-                                   .along = {x / length, y / length}};
-        Slots slots;
-        if (!read_slots(m, mesh, &place, height, &slots)) {
-            return false;
-        }
-        const double change = last->half >= 0.0 ? fabs(slots.more - last->more) : 0.0;
-        sum += slots.more * length / (double)count
-            + 0.6 * change * fmin(SLOT_END, fmax(slots.half, last->half));
-        *last = slots;
-    }
-    *more = SLOT_MORE * sum;
-    return true;
-}
-
 /* Calculate the values more of a way for one mirror. */
 static bool read_way(CpMeasure *m, CpLoopWay *way, uint32_t mirror, int place)
 {
     const CpLoopSide side = (m->loop.planes[CP_LOOP_GROUND] & (1U << mirror)) != 0U
         ? CP_LOOP_GROUND : CP_LOOP_SUPPLY;
     const CpGeomMesh *mesh = cp_measure_loop_mesh(cp_measure_loop_net(m, side), mirror);
-    Slots last = {0.0, -1.0};
+    CpMeasureLoopMirror state = {mesh, 0.0, 0.0, -1.0, 0};
     if (mesh == NULL) {
         return false;
     }
@@ -205,26 +141,34 @@ static bool read_way(CpMeasure *m, CpLoopWay *way, uint32_t mirror, int place)
     for (uint32_t i = 0U; i < way->count; ++i) {
         CpLoopPiece *piece = &way->pieces[i];
         const Region region = {mirror, (bool)(piece->first > mirror)};
-        const double height = height_of(m, &region, piece->first);
+        state.height = height_of(m, &region, piece->first);
         piece->more[place] = 0.0;
-        if (piece->width > 0.0 && height > 0.0
-            && !read_more(m, mesh, piece, height, &last, &piece->more[place])) {
+        if (piece->width > 0.0 && state.height > 0.0
+            && !cp_measure_loop_more(m, &state, piece, &piece->more[place])) {
             return false;
         }
     }
     way->mirrors[place] = mirror;
+    way->copper[place] = state.copper;
     return true;
 }
 
-/* Add what the openings of a mirror add on one side of it. */
+/* Add what the openings of a mirror add on one side of it. All ways must be above one piece of the
+ * mirror. */
 static bool add_more(CpMeasure *m, const CpMeasureLoopSum *sum, const Region *region, int place,
                      double shares[3])
 {
+    int32_t copper = 0;
     for (uint32_t i = 0U; i < 3U; ++i) {
         if (sum->ways[i]->mirrors[place] != region->mirror
             && !read_way(m, sum->ways[i], region->mirror, place)) {
             return false;
         }
+        const int32_t own = sum->ways[i]->copper[place];
+        if (own > 0 && copper > 0 && own != copper) {
+            return false;
+        }
+        copper = own > 0 ? own : copper;
         for (uint32_t k = 0U; k < sum->ways[i]->count; ++k) {
             const CpLoopPiece *piece = &sum->ways[i]->pieces[k];
             shares[i] += piece->width > 0.0 && is_in(region, piece->first)
@@ -315,11 +259,13 @@ static uint32_t find_mirrors(const CpMeasure *m, const CpMeasureLoopSum *sum)
     return mirrors;
 }
 
-/* A calculation with the mirrors from the first to the last one. Both can be the same. */
+/* A calculation with the mirrors from the first to the last one. Both can be the same. places has
+ * where each way keeps the values for them, so that the next calculation can use them again. */
 typedef struct {
     uint32_t mirrors;
     uint32_t first;
     uint32_t last;
+    int places[2];
 } Mode;
 
 /* The layer is between the first and the last mirror, and is no mirror. */
@@ -355,8 +301,8 @@ static bool with_mirrors(CpMeasure *m, const CpMeasureLoopSum *sum, const Mode *
     }
     add_region(m, sum, &above, shares);
     add_region(m, sum, &below, shares);
-    if (!add_more(m, sum, &above, 0, shares)
-        || !add_more(m, sum, &below, mode->first == mode->last ? 0 : 1, shares)) {
+    if (!add_more(m, sum, &above, mode->places[0], shares)
+        || !add_more(m, sum, &below, mode->places[1], shares)) {
         return false;
     }
     for (uint32_t i = mode->first + 1U; i <= mode->last; ++i) {
@@ -398,8 +344,8 @@ bool cp_measure_loop_most(CpMeasure *m, CpMeasureLoopSum *sum)
     while (mirrors != 0U && (mirrors & (1U << last)) == 0U) {
         last--;
     }
-    const Mode modes[3] = {{mirrors, first, last}, {mirrors, first, first},
-                           {mirrors, last, last}};
+    const Mode modes[3] = {{mirrors, first, last, {0, first == last ? 0 : 1}},
+                           {mirrors, first, first, {0, 0}}, {mirrors, last, last, {1, 1}}};
     for (uint32_t i = 0U; mirrors != 0U && i < (first == last ? 1U : 3U); ++i) {
         double shares[3] = {0.0, 0.0, 0.0};
         if (with_mirrors(m, sum, &modes[i], shares)) {

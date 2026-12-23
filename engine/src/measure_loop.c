@@ -138,6 +138,62 @@ static bool find_pads(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
     return true;
 }
 
+/* ---- A board without a stackup ------------------------------------------------------------- */
+
+/* Without a stackup in the board file, only the thickness of the board is known. Make the build
+ * with the thinnest or the thickest insulation at each place. In a board with two layers, the
+ * thickness of the copper and of the mask changes the height by not more than MORE. */
+static void use_heights(CpMeasureStack *stack, bool thick)
+{
+    enum { THIN = 50000, MORE = 100000, LEAST = 10000, COPPER_LOW = 17500, COPPER_HIGH = 70000 };
+    const int64_t sheets = stack->copper_count > 1U ? (int64_t)stack->copper_count - 1 : 1;
+    const int32_t copper = thick ? COPPER_LOW : COPPER_HIGH;
+    int64_t sum = 0;
+    for (uint32_t i = 1U; i < stack->copper_count; ++i) {
+        sum += cp_measure_stack_between(stack, i - 1U, i);
+    }
+    const int64_t even = sum / sheets + (int64_t)MORE;
+    const int64_t most = sum + (int64_t)MORE - (sheets - 1) * (int64_t)THIN;
+    const int64_t least = sheets > 1 ? (int64_t)THIN : sum - (int64_t)MORE;
+    const int64_t high = most > even ? most : even;
+    const int64_t low = least > (int64_t)LEAST ? least : (int64_t)LEAST;
+    for (uint32_t i = 0U; i < stack->copper_count; ++i) {
+        stack->copper[i] = copper;
+        stack->top[i] = (int64_t)i * ((thick ? high : low) + copper);
+    }
+}
+
+/* Calculate both bounds. If the heights are not known, the lower one is for the smallest and the
+ * upper one for the largest heights. */
+static bool read_bounds(CpMeasure *m, const CpMeasureLoopPads *pads, CpMeasureLoopSum *sum)
+{
+    if (m->stack.stated) {
+        return cp_measure_loop_bounds(m, pads, sum);
+    }
+    const CpMeasureStack stack = m->stack;
+    CpMeasureLoopSum low;
+    use_heights(&m->stack, false);
+    bool good = cp_measure_loop_bounds(m, pads, &low);
+    m->stack = stack;
+    use_heights(&m->stack, true);
+    good = (bool)(good && cp_measure_loop_bounds(m, pads, sum));
+    m->stack = stack;
+    sum->least = good ? low.least : 0.0;
+    return good;
+}
+
+/* The copper near the pads is enough for most loops. */
+static bool find_bounds(CpMeasure *m, const CpMeasureLoopPads *pads, CpMeasureLoopSum *sum)
+{
+    bool good = false;
+    for (uint32_t i = 0U; !good && i < (uint32_t)CP_LOOP_TRIES; ++i) {
+        good = (bool)(cp_measure_loop_read(m, pads, i) && read_bounds(m, pads, sum)
+                      && !m->loop.outside);
+    }
+    cp_measure_trial_end(m);
+    return good;
+}
+
 /* ---- The rule ---------------------------------------------------------------------------- */
 
 /* The worst loop, and the largest bounds of all loops. */
@@ -155,7 +211,10 @@ static bool measure_one(CpMeasure *m, const CpMeasureObject *pin, uint32_t part,
     if (!find_pads(m, pin, part, &pads)) {
         return false;
     }
-    if (!cp_measure_loop_bounds(m, &pads, &sum)) {
+    if (!find_bounds(m, &pads, &sum)) {
+        if (m->answer->value.incomplete) {
+            return false; /* The note has the reason. The loop itself can be complete. */
+        }
         cp_measure_say_object(m, pad_ref(pads.capacitor[0]));
         cp_measure_say(m, " and ");
         cp_measure_say_object(m, pad_ref(pads.chip[0]));
@@ -245,6 +304,10 @@ void cp_measure_loop(CpMeasure *m)
     cp_measure_say(m, " and ");
     say_henry(m, ceil((double)(range.low + range.error) / 1e4) / 100.0);
     cp_measure_say(m, ".");
+    if (!m->stack.stated) {
+        cp_measure_say(m, " The board file has no stackup, so these are the bounds for all "
+                          "possible heights of the copper layers.");
+    }
     say_largest(m, &pads, shares, large);
     for (int i = 0; i < 2; ++i) {
         const int side = i == 0 ? large : 1 - large;

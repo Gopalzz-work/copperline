@@ -149,6 +149,24 @@ static void test_parallel(void)
     CHECK(mt_note_has(best, "The loop is C5.1, U1.1"), "C5 is the best");
 }
 
+/* A loop of two capacitors in parallel. The search for the best capacitor must not put the first
+ * one also at the place of the second one: this loop has no way along copper. */
+static void test_two_capacitors(void)
+{
+    mt_board();
+    converter();
+    capacitor("C1", 40, "VIN", "GND", "");
+    capacitor("C2", 43, "VIN", "GND", "");
+    capacitor("C3", 46, "VIN", "GND", "");
+    traces(40);
+    CHECK(mt_open(), "three capacitors");
+    /* Two ways of 3 mm, and 4 mm from pad to pad in each capacitor. */
+    const uint32_t item = length_of("S:C1.1 S:C2.1 S:C2.2 S:C1.2", 20 * MM);
+    mt_expect(item, CP_OBL_PASS, 14 * MM, 2);
+    CHECK(mt_note_has(item, "The loop is C1.1, C2.1, C2.2, C1.2."), "both are in the loop");
+    mt_expect(layers_of("S:C1.1 S:C2.1 S:C2.2 S:C1.2", 1), CP_OBL_PASS, 1 * MM, 0);
+}
+
 /* VIN and GND have a second pad 4 mm farther from the capacitor. The nearer pads count, also if
  * the pin is the first one of the loop. */
 static void draw_two_pads(void)
@@ -489,6 +507,15 @@ static void test_plane_details(void)
     /* The opening is above the edge of the trace, but the steps are 0.2 mm. */
     mt_expect(item, CP_OBL_FAIL, 0, 40 * UM);
     CHECK(mt_judge(item)->measured.low <= mt_judge(item)->measured.error, "0 is in the range");
+    /* A slot with two vias of one net is an opening, also for a net that comes first in the
+     * file. */
+    const CpBoardBox slot = {{63200 * UM, 42500 * UM}, {65 * MM, 43500 * UM}};
+    mt_again();
+    below(&slot, NULL, false);
+    mt_via("V2", (CpBoardPoint){63700 * UM, 43 * MM}, "VIN");
+    mt_via("V3", (CpBoardPoint){64500 * UM, 43 * MM}, "VIN");
+    CHECK(mt_open(), "a slot with two vias");
+    mt_expect(item, CP_OBL_FAIL, 0, 40 * UM);
     const uint32_t unnamed = distance_of("S:=FB A:=SW A:L1", 5 * MM);
     CHECK(mt_judge(unnamed)->state == CP_OBL_NOT_CHECKED, "the plane is not named");
     CHECK(mt_note_has(unnamed, "Name the ground net"), "the note asks for it");
@@ -587,6 +614,7 @@ void test_measure_switching(void)
     test_loop();
     test_arc();
     test_parallel();
+    test_two_capacitors();
     test_two_pads();
     test_turned();
     test_gate();
