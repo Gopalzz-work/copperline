@@ -185,14 +185,16 @@ static uint64_t mix(uint64_t hash)
 }
 
 /* The order of the objects does not change the key. A UUID and each part of a
- * path have a fixed length, so the texts need no mark between them. */
+ * path have a fixed length, and a pin is shorter than one part of a path, so the
+ * texts need no mark between them. */
 static uint64_t draft_key(const CpOblDraft *draft)
 {
-    uint64_t key = (uint64_t)draft->rule;
+    uint64_t key = mix((uint64_t)draft->rule);
     if (draft->rule == CP_OBL_GENERAL_PERSON_CHECK) {
-        cp_hash_fnv1a_text(&key, draft->statement);
+        uint64_t hash = UINT64_C(14695981039346656037);
+        cp_hash_fnv1a_text(&hash, draft->statement);
+        key += mix(hash);
     }
-    key = mix(key);
     for (size_t i = 0U; i < draft->object_count; ++i) {
         const CpOblObject *object = &draft->objects[i];
         uint64_t hash = UINT64_C(14695981039346656037);
