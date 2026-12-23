@@ -103,29 +103,58 @@ static bool save_files(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
-/* The private directory must not be in a project, so this is before it exists. */
-static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
+/* Copperline does not use a relative directory for temporary files, but KiCad
+ * does, and it reads these three variables on each system. */
+static bool has_temporary(const char *root)
 {
-    const char *const projects[2] = {request->project, request->second};
-    char temporary[CP_PATH_CAP];
-    for (size_t i = 0U; i < 2U; ++i) {
+    static const char *const names[] = {"TMPDIR", "TMP", "TEMP"};
+    char value[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    if (cp_platform_temp_directory(path) && cp_guard_is_inside(root, path)) {
+        return true;
+    }
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (cp_platform_env_get(names[i], value, sizeof value) == CP_ENV_OK
+            && value[0] != '\0' && cp_platform_canonical(path, value)
+            && cp_guard_is_inside(root, path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_check_temporary(const char *root, CpError *error)
+{
+    if (has_temporary(root)) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "temporary_in_project",
+            "The directory for temporary files is in the project directory.",
+            "Set TMPDIR, TMP and TEMP to a directory outside the project.");
+        return false;
+    }
+    return true;
+}
+
+bool cp_check_open_kicad(CpCheck *c, const char *const projects[],
+                         size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
         if (projects[i] == NULL) {
             continue;
         }
         cp_context_init(c->context);
-        if (!cp_project_locate(c->context, projects[i], &c->error)) {
-            return false;
-        }
-        if (cp_platform_temp_directory(temporary)
-            && cp_guard_is_inside(c->context->root_dir, temporary)) {
-            cp_error_set(&c->error, CP_STATUS_INPUT, "invalid_input",
-                "temporary_in_project",
-                "The directory for temporary files is in the project directory.",
-                "Set TMPDIR, or TEMP and TMP on Windows, to a directory outside the project.");
+        if (!cp_project_locate(c->context, projects[i], &c->error)
+            || !cp_check_temporary(c->context->root_dir, &c->error)) {
             return false;
         }
     }
     return cp_kicad_open(&c->kicad, &c->error);
+}
+
+static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
+{
+    const char *const projects[2] = {request->project, request->second};
+    return cp_check_open_kicad(c, projects, 2U);
 }
 
 /* Check of a design */

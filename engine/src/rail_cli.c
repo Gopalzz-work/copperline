@@ -1,10 +1,9 @@
+#include "command_storage.h"
 #include "platform/platform.h"
 #include "rail.h"
 #include "text.h"
 
-/* The storage is too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpRailRun cli_run;
+static CpRailRun *const cli_run = &cp_command_storage.rail; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool path_valid(const char *path)
 {
@@ -36,10 +35,10 @@ static int write_help(FILE *out)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_zero_bytes(&cli_run.error, sizeof cli_run.error);
-    cp_error_set(&cli_run.error.error, CP_STATUS_INPUT, "invalid_input",
+    cp_zero_bytes(&cli_run->error, sizeof cli_run->error);
+    cp_error_set(&cli_run->error.error, CP_STATUS_INPUT, "invalid_input",
                  "usage", message, "Usage: copperline check rails <model.json>");
-    return cp_rail_report_write(&cli_run, out) ? (int)CP_STATUS_INPUT
+    return cp_rail_report_write(cli_run, out) ? (int)CP_STATUS_INPUT
                                                : (int)CP_STATUS_INTERNAL;
 }
 
@@ -62,7 +61,7 @@ int cp_rail_cli_run(int argc, char **argv, FILE *out)
     if (path == NULL) {
         return usage_error(out, "A rail model path is required.");
     }
-    CpStatus status = cp_rail_check_run(path, NULL, &cli_run);
-    return cp_rail_report_write(&cli_run, out) ? (int)status
+    CpStatus status = cp_rail_check_run(path, NULL, cli_run);
+    return cp_rail_report_write(cli_run, out) ? (int)status
                                                : (int)CP_STATUS_INTERNAL;
 }

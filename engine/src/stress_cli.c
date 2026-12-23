@@ -1,10 +1,10 @@
+#include "command_storage.h"
 #include "platform/platform.h"
 #include "stress.h"
 #include "text.h"
 
 /* The storage is too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpStressRun cli_run;
+static CpStressRun *const cli_run = &cp_command_storage.stress; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool path_valid(const char *path)
 {
@@ -38,10 +38,10 @@ static int write_help(FILE *out)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_zero_bytes(&cli_run.error, sizeof cli_run.error);
-    cp_error_set(&cli_run.error.error, CP_STATUS_INPUT, "invalid_input",
+    cp_zero_bytes(&cli_run->error, sizeof cli_run->error);
+    cp_error_set(&cli_run->error.error, CP_STATUS_INPUT, "invalid_input",
                  "usage", message, "Usage: copperline check stress <model.json>");
-    return cp_stress_report_write(&cli_run, out) ? (int)CP_STATUS_INPUT
+    return cp_stress_report_write(cli_run, out) ? (int)CP_STATUS_INPUT
                                                : (int)CP_STATUS_INTERNAL;
 }
 
@@ -64,7 +64,7 @@ int cp_stress_cli_run(int argc, char **argv, FILE *out)
     if (path == NULL) {
         return usage_error(out, "A stress model path is required.");
     }
-    CpStatus status = cp_stress_check_run(path, NULL, &cli_run);
-    return cp_stress_report_write(&cli_run, out) ? (int)status
+    CpStatus status = cp_stress_check_run(path, NULL, cli_run);
+    return cp_stress_report_write(cli_run, out) ? (int)status
                                                : (int)CP_STATUS_INTERNAL;
 }

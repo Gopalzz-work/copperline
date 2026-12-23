@@ -9,11 +9,13 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef COPPERLINE_PLATFORM_LINUX
+#include <sys/mman.h>
 #include <sys/resource.h>
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 #include "platform.h"
@@ -27,7 +29,14 @@ extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variab
 enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
-       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8 };
+       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
+       POSIX_FEED_MAX = 256, POSIX_COMPARE_MAX = 4096 };
+
+/* Linux gives a child its input in sealed memory. Each other system uses a
+ * pipe. The tests on Linux can also select the pipe. */
+#if !defined(COPPERLINE_PLATFORM_LINUX) || defined(COPPERLINE_TEST_FAULTS)
+#define POSIX_INPUT_PIPE 1
+#endif
 
 #ifdef COPPERLINE_TEST_FAULTS
 enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
@@ -41,9 +50,19 @@ static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-cons
 static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#ifdef COPPERLINE_PLATFORM_LINUX
+static bool cp_test_input_pipe; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void cp_test_use_input_pipe(bool use);
+
+void cp_test_use_input_pipe(bool use)
+{
+    cp_test_input_pipe = use;
+}
+#endif
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
@@ -193,7 +212,13 @@ void cp_test_reset_faults(void)
     cp_test_file_read_failures = 0U;
     cp_test_file_close_failures = 0U;
     cp_test_missed_group_kills = 0U;
+    cp_test_flush_failures = 0U;
     cp_test_failed_limits = 0U;
+}
+
+void cp_test_fail_next_flush(void)
+{
+    cp_test_flush_failures = 1U;
 }
 
 void cp_test_fail_next_file_read(void)
@@ -698,9 +723,9 @@ static bool dir_step(DIR *dir, char names[][CP_NAME_CAP], size_t max,
     return cp_name_scan_add(scan, entry->d_name, names, max);
 }
 
-CpScanStatus cp_platform_list_names(const char *directory,
-                                    char names[][CP_NAME_CAP], size_t max,
-                                    size_t *count)
+CpScanStatus cp_platform_list_matching(const char *directory, const char *suffix, // NOLINT(bugprone-easily-swappable-parameters)
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count)
 {
     if (count != NULL) {
         *count = 0U;
@@ -719,6 +744,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
     }
     CpNameScan scan;
     cp_name_scan_init(&scan);
+    scan.suffix = suffix;
     while (dir_step(dir, names, max, &scan)) {
         continue;
     }
@@ -733,6 +759,13 @@ CpScanStatus cp_platform_list_names(const char *directory,
         }
     }
     return status;
+}
+
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count)
+{
+    return cp_platform_list_matching(directory, NULL, names, max, count);
 }
 
 static bool fd_path_within(int fd, const char *root)
@@ -1457,6 +1490,128 @@ bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
     return errno == ENOENT;
 }
 
+/* Some file systems have no flush for a directory and report EINVAL. */
+static bool flush_descriptor(int fd, bool directory)
+{
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_flush_failures > 0U) {
+        cp_test_flush_failures--;
+        return false;
+    }
+#endif
+    for (unsigned i = 0U; i < (unsigned)POSIX_READ_EINTR_MAX; ++i) {
+#ifdef __APPLE__
+        /* fsync on macOS does not reach the storage device. */
+        if (!directory && fcntl(fd, F_FULLFSYNC) == 0) {
+            return true;
+        }
+#endif
+        if (fsync(fd) == 0) {
+            return true;
+        }
+        if (errno != EINTR) {
+            return (bool)(directory && errno == EINVAL);
+        }
+    }
+    return false;
+}
+
+bool cp_platform_file_flush(CpPlatformFile *file)
+{
+    return (bool)(file != NULL && file->fd >= 0
+                  && flush_descriptor(file->fd, false));
+}
+
+bool cp_platform_dir_flush(const CpDirRef *dir)
+{
+    return (bool)(dir != NULL && dir->fd >= 0
+                  && flush_descriptor(dir->fd, true));
+}
+
+bool cp_platform_file_move_at(const CpDirRef *from, const char *from_name,
+                              const CpDirRef *to, const char *to_name)
+{
+    if (to == NULL || to->fd < 0 || !posix_name_ok(to_name)
+        || cp_platform_entry_kind_at(from, from_name) != CP_ENTRY_FILE) {
+        return false;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_rename_unavailable) {
+        return false;
+    }
+#endif
+#if defined(COPPERLINE_PLATFORM_LINUX)
+    return (bool)(renameat2(from->fd, from_name, to->fd, to_name,
+                            RENAME_NOREPLACE) == 0);
+#elif defined(__APPLE__)
+    return (bool)(renameatx_np(from->fd, from_name, to->fd, to_name,
+                               RENAME_EXCL) == 0);
+#else
+    /* No atomic no-replace primitive on this POSIX target: fail closed. */
+    return false;
+#endif
+}
+
+static bool mode_copy(int from, int to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct stat info = {0};
+    return (bool)(from >= 0 && to >= 0 && fstat(from, &info) == 0
+        && fchmod(to, info.st_mode
+                  & (mode_t)(S_IRWXU | S_IRWXG | S_IRWXO)) == 0);
+}
+
+bool cp_platform_file_mode_copy(const CpPlatformFile *from, CpPlatformFile *to)
+{
+    return (bool)(from != NULL && to != NULL && mode_copy(from->fd, to->fd));
+}
+
+bool cp_platform_dir_mode_copy(const CpDirRef *from, const CpDirRef *to)
+{
+    return (bool)(from != NULL && to != NULL && mode_copy(from->fd, to->fd));
+}
+
+/* The superuser can write each file, so the mode bits count too. */
+bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name)
+{
+    struct stat info = {0};
+    return (bool)(parent != NULL && parent->fd >= 0 && posix_name_ok(name)
+        && fstatat(parent->fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0
+        && S_ISREG(info.st_mode)
+        && (info.st_mode & (mode_t)(S_IWUSR | S_IWGRP | S_IWOTH)) != 0U
+        && faccessat(parent->fd, name, W_OK, 0) == 0);
+}
+
+CpDirResult cp_platform_lock_at(const CpDirRef *dir, const char *name,
+                                CpPlatformFile *lock)
+{
+    if (dir == NULL || dir->fd < 0 || lock == NULL || !posix_name_ok(name)) {
+        return CP_DIR_ERROR;
+    }
+    const int fd = openat(dir->fd, name,
+        O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+    if (fd < 0) {
+        return CP_DIR_ERROR;
+    }
+    struct flock range = {0};
+    range.l_type = F_WRLCK;
+    range.l_whence = SEEK_SET;
+    if (fcntl(fd, F_SETLK, &range) == -1) {
+        const int reason = errno;
+        close_quiet(fd);
+        return reason == EACCES || reason == EAGAIN ? CP_DIR_EXISTS
+                                                    : CP_DIR_ERROR;
+    }
+    *lock = (CpPlatformFile){fd, NULL, false, {0}};
+    return CP_DIR_OK;
+}
+
+bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)
+{
+    return (bool)(parent != NULL && parent->fd >= 0 && posix_name_ok(name)
+                  && unlinkat(parent->fd, name, AT_REMOVEDIR) == 0);
+}
+
 bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity)
 {
     struct stat info = {0};
@@ -2040,6 +2195,39 @@ static bool limit_child(pid_t pid)
 #endif
 }
 
+/* The bytes that a pipe did not take yet. fd is -1 after the last one. */
+typedef struct {
+    int fd;
+    const char *bytes;
+    size_t left;
+} ChildFeed;
+
+/* input_fd is -1 for an empty input. feed is NULL if the input is complete
+ * before the child starts. With terminal, the child stays in the
+ * process group of this process, because only the group in the foreground can
+ * read from the terminal, and it writes its messages there. */
+typedef struct {
+    int input_fd;
+    int output_fd;
+    bool terminal;
+    ChildFeed *feed;
+} ChildFiles;
+
+static bool child_files(posix_spawn_file_actions_t *actions,
+                        const ChildFiles *files)
+{
+    const int input = files->input_fd < 0
+        ? posix_spawn_file_actions_addopen(actions, STDIN_FILENO, "/dev/null",
+                                           O_RDONLY, 0)
+        : posix_spawn_file_actions_adddup2(actions, files->input_fd,
+                                           STDIN_FILENO);
+    return (bool)(input == 0
+        && posix_spawn_file_actions_adddup2(actions, files->output_fd,
+                                            STDOUT_FILENO) == 0
+        && posix_spawn_file_actions_addopen(actions, STDERR_FILENO,
+            files->terminal ? "/dev/tty" : "/dev/null", O_WRONLY, 0) == 0);
+}
+
 /* Stop a child that must not run, and reap it. */
 static void drop_child(pid_t pid)
 {
@@ -2053,8 +2241,8 @@ static void drop_child(pid_t pid)
 }
 
 /* mask is the signal mask of the child. */
-static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
-                        pid_t *pid_out)
+static bool spawn_child(char *const *args, const ChildFiles *files,
+                        const sigset_t *mask, pid_t *pid_out)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
@@ -2062,16 +2250,14 @@ static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
         return false;
     }
     bool ready = posix_spawnattr_init(&attributes) == 0;
+    const short flags = files->terminal
+        ? (short)POSIX_SPAWN_SETSIGMASK
+        : (short)(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);
     bool ok = (bool)(ready
-        && posix_spawnattr_setflags(&attributes, (short)(
-            POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK)) == 0
+        && posix_spawnattr_setflags(&attributes, flags) == 0
         && posix_spawnattr_setsigmask(&attributes, mask) == 0
         && posix_spawnattr_setpgroup(&attributes, 0) == 0
-        && posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                            O_RDONLY, 0) == 0
-        && posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO) == 0
-        && posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null",
-                                            O_WRONLY, 0) == 0);
+        && child_files(&actions, files));
     pid_t pid = 0;
     int spawned = -1;
     if (ok) {
@@ -2421,6 +2607,24 @@ static bool settle_group(pid_t pid, int *status)
     return (bool)(ended == 1 && reap(pid, status) && wait_group_empty(pid));
 }
 
+/* Stop one child that shares the process group of this process. It first gets
+ * the time to restore the terminal. */
+static bool settle_single(pid_t pid, int *status)
+{
+    int ended = child_ended(pid);
+    if (ended == 0) {
+        (void)kill(pid, SIGTERM);
+    }
+    for (unsigned i = 0U; i < POSIX_SETTLE_MAX && ended == 0; ++i) {
+        cp_platform_sleep_ms(2U);
+        ended = child_ended(pid);
+    }
+    if (ended == 0) {
+        (void)kill(pid, SIGKILL);
+    }
+    return (bool)(ended >= 0 && reap(pid, status));
+}
+
 typedef struct {
     pid_t pid;
     unsigned timeout_ms;
@@ -2428,11 +2632,35 @@ typedef struct {
     int exit_code;
     int output_fd;
     size_t out_cap;
+    bool terminal;
+    ChildFeed *feed;
 } WaitState;
+
+/* Give the pipe as many bytes as it can take now. This process keeps the other
+ * end of the pipe open, so there is no signal when the child ends first. */
+static void feed_child(ChildFeed *feed)
+{
+    for (unsigned i = 0U; i < (unsigned)POSIX_FEED_MAX && feed != NULL
+                          && feed->fd >= 0; ++i) {
+        const ssize_t got = feed->left == 0U ? 0
+            : write(feed->fd, feed->bytes, feed->left);
+        if (got > 0) {
+            feed->bytes += got;
+            feed->left -= (size_t)got;
+        } else if (feed->left > 0U && errno == EAGAIN) {
+            return;
+        } else if (feed->left == 0U || errno != EINTR) {
+            /* The child finds the end of its input. */
+            close_quiet(feed->fd);
+            feed->fd = -1;
+        }
+    }
+}
 
 static int wait_tick(const WaitState *wait)
 {
     struct stat info = {0};
+    feed_child(wait->feed);
     if (fstat(wait->output_fd, &info) != 0 || !S_ISREG(info.st_mode)
         || info.st_size < 0) {
         return -1;
@@ -2485,7 +2713,8 @@ static CpSpawnResult wait_child(pid_t pid, WaitState *wait)
 {
     int status = 0;
     int outcome = wait_loop(wait);
-    if (!settle_group(pid, &status)) {
+    if (wait->terminal ? !settle_single(pid, &status)
+                       : !settle_group(pid, &status)) {
         return CP_SPAWN_FAILED;
     }
     switch (outcome) {
@@ -2539,53 +2768,372 @@ static bool copy_args(char storage[POSIX_MAX_ARGS][CP_PATH_CAP],
     return count > 0U;
 }
 
-CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
-    const char *project_root, const char *library_root,
-    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+/* What a caller asks for, and where the result goes. */
+typedef struct {
+    const char *const *argv;
+    unsigned timeout_ms;
+    char *out;
+    size_t out_cap;
+    size_t *out_len;
+    int *exit_code;
+} SpawnRequest;
+
+static bool request_ok(const SpawnRequest *r, unsigned longest_ms)
 {
-    if (argv == NULL || argv[0] == NULL || out == NULL || out_len == NULL
-        || exit_code == NULL || out_cap == 0U || timeout_ms < CP_MIN_TIMEOUT_MS
-        || timeout_ms > CP_MAX_TIMEOUT_MS || !cp_platform_is_absolute(argv[0])) {
-        return CP_SPAWN_FAILED;
+    if (r->argv == NULL || r->argv[0] == NULL || r->out == NULL
+        || r->out_len == NULL || r->exit_code == NULL || r->out_cap == 0U
+        || r->timeout_ms < CP_MIN_TIMEOUT_MS || r->timeout_ms > longest_ms
+        || !cp_platform_is_absolute(r->argv[0])) {
+        return false;
     }
-    out_len[0] = 0U;
-    out[0] = '\0';
-    exit_code[0] = 0;
+    r->out_len[0] = 0U;
+    r->out[0] = '\0';
+    r->exit_code[0] = 0;
+    return true;
+}
+
+/* Run the child to its end. This does not close the files. */
+static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
+{
     /* Too large for the stack. One child runs at a time. */
     static char storage[POSIX_MAX_ARGS][CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char *args[POSIX_MAX_ARGS + 1];
-    if (!copy_args(storage, args, argv)) {
-        return CP_SPAWN_FAILED;
-    }
-    int fd = create_capture_fd(project_root, library_root);
-    if (fd < 0) {
-        return CP_SPAWN_FAILED;
-    }
     pid_t pid = 0;
     EndGuard guard;
-    if (!guard_block(&guard)) {
-        close_quiet(fd);
+    cp_platform_process_add();
+    if (!copy_args(storage, args, r->argv) || !guard_block(&guard)) {
         return CP_SPAWN_FAILED;
     }
-    if (!spawn_child(args, fd, &guard.mask, &pid)) {
+    if (!spawn_child(args, files, &guard.mask, &pid)) {
         guard_release(&guard);
-        close_quiet(fd);
         return CP_SPAWN_FAILED;
     }
     guard_start(&guard);
-    WaitState wait = {pid, timeout_ms, 0U, 0, fd, out_cap};
+    WaitState wait = {pid, r->timeout_ms, 0U, 0, files->output_fd, r->out_cap,
+                      files->terminal, files->feed};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }
     CpSpawnResult result = wait_child(pid, &wait);
     guard_stop(&guard);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
-        CpSpawnResult read_res = read_capture(fd, out, out_cap, out_len);
+        CpSpawnResult read_res = read_capture(files->output_fd, r->out,
+                                              r->out_cap, r->out_len);
         if (read_res != CP_SPAWN_OK) {
             result = read_res;
         }
     }
-    close_quiet(fd);
-    *exit_code = wait.exit_code;
+    *r->exit_code = wait.exit_code;
     return result;
 }
+
+CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
+    const char *project_root, const char *library_root,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+        return CP_SPAWN_FAILED;
+    }
+    int fd = create_capture_fd(project_root, library_root);
+    if (fd < 0) {
+        return CP_SPAWN_FAILED;
+    }
+    const ChildFiles files = {-1, fd, false, NULL};
+    CpSpawnResult result = run_child(&request, &files);
+    close_quiet(fd);
+    return result;
+}
+
+/* Move the file away from the standard streams. No child gets it by accident. */
+static int private_fd(int fd)
+{
+    const int moved = fd < 0
+        ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    close_quiet(fd);
+    return moved;
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The file has exactly these bytes. */
+static bool same_content(int fd, const char *bytes, size_t length)
+{
+    char block[POSIX_COMPARE_MAX];
+    struct stat info = {0};
+    size_t at = 0U;
+    bool same = (bool)(fstat(fd, &info) == 0
+                       && (unsigned long long)info.st_size == length);
+    while (same && at < length) {
+        const size_t rest = length - at;
+        const size_t part = rest < sizeof block ? rest : sizeof block;
+        same = (bool)(pread(fd, block, part, (off_t)at) == (ssize_t)part
+                      && memcmp(block, &bytes[at], part) == 0);
+        at += part;
+    }
+    return same;
+}
+
+/* The kernel can have more seals on the file, for example F_SEAL_EXEC with the
+ * setting vm.memfd_noexec=1. */
+static bool has_seals(int fd, int seals) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int got = fcntl(fd, F_GET_SEALS);
+    return (bool)(got >= 0 && ((unsigned)got & (unsigned)seals)
+                              == (unsigned)seals);
+}
+
+/* A file in memory that has the bytes, at its start. Each program of this user
+ * can open it below /proc, also while this function runs. So nobody can change
+ * the file after the seal, and the function reads it again after the seal. */
+static int create_sealed_fd(const char *input, size_t length)
+{
+    const int seals = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
+    CpPlatformFile file = {-1, NULL, true, {0}};
+    file.fd = private_fd(memfd_create("copperline-input",
+                                      MFD_CLOEXEC | MFD_ALLOW_SEALING));
+    if (file.fd < 0) {
+        return -1;
+    }
+    bool good = (bool)(cp_platform_file_write(&file, input, length) == CP_FILE_OK
+                       && lseek(file.fd, 0, SEEK_SET) == 0);
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_INPUT_SEAL);
+#endif
+    good = (bool)(good && fcntl(file.fd, F_ADD_SEALS, seals) == 0
+                  && has_seals(file.fd, seals)
+                  && same_content(file.fd, input, length));
+    if (!good) {
+        close_quiet(file.fd);
+        return -1;
+    }
+    return file.fd;
+}
+#endif
+
+#ifdef POSIX_INPUT_PIPE
+/* A pipe has no name. feed gets the end that takes the bytes. */
+static int create_input_pipe(const char *input, size_t length, ChildFeed *feed)
+{
+    int ends[2] = {-1, -1};
+    if (pipe(ends) != 0) {
+        return -1;
+    }
+    ends[0] = private_fd(ends[0]);
+    ends[1] = private_fd(ends[1]);
+    const int flags = ends[1] < 0 ? -1 : fcntl(ends[1], F_GETFL);
+    if (ends[0] < 0 || flags < 0
+        || fcntl(ends[1], F_SETFL, flags | O_NONBLOCK) != 0) {
+        close_quiet(ends[0]);
+        close_quiet(ends[1]);
+        return -1;
+    }
+    feed->fd = ends[1];
+    feed->bytes = input;
+    feed->left = length;
+    return ends[0];
+}
+#endif
+
+static int create_input(const char *input, size_t length, ChildFeed *feed)
+{
+#ifdef COPPERLINE_PLATFORM_LINUX
+#ifdef POSIX_INPUT_PIPE
+    if (cp_test_input_pipe) {
+        return create_input_pipe(input, length, feed);
+    }
+#endif
+    (void)feed;
+    return create_sealed_fd(input, length);
+#else
+    return create_input_pipe(input, length, feed);
+#endif
+}
+
+static CpSpawnResult run_with_input(const SpawnRequest *r, const char *input,
+                                    size_t length, bool terminal)
+{
+    if (input == NULL) {
+        return CP_SPAWN_FAILED;
+    }
+    CpSpawnResult result = CP_SPAWN_FAILED;
+    ChildFeed feed = {-1, NULL, 0U};
+    ChildFiles files = {-1, -1, terminal, &feed};
+    files.input_fd = create_input(input, length, &feed);
+    if (files.input_fd >= 0) {
+        files.output_fd = create_capture_fd(NULL, NULL);
+        if (files.output_fd >= 0) {
+            result = run_child(r, &files);
+        }
+    }
+    close_quiet(feed.fd);
+    close_quiet(files.input_fd);
+    close_quiet(files.output_fd);
+    return result;
+}
+
+CpSpawnResult cp_platform_spawn_input(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    return request_ok(&request, CP_MAX_TIMEOUT_MS)
+        ? run_with_input(&request, input, input_len, false) : CP_SPAWN_FAILED;
+}
+
+static int open_terminal(void)
+{
+    return open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+}
+
+/* A process in the background stops when it reads from its terminal. */
+bool cp_platform_has_terminal(void)
+{
+    const int fd = open_terminal();
+    const bool ready = (bool)(fd >= 0 && tcgetpgrp(fd) == getpgrp());
+    close_quiet(fd);
+    return ready;
+}
+
+/* The terminal can take no bytes while a person holds its output. */
+bool cp_platform_terminal_write(const char *data, size_t len)
+{
+    enum { PAUSE_MS = 10, PAUSES = CP_TERMINAL_TIMEOUT_MS / PAUSE_MS };
+    size_t offset = 0U;
+    unsigned pauses = 0U;
+    if (data == NULL || !cp_platform_has_terminal()) {
+        return false;
+    }
+    const int fd = open("/dev/tty", O_WRONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    bool good = (bool)(fd >= 0);
+    while (good && offset < len) {
+        const ssize_t part = write_chunk_retry(fd, data + offset, len - offset);
+        if (part > 0) {
+            offset += (size_t)part;
+            pauses = 0U;
+        } else {
+            good = (bool)((part == 0 || errno == EAGAIN)
+                          && pauses < (unsigned)PAUSES);
+            pauses++;
+            cp_platform_sleep_ms((unsigned)PAUSE_MS);
+        }
+    }
+    close_quiet(fd);
+    return good;
+}
+
+CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    struct termios before;
+    if (!request_ok(&request, CP_TERMINAL_TIMEOUT_MS)
+        || !cp_platform_has_terminal()) {
+        return CP_SPAWN_FAILED;
+    }
+    const int fd = open_terminal();
+    const bool known = (bool)(fd >= 0 && tcgetattr(fd, &before) == 0);
+    CpSpawnResult result = known
+        ? run_with_input(&request, input, input_len, true) : CP_SPAWN_FAILED;
+    /* A child that was stopped can leave the echo of the terminal off. */
+    if (known && tcsetattr(fd, TCSANOW, &before) != 0) {
+        result = CP_SPAWN_FAILED;
+    }
+    close_quiet(fd);
+    return result;
+}
+
+/* The files that only an administrator can change */
+
+bool cp_platform_ssh_keygen(char out[CP_PATH_CAP])
+{
+    return cp_copy(out, CP_PATH_CAP, "/usr/bin/ssh-keygen");
+}
+
+/* /etc is a link on macOS. */
+bool cp_platform_approvers(char out[CP_PATH_CAP])
+{
+#ifdef __APPLE__
+    return cp_copy(out, CP_PATH_CAP, "/private/etc/copperline/approvers");
+#else
+    return cp_copy(out, CP_PATH_CAP, "/etc/copperline/approvers");
+#endif
+}
+
+/* The object is not a link, owner owns it, and its mode does not let a group
+ * or others write to it. On Linux, the mode also shows the largest right of an
+ * access control list. */
+static bool entry_protected(const char *path, uid_t owner, bool directory)
+{
+    struct stat info = {0};
+    return (bool)(lstat(path, &info) == 0
+        && (directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode))
+        && info.st_uid == owner
+        && (info.st_mode & (mode_t)(S_IWGRP | S_IWOTH)) == 0);
+}
+
+/* Whose files are safe, and if the system must also say that this process
+ * cannot write: a capability or an access control list can give more than the
+ * mode shows. */
+typedef struct {
+    uid_t owner;
+    bool ask;
+} Protection;
+
+static bool part_protected(const char *path, const Protection *rule,
+                           bool directory)
+{
+    return (bool)(entry_protected(path, rule->owner, directory)
+                  && (!rule->ask
+                      || faccessat(AT_FDCWD, path, W_OK, AT_EACCESS) != 0));
+}
+
+/* Check each directory from the top, and then the file. A directory that
+ * passes keeps its entries, so no user can change the path after its check.
+ * The first skip characters are not checked. */
+static bool path_protected(const char *path, size_t skip,
+                           const Protection *rule)
+{
+    char part[CP_PATH_CAP] = {0};
+    size_t i = 0U;
+    if (!cp_text_is_path(path) || path[0] != '/') {
+        return false;
+    }
+    for (; path[i] != '\0'; ++i) {
+        if (i >= skip && path[i] == '/'
+            && !part_protected(i == 0U ? "/" : part, rule, true)) {
+            return false;
+        }
+        part[i] = path[i];
+    }
+    return (bool)(i > 1U && path[i - 1U] != '/'
+                  && part_protected(part, rule, false));
+}
+
+/* Root can change each file. Thus nothing is protected from root. */
+bool cp_platform_protected(const char *path)
+{
+    const Protection rule = {0, true};
+    return (bool)(geteuid() != 0 && getuid() != 0
+                  && path_protected(path, 0U, &rule));
+}
+
+#ifdef COPPERLINE_TEST_FAULTS
+bool cp_test_path_protected(const char *base, const char *path, unsigned owner);
+
+/* The rules for another owner, below a directory that the test trusts. */
+bool cp_test_path_protected(const char *base, const char *path, unsigned owner)
+{
+    const Protection rule = {(uid_t)owner, false};
+    size_t skip = 0U;
+    while (skip < (size_t)CP_PATH_CAP && base[skip] != '\0'
+           && base[skip] == path[skip]) {
+        skip++;
+    }
+    return (bool)(base[skip] == '\0'
+                  && path_protected(path, skip, &rule));
+}
+#endif

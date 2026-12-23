@@ -1,10 +1,10 @@
+#include "command_storage.h"
 #include "pcb.h"
 #include "platform/platform.h"
 #include "text.h"
 
 /* The storage is too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpPcbRun cli_run;
+static CpPcbRun *const cli_run = &cp_command_storage.pcb; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static const char check_usage[] =
     "Usage: copperline check constraints <model.json>";
@@ -45,10 +45,10 @@ static int write_help(FILE *out, bool generate)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_error_clear(&cli_run.error);
-    cp_error_set(&cli_run.error, CP_STATUS_INPUT, "invalid_input", "usage",
-                 message, cli_run.generate ? generate_usage : check_usage);
-    return cp_pcb_report_write(&cli_run, out) ? (int)CP_STATUS_INPUT
+    cp_error_clear(&cli_run->error);
+    cp_error_set(&cli_run->error, CP_STATUS_INPUT, "invalid_input", "usage",
+                 message, cli_run->generate ? generate_usage : check_usage);
+    return cp_pcb_report_write(cli_run, out) ? (int)CP_STATUS_INPUT
                                               : (int)CP_STATUS_INTERNAL;
 }
 
@@ -79,7 +79,7 @@ int cp_pcb_cli_run(int argc, char **argv, FILE *out)
     }
     const bool generate = cp_text_is(argv[1], "generate");
     CpPcbRequest request = {NULL, NULL, NULL};
-    cli_run.generate = generate;
+    cli_run->generate = generate;
     for (int i = 3; i < argc; ++i) {
         if (cp_text_is(argv[i], "--help") || cp_text_is(argv[i], "-h")) {
             return write_help(out, generate);
@@ -100,7 +100,7 @@ int cp_pcb_cli_run(int argc, char **argv, FILE *out)
             ? "A constraint model, a project and an output are required."
             : "A constraint model path is required.");
     }
-    CpStatus status = cp_pcb_run(&request, &cli_run);
-    return cp_pcb_report_write(&cli_run, out) ? (int)status
+    CpStatus status = cp_pcb_run(&request, cli_run);
+    return cp_pcb_report_write(cli_run, out) ? (int)status
                                               : (int)CP_STATUS_INTERNAL;
 }

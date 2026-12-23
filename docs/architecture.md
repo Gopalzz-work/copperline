@@ -85,7 +85,7 @@ Keep a warm project session for MCP and a cold path for the CLI. Do not launch K
 
 ### Performance acceptance
 
-Proposed engineering budgets, not measured results. Use a fixed synthetic panel with eight sheets, 500 components, 2,000 connected pins and 500 nets. Include two repeated blocks, shared rails and one multi-unit device. Pin the fixture and reference machine before enforcing absolute times.
+Proposed engineering budgets. The [benchmark](benchmark.md) has the measured results of one machine. Use a fixed synthetic panel with eight sheets, 500 components, 2,000 connected pins and 500 nets. Include two repeated blocks, shared rails and one multi-unit device. Pin the fixture and reference machine before enforcing absolute times.
 
 | Operation | Proposed p95 | Measurement boundary |
 | --- | ---: | --- |

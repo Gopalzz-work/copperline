@@ -1,11 +1,11 @@
 #include "vary_cli.h"
-#include "check_cli.h"
+#include "command_storage.h"
 #include "platform/stop.h"
 #include "text.h"
 #include "vary_run.h"
 
 /* Too large for the stack. One process runs one command. */
-static CpVariation cli_study; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpVariation *const cli_study = &cp_command_storage.variation.study; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     CpVaryRequest request;
@@ -152,32 +152,32 @@ static int write_report(FILE *out, CpStatus status)
 {
     CpSink sink;
     cp_sink_file(&sink, out);
-    cp_sink_bytes(&sink, cli_study.json, cli_study.json_length);
-    return cli_study.json_length > 0U && cp_sink_flush(&sink)
+    cp_sink_bytes(&sink, cli_study->json, cli_study->json_length);
+    return cli_study->json_length > 0U && cp_sink_flush(&sink)
         && fflush(out) == 0 ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
 static int usage_error(const char *problem, FILE *out)
 {
     CpSink sink;
-    CpSimReport *report = &cli_study.simulation.report;
+    CpSimReport *report = &cli_study->simulation.report;
     cp_sim_report_reset(report, "simulate_circuit", "ngspice");
     cp_error_set(&report->error, CP_STATUS_INPUT, "invalid_input", "usage",
                  problem, usage);
-    cp_sink_buffer(&sink, cli_study.json, sizeof cli_study.json);
-    if (!cp_vary_report_write(&cli_study, &sink)
+    cp_sink_buffer(&sink, cli_study->json, sizeof cli_study->json);
+    if (!cp_vary_report_write(cli_study, &sink)
         || cp_sink_overflowed(&sink)) {
         return (int)CP_STATUS_INTERNAL;
     }
-    cli_study.json_length = sink.len;
+    cli_study->json_length = sink.len;
     return write_report(out, CP_STATUS_INPUT);
 }
 
 static int run_study(const CpVaryRequest *request, CpContext *context,
                      FILE *out)
 {
-    cli_study.simulation.check = cp_check_cli_storage();
-    return write_report(out, cp_vary_simulate(request, context, &cli_study));
+    cli_study->simulation.check = &cp_command_storage.variation.check;
+    return write_report(out, cp_vary_simulate(request, context, cli_study));
 }
 
 int cp_vary_cli_run(int argc, char **argv, CpContext *context, FILE *out)

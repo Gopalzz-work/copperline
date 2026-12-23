@@ -37,6 +37,10 @@ typedef struct {
     /* Copy older formats without a conversion. Only for a private copy that a
      * check reads. */
     bool keep_formats;
+    /* The selected KiCad can have another tested version and other libraries
+     * than the recorded one. Only for the preview of an upgrade, which compares
+     * the copy with its source. */
+    bool other_release;
     /* NULL, or the place for the list of the copied files. */
     CpCopyList *copied;
 } CpRoundtripRequest;

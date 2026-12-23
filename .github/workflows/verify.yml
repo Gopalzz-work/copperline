@@ -41,7 +41,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjq-dev ninja-build jq
+          sudo apt-get install -y libjq-dev ninja-build jq openssh-client
       - if: runner.os == 'macOS'
         run: |
           brew install jq ninja
@@ -145,6 +145,9 @@ jobs:
             rail_inputs.c rail_eval.c rail_figures.c rail_budget.c \
             rail_requirements.c rail_signal.c rail_order.c rail_text.c \
             rail_report.c rail_cli.c \
+            sha256.c project_files.c preview_binding.c \
+            preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
+            eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
             expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
             pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c \
@@ -162,13 +165,22 @@ jobs:
             stress_part.c stress_network.c stress_guard.c stress_fault.c \
             stress_expose.c stress_scope.c stress_text.c stress_report.c \
             stress_cli.c \
+            project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
+            upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+            decision_record.c decision_log.c \
+            review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+            authority_ssh.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
+            sheet_merge.c sheet_merge_class.c sheet_merge_hash.c \
+            sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
             schem_files.c schem_report.c schem_cli.c sexpr_walk.c \
             relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c \
-            relayout_report.c relayout_run.c relayout_cli.c; do
+            relayout_report.c relayout_run.c relayout_cli.c \
+            toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+            native_compare.c native_preview.c native_run.c native_report.c native_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -188,6 +200,7 @@ jobs:
             installed_s6_unreadable_libraries \
             installed_k1_recorded_selection installed_k1_recorded_missing \
             installed_k1_ambiguous installed_invalid_input installed_limits \
+            installed_image_size \
             installed_unsupported_format installed_timeout \
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
@@ -227,7 +240,16 @@ jobs:
             unit_spice_data unit_spice_bench \
             installed_simulate_circuit \
             unit_vary_math unit_vary_study installed_simulate_variation \
-            unit_stress installed_stress_check; do
+            unit_stress installed_stress_check \
+            unit_eval installed_eval \
+            unit_preview \
+            unit_project_tx unit_tx_faults installed_tx \
+            unit_sheet_merge \
+            unit_upgrade installed_upgrade \
+            unit_decision unit_decision_faults \
+            unit_review installed_review \
+            unit_authority unit_authority_faults \
+            installed_native installed_session; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -279,7 +301,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             sudo apt-get update
-            sudo apt-get install -y ninja-build
+            sudo apt-get install -y ninja-build openssh-client
           else
             brew install ninja
           fi
@@ -390,7 +412,7 @@ jobs:
         run: |
           mkdir evidence
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
+          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev openssh-client
           clang --version
           cmake --version
       - name: Install exact KiCad 10.0.9 for production verification
@@ -454,6 +476,19 @@ jobs:
             lscpu
           } > evidence/revisions.txt
           bun --no-install .github/checks/performance.mjs
+      - name: Install KiCad for the benchmark of the engine
+        if: matrix.check == 'performance'
+        run: bash .github/checks/kicad-linux.sh
+      - name: Check out the engine before this change
+        if: matrix.check == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: engine-baseline
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - name: Benchmark lookups and previews against full recomputation
+        if: matrix.check == 'performance'
+        run: bash .github/checks/engine-bench.sh engine-baseline
       - name: ngspice and OpenModelica reference circuits
         if: matrix.check == 'simulate'
         run: |
@@ -519,7 +554,7 @@ jobs:
       - name: Prepare production build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build jq libjq-dev ngspice
+          sudo apt-get install -y ninja-build jq libjq-dev ngspice openssh-client
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
       - name: Confirm production evidence names the candidate revision

@@ -1,10 +1,10 @@
 #include "simulate_cli.h"
-#include "check_cli.h"
+#include "command_storage.h"
 #include "simulate.h"
 #include "text.h"
 
 /* Too large for the stack. One process runs one command. */
-static CpSimulation cli_simulation; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSimulation *const cli_simulation = &cp_command_storage.simulation.run; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     CpSimulateRequest request;
@@ -75,14 +75,14 @@ static int write_report(FILE *out, CpStatus status)
 {
     CpSink sink;
     cp_sink_file(&sink, out);
-    return cp_sim_report_write(&cli_simulation.report, &sink)
+    return cp_sim_report_write(&cli_simulation->report, &sink)
         && cp_sink_flush(&sink) && fflush(out) == 0
         ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
 static int usage_error(const char *problem, FILE *out)
 {
-    CpSimReport *report = &cli_simulation.report;
+    CpSimReport *report = &cli_simulation->report;
     cp_sim_report_reset(report, "simulate_circuit", "ngspice");
     cp_error_set(&report->error, CP_STATUS_INPUT, "invalid_input", "usage",
                  problem, usage);
@@ -105,10 +105,10 @@ static int run_circuit(int argc, char **argv, CpContext *context, FILE *out)
             || a.request.requirements == NULL || a.request.output == NULL)) {
         a.problem = "A project path, --bench, --requirements and --output are required.";
     }
-    cli_simulation.check = cp_check_cli_storage();
+    cli_simulation->check = &cp_command_storage.simulation.check;
     return a.problem != NULL ? usage_error(a.problem, out)
         : write_report(out, cp_simulate_circuit(&a.request, context,
-                                                &cli_simulation));
+                                                cli_simulation));
 }
 
 int cp_simulate_cli_run(int argc, char **argv, CpContext *context, FILE *out)

@@ -39,6 +39,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_k1_ambiguous
   installed_invalid_input
   installed_limits
+  installed_image_size
   installed_unsupported_format
   installed_timeout
   installed_external_tool_failure
@@ -82,8 +83,14 @@ set(CP_MANDATORY_CASES_COMMON
   installed_rail_check
   installed_upgrade_check
   installed_schematic_check
+  installed_eval
+  unit_eval
   unit_snapshot_compare
   unit_expectation
+  unit_preview
+  unit_project_tx
+  unit_tx_faults
+  installed_tx
   unit_kicad_readers
   unit_pcb
   installed_constraints
@@ -100,6 +107,17 @@ set(CP_MANDATORY_CASES_COMMON
   installed_simulate_variation
   unit_stress
   installed_stress_check
+  unit_sheet_merge
+  unit_upgrade
+  installed_upgrade
+  unit_decision
+  unit_decision_faults
+  unit_review
+  installed_review
+  unit_authority
+  unit_authority_faults
+  installed_native
+  installed_session
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
@@ -118,6 +136,9 @@ set(CP_MANDATORY_CASES_POSIX
   installed_constraints_real_kicad
   installed_simulate_real
   installed_variation_real
+  installed_eval_real_kicad
+  installed_upgrade_real_kicad
+  installed_native_real_kicad
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -136,7 +157,9 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
   installed_constraints_real_kicad
   installed_simulate_real
-  installed_variation_real)
+  installed_variation_real
+  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_native_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
@@ -146,4 +169,6 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
   installed_constraints_real_kicad
   installed_simulate_real
-  installed_variation_real)
+  installed_variation_real
+  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_native_real_kicad)

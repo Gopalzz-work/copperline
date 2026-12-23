@@ -65,6 +65,9 @@ set(modes
   variation-study
   variation-samples
   stress-model
+  sheet-merge
+  review-json
+  decision-json
 )
 set(case_count 0)
 set(mode_count 0)
@@ -127,7 +130,9 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
     circuit-bench spice-model spice-raw
     variation-study variation-samples
     stress-model
-    system-scenario system-model system-variables system-series)
+    system-scenario system-model system-variables system-series
+    sheet-merge
+    review-json decision-json)
   set(work_dir "${base}/work-${oversized_mode}")
   file(MAKE_DIRECTORY "${work_dir}")
   execute_process(
@@ -149,7 +154,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
   math(EXPR case_count "${case_count}+1")
 endforeach()
 
-if(NOT mode_count EQUAL 42 OR case_count LESS 20)
+if(NOT mode_count EQUAL 45 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()

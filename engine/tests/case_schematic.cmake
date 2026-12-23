@@ -607,5 +607,16 @@ foreach(sheet IN ITEMS dual-switch channel)
   cp_json_assert_eq("${out}" "generated_overview" "relayout ${sheet}" error
     reason)
   cp_assert_absent("${base}/overview-moved" "relayout ${sheet}: output")
+  file(READ "${base}/overview-1/${sheet}.kicad_sch" drawing)
+  if(NOT drawing MATCHES "\\(reference \"([A-Z]+[0-9]+)\"\\)")
+    message(FATAL_ERROR "preview ${sheet}: the sheet has no part")
+  endif()
+  set(reference "${CMAKE_MATCH_1}")
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    preview "${base}/overview-1" --sheet "${sheet}.kicad_sch" --reference
+    "${reference}" --place)
+  cp_assert_eq("${result}" "2" "preview ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "preview ${sheet}" error
+    reason)
 endforeach()
 message(STATUS "PASS installed_schematic")

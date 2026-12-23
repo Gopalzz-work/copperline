@@ -134,6 +134,9 @@ modes=(
   variation-study
   variation-samples
   stress-model
+  sheet-merge
+  review-json
+  decision-json
 )
 : > "$out/replay.log"
 mode_json=""

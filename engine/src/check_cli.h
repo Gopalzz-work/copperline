@@ -8,9 +8,8 @@
 /* copperline check schematic, copperline check upgrade and copperline generate
  * expectation. Return the exit status of the process. */
 int cp_check_cli_run(int argc, char **argv, CpContext *context, FILE *out);
-
-/* The storage of a check, about 150 MB. One process runs one command, so
- * another command can use it. */
-CpCheck *cp_check_cli_storage(void);
+/* The work storage of these commands, for another command with a check. One
+ * process runs one command. */
+CpCheck *cp_check_cli_work(void);
 
 #endif

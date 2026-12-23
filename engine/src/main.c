@@ -3,12 +3,14 @@
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
+#include "eval_cli.h"
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "part_import_cli.h"
 #include "pcb.h"
 #include "platform/platform.h"
+#include "native.h"
 #include "rail.h"
 #include "reference_cli.h"
 #include "relayout.h"
@@ -22,7 +24,10 @@
 #include "stress.h"
 #include "system_cli.h"
 #include "text.h"
+#include "tx_cli.h"
+#include "upgrade_cli.h"
 #include "vary_cli.h"
+#include "review_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -66,7 +71,17 @@ static bool write_usage(FILE *out)
         "       copperline simulate system <scenario.json> --output <new-directory>\n"
         "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
         "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
+        "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
+        "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
+        "       copperline lookup <project-dir-or-file> --net <name>\n"
+        "       copperline preview <project-dir-or-file> --sheet <file> --reference <ref>\n"
+        "           (--value <value> | --place)\n"
         "       copperline mcp --root <directory>\n"
+        "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
+        "       copperline review <name.review.json> [--require approved]\n"
+        "       copperline review <name.review.json> (--approve | --waive | --reject | --reopen | --sign) ..., see 'copperline review --help'\n";
+    /* A C11 compiler must accept 4095 bytes in one string, so there are two. */
+    static const char notes[] =
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
@@ -85,13 +100,19 @@ static bool write_usage(FILE *out)
         "Compare a reviewed Modelica model with the requirements in OpenModelica with simulate system.\n"
         "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
         "Sensitivity and random samples of a reviewed variation study with simulate variation.\n"
+        "Preview of a design change and apply of exactly this preview with eval.\n"
+        "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
+        "Pins of a net with lookup, and the result of one edit without a change to a file\n"
+        "with preview. KiCad does not check these answers.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
+        "Recovery of an interrupted change and undo of a finished change with tx.\n"
+        "Requirements matrix, open decisions and decision records of a design with review.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS,\n"
         "       COPPERLINE_NGSPICE, COPPERLINE_OMC, COPPERLINE_SIM_TIMEOUT_MS.\n"
         "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
-    if (fputs(usage, out) == EOF) {
+    if (fputs(usage, out) == EOF || fputs(notes, out) == EOF) {
         return false;
     }
     return true;
@@ -99,28 +120,20 @@ static bool write_usage(FILE *out)
 
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
-    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        /* At most 1023 bytes, so only the first command has its operands. */
+    static const char recovery[] =
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
-        "copperline check requirements | "
-        "copperline check part | "
-        "copperline check stock | "
-        "copperline check reference | "
-        "copperline check rails | "
-        "copperline check constraints | "
-        "copperline check stress | "
-        "copperline check schematic | "
-        "copperline check upgrade | "
-        "copperline import part | "
-        "copperline generate schematic | "
-        "copperline generate expectation | "
-        "copperline generate constraints | "
-        "copperline relayout | "
-        "copperline simulate system | "
-        "copperline simulate circuit | "
-        "copperline simulate variation | "
-        "copperline mcp --root <dir>. "
-        "Operands and options: --help.");
+        "check requirements | check part | check stock | check reference | "
+        "check rails | check constraints | check stress | check schematic | "
+        "check upgrade | import part | "
+        "generate schematic | generate expectation | generate constraints | "
+        "relayout | simulate circuit | simulate system | simulate variation | lookup | "
+        "preview | eval | upgrade | review | tx | mcp --root <dir>. "
+        "Options: --help.";
+    /* A text that does not fit in the error would be empty in the report. */
+    _Static_assert(sizeof recovery <= (size_t)CP_RECOVERY_CAP,
+                   "The list of the commands is too long for an error.");
+    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason,
+                 message, recovery);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -268,7 +281,8 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP, false, NULL};
+                                  CP_RT_MODE_ROUND_TRIP, false, false,
+                                  NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
@@ -425,22 +439,56 @@ static int check_cli(int argc, char **argv)
     return cp_requirements_cli_run(argc, argv, stdout);
 }
 
-/* Each generate command. False for an unknown name. */
-static bool generate_cli(int argc, char **argv, int *status)
+/* Commands that change a project, their previews, and fast lookups. Return -1
+ * for another command. */
+static int change_cli(CpContext *context, int argc, char **argv)
 {
+    if (cp_text_is(argv[1], "lookup") || cp_text_is(argv[1], "preview")) {
+        return cp_native_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[1], "eval")) {
+        return cp_eval_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[1], "upgrade")) {
+        return cp_upgrade_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[1], "tx")) {
+        return cp_tx_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "review")) {
+        return cp_review_cli_run(argc, argv, stdout);
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_text_is(argv[1], "tx-test-apply")) {
+        return cp_tx_cli_test_apply(argc, argv, stdout);
+    }
+#endif
+    return -1;
+}
+
+/* Commands that write new files and change no project. Return -1 for another
+ * command. */
+static int new_file_cli(CpContext *context, int argc, char **argv)
+{
+    if (cp_text_is(argv[1], "import")) {
+        return cp_part_import_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[1], "relayout")) {
+        return cp_relayout_cli_run(context, argc, argv, stdout);
+    }
+    if (argc < 3 || !cp_text_is(argv[1], "generate")) {
+        return -1;
+    }
     if (cp_text_is(argv[2], "schematic")) {
-        *status = cp_schem_cli_run(argc, argv, stdout);
-        return true;
+        return cp_schem_cli_run(argc, argv, stdout);
     }
     if (cp_text_is(argv[2], "expectation")) {
-        *status = cp_check_cli_run(argc, argv, &g_context, stdout);
-        return true;
+        return cp_check_cli_run(argc, argv, context, stdout);
     }
     if (cp_text_is(argv[2], "constraints")) {
-        *status = cp_pcb_cli_run(argc, argv, stdout);
-        return true;
+        return cp_pcb_cli_run(argc, argv, stdout);
     }
-    return false;
+    return -1;
 }
 
 /* Each simulate command. Without a known name, the answer names all of them. */
@@ -483,15 +531,12 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return check_cli(argc, argv);
     }
-    if (argc >= 2 && cp_text_is(argv[1], "import")) {
-        return cp_part_import_cli_run(argc, argv, stdout);
+    int written = argc >= 2 ? new_file_cli(context, argc, argv) : -1;
+    if (written < 0 && argc >= 2) {
+        written = change_cli(context, argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "generate")
-        && generate_cli(argc, argv, &status)) {
-        return status;
-    }
-    if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
-        return cp_relayout_cli_run(context, argc, argv, stdout);
+    if (written >= 0) {
+        return written;
     }
     if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
         return simulate_cli(argc, argv, context);

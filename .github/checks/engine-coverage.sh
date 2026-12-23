@@ -124,6 +124,18 @@ binaries=(
   "$build/copperline-vary-study-tests"
   "$build/copperline-divider-stub"
   "$build/copperline-stress-tests"
+  "$build/copperline-preview-tests"
+  "$build/copperline-project-tx-tests"
+  "$build/copperline-tx-fault-tests"
+  "$build/copperline-eval-tests"
+  "$build/copperline-upgrade-tests"
+  "$build/copperline-review-tests"
+  "$build/copperline-upgrade-cli"
+  "$build/copperline-decision-tests"
+  "$build/copperline-decision-fault-tests"
+  "$build/copperline-authority-tests"
+  "$build/copperline-authority-fault-tests"
+  "$build/copperline-session-tests"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

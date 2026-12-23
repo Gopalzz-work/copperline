@@ -1,9 +1,10 @@
+#include "command_storage.h"
 #include "system_cli.h"
 #include "system_operation.h"
 #include "text.h"
 
 /* Too large for the stack. One process runs one command. */
-static CpSystemWork cli_work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSystemWork *const cli_work = &cp_command_storage.system; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSimReport cli_report; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
@@ -110,6 +111,6 @@ int cp_system_cli_run(int argc, char **argv, FILE *out)
         return usage_error(problem, out);
     }
     const CpSystemRequest request = {a.scenario, a.output};
-    return write_report(out, cp_system_simulate(&request, &cli_work,
+    return write_report(out, cp_system_simulate(&request, cli_work,
                                                 &cli_report));
 }
