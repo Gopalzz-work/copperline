@@ -53,7 +53,7 @@ static void write_error(CpJsonWriter *w, const CpRailError *error)
 }
 
 /* The kind and the identifier. An exclusion also has the kind of its fault,
- * because one component can have several, or the word net. */
+ * because one component can have several, or the word net or pin. */
 static void declaration_id(const CpStressDeclaration *d,
                            char out[CP_RAIL_ID_CAP])
 {
@@ -66,7 +66,9 @@ static void declaration_id(const CpStressDeclaration *d,
         cp_text_char(&text, '/');
         cp_text_add(&text, d->choice == 0U ? "derating"
             : d->choice == (unsigned)CP_STRESS_EXCLUDED_NET
-                ? "net" : cp_stress_choice_name(d));
+                ? "net"
+            : d->choice == (unsigned)CP_STRESS_EXCLUDED_PIN
+                ? "pin" : cp_stress_choice_name(d));
     }
 }
 

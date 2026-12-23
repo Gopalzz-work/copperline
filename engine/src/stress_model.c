@@ -547,7 +547,6 @@ static bool read_fault(const CpStressReader *r, int node,
         && read_common(r, node, d));
 }
 
-/* The identifier is the component, and the kind of the fault or "derating". */
 /* An exclusion of a net that the rail model excludes. */
 static bool read_excluded_net(const CpStressReader *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
                               CpStressDeclaration *d)
@@ -564,6 +563,35 @@ static bool read_excluded_net(const CpStressReader *r, int node, // NOLINT(bugpr
         && read_common(r, node, d));
 }
 
+/* An exclusion of a passive pin without a port. */
+static bool read_excluded_pin(const CpStressReader *r, int node, // NOLINT(bugprone-easily-swappable-parameters)
+                              CpStressDeclaration *d)
+{
+    static const char *const keys[] = {"component", "pin", "reason", "review",
+                                       NULL};
+    CpText text;
+    d->choice = (unsigned)CP_STRESS_EXCLUDED_PIN;
+    if (!cp_stress_known(r, node, keys)
+        || !cp_stress_add_name(r, &(CpStressMember){node, keys[0],
+                                                    CP_STRESS_NECESSARY},
+                               &d->components)
+        || !cp_stress_add_name(r, &(CpStressMember){node, keys[1],
+                                                    CP_STRESS_NECESSARY},
+                               &d->pins)
+        || !cp_stress_text(r, &(CpStressMember){node, keys[2],
+                                                CP_STRESS_NECESSARY},
+                           d->reason, sizeof d->reason)
+        || !read_common(r, node, d)) {
+        return false;
+    }
+    cp_text_init(&text, d->id, sizeof d->id);
+    cp_text_add(&text, cp_stress_name(r->model, &d->components, 0U));
+    cp_text_char(&text, '.');
+    cp_text_add(&text, cp_stress_name(r->model, &d->pins, 0U));
+    return !text.failed ? true : cp_stress_fail(r, node, "limit_exceeded");
+}
+
+/* The identifier is the component, and the kind of the fault or "derating". */
 static bool read_exclusion(const CpStressReader *r, int node,
                            CpStressDeclaration *d)
 {
@@ -571,6 +599,9 @@ static bool read_exclusion(const CpStressReader *r, int node,
                                        "review", NULL};
     if (cp_json_tree_member(r->tree, node, "net") >= 0) {
         return read_excluded_net(r, node, d);
+    }
+    if (cp_json_tree_member(r->tree, node, "pin") >= 0) {
+        return read_excluded_pin(r, node, d);
     }
     if (!cp_stress_known(r, node, keys)
         || !cp_stress_add_name(r, &(CpStressMember){node, keys[0],

@@ -68,6 +68,7 @@ bool cp_stress_powers(const CpRailFacts *r, size_t pin)
     const CpRailPin *p = &r->pins[pin];
     return (bool)(cp_stress_supplies(r, pin)
         && (p->use == CP_RAIL_USE_INPUT || p->type == CP_PIN_POWER_IN
+            || r->nets[r->graph.pins[pin].net_index].rail >= 0
             || r->model.items[p->supply_owner].reason[0] == '\0'));
 }
 

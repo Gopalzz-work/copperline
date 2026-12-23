@@ -131,6 +131,19 @@ static bool bind_excluded_net(const Join *j, const CpStressDeclaration *d)
                         "The rail model does not exclude this net.");
 }
 
+/* The check examines a pin with a port or with another type, so a reason must
+ * not replace this. */
+static bool bind_excluded_pin(const Join *j, const CpStressDeclaration *d)
+{
+    const char *name = name_at(j, &d->pins, 0U);
+    int pin = cp_rail_pin(j->rails, cp_rail_component(j->rails,
+        name_at(j, &d->components, 0U)), name);
+    return j->rails->pins[pin].type == CP_PIN_PASSIVE
+            && j->rails->pins[pin].port < 0
+        ? true : refuse(j, "wrong_pin", d, name,
+                        "Only a passive pin without a port can have such an exclusion.");
+}
+
 static bool bind_declaration(const Join *j, size_t index)
 {
     const CpStressDeclaration *d = &j->facts->model.items[index];
@@ -142,6 +155,10 @@ static bool bind_declaration(const Join *j, size_t index)
         if (!bind_component(j, index, name_at(j, &d->components, i))) {
             return false;
         }
+    }
+    if (d->kind == CP_STRESS_DECL_EXCLUSION
+        && d->choice == (unsigned)CP_STRESS_EXCLUDED_PIN) {
+        return bind_excluded_pin(j, d);
     }
     for (unsigned i = 0U; i < (unsigned)CP_STRESS_QUANTITY_COUNT; ++i) {
         if (!bind_quantity(j, d, i)) {
@@ -481,6 +498,48 @@ static void bind_roles(const CpRailFacts *f, CpStressFacts *facts)
     }
 }
 
+/* The net of an exclusion for a net or a pin, or CP_STRESS_NONE. */
+static int excluded_net(const Join *j, const CpStressDeclaration *d)
+{
+    if (d->kind != CP_STRESS_DECL_EXCLUSION) {
+        return CP_STRESS_NONE;
+    }
+    if (d->choice == (unsigned)CP_STRESS_EXCLUDED_NET) {
+        return cp_circuit_find_net(&j->rails->graph, d->id);
+    }
+    if (d->choice != (unsigned)CP_STRESS_EXCLUDED_PIN) {
+        return CP_STRESS_NONE;
+    }
+    int pin = cp_rail_pin(j->rails, cp_rail_component(j->rails,
+        name_at(j, &d->components, 0U)), name_at(j, &d->pins, 0U));
+    return pin < 0 ? CP_STRESS_NONE : j->rails->graph.pins[pin].net_index;
+}
+
+/* The reviewer examined each fitted pin on the net, so the digest covers them.
+ * The sum does not depend on the order of the pins in the circuit file. */
+static void digest_net(const Join *j, CpStressDeclaration *d)
+{
+    const CpCircuitGraph *g = &j->rails->graph;
+    int net = excluded_net(j, d);
+    uint64_t sum = 0U;
+    if (net < 0) {
+        return;
+    }
+    for (size_t i = 0U; i < (size_t)g->nets[net].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(g, (size_t)net, i);
+        uint64_t hash = 14695981039346656037ULL;
+        if (pin < 0
+            || !j->rails->components[g->pins[pin].component_index].fitted) {
+            continue;
+        }
+        cp_part_digest_text(&hash, g->components[
+            g->pins[pin].component_index].source_component_id);
+        cp_part_digest_text(&hash, g->pins[pin].number);
+        sum += hash;
+    }
+    digest_value(&d->hash, (int64_t)(sum >> 1U));
+}
+
 static void check_review(CpStressDeclaration *d)
 {
     if (!cp_hash_format(d->digest, d->hash)) {
@@ -522,6 +581,7 @@ void cp_stress_bind_finish(const CpRailFacts *rails, CpStressFacts *facts)
     for (size_t i = 0U; i < facts->model.count; ++i) {
         CpStressDeclaration *d = &facts->model.items[i];
         finish_components(&join, d);
+        digest_net(&join, d);
         check_review(d);
     }
 }

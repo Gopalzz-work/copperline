@@ -94,6 +94,30 @@ int cp_stress_feedback_of(const CpStressEval *e, int component, int tap)
     return CP_STRESS_NONE;
 }
 
+/* The circuit states a capacitance of the part. */
+static bool is_capacitor(const CpRailFacts *f, int component)
+{
+    const CpCircuitComponent *c = &f->graph.components[component];
+    for (size_t i = 0U; i < c->statement_count; ++i) {
+        CpCircuitField field =
+            f->graph.statements[c->statement_start + i].field;
+        if (field == CP_FIELD_CAPACITANCE
+            || field == CP_FIELD_DISPLAY_CAPACITANCE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the part is one of the two resistors of the network of the tap. */
+static bool in_network(const CpStressEval *e, int component, int tap) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    int nets[2] = {CP_STRESS_NONE, CP_STRESS_NONE};
+    return (bool)(cp_stress_feedback_of(e, component, CP_STRESS_NONE) >= 0
+                  && cp_stress_two_nets(e, component, nets)
+                  && (nets[0] == tap || nets[1] == tap));
+}
+
 bool cp_stress_feedback_tap(const CpStressEval *e, int net)
 {
     const CpRailFacts *f = e->rails.facts;
@@ -108,7 +132,7 @@ bool cp_stress_feedback_tap(const CpStressEval *e, int net)
         int pin = cp_circuit_net_pin(&f->graph, (size_t)net, i);
         int part = pin < 0 ? own : (int)f->graph.pins[pin].component_index;
         if (part != own && cp_stress_fitted(e, part)
-            && e->facts->ends[part][0] < 0) {
+            && !is_capacitor(f, part) && !in_network(e, part, net)) {
             return false;
         }
     }

@@ -3,13 +3,16 @@
 
 /* A part or a fault that the model does not have must not look like a pass. */
 
-static int exclusion_of(const CpStressEval *e, int component, unsigned kind)
+int cp_stress_exclusion_of(const CpStressEval *e, int component,
+                           unsigned choice, const char *pin)
 {
     const CpStressModel *m = &e->facts->model;
     for (size_t i = 0U; i < m->count; ++i) {
         const CpStressDeclaration *d = &m->items[i];
-        if (d->kind == CP_STRESS_DECL_EXCLUSION && d->choice == kind
-            && cp_stress_component(e, d, 0U) == component) {
+        if (d->kind == CP_STRESS_DECL_EXCLUSION && d->choice == choice
+            && cp_stress_component(e, d, 0U) == component
+            && (pin == NULL || cp_text_is(cp_stress_name(m, &d->pins, 0U),
+                                          pin))) {
             return (int)i;
         }
     }
@@ -50,30 +53,24 @@ static void check_component(const CpStressEval *e, int component)
 {
     const char *id = cp_stress_component_id(e, component);
     const CpStressKey key = {"scope", "component", id, "", CP_STRESS_NONE};
-    int exclusion = exclusion_of(e, component, 0U);
+    int exclusion = cp_stress_exclusion_of(e, component, 0U, NULL);
     if (e->facts->part_of[component] < 0) {
         report_gap(e, &key, exclusion, CP_STRESS_CODE_UNDECLARED_PART, id);
     }
 }
 
-/* True when the net connects two fitted parts. */
-static bool joins_parts(const CpStressEval *e, int net)
+/* True when the net connects two fitted pins, also of one part. */
+static bool joins_pins(const CpStressEval *e, int net)
 {
     const CpCircuitGraph *g = &e->rails.facts->graph;
-    int first = CP_STRESS_NONE;
+    size_t count = 0U;
     for (size_t i = 0U; i < (size_t)g->nets[net].pin_count; ++i) {
         int pin = cp_circuit_net_pin(g, (size_t)net, i);
         int part = pin < 0 ? CP_STRESS_NONE
                            : (int)g->pins[pin].component_index;
-        if (!cp_stress_fitted(e, part)) {
-            continue;
-        }
-        if (first >= 0 && part != first) {
-            return true;
-        }
-        first = part;
+        count += cp_stress_fitted(e, part) ? 1U : 0U;
     }
-    return false;
+    return (bool)(count > 1U);
 }
 
 /* A pin on a net that the rail model excludes has no port, so nothing says
@@ -85,7 +82,7 @@ static void check_excluded_net(const CpStressEval *e, int net)
     const CpStressKey key = {"scope", "net", name, "", CP_STRESS_NONE};
     int exclusion = net_exclusion(e, name);
     if (exclusion >= 0 || (e->rails.facts->nets[net].exclusion >= 0
-                           && joins_parts(e, net)
+                           && joins_pins(e, net)
                            && !cp_stress_feedback_tap(e, net))) {
         report_gap(e, &key, exclusion, CP_STRESS_CODE_EXCLUDED_NET, name);
     }
@@ -189,7 +186,8 @@ static void need_fault(const CpStressEval *e, const Need *need)
     cp_text_char(&text, '.');
     cp_text_add(&text, need->pin);
     report_gap(e, &key,
-               exclusion_of(e, need->component, (unsigned)need->fault),
+               cp_stress_exclusion_of(e, need->component,
+                                      (unsigned)need->fault, NULL),
                CP_STRESS_CODE_UNDECLARED_FAULT, subject);
 }
 

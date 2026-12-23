@@ -121,8 +121,12 @@ bool cp_stress_two_nets(const CpStressEval *e, int component, int nets[2]);
 /* The source that a feedback network with this component or with this tap net
  * controls, or CP_STRESS_NONE. */
 int cp_stress_feedback_of(const CpStressEval *e, int component, int tap);
+/* The exclusion with this choice for the component, or CP_STRESS_NONE. pin is
+ * NULL for a choice without a pin. */
+int cp_stress_exclusion_of(const CpStressEval *e, int component,
+                           unsigned choice, const char *pin);
 /* True when the net is the tap of a declared feedback network, and only its
- * regulator, its resistors and parts between two nets are on it. */
+ * regulator, its resistors and capacitors are on it. */
 bool cp_stress_feedback_tap(const CpStressEval *e, int net);
 
 /* V * V / R, I * I * R and V * I, rounded up. */

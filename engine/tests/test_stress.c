@@ -849,6 +849,39 @@ static const Rule g_gap_rules[] = {
       {RAILS, "\"id\": \"controller-rx\"", NULL, NULL}},
      {{"back_power:controller-supply-open/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL},
       {"back_power:regulator-short/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"a passive pin with a reason",
+     {{(FileId)(PARTS + 6), "\"number\": \"3\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL},
+      {MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"component\": \"c_u2\", \"pin\": \"3\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""}},
+     {{"back_power:controller-supply-open/c_u2.3/worst_case", SKIP, "excluded", NULL, NULL},
+      {"back_power:regulator-short/c_u2.3/worst_case", SKIP, "excluded", NULL, NULL}}},
+    {"a passive supply pin without a current",
+     {{(FileId)(PARTS + 6), "\"number\": \"1\"", "\"type\": \"power_in\"", "\"type\": \"passive\""},
+      {RAILS, "\"id\": \"controller\"", NULL, NULL},
+      {RAILS, "\"id\": \"host-clamp\"", "\"id\": \"host-clamp\"", "\"id\": \"controller-idle\", \"components\": [\"c_u2\"], \"pins\": [\"1\"], \"no_load\": \"x\"}, {\"id\": \"host-clamp\""},
+      {RAILS, "\"id\": \"controller-rx\"", "\"supply_pin\": \"1\", ", ""}},
+     {{"back_power:logic-rail-short/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"an excluded net on two pins of one part",
+     {{CIRCUIT, "\"t_14\"", "{\"type\": \"source_trace\"", "{\"type\": \"source_net\", \"source_net_id\": \"n_loop\", \"name\": \"LOOP\"}, {\"type\": \"source_trace\""},
+      {CIRCUIT, "\"p_u2_3\"]", "n_host_tx", "n_loop"},
+      {CIRCUIT, "\"p_u2_4\"]", "n_irq", "n_loop"},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL},
+      {RAILS, "\"id\": \"controller-irq\"", NULL, NULL},
+      {RAILS, "\"net\": \"FB\"", "\"net\": \"FB\"", "\"net\": \"LOOP\", \"reason\": \"x\"}, {\"net\": \"FB\""}},
+     {{"scope:net/LOOP", OPEN, "excluded_net", NULL, NULL}}},
+    {"an excluded net on one pin",
+     {{CIRCUIT, "\"t_14\"", "{\"type\": \"source_trace\"", "{\"type\": \"source_net\", \"source_net_id\": \"n_loop\", \"name\": \"LOOP\"}, {\"type\": \"source_trace\""},
+      {CIRCUIT, "\"p_u2_3\"]", "n_host_tx", "n_loop"},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL},
+      {RAILS, "\"net\": \"FB\"", "\"net\": \"FB\"", "\"net\": \"LOOP\", \"reason\": \"x\"}, {\"net\": \"FB\""}},
+     {{"scope:net/LOOP", OPEN, NULL, NULL, NULL}}},
+    {"an unknown part with two pins on the tap of the feedback",
+     {{CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"}},
+     {{"scope:net/FB", OPEN, "excluded_net", NULL, NULL}}},
+    {"a capacitor on the tap of the feedback",
+     {{CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"},
+      {CIRCUIT, "\"name\": \"D2\"", "\"name\": \"D2\"", "\"name\": \"D2\", \"capacitance\": 1e-10"}},
+     {{"scope:net/FB", OPEN, NULL, NULL, NULL}}},
     {"a display value that the check cannot read",
      {{CIRCUIT, "\"name\": \"R1\"", "\"name\": \"R1\"", "\"name\": \"R1\", \"display_value\": \"22 kilohm\""}},
      {{"tolerance:logic-rail/worst_case", OPEN, "resistance_conflict", NULL, NULL}}},
@@ -1026,6 +1059,9 @@ static const Refusal g_refusals[] = {
     {{RAILS, "\"id\": \"ldo\"", "\"c_u1\"", "\"c_u9\""}, "unknown_component"},
     {{MODEL, "\"id\": \"filter\", \"components\": [\"c_fb1\"], \"pins\"", "\"not_exposed\": \"A ferrite has no voltage limit to a return\", ", ""}, "conflicting_fields"},
     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", \"fault\": \"short\"", "\"net\": \"IRQ\""}, "unknown_net"},
+    {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", \"fault\": \"short\"", "\"component\": \"c_u2\", \"pin\": \"3\""}, "wrong_pin"},
+    {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", \"fault\": \"short\"", "\"component\": \"c_u2\", \"pin\": \"9\""}, "unknown_pin"},
+    {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", \"fault\": \"short\"", "\"component\": \"c_u2\", \"pin\": \"3\", \"fault\": \"short\""}, "unsupported_field"},
     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", \"fault\": \"short\"", "\"net\": \"NONE\""}, "unknown_net"},
     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\", ", "\"component\": \"c_fb1\", \"net\": \"FB\", "}, "unsupported_field"},
     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"net\": \"FB\", \"reason\": \"y\"}, {\"component\": \"c_fb1\""}, "duplicate_id"},
@@ -1074,6 +1110,32 @@ static void test_reviews(TestState *state)
     check_cond(state, (bool)(status == CP_STATUS_GATE), "no review", "status");
     expect_result(state, "no review", &unreviewed);
     check_cond(state, (bool)!g_run.check.ok, "no review", "the check passes");
+}
+
+/* A new pin on an excluded net makes the review of its exclusion stale. */
+static void test_net_digest(TestState *state)
+{
+    static const Edit edits[3][MAX_EDITS] = {
+        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""}},
+        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+         {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_irq"}},
+        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+         {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"}}};
+    char digest[3][32] = {{0}};
+    for (size_t i = 0U; i < 3U; ++i) {
+        (void)run_edited(state, "net digest", edits[i]);
+        int at = cp_stress_find(&g_run.facts.model, CP_STRESS_DECL_EXCLUSION,
+                                "FB");
+        check_cond(state, (bool)(at >= 0), "net digest", "no exclusion");
+        if (at >= 0) {
+            (void)snprintf(digest[i], sizeof digest[i], "%s",
+                           g_run.facts.model.items[at].digest);
+        }
+    }
+    check_cond(state, (bool)(strcmp(digest[0], digest[1]) == 0), "net digest",
+               "a pin on another net changes it");
+    check_cond(state, (bool)(strcmp(digest[0], digest[2]) != 0), "net digest",
+               "a new pin on the net does not change it");
 }
 
 /* Without a fault and without a part the check does not pass. */
@@ -1338,6 +1400,7 @@ int main(int argc, char **argv)
                    sizeof g_scope_rules / sizeof g_scope_rules[0]);
         test_refusals(&state);
         test_reviews(&state);
+    test_net_digest(&state);
         test_empty(&state);
         test_rails_fail(&state);
         test_report(&state);

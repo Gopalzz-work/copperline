@@ -1,1 +1,1 @@
-{"schema":"copperline.stress-model.v1","rails":"r","exclusions":[{"net":"TAP","reason":"r"},{"component":"c_c1","fault":"short","reason":"r"},{"component":"c_c1","reason":"r"}]}
+{"schema":"copperline.stress-model.v1","rails":"r","exclusions":[{"net":"TAP","reason":"r"},{"component":"c_u1","pin":"4","reason":"r"},{"component":"c_c1","fault":"short","reason":"r"},{"component":"c_c1","reason":"r"}]}

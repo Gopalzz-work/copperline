@@ -250,7 +250,12 @@ static void check_no_port(const Exposure *x)
         return;
     }
     CpStressResult *result = begin(x, "back_power");
-    if (result != NULL) {
+    int exclusion = cp_stress_exclusion_of(f->eval, x->component,
+        (unsigned)CP_STRESS_EXCLUDED_PIN, r->graph.pins[x->pin].number);
+    if (result != NULL && exclusion >= 0) {
+        (void)cp_stress_read(f->eval, &result->trace, exclusion);
+        cp_stress_not_applicable(result, CP_STRESS_CODE_EXCLUDED);
+    } else if (result != NULL) {
         cp_stress_block(&result->trace, CP_STRESS_CODE_SUPPLY_PIN, result->id);
         cp_stress_finish(result, CP_STRESS_CODE_NONE);
     }

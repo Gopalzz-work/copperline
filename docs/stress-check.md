@@ -47,7 +47,7 @@ The model is JSON with the schema `copperline.stress-model.v1`. See [the example
 | `withstands` | The voltages that pins survive during a fault. |
 | `protections` | Clamps, barriers and current limits. |
 | `faults` | The faults to follow. |
-| `exclusions` | A `component`, an optional `fault` and a `reason`. Without `fault`, the part needs no declaration in `parts`. Or a `net` that the rail model excludes, and a `reason`. |
+| `exclusions` | A `component`, an optional `fault` and a `reason`. Without `fault`, the part needs no declaration in `parts`. Or a `net` that the rail model excludes, and a `reason`. Or a `component`, a passive `pin` without a port, and a `reason`. |
 
 Each declaration has a `review`, as in the [rail model](rail-check.md#reviews). The report gives the digest of each declaration. An agent must not write a review for a person.
 
@@ -156,7 +156,7 @@ The check follows the fault from net to net:
 
 **Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model. If the pin is on a rail that keeps its supply, the voltage of the rail is the level.
 
-A passive pin needs no port in the rail model. If its part has more than two pins, and the fault takes or raises a supply of the part, the pin can take current from a signal or give the raised voltage to it. The result `back_power` is then `missing_supply_pin`. To close it, give the pin a port in the rail model.
+A passive pin needs no port in the rail model. If its part has more than two pins, and the fault takes or raises a supply of the part, the pin can take current from a signal or give the raised voltage to it. The result `back_power` is then `missing_supply_pin`. To close it, give the pin a port in the rail model. If it has no logic levels, for example a pin of a protection array, `exclusions` can have the `component` and the `pin` with the reason.
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 
@@ -177,7 +177,7 @@ If one part has several sources, each source needs its own faults. A regulator w
 
 Each fitted component needs a declaration in `parts` or an exclusion.
 
-The `out_of_scope` of the rail model can exclude a net, and no pin on this net has a port. Copperline then does not know what the pins give or take during a fault, for example an input on a divider whose part loses its supply. Each such net between two parts is `excluded_net` until `exclusions` has the `net` with a reason. The reason must say why no fault is a problem for the pins on the net, for example that a resistor limits the current. The reviewer must examine each pin. The tap of a declared `feedback` network needs no reason if only the regulator, the two resistors and other parts between two nets are on it.
+The `out_of_scope` of the rail model can exclude a net, and no pin on this net has a port. Copperline then does not know what the pins give or take during a fault, for example an input on a divider whose part loses its supply. Each such net with two or more pins is `excluded_net` until `exclusions` has the `net` with a reason. The reason must say why no fault is a problem for the pins on the net, for example that a resistor limits the current. The reviewer must examine each pin. The digest of the exclusion covers the fitted pins on the net, so a new pin makes the review stale. The same applies to an exclusion for a pin. The tap of a declared `feedback` network needs no reason if only the regulator, the two resistors and parts with a `capacitance` in the circuit are on it.
 
 If two resistors set the output of a regulator and no network names them, the result is `undeclared_network`.
 
