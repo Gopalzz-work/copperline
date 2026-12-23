@@ -1,0 +1,148 @@
+# Compare a design with its reviewed binding: which items need a new review
+# after a change of an instance or of the reference (ticket #11, criterion 4).
+cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/reference_helpers.cmake" NO_POLICY_SCOPE)
+set(base "${WORK}/reference-review")
+cp_make_empty("${base}")
+cp_make_empty("${base}/empty")
+set(good "${base}/good")
+cp_ref_prepare("${good}")
+cp_ref_check("${good}" "first check" 0 example.json)
+string(JSON binding GET "${out}" binding)
+file(WRITE "${good}/binding.json" "${binding}")
+cp_ref_check("${good}" "same design" 0 example.json --reviewed binding.json)
+cp_json_assert_eq("${out}" "current" "same design" review status)
+cp_json_assert_eq("${out}" "0" "same design" review open_count)
+
+# Compare a changed copy. The report must name exactly the given items:
+# LABEL, then INSTANCE|ITEM|CHANGE...
+function(cp_ref_changed label)
+  cp_ref_check("${base}/case" "${label}" 3 example.json
+    --reviewed binding.json)
+  cp_json_assert_eq("${out}" "stale" "${label}" review status)
+  cp_json_assert_type("${out}" "NULL" "${label}: binding" binding)
+  cp_part_find("${out}" "${label}" blockers -- code stale_review)
+  cp_ref_open("${out}" open)
+  cp_assert_eq("${open}" "${ARGN}" "${label}: open reviews")
+  list(LENGTH open count)
+  cp_json_assert_eq("${out}" "${count}" "${label}: count" review open_count)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+function(cp_ref_copy)
+  file(REMOVE_RECURSE "${base}/case")
+  file(COPY "${good}/" DESTINATION "${base}/case")
+endfunction()
+
+# Make a list of INSTANCE|KIND:NAME|affected.
+function(cp_ref_affected out_var instance kind)
+  set(rows ${${out_var}})
+  foreach(name IN LISTS ARGN)
+    list(APPEND rows "${instance}|${kind}:${name}|affected")
+  endforeach()
+  set(${out_var} "${rows}" PARENT_SCOPE)
+endfunction()
+
+# Another resistor in REG2: only the items that use R2, and nothing of REG1.
+# The output current and the input capacitor do not depend on R2.
+set(expected "REG2|part:R2|changed")
+cp_ref_affected(expected REG2 calculation ratio v_set v_adj v_r2 vout headroom
+  p_pass p_total t_rise t_junction i_r2 p_r2)
+cp_ref_affected(expected REG2 limit vout_range headroom_range tj_range)
+cp_ref_affected(expected REG2 requirement RAIL-3V3)
+cp_ref_affected(expected REG2 verification insp_power sim_load_step bench_vout
+  bench_heat)
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"id\": \"REG2\"" "\"value\": 390"
+  "\"value\": 400")
+cp_ref_changed("changed value" ${expected})
+cp_json_assert_eq("${out}" "instance" "origin of a changed value" review
+  needs_review 0 origin 0)
+cp_part_find("${out}" "cause of an affected test" review needs_review --
+  item verification:bench_vout)
+cp_json_assert_eq("${out}" "part:R2" "cause of an affected test" review
+  needs_review ${found_index} causes 0)
+
+# Another revision of the reference with a higher reference voltage: the same
+# items of both instances. A review of the new revision does not close them.
+set(expected "")
+foreach(_name IN ITEMS "REG1;RAIL-5V" "REG2;RAIL-3V3")
+  list(GET _name 0 instance)
+  list(GET _name 1 requirement)
+  list(APPEND expected
+    "${instance}|circuit:adjustable-linear-regulator|changed"
+    "${instance}|constant:vref|changed")
+  cp_ref_affected(expected ${instance} calculation v_set v_r2 vout headroom
+    i_divider iout p_pass p_total t_rise t_junction p_r1 i_r2 p_r2)
+  cp_ref_affected(expected ${instance} limit vout_range headroom_range
+    iout_range tj_range)
+  cp_ref_affected(expected ${instance} requirement ${requirement})
+  cp_ref_affected(expected ${instance} verification insp_power sim_load_step
+    bench_vout bench_heat)
+endforeach()
+cp_ref_copy()
+cp_ref_edit("${base}/case/circuit.json" "\"id\": \"vref\"" "\"max\": 1.3"
+  "\"max\": 1.31")
+cp_ref_edit("${base}/case/circuit.json" "\"revision\"" "\"1\"" "\"2\"")
+cp_ref_changed("another revision" ${expected})
+cp_part_find("${out}" "another revision" blockers -- code
+  stale_reference_review instance REG1)
+cp_json_assert_eq("${out}" "reference" "origin of a changed reference" review
+  needs_review 1 origin 0)
+cp_ref_edit("${base}/case/circuit.json" "{" "{\"review\"" "{\"old\"")
+file(READ "${base}/case/circuit.json" text)
+string(REGEX REPLACE "^{\"old\": {[^}]*}," "{" text "${text}")
+file(WRITE "${base}/case/circuit.json" "${text}")
+cp_ref_review("${base}/case" circuit.json)
+cp_ref_changed("reviewed revision" ${expected})
+
+# A changed requirement opens the conditions that cite it and their results.
+set(expected "REG2|parameter:vin|changed" "REG2|parameter:iload|changed"
+  "REG2|parameter:ambient|changed")
+cp_ref_affected(expected REG2 calculation headroom iout p_pass p_adj p_total
+  t_rise t_junction)
+cp_ref_affected(expected REG2 limit headroom_range iout_range tj_range)
+list(APPEND expected "REG2|requirement:RAIL-3V3|changed")
+cp_ref_affected(expected REG2 verification sim_load_step bench_vout
+  bench_heat)
+cp_ref_copy()
+cp_ref_edit("${base}/case/requirements.json" "RAIL-3V3" "\"value\": 3.6"
+  "\"value\": 3.7")
+cp_ref_changed("changed requirement" ${expected})
+
+# Another net of a port
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"connections\"" "\"+5V\""
+  "\"+5V_A\"")
+cp_ref_check("${base}/case" "changed net" 3 example.json
+  --reviewed binding.json)
+cp_part_find("${out}" "changed net" review needs_review -- instance REG1
+  item port:OUT change changed)
+
+# A changed part record with the same value
+cp_ref_copy()
+cp_ref_edit("${base}/case/parts/diode.json" "{" "\"evidence\": \""
+  "\"evidence\": \"New ")
+cp_ref_changed("changed record" "REG1|part:D1|changed"
+  "REG1|verification:insp_diode|affected")
+
+# Removed and added instances
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "{" "\"id\": \"REG2\""
+  "\"id\": \"REG3\"")
+cp_ref_check("${base}/case" "renamed instance" 3 example.json
+  --reviewed binding.json)
+cp_json_assert_eq("${out}" "stale" "renamed instance" review status)
+cp_json_assert_eq("${out}" "REG3" "renamed instance" review added_instances 0)
+cp_json_assert_eq("${out}" "REG2" "renamed instance" review removed_instances
+  0)
+
+# A binding with a changed text, another schema or a circuit file
+cp_ref_copy()
+cp_ref_edit("${base}/case/binding.json" "{" "part:R2" "part:R3")
+cp_ref_error("${base}/case" "changed binding" digest_mismatch example.json
+  --reviewed binding.json)
+cp_ref_error("${base}/case" "a design as a binding" unsupported_schema
+  example.json --reviewed example.json)
+cp_ref_error("${base}/case" "binding for a circuit" unexpected_review
+  circuit.json --reviewed binding.json)
+message(STATUS "PASS installed_reference_review")

@@ -1,0 +1,524 @@
+{
+  "schema": "copperline.reference-circuit.v1",
+  "id": "adjustable-linear-regulator",
+  "title": "Adjustable linear regulator with LM317 in SOT-223",
+  "revision": "1",
+  "function": "Makes a lower positive voltage from a positive supply. Two resistors set the output voltage.",
+  "sources": [
+    {
+      "id": "ds",
+      "title": "Texas Instruments LM317 data sheet SLVS044Z",
+      "revision": "SLVS044Z, revised April 2025",
+      "locator": "https://www.ti.com/lit/ds/symlink/lm317.pdf",
+      "sha256": "1646fb2e4f8cf8c2cbd93aaf22edad368571619ad062476deca8ee29f95c65d3"
+    }
+  ],
+  "ports": [
+    {
+      "id": "IN",
+      "meaning": "Positive supply"
+    },
+    {
+      "id": "OUT",
+      "meaning": "Regulated output"
+    },
+    {
+      "id": "GND",
+      "meaning": "Return of the supply and of the output"
+    }
+  ],
+  "nets": [
+    {
+      "id": "ADJ",
+      "meaning": "Adjustment pin and divider"
+    }
+  ],
+  "parts": [
+    {
+      "id": "U1",
+      "meaning": "Adjustable regulator",
+      "mandatory": true,
+      "orderable_ids": [
+        "LM317DCY",
+        "LM317DCYR"
+      ],
+      "pins": [
+        {
+          "number": "1",
+          "function": "ADJUST",
+          "net": "ADJ"
+        },
+        {
+          "number": "2",
+          "function": "OUTPUT",
+          "net": "OUT"
+        },
+        {
+          "number": "3",
+          "function": "INPUT",
+          "net": "IN"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 5, Pin Functions. Terminal 2 and the tab are the OUTPUT pin."
+    },
+    {
+      "id": "R1",
+      "meaning": "Divider resistor from the output to the adjustment pin",
+      "mandatory": true,
+      "unit": "ohm",
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "OUT"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "ADJ"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 15, figure 8-1 and section 8.2.1"
+    },
+    {
+      "id": "R2",
+      "meaning": "Divider resistor from the adjustment pin to the return",
+      "mandatory": true,
+      "unit": "ohm",
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "ADJ"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "GND"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 15, figure 8-1 and section 8.2.1"
+    },
+    {
+      "id": "C1",
+      "meaning": "Input bypass capacitor",
+      "mandatory": true,
+      "unit": "uF",
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "IN"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "GND"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 23, sections 8.4 and 8.5.1"
+    },
+    {
+      "id": "C2",
+      "meaning": "Output capacitor for a better transient response. It is not needed for stability.",
+      "mandatory": false,
+      "unit": "uF",
+      "pins": [
+        {
+          "number": "1",
+          "function": "1",
+          "net": "OUT"
+        },
+        {
+          "number": "2",
+          "function": "2",
+          "net": "GND"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 15, section 8.2.1"
+    },
+    {
+      "id": "D1",
+      "meaning": "Discharge path from the output to the input. It is recommended with C2.",
+      "mandatory": false,
+      "pins": [
+        {
+          "number": "1",
+          "function": "K",
+          "net": "IN"
+        },
+        {
+          "number": "2",
+          "function": "A",
+          "net": "OUT"
+        }
+      ],
+      "source": "ds",
+      "place": "Page 15, figure 8-1 and section 8.2.1"
+    }
+  ],
+  "parameters": [
+    {
+      "id": "vin",
+      "meaning": "Supply voltage at the input pin",
+      "unit": "V",
+      "min": 4.25,
+      "max": 40,
+      "source": "ds",
+      "place": "Page 4, device comparison table, input voltage range"
+    },
+    {
+      "id": "iload",
+      "meaning": "Current of the load, without the divider",
+      "unit": "A",
+      "min": 0,
+      "max": 1.5,
+      "source": "ds",
+      "place": "Page 6, table 6.3, output current"
+    },
+    {
+      "id": "ambient",
+      "meaning": "Air temperature near the regulator",
+      "unit": "degC",
+      "min": 0,
+      "max": 125,
+      "source": "ds",
+      "place": "Page 6, table 6.3, operating virtual junction temperature"
+    }
+  ],
+  "constants": [
+    {
+      "id": "vref",
+      "meaning": "Reference voltage from the output to the adjustment pin",
+      "unit": "V",
+      "min": 1.2,
+      "max": 1.3,
+      "part": "U1",
+      "source": "ds",
+      "place": "Page 8, table 6.6, 3 V to 40 V difference, 10 mA to 1.5 A"
+    },
+    {
+      "id": "iadj",
+      "meaning": "Current of the adjustment pin. The data sheet gives no minimum, so it is 0.",
+      "unit": "uA",
+      "min": 0,
+      "max": 100,
+      "part": "U1",
+      "source": "ds",
+      "place": "Page 8, table 6.6, full temperature range"
+    },
+    {
+      "id": "theta_ja",
+      "meaning": "Thermal resistance from the junction to the air, for 2 oz and 1 oz copper",
+      "unit": "degC/W",
+      "min": 59.6,
+      "max": 74,
+      "part": "U1",
+      "source": "ds",
+      "place": "Page 24, section 8.5.1.1.2.1"
+    }
+  ],
+  "calculations": [
+    {
+      "id": "ratio",
+      "meaning": "Divider ratio",
+      "unit": "1",
+      "op": "divide",
+      "a": "R2",
+      "b": "R1",
+      "source": "ds",
+      "place": "Page 16, equation 2"
+    },
+    {
+      "id": "v_set",
+      "meaning": "Voltage of R2 from the reference current",
+      "unit": "V",
+      "op": "multiply",
+      "a": "vref",
+      "b": "ratio",
+      "source": "ds",
+      "place": "Page 16, equation 2"
+    },
+    {
+      "id": "v_adj",
+      "meaning": "Voltage of R2 from the adjustment pin current",
+      "unit": "V",
+      "op": "multiply",
+      "a": "iadj",
+      "b": "R2",
+      "source": "ds",
+      "place": "Page 16, equation 2"
+    },
+    {
+      "id": "v_r2",
+      "meaning": "Voltage of R2",
+      "unit": "V",
+      "op": "add",
+      "a": "v_set",
+      "b": "v_adj",
+      "source": "ds",
+      "place": "Page 16, equation 2"
+    },
+    {
+      "id": "vout",
+      "meaning": "Output voltage",
+      "unit": "V",
+      "op": "add",
+      "a": "vref",
+      "b": "v_r2",
+      "source": "ds",
+      "place": "Page 16, equation 2"
+    },
+    {
+      "id": "headroom",
+      "meaning": "Voltage from the input to the output",
+      "unit": "V",
+      "op": "subtract",
+      "a": "vin",
+      "b": "vout",
+      "source": "ds",
+      "place": "Page 6, table 6.3"
+    },
+    {
+      "id": "i_divider",
+      "meaning": "Current of R1",
+      "unit": "mA",
+      "op": "divide",
+      "a": "vref",
+      "b": "R1",
+      "source": "ds",
+      "place": "Page 15, figure 8-1"
+    },
+    {
+      "id": "iout",
+      "meaning": "Output current of the regulator",
+      "unit": "mA",
+      "op": "add",
+      "a": "iload",
+      "b": "i_divider",
+      "source": "ds",
+      "place": "Page 15, figure 8-1"
+    },
+    {
+      "id": "p_pass",
+      "meaning": "Heat from the output current",
+      "unit": "W",
+      "op": "multiply",
+      "a": "headroom",
+      "b": "iout",
+      "source": "ds",
+      "place": "Page 23, equation 9"
+    },
+    {
+      "id": "p_adj",
+      "meaning": "Heat from the adjustment pin current",
+      "unit": "W",
+      "op": "multiply",
+      "a": "vin",
+      "b": "iadj",
+      "source": "ds",
+      "place": "Page 23, equation 9"
+    },
+    {
+      "id": "p_total",
+      "meaning": "Heat of the regulator",
+      "unit": "W",
+      "op": "add",
+      "a": "p_pass",
+      "b": "p_adj",
+      "source": "ds",
+      "place": "Page 23, equation 9"
+    },
+    {
+      "id": "t_rise",
+      "meaning": "Temperature rise of the junction",
+      "unit": "degC",
+      "op": "multiply",
+      "a": "p_total",
+      "b": "theta_ja",
+      "source": "ds",
+      "place": "Page 23, equation 11"
+    },
+    {
+      "id": "t_junction",
+      "meaning": "Junction temperature",
+      "unit": "degC",
+      "op": "add",
+      "a": "ambient",
+      "b": "t_rise",
+      "source": "ds",
+      "place": "Page 23, equation 10"
+    },
+    {
+      "id": "p_r1",
+      "meaning": "Heat of R1",
+      "unit": "mW",
+      "op": "multiply",
+      "a": "vref",
+      "b": "i_divider",
+      "source": "ds",
+      "place": "Page 15, figure 8-1"
+    },
+    {
+      "id": "i_r2",
+      "meaning": "Current of R2",
+      "unit": "mA",
+      "op": "divide",
+      "a": "v_r2",
+      "b": "R2",
+      "source": "ds",
+      "place": "Page 15, figure 8-1"
+    },
+    {
+      "id": "p_r2",
+      "meaning": "Heat of R2",
+      "unit": "mW",
+      "op": "multiply",
+      "a": "v_r2",
+      "b": "i_r2",
+      "source": "ds",
+      "place": "Page 15, figure 8-1"
+    }
+  ],
+  "limits": [
+    {
+      "id": "vout_range",
+      "meaning": "Recommended output voltage",
+      "value": "vout",
+      "unit": "V",
+      "min": 1.25,
+      "max": 37,
+      "source": "ds",
+      "place": "Page 6, table 6.3"
+    },
+    {
+      "id": "headroom_range",
+      "meaning": "Recommended voltage from the input to the output",
+      "value": "headroom",
+      "unit": "V",
+      "min": 3,
+      "max": 40,
+      "source": "ds",
+      "place": "Page 6, table 6.3"
+    },
+    {
+      "id": "iout_range",
+      "meaning": "Minimum load current for regulation and maximum output current",
+      "value": "iout",
+      "unit": "mA",
+      "min": 10,
+      "max": 1500,
+      "source": "ds",
+      "place": "Page 6, table 6.3 and page 8, table 6.6"
+    },
+    {
+      "id": "tj_range",
+      "meaning": "Recommended junction temperature",
+      "value": "t_junction",
+      "unit": "degC",
+      "min": 0,
+      "max": 125,
+      "source": "ds",
+      "place": "Page 6, table 6.3 and page 23, section 8.5.1.1.1"
+    },
+    {
+      "id": "c1_min",
+      "meaning": "Smallest input capacitor, with its tolerance",
+      "value": "C1",
+      "unit": "uF",
+      "min": 0.1,
+      "source": "ds",
+      "place": "Page 23, section 8.4"
+    }
+  ],
+  "placement": [
+    {
+      "id": "place_c1",
+      "meaning": "Put C1 as near as possible to the input pin and the return. Keep the loop of C1, the input pin and the return small.",
+      "parts": [
+        "C1",
+        "U1"
+      ],
+      "source": "ds",
+      "place": "Page 23, section 8.5.1"
+    },
+    {
+      "id": "place_tab",
+      "meaning": "Solder the tab to a copper area of the output net. The thermal resistance depends on this area.",
+      "parts": [
+        "U1"
+      ],
+      "source": "ds",
+      "place": "Page 24, section 8.5.1.1.2 and figure 8-19"
+    },
+    {
+      "id": "place_width",
+      "meaning": "Use wide traces for the input and the output at the full load.",
+      "parts": [
+        "U1"
+      ],
+      "source": "ds",
+      "place": "Page 23, section 8.5.1"
+    }
+  ],
+  "verification": [
+    {
+      "id": "insp_diode",
+      "meaning": "If C2 is fitted, examine the decision about D1. The data sheet recommends the diode with an output capacitor.",
+      "method": "inspection",
+      "required_at": "schematic",
+      "covers": [
+        "C2",
+        "D1"
+      ]
+    },
+    {
+      "id": "insp_power",
+      "meaning": "Compare the heat of R1 and R2 with the rated power of the selected parts at the highest temperature.",
+      "method": "inspection",
+      "required_at": "schematic",
+      "covers": [
+        "R1",
+        "R2",
+        "p_r1",
+        "p_r2"
+      ]
+    },
+    {
+      "id": "sim_load_step",
+      "meaning": "Simulate the start and a load step from the lowest to the highest load with the lowest supply voltage.",
+      "method": "simulation",
+      "required_at": "schematic",
+      "covers": [
+        "vout",
+        "headroom_range"
+      ]
+    },
+    {
+      "id": "bench_vout",
+      "meaning": "Measure the output voltage at the lowest and the highest supply voltage, each with the lowest and the highest load.",
+      "method": "bench",
+      "required_at": "production",
+      "covers": [
+        "vout",
+        "vout_range"
+      ]
+    },
+    {
+      "id": "bench_heat",
+      "meaning": "Measure the case temperature at the highest supply voltage, load and air temperature until it is stable.",
+      "method": "bench",
+      "required_at": "production",
+      "covers": [
+        "t_junction",
+        "tj_range",
+        "place_tab"
+      ]
+    }
+  ]
+}

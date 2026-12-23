@@ -1,0 +1,188 @@
+{
+  "schema": "copperline.reference-design.v1",
+  "id": "two-rails",
+  "requirements": "requirements.json",
+  "instances": [
+    {
+      "id": "REG1",
+      "circuit": "circuit.json",
+      "parameters": [
+        {
+          "name": "vin",
+          "min": 11.4,
+          "max": 12.6,
+          "unit": "V",
+          "requirement": "RAIL-5V",
+          "condition": "input"
+        },
+        {
+          "name": "iload",
+          "min": 10,
+          "max": 100,
+          "unit": "mA",
+          "requirement": "RAIL-5V",
+          "condition": "load"
+        },
+        {
+          "name": "ambient",
+          "min": 0,
+          "max": 50,
+          "unit": "degC",
+          "requirement": "RAIL-5V",
+          "condition": "ambient"
+        }
+      ],
+      "parts": [
+        {
+          "part": "U1",
+          "record": "parts/lm317dcyr.json"
+        },
+        {
+          "part": "R1",
+          "record": "parts/resistor-240r.json",
+          "value": 240,
+          "unit": "ohm",
+          "tolerance_percent": 1
+        },
+        {
+          "part": "R2",
+          "record": "parts/resistor-720r.json",
+          "value": 720,
+          "unit": "ohm",
+          "tolerance_percent": 1
+        },
+        {
+          "part": "C1",
+          "record": "parts/capacitor-1u.json",
+          "value": 1,
+          "unit": "uF",
+          "tolerance_percent": 20
+        },
+        {
+          "part": "C2",
+          "record": "parts/capacitor-1u.json",
+          "value": 1,
+          "unit": "uF",
+          "tolerance_percent": 20
+        },
+        {
+          "part": "D1",
+          "record": "parts/diode.json"
+        }
+      ],
+      "connections": [
+        {
+          "port": "IN",
+          "net": "+12V"
+        },
+        {
+          "port": "OUT",
+          "net": "+5V"
+        },
+        {
+          "port": "GND",
+          "net": "GND"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "RAIL-5V",
+          "calculation": "vout",
+          "verification": [
+            "bench_vout"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "REG2",
+      "circuit": "circuit.json",
+      "parameters": [
+        {
+          "name": "vin",
+          "min": 11.4,
+          "max": 12.6,
+          "unit": "V",
+          "requirement": "RAIL-3V3",
+          "condition": "input"
+        },
+        {
+          "name": "iload",
+          "min": 10,
+          "max": 50,
+          "unit": "mA",
+          "requirement": "RAIL-3V3",
+          "condition": "load"
+        },
+        {
+          "name": "ambient",
+          "min": 0,
+          "max": 50,
+          "unit": "degC",
+          "requirement": "RAIL-3V3",
+          "condition": "ambient"
+        }
+      ],
+      "parts": [
+        {
+          "part": "U1",
+          "record": "parts/lm317dcyr.json"
+        },
+        {
+          "part": "R1",
+          "record": "parts/resistor-240r.json",
+          "value": 240,
+          "unit": "ohm",
+          "tolerance_percent": 1
+        },
+        {
+          "part": "R2",
+          "record": "parts/resistor-390r.json",
+          "value": 390,
+          "unit": "ohm",
+          "tolerance_percent": 1
+        },
+        {
+          "part": "C1",
+          "record": "parts/capacitor-1u.json",
+          "value": 1,
+          "unit": "uF",
+          "tolerance_percent": 20
+        },
+        {
+          "part": "C2",
+          "fitted": false,
+          "reason": "The load has its own capacitor of 10 uF."
+        },
+        {
+          "part": "D1",
+          "fitted": false,
+          "reason": "There is no output capacitor in this instance."
+        }
+      ],
+      "connections": [
+        {
+          "port": "IN",
+          "net": "+12V"
+        },
+        {
+          "port": "OUT",
+          "net": "+3V3"
+        },
+        {
+          "port": "GND",
+          "net": "GND"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "RAIL-3V3",
+          "calculation": "vout",
+          "verification": [
+            "bench_vout"
+          ]
+        }
+      ]
+    }
+  ]
+}
