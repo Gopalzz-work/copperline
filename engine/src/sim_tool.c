@@ -433,6 +433,11 @@ static unsigned next_timeout(CpSimTool *tool)
     return left < tool->timeout_ms ? left : tool->timeout_ms;
 }
 
+bool cp_sim_tool_expired(CpSimTool *tool)
+{
+    return next_timeout(tool) == 0U;
+}
+
 CpSpawnResult cp_sim_tool_run(CpSimTool *tool, const char *const *argv,
                               const char *protected_root)
 {
