@@ -700,7 +700,11 @@ static void test_damage(void)
 static void test_entries(void)
 {
     static const char *const bad[] = {"notes.txt", "0000.json", "1.json",
-        "00004.json", "0004.jso", "0004.json.", "0004.JSON", "0001.jsonx",
+        "00004.json", "0004.jso", "0004.JSON", "0001.jsonx",
+#ifndef _WIN32
+        /* Windows removes the last point of a name. */
+        "0004.json.",
+#endif
         "0001.new-", "0001.new-10", "0001.new-a", ".hidden", "0001",
         /* A proof without its record shows that the record is gone. */
         "0004.json.sig"};

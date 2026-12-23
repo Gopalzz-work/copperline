@@ -1972,6 +1972,15 @@ static void test_late_failures(void)
     }
 }
 
+/* On Windows, the name of a person has ASCII characters only. */
+#ifdef _WIN32
+#define HIDDEN_NAME "test.person"
+#define SHOWN_NAME "test.person"
+#else
+#define HIDDEN_NAME "test\xe2\x81\xa6person"
+#define SHOWN_NAME "test\\u2066person"
+#endif
+
 /* A text cannot look like another line or change its direction. */
 static void test_hidden(void)
 {
@@ -1980,12 +1989,12 @@ static void test_hidden(void)
     proof = false;
     path_of("amp.review.json", path);
     const CpReviewRequest request = {path, CP_DECISION_WAIVE, {R("1")}, 1U,
-        seen, "test\xe2\x81\xa6person", "a\xe2\x80\xae" "b \\u202e \"c\"",
+        seen, HIDDEN_NAME, "a\xe2\x80\xae" "b \\u202e \"c\"",
         "x\xe2\x80\x8b\xc2\xa0y", "revision"};
     check(cp_review_add(&request, &proof_source, &review, &added), "hidden",
           "add");
     check(sign_with("1", SIGNER_GOOD, sizeof shown - 1U), "hidden", "sign");
-    expect_shown("\"test\\u2066person\"");
+    expect_shown("\"" SHOWN_NAME "\"");
     expect_shown("\"a\\u202eb \\\\u202e \\\"c\\\"\"");
     expect_shown("\"x\\u200b\\u00a0y\"");
     for (size_t i = 0U; shown[i] != '\0'; ++i) {
