@@ -59,6 +59,26 @@ foreach(change
   cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other ${name}")
 endforeach()
 
+# The cutout as a polygon with four arcs. The last arc is first the one of the
+# round corners, and then not.
+set(before "(gr_rect\n\t\t(start 11 14)\n\t\t(end 14 17)\n\t\t(radius 0.5)")
+foreach(mid "(mid 11.146447 16.853553)" "(mid 11.2 16.8)")
+  file(COPY_FILE "${board}" "${base}/changed.kicad_pcb")
+  cp_fab_change("${base}/changed.kicad_pcb" "${before}" "(gr_poly\n\t\t(pts
+\t\t\t(arc\n\t\t\t\t(start 11 14.5)\n\t\t\t\t(mid 11.146447 14.146447)\n\t\t\t\t(end 11.5 14)\n\t\t\t)
+\t\t\t(arc\n\t\t\t\t(start 13.5 14)\n\t\t\t\t(mid 13.853553 14.146447)\n\t\t\t\t(end 14 14.5)\n\t\t\t)
+\t\t\t(arc\n\t\t\t\t(start 14 16.5)\n\t\t\t\t(mid 13.853553 16.853553)\n\t\t\t\t(end 13.5 17)\n\t\t\t)
+\t\t\t(arc\n\t\t\t\t(start 11.5 17)\n\t\t\t\t${mid}\n\t\t\t\t(end 11 16.5)\n\t\t\t)\n\t\t)")
+  cp_fab_round()
+  cp_fab_check(3 "arcs with ${mid}" "${p}" --board "${base}/changed.kicad_pcb")
+  if(mid MATCHES "11[.]2 ")
+    cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "arcs with ${mid}")
+    cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "arcs with ${mid}")
+  else()
+    cp_fab_expect_state("${report}" "outline" "pass" "arcs with ${mid}")
+  endif()
+endforeach()
+
 # The top of the triangle as a curve. Its two inner points are first on the
 # straight line, and then not.
 set(corner "(xy 16 14) (xy 19 14) (xy 17.5 16.5)")

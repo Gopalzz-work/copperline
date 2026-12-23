@@ -186,6 +186,7 @@ endforeach()
 # Another shape with the same box. Its edge touches the edge of the pad, but it
 # has no copper at the corners of the pad.
 foreach(change "D10*\n%TO.P,U1,1*%|D16*\n%TO.P,U1,1*%|U1 pin 1" "D11*\n%TO.P,U1,4*%|D12*\n%TO.P,U1,4*%|U1 pin 4"
+    "RoundRect,0.250000X-0.250000X-0.750000X0.250000X-0.750000X0.250000X0.750000X-0.250000X0.750000|RoundRect,0.270000X-0.230000X-0.730000X0.230000X-0.730000X0.230000X0.730000X-0.230000X0.730000|U1 pin 6"
     "D11*\n%TO.P,U1,4*%|D13*\n%TO.P,U1,4*%|U1 pin 5" "D12*\n%TO.P,U1,6*%|D13*\n%TO.P,U1,6*%|U1 pin 6")
   string(REPLACE "|" ";" change "${change}")
   list(GET change 0 old)
