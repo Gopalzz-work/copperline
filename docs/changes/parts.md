@@ -6,7 +6,7 @@
 - Parts can share a command, such as `inspect`, if each of them states which arguments it accepts.
 - Each registered test starts with an empty work directory that no other test uses.
 - `engine/coverage/<part>.json` has the coverage thresholds of a part.
-- The usage error of `main.c` also names each new command of a part, in the short form of the other commands. For this, the recovery text of an error can have 4,095 bytes and not 511.
+- The usage error of `main.c` also names each new command of a part, in the short form of the other commands.
 - All programs link the math library on Linux and macOS.
 
 ## Changed
@@ -25,7 +25,8 @@ This review is for the hooks in `engine/src/main.c` and the generated header `co
 | Control flow and size | No loop or recursion for the commands. Each command has one function, which calls the next one if it does not accept the arguments. The depth of the calls is the number of commands, and no function grows with it. |
 | Fixed bounds | The number of commands is known at build time. The loop for the help lines stops at the size of the constant array. |
 | Generated text | The loader accepts only function names that start with `cp_`, and command and usage text without quotation marks or backslashes. |
-| Usage error | The text is constant. `_Static_assert` stops the build if it does not fit into `CP_RECOVERY_CAP`. Each error structure is 3,584 bytes larger. The structures are static or are single local variables, so the stack use stays bounded. |
+| Usage error | The text is constant. `_Static_assert` stops the build if it does not fit into `CP_RECOVERY_CAP`. An error structure has the size of the first release. |
+| Stack | The deepest path of the first release keeps its 30,848 bytes with the parts. Three functions of the parts are [above the budget](../manual-review-c11.md#stack-of-the-board-parts) and are corrected separately. |
 | Errors | A failed write of the help text gives exit `1`. The handler checks its arguments and its writes, and its result is the exit code. |
 | Evidence | `unit_parts_data`, `installed_parts_build`, and `engine-static.sh`, which also checks the generated header. |
 

@@ -78,7 +78,8 @@ function(cp_entries out_var build source)
   set(${out_var} "${count}" PARENT_SCOPE)
 endfunction()
 # The fault program compiles a part source again only if it has a fault hook. A
-# new hook starts a new configuration. The compile database does not have the
+# new hook starts a new configuration. Each name of the pattern in CMakeLists.txt
+# is a hook without the others. The compile database does not have the
 # entries of the fault program, so look for its object.
 set(fault_object "${base}/build/CMakeFiles/copperline-fault-cli.dir/engine/src/zz_sample.c.*")
 cp_entries(count build "/engine/src/zz_sample[.]c")
@@ -86,14 +87,21 @@ file(GLOB found "${fault_object}")
 if(NOT count EQUAL 1 OR found)
   message(FATAL_ERROR "Without a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
 endif()
-file(APPEND "${root}/engine/src/zz_sample.c" "#ifdef COPPERLINE_TEST_FAULTS\n#endif\n")
-cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
-  --target copperline copperline-fault-cli copperline-zz-sample-tests)
-cp_entries(count build "/engine/src/zz_sample[.]c")
-file(GLOB found "${fault_object}")
-if(NOT count EQUAL 1 OR NOT found)
-  message(FATAL_ERROR "With a fault hook: ${count} compile entries of zz_sample.c, and '${found}'.")
-endif()
+file(READ "${root}/engine/src/zz_sample.c" sample_text)
+foreach(hook COPPERLINE_TEST_FAULTS CP_UPGRADE_STOP)
+  file(GLOB found "${fault_object}")
+  if(found)
+    file(REMOVE ${found})
+  endif()
+  file(WRITE "${root}/engine/src/zz_sample.c" "${sample_text}#ifdef ${hook}\n#endif\n")
+  cp_step("the build with a fault hook" out "${CMAKE_COMMAND}" --build "${base}/build"
+    --target copperline copperline-fault-cli copperline-zz-sample-tests)
+  cp_entries(count build "/engine/src/zz_sample[.]c")
+  file(GLOB found "${fault_object}")
+  if(NOT count EQUAL 1 OR NOT found)
+    message(FATAL_ERROR "With ${hook}: ${count} compile entries of zz_sample.c, and '${found}'.")
+  endif()
+endforeach()
 
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.

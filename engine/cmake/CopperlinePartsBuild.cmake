@@ -128,12 +128,12 @@ target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
 target_sources(copperline_core PRIVATE ${_cp_absolute})
-# As in CMakeLists.txt, the fault program compiles only the sources with a fault
-# hook again.
+# As in CMakeLists.txt and with its pattern, the fault program compiles only the
+# sources with a fault hook again.
 if(BUILD_TESTING)
   foreach(_cp_source IN LISTS _cp_absolute)
     file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
+      LIMIT_COUNT 1 REGEX "${_cp_fault_hooks}")
     if(_cp_fault_hook)
       target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
     endif()

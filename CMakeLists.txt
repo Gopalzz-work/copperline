@@ -558,9 +558,11 @@ if(BUILD_TESTING)
   # Only the sources with a fault hook are compiled again. All other objects come
   # from the core library. The bundled verifier reads at most 512 compile entries.
   set(_cp_fault_sources "")
+  # CopperlinePartsBuild.cmake uses this pattern for the sources of the parts.
+  set(_cp_fault_hooks "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
   foreach(_cp_source IN LISTS COPPERLINE_CORE_SOURCES COPPERLINE_PLATFORM_SOURCE)
     file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
+      LIMIT_COUNT 1 REGEX "${_cp_fault_hooks}")
     if(_cp_fault_hook)
       list(APPEND _cp_fault_sources "${_cp_source}")
     endif()
