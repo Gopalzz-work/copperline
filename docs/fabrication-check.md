@@ -56,7 +56,7 @@ kicad-cli pcb render --side top -o out/board-top.png board.kicad_pcb
 kicad-cli sch export bom --exclude-dnp --fields "Reference,Value,Footprint,QUANTITY,DNP,LCSC" --labels "Refs,Value,Footprint,Qty,DNP,LCSC" -o out/board-bom.csv board.kicad_sch
 ```
 
-To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`.
+To use the drill origin of the board, add `--use-drill-file-origin` to the Gerber and position exports and `--drill-origin plot` to the drill export. Use one origin for all files. KiCad 10.0.9 does not write the used origin correctly in the Gerber files, so Copperline finds it: it uses the origin that agrees with the most copper of the board. The report gives it as `gerber_origin`. When the board has a drill origin but no copper, nothing shows which origin the files have, and `outline`, `drill` and `placement` are NOT CHECKED.
 
 ## Files of a package
 

@@ -3,6 +3,7 @@
  * Usage: copperline-fab-check-tests <fixtures/fab directory> <profiles directory> */
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "../src/fab.h"
 
 enum { PATH = 1024, PITCH = 2540000, LIMITS = 24, POSITION = 2600 };
@@ -35,6 +36,8 @@ typedef struct {
     size_t skip;
     size_t phase;
     bool mixed;
+    /* The grid has pads without a hole, on this copper layer, or 0. */
+    size_t surface;
 } Grid;
 
 static int by_x(const void *left, const void *right)
@@ -44,8 +47,34 @@ static int by_x(const void *left, const void *right)
     return a < b ? -1 : (int)(a > b);
 }
 
+/* Add the flash of a pad to the copper layer 1 or 2. */
+static void add_flash(size_t layer, CpGerberPoint at)
+{
+    CpGerberObject *object = &work.store.objects[work.store.object_count];
+    *object = (CpGerberObject){0};
+    object->kind = CP_GERBER_FLASH;
+    object->function = CP_GERBER_FUNCTION_SMD_PAD;
+    object->a = at;
+    object->b = at;
+    work.store.object_count++;
+    work.layers[0].end = layer == 1U ? work.store.object_count : work.layers[0].end;
+    work.layers[1].first = work.layers[0].end;
+    work.layers[1].end = work.store.object_count;
+}
+
+static void clear_copper(void)
+{
+    cp_gerber_store_init(&work.store);
+    work.layer_count = 2U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        work.layers[i].first = 0U;
+        work.layers[i].end = 0U;
+    }
+}
+
 static void make_grid(const Grid *grid)
 {
+    clear_copper();
     size_t total = grid->columns * grid->rows;
     work.netlist.count = total;
     work.netlist_ready = true;
@@ -61,8 +90,13 @@ static void make_grid(const Grid *grid)
         /* The netlist has rounded positions. */
         point.at.x += (int32_t)random_to(2000U) - 1000;
         point.at.y += (int32_t)random_to(2000U) - 1000;
+        bool kept = (bool)(grid->skip == 0U || i % grid->skip != grid->phase);
+        point.drill = grid->surface > 0U ? 0 : point.drill;
+        point.side = (uint16_t)grid->surface;
         work.netlist.points[i] = point;
-        if (grid->skip == 0U || i % grid->skip != grid->phase) {
+        if (kept && grid->surface > 0U) {
+            add_flash(grid->surface, hole.a);
+        } else if (kept) {
             work.drills.holes[work.drills.count] = hole;
             work.drills.count++;
         }
@@ -113,20 +147,21 @@ static void test_grid_origin(void)
                                       {120U, 120U}};
     work.has_board = false;
     for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
-        for (size_t round = 0U; round < 4U; ++round) {
+        for (size_t round = 0U; round < 8U; ++round) {
             Grid grid = {sizes[i][0], sizes[i][1], {100000000, -172040000}, 0U, 0U,
-                         (bool)(round % 2U == 1U)};
+                         (bool)(round % 2U == 1U), round < 4U ? 0U : 1U + (round % 2U)};
             grid.origin.x += (int32_t)random_to(40000000U);
-            grid.origin.y = round < 2U ? grid.origin.y : 0;
+            grid.origin.y = round % 4U < 2U ? grid.origin.y : 0;
             check_grid(&grid, "origin of a grid");
         }
     }
     /* Holes are missing. In the last rounds, one of them is at each corner. */
-    for (size_t round = 0U; round < 12U; ++round) {
-        Grid grid = {37U, 26U, {PITCH, 3 * (int32_t)PITCH}, 37U + round, random_to(37U),
-                     (bool)(round % 2U == 1U)};
-        grid.phase = round < 9U ? grid.phase : 0U;
-        grid.skip = round < 9U ? grid.skip : 961U / (round - 8U);
+    for (size_t round = 0U; round < 24U; ++round) {
+        size_t kind = round % 12U;
+        Grid grid = {37U, 26U, {PITCH, 3 * (int32_t)PITCH}, 37U + kind, random_to(37U),
+                     (bool)(round % 2U == 1U), round < 12U ? 0U : 1U + (round % 2U)};
+        grid.phase = kind < 9U ? grid.phase : 0U;
+        grid.skip = kind < 9U ? grid.skip : 961U / (kind - 8U);
         check_grid(&grid, "origin of a grid without some holes");
     }
 }
@@ -135,7 +170,7 @@ static void test_grid_origin(void)
  * not each hole gives the origin. */
 static void test_other_holes(void)
 {
-    const Grid grid = {15U, 15U, {90000000, -70000000}, 0U, 0U, false};
+    const Grid grid = {15U, 15U, {90000000, -70000000}, 0U, 0U, false, 0U};
     make_grid(&grid);
     size_t kept = 0U;
     for (size_t i = 0U; i < work.netlist.count; ++i) {
@@ -154,11 +189,85 @@ static void test_other_holes(void)
     check(finds_origin(grid.origin), "origin", "a board without its outer holes");
 }
 
+/* The netlist has one hole without plating, and the drill files have two equal
+ * ones. Only the pads say which of them it is. */
+static void test_one_hole(void)
+{
+    Grid grid = {9U, 5U, {90000000, -70000000}, 0U, 0U, false, 1U};
+    make_grid(&grid);
+    CpFabPoint point = {{-9000000, 3000000}, 0U, 0U, 0U, 0U, 3200000, 0U, 0U, 0U, false, false};
+    CpDrillHole hole = {{0, 0}, {0, 0}, 3200000, 0U, 1U, 2U, false, false};
+    work.netlist.points[work.netlist.count] = point;
+    work.netlist.count++;
+    for (size_t i = 0U; i < 2U; ++i) {
+        hole.a.x = point.at.x + grid.origin.x - (i == 0U ? 5000000 : 0);
+        hole.a.y = point.at.y + grid.origin.y;
+        hole.b = hole.a;
+        work.drills.holes[i] = hole;
+    }
+    work.drills.count = 2U;
+    check(finds_origin(grid.origin), "origin", "a board with one hole in the netlist");
+    /* Without the copper files, the holes give the origin. */
+    make_grid(&grid);
+    for (size_t i = 0U; i < 5U; ++i) {
+        point.at.x = (int32_t)(i * i) * 1500000;
+        hole.a.x = point.at.x + grid.origin.x;
+        hole.b = hole.a;
+        work.netlist.points[work.netlist.count] = point;
+        work.netlist.count++;
+        work.drills.holes[i] = hole;
+    }
+    work.drills.count = 5U;
+    work.layers[0].end = 0U;
+    check(finds_origin(grid.origin), "origin", "a package without its copper files");
+}
+
+/* Many points without something to compare take steps too. */
+static void test_many_points(void)
+{
+    enum { PADS = 130000, POINTS = 130, HOLES = 65000 };
+    clear_copper();
+    work.netlist.count = 0U;
+    work.netlist_ready = true;
+    for (size_t i = 0U; i < (size_t)PADS + (size_t)POINTS; ++i) {
+        CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 1U, true, false};
+        point.at.x = (int32_t)random_to(40000U) * 10000;
+        point.at.y = (int32_t)random_to(40000U) * 10000;
+        point.drill = i < (size_t)PADS ? 0 : 1000000;
+        work.netlist.points[i] = point;
+        work.netlist.count++;
+    }
+    for (size_t i = 0U; i < (size_t)HOLES; ++i) {
+        CpDrillHole hole = {{0, 0}, {0, 0}, 1000000, 0U, 1U, 2U, true, false};
+        hole.a.x = (int32_t)random_to(40000U) * 10000;
+        hole.a.y = (int32_t)random_to(40000U) * 10000;
+        hole.b = hole.a;
+        work.drills.holes[i] = hole;
+    }
+    work.drills.count = (size_t)HOLES;
+    /* All points with a hole are at one place, so each hole agrees with most of them. */
+    for (size_t i = 0U; i < (size_t)POINTS; ++i) {
+        work.netlist.points[(size_t)PADS + i].at.x = i % 3U == 2U ? (int32_t)i * 100000 : 0;
+        work.netlist.points[(size_t)PADS + i].at.y = 0;
+    }
+    clock_t start = clock();
+    (void)finds_origin(work.netlist.points[0].at);
+    check((bool)((clock() - start) / CLOCKS_PER_SEC < 40), "time of the origin", "many points");
+    for (size_t i = 0U; i < (size_t)POINTS; ++i) {
+        work.drills.holes[i].a = work.netlist.points[(size_t)PADS + i].at;
+        work.drills.holes[i].b = work.drills.holes[i].a;
+    }
+    work.drills.count = (size_t)POINTS;
+    const CpGerberPoint zero = {0, 0};
+    check((bool)(finds_origin(zero) && work.grid.steps > (uint64_t)PADS), "steps of the origin",
+          "many points");
+}
+
 /* Each side of a large grid is missing. More than one origin agrees with all
  * other holes, and the check must not use all steps to compare them. */
 static void test_grid_without_sides(void)
 {
-    const Grid grid = {120U, 120U, {90000000, -70000000}, 0U, 0U, false};
+    const Grid grid = {120U, 120U, {90000000, -70000000}, 0U, 0U, false, 0U};
     make_grid(&grid);
     size_t kept = 0U;
     for (size_t i = 0U; i < work.netlist.count; ++i) {
@@ -182,7 +291,7 @@ static void test_board_origin(void)
 {
     static const char text[] = "(setup (aux_axis_origin 101.6\n\t200.5) (grid_origin 7 7))";
     static CpBoardOther other;
-    Grid grid = {2U, 12U, {101600000, -200500000}, 0U, 0U, false};
+    Grid grid = {2U, 12U, {101600000, -200500000}, 0U, 0U, false, 0U};
     other.source.start = 0U;
     other.source.end = (uint32_t)(sizeof text - 1U);
     other.type.start = 1U;
@@ -328,6 +437,8 @@ int main(int argc, char **argv)
     }
     test_grid_origin();
     test_other_holes();
+    test_one_hole();
+    test_many_points();
     test_grid_without_sides();
     test_board_origin();
     test_step_limit(argv[1], argv[2]);

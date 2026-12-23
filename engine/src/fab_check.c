@@ -65,9 +65,9 @@ static void check_copper(CpFabWork *work)
 {
     cp_fab_read_netlist(work);
     cp_fab_read_drills(work);
+    cp_fab_read_copper(work);
     cp_fab_align_netlist(work);
     cp_fab_check_holes(work);
-    cp_fab_read_copper(work);
     cp_fab_find_ties(work);
     cp_fab_connect(work);
     cp_fab_check_sizes(work);

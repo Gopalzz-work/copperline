@@ -142,6 +142,9 @@ typedef struct {
     uint32_t order[CP_FAB_MAX_POINTS];
     /* The holes by rising x of their middle. */
     uint32_t hole_order[CP_DRILL_MAX_HOLES];
+    /* The pads of the outer layers, to find the origin of the netlist. */
+    CpDrillList pads;
+    uint32_t pad_order[CP_DRILL_MAX_HOLES];
     /* The position of the board that is the origin of the Gerber files. The
      * package does not give it reliably, so the copper comparison finds it. */
     CpBoardPoint origin;
@@ -245,11 +248,11 @@ void cp_fab_check_record(CpFabWork *work);
 /* Read the netlist, the drill files and the copper, and compare them. */
 void cp_fab_read_netlist(CpFabWork *work);
 void cp_fab_read_drills(CpFabWork *work);
+void cp_fab_read_copper(CpFabWork *work);
 /* KiCad gives the netlist relative to the drill origin of the board, also when
  * the other files are absolute. Find this origin and correct the netlist. */
 void cp_fab_align_netlist(CpFabWork *work);
 void cp_fab_check_holes(CpFabWork *work);
-void cp_fab_read_copper(CpFabWork *work);
 void cp_fab_connect(CpFabWork *work);
 /* Read the outline, the masks and the legends behind the copper. */
 void cp_fab_read_outline(CpFabWork *work);
@@ -394,6 +397,13 @@ const char *cp_fab_net_name(const CpFabWork *work, uint32_t object);
 /* The first gap of a sort with the gaps 1, 4, 13, 40 and so on. */
 size_t cp_fab_first_gap(size_t count);
 CpGerberPoint cp_fab_hole_middle(const CpDrillHole *hole);
+int64_t cp_fab_difference(int32_t left, int32_t right);
+/* The order of the holes from left to right. */
+void cp_fab_sort_holes(const CpDrillList *drills, uint32_t *order);
+/* The first hole in the order whose middle is not to the left of x. */
+size_t cp_fab_first_hole(const CpDrillList *drills, const uint32_t *order, int32_t x);
+/* The point and the hole have the same middle, diameter and plating. */
+bool cp_fab_same_hole(const CpFabPoint *point, const CpDrillHole *hole);
 CpGerberProbe cp_fab_hole_probe(const CpDrillHole *hole);
 void cp_fab_place(CpFabFinding *finding, CpGerberPoint at);
 /* Write a name such as "U1 pin 3", "via" or "hole" for a point. */

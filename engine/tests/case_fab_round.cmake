@@ -111,6 +111,61 @@ if(NOT "${report}" MATCHES "\"code\":\"hole_extra\"[^}]*\"x\":22[.]5,\"y\":20,")
   message(FATAL_ERROR "The position is not a position of the board: ${report}")
 endif()
 
+# The outer via of the board can lose its copper on layers without a connection, so
+# its position cannot give the origin of the files. The drill origin of the board
+# does. Then an extra pad in a file is the only difference.
+cp_fab_round()
+set(flash "%TA.AperFunction,ViaPad*%\n%ADD90C,0.800000*%\n%TD*%\nD90*\nX3000000Y15000000D03*\n")
+cp_fab_draw("${p}/fab-round-F_Cu.gtl" "${flash}")
+cp_fab_draw("${p}/fab-round-B_Cu.gbl" "${flash}")
+cp_fab_change("${p}/fab-round-PTH.drl" "X19.5Y16.8\n" "X19.5Y16.8\nX3.0Y15.0\n")
+cp_fab_change("${p}/fab-round.d356" "\n999"
+  "\n317N/C              VIA        MD0157PA00X+001181Y+005906X0315Y0000R000 S3      \n999")
+file(COPY_FILE "${board}" "${base}/other.kicad_pcb")
+cp_fab_change("${base}/other.kicad_pcb" "\t(via\n\t\t(at 22.5 10.2)" "\t(via
+\t\t(at 6 12)
+\t\t(size 0.8)
+\t\t(drill 0.4)
+\t\t(layers \"F.Cu\" \"B.Cu\")
+\t\t(remove_unused_layers yes)
+\t\t(keep_end_layers no)
+\t\t(net \"\")
+\t\t(uuid \"71000000-0000-4000-8001-000000000039\")
+\t)
+\t(via\n\t\t(at 22.5 10.2)")
+cp_fab_check(3 "via without its layers" "${p}" --board "${base}/other.kicad_pcb")
+cp_json_assert_eq("${report}" "3" "via without its layers" "failures_total")
+foreach(check drill connections outline placement)
+  cp_fab_expect_state("${report}" "${check}" "pass" "via without its layers")
+endforeach()
+foreach(axis "x;3" "y;27")
+  list(GET axis 0 name)
+  list(GET axis 1 value)
+  cp_json_assert_eq("${report}" "${value}" "via without its layers" "gerber_origin" "${name}")
+endforeach()
+
+# When the board has another drill origin now, the objects still give the origin.
+cp_fab_round()
+cp_fab_other_board("(aux_axis_origin 3 27)" "(aux_axis_origin 4 20)" "other drill origin")
+foreach(check drill connections outline placement)
+  cp_fab_expect_state("${report}" "${check}" "pass" "other drill origin")
+endforeach()
+
+# Without copper on the board, nothing says which origin the files have.
+cp_fab_round()
+file(READ "${board}" text)
+string(FIND "${text}" "\n\t(footprint" start)
+string(FIND "${text}" "\n\t(gr_" end)
+if(start GREATER end)
+  message(FATAL_ERROR "The fixture has another order")
+endif()
+string(SUBSTRING "${text}" 0 ${start} head)
+string(REGEX MATCHALL "\n\t[(]gr_[a-z]+\n.*" tail "${text}")
+string(REGEX REPLACE "\n\t[(](via|segment|zone)\n.*" "\n)\n" tail "${tail}")
+file(WRITE "${base}/other.kicad_pcb" "${head}${tail}")
+cp_fab_check(3 "no copper" "${p}" --board "${base}/other.kicad_pcb")
+cp_fab_expect_reason("${report}" "outline" "nothing_examined" "copper" "no copper")
+
 # Without the net tie, the copper connects two nets.
 cp_fab_other_board("(net_tie_pad_groups \"1,2\")" "" "no net tie")
 cp_fab_expect_failure("${report}" "connections" "short_circuit" "" "" "no net tie")

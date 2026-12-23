@@ -475,26 +475,39 @@ static size_t origin_score(const Compare *c, CpBoardPoint origin)
     return score;
 }
 
+/* Use the origin if it agrees with more objects than the best one. */
+static void try_origin(const Compare *c, CpBoardPoint origin, size_t *best)
+{
+    size_t score = origin_score(c, origin);
+    if (score > *best) {
+        *best = score;
+        c->work->origin = origin;
+    }
+}
+
 /* KiCad 10 writes the origin that is saved in the board in its files, also when
  * the export uses the other one. So use the origin that agrees with the most
- * objects of a layer. The comparison of all objects then finds each difference. */
+ * objects of a layer: none, the drill origin of the board, or the one from a
+ * corner when the board has another drill origin now. The comparison of all
+ * objects then finds each difference. */
 static void find_origin(CpFabWork *work)
 {
     Compare c = {work, NULL, 0U, false};
+    const CpBoardPoint zero = {0, 0};
+    CpBoardPoint saved = {0, 0};
+    bool other = (bool)(cp_fab_drill_origin(work, &saved) && (saved.x != 0 || saved.y != 0));
     size_t best = 0U;
     bool filled = true;
     for (size_t i = 0U; i < work->layer_count && best == 0U && filled; ++i) {
         c.layer = &work->layers[i];
         c.row = (CpBoardLayer)i;
         filled = fill_table(&c);
-        CpBoardPoint zero = {0, 0};
-        CpBoardPoint corner = corner_origin(&c);
-        size_t score = origin_score(&c, corner);
-        best = origin_score(&c, zero);
-        work->origin = score > best ? corner : zero;
-        best = score > best ? score : best;
+        try_origin(&c, zero, &best);
+        try_origin(&c, corner_origin(&c), &best);
+        try_origin(&c, saved, &best);
     }
-    work->origin_known = (bool)!work->grid.incomplete;
+    /* Without an object that agrees, both origins are possible. */
+    work->origin_known = (bool)(!work->grid.incomplete && (best > 0U || !other));
 }
 
 /* A file with fewer decimals has rounded coordinates. */
@@ -567,6 +580,12 @@ void cp_fab_check_copper(CpFabWork *work)
     if (work->grid.incomplete) {
         cp_fab_check_search(work);
         block(work, CP_FAB_LIMIT_REACHED, "copper");
+        return;
+    }
+    if (!work->origin_known) {
+        cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_NOTHING_EXAMINED, "copper");
+        cp_fab_block(&work->results, CP_FAB_OUTLINE, CP_FAB_NOTHING_EXAMINED, "copper");
+        cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_NOTHING_EXAMINED, "copper");
         return;
     }
     cp_fab_check_board_holes(work);

@@ -12,6 +12,7 @@ copperline_part(fab
     engine/src/fab_copper.c
     engine/src/fab_custom.c
     engine/src/fab_files.c
+    engine/src/fab_align.c
     engine/src/fab_holes.c
     engine/src/fab_json.c
     engine/src/fab_limits.c
