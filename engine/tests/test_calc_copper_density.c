@@ -22,7 +22,7 @@ static void test_published_density(void)
         add_terminal(0.0);
         /* One unit changed in the last one: 2 A is read as 2 mA. */
         add_terminal(i < 3U ? 2.0 : milliamperes);
-        const CpCopperNet net = make_net(1U, 0.04);
+        const CpCopperNet net = make_net(1U, 0.1);
         drawing.sheets[0].thickness = exactly(35e-6);
         cp_copper_solve(&work, &net, &answer);
         printf("table 4.11, %.1f mm and %.3f A: printed %.1f A/mm2 for 2 A, calculated %.3f to "

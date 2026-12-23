@@ -1,0 +1,32 @@
+# Board current and heat
+
+## Added
+
+- Added calculators for the voltage drop, the current density and the temperature of a given copper shape, with several layers and plated holes. Each voltage and each temperature of a part has a range that contains the exact solution of the model. The tests reproduce published examples. The highest current density is an estimate in a window that the caller gives. No command uses them yet. [Issue #70](https://github.com/Gopalzz-work/copperline/issues/70).
+
+## Documents
+
+| Question | Read |
+| --- | --- |
+| Which models are there, and what is their error? | [Board current and heat](../calc-current-heat.md) |
+| Which published examples and measured boards were compared? | [Published examples](../calc-current-heat.md#published-examples) and [measured boards](../calc-current-heat.md#comparison-with-measured-boards) |
+| Which corrected defects have a test? | [Regression properties](../agents/regression-properties/calc_current.md) |
+
+## Manual C review
+
+| Rule | Result |
+| --- | --- |
+| Simple control flow, no recursion | No `goto`, `setjmp` or recursion. The trees of squares and joints use loops with a parent index. |
+| Fixed loop limits | Each loop has a limit from an array size or a constant: 64 rounds, 400 steps of the network solver, 2^20 moves in one cycle, 131072 squares. The end of a limit gives `NOT CHECKED`. |
+| No allocation | The caller supplies `CpSheetWork`, about 123 MB. On the stack, the largest object has 64 results of a terminal or 32 layers. |
+| Short functions | At most 60 lines and 3 levels, checked by clang-tidy. |
+| Checks of inputs and results | Each public function checks null pointers, counts, layers, finite numbers and coordinates before it uses them. The range is calculated in two ways and compared. |
+| Small scope, no hidden state | No static data that changes. Two calls with the same input give the same result. |
+| Preprocessor and pointers | Constants only, no function pointers. |
+| Warnings | GCC and Clang with `-Wconversion -Wsign-conversion -Werror`, clang-tidy and Cppcheck have no findings. |
+| CERT INT30-C, INT32-C, FLP34-C | Coordinates are added in 64 bits. A `double` becomes an integer only after a limit check. |
+| CERT FLP30-C, FLP32-C | No loop counts with a floating-point number. The arguments of `sqrt`, `log2` and `pow` are not negative. |
+
+Exceptions: `// NOLINT(bugprone-easily-swappable-parameters)` marks functions with two parameters of the same type, for example a square and a side. Links of the network have `float` conductances to save memory. The sum of the links of each node uses the rounded values, so the network has no false link to the ground. The rounding changes a power by less than 1e-6, which is the margin of the range.
+
+Tool results do not establish compliance with a standard.
