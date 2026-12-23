@@ -284,4 +284,35 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     const char *project_root, const char *library_root,
     char *out, size_t out_cap, size_t *out_len, int *exit_code);
 
+/* The same, and the child gets the bytes as its standard input. They are in a
+ * temporary file that no other program can open by a name (POSIX) or at all
+ * (Windows), so the child reads exactly these bytes. */
+CpSpawnResult cp_platform_spawn_input(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code);
+
+/* The time that a person has to answer a child at the terminal. */
+enum { CP_TERMINAL_TIMEOUT_MS = 300000 };
+
+/* True if a person can answer: this process has a terminal and is in its
+ * foreground. */
+bool cp_platform_has_terminal(void);
+/* The same as cp_platform_spawn_input, for a child that asks a person at the
+ * terminal. Its messages also go there. timeout_ms is at most
+ * CP_TERMINAL_TIMEOUT_MS. The child must not start other programs, because
+ * only the child itself is stopped after a timeout on POSIX. */
+CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code);
+
+/* Paths that no option and no environment variable can change: ssh-keygen of
+ * the system, and the list of the persons who can approve. They do not have to
+ * exist. */
+bool cp_platform_ssh_keygen(char out[CP_PATH_CAP]);
+bool cp_platform_approvers(char out[CP_PATH_CAP]);
+/* True for a regular file that the current user cannot change, replace or
+ * remove. No part of the path is a link. The result is false for root and for
+ * an administrator with full rights, because they can change each file. */
+bool cp_platform_protected(const char *path);
+
 #endif

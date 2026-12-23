@@ -1246,7 +1246,7 @@ static USHORT capture_name_for(unsigned attempt, wchar_t out[32])
     return (USHORT)(pos * sizeof(wchar_t));
 }
 
-static HANDLE create_relative_capture(HANDLE dir)
+static HANDLE create_relative_capture(HANDLE dir, ULONG share)
 {
     for (unsigned attempt = 0U; attempt < 32U; ++attempt) {
         wchar_t name[32];
@@ -1264,8 +1264,7 @@ static HANDLE create_relative_capture(HANDLE dir)
             (ACCESS_MASK)(GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
                           | FILE_READ_ATTRIBUTES),
             &attributes, &iosb, NULL, (ULONG)FILE_ATTRIBUTE_TEMPORARY,
-            (ULONG)(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
-            (ULONG)FILE_CREATE,
+            share, (ULONG)FILE_CREATE,
             (ULONG)(FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT
                     | FILE_DELETE_ON_CLOSE),
             NULL, 0U);
@@ -1276,7 +1275,9 @@ static HANDLE create_relative_capture(HANDLE dir)
     return INVALID_HANDLE_VALUE;
 }
 
-static HANDLE open_capture_file(const char *project_root, const char *library_root)
+/* share is 0 when no other program can open the file. */
+static HANDLE open_capture_file(const char *project_root,
+                                const char *library_root, ULONG share)
 {
     char temporary[WIN_PATH_MAX];
     DWORD length = GetTempPathA(WIN_PATH_MAX, temporary);
@@ -1292,7 +1293,7 @@ static HANDLE open_capture_file(const char *project_root, const char *library_ro
         return INVALID_HANDLE_VALUE;
     }
     run_capture_hook();
-    HANDLE handle = create_relative_capture(dir);
+    HANDLE handle = create_relative_capture(dir, share);
     if (CloseHandle(dir) == 0) {
         close_quiet(handle);
         return INVALID_HANDLE_VALUE;
@@ -2804,16 +2805,34 @@ static HANDLE open_nul(DWORD access)
                        &security, OPEN_EXISTING, 0U, NULL);
 }
 
-static bool start_process(const char *exe, char *line, HANDLE output,
+/* The console of this process: "CONIN$" or "CONOUT$". */
+static HANDLE open_console(const char *name)
+{
+    SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
+    return CreateFileA(name, GENERIC_READ | GENERIC_WRITE,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, &security,
+                       OPEN_EXISTING, 0U, NULL);
+}
+
+/* input is NULL for an empty input. With terminal, the child uses the console
+ * of this process. */
+typedef struct {
+    HANDLE input;
+    HANDLE output;
+    bool terminal;
+} ChildFiles;
+
+static bool start_process(const char *exe, char *line, const ChildFiles *files,
                           HANDLE *job_out, PROCESS_INFORMATION *info)
 {
     HANDLE job = CreateJobObjectW(NULL, NULL);
-    HANDLE input = open_nul(GENERIC_READ);
-    HANDLE error_sink = open_nul(GENERIC_WRITE);
-    if (job == NULL || input == INVALID_HANDLE_VALUE
+    HANDLE empty = open_nul(GENERIC_READ);
+    HANDLE error_sink = files->terminal ? open_console("CONOUT$")
+                                        : open_nul(GENERIC_WRITE);
+    if (job == NULL || empty == INVALID_HANDLE_VALUE
         || error_sink == INVALID_HANDLE_VALUE) {
         close_quiet(job);
-        close_quiet(input);
+        close_quiet(empty);
         close_quiet(error_sink);
         return false;
     }
@@ -2825,16 +2844,18 @@ static bool start_process(const char *exe, char *line, HANDLE output,
     STARTUPINFOA startup = {0};
     startup.cb = (DWORD)sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = input;
-    startup.hStdOutput = output;
+    startup.hStdInput = files->input == NULL ? empty : files->input;
+    startup.hStdOutput = files->output;
     startup.hStdError = error_sink;
     bool ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation,
         &limits, (DWORD)sizeof limits) != 0;
     if (ok) {
         ok = CreateProcessA(exe, line, NULL, NULL, TRUE,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL, &startup, info) != 0;
+            files->terminal ? CREATE_SUSPENDED
+                            : CREATE_SUSPENDED | CREATE_NO_WINDOW,
+            NULL, NULL, &startup, info) != 0;
     }
-    close_quiet(input);
+    close_quiet(empty);
     close_quiet(error_sink);
     if (ok) {
         ok = AssignProcessToJobObject(job, info->hProcess) != 0;
@@ -2978,41 +2999,296 @@ static CpSpawnResult read_capture(HANDLE handle, char *out, size_t cap,
     return CP_SPAWN_OK;
 }
 
-CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
-    const char *project_root, const char *library_root,
-    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+/* What a caller asks for, and where the result goes. */
+typedef struct {
+    const char *const *argv;
+    unsigned timeout_ms;
+    char *out;
+    size_t out_cap;
+    size_t *out_len;
+    int *exit_code;
+} SpawnRequest;
+
+static bool request_ok(const SpawnRequest *r, unsigned longest_ms)
 {
-    if (argv == NULL || argv[0] == NULL || out == NULL || out_len == NULL
-        || exit_code == NULL || out_cap == 0U || timeout_ms < CP_MIN_TIMEOUT_MS
-        || timeout_ms > CP_MAX_TIMEOUT_MS || !cp_platform_is_absolute(argv[0])) {
-        return CP_SPAWN_FAILED;
+    if (r->argv == NULL || r->argv[0] == NULL || r->out == NULL
+        || r->out_len == NULL || r->exit_code == NULL || r->out_cap == 0U
+        || r->timeout_ms < CP_MIN_TIMEOUT_MS || r->timeout_ms > longest_ms
+        || !cp_platform_is_absolute(r->argv[0])) {
+        return false;
     }
-    out_len[0] = 0U;
-    out[0] = '\0';
-    exit_code[0] = 0;
+    r->out_len[0] = 0U;
+    r->out[0] = '\0';
+    r->exit_code[0] = 0;
+    return true;
+}
+
+/* Run the child to its end. This does not close the files. */
+static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
+{
     char line[WIN_LINE_CAP];
-    if (!build_line(line, sizeof line, argv)) {
-        return CP_SPAWN_FAILED;
-    }
-    HANDLE output = open_capture_file(project_root, library_root);
-    if (output == INVALID_HANDLE_VALUE) {
-        return CP_SPAWN_FAILED;
-    }
     PROCESS_INFORMATION info = {0};
     HANDLE job = NULL;
-    if (!start_process(argv[0], line, output, &job, &info)) {
-        close_quiet(output);
+    if (!build_line(line, sizeof line, r->argv)
+        || !start_process(r->argv[0], line, files, &job, &info)) {
         return CP_SPAWN_FAILED;
     }
-    CpSpawnResult result = wait_process(job, &info, timeout_ms, output, out_cap,
-                                        exit_code);
+    CpSpawnResult result = wait_process(job, &info, r->timeout_ms,
+                                        files->output, r->out_cap,
+                                        r->exit_code);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
         bool read_ok = true;
-        CpSpawnResult read_res = read_capture(output, out, out_cap, out_len, &read_ok);
+        CpSpawnResult read_res = read_capture(files->output, r->out,
+                                              r->out_cap, r->out_len, &read_ok);
         if (!read_ok || read_res != CP_SPAWN_OK) {
             result = read_res;
         }
     }
-    close_quiet(output);
     return result;
+}
+
+enum { WIN_SHARE_ALL = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE };
+
+CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
+    const char *project_root, const char *library_root,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+        return CP_SPAWN_FAILED;
+    }
+    ChildFiles files = {NULL, NULL, false};
+    files.output = open_capture_file(project_root, library_root,
+                                     (ULONG)WIN_SHARE_ALL);
+    if (files.output == INVALID_HANDLE_VALUE) {
+        return CP_SPAWN_FAILED;
+    }
+    CpSpawnResult result = run_child(&request, &files);
+    close_quiet(files.output);
+    return result;
+}
+
+/* A temporary file that has the bytes, at its start. */
+static HANDLE create_input_file(const char *input, size_t length)
+{
+    LARGE_INTEGER zero = {0};
+    DWORD wrote = 0U;
+    if (length > (size_t)0x7FFFFFFFU) {
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE file = open_capture_file(NULL, NULL, 0U);
+    if (file != INVALID_HANDLE_VALUE
+        && (WriteFile(file, input, (DWORD)length, &wrote, NULL) == 0
+            || wrote != (DWORD)length
+            || SetFilePointerEx(file, zero, NULL, FILE_BEGIN) == 0)) {
+        close_quiet(file);
+        return INVALID_HANDLE_VALUE;
+    }
+    return file;
+}
+
+static CpSpawnResult run_with_input(const SpawnRequest *r, const char *input,
+                                    size_t length, bool terminal)
+{
+    if (input == NULL) {
+        return CP_SPAWN_FAILED;
+    }
+    CpSpawnResult result = CP_SPAWN_FAILED;
+    ChildFiles files = {NULL, INVALID_HANDLE_VALUE, terminal};
+    files.input = create_input_file(input, length);
+    if (files.input != INVALID_HANDLE_VALUE) {
+        files.output = open_capture_file(NULL, NULL, (ULONG)WIN_SHARE_ALL);
+        if (files.output != INVALID_HANDLE_VALUE) {
+            result = run_child(r, &files);
+        }
+    }
+    close_quiet(files.input);
+    close_quiet(files.output);
+    return result;
+}
+
+CpSpawnResult cp_platform_spawn_input(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    return request_ok(&request, CP_MAX_TIMEOUT_MS)
+        ? run_with_input(&request, input, input_len, false) : CP_SPAWN_FAILED;
+}
+
+bool cp_platform_has_terminal(void)
+{
+    DWORD mode = 0U;
+    HANDLE console = open_console("CONIN$");
+    const bool ready = (bool)(console != INVALID_HANDLE_VALUE
+                              && GetConsoleMode(console, &mode) != 0);
+    close_quiet(console);
+    return ready;
+}
+
+CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeout_ms,
+    const char *input, size_t input_len,
+    char *out, size_t out_cap, size_t *out_len, int *exit_code)
+{
+    const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
+                                  exit_code};
+    DWORD mode = 0U;
+    if (!request_ok(&request, CP_TERMINAL_TIMEOUT_MS)) {
+        return CP_SPAWN_FAILED;
+    }
+    HANDLE console = open_console("CONIN$");
+    const bool known = (bool)(console != INVALID_HANDLE_VALUE
+                              && GetConsoleMode(console, &mode) != 0);
+    CpSpawnResult result = known
+        ? run_with_input(&request, input, input_len, true) : CP_SPAWN_FAILED;
+    /* A child that was stopped can leave the echo of the console off. */
+    if (known && SetConsoleMode(console, mode) == 0) {
+        result = CP_SPAWN_FAILED;
+    }
+    close_quiet(console);
+    return result;
+}
+
+/* The files that only an administrator can change */
+
+bool cp_platform_ssh_keygen(char out[CP_PATH_CAP])
+{
+    char system[CP_PATH_CAP];
+    const UINT length = GetSystemDirectoryA(system, (UINT)sizeof system);
+    return (bool)(length > 0U && length < (UINT)sizeof system
+                  && cp_platform_is_absolute(system)
+                  && cp_path_join(out, system, "OpenSSH/ssh-keygen.exe"));
+}
+
+/* The variable ProgramFiles belongs to the caller. Only an administrator can
+ * change this value of the registry. A value that has the name of a variable
+ * has another type, and it is refused. */
+bool cp_platform_approvers(char out[CP_PATH_CAP])
+{
+    char directory[CP_PATH_CAP] = {0};
+    HKEY key = NULL;
+    DWORD type = 0U;
+    /* The value can have no null character at its end. */
+    DWORD size = (DWORD)sizeof directory - 1U;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion", 0U,
+            KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    const LSTATUS status = RegQueryValueExA(key, "ProgramFilesDir", NULL, &type,
+                                            (BYTE *)directory, &size);
+    const bool closed = (bool)(RegCloseKey(key) == ERROR_SUCCESS);
+    return (bool)(status == ERROR_SUCCESS && closed && type == REG_SZ
+                  && cp_platform_is_absolute(directory)
+                  && cp_path_join(out, directory, "copperline/approvers"));
+}
+
+enum {
+    /* A right in this list lets a user change the object itself. */
+    WIN_CHANGE_OBJECT = DELETE | WRITE_DAC | WRITE_OWNER,
+    WIN_CHANGE_FILE = WIN_CHANGE_OBJECT | FILE_WRITE_DATA | FILE_APPEND_DATA
+        | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES,
+    /* The directory of the list. */
+    WIN_CHANGE_DIRECTORY = WIN_CHANGE_FILE | FILE_DELETE_CHILD,
+    /* A directory above it. A new entry there does no harm: standard users can
+     * add a directory to the root of the system volume. */
+    WIN_CHANGE_PARENT = WIN_CHANGE_OBJECT | FILE_DELETE_CHILD,
+    /* DELETE has no effect on the root of a volume. */
+    WIN_CHANGE_ROOT = WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD,
+    WIN_SECURITY_CAP = 16384
+};
+
+/* A token for AccessCheck, or NULL. An administrator with full rights can
+ * change each file, so there is no token then. */
+static HANDLE open_check_token(void)
+{
+    HANDLE token = NULL;
+    HANDLE copy = NULL;
+    TOKEN_ELEVATION elevation = {0};
+    DWORD size = 0U;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                         &token) == 0) {
+        return NULL;
+    }
+    if (GetTokenInformation(token, TokenElevation, &elevation,
+                            (DWORD)sizeof elevation, &size) == 0
+        || elevation.TokenIsElevated != 0U
+        || DuplicateToken(token, SecurityIdentification, &copy) == 0) {
+        copy = NULL;
+    }
+    close_quiet(token);
+    return copy;
+}
+
+/* The object is not a link, and the user has none of the rights. */
+static bool entry_protected(const char *path, HANDLE token, DWORD rights,
+                            bool directory)
+{
+    /* Too large for the stack. The engine has one thread. */
+    static union {
+        SECURITY_DESCRIPTOR align;
+        BYTE bytes[WIN_SECURITY_CAP];
+    } security; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    GENERIC_MAPPING mapping = {FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+                               FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+    PRIVILEGE_SET privileges = {0};
+    DWORD privileges_size = (DWORD)sizeof privileges;
+    DWORD needed = 0U;
+    DWORD granted = 0U;
+    BOOL allowed = FALSE;
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE handle = CreateFileA(path, READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const DWORD kind = (DWORD)(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE
+                               | FILE_ATTRIBUTE_REPARSE_POINT);
+    const DWORD expected = directory ? (DWORD)FILE_ATTRIBUTE_DIRECTORY : 0U;
+    const bool known = (bool)(GetFileType(handle) == FILE_TYPE_DISK
+        && GetFileInformationByHandle(handle, &info) != 0
+        && (info.dwFileAttributes & kind) == expected
+        && GetKernelObjectSecurity(handle, OWNER_SECURITY_INFORMATION
+               | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+               security.bytes, (DWORD)sizeof security.bytes, &needed) != 0);
+    /* The check fails without an error if the user has no right at all. */
+    const bool checked = (bool)(known
+        && AccessCheck(security.bytes, token, MAXIMUM_ALLOWED, &mapping,
+                       &privileges, &privileges_size, &granted, &allowed) != 0);
+    const bool closed = (bool)(CloseHandle(handle) != 0);
+    return (bool)(checked && closed && (allowed == 0 || (granted & rights) == 0U));
+}
+
+bool cp_platform_protected(const char *path)
+{
+    enum { MAX_LEVELS = 32 };
+    char part[CP_PATH_CAP];
+    char base[CP_NAME_CAP];
+    char above[CP_PATH_CAP];
+    if (path == NULL || !cp_platform_is_absolute(path) || path[1] != ':') {
+        return false;
+    }
+    HANDLE token = open_check_token();
+    if (token == NULL) {
+        return false;
+    }
+    to_win_path(part, path);
+    bool good = entry_protected(part, token, (DWORD)WIN_CHANGE_FILE, false);
+    bool root = false;
+    for (unsigned level = 0U; level < (unsigned)MAX_LEVELS && good && !root;
+         ++level) {
+        good = cp_path_split_parent(above, base, part);
+        good = (bool)(good && cp_copy(part, sizeof part, above));
+        /* "C:\", because the root of a volume keeps its separator. */
+        root = (bool)(good && part[3] == '\0');
+        const int rights = root ? WIN_CHANGE_ROOT
+            : (level == 0U ? WIN_CHANGE_DIRECTORY : WIN_CHANGE_PARENT);
+        good = (bool)(good && entry_protected(part, token, (DWORD)rights, true));
+    }
+    close_quiet(token);
+    return (bool)(good && root);
 }
