@@ -1,0 +1,20 @@
+# CTest reads this file in the build directory before it makes the test list.
+# COPPERLINE_TEST_PART selects one part of the tests, so that each part has the
+# full time limit of a command that runs CTest:
+#   (not set)   all tests
+#   real-kicad  the tests with the label real-kicad
+#   other       all other tests
+# The setup and cleanup tests of a fixture are in both parts.
+set(cp_test_part "$ENV{COPPERLINE_TEST_PART}")
+if("${cp_test_part}" STREQUAL "real-kicad")
+  set(CTEST_CUSTOM_TESTS_IGNORE "@_cp_part_other@")
+elseif("${cp_test_part}" STREQUAL "other")
+  set(CTEST_CUSTOM_TESTS_IGNORE "@_cp_part_real_kicad@")
+elseif(NOT "${cp_test_part}" STREQUAL "")
+  message(FATAL_ERROR
+    "COPPERLINE_TEST_PART must be real-kicad or other: ${cp_test_part}")
+endif()
+if(NOT "${cp_test_part}" STREQUAL "")
+  message(NOTICE
+    "COPPERLINE_TEST_PART=${cp_test_part}: this run has only a part of the tests")
+endif()

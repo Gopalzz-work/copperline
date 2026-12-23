@@ -758,6 +758,18 @@ if(BUILD_TESTING)
   set_tests_properties(unit_workflow_policy PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
+  include(engine/cmake/CopperlineTestParts.cmake)
+  add_test(NAME unit_test_parts
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+      "-DCONFIG=$<CONFIG>"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_test_parts.cmake")
+  set_tests_properties(unit_test_parts PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
   add_test(NAME unit_script_policy
     COMMAND ${CMAKE_COMMAND}
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
