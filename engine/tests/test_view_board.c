@@ -1040,12 +1040,20 @@ static void test_cover(void)
         CpViewArea area;
         const char *text;
     } cases[] = {
-        {{4000, 4000, 4000, 4000}, "; covers of this area: 50 % on F.Cu, no copper on In1.Cu, 56.2 % on B.Cu\n"},
-        {{2000, 2000, 4000, 4000}, "; covers of this area: 100 % on F.Cu, 75 % on In1.Cu, 100 % on B.Cu\n"},
-        {{0, 0, 20000, 20000}, "; covers of this area: 8 % on F.Cu, 12 % on In1.Cu, 8.2 % on B.Cu\n"},
-        {{5900, 5900, 1000, 1000}, "; covers of this area: 2 % on F.Cu, no copper on In1.Cu, 2 % on B.Cu\n"},
-        {{5980, 5980, 1000, 1000}, "; covers of this area: less than 0.1 % on F.Cu,"},
-        {{1999, 3000, 1000, 1000}, "; covers of this area: 99.9 % on F.Cu, 99.9 % on In1.Cu, 99.9 % on B.Cu\n"},
+        {{4000, 4000, 4000, 4000}, "; covers of this area: 50 % on F.Cu (4 x 4 cells from the top left, in %:"
+         " 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 0), no copper on In1.Cu, 56.2 % on B.Cu"
+         " (4 x 4 cells from the top left, in %: 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 100)\n"},
+        {{2000, 2000, 4000, 4000}, "; covers of this area: 100 % on F.Cu, 75 % on In1.Cu (4 x 4 cells from"
+         " the top left, in %: 100 100 100 100 / 100 100 100 100 / 100 100 0 0 / 100 100 0 0), 100 % on B.Cu\n"},
+        {{0, 0, 20000, 20000}, "; covers of this area: 8 % on F.Cu (4 x 4 cells"},
+        {{5900, 5900, 1000, 1000}, "; covers of this area: 2 % on F.Cu (4 x 4 cells from the top left, in %:"
+         " 32 0 0 0 / 0 0 0 0 / 0 0 0 0 / 0 0 0 0), no copper on In1.Cu, 2 % on B.Cu"},
+        {{5980, 5980, 1000, 1000}, "; covers of this area: less than 0.1 % on F.Cu (4 x 4 cells from the top"
+         " left, in %: 1 0 0 0 /"},
+        {{5985, 5985, 1000, 1000}, "; covers of this area: less than 0.1 % on F.Cu (4 x 4 cells from the top"
+         " left, in %: <1 0 0 0 /"},
+        {{1999, 3000, 1000, 1000}, "; covers of this area: 99.9 % on F.Cu (4 x 4 cells from the top left, in %:"
+         " 99 100 100 100 / 99 100 100 100 / 99 100 100 100 / 99 100 100 100), 99.9 % on In1.Cu"},
         {{12000, 12000, 2000, 2000}, "; covers of this area: no copper on F.Cu, no copper on In1.Cu, no copper on B.Cu\n"}
     };
     if (!board("cover", body)) {

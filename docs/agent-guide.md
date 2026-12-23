@@ -58,7 +58,7 @@ To find what is beneath a part, take the `box` of the part from the first view. 
 {"name": "view_board", "arguments": {"board": "board.kicad_pcb", "area": "149,104,4,4", "layers": "F.Cu"}}
 ```
 
-`area` is left, top, width and height. The box of a turned part is larger than the part, so compare the positions with its pins. `covers of this area` says how much copper of a zone is there. For one place, use an area with sides of 0.5 mm.
+`area` is left, top, width and height. The box of a turned part is larger than the part, so compare the positions with its pins. `covers of this area` says how much copper of a zone is there, and the 4 x 4 cells say where. One call is sufficient. The smallest area has sides of 0.5 mm.
 
 ## Long work
 

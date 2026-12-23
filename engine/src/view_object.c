@@ -5,7 +5,9 @@
 
 enum {
     /* A line with more corners says only their number. */
-    MAX_CORNERS = 200
+    MAX_CORNERS = 200,
+    /* The rows and columns of the table that says where a zone has copper. */
+    COVER_CELLS = 4
 };
 
 /* The points of a closed line with the starts of its arcs. */
@@ -456,8 +458,40 @@ static void say_thousandths(CpViewWriter *w, int32_t cover)
     cp_say(w, " %");
 }
 
+/* A cell of the area. The cells go from left to right and then down. */
+static CpViewArea cell_at(const CpViewArea *all, int64_t at)
+{
+    int64_t width = all->right - all->left;
+    int64_t height = all->bottom - all->top;
+    int64_t column = at % COVER_CELLS;
+    int64_t row = at / COVER_CELLS;
+    const CpViewArea cell = {all->left + ((width * column) / COVER_CELLS),
+                             all->top + ((height * row) / COVER_CELLS),
+                             all->left + ((width * (column + 1)) / COVER_CELLS),
+                             all->top + ((height * (row + 1)) / COVER_CELLS)};
+    return cell;
+}
+
+/* The copper of a zone in each cell of the area, in whole percent. 0 is only a
+ * cell without copper, and 100 only a full one. */
+static void say_cells(CpViewWriter *w, const CpBoardZone *zone, CpBoardLayer layer)
+{
+    cp_say(w, " (4 x 4 cells from the top left, in %:");
+    for (int64_t i = 0; i < (int64_t)COVER_CELLS * COVER_CELLS; ++i) {
+        const CpViewArea cell = cell_at(&w->scene->frame.area, i);
+        int32_t cover = cp_view_cover(w->index, zone, layer, &cell, &w->work);
+        cp_say(w, i > 0 && i % COVER_CELLS == 0 ? " / " : " ");
+        if (cover >= 0 && cover < 10) {
+            cp_say(w, "<1");
+        } else {
+            cp_text_uint(&w->line, cover < 0 ? 0U : (unsigned long long)(cover / 10));
+        }
+    }
+    cp_say(w, ")");
+}
+
 /* The picture shows the form of the filled copper. The text gives how much of
- * the area it covers, so a reader without the picture can ask for a small area. */
+ * the area it covers. For an area that the user selected, it also says where. */
 static void say_cover(CpViewWriter *w, const CpBoardZone *zone)
 {
     CpBoardLayerSet unfilled = cp_view_unfilled(w->scene, w->index, zone);
@@ -469,9 +503,13 @@ static void say_cover(CpViewWriter *w, const CpBoardZone *zone)
             continue;
         }
         cp_say(w, first ? "; covers of this area: " : ", ");
-        say_thousandths(w, cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work));
+        int32_t cover = cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work);
+        say_thousandths(w, cover);
         cp_say(w, " on ");
         cp_say_layer(w, layer);
+        if (w->scene->crop == CP_VIEW_AREA && cover >= 0 && cover < 1000) {
+            say_cells(w, zone, layer);
+        }
         first = false;
     }
 }

@@ -55,18 +55,19 @@ static double area_below(Spot from, Spot to, double limit)
     return all - missing;
 }
 
-/* The area between an edge and the top of the area, inside of the area. */
-static double edge_area(Spot from, Spot to, double width, double height)
+/* The area between an edge and the top of the area, inside of the area. size has
+ * the bottom right of the area. */
+static double edge_area(Spot from, Spot to, Spot size)
 {
     double left = larger(smaller(from.x, to.x), 0.0);
-    double right = smaller(larger(from.x, to.x), width);
+    double right = smaller(larger(from.x, to.x), size.x);
     if (left >= right) {
         return 0.0;
     }
     bool forward = (bool)(from.x < to.x);
     Spot start = point_at(from, to, forward ? left : right);
     Spot end = point_at(from, to, forward ? right : left);
-    double inside = area_below(start, end, height);
+    double inside = area_below(start, end, size.y);
     double above = area_below(start, end, 0.0);
     return inside - above;
 }
@@ -77,15 +78,14 @@ static double polygon_area(const CpBoardIndex *index, const CpBoardPolygon *poly
                            const CpViewArea *area)
 {
     const CpBoardPoint *points = index->points + polygon->first_point;
-    double width = (double)(area->right - area->left);
-    double height = (double)(area->bottom - area->top);
+    const Spot size = {(double)(area->right - area->left), (double)(area->bottom - area->top)};
     double sum = 0.0;
     for (uint32_t i = 0U; i < polygon->point_count; ++i) {
         CpBoardPoint a = points[i];
         CpBoardPoint b = points[i + 1U < polygon->point_count ? i + 1U : 0U];
         Spot from = {(double)((int64_t)a.x - area->left), (double)((int64_t)a.y - area->top)};
         Spot to = {(double)((int64_t)b.x - area->left), (double)((int64_t)b.y - area->top)};
-        sum += edge_area(from, to, width, height);
+        sum += edge_area(from, to, size);
     }
     return sum < 0.0 ? -sum : sum;
 }
