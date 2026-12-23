@@ -239,6 +239,19 @@ typedef struct {
     size_t first;
 } CpSchemGroup;
 
+/* The statements of the plan for the overviews. controller is a component or
+ * CP_SCHEM_NONE. The index of a block is an instance. An empty role and the
+ * order 0 mean that the plan does not state them. */
+typedef struct {
+    char role[CP_PLAN_ROLE_CAP];
+    unsigned order;
+} CpSchemBlock;
+
+typedef struct {
+    int controller;
+    CpSchemBlock blocks[CP_SCHEM_MAX_SHEETS];
+} CpSchemOverview;
+
 typedef struct {
     char project[CP_STEM_CAP];
     CpCircuitGraph graph;
@@ -264,6 +277,7 @@ typedef struct {
     size_t net_count;
     CpSchemGroup groups[CP_PLAN_MAX_GROUPS];
     size_t group_count;
+    CpSchemOverview overview;
     char definitions[CP_SCHEM_DEFINITION_CAP];
     size_t definition_used;
 } CpSchematic;
@@ -281,6 +295,9 @@ bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
  * calls this after the sheets have their names. */
 bool cp_schem_join_layouts(CpSchematic *design, const CpSchemPlan *plan,
                            CpSchemError *error);
+/* Give the child sheets the roles and the order of the plan. */
+bool cp_schem_join_overview(CpSchematic *design, const CpSchemPlan *plan,
+                            CpSchemError *error);
 /* The local net of a graph net in this sheet, or CP_SCHEM_NONE. */
 int cp_schem_local_net(const CpSchematic *design, const CpSchemSheet *sheet,
                        size_t net);

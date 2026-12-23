@@ -507,4 +507,116 @@ endif()
 generate("largest later" 0 "${large}/plan.json" --previous
   "${base}/largest-1" --output "${base}/largest-2")
 cp_schem_same_files("${base}/largest-1" "${base}/largest-2" "largest later")
+# Ticket #16: the plan states the intent before a sheet exists. The findings of
+# an accepted project can go with it.
+file(COPY "${FIXTURES}/schematic-check/answers" DESTINATION "${kicad}/bin")
+file(TOUCH "${kicad}/bin/stub-answers")
+function(expectation label status)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    generate expectation ${ARGN})
+  cp_assert_empty_stderr("${err}" "${label}")
+  cp_assert_eq("${result}" "${status}" "${label}: exit status (${out})")
+  cp_json_assert_eq("${out}" "copperline.expectation-report.v1" "${label}" schema)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+expectation("intent" 0 "${base}/follower/plan.json" --output "${base}/intent.json")
+expectation("intent again" 0 "${base}/other/follower/plan.json" --output
+  "${base}/intent-2.json")
+cp_assert_file_equal("${base}/intent.json" "${base}/intent-2.json" "intent")
+file(READ "${base}/intent.json" text)
+foreach(pair IN ITEMS "sheets=3" "components=5" "nets=6")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 list)
+  list(GET pair 1 number)
+  string(JSON count LENGTH "${text}" content ${list})
+  cp_assert_eq("${count}" "${number}" "intent: ${list}")
+endforeach()
+cp_json_assert_eq("${text}" "design" "intent" content origin kind)
+cp_json_assert_type("${text}" "NULL" "intent: findings" content findings)
+cp_json_assert_eq("${text}" "U1" "intent" content components 0 reference)
+string(JSON count LENGTH "${text}" content components 0 units)
+cp_assert_eq("${count}" "3" "intent: units")
+expectation("intent with findings" 0 "${base}/follower/plan.json"
+  --findings-from "${FIXTURES}/schematic-check/project" --output
+  "${base}/intent-3.json")
+cp_json_assert_eq("${out}" "2" "intent with findings" findings)
+# A plan that gives no project also gives no expectation.
+foreach(pair IN ITEMS "missing=missing_component" "link=missing_file"
+    "unresolved=part_not_resolved")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 reason)
+  expectation("refused plan ${name}" 2 "${base}/${name}/plan.json" --output
+    "${base}/intent-4.json")
+  cp_json_assert_eq("${out}" "${reason}" "refused plan ${name}" error reason)
+endforeach()
+expectation("no plan" 2 "${base}/absent.json" --output "${base}/intent-4.json")
+expectation("no directory" 2 "${base}/follower/plan.json" --output
+  "${base}/absent/intent.json")
+cp_json_assert_eq("${out}" "destination_exists" "no directory" error reason)
+expectation("bad findings" 2 "${base}/follower/plan.json" --findings-from
+  "${base}/absent" --output "${base}/intent-4.json")
+expectation("findings without a plan" 2 --project "${base}/absent"
+  --findings-from "${base}/absent" --output "${base}/intent-4.json")
+cp_json_assert_eq("${out}" "usage" "findings without a plan" error reason)
+cp_assert_absent("${base}/intent-4.json" "a refused expectation")
+foreach(command IN ITEMS "check;schematic" "check;upgrade" "generate;expectation")
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    ${command} --help)
+  cp_assert_eq("${result}" "0" "help of ${command}")
+  cp_assert_match("${out}" "^Usage: copperline" "help of ${command}")
+endforeach()
+# Ticket #13: the report has each overview with the kind of each path, and a
+# reason for each path with labels. The real KiCad case proves the drawing.
+file(COPY "${base}/switch/" DESTINATION "${base}/overview")
+cp_schem_edit("${base}/overview/plan.json" "\"no_connects\""
+  "\"layouts\": [{\"sheet\": \"dual-switch\", \"style\": \"overview\"}, {\"sheet\": \"channel\", \"style\": \"overview\"}],\n  \"no_connects\"")
+generate("overview" 0 "${base}/overview/plan.json" --output
+  "${base}/overview-1")
+cp_json_assert_eq("${out}" "equal" "overview" readback status)
+cp_json_length("${out}" count overviews)
+cp_assert_eq("${count}" "2" "two overviews")
+set(kinds "")
+foreach(overview RANGE 1)
+  cp_json_assert_eq("${out}" "complete" "overview order" overviews ${overview}
+    order_search)
+  cp_json_length("${out}" count overviews ${overview} paths)
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    string(JSON path GET "${out}" overviews ${overview} paths ${index} path)
+    string(JSON type TYPE "${out}" overviews ${overview} paths ${index} reason)
+    if(path STREQUAL "labels")
+      cp_assert_eq("${type}" "STRING" "overview: a reason for the labels")
+    else()
+      cp_assert_eq("${type}" "NULL" "overview: a wire without a reason")
+    endif()
+    list(APPEND kinds "${path}")
+  endforeach()
+endforeach()
+foreach(kind IN ITEMS labels power_lane straight_wire)
+  if(NOT kind IN_LIST kinds)
+    message(FATAL_ERROR "overview: no path is a ${kind}: ${kinds}")
+  endif()
+endforeach()
+# The notes give zones of the page, so a layout change refuses both sheets.
+foreach(sheet IN ITEMS dual-switch channel)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    relayout "${base}/overview-1" --sheet "${sheet}.kicad_sch" --output
+    "${base}/overview-moved")
+  cp_assert_eq("${result}" "2" "relayout ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "relayout ${sheet}" error
+    reason)
+  cp_assert_absent("${base}/overview-moved" "relayout ${sheet}: output")
+  file(READ "${base}/overview-1/${sheet}.kicad_sch" drawing)
+  if(NOT drawing MATCHES "\\(reference \"([A-Z]+[0-9]+)\"\\)")
+    message(FATAL_ERROR "preview ${sheet}: the sheet has no part")
+  endif()
+  set(reference "${CMAKE_MATCH_1}")
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    preview "${base}/overview-1" --sheet "${sheet}.kicad_sch" --reference
+    "${reference}" --place)
+  cp_assert_eq("${result}" "2" "preview ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "preview ${sheet}" error
+    reason)
+endforeach()
 message(STATUS "PASS installed_schematic")

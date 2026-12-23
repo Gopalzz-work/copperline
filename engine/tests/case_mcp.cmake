@@ -18,9 +18,14 @@ cp_install_stub("${base}/other" "10.0.10"
 cp_install_stub("${base}/failing" "10.0.9" "${part_commit}")
 file(WRITE "${base}/failing/bin/stub-fail" "fail\n")
 cp_prepare_project("${root}/project")
+file(COPY "${FIXTURES}/schematic-check/answers" DESTINATION "${kicad}/bin")
+file(TOUCH "${kicad}/bin/stub-answers")
+file(COPY "${FIXTURES}/schematic-check/project/" DESTINATION
+  "${root}/schematic")
 cp_prepare_recorded_project("${root}/recorded")
 file(MAKE_DIRECTORY "${root}/no-project")
 file(COPY "${FIXTURES}/requirements" "${FIXTURES}/circuit-json"
+  "${FIXTURES}/rails"
   DESTINATION "${root}")
 foreach(name IN ITEMS resistor diode dual-amplifier no-stock-symbol)
   cp_part_record("${name}" "${root}/parts/${name}.json")
@@ -31,6 +36,22 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E cat
   "${FIXTURES}/encoding/project-invalid-utf8.json"
   OUTPUT_FILE "${root}/invalid-utf8.json" RESULT_VARIABLE result)
 cp_assert_eq("${result}" "0" "invalid UTF-8 input")
+mcp_environment(environment "${kicad}")
+foreach(name IN ITEMS accepted other)
+  cp_run("${base}/cwd" out err status ${environment} "${CLI}" generate
+    expectation --project "${root}/schematic" --output "${root}/${name}.json")
+  cp_assert_eq("${status}" "0" "expectation ${name}: ${out}")
+  # The second file states the project before a pin moved.
+  if(name STREQUAL "accepted")
+    file(READ "${kicad}/bin/answers/netlist.xml" netlist)
+    string(REGEX MATCH "      <node ref=\"U1\" pin=\"3\"[^\n]*\n" pin "${netlist}")
+    string(REPLACE "${pin}" "" changed "${netlist}")
+    string(REGEX REPLACE "(      <node ref=\"U1\" pin=\"4\"[^\n]*\n)"
+      "\\1${pin}" changed "${changed}")
+    file(WRITE "${kicad}/bin/answers/netlist.xml" "${changed}")
+  endif()
+endforeach()
+file(WRITE "${kicad}/bin/answers/netlist.xml" "${netlist}")
 cp_snapshot("${root}" root_before)
 cp_snapshot("${kicad}" kicad_before)
 set(compare_count 0)
@@ -269,6 +290,45 @@ compare("no project" "${kicad}" inspect_project
 compare("absent project" "${kicad}" inspect_project
   [=[{"project":"absent"}]=] inspect "${root}/absent")
 
+# Fast lookups and previews. Each server process here has no earlier request.
+compare("lookup" "${kicad}" lookup_net
+  [=[{"project":"schematic","name":"GND"}]=]
+  lookup "${root}/schematic" --net GND)
+expect_result("lookup" none ON)
+cp_json_assert_eq("${envelope}" "inspection" "lookup" kind)
+expect_open("lookup" "not_checked:kicad_connections" not_checked)
+expect_open("lookup" "not_checked:electrical_rules" not_checked)
+string(JSON revision GET "${out}" revision)
+compare("absent lookup" "${kicad}" lookup_net
+  [=[{"project":"schematic","name":"NONE"}]=]
+  lookup "${root}/schematic" --net NONE)
+expect_result("absent lookup" none OFF)
+compare("value preview" "${kicad}" preview_value
+  "{\"project\":\"schematic\",\"sheet\":\"bias.kicad_sch\",\"reference\":\"R302\",\"value\":\"47k\",\"revision\":\"${revision}\"}"
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R302
+  --value 47k --revision "${revision}")
+expect_result("value preview" none OFF)
+expect_open("value preview" "not_checked:simulation" not_checked)
+expect_open("value preview" "not_checked:requirements" not_checked)
+compare("block preview" "${kicad}" preview_block
+  [=[{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302"}]=]
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R302 --place)
+expect_result("block preview" none OFF)
+expect_open("block preview" "not_checked:drawing_review" not_checked)
+compare("preview of an absent part" "${kicad}" preview_value
+  [=[{"project":"schematic","sheet":"bias.kicad_sch","reference":"R9","value":"1"}]=]
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R9 --value 1)
+expect_result("preview of an absent part" error OFF)
+string(REPEAT "0" 64 other_revision)
+compare("stale revision" "${kicad}" lookup_net
+  "{\"project\":\"schematic\",\"name\":\"GND\",\"revision\":\"${other_revision}\"}"
+  lookup "${root}/schematic" --net GND --revision "${other_revision}")
+cp_json_assert_eq("${out}" "stale_revision" "stale revision" error reason)
+compare("lookup without KiCad" "" lookup_net
+  [=[{"project":"schematic","name":"GND"}]=]
+  lookup "${root}/schematic" --net GND)
+expect_result("lookup without KiCad" error OFF)
+
 # Circuit JSON
 compare("circuit" "" inspect_circuit_json
   [=[{"file":"circuit-json/dual-follower.json"}]=]
@@ -353,6 +413,93 @@ foreach(name IN ITEMS broken absent)
   expect_result("requirements ${name}" error OFF)
 endforeach()
 
+# Rails. Each failure, each open result and each limit of the check is an open
+# item. The reviewer of a declaration is a claim of the model.
+function(expect_rail_items label)
+  set(expected 0)
+  foreach(name IN ITEMS fail not_checked)
+    string(JSON count GET "${out}" counts ${name})
+    math(EXPR expected "${expected}+${count}")
+  endforeach()
+  string(JSON count LENGTH "${out}" not_checked)
+  math(EXPR expected "${expected}+${count}")
+  cp_json_assert_eq("${envelope}" "${expected}" "${label}: open items"
+    outstanding_count)
+  expect_open("${label}" "not_checked:transient_response" not_checked)
+  cp_part_find("${envelope}" "${label}: reviewer" unverified_claims -- id
+    "rail_review:1" value "Fixture reviewer")
+endfunction()
+foreach(row IN ITEMS
+    "nominal|pass|ON|not_checked:thermal|not_checked|thermal"
+    "overload|fail|OFF|rail:V3V3/worst_case/continuous|fail|over_capacity"
+    "logic-mismatch|fail|ON|logic_high:HOST_TX/worst_case|fail|high_below_threshold"
+    "missing-rating|incomplete|OFF|supply:sensors/c_u3/worst_case|not_checked|absolute_maximum_only"
+    "back-power|fail|ON|back_power:HOST_TX/worst_case|fail|back_power"
+    "sequence|fail|ON|sequence:sensors-before-logic/worst_case|fail|sequence_order")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 name)
+  list(GET row 1 verdict)
+  list(GET row 2 complete)
+  list(GET row 3 id)
+  list(GET row 4 state)
+  list(GET row 5 reason)
+  compare("rails ${name}" "" check_rails
+    "{\"model\":\"rails/${name}.rails.json\"}"
+    check rails "${root}/rails/${name}.rails.json")
+  expect_result("rails ${name}" "${verdict}" "${complete}")
+  expect_rail_items("rails ${name}")
+  cp_part_find("${envelope}" "rails ${name}" outstanding -- id "${id}"
+    state "${state}" reason "${reason}")
+endforeach()
+foreach(name IN ITEMS broken absent)
+  compare("rails ${name}" "" check_rails "{\"model\":\"${name}.json\"}"
+    check rails "${root}/${name}.json")
+  expect_result("rails ${name}" error OFF)
+endforeach()
+
+# Two results with one identifier are an error, also through the server.
+file(READ "${root}/rails/nominal.rails.json" text)
+string(REPLACE "\"loads\": [" "\"loads\": [{\"id\": \"ldo\", \"components\": [\"c_u1\"], \"pins\": [\"2\"], \"no_load\": \"x\", \"supply\": {\"cases\": [\"nominal\"], \"min\": 0, \"max\": 1, \"unit\": \"V\", \"evidence\": \"x\"}}, "
+  text "${text}")
+file(WRITE "${root}/rails/repeated.rails.json" "${text}")
+compare("rails repeated" "" check_rails
+  "{\"model\":\"rails/repeated.rails.json\"}"
+  check rails "${root}/rails/repeated.rails.json")
+expect_result("rails repeated" error OFF)
+cp_json_assert_eq("${out}" "duplicate_result" "rails repeated" error reason)
+
+# The spelling of the path is not a part of a report. The server uses the
+# canonical root, and the command line has a root with a link in it, as each
+# temporary directory of macOS has. Each tool that reads one file has this rule.
+if(NOT WIN32)
+  file(CREATE_LINK "${root}" "${base}/linked" RESULT result SYMBOLIC)
+  cp_assert_eq("${result}" "0" "a link to the root")
+  set(MCP_ROOT "${base}/linked")
+  foreach(name IN ITEMS broken absent)
+    foreach(row IN ITEMS "check_rails|model|check;rails"
+        "check_requirements|file|check;requirements"
+        "check_part|record|check;part"
+        "inspect_circuit_json|file|inspect;--circuit-json")
+      string(REPLACE "|" ";" row "${row}")
+      list(GET row 0 tool)
+      list(GET row 1 member)
+      list(SUBLIST row 2 -1 command)
+      compare("linked ${tool} ${name}" "" "${tool}"
+        "{\"${member}\":\"${name}.json\"}"
+        ${command} "${base}/linked/${name}.json")
+      expect_result("linked ${tool} ${name}" error OFF)
+    endforeach()
+  endforeach()
+  foreach(name IN ITEMS nominal overload repeated)
+    compare("linked rails ${name}" "" check_rails
+      "{\"model\":\"rails/${name}.rails.json\"}"
+      check rails "${base}/linked/rails/${name}.rails.json")
+  endforeach()
+  set(MCP_ROOT "${root}")
+  file(REMOVE "${base}/linked")
+endif()
+file(REMOVE "${root}/rails/repeated.rails.json")
+
 # Part evidence
 compare("matched part" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=]
@@ -412,6 +559,20 @@ compare("part without an installation" "" check_part
   check part "${root}/parts/resistor.json")
 expect_result("part without an installation" incomplete OFF)
 expect_open("part without an installation" "not_checked:operation" not_checked)
+compare("schematic" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic" pass ON)
+expect_open("schematic" "not_checked:circuit_function" not_checked)
+cp_part_find("${envelope}" "schematic claim" unverified_claims -- id expectation)
+compare("schematic with a moved pin" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"other.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/other.json")
+expect_result("schematic with a moved pin" fail ON)
+compare("schematic without KiCad" "" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic without KiCad" error OFF)
 compare("absent record" "${kicad}" check_part
   [=[{"record":"parts/absent.json"}]=] check part "${root}/parts/absent.json")
 compare("absent review" "${kicad}" check_part
@@ -502,6 +663,8 @@ expect_omission("omitted pass" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=] pass)
 expect_omission("omitted failure" "${kicad}" check_part
   [=[{"record":"parts/no-stock-symbol.json"}]=] fail)
+expect_omission("omitted rails" "" check_rails
+  [=[{"model":"rails/overload.rails.json"}]=] fail)
 expect_omission("omitted unresolved check" "${kicad}" check_part
   [=[{"record":"parts/open.json"}]=] incomplete)
 set(entries "{}")
@@ -553,7 +716,87 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 44)
+# The second round of a warm session has the same reports and starts no KiCad.
+# With full, an earlier result has no effect. Other operations between them do
+# not change the kept project.
+set(others
+  [=[inspect_project|{"project":"project"}]=]
+  [=[check_part|{"record":"parts/dual-amplifier.json"}]=]
+  [=[check_requirements|{"file":"requirements/requirements-ambiguous.json"}]=]
+  [=[inspect_circuit_json|{"file":"circuit-json/dual-follower.json"}]=])
+set(calls "")
+set(index 0)
+foreach(option IN ITEMS "" "" ",\"full\":true")
+  foreach(call IN ITEMS
+      [=[lookup_net|{"project":"schematic","name":"GND"]=]
+      [=[preview_value|{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302","value":"47k"]=]
+      [=[preview_block|{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302"]=])
+    string(FIND "${call}" "|" bar)
+    string(SUBSTRING "${call}" 0 ${bar} tool)
+    math(EXPR bar "${bar}+1")
+    string(SUBSTRING "${call}" ${bar} -1 arguments)
+    math(EXPR index "${index}+1")
+    mcp_call(line "${index}" "${tool}" "${arguments}${option}}")
+    string(APPEND calls "${line}\n")
+    if(index GREATER 2 AND index LESS 7)
+      list(POP_FRONT others other)
+      string(REPLACE "|" ";" other "${other}")
+      list(GET other 0 tool)
+      list(GET other 1 arguments)
+      mcp_call(line "10${index}" "${tool}" "${arguments}")
+      string(APPEND calls "${line}\n")
+    endif()
+  endforeach()
+endforeach()
+mcp_session("${kicad}" "${calls}")
+cp_assert_eq("${session_result}" "0" "warm session")
+set(rest "${session_out}")
+set(index 0)
+foreach(answer RANGE 1 13)
+  string(FIND "${rest}" "\n" end)
+  string(SUBSTRING "${rest}" 0 ${end} line)
+  math(EXPR end "${end}+1")
+  string(SUBSTRING "${rest}" ${end} -1 rest)
+  string(JSON id GET "${line}" id)
+  if(id GREATER 100)
+    string(JSON other GET "${line}" result structuredContent report)
+    cp_assert_match("${other}" "schema" "other operation ${id}")
+    continue()
+  endif()
+  math(EXPR index "${index}+1")
+  cp_assert_eq("${id}" "${index}" "order of the answers")
+  string(JSON report_${index} GET "${line}" result structuredContent report)
+  string(JSON work GET "${line}" result structuredContent session)
+  cp_json_get(processes error "${work}" kicad_processes)
+  cp_json_get(parsed error "${work}" files_parsed)
+  cp_json_get(full error "${work}" full)
+  # A new or full session reads both sheets and asks KiCad for its version. An
+  # edit reads its own sheet again.
+  if(index EQUAL 1 OR index GREATER 6)
+    if(processes EQUAL 0 OR parsed LESS 2)
+      cp_fail("call ${index} used an earlier result: ${work}")
+    endif()
+  elseif(NOT processes EQUAL 0 OR parsed GREATER 1)
+    cp_fail("call ${index} is not warm: ${work}")
+  endif()
+  if((full AND index LESS 7) OR (NOT full AND index GREATER 6))
+    cp_fail("call ${index}: full is ${full}")
+  endif()
+  if(index GREATER 3)
+    math(EXPR first "${index}-3")
+    if(NOT "${report_${index}}" STREQUAL "${report_${first}}")
+      cp_fail("call ${index} differs from call ${first}")
+    endif()
+  endif()
+endforeach()
+cp_assert_eq("${rest}" "" "13 answers")
+cp_assert_eq("${index}" "9" "answers of the session")
+
+set(compare_expected 63)
+if(NOT WIN32)
+  set(compare_expected 74)
+endif()
+if(NOT compare_count EQUAL compare_expected)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)
