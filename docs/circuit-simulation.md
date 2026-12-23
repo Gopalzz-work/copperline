@@ -342,7 +342,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 - A reference with a point cannot be in a bench.
 - A test cannot vary a part that is not fitted.
 - The corners are the ends of the ranges. A worst case between them is not found.
-- There is no Monte Carlo, noise or temperature sweep, and no digital model.
+- This command has no random samples: see [variation study](variation-study.md). There is no noise or temperature sweep, and no digital model.
 
 ## Tests
 

@@ -24,9 +24,11 @@ else()
 endif()
 
 if(WIN32)
-  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/win32.c)
+  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/win32.c
+    engine/src/platform/stop_win32.c)
 else()
-  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/posix.c)
+  set(COPPERLINE_PLATFORM_SOURCE engine/src/platform/posix.c
+    engine/src/platform/stop_posix.c)
   if(APPLE)
     set_source_files_properties(${COPPERLINE_PLATFORM_SOURCE}
       PROPERTIES COMPILE_DEFINITIONS "_DARWIN_C_SOURCE")
@@ -194,6 +196,16 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/simulate.c
   engine/src/simulate_run.c
   engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_check.c
+  engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -459,6 +471,12 @@ if(BUILD_TESTING)
   set_target_properties(copperline-ngspice-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  # The answers of this stub come from the values in its input.
+  add_executable(copperline-divider-stub engine/tests/stub_divider.c)
+  target_link_libraries(copperline-divider-stub PRIVATE copperline_core)
+  set_target_properties(copperline-divider-stub PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_executable(copperline-unit-tests engine/tests/test_text.c)
   target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
   set_target_properties(copperline-unit-tests PROPERTIES
@@ -482,7 +500,8 @@ if(BUILD_TESTING)
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
     engine/tests/fuzz_stock.c
     engine/tests/fuzz_reference.c
-    engine/tests/fuzz_simulate.c)
+    engine/tests/fuzz_simulate.c
+    engine/tests/fuzz_vary.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
   set_target_properties(copperline-fuzz-parser PROPERTIES
@@ -640,7 +659,8 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation sim_result spice_data spice_bench)
+      snapshot_compare expectation sim_result spice_data spice_bench
+      vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -855,6 +875,7 @@ if(BUILD_TESTING)
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"
         "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
         "-DNGSPICE_STUB_EXE=$<TARGET_FILE:copperline-ngspice-stub>"
+        "-DDIVIDER_STUB_EXE=$<TARGET_FILE:copperline-divider-stub>"
         "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
         "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
         "-DWORK=${COPPERLINE_TEST_WORK}"
@@ -991,6 +1012,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_constraints case_constraints.cmake)
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
+  copperline_add_installed_case(installed_simulate_variation case_simulate_variation.cmake)
+  set_tests_properties(installed_simulate_variation PROPERTIES TIMEOUT 300)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   copperline_add_installed_case(installed_stock case_stock.cmake)
@@ -1129,6 +1152,21 @@ if(BUILD_TESTING)
     set_tests_properties(installed_simulate_real PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad;real-ngspice")
+
+    add_test(NAME installed_variation_real
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_NGSPICE=${_cp_ngspice}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_variation_real.cmake")
+    set_tests_properties(installed_variation_real PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      LABELS "production;installed;mandatory;real-kicad;real-ngspice")
   endif()
 
   # The long cases start first, so that no processor waits for one of them at
@@ -1139,7 +1177,8 @@ if(BUILD_TESTING)
       installed_schematic_real_detail installed_relayout_real_kicad
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
       installed_schematic_real_kicad installed_part_evidence
-      installed_schematic installed_mcp installed_schematic_review)
+      installed_schematic installed_mcp installed_schematic_review
+      installed_simulate_variation)
     if(TEST ${_long_case})
       set_tests_properties(${_long_case} PROPERTIES COST 100)
     endif()

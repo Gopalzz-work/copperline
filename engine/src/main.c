@@ -20,6 +20,7 @@
 #include "status.h"
 #include "stock_cli.h"
 #include "text.h"
+#include "vary_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -60,6 +61,7 @@ static bool write_usage(FILE *out)
         "       copperline generate constraints <model.json> --project <directory> --output <new-directory>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
+        "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -76,6 +78,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
+        "Sensitivity and random samples of a reviewed variation study with simulate variation.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -90,7 +93,7 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        /* At most 511 bytes, so only the first command has its operands. */
+        /* At most 1023 bytes, so only the first command has its operands. */
         "Usage: copperline inspect (<project> | --circuit-json <file>) | "
         "copperline check requirements | "
         "copperline check part | "
@@ -106,6 +109,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline generate constraints | "
         "copperline relayout | "
         "copperline simulate circuit | "
+        "copperline simulate variation | "
         "copperline mcp --root <dir>. "
         "Operands and options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
@@ -427,6 +431,13 @@ static bool generate_cli(int argc, char **argv, int *status)
     return false;
 }
 
+static int simulate_cli(int argc, char **argv, CpContext *context)
+{
+    return argc >= 3 && cp_text_is(argv[2], "variation")
+        ? cp_vary_cli_run(argc, argv, context, stdout)
+        : cp_simulate_cli_run(argc, argv, context, stdout);
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -462,7 +473,7 @@ int copperline_main(int argc, char **argv)
         return cp_relayout_cli_run(context, argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
-        return cp_simulate_cli_run(argc, argv, context, stdout);
+        return simulate_cli(argc, argv, context);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

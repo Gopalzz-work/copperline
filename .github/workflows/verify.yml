@@ -153,6 +153,7 @@ jobs:
             sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
             spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
             spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+            vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
@@ -214,7 +215,8 @@ jobs:
             unit_kicad_readers \
             unit_pcb installed_constraints \
             unit_sim_result unit_spice_data unit_spice_bench \
-            installed_simulate_circuit; do
+            installed_simulate_circuit \
+            unit_vary_math unit_vary_study installed_simulate_variation; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

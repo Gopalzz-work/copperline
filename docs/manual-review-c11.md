@@ -349,6 +349,26 @@ This section records the additions of ticket #20. It does not claim approval. Th
 - Local evidence includes a build with GCC and with Clang, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, all tests with KiCad 10.0.9 and ngspice 42, the `fuzz_replay`, libFuzzer runs with more than 24 million inputs for the model reader, comparisons of the model reader with ngspice 42, and deliberate errors in the guards.
 - The complete case with recorded answers also ran with a Windows build of MinGW in Wine. The Windows program `ngspice_con` was not tested. AFL++ did not run locally. Human review is pending.
 
+## Ticket #23 inventory and evidence
+
+This section records the additions of ticket #23. It does not claim approval. The table has the numbers after ticket #20 alone. After the merge with tickets #13, #14, #16 and #18 there are 182 owned production C sources, 117 headers and 180 sources in the static and coverage lists.
+
+| Item | Inventory after ticket #23 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 121 | 109 before ticket #23 plus 12: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c`, `vary_cli.c`, `platform/stop_posix.c` and `platform/stop_win32.c`. |
+| Headers | 85 | 80 before ticket #23 plus 5: `vary.h`, `vary_study.h`, `vary_run.h`, `vary_cli.h` and `platform/stop.h`. |
+| Owned static and coverage sources | 119 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+
+- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` has the new files `stop.h`, `stop_posix.c` and `stop_win32.c`. Its other files are not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 1,079 MB of zero storage after the merge, and 17 MB of it are from this ticket.
+- **Stack:** the deepest path of the command line has 30168 bytes after the merge, as before this ticket, and the path of `simulate variation` has 24616 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Floating point:** the samples need only basic operations, `erfc`, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `erfc` and `log` in another way. The report has whole millionths only.
+- **Function pointers (rule 9):** `CpVaryStop` asks if the study must stop, and `CpVaryWatch` starts and ends the use of the signals. Both have one level and are set only by `vary_cli.c`. They keep the signals out of the study, so another caller can use it. This is a recorded exception.
+- **Signals:** on POSIX, the handler only sets one `volatile sig_atomic_t` (CERT SIG30-C and SIG31-C). `sigaction` keeps it after a signal, so a burst of signals does not end the program, and there is no exception to CERT SIG34-C. An ignored signal is never caught. On Windows, the console handler runs in another thread and only sets an interlocked flag. Both are installed only from the first corner to the end of the evidence. Before that, the guard of `platform/posix.c` ends KiCad with the command, and on Windows the job does.
+- **Children and Ctrl+C:** on POSIX, each child has its own process group. On Windows, each child starts with `CREATE_NO_WINDOW`, so it has another console, and in a job that ends with the command. Thus a Ctrl+C in the terminal does not reach a simulator.
+- **Accepted risk:** the digest of a review finds accidental changes only.
+- `platform/win32.c` and Ctrl+C on Windows were not tested locally. `platform/stop_win32.c` was only compiled, with mingw-w64 GCC. In the tests on Windows, the program calls its console handler directly, because a real event goes to each process of the console. AFL++ did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

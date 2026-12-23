@@ -23,6 +23,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
 | How do I calculate net classes, track widths and clearances and put them in KiCad? | [PCB constraints](pcb-constraints.md) |
 | How do I test a circuit against its requirements with ngspice? | [Circuit simulation](circuit-simulation.md) |
+| How do I examine the effect of component variation on a circuit? | [Variation study](variation-study.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |

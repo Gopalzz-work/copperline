@@ -39,6 +39,8 @@ The `check constraints` command calculates the net classes, track widths, cleara
 
 The `simulate circuit` command runs a reviewed test bench with ngspice: `copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>`. It uses the netlist of KiCad, compares each measured value with a requirement, and keeps the input and the result of each run. A pass is evidence for the models and not an approval. See [circuit simulation](docs/circuit-simulation.md).
 
+The `simulate variation` command shows how the reviewed variation of components changes one measurement: `copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory>`. It runs the corners, a sensitivity study and random samples with a seed, and it can compare them with an earlier study. The samples never replace a limit or a test of real hardware. See [variation study](docs/variation-study.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).

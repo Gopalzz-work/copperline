@@ -74,6 +74,7 @@
 #include "fuzz_stock.h"
 #include "../src/text.h"
 #include "fuzz_simulate.h"
+#include "fuzz_vary.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -912,7 +913,8 @@ int main(int argc, char **argv)
     } else if (mode_is(mode, "reference-binding")) {
         fuzz_reference_binding(fuzz_input, len, &sink);
     } else if (!fuzz_part_mode(mode, len, &sink)
-               && !fuzz_simulate(mode, fuzz_input, len, &sink)) {
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)
+               && !fuzz_vary(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {

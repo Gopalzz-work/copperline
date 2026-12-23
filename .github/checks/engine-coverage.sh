@@ -115,6 +115,9 @@ binaries=(
   "$build/copperline-spice-data-tests"
   "$build/copperline-spice-bench-tests"
   "$build/copperline-ngspice-stub"
+  "$build/copperline-vary-math-tests"
+  "$build/copperline-vary-study-tests"
+  "$build/copperline-divider-stub"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

@@ -108,14 +108,16 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_expectation \
   unit_kicad_readers \
   unit_pcb installed_constraints \
-  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_kicad installed_schematic_real_local \
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
   unit_relayout installed_relayout installed_relayout_real_kicad \
   installed_schematic_real_check \
   installed_constraints_real_kicad \
   unit_sim_result unit_spice_data unit_spice_bench \
   installed_simulate_circuit \
-  installed_simulate_real)
+  installed_simulate_real \
+  unit_vary_math unit_vary_study installed_simulate_variation \
+  installed_variation_real)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -168,6 +170,7 @@ write_pass_logs() {
     sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
     spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
     spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+    vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -175,6 +178,7 @@ write_pass_logs() {
     relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
+    platform/stop_posix.c platform/stop_win32.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"

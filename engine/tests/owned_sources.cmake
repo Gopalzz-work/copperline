@@ -1,5 +1,6 @@
 # Owned production engine sources measured by the hosted POSIX coverage gate.
-# platform/win32.c is compiled and tested by the required Windows job.
+# The required Windows job compiles and tests platform/win32.c and
+# platform/stop_win32.c.
 set(CP_OWNED_ENGINE_SOURCES
   engine/src/main.c
   engine/src/inspect.c
@@ -182,7 +183,18 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/simulate.c
   engine/src/simulate_run.c
   engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_check.c
+  engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/platform/posix.c
+  engine/src/platform/stop_posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
 )
