@@ -22,7 +22,8 @@ enum {
     TEXT_CAP = 65536,
     MEMORY_CAP = 16777216,
     MANY = 65600,
-    LIMIT = CP_BOARD_SAVE_MAX_BYTES
+    /* More than each other file of a project can have */
+    LARGE = CP_MAX_TREE_FILE_BYTES + 1048576
 };
 
 static const char board_text[] = HEAD SEGMENT("01", "1") SEGMENT("02", "2") SEGMENT("03", "3")
@@ -65,6 +66,19 @@ static void check(bool condition, const char *label)
 static void put(const char *name, const char *text, size_t len)
 {
     check(cp_preview_put(root, name, text, len, &error), name);
+}
+
+/* Only the last byte is written, so this is fast. */
+static void put_sparse(const char *name, long len)
+{
+    char path[CP_PATH_CAP];
+    check(cp_path_join(path, root, name), name);
+    FILE *file = fopen(path, "wb");
+    check(file != NULL, name);
+    if (file != NULL) {
+        const bool good = (bool)(fseek(file, len - 1L, SEEK_SET) == 0 && fputc(' ', file) == ' ');
+        check(fclose(file) == 0 && good, name);
+    }
 }
 
 static void put_text(const char *name, const char *text)
@@ -290,7 +304,7 @@ static void test_refusals(void)
     len = batch.base_len;
     batch.base_len = (size_t)CP_BOARD_SAVE_MAX_BYTES + 1U;
     refused("board_too_large");
-    check(strstr(error.message, "16777216") != NULL, "the error names the limit");
+    check(strstr(error.message, "134217728") != NULL, "the error names the limit");
     batch.base_len = len;
     check(cp_copy(toolchain.candidates[0].library_root,
                   sizeof toolchain.candidates[0].library_root, root), "path");
@@ -323,7 +337,7 @@ static void test_refusals(void)
 static void test_source_changed(void)
 {
     static const char *const notes = "p/sub/deep/notes.txt";
-    static char grown[LIMIT + 100000];
+    static char grown[LARGE];
     CpBoardOp edit = edit_of(CP_EDIT_MOVE, ID "01");
     for (size_t i = 0U; i < 6U; ++i) {
         start(board_text);
@@ -351,23 +365,47 @@ static void test_source_changed(void)
     }
 }
 
-/* A board of nearly the limit becomes too large with a new object. */
+/* A board can have more bytes than the other files. All boards of the project
+ * together have a limit too. */
 static void test_size(void)
 {
-    static char large[LIMIT + 1];
+    static char large[LARGE + 1];
     static const char tail[] = "\t(embedded_fonts no)\n)\n";
     static const char head[] = HEAD SEGMENT("01", "1");
-    const size_t end = (size_t)LIMIT - (sizeof tail - 1U);
+    const size_t end = (size_t)LARGE - (sizeof tail - 1U);
     CpBoardOp edits[1] = {edit_of(CP_EDIT_MOVE, ID "01")};
-    edits[0].point.x = -MM;
     memset(large, ' ', sizeof large);
     memcpy(large, head, sizeof head - 1U);
     memcpy(large + end, tail, sizeof tail);
     start(large);
-    check(run(edits, 1U) && board.len == (size_t)LIMIT && store(), "a board of the limit");
-    edits[0].point.x = MM / 1000;
-    check(run(edits, 1U) && batch.base_len == (size_t)LIMIT, "one more digit");
-    refused("board_too_large");
+    check(run(edits, 1U) && batch.base_len == (size_t)LARGE && store(), "a large board");
+    put_sparse("p/z.kicad_pcb", (long)LARGE);
+    check(store(), "two large boards");
+}
+
+static bool list_files(void)
+{
+    cp_error_clear(&error);
+    return cp_project_files_read(directory, &save.current, &error);
+}
+
+/* The boards have a limit together, and are not in the total of the other files. */
+static void test_size_limits(void)
+{
+    static const char *const names[] = {"p/a.txt", "p/b.txt", "p/c.txt", "p/d.txt"};
+    const long rest = (long)CP_MAX_TREE_BOARD_BYTES - (long)strlen(board_text);
+    start(board_text);
+    put_sparse("p/z.kicad_pcb", rest);
+    check(list_files(), "boards of the limit");
+    put_sparse("p/z.kicad_pcb", rest + 1L);
+    check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "one byte more");
+    start(board_text);
+    put_sparse(names[0], (long)CP_MAX_TREE_FILE_BYTES + 1L);
+    check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "a large other file");
+    for (size_t i = 0U; i < 4U; ++i) {
+        put_sparse(names[i], (long)CP_MAX_TREE_FILE_BYTES);
+    }
+    check(!list_files() && strcmp(error.reason, "limit_exceeded") == 0, "too many other bytes");
 }
 
 /* The state and the report of a preview. */
@@ -831,18 +869,25 @@ static void test_digest_undo(void)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 || !cp_platform_canonical(root, argv[1])
+    const bool sizes = (bool)(argc == 3 && strcmp(argv[2], "sizes") == 0);
+    if ((argc != 2 && !sizes) || !cp_platform_canonical(root, argv[1])
         || !cp_path_join(directory, root, "p")
         || !cp_path_join(preview, root, "p.copperline-preview")) {
-        printf("usage: copperline-board-save-tests <directory>\n");
+        printf("usage: copperline-board-save-tests <directory> [sizes]\n");
         return 2;
     }
     toolchain.candidate_count = 1U;
+    if (sizes) {
+        test_size();
+        test_size_limits();
+        cp_board_workspace_release(&board);
+        printf("%d failures\n", failures);
+        return failures == 0 ? 0 : 1;
+    }
     test_preview();
     test_line_endings();
     test_refusals();
     test_source_changed();
-    test_size();
     test_state();
     test_difference();
     test_difference_after_apply();

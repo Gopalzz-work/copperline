@@ -131,11 +131,17 @@ bool cp_eval_read(CpEval *e, CpEvalRevisionId id, const char *name, char *text,
     char path[CP_PATH_CAP];
     char digest[CP_SHA256_CAP];
     CpSha256 hash;
-    if (at >= revision->files.count
-        || !cp_path_join(path, revision->directory, name)
-        || cp_project_read_bounded(revision->directory, path, text,
-                                   (size_t)CP_MAX_TREE_FILE_BYTES, length)
-            != CP_READ_OK) {
+    const CpReadStatus status = at < revision->files.count
+            && cp_path_join(path, revision->directory, name)
+        ? cp_project_read_bounded(revision->directory, path, text,
+                                  (size_t)CP_MAX_TREE_FILE_BYTES, length)
+        : CP_READ_UNREADABLE;
+    if (status == CP_READ_LIMIT) {
+        return cp_eval_refuse(e, CP_STATUS_INPUT, "limit_exceeded",
+            "A changed file has more than 16 MiB, so this command cannot combine it.",
+            "Use the current board in the baseline and in the proposal.");
+    }
+    if (status != CP_READ_OK) {
         return cp_eval_refuse(e, CP_STATUS_INPUT, "unreadable_file",
             "A file of the project cannot be read.",
             "Examine the permissions of the files, and run the command again.");

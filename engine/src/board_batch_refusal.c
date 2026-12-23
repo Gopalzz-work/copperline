@@ -9,7 +9,7 @@
 #define MEMBER CP_REFUSAL_ARGUMENT
 #define PREVIEW CP_REFUSAL_OUTPUT
 #define ANOTHER "another value"
-#define PROJECT_LIMIT "256 files, 16777216 bytes for each file and 67108864 for all"
+#define PROJECT_LIMIT "256 files, 16777216 bytes for each and 67108864 for all, and 134217728 for the boards"
 #define TREE_LIMIT "8 levels, 17 directories and 128 entries in each directory"
 
 static const CpRefusalRule rules[] = {
@@ -58,7 +58,7 @@ static const CpRefusalRule rules[] = {
     {"project_changed", NULL, "project_revision", FILE_OF, "other bytes than at the start", "the same bytes during the command"},
     {"source_changed", NULL, "project_revision", FILE_OF, "other bytes than at the start", "the same bytes during the command"},
     {"board_not_found", NULL, "project_board", FILE_OF, "no such board", "a board with the name of its project"},
-    {"board_too_large", NULL, "board_size", FILE_OF, "more than 16777216 bytes", "16777216 bytes"},
+    {"board_too_large", NULL, "board_size", FILE_OF, "more than 134217728 bytes", "134217728 bytes"},
     {"missing_project", NULL, "project_file", FILE_OF, "no .kicad_pro file with the name of the board", "exactly 1"},
     {"invalid_project_path", NULL, "project_file", FILE_OF, "a path that cannot be used", "1023 bytes"},
     {"unreadable_project", NULL, "project_files", FILE_OF, "a file or directory that cannot be read", "readable files"},

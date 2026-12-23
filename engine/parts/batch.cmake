@@ -75,9 +75,16 @@ copperline_part(batch
     RUN copperline-board-input-tests
     ARGS "@WORK@" "@SOURCE_DIR@"
     TIMEOUT 60
+  CASE unit_board_batch_size
+    RUN copperline-board-save-tests
+    ARGS "@WORK@" "sizes"
+    TIMEOUT 240
   CASE installed_board_batch_cli
     SCRIPT engine/tests/case_board_batch_cli.cmake
     TIMEOUT 60
+  CASE installed_board_batch_large
+    SCRIPT engine/tests/case_board_batch_large.cmake
+    TIMEOUT 120
   CASE installed_board_batch_save
     SCRIPT engine/tests/case_board_batch_save.cmake
     DEFINES "BATCH_EXE=$<TARGET_FILE:copperline-board-batch>"
