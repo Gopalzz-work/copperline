@@ -164,6 +164,8 @@ A failure has one of these reasons: `router_missing`, `router_environment`, `rou
 
 Freerouting 2.6.0 can stop with an error on a valid board (`router_error`). We saw this on one random board, where an unlocked track starts in the middle of a diagonal locked track and inside a via.
 
+Copperline limits the memory of a child process to 4,095 MiB. On Linux this is the address space, and Java reserves more than that with its usual settings on a computer with much memory. So Copperline sets `JAVA_TOOL_OPTIONS` for the router: at most 2,048 MiB for the board, and smaller areas for the program itself. It also sets `MALLOC_ARENA_MAX` when it is not set. Both are removed after the run. A board that needs more memory gives `router_error`.
+
 The router gets three quarters of the time as its own limit. Then it can save a part of the result. On a large board it can need more than the remaining quarter, and the outcome is `router_timeout`.
 
 The report gives the time of the router process and the time of Copperline separately.

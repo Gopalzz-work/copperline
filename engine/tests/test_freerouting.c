@@ -123,6 +123,11 @@ static void test_success(void)
                  && report.copper.connections == 3U && report.copper.wires == 9U
                  && report.copper.vias == 4U), "the report of a complete route");
     check(only(2U), "no file stays after a route");
+    /* The variables for the router do not stay in this process. */
+    char value[64];
+    check((bool)(cp_platform_env_get("JAVA_TOOL_OPTIONS", value, sizeof value) == CP_ENV_ABSENT
+                 && cp_platform_env_get("MALLOC_ARENA_MAX", value, sizeof value)
+                        == CP_ENV_ABSENT), "the variables after a route");
     save("router-mode.txt", "stopped");
     check((bool)(route(&job) && report.stopped), "the router reached its own time limit");
 }
@@ -451,7 +456,7 @@ int main(int argc, char **argv)
     } else {
         test_success();
         test_partial();
-    test_outside();
+        test_outside();
         test_failures();
         test_timeout();
         test_existing_stage();
