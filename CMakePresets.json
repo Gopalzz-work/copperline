@@ -4,7 +4,7 @@
     {
       "name": "local",
       "displayName": "c-cpp local",
-      "description": "The local verifier reads at most 256 compile entries and stops the tests at 300 seconds. This preset leaves out engine/parts. .github/checks/verify.sh builds and tests it in its own steps.",
+      "description": "The local verifier reads at most 512 compile entries and stops the tests at 300 seconds. This preset leaves out engine/parts. .github/checks/verify.sh builds and tests it in its own steps.",
       "generator": "Ninja",
       "cacheVariables": {
         "COPPERLINE_BOARD_PARTS": "OFF"

@@ -507,6 +507,276 @@ static void count_area(const Walk *w, CpProofCopyFacts *facts)
     }
 }
 
+/* The number of bytes of this word at the start of the text, or 0. */
+static size_t starts_with(const char *text, size_t len, const char *word) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t at = 0U;
+    while (at < len && word[at] != '\0' && text[at] == word[at]) {
+        at++;
+    }
+    return word[at] == '\0' ? at : 0U;
+}
+
+/* True if the text starts with one of these words. */
+static bool starts_with_one(const char *text, size_t len, const char *const *words,
+                            size_t count)
+{
+    bool found = false;
+    for (size_t i = 0U; i < count; ++i) {
+        found = (bool)(found || starts_with(text, len, words[i]) > 0U);
+    }
+    return found;
+}
+
+bool cp_proof_place_text(const char *text, size_t len)
+{
+    static const char *const names[] = {"VCS", "FILEPATH", "CURRENT_TIME",
+        "{VARIANT}", ":VARIANT}", "{VARIANT_DESC}", ":VARIANT_DESC}"};
+    /* "vcs" starts the name of a function, for example "vcsidentifier". */
+    static const char *const functions[] = {"vcs", "now", "random"};
+    /* After the start of "@{...}". */
+    bool expression = false;
+    bool name = false;
+    /* In the brackets of "${NAME}". */
+    bool open = false;
+    for (size_t i = 0U; i < len; ++i) {
+        const bool variable = starts_with(&text[i], len - i, "${") > 0U;
+        expression = (bool)(expression
+                            || starts_with(&text[i], len - i, "@{") > 0U);
+        if (open && (text[i] == '$' || text[i] == '@' || text[i] == '"')) {
+            return true;
+        }
+        open = (bool)((open || variable) && text[i] != '}');
+        name = (bool)(name
+            || ((open || expression)
+                && starts_with_one(&text[i], len - i, names, sizeof names / sizeof names[0]))
+            || (expression
+                && starts_with_one(&text[i], len - i, functions,
+                                   sizeof functions / sizeof functions[0])));
+    }
+    return name;
+}
+
+/* The text ends with this word before the place. */
+static bool ends_with(const char *text, size_t end, const char *word)
+{
+    const size_t len = strlen(word);
+    return (bool)(end >= len && starts_with(&text[end - len], len, word) > 0U);
+}
+
+bool cp_proof_is_text(const char *text, size_t start)
+{
+    static const char *const words[] = {"(model \"", "(outputdirectory \"",
+                                        "(group \""};
+    bool found = false;
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        found = (bool)(found || ends_with(text, start, words[i]));
+    }
+    return (bool)!found;
+}
+
+/* Look at each text in quotes. */
+static size_t count_place_texts(const char *text, size_t len)
+{
+    size_t count = 0U;
+    size_t start = 0U;
+    bool inside = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (inside && text[i] == '\\') {
+            i++;
+        } else if (text[i] == '"') {
+            count += inside && cp_proof_is_text(text, start)
+                && cp_proof_place_text(&text[start], i - start) ? 1U : 0U;
+            inside = (bool)!inside;
+            start = i + 1U;
+        }
+    }
+    return count;
+}
+
+/* These layers are for documents. KiCad has no check of its own for them. */
+static bool is_document_layer(const char *text, size_t len)
+{
+    static const char *const names[] = {"F.Fab\"", "B.Fab\"", "Cmts.User\"",
+        "Dwgs.User\"", "Eco1.User\"", "Eco2.User\"", "User."};
+    return starts_with_one(text, len, names, sizeof names / sizeof names[0]);
+}
+
+/* A field of a footprint, or a variable that shows one. */
+typedef enum {
+    FIELD_NONE = 0,
+    /* The reference, or the text "${REFERENCE}". */
+    FIELD_REFERENCE,
+    FIELD_OTHER,
+    FIELD_COUNT
+} Field;
+
+typedef struct {
+    /* A visible object on a layer with checks. */
+    bool checked;
+    /* In a dimension, before its text. */
+    bool dimension;
+    /* The text of the dimension has the unit of the user. */
+    bool unit;
+    /* The field of the footprint, and the variable in the text. */
+    Field field;
+    Field variable;
+    /* The next name is that of a field with another value in a variant. */
+    bool change;
+    /* The footprint has a visible field of this type on a layer with checks. */
+    bool visible[FIELD_COUNT];
+    /* A design variant gives such a field of a footprint another value. */
+    bool variant[FIELD_COUNT];
+    /* Visible texts with such a variable on layers with checks. */
+    size_t variables[FIELD_COUNT];
+} Shown;
+
+/* KiCad calculates the text of a dimension with the decimal separator of the
+ * user, and with the unit of the user if the dimension has no fixed unit. A value
+ * that the user wrote is before the text, and only its unit can be different. A
+ * center mark has no text. */
+static void count_dimension(const char *text, size_t len, Shown *shown,
+                            CpProofCopyFacts *facts)
+{
+    if (starts_with(text, len, "(dimension") > 0U) {
+        shown->dimension = true;
+        shown->unit = false;
+    } else if (starts_with(text, len, "(type center)") > 0U) {
+        shown->dimension = false;
+    } else if (starts_with(text, len, "(units 3)") > 0U) {
+        shown->unit = true;
+    } else if (starts_with(text, len, "(units_format 0)") > 0U) {
+        shown->unit = false;
+    } else if (starts_with(text, len, "(override_value ") > 0U) {
+        shown->dimension = (bool)(shown->dimension && shown->unit);
+    } else if (starts_with(text, len, "(gr_text ") > 0U) {
+        facts->place_texts += shown->dimension && shown->checked ? 1U : 0U;
+        shown->dimension = false;
+    } else {
+        /* Not a part of a dimension. */
+    }
+}
+
+/* Start of a text or a field. */
+static bool starts_text(const char *text, size_t len)
+{
+    static const char *const words[] = {"(property ", "(gr_", "(fp_", "(table_cell ",
+                                        "(barcode"};
+    return starts_with_one(text, len, words, sizeof words / sizeof words[0]);
+}
+
+/* Count a footprint one time only. */
+static void count_change(Field field, Shown *shown, CpProofCopyFacts *facts)
+{
+    shown->change = false;
+    shown->variant[field] = true;
+    if (shown->visible[field]) {
+        facts->variant_texts += 1U;
+        shown->visible[FIELD_REFERENCE] = false;
+        shown->visible[FIELD_OTHER] = false;
+    }
+}
+
+/* The end of the data of a text that this file uses. */
+static void end_text(Shown *shown)
+{
+    if (shown->checked) {
+        shown->variables[shown->variable] += 1U;
+        shown->visible[shown->field] = true;
+    }
+    shown->variable = FIELD_NONE;
+    shown->field = FIELD_NONE;
+}
+
+/* KiCad examines the default variant of the board only. A variant can give a
+ * field of a footprint another value. A text such as "${R2:VALUE}" then has
+ * another value too. KiCad writes the variants of a footprint after its fields,
+ * and the font of a text or the height of the text of a barcode after its layer. */
+static void count_variant(const char *text, size_t len, Shown *shown,
+                          CpProofCopyFacts *facts)
+{
+    if (starts_text(text, len)) {
+        shown->variable = FIELD_NONE;
+        shown->field = starts_with(text, len, "(property ") == 0U ? FIELD_NONE
+            : starts_with(text, len, "(property \"Reference\"") > 0U ? FIELD_REFERENCE
+            : FIELD_OTHER;
+    } else if (starts_with(text, len, "(footprint ") > 0U) {
+        shown->visible[FIELD_REFERENCE] = false;
+        shown->visible[FIELD_OTHER] = false;
+    } else if (starts_with(text, len, "(effects") > 0U
+               || starts_with(text, len, "(text_height ") > 0U) {
+        end_text(shown);
+    } else if (starts_with(text, len, "(field") > 0U) {
+        shown->change = true;
+    } else if (shown->change && starts_with(text, len, "(name ") > 0U) {
+        count_change(starts_with(text, len, "(name \"Reference\"") > 0U
+                     ? FIELD_REFERENCE : FIELD_OTHER, shown, facts);
+    } else {
+        /* Not a text and not a variant. */
+    }
+}
+
+/* A character in quotes. A variable that is not "${REFERENCE}" can show each
+ * field of a footprint. */
+static Field variable_field(const char *text, size_t len)
+{
+    if (starts_with(text, len, "${REFERENCE}") > 0U) {
+        return FIELD_REFERENCE;
+    }
+    return starts_with(text, len, "${") > 0U || starts_with(text, len, "@{") > 0U
+        ? FIELD_OTHER : FIELD_NONE;
+}
+
+static void count_variable(const char *text, size_t len, Shown *shown)
+{
+    const Field field = variable_field(text, len);
+    shown->variable = field > shown->variable ? field : shown->variable;
+}
+
+/* Look at the start of a list. KiCad writes the layer of a text and "(hide yes)"
+ * before its font. The font of KiCad has no name on the board. */
+static void count_shown(const char *text, size_t len, Shown *shown,
+                        CpProofCopyFacts *facts)
+{
+    const size_t layer = starts_with(text, len, "(layer \"");
+    count_variant(text, len, shown, facts);
+    if (layer > 0U) {
+        shown->checked = (bool)!is_document_layer(&text[layer], len - layer);
+    } else if (starts_with(text, len, "(hide yes)") > 0U) {
+        shown->checked = false;
+    } else if (starts_with(text, len, "(face \"") > 0U) {
+        facts->font_texts += shown->checked ? 1U : 0U;
+    } else {
+        count_dimension(text, len, shown, facts);
+    }
+}
+
+/* Count the texts whose shape or value is different on another computer or in a
+ * design variant. */
+static void count_shown_texts(const char *text, size_t len, CpProofCopyFacts *facts)
+{
+    static const Shown nothing = {0};
+    Shown shown = nothing;
+    bool inside = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (inside && text[i] == '\\') {
+            i++;
+        } else if (text[i] == '"') {
+            inside = (bool)!inside;
+        } else if (!inside && text[i] == '(') {
+            count_shown(&text[i], len - i, &shown, facts);
+        } else if (inside) {
+            count_variable(&text[i], len - i, &shown);
+        } else {
+            /* A character that is not the start of a list. */
+        }
+    }
+    facts->variant_texts += shown.variant[FIELD_REFERENCE]
+        ? shown.variables[FIELD_REFERENCE] : 0U;
+    facts->variant_texts += shown.variant[FIELD_REFERENCE] || shown.variant[FIELD_OTHER]
+        ? shown.variables[FIELD_OTHER] : 0U;
+}
+
 bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
                    CpError *error)
 {
@@ -531,6 +801,8 @@ bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
         count_hole(&w, &parts, facts);
         count_fill(&w, &parts, facts);
     }
+    facts->place_texts = count_place_texts(text, len);
+    count_shown_texts(text, len, facts);
     return complete(&w, board, error);
 }
 

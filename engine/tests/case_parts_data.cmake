@@ -354,6 +354,32 @@ file(READ "${root}/engine/src/main.c" main_text)
 file(APPEND "${root}/engine/src/main.c" "/* \"zz-sample\" */\n")
 cp_expect_part_error(duplicate_command)
 file(WRITE "${root}/engine/src/main.c" "${main_text}")
+# The tools of the MCP server have a fixed order, and the part 'tool' offers them.
+set(tool "  TOOL zz_two\n    HEADER engine/src/zz_sample.h\n    DATA cp_zz_two\n")
+string(REPLACE "zz_two" "aa_one" first "${tool}")
+string(APPEND tool "${first}")
+foreach(change "invalid_name|TOOL zz_two|TOOL zz-two" "invalid_path|zz_sample.h\n    DATA|zz_sample.c\n    DATA"
+    "missing_file|zz_sample.h\n    DATA|zz_none.h\n    DATA" "missing_field|    DATA cp_zz_two\n|"
+    "invalid_name|DATA cp_zz_two|DATA return" "duplicate_tool|TOOL zz_two|TOOL lookup_net"
+    "duplicate_tool|TOOL aa_one|TOOL zz_two" "missing_part|TOOL|TOOL")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 reason)
+  list(GET change 1 old)
+  list(GET change 2 new)
+  string(REPLACE "${old}" "${new}" changed "${tool}")
+  string(REPLACE "  FUZZ zz-sample\n" "${changed}  FUZZ zz-sample\n" changed "${part_text}")
+  file(WRITE "${part}" "${changed}")
+  cp_expect_part_error("${reason}")
+endforeach()
+string(REPLACE "  FUZZ zz-sample\n" "${tool}  FUZZ zz-sample\n" changed "${part_text}")
+file(WRITE "${part}" "${changed}")
+cp_parts_add_command("${root}" tool zz-tool cp_zz_sample_run "")
+cp_list(tools tools)
+if(NOT tools STREQUAL "aa_one;zz_two")
+  message(FATAL_ERROR "The tools are '${tools}', expected 'aa_one;zz_two'.")
+endif()
+file(REMOVE "${root}/engine/parts/tool.cmake")
+file(WRITE "${part}" "${part_text}")
 # The name is not complete here, because a test script can also register a file.
 # The name in "end" is only the end of a registered name.
 set(more sample_more)

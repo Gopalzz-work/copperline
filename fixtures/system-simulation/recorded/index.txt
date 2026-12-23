@@ -1,0 +1,15 @@
+vIn=24 iLoad5=1 iStep=0 iLoad33=0.5 vGood=4.5 tDelay=2e-3
+run-0.csv vIn=24000000000e-9 iLoad5=1000000000e-9
+run-1.csv vIn=22000000000e-9 iLoad5=0e-9
+run-2.csv vIn=22000000000e-9 iLoad5=2000000000e-9
+run-3.csv vIn=26000000000e-9 iLoad5=0e-9
+run-4.csv vIn=26000000000e-9 iLoad5=2000000000e-9
+run-5.csv iLoad5=1000000000e-9 iStep=2000000000e-9
+run-6.csv iLoad33=500000000e-9
+run-7.csv iLoad33=0e-9
+run-8.csv iLoad33=1000000000e-9
+run-9.csv iLoad5=0e-9 vGood=4500000000e-9 tDelay=2000000e-9
+run-10.csv iLoad5=2000000000e-9 vGood=4500000000e-9 tDelay=2000000e-9
+run-11.csv iLoad5=1000000000e-9 vGood=1000000000e-9 tDelay=0e-9
+run-12.csv iLoad5=0e-9 vGood=1000000000e-9 tDelay=0e-9
+run-13.csv iLoad5=2000000000e-9 vGood=1000000000e-9 tDelay=0e-9

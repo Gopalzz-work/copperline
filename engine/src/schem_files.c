@@ -199,6 +199,7 @@ static bool write_sheets(Stage *s)
             || !write_file(s, run->design.sheets[i].file, out.data, out.len)) {
             return false;
         }
+        run->design.sheets[i].pin_index = run->layout.pin_index;
     }
     return true;
 }

@@ -1,0 +1,566 @@
+{
+  "schema": "copperline.rail-model.v1",
+  "plan": "board.plan.json",
+  "requirements": "requirements.json",
+  "cases": [
+    "nominal",
+    "worst_case"
+  ],
+  "rails": [
+    {
+      "net": "V24",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power budget, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:529128e8166183f0"
+      }
+    },
+    {
+      "net": "V24F",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power budget, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:1b4dda26a79d98df"
+      }
+    },
+    {
+      "net": "V5",
+      "return": "GND",
+      "peak_rule": "all_coincide",
+      "evidence": "Power budget, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:d340a9ffb3439cd2"
+      }
+    }
+  ],
+  "returns": [
+    {
+      "net": "GND",
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Connector page 2"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Connector page 2"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Connector page 2"
+      },
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:7efaa472983e229a"
+      }
+    }
+  ],
+  "sources": [
+    {
+      "id": "supply",
+      "component": "c_j1",
+      "kind": "external",
+      "pins": [
+        "1"
+      ],
+      "voltage": [
+        {
+          "cases": [
+            "nominal"
+          ],
+          "value": 24,
+          "unit": "V",
+          "evidence": "Supply note, revision A"
+        },
+        {
+          "cases": [
+            "worst_case"
+          ],
+          "min": 22,
+          "max": 26,
+          "unit": "V",
+          "evidence": "Supply note, revision A"
+        }
+      ],
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Supply note, revision A"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Supply note, revision A"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 8,
+        "unit": "A",
+        "evidence": "Supply note, revision A"
+      },
+      "evidence": "Supply note, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:aaa25e14a82a8237"
+      }
+    },
+    {
+      "id": "fuse",
+      "component": "c_f1",
+      "kind": "pass",
+      "pins": [
+        "2"
+      ],
+      "input_pins": [
+        "1"
+      ],
+      "drop": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 0,
+        "max": 0.1,
+        "unit": "V",
+        "evidence": "Fuse page 2"
+      },
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 5,
+        "unit": "A",
+        "evidence": "Fuse page 2"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 5,
+        "unit": "A",
+        "evidence": "Fuse page 2"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 5,
+        "unit": "A",
+        "evidence": "Fuse page 2"
+      },
+      "evidence": "Fuse page 1",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:d3748531a9b315ba"
+      }
+    },
+    {
+      "id": "regulator",
+      "component": "c_u1",
+      "kind": "linear",
+      "pins": [
+        "2"
+      ],
+      "input_pins": [
+        "1"
+      ],
+      "supply": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 7,
+        "max": 36,
+        "unit": "V",
+        "evidence": "Regulator page 4"
+      },
+      "voltage": [
+        {
+          "cases": [
+            "nominal"
+          ],
+          "value": 5,
+          "unit": "V",
+          "evidence": "Regulator page 5"
+        },
+        {
+          "cases": [
+            "worst_case"
+          ],
+          "min": 4.9,
+          "max": 5.1,
+          "unit": "V",
+          "evidence": "Regulator page 5"
+        }
+      ],
+      "dropout": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 2,
+        "unit": "V",
+        "evidence": "Regulator page 6"
+      },
+      "quiescent": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 5,
+        "unit": "mA",
+        "evidence": "Regulator page 5"
+      },
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 500,
+        "unit": "mA",
+        "evidence": "Regulator page 5"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 500,
+        "unit": "mA",
+        "evidence": "Regulator page 5"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 500,
+        "unit": "mA",
+        "evidence": "Regulator page 5"
+      },
+      "evidence": "Regulator page 1",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:ad8c70504e94def0"
+      }
+    }
+  ],
+  "loads": [
+    {
+      "id": "motor",
+      "components": [
+        "c_u2"
+      ],
+      "pins": [
+        "1"
+      ],
+      "supply": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 2,
+        "unit": "A",
+        "evidence": "Motor page 3"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 4,
+        "unit": "A",
+        "evidence": "Motor page 3"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 4,
+        "unit": "A",
+        "evidence": "Motor page 3"
+      },
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:ec67ae3a1de316b0"
+      }
+    },
+    {
+      "id": "logic",
+      "components": [
+        "c_u3"
+      ],
+      "pins": [
+        "1"
+      ],
+      "supply": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 200,
+        "unit": "mA",
+        "evidence": "Logic page 9"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 200,
+        "unit": "mA",
+        "evidence": "Logic page 9"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 200,
+        "unit": "mA",
+        "evidence": "Logic page 9"
+      },
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:fb7c31c2e1323c71"
+      }
+    },
+    {
+      "id": "dividers",
+      "components": [
+        "c_r1",
+        "c_l1",
+        "c_x1"
+      ],
+      "pins": [
+        "1"
+      ],
+      "supply": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "continuous": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 1,
+        "unit": "mA",
+        "evidence": "Supply divided by the resistance, rounded up"
+      },
+      "startup": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 1,
+        "unit": "mA",
+        "evidence": "Supply divided by the resistance, rounded up"
+      },
+      "peak": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "max": 1,
+        "unit": "mA",
+        "evidence": "Supply divided by the resistance, rounded up"
+      },
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:6f736e424316c021"
+      }
+    },
+    {
+      "id": "decoupling",
+      "components": [
+        "c_c1"
+      ],
+      "pins": [
+        "1"
+      ],
+      "supply": {
+        "cases": [
+          "nominal",
+          "worst_case"
+        ],
+        "min": 0,
+        "max": 50,
+        "unit": "V",
+        "evidence": "Resistor page 1: 50 V"
+      },
+      "no_load": "A capacitor takes no direct current",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:c6d13d82147dcf5d"
+      }
+    }
+  ],
+  "interfaces": [],
+  "ports": [],
+  "connectors": [
+    {
+      "component": "c_j1",
+      "mating_part": "Supply cable CPT-CBL-2",
+      "contacts": [
+        {
+          "pin": "1",
+          "net": "V24",
+          "role": "power_in",
+          "mate_pin": "1",
+          "mate_role": "power_out"
+        },
+        {
+          "pin": "2",
+          "net": "GND",
+          "role": "return",
+          "mate_pin": "2",
+          "mate_role": "return"
+        }
+      ],
+      "evidence": "Supply cable drawing, revision A",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:dcfc80277595115f"
+      }
+    }
+  ],
+  "sequences": [],
+  "out_of_scope": [
+    {
+      "requirement": "THM-01",
+      "reason": "The thermal analysis of the case covers this requirement",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:743fac47807fed94"
+      }
+    },
+    {
+      "net": "FB",
+      "reason": "An analog or a differential net without a logic level",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:164585110f4bc113"
+      }
+    },
+    {
+      "net": "DATA+",
+      "reason": "An analog or a differential net without a logic level",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:e0959423b10e5b49"
+      }
+    },
+    {
+      "net": "DATA-",
+      "reason": "An analog or a differential net without a logic level",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:a885c5ef0f98c397"
+      }
+    },
+    {
+      "net": "SENSE_L",
+      "reason": "An analog or a differential net without a logic level",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:706dd0d6e92add2f"
+      }
+    },
+    {
+      "net": "SENSE_R",
+      "reason": "An analog or a differential net without a logic level",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:054cec183560a609"
+      }
+    },
+    {
+      "check": "sequence",
+      "reason": "The rails can start in each order",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:a4c349ad197c878f"
+      }
+    }
+  ]
+}

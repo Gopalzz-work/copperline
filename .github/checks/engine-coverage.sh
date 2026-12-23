@@ -45,7 +45,8 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_C_COMPILER=clang \
   "-DCMAKE_C_FLAGS=-fprofile-instr-generate -fcoverage-mapping" \
   "-DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate" \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
 
 junit="$out/junit.xml"
@@ -104,12 +105,26 @@ binaries=(
   "$build/copperline-schematic-random-tests"
   "$build/copperline-schematic-layout-tests"
   "$build/copperline-schematic-overview-tests"
+  "$build/copperline-schematic-index-tests"
   "$build/copperline-schematic-path-tests"
   "$build/copperline-relayout-tests"
   "$build/copperline-rail-tests"
   "$build/copperline-kicad-readers-tests"
   "$build/copperline-snapshot-compare-tests"
   "$build/copperline-expectation-tests"
+  "$build/copperline-pcb-tests"
+  "$build/copperline-sim-result-tests"
+  "$build/copperline-omc-stub"
+  "$build/copperline-system-sim-tests"
+  "$build/copperline-system-omc-tests"
+  "$build/copperline-system-report-tests"
+  "$build/copperline-spice-data-tests"
+  "$build/copperline-spice-bench-tests"
+  "$build/copperline-ngspice-stub"
+  "$build/copperline-vary-math-tests"
+  "$build/copperline-vary-study-tests"
+  "$build/copperline-divider-stub"
+  "$build/copperline-stress-tests"
   "$build/copperline-preview-tests"
   "$build/copperline-project-tx-tests"
   "$build/copperline-tx-fault-tests"
@@ -122,6 +137,7 @@ binaries=(
   "$build/copperline-authority-tests"
   "$build/copperline-authority-fault-tests"
   "$build/copperline-session-tests"
+  "$build/copperline-drawings-tests"
 )
 parts_programs="$(cmake -DLIST=programs -P .github/checks/parts.cmake)"
 parts_objects=("$build/copperline")
