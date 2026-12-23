@@ -349,6 +349,10 @@ bool cp_review_spots(CpReview *review, size_t file);
  * review_join.c. After that, the net of a pin of the loaded map. */
 bool cp_review_joins(CpReview *review, size_t file);
 size_t cp_review_joined(size_t file, size_t pin);
+/* True when the net with this name in the netlist has the stated name on the
+ * drawing of this instance. */
+bool cp_review_net_from(const CpReview *review, size_t instance,
+                        const char *name, const char *stated);
 /* True when the net of a drawing has this name. NULL is any name. */
 bool cp_review_net_named(const CpReview *review, size_t net, const char *name);
 /* List the open pins. All files need their spots first. */

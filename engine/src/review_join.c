@@ -28,13 +28,11 @@ typedef struct {
     int64_t y;
 } Place;
 
-/* A label on the sheet. Labels and ports with one text are one net, and so are
- * global labels and power symbols. A pin of a child sheet names only its own
- * wires. */
+/* A name on the sheet. Labels, ports, global labels and power symbols with one
+ * text are one net. A pin of a child sheet names only its own wires. */
 typedef enum {
     SCOPE_SHEET = 0,
-    SCOPE_PROJECT = 1,
-    SCOPE_WIRES = 2
+    SCOPE_WIRES = 1
 } Scope;
 
 typedef struct {
@@ -153,8 +151,9 @@ static void collect_item(size_t node)
     } else if (item->kind == CP_RV_LABEL || item->kind == CP_RV_PORT
                || item->kind == CP_RV_GLOBAL) {
         add_place(PLACE_LABEL, node, item->x, item->y);
-        add_name(item->kind == CP_RV_GLOBAL ? SCOPE_PROJECT : SCOPE_SHEET,
-                 node, item->name);
+        add_name(SCOPE_SHEET, node, item->name);
+    } else if (item->kind == CP_RV_DIRECTIVE) {
+        add_place(PLACE_LABEL, node, item->x, item->y);
     }
 }
 
@@ -189,7 +188,7 @@ static void collect(const CpRvMap *map)
         const size_t node = (size_t)CP_RV_MAX_ITEMS + i;
         add_place(PLACE_PIN, node, pin->x, pin->y);
         if (map->items[pin->item].power) {
-            add_name(SCOPE_PROJECT, node, map->items[pin->item].value);
+            add_name(SCOPE_SHEET, node, map->items[pin->item].value);
         }
     }
     cp_index_order(joins.order, joins.place_count, order_places, NULL);
@@ -197,13 +196,14 @@ static void collect(const CpRvMap *map)
 
 /* Join */
 
-/* A dot, a label and a pin of a child sheet connect to the middle of a wire. A
- * pin at the place of a label goes to the label and not to the wire. */
+/* A dot, a label, a directive and a pin of a child sheet connect to the middle
+ * of a wire. A pin of a symbol at the same place goes to them and not to the
+ * wire. */
 static void join_middle(const Place *place, const bool has[PLACE_KINDS])
 {
-    const bool label = (bool)(has[PLACE_LABEL]
-                              && (has[PLACE_END] || !has[PLACE_PIN]));
-    if (!has[PLACE_DOT] && !has[PLACE_SHEET_PIN] && !label) {
+    const bool joins_wire = (bool)((has[PLACE_LABEL] || has[PLACE_SHEET_PIN])
+                                   && (has[PLACE_END] || !has[PLACE_PIN]));
+    if (!has[PLACE_DOT] && !joins_wire) {
         return;
     }
     for (size_t i = 0U; i < joins.wire_count; ++i) {
@@ -317,4 +317,35 @@ bool cp_review_net_named(const CpReview *review, size_t net, const char *name)
                                        name)));
     }
     return found;
+}
+
+/* True when the net that has the stated name on the sheet also has this other
+ * name there. */
+static bool shares_net(const CpReview *review, size_t file, const char *stated, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *name)
+{
+    const size_t start = file * (size_t)MAX_NODES;
+    bool found = false;
+    for (size_t i = 0U; i < review->net_name_count && !found; ++i) {
+        const CpRvNetName *own = &review->net_names[i];
+        found = (bool)(own->net > start && own->net <= start + (size_t)MAX_NODES
+            && cp_review_same_name(cp_review_word(review, own->name), name)
+            && cp_review_net_named(review, own->net, stated));
+    }
+    return found;
+}
+
+bool cp_review_net_from(const CpReview *review, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *name, const char *stated)
+{
+    const CpRvInstance *own = &review->instances[instance];
+    const char *place = cp_review_word(review, own->place);
+    size_t length = 0U;
+    while (place[length] != '\0' && name[length] == place[length]) {
+        length++;
+    }
+    /* A global name has no sheet before it. */
+    return (bool)(shares_net(review, own->file, stated, name)
+        || (place[length] == '\0'
+            && shares_net(review, own->file, stated, &name[length])));
 }

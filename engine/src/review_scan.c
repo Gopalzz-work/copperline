@@ -154,7 +154,7 @@ static bool take_links(CpReview *r, size_t file)
         const char *raw = cp_rv_word(map, item->file);
         if (raw[0] != '\0' && !cp_is_relative_name(raw)) {
             return cp_review_refuse(r, "path_escape", raw,
-                "The file name of a child sheet is absolute, or it has the part . or .. in it. Copperline does not follow such a name, so it cannot review the project.");
+                "The file name of a child sheet is absolute, or it has a backslash, an empty part, or the part . or .. in it. Copperline does not follow such a name, so it cannot review the project.");
         }
         if (!child_name(r->files[file].name, raw, name) || !add_file(r, name, &link->target)) {
             return cp_review_limit(r, "sheet file");

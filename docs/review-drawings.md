@@ -54,13 +54,13 @@ An ignored rule hides its findings. The package lists all rules that KiCad ignor
 | `broken_page_link` | error | A text has a link to a page that is not there |
 | `repeated_reference` | error | Two components have the same reference. The rules check of KiCad does not report it. |
 | `no_reference` | error | A component has no number in its reference, or its reference ends with `?` |
-| `looks_connected` | error | An end that KiCad does not connect: a wire end, a pin or a bus entry on the middle of a wire without a dot, a wire end or a pin on a bus without a bus entry, or a bus end on the middle of a bus without a dot. KiCad connects a pin of a child sheet to the middle of a wire, so that is no finding. |
-| `looks_separate` | error | Two wires cross without a dot, but KiCad connects them, because a label is at the crossing |
+| `looks_connected` | error | An end that KiCad does not connect: a wire end, a pin or a bus entry on the middle of a wire without a dot, a wire end or a pin on a bus without a bus entry, or a bus end on the middle of a bus without a dot. KiCad connects a pin of a child sheet to the middle of a wire, so that is no finding. At a crossing, KiCad connects it to one of the wires only, so that is a finding. |
+| `looks_separate` | error | Two wires or two buses cross without a dot, but KiCad connects them, because a label or a directive is at the crossing |
 | `false_junction` | error | A dot has fewer than three branches |
 | `near_miss` | error | A wire end, a bus end or a no-connect mark touches nothing, and another object is one grid step away or less. A gap between two wires gives one finding for each end. A pin alone gives no such finding, because it is in the list of open pins. |
 | `stale_index`, `unreadable_index` | error | A pin index on a sheet does not agree with the netlist, or cannot be compared with it |
 | `fact_conflict`, `fact_without_object` | error | The facts file does not agree with the netlist or with itself |
-| `missing_dot` | warning | Three or more ends meet without a dot, or an end is on the middle of a wire at the place of a label. KiCad connects them. |
+| `missing_dot` | warning | Three or more ends meet without a dot, or an end is on the middle of a wire at the place of a label, a directive or a pin of a child sheet. KiCad connects them. |
 | `four_way_junction` | warning | Four or more branches meet at one dot |
 | `off_grid`, `slanted_wire` | warning | An object is not on the grid of 1.27 mm, or a wire is not horizontal or vertical |
 | `text_overlap`, `text_on_symbol`, `wire_through_text` | warning | A text touches another text, a symbol or a wire |
@@ -115,7 +115,7 @@ An unknown member is an error. All values are text. A component with a reference
 
 ## Pin index and notes on the sheets
 
-`copperline generate schematic` can print a pin index, engineering notes and the revision on a sheet. See [schematic layout](schematic-layout.md#pin-index) and [schematic overview](schematic-overview.md). The review compares each line of these tables with the netlist. An edit in KiCad that makes a line wrong gives `stale_index`. For a line with `power`, the review compares only the name of the net. KiCad can use the name of a higher sheet for a net, so the review follows the wires of the sheet to the label of the pin and compares that name. With `other sheets`, it compares the pins that the line names, and it examines that each pin without a name is on another sheet and that at least one instance has such a pin. The review does not compare the column `Function`, because it comes from the part record, and the symbol can have another name for the pin.
+`copperline generate schematic` can print a pin index, engineering notes and the revision on a sheet. See [schematic layout](schematic-layout.md#pin-index) and [schematic overview](schematic-overview.md). The review compares each line of these tables with the netlist. An edit in KiCad that makes a line wrong gives `stale_index`. For a line with `power`, the review compares only the name of the net. KiCad can use the name of a higher sheet for a net, so the review follows the wires of the sheet to the label of the pin and compares that name. The name in the netlist is correct too. With `other sheets`, it compares the pins that the line names, and it examines that each pin without a name is on another sheet and that at least one instance has such a pin. The review does not compare the column `Function`, because it comes from the part record, and the symbol can have another name for the pin.
 
 ## What the review does not check
 
@@ -124,7 +124,8 @@ An unknown member is an error. All values are text. A component with a reference
 - The areas of texts are estimates of the KiCad font. For a shape or a text box, only the frame, the title block, the colour and the page link are checked. The content of tables, rule areas and pictures is not checked.
 - A symbol can have another unit in each use of a sheet. The review examines the pins and the body of all these units at once.
 - KiCad writes one drawing file for two sheets if their names differ only in the case of a letter, in a slash and a hyphen, or in a backslash and an underscore. The review shows none of the two drawings and is `incomplete` with `drawing_name_shared`. Change one of the names.
-- The file name of a child sheet that is absolute or has `.` or `..` as a part is refused with `path_escape`.
+- The file name of a child sheet that is absolute, or has a backslash, an empty part, `.` or `..`, is refused with `path_escape`.
+- The names in a pin index are compared on the sheet of the part and on the root sheet. An index on another sheet can get a false `stale_index`.
 - A project with several top-level sheets is not supported. The review shows only the sheets below the main schematic and is `incomplete`.
 - The rules check uses the severities, the exclusions and the pin conflict map of the project. A changed severity is not marked.
 - The frame and the title block are those of the default drawing sheet of KiCad.

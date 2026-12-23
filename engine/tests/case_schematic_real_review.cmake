@@ -97,23 +97,28 @@ cp_assert_eq("${nets}" "${plain_nets}" "open: KiCad connects nothing")
 
 # A label joins wires that cross without a dot. A sheet pin connects to the
 # middle of a wire, and a pin beside a label does not.
+# A directive joins the wires as a label does.
 wire(one 152.4 50.8 177.8 50.8)
 label(one_name OUT_A 154.94 50.8)
 wire(two 165.1 38.1 165.1 63.5)
 label(two_name OUT_B 165.1 63.5)
 label(cross_name OUT_A 165.1 50.8)
+set(directive "netclass_flag \"\" (length 2.54) (shape round) (at 165.1 50.8 0) (effects (font (size 1.27 1.27))) (property \"Netclass\" \"Default\" (at 167.64 46.99 0) (effects (font (size 1.27 1.27)) (hide yes)))")
 variant(crossing ${one} ${one_name} ${two} ${two_name})
 review(crossing 3)
 cp_assert_eq("${rules}" "" "crossing: drawing findings")
 kicad_nets("${base}/crossing" ${name} nets components)
 cp_assert_eq("${nets}" "${plain_nets}" "crossing: KiCad connects nothing")
 variant(crossed ${one} ${one_name} ${two} ${two_name} ${cross_name})
-review(crossed 3)
-cp_assert_eq("${rules}" "looks_separate" "crossed: drawing findings")
-kicad_nets("${base}/crossed" ${name} nets components)
-if(nets STREQUAL plain_nets)
-  cp_fail("crossed: KiCad does not connect the wires at the label")
-endif()
+variant(directed ${one} ${one_name} ${two} ${two_name} ${directive})
+foreach(variant IN ITEMS crossed directed)
+  review(${variant} 3)
+  cp_assert_eq("${rules}" "looks_separate" "${variant}: drawing findings")
+  kicad_nets("${base}/${variant}" ${name} nets components)
+  if(nets STREQUAL plain_nets)
+    cp_fail("${variant}: KiCad does not connect the wires at the crossing")
+  endif()
+endforeach()
 
 # A wire goes past the supply pin of a child sheet and does not end there. Its
 # end is a near miss, and the pin has no finding, because KiCad connects it.
@@ -128,6 +133,20 @@ review(passing 3)
 cp_assert_eq("${rules}" "near_miss;off_grid" "passing: drawing findings")
 kicad_nets("${base}/passing" ${name} nets components)
 cp_assert_eq("${nets}" "${plain_nets}" "passing: KiCad connects the pin")
+
+# With a wire end at the same place, KiCad connects both wires and the pin.
+file(COPY "${base}/passing/" DESTINATION "${base}/ending")
+wire(object 12.7 25.4 25.4 25.4)
+label(object_name OUT_A 12.7 25.4)
+cp_schem_edit("${base}/ending/${name}.kicad_sch" "\t(sheet_instances"
+  "\t(${object} (uuid \"aaaaaaaa-0000-4000-8000-000000000001\"))\n\t(${object_name} (uuid \"aaaaaaaa-0000-4000-8000-000000000002\"))\n\t(sheet_instances")
+review(ending 3)
+cp_assert_eq("${rules}" "missing_dot;near_miss;off_grid"
+  "ending: drawing findings")
+kicad_nets("${base}/ending" ${name} nets components)
+if(nets STREQUAL plain_nets)
+  cp_fail("ending: KiCad does not connect the wire end at the sheet pin")
+endif()
 
 # Three ends without a dot. KiCad connects them.
 wire(two 165.1 50.8 177.8 50.8)
@@ -220,6 +239,19 @@ endforeach()
 if(child LESS 2)
   cp_fail("lonely: ${child} findings on the child sheet")
 endif()
+
+# The list of the open pins and the pin index have the name that a label gives.
+string(JSON count LENGTH "${out}" electrical open_pins)
+cp_assert_eq("${count}" "4" "lonely: open pins")
+cp_json_assert_eq("${out}" "/BIAS_A" "lonely: name of an open net" electrical
+  open_pins 1 net)
+file(READ "${base}/lonely-review/index.html" page)
+foreach(text IN ITEMS "<td>/BIAS_A</td>" "<td>OPEN /BIAS_A</td>")
+  string(FIND "${page}" "${text}" at)
+  if(at EQUAL -1)
+    cp_fail("lonely: the page has no ${text}")
+  endif()
+endforeach()
 
 # Two parts with one reference. The netlist is not a result then, and the review
 # says so.

@@ -347,10 +347,17 @@ static bool own_name_agrees(const CpReview *r, size_t pin, const char *stated)
 {
     const CpSnapshot *s = &r->check.sides[0].snapshot;
     const size_t net = r->spots[pin].net;
-    return cp_review_net_named(r, net, NULL)
-        ? cp_review_net_named(r, net, stated)
-        : cp_review_net_is(cp_snap_text(s, s->nets[s->pins[pin].net].name),
-                           stated);
+    const char *name = cp_snap_text(s, s->nets[s->pins[pin].net].name);
+    const char *place = cp_review_word(r,
+        r->instances[r->spots[pin].instance].place);
+    if (!cp_review_net_named(r, net, NULL)) {
+        return cp_review_net_is(name, stated);
+    }
+    /* The netlist has the value of a text variable, and the label does not. */
+    return (bool)(cp_review_net_named(r, net, stated)
+        || cp_review_same_name(name, stated)
+        || (starts(name, place)
+            && cp_review_same_name(&name[text_length(place)], stated)));
 }
 
 /* True when KiCad has the name of the net from a label on the sheet of the
@@ -366,28 +373,6 @@ static bool is_named_here(const Index *x, size_t pin)
     return (bool)(place[0] != '\0' && starts(name, place)
                   && cp_review_names_net(r, x->file,
                                          &name[text_length(place)]));
-}
-
-/* True when another net has this name on the sheet of the index, or in the full
- * project. */
-static bool is_other_net(const Index *x, size_t pin, const char *stated)
-{
-    const CpReview *r = x->review;
-    const CpSnapshot *s = &r->check.sides[0].snapshot;
-    const int instance = index_instance(x, pin);
-    const char *place = instance < 0 ? ""
-        : cp_review_word(r, r->instances[instance].place);
-    const size_t length = text_length(place);
-    for (size_t i = 0U; i < s->net_count; ++i) {
-        const char *name = cp_snap_text(s, s->nets[i].name);
-        if (i != s->pins[pin].net
-            && (cp_review_same_name(name, stated)
-                || (starts(name, place)
-                    && cp_review_same_name(&name[length], stated)))) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* KiCad names a net after its highest sheet. The index can have the name of
@@ -407,9 +392,10 @@ static bool name_agrees(const Index *x, size_t pin, const char *stated)
             && cp_review_net_named(r, spot->net, stated))) {
         return true;
     }
-    return (bool)(cp_review_net_label(r, net)[0] != '\0'
-                  && cp_review_names_net(r, x->file, stated)
-                  && !is_other_net(x, pin, stated));
+    const int instance = index_instance(x, pin);
+    return (bool)(instance >= 0
+        && cp_review_net_from(r, (size_t)instance,
+                              cp_snap_text(s, s->nets[net].name), stated));
 }
 
 /* A pin without a net has no ends. A net can have the name "open". */

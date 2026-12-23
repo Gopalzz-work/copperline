@@ -338,6 +338,8 @@ static const char *scan_body(const char *body)
     " (instances (project \"t\" (path \"/root\" (reference \"X1\") (unit " unit ")))))"
 #define SYMBOL(name, place, unit) "(symbol " SYMBOL_REST(name, place, unit)
 
+#define DIRECTIVE "X(netclass_flag \"\" (length 2.54) (shape round) (at 38.1 25.4 0) (uuid \"f\"))"
+
 static const Case contacts[] = {
     {"nothing", "", ""},
     {"one line of two wires", "W 25.4 25.4 38.1 25.4\nW 38.1 25.4 50.8 25.4", ""},
@@ -396,6 +398,13 @@ static const Case contacts[] = {
     {"label and wire end on a wire", "W 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1\nL X 38.1 25.4", "missing_dot 1"},
     {"label and pin on a wire", "R R1 38.1 29.21 /root 45\nW 25.4 25.4 50.8 25.4\nL X 38.1 25.4", "looks_connected 1"},
     {"label and bus entry on a wire", "B 25.4 25.4 50.8 25.4\nY 38.1 25.4 2.54 2.54\nW 40.64 12.7 40.64 38.1\nL D0 40.64 27.94", "missing_dot 1"},
+    {"directive on a wire", "W 25.4 25.4 50.8 25.4\n" DIRECTIVE, ""},
+    {"directive on a crossing", "W 25.4 25.4 50.8 25.4\nW 38.1 12.7 38.1 38.1\n" DIRECTIVE, "looks_separate 1"},
+    {"directive and wire end on a wire", "W 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1\n" DIRECTIVE, "missing_dot 1"},
+    {"directive and pin on a wire", "R R1 38.1 29.21 /root 45\nW 25.4 25.4 50.8 25.4\n" DIRECTIVE, "looks_connected 1"},
+    {"sheet pin and wire end on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nW 25.4 38.1 38.1 38.1", "missing_dot 1"},
+    {"sheet pin and pin on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nX" SYMBOL("T:R", "34.29 38.1 270", "1"), "looks_connected 1"},
+    {"sheet pin on a crossing", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nW 25.4 38.1 45.72 38.1", "looks_connected 1, wire_through_text 1"},
     {"power symbol with a hidden pin on a wire", "X" SYMBOL("T:P", "38.1 25.4 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
     {"wire end on a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1",
      "looks_connected 1"},
@@ -410,6 +419,10 @@ static const Case contacts[] = {
     {"bus end on a bus", "B 25.4 25.4 50.8 25.4\nB 38.1 25.4 38.1 38.1",
      "looks_connected 1"},
     {"bus end on a bus with a dot", "B 25.4 25.4 50.8 25.4\nB 38.1 25.4 38.1 38.1\nJ 38.1 25.4", ""},
+    {"bus end and label on a bus", "B 25.4 25.4 50.8 25.4\nB 38.1 25.4 38.1 38.1\nL D[0..7] 38.1 25.4", "missing_dot 1"},
+    {"buses that cross", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1", ""},
+    {"label on a crossing of buses", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1\nL D[0..7] 38.1 25.4", "looks_separate 1"},
+    {"directive on a crossing of buses", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1\n" DIRECTIVE, "looks_separate 1"},
     {"label on a bus", "B 25.4 25.4 50.8 25.4\nL D[0..7] 38.1 25.4", ""},
     {"gap to a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 26.67 38.1 38.1",
      "near_miss 1"},
@@ -757,6 +770,9 @@ static const char *index_found(const char *body)
     }
     review.finding_count = 0U;
     add_netlist();
+    if (!cp_review_joins(&review, 0U)) {
+        failures++;
+    }
     cp_review_indexes(&review, 0U);
     return found();
 }
@@ -776,7 +792,7 @@ static void test_index(void)
         check_text(index_found(body), changes[i].found, changes[i].label);
     }
     /* A label of the sheet gives the net a second name. */
-    (void)snprintf(body, sizeof body, "%s\nW 25.4 63.5 50.8 63.5\nL SENSE 38.1 63.5\nL FEEDBACK 25.4 63.5",
+    (void)snprintf(body, sizeof body, "%s\nW 25.4 63.5 50.8 63.5\nL A/SENSE 38.1 63.5\nL FEEDBACK 25.4 63.5",
                    table);
     char *name = strstr(body, "open\\nSENSE");
     if (name != NULL) {
@@ -794,6 +810,63 @@ static void test_index(void)
     check_text(index_found("T 25.4 25.4 1.27 Pins of U1, U2 and U3 carry 5 V.\n"
                            "T 25.4 30.48 1.27 Pins of U1, page 2 has them"),
                "", "note with a comma");
+}
+
+/* The name in an index is a name of the net on the sheet of the index or of the
+ * pin. KiCad gives the net the name of the highest sheet, and the value of a
+ * text variable. */
+static void test_index_names(void)
+{
+    static const struct {
+        const char *net;
+        const char *stated;
+        size_t page;
+        const char *found;
+    } names[] = {
+        /* R9 is on the child sheet, and the table is on the root sheet. */
+        {"/AUX", "V5", 1U, ""}, {"/AUX", "AUX", 1U, ""},
+        {"/GND", "V5", 1U, "stale_index 1"},
+        {"/AUX", "GND", 1U, "stale_index 1"},
+        {"/AUX", "IN", 1U, "stale_index 1"}, {"/A/IN", "IN", 1U, ""},
+        {"/AUX", "/AUX", 1U, ""}, {"VCC", "V5", 1U, "stale_index 1"},
+        /* R9 is on the root sheet. */
+        {"/1_X", "${#}_X", 0U, ""}, {"/1_X", "1_X", 0U, ""},
+        {"/1_X", "/1_X", 0U, ""}, {"/1_X", "2_X", 0U, "stale_index 1"},
+        {"/GND", "V5", 0U, "stale_index 1"}};
+    static char body[TEXT_CAP];
+    static const End pin[] = {{0U, "1", false}};
+    write_sheet("c.kicad_sch", "c",
+                "R R1 38.1 29.21 /root/A 45\nP IN 38.1 25.4");
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        (void)snprintf(body, sizeof body,
+            "S A c.kicad_sch 101.6 101.6\nI IN 101.6 106.68\nE /root 2\n"
+            "R R2 38.1 29.21 /root 45\nL ${#}_X 38.1 25.4\n"
+            "W 25.4 76.2 50.8 76.2\nL V5 25.4 76.2\nL AUX 38.1 76.2\n"
+            "W 25.4 88.9 50.8 88.9\nL GND 25.4 88.9\n"
+            "T 76.2 25.4 1.27 Pins of R9\nT 76.2 27.94 1.27 Pin\n"
+            "T 83.82 27.94 1.27 Function\nT 96.52 27.94 1.27 Net\n"
+            "T 114.3 27.94 1.27 Goes to\nT 76.2 30.48 1.27 1\n"
+            "T 96.52 30.48 1.27 %s\nT 114.3 30.48 1.27 power",
+            names[i].stated);
+        (void)scan_body(body);
+        cp_snap_reset(snapshot());
+        add_part("R9", true);
+        add_net(names[i].net, pin, 1U);
+        cp_review_nets(&review);
+        size_t net = 0U;
+        for (size_t k = review.file_count; k > 0U; --k) {
+            if (!cp_review_load(&review, k - 1U)
+                || !cp_review_joins(&review, k - 1U)) {
+                failures++;
+            }
+            net = k - 1U == names[i].page ? cp_review_joined(k - 1U, 0U) : net;
+        }
+        const CpRvSpot spot = {(int)names[i].page, 0, 0, true, net};
+        review.spots[0] = spot;
+        review.finding_count = 0U;
+        cp_review_indexes(&review, 0U);
+        check_text(found(), names[i].found, names[i].net);
+    }
 }
 
 /* Pins at one place are open together, or one mark is for all of them. */
@@ -1053,6 +1126,7 @@ int main(int argc, char **argv)
     test_full_list();
     test_damage();
     test_index();
+    test_index_names();
     test_long_index();
     test_counts();
     test_stack();

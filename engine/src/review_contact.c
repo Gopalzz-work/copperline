@@ -125,6 +125,8 @@ static void add_item_points(Contacts *c, size_t index)
     case CP_RV_LABEL:
     case CP_RV_GLOBAL:
     case CP_RV_PORT:
+    case CP_RV_DIRECTIVE:
+        /* A directive joins the wires at its place as a label does. */
         add_point(c, POINT_LABEL, index, 0U, item->x, item->y);
         break;
     case CP_RV_NO_CONNECT:
@@ -132,7 +134,6 @@ static void add_item_points(Contacts *c, size_t index)
         break;
     case CP_RV_SYMBOL:
     case CP_RV_SHEET:
-    case CP_RV_DIRECTIVE:
     case CP_RV_TEXT:
     case CP_RV_IMAGE:
     case CP_RV_GRAPHIC:
@@ -396,37 +397,46 @@ static bool report_open(const Group *g, const bool kinds[POINT_BUS_END + 1],
     return false;
 }
 
-/* True when a horizontal and a vertical wire go through this place. */
-static bool is_crossing(const Contacts *c, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+/* True when a horizontal and a vertical line of the list go through the place
+ * of the group. */
+static bool is_crossing(const Group *g, const size_t *lines, size_t count)
 {
+    const Point *p = group_point(g, 0U);
     bool across = false;
     bool down = false;
-    for (size_t i = 0U; i < c->wire_count; ++i) {
-        const CpRvItem *w = &c->review->map.items[work.wires[i]];
-        const bool here = in_middle(w, x, y);
+    for (size_t i = 0U; i < count; ++i) {
+        const CpRvItem *w = &g->c->review->map.items[lines[i]];
+        const bool here = in_middle(w, p->x, p->y);
         across = (bool)(across || (here && w->y == w->y2));
         down = (bool)(down || (here && w->x == w->x2));
     }
     return (bool)(across && down);
 }
 
-/* KiCad connects a label and a sheet pin to the middle of a wire. The other
- * points need a dot. A label also joins all wires and wire ends at its place,
- * but a pin alone goes to the label and not to the wire. */
+/* KiCad connects a label and a pin of a child sheet to the middle of a wire. The
+ * other points need a dot. A label also joins all wires and wire ends at its
+ * place, but a pin of a symbol alone goes to the label and not to the wire. A
+ * pin of a child sheet joins the wire ends too, but only one of two wires that
+ * cross. */
 static void check_open_middle(const Group *g, const CpRvItem *wire)
 {
     static const bool kinds[POINT_BUS_END + 1] = {
         [POINT_WIRE_END] = true, [POINT_PIN] = true,
         [POINT_ENTRY] = true, [POINT_BUS_END] = true};
     static const bool pins[POINT_BUS_END + 1] = {[POINT_PIN] = true};
+    static const bool sheets[POINT_BUS_END + 1] = {[POINT_SHEET_PIN] = true};
     const Point *first = group_point(g, 0U);
-    if (!group_has(g, POINT_LABEL)) {
+    const bool label = group_has(g, POINT_LABEL);
+    if (!label && !group_has(g, POINT_SHEET_PIN)) {
         (void)report_open(g, kinds, wire);
         return;
     }
-    if (is_crossing(g->c, first->x, first->y)) {
+    const bool crossing = is_crossing(g, work.wires, g->c->wire_count);
+    if (crossing && label) {
         report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
                      cp_review_object(g->c->review, wire));
+    } else if (crossing) {
+        (void)report_open(g, sheets, wire);
     } else if (group_has(g, POINT_WIRE_END) || group_has(g, POINT_ENTRY)) {
         report_point(g->c, CP_RULE_NO_DOT, first, 0U);
     } else {
@@ -447,13 +457,27 @@ static bool check_middle(const Group *g)
     return true;
 }
 
-/* A bus entry connects a wire to a bus, also with the wire end at the bus. The
- * end of another bus needs a dot. */
+/* A bus end on the middle of a bus needs a dot. A label joins the buses at its
+ * place as it joins wires. */
+static void check_bus_middle(const Group *g, const CpRvItem *bus)
+{
+    static const bool ends[POINT_BUS_END + 1] = {[POINT_BUS_END] = true};
+    const Point *first = group_point(g, 0U);
+    if (!group_has(g, POINT_LABEL)) {
+        (void)report_open(g, ends, bus);
+    } else if (is_crossing(g, work.buses, g->c->bus_count)) {
+        report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
+                     cp_review_object(g->c->review, bus));
+    } else if (group_has(g, POINT_BUS_END)) {
+        report_point(g->c, CP_RULE_NO_DOT, first, 0U);
+    }
+}
+
+/* A bus entry connects a wire to a bus, also with the wire end at the bus. */
 static bool check_bus(const Group *g)
 {
     static const bool wires[POINT_BUS_END + 1] = {
         [POINT_WIRE_END] = true, [POINT_PIN] = true};
-    static const bool ends[POINT_BUS_END + 1] = {[POINT_BUS_END] = true};
     const Point *first = group_point(g, 0U);
     const CpRvItem *bus = bus_at(g->c, first->x, first->y);
     if (bus == NULL) {
@@ -465,8 +489,8 @@ static bool check_bus(const Group *g)
     if (!in_middle(bus, first->x, first->y)) {
         return false;
     }
-    if (!has_dot(g->c, first->x, first->y) && !group_has(g, POINT_LABEL)) {
-        (void)report_open(g, ends, bus);
+    if (!has_dot(g->c, first->x, first->y)) {
+        check_bus_middle(g, bus);
     }
     return true;
 }

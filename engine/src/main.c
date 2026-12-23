@@ -354,6 +354,24 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+static int run_inspect(CpContext *context, int argc, char **argv)
+{
+    CpInspectRequest request = {NULL, NULL, NULL, NULL};
+    const char *circuit_json = NULL;
+    int parsed = parse_args(context, argc, argv, &request, &circuit_json);
+    if (parsed >= 0) {
+        return parsed;
+    }
+    if (circuit_json != NULL) {
+        return run_circuit_inspect(circuit_json);
+    }
+    int status = cp_inspect_run(context, &request);
+    if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
+        return 1;
+    }
+    return status;
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -407,20 +425,7 @@ int copperline_main(int argc, char **argv)
         return usage_error(context, "usage",
             "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>', 'copperline check requirements <file>' or --help.");
     }
-    CpInspectRequest request = {NULL, NULL, NULL, NULL};
-    const char *circuit_json = NULL;
-    int parsed = parse_args(context, argc, argv, &request, &circuit_json);
-    if (parsed >= 0) {
-        return parsed;
-    }
-    if (circuit_json != NULL) {
-        return run_circuit_inspect(circuit_json);
-    }
-    int status = cp_inspect_run(context, &request);
-    if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
-        return 1;
-    }
-    return status;
+    return run_inspect(context, argc, argv);
 }
 
 int main(int argc, char **argv)
