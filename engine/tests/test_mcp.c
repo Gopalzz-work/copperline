@@ -8,6 +8,7 @@
 #include "../src/mcp_tools.h"
 #include "../src/part_resolve.h"
 #include "../src/platform/platform.h"
+#include "../src/rail.h"
 #include "../src/requirements_input.h"
 #include "../src/sink.h"
 #include "../src/text.h"
@@ -279,6 +280,13 @@ static void test_arguments(void)
         {"check_part", "{\"record\":\"r\",\"reviewer\":\"me\"}", "no such argument"},
         {"check_part", "{\"record\":\"r\",\"approve\":true}", "no such argument"},
         {"check_part", "{\"record\":\"r\",\"reviewed\":\"\"}", "reviewed: it is empty"},
+        {"check_rails", "{\"model\":\"m\"}", NULL},
+        {"check_rails", "{}", "argument model is missing"},
+        {"check_rails", "{\"model\":\"m\",\"file\":\"f\"}", "no such argument"},
+        {"check_rails", "{\"model\":\"m\",\"reviewer\":\"me\"}", "no such argument"},
+        {"check_schematic", "{\"project\":\"p\",\"expectation\":\"e.json\"}", NULL},
+        {"check_schematic", "{\"project\":\"p\"}", "expectation"},
+        {"check_schematic", "{\"project\":\"p\",\"expectation\":\"e\",\"output\":\"x\"}", "no such argument"},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[{" POINT ",\"value\":5.25,\"unit\":\"V\"}]}", NULL},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[{" POINT ",\"value\":\"5\",\"unit\":\"V\"}]}", NULL},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[]}", NULL},
@@ -369,6 +377,7 @@ typedef union {
         CpPartWork work;
         CpPartCheck check;
     } part;
+    CpRailRun rail;
 } Storage;
 
 static Storage storage; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -400,6 +409,10 @@ static void test_operation_roots(void)
           == CP_STATUS_INPUT
           && strcmp(storage.part.check.error.reason, "unreadable_file") == 0,
           "record outside the root", "reason");
+    check(cp_rail_check_run("fixtures/rails/nominal.rails.json", inside,
+                            &storage.rail) == CP_STATUS_INPUT
+          && strcmp(storage.rail.error.error.reason, "unreadable_input") == 0,
+          "rail model outside the root", "reason");
     const CpInspectRequest project = {"fixtures/inspect-mini", NULL, NULL,
                                       inside};
     cp_context_init(&storage.inspect);
@@ -436,6 +449,8 @@ static void test_descriptions(void)
           "no input has the report schema");
     check(listed(list, "\"record\":", COPPERLINE_PART_SCHEMA "."), "description",
           "part record");
+    check(listed(list, "\"model\":", COPPERLINE_RAIL_MODEL_SCHEMA "."),
+          "description", "rail model");
     check(listed(list, "\"ok\":", "also when the result omits the report"),
           "description", "ok of an omitted report");
     check(cp_requirements_load(wrong, strlen(wrong), &document)

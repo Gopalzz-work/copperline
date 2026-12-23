@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "check_cli.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
@@ -7,6 +8,7 @@
 #include "part_cli.h"
 #include "part_import_cli.h"
 #include "platform/platform.h"
+#include "rail.h"
 #include "reference_cli.h"
 #include "relayout.h"
 #include "report.h"
@@ -46,8 +48,12 @@ static bool write_usage(FILE *out)
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
         "       copperline check stock <request.json> [--response <response.json>] [options]\n"
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline check rails <model.json>\n"
+        "       copperline check schematic <project> --expect <expectation.json>\n"
+        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
+        "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
@@ -56,9 +62,12 @@ static bool write_usage(FILE *out)
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Read-only comparison of build quantities with one saved stock response with check stock.\n"
         "Read-only check of reference circuits and their instances with check reference.\n"
+        "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "New layout for one existing sheet, in a copy of the project, with relayout.\n"
+        "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
+        "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -73,16 +82,20 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project> [--part REF] [--net NAME] | "
-        "copperline inspect --circuit-json <file> | "
+        "Usage: copperline inspect (<project> | --circuit-json <file>) | "
         "copperline check requirements <file> | "
-        "copperline check part <record.json> | "
-        "copperline check stock <request.json> | "
-        "copperline check reference <file.json> | "
-        "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
-        "copperline generate schematic <plan.json> --output <new-directory> | "
-        "copperline relayout <project> --sheet <file> --output <new-directory> | "
-        "copperline mcp --root <directory>");
+        "copperline check part <file> | "
+        "copperline check stock <file> | "
+        "copperline check reference <file> | "
+        "copperline check rails <file> | "
+        "copperline check schematic <project> | "
+        "copperline check upgrade <project> | "
+        "copperline import part <file> | "
+        "copperline generate schematic <plan> | "
+        "copperline generate expectation <plan> | "
+        "copperline relayout <project> | "
+        "copperline mcp --root <dir>. "
+        "Options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -230,7 +243,7 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP};
+                                  CP_RT_MODE_ROUND_TRIP, false, NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
@@ -371,6 +384,13 @@ static int check_cli(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[2], "reference")) {
         return cp_ref_cli_run(argc, argv, stdout);
     }
+    if (argc >= 3 && cp_text_is(argv[2], "rails")) {
+        return cp_rail_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && (cp_text_is(argv[2], "schematic")
+                      || cp_text_is(argv[2], "upgrade"))) {
+        return cp_check_cli_run(argc, argv, &g_context, stdout);
+    }
     return cp_requirements_cli_run(argc, argv, stdout);
 }
 
@@ -403,6 +423,10 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "generate")
+        && cp_text_is(argv[2], "expectation")) {
+        return cp_check_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
         return cp_relayout_cli_run(context, argc, argv, stdout);

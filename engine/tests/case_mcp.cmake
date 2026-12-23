@@ -18,9 +18,14 @@ cp_install_stub("${base}/other" "10.0.10"
 cp_install_stub("${base}/failing" "10.0.9" "${part_commit}")
 file(WRITE "${base}/failing/bin/stub-fail" "fail\n")
 cp_prepare_project("${root}/project")
+file(COPY "${FIXTURES}/schematic-check/answers" DESTINATION "${kicad}/bin")
+file(TOUCH "${kicad}/bin/stub-answers")
+file(COPY "${FIXTURES}/schematic-check/project/" DESTINATION
+  "${root}/schematic")
 cp_prepare_recorded_project("${root}/recorded")
 file(MAKE_DIRECTORY "${root}/no-project")
 file(COPY "${FIXTURES}/requirements" "${FIXTURES}/circuit-json"
+  "${FIXTURES}/rails"
   DESTINATION "${root}")
 foreach(name IN ITEMS resistor diode dual-amplifier no-stock-symbol)
   cp_part_record("${name}" "${root}/parts/${name}.json")
@@ -31,6 +36,22 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E cat
   "${FIXTURES}/encoding/project-invalid-utf8.json"
   OUTPUT_FILE "${root}/invalid-utf8.json" RESULT_VARIABLE result)
 cp_assert_eq("${result}" "0" "invalid UTF-8 input")
+mcp_environment(environment "${kicad}")
+foreach(name IN ITEMS accepted other)
+  cp_run("${base}/cwd" out err status ${environment} "${CLI}" generate
+    expectation --project "${root}/schematic" --output "${root}/${name}.json")
+  cp_assert_eq("${status}" "0" "expectation ${name}: ${out}")
+  # The second file states the project before a pin moved.
+  if(name STREQUAL "accepted")
+    file(READ "${kicad}/bin/answers/netlist.xml" netlist)
+    string(REGEX MATCH "      <node ref=\"U1\" pin=\"3\"[^\n]*\n" pin "${netlist}")
+    string(REPLACE "${pin}" "" changed "${netlist}")
+    string(REGEX REPLACE "(      <node ref=\"U1\" pin=\"4\"[^\n]*\n)"
+      "\\1${pin}" changed "${changed}")
+    file(WRITE "${kicad}/bin/answers/netlist.xml" "${changed}")
+  endif()
+endforeach()
+file(WRITE "${kicad}/bin/answers/netlist.xml" "${netlist}")
 cp_snapshot("${root}" root_before)
 cp_snapshot("${kicad}" kicad_before)
 set(compare_count 0)
@@ -353,6 +374,93 @@ foreach(name IN ITEMS broken absent)
   expect_result("requirements ${name}" error OFF)
 endforeach()
 
+# Rails. Each failure, each open result and each limit of the check is an open
+# item. The reviewer of a declaration is a claim of the model.
+function(expect_rail_items label)
+  set(expected 0)
+  foreach(name IN ITEMS fail not_checked)
+    string(JSON count GET "${out}" counts ${name})
+    math(EXPR expected "${expected}+${count}")
+  endforeach()
+  string(JSON count LENGTH "${out}" not_checked)
+  math(EXPR expected "${expected}+${count}")
+  cp_json_assert_eq("${envelope}" "${expected}" "${label}: open items"
+    outstanding_count)
+  expect_open("${label}" "not_checked:transient_response" not_checked)
+  cp_part_find("${envelope}" "${label}: reviewer" unverified_claims -- id
+    "rail_review:1" value "Fixture reviewer")
+endfunction()
+foreach(row IN ITEMS
+    "nominal|pass|ON|not_checked:thermal|not_checked|thermal"
+    "overload|fail|OFF|rail:V3V3/worst_case/continuous|fail|over_capacity"
+    "logic-mismatch|fail|ON|logic_high:HOST_TX/worst_case|fail|high_below_threshold"
+    "missing-rating|incomplete|OFF|supply:sensors/c_u3/worst_case|not_checked|absolute_maximum_only"
+    "back-power|fail|ON|back_power:HOST_TX/worst_case|fail|back_power"
+    "sequence|fail|ON|sequence:sensors-before-logic/worst_case|fail|sequence_order")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 name)
+  list(GET row 1 verdict)
+  list(GET row 2 complete)
+  list(GET row 3 id)
+  list(GET row 4 state)
+  list(GET row 5 reason)
+  compare("rails ${name}" "" check_rails
+    "{\"model\":\"rails/${name}.rails.json\"}"
+    check rails "${root}/rails/${name}.rails.json")
+  expect_result("rails ${name}" "${verdict}" "${complete}")
+  expect_rail_items("rails ${name}")
+  cp_part_find("${envelope}" "rails ${name}" outstanding -- id "${id}"
+    state "${state}" reason "${reason}")
+endforeach()
+foreach(name IN ITEMS broken absent)
+  compare("rails ${name}" "" check_rails "{\"model\":\"${name}.json\"}"
+    check rails "${root}/${name}.json")
+  expect_result("rails ${name}" error OFF)
+endforeach()
+
+# Two results with one identifier are an error, also through the server.
+file(READ "${root}/rails/nominal.rails.json" text)
+string(REPLACE "\"loads\": [" "\"loads\": [{\"id\": \"ldo\", \"components\": [\"c_u1\"], \"pins\": [\"2\"], \"no_load\": \"x\", \"supply\": {\"cases\": [\"nominal\"], \"min\": 0, \"max\": 1, \"unit\": \"V\", \"evidence\": \"x\"}}, "
+  text "${text}")
+file(WRITE "${root}/rails/repeated.rails.json" "${text}")
+compare("rails repeated" "" check_rails
+  "{\"model\":\"rails/repeated.rails.json\"}"
+  check rails "${root}/rails/repeated.rails.json")
+expect_result("rails repeated" error OFF)
+cp_json_assert_eq("${out}" "duplicate_result" "rails repeated" error reason)
+
+# The spelling of the path is not a part of a report. The server uses the
+# canonical root, and the command line has a root with a link in it, as each
+# temporary directory of macOS has. Each tool that reads one file has this rule.
+if(NOT WIN32)
+  file(CREATE_LINK "${root}" "${base}/linked" RESULT result SYMBOLIC)
+  cp_assert_eq("${result}" "0" "a link to the root")
+  set(MCP_ROOT "${base}/linked")
+  foreach(name IN ITEMS broken absent)
+    foreach(row IN ITEMS "check_rails|model|check;rails"
+        "check_requirements|file|check;requirements"
+        "check_part|record|check;part"
+        "inspect_circuit_json|file|inspect;--circuit-json")
+      string(REPLACE "|" ";" row "${row}")
+      list(GET row 0 tool)
+      list(GET row 1 member)
+      list(SUBLIST row 2 -1 command)
+      compare("linked ${tool} ${name}" "" "${tool}"
+        "{\"${member}\":\"${name}.json\"}"
+        ${command} "${base}/linked/${name}.json")
+      expect_result("linked ${tool} ${name}" error OFF)
+    endforeach()
+  endforeach()
+  foreach(name IN ITEMS nominal overload repeated)
+    compare("linked rails ${name}" "" check_rails
+      "{\"model\":\"rails/${name}.rails.json\"}"
+      check rails "${base}/linked/rails/${name}.rails.json")
+  endforeach()
+  set(MCP_ROOT "${root}")
+  file(REMOVE "${base}/linked")
+endif()
+file(REMOVE "${root}/rails/repeated.rails.json")
+
 # Part evidence
 compare("matched part" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=]
@@ -412,6 +520,20 @@ compare("part without an installation" "" check_part
   check part "${root}/parts/resistor.json")
 expect_result("part without an installation" incomplete OFF)
 expect_open("part without an installation" "not_checked:operation" not_checked)
+compare("schematic" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic" pass ON)
+expect_open("schematic" "not_checked:circuit_function" not_checked)
+cp_part_find("${envelope}" "schematic claim" unverified_claims -- id expectation)
+compare("schematic with a moved pin" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"other.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/other.json")
+expect_result("schematic with a moved pin" fail ON)
+compare("schematic without KiCad" "" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic without KiCad" error OFF)
 compare("absent record" "${kicad}" check_part
   [=[{"record":"parts/absent.json"}]=] check part "${root}/parts/absent.json")
 compare("absent review" "${kicad}" check_part
@@ -502,6 +624,8 @@ expect_omission("omitted pass" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=] pass)
 expect_omission("omitted failure" "${kicad}" check_part
   [=[{"record":"parts/no-stock-symbol.json"}]=] fail)
+expect_omission("omitted rails" "" check_rails
+  [=[{"model":"rails/overload.rails.json"}]=] fail)
 expect_omission("omitted unresolved check" "${kicad}" check_part
   [=[{"record":"parts/open.json"}]=] incomplete)
 set(entries "{}")
@@ -553,7 +677,11 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 44)
+set(compare_expected 56)
+if(NOT WIN32)
+  set(compare_expected 67)
+endif()
+if(NOT compare_count EQUAL compare_expected)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

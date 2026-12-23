@@ -179,7 +179,7 @@ The named cases are also added to the production evidence required case list and
 - KiCad 10.0.8 ignores a complete library table if a description in it has an escaped quotation mark (`\"`). It then reports each local symbol as a missing library. Copperline does not change the table and does not report this. Remove such a quotation mark in the source project first.
 - The test of the KiCad 9 formats uses the hand-written project `fixtures/kicad9-mini/`. KiCad 9 did not run in the tests.
 - An edit cannot change one instance of a sheet file that is used more than once. KiCad stores one `Value` for all of them.
-- The comparison after a conversion does not include the position of symbols, labels and sheet pins, so `semantic_identity_preserved` is not a complete proof of connectivity. A complete comparison belongs to issues #16 and #17.
+- The comparison after a conversion does not include the position of symbols, labels and sheet pins, so `semantic_identity_preserved` is not a complete proof of connectivity. For the complete comparison, use [`check upgrade`](schematic-check.md#upgrade-a-project) with the copy as `--target`.
 - An edit cannot change a power net, or a part with units in several symbols.
 - The command does not implement a preview digest, lock check, stale-input recheck, multi-file recovery journal or project upgrade adoption. Those belong to issue #17.
 - The command does not qualify candidate builds or publish toolchain updates. Those belong to issue #35.

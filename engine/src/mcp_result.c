@@ -12,9 +12,9 @@ static const char instructions[] =
     "Each tool runs the same operation as the copperline command and returns its report. "
     "A successful call is not a verified design: read verdict, outstanding and unverified_claims. "
     "The server cannot approve, waive, sign off or name a reviewer. "
-    "It does not write files, run a shell or TSX, use the network, install software or switch the KiCad version. "
+    "It does not change files below the root, run a shell or TSX, use the network, install software or switch the KiCad version. "
     "Not supported here: round-trip copy, upgrade preview, symbol generation, routing, export and release. "
-    "The command line has no upgrade preview.";
+    "The command copperline check upgrade compares a project with its upgrade.";
 
 const char *cp_mcp_era_version(CpMcpEra era)
 {

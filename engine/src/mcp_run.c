@@ -1,3 +1,4 @@
+#include "check.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "inspect.h"
@@ -6,6 +7,7 @@
 #include "part_report.h"
 #include "part_resolve.h"
 #include "platform/platform.h"
+#include "rail.h"
 #include "report.h"
 #include "text.h"
 
@@ -14,12 +16,19 @@ typedef struct {
     CpPartCheck check;
 } PartStorage;
 
+typedef struct {
+    CpContext context;
+    CpCheck check;
+} SchematicStorage;
+
 /* Only one operation runs at a time. The storage is too large for the stack. */
 typedef union {
     CpContext inspect;
     CpCircuitInspect circuit;
     CpRequirementsWork requirements;
     PartStorage part;
+    CpRailRun rail;
+    SchematicStorage schematic;
 } Storage;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -495,6 +504,166 @@ static bool run_part(const Run *run)
     return cp_part_report_write_sink(check, run->sink);
 }
 
+/* Rails */
+
+static void rail_items(CpMcpView *view, const CpRailCheck *check)
+{
+    for (size_t i = 0U; i < check->result_count; ++i) {
+        const CpRailResult *result = &check->results[i];
+        if (result->state == CP_EVIDENCE_PASS
+            || result->state == CP_EVIDENCE_NOT_APPLICABLE) {
+            continue;
+        }
+        CpMcpItem *item = item_add(view, cp_evidence_state_name(result->state));
+        if (item == NULL) {
+            continue;
+        }
+        bool blocked = (bool)(result->trace.blocker_count > 0U);
+        item_id(item, (const char *const[8]){result->id, NULL});
+        item_text(item, cp_rail_code_name(result->reason), "");
+        join(item->message, sizeof item->message, (const char *const[8]){
+            cp_rail_code_message(result->reason),
+            blocked ? " First input: " : NULL,
+            result->trace.blockers[0].subject, NULL});
+    }
+    size_t count = 0U;
+    const CpRailLimit *limits = cp_rail_report_limits(&count);
+    for (size_t i = 0U; i < count; ++i) {
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:",
+                                                 limits[i].code, NULL});
+            item_text(item, limits[i].code, limits[i].message);
+        }
+    }
+}
+
+static bool reviewer_known(const CpMcpView *view, const char *reviewer)
+{
+    for (size_t i = 0U; i < view->claim_count; ++i) {
+        if (cp_text_is(view->claims[i].value, reviewer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* One claim for each reviewer. The last claim says that there are more. */
+static void rail_claims(CpMcpView *view, const CpRailModel *model)
+{
+    for (size_t i = 0U; i < model->count; ++i) {
+        const char *reviewer = model->items[i].reviewer;
+        if (reviewer[0] == '\0' || reviewer_known(view, reviewer)) {
+            continue;
+        }
+        if (view->claim_count + 1U >= (size_t)CP_MCP_MAX_CLAIMS) {
+            claim_add(view, "rail_review:more", "declarations",
+                "The model names more reviewers. The report lists them with the declarations.");
+            return;
+        }
+        char id[CP_MCP_CLAIM_ID_CAP] = {0};
+        CpText text;
+        cp_text_init(&text, id, sizeof id);
+        cp_text_add(&text, "rail_review:");
+        cp_text_uint(&text, (unsigned long long)view->claim_count + 1ULL);
+        claim_add(view, id, reviewer,
+            "The model states this reviewer. Copperline did not verify the person, and the statement is not an approval.");
+    }
+}
+
+static const char *rail_verdict(const CpRailCheck *check)
+{
+    if (check->counts.fail > 0U) {
+        return "fail";
+    }
+    return check->complete ? "pass" : "incomplete";
+}
+
+static bool run_rails(const Run *run)
+{
+    CpRailRun *rail = &storage.rail;
+    CpMcpView *view = run->view;
+    view->status = cp_rail_check_run(run->path, run->root, rail);
+    if (rail->error.error.status != CP_STATUS_OK) {
+        cp_mcp_view_fail(view, &rail->error.error);
+        return cp_rail_report_write_sink(rail, run->sink);
+    }
+    view->ok = rail->check.ok;
+    view->complete = rail->check.complete;
+    view->verdict = rail_verdict(&rail->check);
+    if (!cp_copy(view->summary, sizeof view->summary,
+                 cp_rail_summary(&rail->check))) {
+        view->summary[0] = '\0';
+    }
+    rail_items(view, &rail->check);
+    rail_claims(view, &rail->facts.model);
+    return cp_rail_report_write_sink(rail, run->sink);
+}
+
+/* Schematic */
+
+/* The notes do not need an answer, so they are only in the report. */
+static void difference_items(CpMcpView *view, const CpComparison *from,
+                             const char *prefix)
+{
+    size_t stored = 0U;
+    for (size_t i = 0U; i < from->stored; ++i) {
+        const CpDifference *one = &from->items[i];
+        if (one->level == CP_LEVEL_NOTE) {
+            continue;
+        }
+        stored++;
+        CpMcpItem *item = item_add(view, "fail");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){prefix,
+                cp_diff_name(one->kind), ":", one->subject, ":", one->path,
+                NULL});
+            item_text(item, cp_diff_name(one->kind), "");
+            join(item->message, sizeof item->message, (const char *const[8]){
+                "Before: ", one->expected, " After: ", one->actual, NULL});
+        }
+    }
+    view->outstanding_count += from->blocking + from->review - stored;
+}
+
+static void schematic_view(const CpCheck *check, CpMcpView *view)
+{
+    view->ok = (bool)(view->status == CP_STATUS_OK);
+    view->complete = check->complete;
+    view->verdict = view->ok ? "pass" : "fail";
+    if (!cp_copy(view->summary, sizeof view->summary, check->summary)) {
+        view->summary[0] = '\0';
+    }
+    difference_items(view, &check->comparison, "difference:");
+    difference_items(view, &check->resave, "resave:");
+    for (size_t i = 0U; i < cp_check_limit_count(); ++i) {
+        const CpCheckLimit *limit = cp_check_limit_at(i);
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:", limit->code,
+                                                 NULL});
+            item_text(item, limit->code, limit->message);
+        }
+    }
+    claim_add(view, "expectation", check->expectation.digest,
+        "The caller supplied this expectation. Copperline did not verify that a person reviewed it. The digest is not a signature.");
+}
+
+static bool run_schematic(const Run *run)
+{
+    CpCheck *check = &storage.schematic.check;
+    const CpCheckRequest request = {CP_CHECK_DESIGN, run->path, NULL,
+                                    run->other, run->root};
+    run->view->status = cp_check_run(&request, &storage.schematic.context,
+                                     check);
+    if (check->error.status == CP_STATUS_OK) {
+        schematic_view(check, run->view);
+    } else {
+        cp_mcp_view_fail(run->view, &check->error);
+    }
+    return cp_check_report_write(check, run->sink);
+}
+
 /* The report must be one JSON value without a line end. A project file can
  * have text that is not valid UTF-8, and the message must not repeat it. */
 static bool report_valid(const char *data, size_t length)
@@ -597,6 +766,12 @@ void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,
         break;
     case CP_MCP_OP_CHECK_PART:
         written = run_part(&run);
+        break;
+    case CP_MCP_OP_CHECK_RAILS:
+        written = run_rails(&run);
+        break;
+    case CP_MCP_OP_CHECK_SCHEMATIC:
+        written = run_schematic(&run);
         break;
     case CP_MCP_OP_INSPECT_PROJECT:
     case CP_MCP_OP_INSPECT_PART:

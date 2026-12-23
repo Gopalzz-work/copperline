@@ -69,6 +69,20 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
+  engine/src/rail_math.c
+  engine/src/rail_model.c
+  engine/src/rail_join.c
+  engine/src/rail_load.c
+  engine/src/rail_inputs.c
+  engine/src/rail_eval.c
+  engine/src/rail_figures.c
+  engine/src/rail_budget.c
+  engine/src/rail_requirements.c
+  engine/src/rail_signal.c
+  engine/src/rail_order.c
+  engine/src/rail_text.c
+  engine/src/rail_report.c
+  engine/src/rail_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -115,6 +129,24 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/relayout_run.c
   engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
+  engine/src/check_cli.c
+  engine/src/check_report.c
+  engine/src/check_verdict.c
+  engine/src/check.c
+  engine/src/check_files.c
+  engine/src/check_side.c
+  engine/src/kicad_run.c
+  engine/src/schem_expect.c
+  engine/src/expectation.c
+  engine/src/sheet_marks.c
+  engine/src/finding_compare.c
+  engine/src/snapshot_compare.c
+  engine/src/erc_report.c
+  engine/src/json_pull.c
+  engine/src/netlist_read.c
+  engine/src/xml_read.c
+  engine/src/snapshot.c
+  engine/src/index_sort.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

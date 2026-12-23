@@ -141,6 +141,12 @@ jobs:
             part_import_input.c part_import_convert.c \
             part_import_compare.c part_import.c part_import_report.c \
             part_import_cli.c \
+            rail_math.c rail_model.c rail_join.c rail_load.c \
+            rail_inputs.c rail_eval.c rail_figures.c rail_budget.c \
+            rail_requirements.c rail_signal.c rail_order.c rail_text.c \
+            rail_report.c rail_cli.c \
+            xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
+            expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
@@ -193,7 +199,13 @@ jobs:
             unit_schematic_layout \
             unit_schematic_path unit_schematic_overview \
             installed_schematic installed_schematic_review \
-            unit_relayout installed_relayout; do
+            unit_relayout installed_relayout \
+            unit_rail installed_rail_check \
+            installed_upgrade_check \
+            installed_schematic_check \
+            unit_snapshot_compare \
+            unit_expectation \
+            unit_kicad_readers; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

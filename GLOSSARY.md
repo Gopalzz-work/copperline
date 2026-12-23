@@ -81,6 +81,32 @@ _Avoid_: Approval, signature
 **Unresolved evidence**:
 Missing, conflicting or changed evidence, or an incomplete search. It permits no selection and no new symbol.
 
+**Rail**:
+A net that supplies power to parts. It has one source, one return and a voltage range for each operating case.
+_Avoid_: Power net
+
+**Rail model**:
+The input that states the sources, loads, logic levels, connector roles and power sequences of a circuit, with evidence and a review for each statement.
+_Avoid_: Netlist, simulation model
+
+**Return**:
+A net that takes the current of one or more rails back to their sources.
+
+**Margin**:
+The distance from a value to its limit in the worst case. A negative margin is a failure.
+
+**Limiting part**:
+The part and pin that set the limit of a result.
+
+**Coincident peaks**:
+Peak currents that occur at the same time. Each rail states whether its peaks can coincide.
+
+**Back power**:
+Current that a signal pin gives to a part that has no supply.
+
+**Stale review**:
+A review of a statement that changed later. It does not support a result.
+
 **Part binding**:
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
 _Avoid_: Approval
@@ -95,6 +121,22 @@ An open check, a question or missing information in a tool result, with a stable
 **Unverified claim**:
 A statement of a record or of the caller that Copperline repeats but did not verify, for example the name of a reviewer.
 _Avoid_: Evidence, approval
+
+**Expectation**:
+A reviewed file that says which sheets, parts, connected pins and findings KiCad must read from a project.
+It comes from a schematic plan or from an accepted project, never from the project under test.
+_Avoid_: Snapshot, golden file
+
+**Finding**:
+One result of the electrical rules check of KiCad. Its identity is the rule, the severity, the sheet and the objects.
+_Avoid_: Error count
+
+**Upgrade check**:
+The comparison of a project with its copy that a selected KiCad saved. It gives one verdict and does not adopt the copy.
+_Avoid_: Migration
+
+**Source evidence**:
+A stored expectation of the project before an upgrade. It is valid only for the same files, KiCad build and libraries.
 
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
