@@ -464,6 +464,8 @@ if(BUILD_TESTING)
     set_target_properties(copperline-hide-host-kicad PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     set(_cp_host_kicad_hider "$<TARGET_FILE:copperline-hide-host-kicad>")
+    # A build of only the programs of one case gets this library too.
+    add_dependencies(copperline-kicad-stub copperline-hide-host-kicad)
   endif()
 
   add_executable(copperline-discovery-probe engine/tests/discovery_probe.c)

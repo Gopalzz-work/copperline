@@ -1,4 +1,4 @@
-# Shared steps of the two cases with recorded answers of KiCad 10.0.8. The case
+# Shared steps of the two cases with recorded answers of KiCad 10.0.9. The case
 # sets base.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
@@ -82,4 +82,4 @@ function(has_difference label list kind)
   endif()
 endfunction()
 
-cp_install_stub("${base}/stub" "10.0.8" "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_install_stub("${base}/stub" "10.0.9" "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")

@@ -11,6 +11,7 @@ foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE REAL_KICAD_COMMIT
 endforeach()
 set(base "${WORK}/real-part-evidence")
 cp_make_empty("${base}")
+cp_private_temp("${base}")
 file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd")
 set(records "${FIXTURES}/part-evidence")
 

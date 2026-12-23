@@ -11,9 +11,13 @@
 /* Run kicad-cli in a private temporary directory. KiCad gets its own
  * configuration with a fixed language and with library tables that name only
  * the installed libraries that the project uses. Thus the settings of the
- * user have no effect on a result, and KiCad starts fast. */
+ * user have no effect on a result, and KiCad starts fast. KiCad also gets its
+ * own directory for temporary files: it has a lock file there, and two runs
+ * at one time can fail because of it. If a signal ends this process during a
+ * run of KiCad, the platform removes the directory first. */
 enum {
-    CP_KICAD_ENV_COUNT = 6,
+    CP_KICAD_TEMP_COUNT = 3,
+    CP_KICAD_ENV_COUNT = 9,
     CP_KICAD_CONFIG_BYTES = 65536
 };
 
@@ -41,13 +45,14 @@ typedef struct {
     CpKicadTable symbols;
     CpKicadTable footprints;
     CpKicadSaved saved[CP_KICAD_ENV_COUNT];
-    bool environment;
+    size_t saved_count;
     char text[CP_MAX_TABLE_BYTES + 1];
     char config[CP_KICAD_CONFIG_BYTES];
     char output[CP_PATH_CAP];
 } CpKicadRun;
 
-/* Create the directory. The caller must call cp_kicad_close after success. */
+/* Create the directory. Each later run of KiCad, also one that only looks for
+ * its version, has its temporary files in it. The caller must call cp_kicad_close after success. */
 bool cp_kicad_open(CpKicadRun *run, CpError *error);
 /* Restore the environment and remove the directory. */
 bool cp_kicad_close(CpKicadRun *run, CpError *error);

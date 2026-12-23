@@ -253,6 +253,53 @@ static void compare_ignored(const Findings *f)
     }
 }
 
+/* Settings. A setting can hide a finding, and the report of KiCad does not name
+ * the pin map or the grid. */
+
+static const char *setting_value(const CpSnapshot *s, const char *name)
+{
+    for (size_t i = 0U; i < s->setting_count; ++i) {
+        if (cp_text_is(cp_snap_text(s, s->settings[i].name), name)) {
+            return cp_snap_text(s, s->settings[i].value);
+        }
+    }
+    return "default";
+}
+
+/* True when the list of ignored rules already shows this change. */
+static bool is_reported(const Findings *f, const char *name)
+{
+    static const char group[] = "rule_severities.";
+    size_t at = 0U;
+    while (group[at] != '\0' && name[at] == group[at]) {
+        at++;
+    }
+    return (bool)(group[at] == '\0'
+                  && is_ignored(f->left, &name[at])
+                      != is_ignored(f->right, &name[at]));
+}
+
+static void compare_settings(const Findings *f)
+{
+    for (size_t i = 0U; i < f->right->setting_count; ++i) {
+        const char *name = cp_snap_text(f->right, f->right->settings[i].name);
+        const char *before = setting_value(f->left, name);
+        const char *after = cp_snap_text(f->right, f->right->settings[i].value);
+        if (!cp_text_is(before, after) && !is_reported(f, name)) {
+            (void)cp_compare_add(f->c, CP_DIFF_RULE_SETTING, name, before,
+                                 after);
+        }
+    }
+    for (size_t i = 0U; i < f->left->setting_count; ++i) {
+        const char *name = cp_snap_text(f->left, f->left->settings[i].name);
+        if (cp_text_is(setting_value(f->right, name), "default")
+            && !is_reported(f, name)) {
+            (void)cp_compare_add(f->c, CP_DIFF_RULE_SETTING, name,
+                cp_snap_text(f->left, f->left->settings[i].value), "default");
+        }
+    }
+}
+
 void cp_compare_findings(CpSnapshot *expected, CpSnapshot *actual,
                          CpCompareWork *work, CpComparison *comparison)
 {
@@ -288,4 +335,5 @@ void cp_compare_findings(CpSnapshot *expected, CpSnapshot *actual,
         }
     }
     compare_ignored(&f);
+    compare_settings(&f);
 }

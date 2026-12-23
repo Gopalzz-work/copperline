@@ -13,6 +13,7 @@ void cp_snap_reset(CpSnapshot *s)
     s->finding_count = 0U;
     s->item_count = 0U;
     s->ignored_count = 0U;
+    s->setting_count = 0U;
     s->drawing_count = 0U;
     s->has_findings = false;
     s->all_fields = false;
@@ -183,6 +184,17 @@ bool cp_snap_add_ignored(CpSnapshot *s, const char *key)
     return (bool)!s->overflow;
 }
 
+bool cp_snap_add_setting(CpSnapshot *s, const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int at = append(s, &s->setting_count, (size_t)CP_SNAP_MAX_SETTINGS);
+    if (at < 0) {
+        return false;
+    }
+    s->settings[at].name = cp_snap_store(s, name);
+    s->settings[at].value = cp_snap_store(s, value);
+    return (bool)!s->overflow;
+}
+
 bool cp_snap_add_drawing(CpSnapshot *s, const char *name, const char *hash) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const int at = append(s, &s->drawing_count, (size_t)CP_SNAP_MAX_FILES);
@@ -289,6 +301,7 @@ bool cp_snap_take_findings(CpSnapshot *s, const CpSnapshot *source)
     s->finding_count = 0U;
     s->item_count = 0U;
     s->ignored_count = 0U;
+    s->setting_count = 0U;
     for (size_t i = 0U; i < source->finding_count; ++i) {
         const CpSnapFinding *from = &source->findings[i];
         CpSnapFinding *to = cp_snap_add_finding(s);
@@ -306,6 +319,11 @@ bool cp_snap_take_findings(CpSnapshot *s, const CpSnapshot *source)
     }
     for (size_t i = 0U; i < source->ignored_count; ++i) {
         (void)cp_snap_add_ignored(s, cp_snap_text(source, source->ignored[i]));
+    }
+    for (size_t i = 0U; i < source->setting_count; ++i) {
+        (void)cp_snap_add_setting(s,
+            cp_snap_text(source, source->settings[i].name),
+            cp_snap_text(source, source->settings[i].value));
     }
     s->has_findings = source->has_findings;
     return (bool)!s->overflow;
@@ -394,19 +412,4 @@ int cp_snap_find_pin(const CpSnapshot *s, const size_t *order,
     return low < s->pin_count
         && pin_against(s, &s->pins[order[low]], component, number) == 0
         ? (int)order[low] : CP_SNAP_NONE;
-}
-
-bool cp_snap_automatic_name(const char *name)
-{
-    static const char *const starts[] = {"unconnected-(", "Net-("};
-    for (size_t i = 0U; i < sizeof starts / sizeof starts[0]; ++i) {
-        size_t k = 0U;
-        while (starts[i][k] != '\0' && name[k] == starts[i][k]) {
-            k++;
-        }
-        if (starts[i][k] == '\0') {
-            return true;
-        }
-    }
-    return false;
 }

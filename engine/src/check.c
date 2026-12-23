@@ -31,6 +31,7 @@ static void start(CpCheck *c, const CpCheckRequest *request,
     cp_zero_bytes(c->done, sizeof c->done);
     cp_zero_bytes(c->parts, sizeof c->parts);
     cp_zero_bytes(c->file_differs, sizeof c->file_differs);
+    cp_zero_bytes(c->ids_added, sizeof c->ids_added);
     cp_expect_reset(&c->expectation);
     cp_snap_reset(&c->expected);
     const CpComparePurpose purpose = request->mode == CP_CHECK_UPGRADE
@@ -75,18 +76,118 @@ static bool load_expectation(CpCheck *c, const char *file)
 static bool compare_marks(CpCheck *c, size_t index, CpComparison *out)
 {
     const char *file = c->files[index];
-    const size_t before = out->count;
+    const size_t before = out->blocking + out->review;
     if (!cp_side_marks(c, &c->sides[1], file, &c->marks[1])) {
         return false;
     }
     cp_marks_check(&c->marks[0], file, out);
     cp_marks_check(&c->marks[1], file, out);
     cp_marks_compare(&c->marks[0], &c->marks[1], file, out);
-    c->file_differs[index] = (bool)(out->count != before);
+    c->file_differs[index] = (bool)(out->blocking + out->review != before);
+    c->ids_added[index] = (bool)(c->marks[1].id_count > c->marks[0].id_count);
+    return true;
+}
+
+/* Save each sheet file of a side again, and compare its objects before and
+ * after. The second side is this side after the save. */
+static bool save_files(CpCheck *c, const CpCheckSide *side)
+{
+    for (size_t i = 0U; i < c->file_count; ++i) {
+        if (!cp_side_marks(c, side, c->files[i], &c->marks[0])
+            || !cp_side_resave(c, side, c->files[i])
+            || !compare_marks(c, i, &c->resave)) {
+            return false;
+        }
+    }
     return true;
 }
 
 /* Check of a design */
+
+static size_t last_step(const char *path)
+{
+    size_t at = 0U;
+    for (size_t i = 0U; path[i] != '\0'; ++i) {
+        at = path[i] == '/' ? i : at;
+    }
+    return at;
+}
+
+/* The path of a unit is the path of its sheet and the UUID of its symbol. */
+static void find_unit_sheet(CpCheck *c, size_t unit)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    char sheet[CP_INSTANCE_CAP];
+    c->unit_sheet[unit] = s->sheet_count;
+    if (!cp_copy(sheet, sizeof sheet, cp_snap_text(s, s->units[unit].path))) {
+        return;
+    }
+    sheet[last_step(sheet)] = '\0';
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        if (cp_text_is(cp_snap_text(s, s->sheets[i].path), sheet)) {
+            c->unit_sheet[unit] = i;
+            return;
+        }
+    }
+}
+
+static void read_unit_states(CpCheck *c, const char *file)
+{
+    const unsigned mask = CP_STATE_NOT_FITTED | CP_STATE_NOT_IN_BOM
+        | CP_STATE_NOT_ON_BOARD;
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    for (size_t i = 0U; i < s->unit_count; ++i) {
+        const size_t sheet = c->unit_sheet[i];
+        const char *path = cp_snap_text(s, s->units[i].path);
+        if (sheet < s->sheet_count
+            && cp_text_is(cp_snap_text(s, s->sheets[sheet].file), file)) {
+            const CpMark *mark = cp_marks_find(&c->marks[0],
+                                               &path[last_step(path) + 1U]);
+            c->unit_state[i] = mark == NULL ? 0U : mark->state & mask;
+        }
+    }
+}
+
+static void compare_unit(CpCheck *c, const CpSnapComponent *part, size_t unit)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    const unsigned first = c->unit_state[part->units.start];
+    char left[CP_COMPARE_TEXT_CAP];
+    char right[CP_COMPARE_TEXT_CAP];
+    if (first == c->unit_state[unit]) {
+        return;
+    }
+    cp_marks_state(first, left, sizeof left);
+    cp_marks_state(c->unit_state[unit], right, sizeof right);
+    CpDifference *item = cp_compare_add(&c->comparison, CP_DIFF_UNIT_STATE,
+        cp_snap_text(s, part->reference), left, right);
+    (void)cp_copy(item->path, sizeof item->path,
+                  cp_snap_text(s, s->units[unit].path));
+}
+
+/* The netlist of KiCad has the statements of one unit only. If another unit
+ * has others, it depends on KiCad which part is fitted. */
+static bool compare_units(CpCheck *c)
+{
+    const CpSnapshot *s = &c->sides[0].snapshot;
+    for (size_t i = 0U; i < s->unit_count; ++i) {
+        find_unit_sheet(c, i);
+        c->unit_state[i] = 0U;
+    }
+    for (size_t i = 0U; i < c->file_count; ++i) {
+        if (!cp_side_marks(c, &c->sides[0], c->files[i], &c->marks[0])) {
+            return false;
+        }
+        read_unit_states(c, c->files[i]);
+    }
+    for (size_t i = 0U; i < s->component_count; ++i) {
+        const CpSnapComponent *part = &s->components[i];
+        for (size_t k = 1U; k < part->units.count; ++k) {
+            compare_unit(c, part, part->units.start + k);
+        }
+    }
+    return true;
+}
 
 /* Save each sheet of the copy again. The second side is the same copy after
  * the save. */
@@ -97,19 +198,7 @@ static bool save_again(CpCheck *c)
     (void)cp_copy(second->directory, sizeof second->directory,
                   first->directory);
     (void)cp_copy(second->project, sizeof second->project, first->project);
-    for (size_t i = 0U; i < c->file_count; ++i) {
-        char path[CP_PATH_CAP];
-        if (!cp_path_join(path, first->directory, c->files[i])) {
-            return refuse(c, "limit_exceeded",
-                          "A path of the project is too long.");
-        }
-        if (!cp_side_marks(c, first, c->files[i], &c->marks[0])
-            || !cp_kicad_resave(&c->kicad, path, &c->error)
-            || !compare_marks(c, i, &c->resave)) {
-            return false;
-        }
-    }
-    if (!cp_side_netlist(c, second, "netlist")) {
+    if (!save_files(c, first) || !cp_side_netlist(c, second, "netlist")) {
         return false;
     }
     cp_compare_design(&first->snapshot, &second->snapshot, &c->compare_work,
@@ -159,7 +248,7 @@ static bool check_design(CpCheck *c, const CpCheckRequest *request)
             side->snapshot.drawing_count;
     }
     c->done[CP_PART_DRAWINGS] = true;
-    if (!save_again(c)) {
+    if (!compare_units(c) || !save_again(c)) {
         return false;
     }
     c->done[CP_PART_IDENTIFIERS] = true;
@@ -236,25 +325,27 @@ static const char *evidence_problem(const CpCheck *c)
         ? NULL : "other_libraries";
 }
 
-/* Without a record, a source with the current formats is a source of this
- * release series. The report states this basis. */
+/* Without a record, no one knows which KiCad wrote the source. The formats of
+ * the files do not say which build and which libraries it had. */
 static void find_basis(CpCheck *c)
 {
     const CpCandidate *tool = &c->kicad.tool;
     const RecordedProfile *r = &c->recorded;
-    const char *problem = c->has_expectation ? evidence_problem(c)
-                                             : "no_evidence";
+    const char *problem = "no_evidence";
+    if (c->has_expectation) {
+        problem = evidence_problem(c);
+    } else if (!r->present && !c->sides[0].older) {
+        problem = "no_recorded_toolchain";
+    }
     if (problem == NULL) {
         c->basis = CP_SOURCE_EVIDENCE;
         return;
     }
     (void)cp_copy(c->evidence_problem, sizeof c->evidence_problem, problem);
-    if (c->has_expectation || c->sides[0].older) {
+    if (c->has_expectation || c->sides[0].older || !r->present) {
         return;
     }
-    if (!r->present) {
-        c->basis = CP_SOURCE_FORMAT;
-    } else if (cp_text_is(r->build_version, tool->version)
+    if (cp_text_is(r->build_version, tool->version)
                && cp_hex_equals_ci(r->build_commit, tool->commit)
                && cp_text_is(r->symbols_fingerprint,
                              tool->symbols.fingerprint)
@@ -287,7 +378,8 @@ static bool read_side(CpCheck *c, CpCheckSide *side)
                   && cp_side_draw(c, side, "drawings"));
 }
 
-/* The files of the target before the new save are those of the upgrade. */
+/* The target is read after its new save. The comparison of that save has each
+ * difference between the target and the files that this function reads. */
 static bool compare_objects(CpCheck *c)
 {
     for (size_t i = 0U; i < c->file_count; ++i) {
@@ -307,7 +399,7 @@ static bool check_upgrade(CpCheck *c, const CpCheckRequest *request)
 {
     if ((request->expectation != NULL
          && !load_expectation(c, request->expectation))
-        || !open_sides(c, request) || !cp_side_resave(c, &c->sides[1])) {
+        || !open_sides(c, request) || !save_files(c, &c->sides[1])) {
         return false;
     }
     c->done[CP_PART_RESAVE] = true;
