@@ -64,6 +64,8 @@ set(CP_MANDATORY_CASES_COMMON
   installed_reference
   installed_reference_parts
   installed_reference_review
+  unit_part_import
+  installed_part_import
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

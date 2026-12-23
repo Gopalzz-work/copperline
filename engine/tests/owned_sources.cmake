@@ -59,6 +59,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/reference_report.c
   engine/src/reference_circuit.c
   engine/src/reference_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

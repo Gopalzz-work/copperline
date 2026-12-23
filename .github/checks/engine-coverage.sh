@@ -94,6 +94,7 @@ binaries=(
   "$build/copperline-requirements-cli-tests"
   "$build/copperline-part-record-tests"
   "$build/copperline-part-library-tests"
+  "$build/copperline-part-import-tests"
   "$build/copperline-mcp-tests"
   "$build/copperline-mcp-server-tests"
   "$build/copperline-stock-tests"

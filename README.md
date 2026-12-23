@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part`, `check stock` and `check reference` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part`, `check stock`, `check reference` and `import part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -28,6 +28,8 @@ The `check stock` command compares the quantities for a build with the stock in 
 The `check reference` command checks the instances of a reviewed reference circuit: operating conditions, exact pins, calculated values and limits. After a change it names each item that needs a new review. See [reference circuits](docs/reference-circuits.md) for the files, the report and the limits.
 
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
+
+The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 

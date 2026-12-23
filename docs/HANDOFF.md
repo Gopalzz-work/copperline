@@ -15,6 +15,7 @@
 - Read-only `copperline check stock` compares build quantities with one saved stock response for ticket #10. Live JLCPCB lookup is off and nobody verified it. See [stock check](stock-check.md).
 - Read-only `copperline check reference` checks the instances of a reference circuit for ticket #11. See [reference circuits](reference-circuits.md). The shipped LM317 circuit needs the review of an engineer. Hosted checks and human review are pending.
 - The optional [tscircuit adapter](tscircuit-adapter.md) for ticket #7 builds trusted TSX in isolation on Linux. The evaluation recommends that TSX does not become the default front end. A person must decide.
+- Offline `copperline import part` converts a saved datasheets.md response to a draft part record for ticket #9. See [part evidence from datasheets.md](datasheets-md.md). The live check with an account is not done.
 
 ## In progress
 

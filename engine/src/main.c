@@ -5,6 +5,7 @@
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
+#include "part_import_cli.h"
 #include "platform/platform.h"
 #include "reference_cli.h"
 #include "report.h"
@@ -42,6 +43,7 @@ static bool write_usage(FILE *out)
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
         "       copperline check stock <request.json> [--response <response.json>] [options]\n"
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -49,6 +51,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Read-only comparison of build quantities with one saved stock response with check stock.\n"
         "Read-only check of reference circuits and their instances with check reference.\n"
+        "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -69,6 +72,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check part <record.json> | "
         "copperline check stock <request.json> | "
         "copperline check reference <file.json> | "
+        "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -382,6 +386,9 @@ int copperline_main(int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "import")) {
+        return cp_part_import_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

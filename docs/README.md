@@ -16,6 +16,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I compare a build with saved stock data? | [Stock check](stock-check.md) |
 | How do I use a reviewed reference circuit and check its instances? | [Reference circuits](reference-circuits.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
+| How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |

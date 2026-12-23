@@ -137,7 +137,10 @@ jobs:
             reference_math.c reference_json.c reference_pattern.c \
             reference_design.c reference_check.c reference_binding.c \
             reference_run.c reference_report.c reference_circuit.c \
-            reference_cli.c; do
+            reference_cli.c \
+            part_import_input.c part_import_convert.c \
+            part_import_compare.c part_import.c part_import_report.c \
+            part_import_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -175,7 +178,9 @@ jobs:
             unit_mcp unit_mcp_server installed_mcp \
             installed_mcp_session unit_stock installed_stock \
             unit_reference installed_reference installed_reference_parts \
-            installed_reference_review; do
+            installed_reference_review \
+            unit_part_import \
+            installed_part_import; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

@@ -136,6 +136,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
   reference_check.c reference_binding.c reference_run.c reference_report.c \
   reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -169,6 +171,8 @@ test -f engine/tests/part_helpers.cmake
 test -f engine/tests/case_part_evidence.cmake
 test -f engine/tests/case_part_review.cmake
 test -f engine/tests/case_real_part_evidence.cmake
+test -f engine/tests/test_part_import.c
+test -f engine/tests/case_part_import.cmake
 test -f engine/tests/test_mcp.c
 test -f engine/tests/test_mcp_server.c
 test -f engine/tests/mcp_helpers.cmake
@@ -264,7 +268,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   stock_check.c stock_report.c stock_cli.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
   reference_check.c reference_binding.c reference_run.c reference_report.c \
-  reference_circuit.c reference_cli.c; do
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -297,7 +303,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_mcp unit_mcp_server installed_mcp \
   installed_mcp_session unit_stock installed_stock \
   unit_reference installed_reference installed_reference_parts \
-  installed_reference_review)
+  installed_reference_review \
+  unit_part_import installed_part_import)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -332,7 +339,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   stock_check.c stock_report.c stock_cli.c \
   reference_math.c reference_json.c reference_pattern.c reference_design.c \
   reference_check.c reference_binding.c reference_run.c reference_report.c \
-  reference_circuit.c reference_cli.c; do
+  reference_circuit.c reference_cli.c \
+  part_import_input.c part_import_convert.c part_import_compare.c \
+  part_import.c part_import_report.c part_import_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -494,7 +503,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 15 and
+jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -504,6 +513,7 @@ jq -e '.ok and (.cases | length) == 15 and
   ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_reference_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_import_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

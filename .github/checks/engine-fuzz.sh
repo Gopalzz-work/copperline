@@ -112,6 +112,7 @@ modes=(
   stock
   reference-design
   reference-binding
+  part-import
 )
 : > "$out/replay.log"
 mode_json=""
