@@ -156,7 +156,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
@@ -319,7 +319,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
@@ -435,7 +435,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
   project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
-  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+  upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c upgrade_newer.c \
   decision_record.c decision_log.c \
   review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
   authority_ssh.c \
