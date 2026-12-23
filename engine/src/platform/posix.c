@@ -41,6 +41,7 @@ static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-cons
 static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -186,6 +187,12 @@ void cp_test_reset_faults(void)
     cp_test_file_read_failures = 0U;
     cp_test_file_close_failures = 0U;
     cp_test_missed_group_kills = 0U;
+    cp_test_flush_failures = 0U;
+}
+
+void cp_test_fail_next_flush(void)
+{
+    cp_test_flush_failures = 1U;
 }
 
 void cp_test_fail_next_file_read(void)
@@ -1447,6 +1454,103 @@ bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
         return true;
     }
     return errno == ENOENT;
+}
+
+/* Some file systems have no flush for a directory and report EINVAL. */
+static bool flush_descriptor(int fd, bool directory)
+{
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_flush_failures > 0U) {
+        cp_test_flush_failures--;
+        return false;
+    }
+#endif
+    for (unsigned i = 0U; i < (unsigned)POSIX_READ_EINTR_MAX; ++i) {
+#ifdef __APPLE__
+        /* fsync on macOS does not reach the storage device. */
+        if (!directory && fcntl(fd, F_FULLFSYNC) == 0) {
+            return true;
+        }
+#endif
+        if (fsync(fd) == 0) {
+            return true;
+        }
+        if (errno != EINTR) {
+            return (bool)(directory && errno == EINVAL);
+        }
+    }
+    return false;
+}
+
+bool cp_platform_file_flush(CpPlatformFile *file)
+{
+    return (bool)(file != NULL && file->fd >= 0
+                  && flush_descriptor(file->fd, false));
+}
+
+bool cp_platform_dir_flush(const CpDirRef *dir)
+{
+    return (bool)(dir != NULL && dir->fd >= 0
+                  && flush_descriptor(dir->fd, true));
+}
+
+bool cp_platform_file_move_at(const CpDirRef *from, const char *from_name,
+                              const CpDirRef *to, const char *to_name)
+{
+    if (to == NULL || to->fd < 0 || !posix_name_ok(to_name)
+        || cp_platform_entry_kind_at(from, from_name) != CP_ENTRY_FILE) {
+        return false;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_rename_unavailable) {
+        return false;
+    }
+#endif
+#if defined(COPPERLINE_PLATFORM_LINUX)
+    return (bool)(renameat2(from->fd, from_name, to->fd, to_name,
+                            RENAME_NOREPLACE) == 0);
+#elif defined(__APPLE__)
+    return (bool)(renameatx_np(from->fd, from_name, to->fd, to_name,
+                               RENAME_EXCL) == 0);
+#else
+    /* No atomic no-replace primitive on this POSIX target: fail closed. */
+    return false;
+#endif
+}
+
+static bool mode_copy(int from, int to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct stat info = {0};
+    return (bool)(from >= 0 && to >= 0 && fstat(from, &info) == 0
+        && fchmod(to, info.st_mode
+                  & (mode_t)(S_IRWXU | S_IRWXG | S_IRWXO)) == 0);
+}
+
+bool cp_platform_file_mode_copy(const CpPlatformFile *from, CpPlatformFile *to)
+{
+    return (bool)(from != NULL && to != NULL && mode_copy(from->fd, to->fd));
+}
+
+bool cp_platform_dir_mode_copy(const CpDirRef *from, const CpDirRef *to)
+{
+    return (bool)(from != NULL && to != NULL && mode_copy(from->fd, to->fd));
+}
+
+/* The superuser can write each file, so the mode bits count too. */
+bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name)
+{
+    struct stat info = {0};
+    return (bool)(parent != NULL && parent->fd >= 0 && posix_name_ok(name)
+        && fstatat(parent->fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0
+        && S_ISREG(info.st_mode)
+        && (info.st_mode & (mode_t)(S_IWUSR | S_IWGRP | S_IWOTH)) != 0U
+        && faccessat(parent->fd, name, W_OK, 0) == 0);
+}
+
+bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)
+{
+    return (bool)(parent != NULL && parent->fd >= 0 && posix_name_ok(name)
+                  && unlinkat(parent->fd, name, AT_REMOVEDIR) == 0);
 }
 
 bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity)

@@ -101,6 +101,12 @@ static void run_capture_hook(void)
 enum { CP_TEST_CLOSE_SPEC_CAP = 192U };
 static unsigned cp_test_close_matches; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void cp_test_fail_next_flush(void)
+{
+    cp_test_flush_failures = 1U;
+}
 
 void cp_test_set_fs_hook(void (*hook)(int event))
 {
@@ -2300,6 +2306,115 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
                                            FileRenameInformation);
 #endif
     return NT_SUCCESS(status);
+}
+
+static bool flush_fault(void)
+{
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_flush_failures > 0U) {
+        cp_test_flush_failures--;
+        return true;
+    }
+#endif
+    return false;
+}
+
+bool cp_platform_file_flush(CpPlatformFile *file)
+{
+    return (bool)(file != NULL && file->handle != NULL && !flush_fault()
+                  && FlushFileBuffers(file->handle) != 0);
+}
+
+bool cp_platform_dir_flush(const CpDirRef *dir)
+{
+    return (bool)(dir != NULL && dir->handle != NULL && !flush_fault());
+}
+
+/* Open one regular file itself, not the target of a reparse point. */
+static HANDLE win_open_plain(const CpDirRef *parent, const char *name,
+                             ACCESS_MASK access)
+{
+    wchar_t wname[CP_NAME_CAP];
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)
+        || !NT_SUCCESS(win_relative_open_ex(parent->handle, wname,
+            access | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_NON_DIRECTORY_FILE
+                | FILE_SYNCHRONOUS_IO_NONALERT, &handle))) {
+        return INVALID_HANDLE_VALUE;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileType(handle) != FILE_TYPE_DISK
+        || GetFileInformationByHandle(handle, &info) == 0
+        || (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
+            | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) != 0U) {
+        close_quiet(handle);
+        return INVALID_HANDLE_VALUE;
+    }
+    return handle;
+}
+
+bool cp_platform_file_move_at(const CpDirRef *from, const char *from_name,
+                              const CpDirRef *to, const char *to_name)
+{
+    if (to == NULL || to->handle == NULL) {
+        return false;
+    }
+    HANDLE handle = win_open_plain(from, from_name, DELETE);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const bool moved = win_rename_handle_exclusive(handle, to->handle, to_name);
+    const bool closed = (bool)(CloseHandle(handle) != 0);
+    return (bool)(moved && closed);
+}
+
+bool cp_platform_file_mode_copy(const CpPlatformFile *from, CpPlatformFile *to)
+{
+    return (bool)(from != NULL && from->handle != NULL && to != NULL
+                  && to->handle != NULL);
+}
+
+bool cp_platform_dir_mode_copy(const CpDirRef *from, const CpDirRef *to)
+{
+    return (bool)(from != NULL && from->handle != NULL && to != NULL
+                  && to->handle != NULL);
+}
+
+/* A read-only file refuses the write access, and a file that another program
+ * keeps for itself gives a sharing violation. */
+bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name)
+{
+    HANDLE handle = win_open_plain(parent, name, GENERIC_WRITE | DELETE);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    return (bool)(CloseHandle(handle) != 0);
+}
+
+bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)
+{
+    wchar_t wname[CP_NAME_CAP];
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    CpDirIdentity id = {0U, 0U};
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)
+        || !NT_SUCCESS(win_relative_open_ex(parent->handle, wname,
+            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+                | FILE_SYNCHRONOUS_IO_NONALERT, &handle))) {
+        return false;
+    }
+    FILE_DISPOSITION_INFO disposition = {0};
+    disposition.DeleteFile = TRUE;
+    const bool marked = (bool)(win_identity_from_handle(handle, &id, true)
+        && SetFileInformationByHandle(handle, FileDispositionInfo,
+            &disposition, (DWORD)sizeof disposition) != 0);
+    const bool closed = (bool)(CloseHandle(handle) != 0);
+    return (bool)(marked && closed);
 }
 
 bool cp_platform_publish(const CpDirRef *parent, const char *stage_name,

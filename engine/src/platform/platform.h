@@ -168,6 +168,26 @@ bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity);
 bool cp_platform_dir_matches_at(const CpDirRef *parent, const char *name,
                                 const CpDirIdentity *owned);
 
+/* Operations of a transaction on the files of a project. A flush sends the
+ * bytes of a file or the names of a directory to the storage device. Windows
+ * has no flush for a directory: its file system writes the names in order. */
+bool cp_platform_file_flush(CpPlatformFile *file);
+bool cp_platform_dir_flush(const CpDirRef *dir);
+/* Move one regular file between two pinned directories of one volume. An
+ * existing destination, a link and a directory are refused. */
+bool cp_platform_file_move_at(const CpDirRef *from, const char *from_name,
+                              const CpDirRef *to, const char *to_name);
+/* Give the new file the permission bits of the other file. Windows files get
+ * their rights from the directory, so this changes nothing there. */
+bool cp_platform_file_mode_copy(const CpPlatformFile *from, CpPlatformFile *to);
+/* The same for a new directory. */
+bool cp_platform_dir_mode_copy(const CpDirRef *from, const CpDirRef *to);
+/* True when the user can write the regular file: it is not read-only, and on
+ * Windows no other program keeps it open for itself. */
+bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name);
+/* Remove an empty real directory. A missing directory is not a success. */
+bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name);
+
 /* Create the private staging root under a pinned parent and capture its
  * identity from the opened handle. An identity capture failure returns
  * CP_DIR_UNCERTAIN and leaves the path untouched for the caller to report. */
@@ -206,6 +226,8 @@ enum {
     CP_TEST_FS_CLEANUP_FINAL = 4
 };
 void cp_test_set_fs_hook(void (*hook)(int event));
+/* The next flush of a file or a directory fails. */
+void cp_test_fail_next_flush(void);
 void cp_test_stage_env_swap(const char *stage_path, const char *swap_var);
 bool cp_test_stage_env_identity_fail(const char *stage_path,
                                      const char *fail_var);
