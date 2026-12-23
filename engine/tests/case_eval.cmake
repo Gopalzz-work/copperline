@@ -451,6 +451,22 @@ cp_json_assert_eq("${out}" "1" "new finding" findings new)
 cp_json_assert_eq("${out}" "1" "new finding: fixed" findings fixed)
 apply("new finding")
 
+# Another setting of the rules check can hide a finding. The answers of KiCad are
+# the same.
+foreach(setting IN ITEMS
+    "\"erc\": {\"rule_severities\": {\"pin_not_driven\": \"ignore\"}}"
+    "\"schematic\": {\"connection_grid_size\": 25.0}")
+  start()
+  file(READ "${base}/new/dual-follower.kicad_pro" text)
+  string(REPLACE "  \"schematic\": {},\n" "  ${setting},\n" text "${text}")
+  cp_write_text("${base}/new/dual-follower.kicad_pro" "${text}")
+  evaluate("setting of the rules" 3 needs_review ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "0" "setting of the rules" findings new)
+  cp_json_assert_eq("${out}" "rule_setting_changed" "setting of the rules"
+    findings items 0 kind)
+  cp_json_assert_eq("${out}" "0" "setting of the rules" design_changes count)
+endforeach()
+
 # KiCad fails.
 start()
 file(TOUCH "${base}/stub/bin/stub-erc-fail")

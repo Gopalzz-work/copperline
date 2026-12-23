@@ -2,6 +2,7 @@
 #include "command_text.h"
 #include "json_write.h"
 #include "text.h"
+#include <string.h>
 
 /* The report of each step. It starts with the state, one summary and the exact
  * next command. */
@@ -106,9 +107,35 @@ static void add_untested(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " is the newest supported one. You can still use the other one outside Copperline.");
 }
 
+/* The summary of the check without its next step, because the upgrade has other
+ * ones. */
+static void add_check(const CpUpgrade *u, CpText *out)
+{
+    static const char start[] = "Next step: ";
+    const char *text = u->check->summary;
+    const char *step = cp_check_next_step(u->check);
+    size_t at = 0U;
+    while (text[at] != '\0') {
+        size_t length = 0U;
+        while (step != NULL && start[length] != '\0'
+               && text[at + length] == start[length]) {
+            length++;
+        }
+        if (step != NULL && start[length] == '\0') {
+            at += length + strlen(step) + 1U;
+            step = NULL;
+        } else {
+            cp_text_char(out, text[at]);
+            at++;
+        }
+    }
+}
+
 static void add_missing_evidence(const CpUpgrade *u, CpText *out)
 {
-    if (u->check->basis != CP_SOURCE_NONE || !u->check->complete) {
+    if (u->check->basis != CP_SOURCE_NONE || !u->check->complete
+        || (!u->recorded.present && !u->conversion
+            && u->evidence == CP_EVIDENCE_NONE)) {
         return;
     }
     if (u->conversion) {
@@ -130,7 +157,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
     cp_text_add(out, " to ");
     cp_text_add(out, u->target_tool.version);
     cp_text_add(out, ". ");
-    cp_text_add(out, u->check->summary);
+    add_check(u, out);
     const size_t count = rewritten_files(u);
     if (count == 0U) {
         cp_text_add(out, " No design file is rewritten.");
@@ -141,7 +168,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
                                      : " files are rewritten in the copy.");
     }
     if (!u->recorded.present) {
-        cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target.");
+        cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);
 }

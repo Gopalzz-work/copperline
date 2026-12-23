@@ -29,7 +29,7 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 | `state` | Exit | Next step |
 | --- | ---: | --- |
 | `ready_for_confirmation` | 0 | Nothing in the design changed. Run the command in `next`. |
-| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences`. If they are correct, run the command in `next`. It has `--reviewed`. |
+| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences`, or the project has no recorded KiCad. If they are correct, run the command in `next`. It has `--reviewed`. |
 | `blocked` | 3 to 6 | The upgrade changes the design, or the comparison is not complete. This preview cannot be adopted. `summary` and `error` give the cause. |
 | `up_to_date` | 0 | The project already has the newest supported build. |
 | `adopted` | 0 | The upgraded copy is in `output`. |
@@ -103,7 +103,7 @@ Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `<pr
 
 - Both builds must be in the tested profile data. See [the profile data](#older-builds-in-the-profile-data).
 - A project with an older file format gets an inspection only. Copperline cannot make evidence with KiCad 9.
-- A project without `copperline-toolchain.json` is compared with the target only. The preview records the target.
+- A project without `copperline-toolchain.json` is compared with the target only, because nobody knows which KiCad wrote it. The verdict is `inspection_only` and the state is `needs_review`. The copy records the target, so the next upgrade has a complete comparison.
 - The content of a board is not compared.
 - `--reviewed` and the digest do not prove who confirmed. They only bind the decision to exact bytes.
 

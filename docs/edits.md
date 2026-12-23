@@ -38,7 +38,7 @@ The position of each part, the wires, the notes, the fields and the references o
 | `state` | Exit | Meaning |
 | --- | ---: | --- |
 | `ready_for_confirmation` | 0 | The preview can be applied. |
-| `needs_review` | 3 | The same, but the rules check of KiCad has a new finding. The digest covers the report that shows it, so the apply with this digest is the statement that you saw it. |
+| `needs_review` | 3 | The same, but the rules check of KiCad has a new finding or other settings. The digest covers the report that shows it, so the apply with this digest is the statement that you saw it. |
 | `needs_reconciliation` | 3 | An item needs a decision. The preview cannot be applied. |
 | `blocked` | 3 | The result is not correct. `blocked_by` has the reason. The preview cannot be applied. |
 | `no_change` | 0 | The project already has the requested state. There is no preview directory. |
@@ -140,7 +140,7 @@ Only a decision about a part, a sheet or a complete sheet file permits that a pi
 
 `design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change has `"requested": true` only if the proposal has the same change, or if your decision for the proposal makes it. Copperline examines each kind of change: also the class and the name of a net, and the type of a pin. A change with `"requested": false` blocks the preview (`unexpected_change`), except a net class that you accepted in `net_class_changes`. Only a new reference or a new name of a sheet or net does not block. A requested change that the result does not have blocks the preview too (`requested_change_missing`), except if the person changed the same item, removed its part or its sheet, or decided against it.
 
-`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at different labels in each run. Copperline shows such a pair as one unchanged finding.
+`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion, a rule that is now ignored and another setting of the rules check (`rule_setting_changed`) each give `needs_review`, because a setting can hide a finding. KiCad can report a net with two names at different labels in each run. Copperline shows such a pair as one unchanged finding.
 
 ## What is not checked
 

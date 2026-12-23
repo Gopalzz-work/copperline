@@ -169,7 +169,7 @@ static void test_annotation(void)
     reset();
     set(&right, &right.components[0].reference, "R2");
     set(&right, &right.components[1].reference, "R1");
-    set(&right, &right.nets[2].name, "Net-(U7-A1)");
+    set(&right, &right.nets[2].name, "Net-(R3-Pad2)");
     compare();
     expect(CP_DIFF_REFERENCE, 2U, "annotation is not rewiring");
     check(result.blocking == 0U, "annotation", "it is a note in a check");
@@ -271,6 +271,15 @@ static void test_names(void)
     set(&right, &right.nets[2].name, "VCC");
     compare();
     expect(CP_DIFF_NET_NAME_MOVED, 2U, "a label moved to an unnamed net");
+    /* A label can have the form of a name from KiCad. U7 has no pin here. */
+    static const char *const labels[] = {"Net-(U7-A1)", "Net-(R)", "Net-(U10-A1)",
+                                         "unconnected-(U7-Pad1)"};
+    for (size_t i = 0U; i < sizeof labels / sizeof labels[0]; ++i) {
+        reset();
+        set(&right, &right.nets[2].name, labels[i]);
+        compare();
+        expect(CP_DIFF_NET_NAME, 1U, labels[i]);
+    }
     reset();
     set(&right, &right.nets[2].name, "SENSE");
     compare();
@@ -456,6 +465,28 @@ static void test_finding_moved(void)
           "a translated text");
 }
 
+static void test_settings(void)
+{
+    findings_reset();
+    check((bool)(cp_snap_add_setting(&left, "a", "1")
+                 && cp_snap_add_setting(&left, "b", "1")
+                 && cp_snap_add_setting(&left, "c", "1")
+                 && cp_snap_add_setting(&right, "d", "1")
+                 && cp_snap_add_setting(&right, "c", "2")
+                 && cp_snap_add_setting(&right, "a", "1")), "fixture",
+          "setting");
+    compare_findings();
+    expect(CP_DIFF_RULE_SETTING, 3U, "settings of the rules check");
+    check(result.blocking == 3U, "settings", "level");
+    /* The report already has a rule that is ignored. */
+    findings_reset();
+    check((bool)(cp_snap_add_ignored(&right, "pin")
+                 && cp_snap_add_setting(&right, "rule_severities.pin",
+                                        "ignore")), "fixture", "ignored");
+    compare_findings();
+    expect(CP_DIFF_RULE_IGNORED, 1U, "one difference for an ignored rule");
+}
+
 static void test_exclusions(void)
 {
     findings_reset();
@@ -572,6 +603,7 @@ int main(void)
     test_finding_repeated();
     test_finding_moved();
     test_exclusions();
+    test_settings();
     test_drawings();
     test_bounds();
     test_large();

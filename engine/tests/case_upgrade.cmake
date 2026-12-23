@@ -593,12 +593,25 @@ if(UNIX)
   file(REMOVE "${preview}")
 endif()
 
-# 13. A project without a record: the preview records the selection.
+# 13. A project without a record: the preview records the selection. No result of
+# an earlier KiCad can exist, so a person must confirm that.
 fresh_all()
 file(REMOVE "${amp}/copperline-toolchain.json")
-make_preview("no record")
+command("no record" 3 needs_review amp)
 cp_json_assert_type("${out}" NULL "no record" source_toolchain)
-command("no record" 0 adopted amp --adopt "${digest}")
+cp_json_assert_eq("${out}" "inspection_only" "no record" comparison verdict)
+cp_json_assert_eq("${out}" "no_recorded_toolchain" "no record" comparison
+  evidence_problem)
+cp_json_assert_match("${out}" "no recorded KiCad" "no record" summary)
+string(JSON text GET "${out}" summary)
+if(text MATCHES "roundtrip|generate expectation|is not installed")
+  cp_fail("no record: another next step in ${text}")
+endif()
+string(JSON digest GET "${out}" digest)
+cp_json_assert_match("${out}" "--adopt ${digest} --reviewed$" "no record" next)
+refuse_upgrade("no record, not confirmed" 3 review_not_confirmed
+  --adopt "${digest}")
+command("no record" 0 adopted amp --adopt "${digest}" --reviewed)
 command("no record" 0 original_ready amp-kicad-10.0.30 --back)
 
 # 14. Usage, and the command of the product with its own profile data.

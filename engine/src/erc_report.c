@@ -560,3 +560,293 @@ bool cp_erc_read(const char *text, size_t length, const char *version,
     snapshot->has_findings = true;
     return true;
 }
+
+/* Settings. The defaults are those that KiCad 10.0.8 writes to a new project. */
+
+enum {
+    PIN_TYPES = 12,
+    SETTING_CAP = 128,
+    SEVERITY_CAP = 16
+};
+
+static const struct {
+    const char *rule;
+    const char *severity;
+} default_severities[] = {
+    {"bus_definition_conflict", "error"},
+    {"bus_entry_needed", "error"},
+    {"bus_to_bus_conflict", "error"},
+    {"bus_to_net_conflict", "error"},
+    {"different_unit_footprint", "error"},
+    {"different_unit_net", "error"},
+    {"duplicate_reference", "error"},
+    {"duplicate_sheet_names", "error"},
+    {"endpoint_off_grid", "warning"},
+    {"extra_units", "error"},
+    {"field_name_whitespace", "warning"},
+    {"footprint_filter", "ignore"},
+    {"footprint_link_issues", "warning"},
+    {"four_way_junction", "ignore"},
+    {"ground_pin_not_ground", "warning"},
+    {"hier_label_mismatch", "error"},
+    {"isolated_pin_label", "warning"},
+    {"label_dangling", "error"},
+    {"label_multiple_wires", "warning"},
+    {"lib_symbol_issues", "warning"},
+    {"lib_symbol_mismatch", "warning"},
+    {"missing_bidi_pin", "warning"},
+    {"missing_input_pin", "warning"},
+    {"missing_power_pin", "error"},
+    {"missing_unit", "warning"},
+    {"multiple_net_names", "warning"},
+    {"net_not_bus_member", "warning"},
+    {"no_connect_connected", "warning"},
+    {"no_connect_dangling", "warning"},
+    {"pin_not_connected", "error"},
+    {"pin_not_driven", "error"},
+    {"pin_to_pin", "warning"},
+    {"power_pin_not_driven", "error"},
+    {"same_local_global_label", "warning"},
+    {"same_local_global_power", "warning"},
+    {"similar_label_and_power", "warning"},
+    {"similar_labels", "warning"},
+    {"similar_power", "warning"},
+    {"simulation_model_issue", "ignore"},
+    {"single_global_label", "ignore"},
+    {"stacked_pin_name", "warning"},
+    {"unannotated", "error"},
+    {"unconnected_wire_endpoint", "warning"},
+    {"undefined_netclass", "error"},
+    {"unit_value_mismatch", "error"},
+    {"unresolved_variable", "error"},
+    {"wire_dangling", "error"}
+};
+
+static const char *const pin_types[PIN_TYPES] = {"input", "output",
+    "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in",
+    "power_out", "open_collector", "open_emitter", "no_connect"};
+
+static const char *const pin_results[] = {"ok", "warning", "error"};
+
+static const unsigned default_pin_map[PIN_TYPES][PIN_TYPES] = {
+    {0U, 0U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 2U},
+    {0U, 2U, 0U, 1U, 0U, 0U, 1U, 0U, 2U, 2U, 2U, 2U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 1U, 0U, 1U, 0U, 1U, 2U},
+    {0U, 1U, 0U, 0U, 0U, 0U, 1U, 1U, 2U, 1U, 1U, 2U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 2U},
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 2U},
+    {1U, 1U, 1U, 1U, 1U, 0U, 1U, 1U, 1U, 1U, 1U, 2U},
+    {0U, 0U, 0U, 1U, 0U, 0U, 1U, 0U, 0U, 0U, 0U, 2U},
+    {0U, 2U, 1U, 2U, 0U, 0U, 1U, 0U, 2U, 2U, 2U, 2U},
+    {0U, 2U, 0U, 1U, 0U, 0U, 1U, 0U, 2U, 0U, 0U, 2U},
+    {0U, 2U, 1U, 1U, 0U, 0U, 1U, 0U, 2U, 0U, 0U, 2U},
+    {2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U}
+};
+
+typedef struct {
+    CpJsonPull *p;
+    CpSnapshot *s;
+} Settings;
+
+static bool add_setting(const Settings *x, const char *const words[3],
+                        const char *value)
+{
+    char name[SETTING_CAP];
+    CpText text;
+    cp_text_init(&text, name, sizeof name);
+    for (size_t i = 0U; i < 3U && words[i] != NULL; ++i) {
+        cp_text_add(&text, i == 0U ? "" : ".");
+        cp_text_add(&text, words[i]);
+    }
+    return (bool)((!text.failed || cp_json_pull_fail(x->p))
+                  && cp_snap_add_setting(x->s, name, value));
+}
+
+static bool read_pin_result(const Settings *x, size_t row, size_t column) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    unsigned value = 0U;
+    if (column >= (size_t)PIN_TYPES || !cp_json_pull_unsigned(x->p, &value)
+        || value > 2U) {
+        return cp_json_pull_fail(x->p);
+    }
+    const char *const words[3] = {"pin_map", pin_types[row],
+                                  pin_types[column]};
+    return value == default_pin_map[row][column]
+        ? true : add_setting(x, words, pin_results[value]);
+}
+
+static bool read_pin_row(const Settings *x, size_t row)
+{
+    size_t column = 0U;
+    if (row >= (size_t)PIN_TYPES || !cp_json_pull_array(x->p)) {
+        return cp_json_pull_fail(x->p);
+    }
+    while (cp_json_pull_item(x->p)) {
+        if (!read_pin_result(x, row, column)) {
+            return false;
+        }
+        column++;
+    }
+    return (bool)(!x->p->failed && (column == (size_t)PIN_TYPES
+                                    || cp_json_pull_fail(x->p)));
+}
+
+static bool read_pin_map(const Settings *x)
+{
+    size_t row = 0U;
+    if (!cp_json_pull_array(x->p)) {
+        return false;
+    }
+    while (cp_json_pull_item(x->p)) {
+        if (!read_pin_row(x, row)) {
+            return false;
+        }
+        row++;
+    }
+    return (bool)(!x->p->failed && (row == (size_t)PIN_TYPES
+                                    || cp_json_pull_fail(x->p)));
+}
+
+/* A rule that this list does not have is always a setting. */
+static bool is_default_severity(const char *rule, const char *severity, // NOLINT(bugprone-easily-swappable-parameters)
+                                uint64_t *seen, bool *repeated)
+{
+    const size_t count =
+        sizeof default_severities / sizeof default_severities[0];
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_text_is(rule, default_severities[i].rule)) {
+            const uint64_t bit = (uint64_t)1U << i;
+            *repeated = (bool)((*seen & bit) != 0U);
+            *seen |= bit;
+            return cp_text_is(severity, default_severities[i].severity);
+        }
+    }
+    return false;
+}
+
+static bool read_rule_severity(const Settings *x, uint64_t *seen)
+{
+    char rule[SETTING_CAP];
+    char severity[SEVERITY_CAP];
+    bool repeated = false;
+    if (!cp_copy(rule, sizeof rule, x->p->text) || !cp_json_pull_value(x->p)
+        || !cp_json_pull_string(x->p)
+        || !cp_copy(severity, sizeof severity, x->p->text)
+        || (!cp_text_is(severity, "error") && !cp_text_is(severity, "warning")
+            && !cp_text_is(severity, "ignore"))) {
+        return cp_json_pull_fail(x->p);
+    }
+    const bool standard = is_default_severity(rule, severity, seen, &repeated);
+    if (repeated) {
+        return cp_json_pull_fail(x->p);
+    }
+    const char *const words[3] = {"rule_severities", rule, NULL};
+    return standard ? true : add_setting(x, words, severity);
+}
+
+static bool read_rule_severities(const Settings *x)
+{
+    uint64_t seen = 0U;
+    if (!cp_json_pull_object(x->p)) {
+        return false;
+    }
+    while (cp_json_pull_member(x->p)) {
+        if (!read_rule_severity(x, &seen)) {
+            return false;
+        }
+    }
+    return (bool)!x->p->failed;
+}
+
+/* Another form of one number is not another setting. The number is in mils. */
+static bool read_grid(const Settings *x)
+{
+    const char *const words[3] = {"connection_grid_size", NULL, NULL};
+    char value[SEVERITY_CAP];
+    int64_t size = 0;
+    if (x->p->token.kind != CP_JSON_TOKEN_NUMBER
+        || !cp_erc_position(x->p->token.lexeme, x->p->token.lexeme_len, &size)
+        || size <= 0) {
+        return cp_json_pull_fail(x->p);
+    }
+    if (size == 50000000) {
+        return true;
+    }
+    CpText text;
+    cp_text_init(&text, value, sizeof value);
+    cp_text_uint(&text, (unsigned long long)size / 1000000U);
+    uint64_t rest = (uint64_t)size % 1000000U;
+    cp_text_add(&text, rest > 0U ? "." : "");
+    for (uint64_t scale = 100000U; rest > 0U; scale /= 10U) {
+        cp_text_uint(&text, rest / scale);
+        rest %= scale;
+    }
+    return add_setting(x, words, value);
+}
+
+typedef bool (*SettingRead)(const Settings *x);
+
+typedef struct {
+    const char *name;
+    SettingRead read;
+} SettingGroup;
+
+/* Read the named members of an object, and skip each other one. */
+static bool read_groups(const Settings *x, const SettingGroup *groups,
+                        size_t count)
+{
+    unsigned seen = 0U;
+    if (!cp_json_pull_object(x->p)) {
+        return false;
+    }
+    while (cp_json_pull_member(x->p)) {
+        size_t at = 0U;
+        while (at < count && !cp_text_is(x->p->text, groups[at].name)) {
+            at++;
+        }
+        if (!cp_json_pull_value(x->p)
+            || (at < count && !cp_json_pull_once(x->p, &seen, 1U << at))
+            || !(at < count ? groups[at].read(x)
+                            : cp_json_pull_skip(x->p))) {
+            return false;
+        }
+    }
+    return (bool)!x->p->failed;
+}
+
+static bool read_erc_group(const Settings *x)
+{
+    static const SettingGroup groups[] = {{"pin_map", read_pin_map},
+        {"rule_severities", read_rule_severities}};
+    return read_groups(x, groups, 2U);
+}
+
+static bool read_schematic_group(const Settings *x)
+{
+    static const SettingGroup groups[] = {{"connection_grid_size", read_grid}};
+    return read_groups(x, groups, 1U);
+}
+
+bool cp_erc_settings(const char *text, size_t length, CpSnapshot *snapshot,
+                     CpErcWork *work, CpError *error)
+{
+    static const SettingGroup groups[] = {{"erc", read_erc_group},
+        {"schematic", read_schematic_group}};
+    if (text == NULL || snapshot == NULL || work == NULL || error == NULL) {
+        return false;
+    }
+    const Settings x = {&work->pull, snapshot};
+    snapshot->setting_count = 0U;
+    if (cp_json_pull_init(x.p, text, length) && read_groups(&x, groups, 2U)
+        && cp_json_pull_finish(x.p)) {
+        return true;
+    }
+    if (snapshot->overflow || x.p->limit) {
+        return limit_error(error);
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+        "rule_settings_malformed",
+        "The project file has settings of the electrical rules check that Copperline cannot compare. A setting can hide a finding.",
+        "Open Schematic Setup in KiCad 10, correct the settings of the electrical rules, and save the project.");
+    return false;
+}

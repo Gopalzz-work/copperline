@@ -9,6 +9,7 @@ foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE NETS_EXE)
 endforeach()
 set(base "${WORK}/${real_case}")
 cp_make_empty("${base}")
+cp_private_temp("${base}")
 file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/profile/10.0")
 # A clean profile has the library tables of the installation only.
 foreach(name IN ITEMS sym-lib-table fp-lib-table)
