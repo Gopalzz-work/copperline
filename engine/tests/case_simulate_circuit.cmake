@@ -62,10 +62,16 @@ foreach(item IN ITEMS "0=bench=A" "1=requirements=" "2=model=1" "3=design="
 endforeach()
 file(GLOB files RELATIVE "${base}/output/new" "${base}/output/new/*")
 list(LENGTH files count)
-# 19 inputs and 19 results, the netlist and the report. The stub has no log.
-cp_assert_eq("${count}" "40" "pass: files ${files}")
+# Three files for each of the 19 runs, the netlist and the report.
+cp_assert_eq("${count}" "59" "pass: files ${files}")
 cp_assert_file_equal("${base}/output/new/run-018.raw"
   "${simulation}/answers/run-018.raw" "pass: raw result")
+# The report has the limits of its evidence. The pins 3 and 5 of the amplifier
+# have the function +, so the netlist cannot show that they are exchanged.
+note_is("pass" ambiguous_pins "U1")
+note_is("pass" load_mode_not_simulated "")
+note_is("pass" tolerance_not_stated "")
+cp_assert_match("${out}" "resistor 10 kohm \\(r_p0\\)" "pass: value of a part")
 # The nets of the amplifier are in the order of the model, not of the pins.
 file(READ "${base}/output/new/run-018.cir" deck)
 cp_assert_match("${deck}" "\nx_p4 (n[0-9]+) (n[0-9]+) (n[0-9]+) 0 (n[0-9]+) (n[0-9]+) (n[0-9]+) (n[0-9]+) dual_amplifier\n"
@@ -97,6 +103,25 @@ foreach(number RANGE 1 17)
 endforeach()
 cp_json_assert_eq("${out}" "-0.025474" "violation: margin" tests 0 runs 10
   margin value)
+
+# The bench must model a load mode, and a part can have no stated tolerance.
+fresh_bench(requirements.json "{
+              \"name\": \"supply\",
+              \"min\": 5," "{\"name\": \"load\", \"kind\": \"load_mode\", \"mode\": \"peak\"},
+            {
+              \"name\": \"supply\",
+              \"min\": 5,"
+  bench.json "\"kind\": \"resistor\",
+      \"tolerance_percent\": 1
+    },
+    {
+      \"reference\": \"U1\"" "\"kind\": \"resistor\"
+    },
+    {
+      \"reference\": \"U1\"")
+simulate("notes" 0 pass)
+note_is("notes" load_mode_not_simulated "Tests: dc, start, corner")
+note_is("notes" tolerance_not_stated "R302")
 
 # A method without a test never passes.
 fresh_bench(requirements.json "\"name\": \"ngspice:dc\"," "\"name\": \"ngspice:other\", \"kind\": \"simulation\", \"required_at\": [\"schematic\"]}, {\"name\": \"ngspice:dc\",")
@@ -165,9 +190,43 @@ one_end("failed solver" 1 3 not_converged)
 cp_json_assert_eq("${out}" "Warning: source stepping failed" "failed solver"
   tests 0 runs 0 detail)
 
+# The whole log must be read, also if the result is complete.
+solver(stub-long-log)
+one_end("long log" 1 5 output_limit)
+solver(stub-no-log)
+one_end("no log" 1 5 tool_failure)
+
+# ngspice ends with 0 after it dropped or replaced a part of the model.
+foreach(text IN ITEMS "unrecognized parameter (vbreak) - ignored"
+    "Warning: 'r.x1.r9 3 0 ' is not a valid resistor instance line, ignored!"
+    "Warning: r.x1.r9: resistance too low or not given, set to 1 mOhm"
+    "Warning: x1:dd: junction potential VJ too large, limited to 1.010101"
+    "Warning: Pb is clamped to 0.01."
+    "BVS reset to 5."
+    "Warning: IKF too small - model effect disabled!"
+    "Warning: tc without parameters removed in line "
+    "Warning: Rdsw is not supported"
+    "node already connected; connection replaced"
+    "  unknown parameter (foo) "
+    "Error: no such function 'foo'"
+    "Unknown device type for model x1:mm")
+  solver()
+  file(WRITE "${stub}/answers/log.txt" "Note: first line\n${text}\n")
+  one_end("'${text}'" 1 3 unsupported)
+  string(STRIP "${text}" text)
+  string(JSON detail GET "${out}" tests 0 runs 0 detail)
+  string(STRIP "${detail}" detail)
+  cp_assert_eq("${detail}" "${text}" "'${text}': detail")
+endforeach()
+solver()
+file(WRITE "${stub}/answers/log.txt" "Unable to find definition of given model\n")
+one_end("no definition" 1 3 missing_model)
+
 # Exits that are not 0 never pass, also with a complete result.
 foreach(item IN ITEMS "Warning: singular matrix=3=not_converged"
     "Error: unknown subckt: x_p4=3=missing_model" "Error: other=5=tool_failure"
+    "Unable to find definition of given model=3=missing_model"
+    "Error: no such function 'foo'=3=unsupported"
     "=5=tool_failure")
   string(REPLACE "=" ";" item "${item}")
   list(GET item 0 text)
@@ -219,6 +278,10 @@ foreach(item IN ITEMS "unapproved_command|*#shell echo done"
   accept_model("${text}")
   refuse("${text}" 2 ${reason})
 endforeach()
+# Regression: the last value of a parameter silently changed the first model.
+fresh_bench(follower.lib ".subckt" ".param g0=1\n.param g0=100000\n.subckt")
+accept_model("repeated parameter")
+refuse("repeated parameter" 2 repeated_model)
 fresh_bench(bench.json "\"file\": \"follower.lib\"" "\"file\": \"../follower.lib\"")
 simulate("model outside" 2 incomplete)
 fresh_bench()
@@ -234,6 +297,21 @@ fresh_bench(requirements.json "\"mandatory\": true" "\"mandatory\": 1")
 simulate("damaged requirements" 2 incomplete)
 fresh_bench(bench.json "\"tests\"" "\"test\"")
 simulate("damaged bench" 2 incomplete)
+
+# The model has only the first amplifier. A load or a measurement on the pins of
+# the other one has no effect on the simulated circuit.
+foreach(item IN ITEMS "unconnected_stimulus|U1.3" "unconnected_measurement|U1.1")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 reason)
+  list(GET item 1 pin)
+  fresh_bench(follower.lib " inp_b inn_b out_b\n" "\n"
+    bench.json "\"terminal\": \"inp_b\"" "\"terminal\": null"
+    bench.json "\"terminal\": \"inn_b\"" "\"terminal\": null"
+    bench.json "\"terminal\": \"out_b\"" "\"terminal\": null"
+    bench.json "\"plus\": \"${pin}\"" "\"plus\": \"U1.7\"")
+  accept_model("one amplifier")
+  refuse("${reason}" 2 ${reason})
+endforeach()
 
 # A part without a model gives an incomplete report, not an error.
 file(READ "${simulation}/bench.json" text)

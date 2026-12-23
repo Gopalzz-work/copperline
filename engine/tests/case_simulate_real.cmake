@@ -36,6 +36,7 @@ simulate("pass" 0 pass)
 no_command("pass")
 values_are_right("pass")
 cp_json_assert_on("${out}" "pass: complete" complete)
+cp_json_assert_eq("${out}" "42" "pass: version" solver version)
 file(GLOB files "${base}/output/new/*")
 list(LENGTH files count)
 # Three files for each of the 19 runs, the netlist and the report.
@@ -89,3 +90,81 @@ foreach(line IN ITEMS "*#shell touch ${mark}" ".control\nshell touch ${mark}\n.e
   simulate("command" 2 incomplete)
   no_command("${line}")
 endforeach()
+
+# ngspice drops a parameter, gives a resistor another value, or does not know a
+# function. It can end with 0 and a plausible value.
+foreach(item IN ITEMS
+    "dz vdd vss dd|.model dd d(is=1n vbreak=3.3)|vbreak"
+    "rz vdd vss rr 10k|.model rr r(foo=1)|foo"
+    "dz vdd vss dd|.model dd d(is=1f vj=1.5 fc=0.99)|VJ"
+    "bz vdd vss i=foo(v(vdd))||foo")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 element)
+  list(GET item 1 model)
+  list(GET item 2 text)
+  fresh_bench(follower.lib "rsupply vdd vss 10k" "${element}\n${model}")
+  accept_model("dropped '${text}'")
+  simulate("dropped '${text}'" 3 incomplete)
+  run_is("dropped '${text}'" 1 not_checked unsupported)
+  string(JSON detail GET "${out}" tests 0 runs 0 detail)
+  cp_assert_match("${detail}" "${text}" "dropped '${text}'")
+endforeach()
+
+# A run writes no file in the project, also if the project is the working
+# directory of the command and has files with the names that ngspice uses.
+foreach(name IN ITEMS b3v33check.log bsim4.out b4soiv1check.log)
+  file(WRITE "${base}/project/${name}" "A file of the user.\n")
+endforeach()
+function(in_project label status verdict)
+  file(REMOVE_RECURSE "${base}/output")
+  file(MAKE_DIRECTORY "${base}/output")
+  cp_snapshot("${base}/project" before)
+  cp_run("${base}/project" out err result "${CMAKE_COMMAND}" -E env
+    ${program_env} "TMPDIR=${base}/tmp" "TMP=${base}/tmp" "TEMP=${base}/tmp"
+    "${CLI}" simulate circuit . --bench "${base}/bench/bench.json"
+    --requirements "${base}/bench/requirements.json" --output "${base}/output/new")
+  cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
+  cp_json_assert_eq("${out}" "${verdict}" "${label}: verdict" verdict)
+  cp_snapshot("${base}/project" after)
+  cp_assert_unchanged("${before}" "${after}" "${label}: project")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+# Each permitted level of each type, and the default level. A source without a
+# value is an ammeter, and its line in the log does not refuse the result.
+set(elements "vsense vdd sense\nrsense sense vss 10k\n")
+set(models "")
+set(number 0)
+foreach(item IN ITEMS "m nmos 1" "m nmos 2" "m nmos 3" "m nmos 6" "m nmos 9"
+    "m pmos 1" "m pmos 2" "m pmos 3" "m pmos 6" "m pmos 9" "q npn 1" "q npn 4"
+    "q npn 9" "q pnp 1" "q pnp 4" "q pnp 9" "j njf 1" "j njf 2" "j pjf 1"
+    "j pjf 2" "z nmf 1" "z pmf 1" "d d 1" "d d 3" "v vdmos 1" "m nmos -"
+    "q npn -" "j njf -" "d d -")
+  string(REPLACE " " ";" item "${item}")
+  list(GET item 0 kind)
+  list(GET item 1 type)
+  list(GET item 2 level)
+  math(EXPR number "${number} + 1")
+  if(kind STREQUAL "d")
+    string(APPEND elements "d${number} vss vdd t${number}\n")
+  elseif(kind STREQUAL "m")
+    string(APPEND elements "m${number} vdd vss vss vss t${number} w=10u l=1u\n")
+  elseif(kind STREQUAL "v")
+    string(APPEND elements "m${number} vdd vss vss t${number}\n")
+  else()
+    string(APPEND elements "${kind}${number} vdd vss vss t${number}\n")
+  endif()
+  if(level STREQUAL "-")
+    string(APPEND models ".model t${number} ${type}\n")
+  else()
+    string(APPEND models ".model t${number} ${type}(level=${level})\n")
+  endif()
+endforeach()
+fresh_bench(follower.lib "rsupply vdd vss 10k" "rsupply vdd vss 10k\n${elements}${models}")
+accept_model("levels")
+in_project("levels" 0 pass)
+# Regression: this level writes b3v33check.log in the working directory.
+fresh_bench(follower.lib "rsupply vdd vss 10k"
+  "mq vdd vss vss vss mm w=1u l=1u\n.model mm nmos level=8 version=3.3.0")
+accept_model("level 8")
+in_project("level 8" 2 incomplete)
+cp_json_assert_eq("${out}" "unsupported_model" "level 8" error reason)

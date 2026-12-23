@@ -76,6 +76,27 @@ function(accept_model label)
   cp_schem_edit("${base}/bench/bench.json" "${stated}" "${found}")
 endfunction()
 
+# The report has a note with this code that names the subject. Without a
+# subject, it has no such note.
+function(note_is label code subject)
+  string(JSON count LENGTH "${out}" not_checked)
+  set(found "")
+  if(count GREATER 0)
+    math(EXPR last "${count} - 1")
+    foreach(index RANGE ${last})
+      string(JSON item GET "${out}" not_checked ${index})
+      if(item MATCHES "\"${code}\"")
+        set(found "${item}")
+      endif()
+    endforeach()
+  endif()
+  if(subject STREQUAL "")
+    cp_assert_eq("${found}" "" "${label}: ${code}")
+  else()
+    cp_assert_match("${found}" "${subject}" "${label}: ${code}")
+  endif()
+endfunction()
+
 # The state and the reason of a run of the fixture: 1 to 17 are of the test
 # dc, 18 is of start, and 19 is of corner.
 function(run_is label number state reason)

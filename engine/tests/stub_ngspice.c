@@ -115,6 +115,49 @@ static bool answer_name(char out[CP_NAME_CAP], const char *deck)
     return !text.failed;
 }
 
+/* The lines of a normal run of ngspice 42. The path has a text that ngspice
+ * uses for an error. */
+static const char normal_log[] =
+    "Note: can't find the initialization file spinit.\n\n"
+    "Note: No compatibility mode selected!\n\n\n"
+    "Circuit: copperline circuit simulation\n\n"
+    "ASCII raw file \"/home/value is set to 1, ignored/run-001.raw\"\n"
+    "Doing analysis at TEMP = 25.000000 and TNOM = 27.000000\n\n"
+    "Using SPARSE 1.3 as Direct Linear Solver\n"
+    "Note: v_s0: dc value used for op instead of transient time=0 value.\n"
+    "No. of Data Columns : 2  \n\n"
+    "Initial Transient Solution\n--------------------------\n\n"
+    "Node                                   Voltage\n"
+    "n1                                           0\n\n\n"
+    "No. of Data Rows : 348\n\n"
+    "Total analysis time (seconds) = 0.003\n\n"
+    "Shared ngspice pages =   10.793 MB.\nStack = 0 bytes.\n";
+
+/* The log of a run without a recorded one. With stub-long-log, more than the
+ * permitted text is before the line that refuses the result. */
+static bool write_log(const char *directory, const char *target)
+{
+    static const char line[] = "Warning: singular matrix:  check node n1\n";
+    if (marker(directory, "stub-no-log")) {
+        return true;
+    }
+    if (marker(directory, "answers/log.txt")) {
+        return copy_answer(directory, "answers/log.txt", target);
+    }
+    FILE *out = fopen(target, "wb");
+    if (out == NULL) {
+        return false;
+    }
+    bool good = fputs(normal_log, out) != EOF;
+    if (marker(directory, "stub-long-log")) {
+        for (unsigned i = 0U; i < 8000U && good; ++i) {
+            good = fputs(line, out) != EOF;
+        }
+        good = good && fputs("Warning: source stepping failed\n", out) != EOF;
+    }
+    return fclose(out) == 0 && good;
+}
+
 static int run(const char *directory, char **argv)
 {
     char answer[CP_NAME_CAP];
@@ -133,7 +176,7 @@ static int run(const char *directory, char **argv)
     if (marker(directory, "stub-flood")) {
         return flood();
     }
-    if (!copy_answer(directory, "answers/log.txt", argv[6])
+    if (!write_log(directory, argv[6])
         || !copy_answer(directory, answer, argv[4])) {
         return 9;
     }

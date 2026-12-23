@@ -27,20 +27,53 @@ static char lower(char c)
     return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
 }
 
-/* needle is in lower case. Return the position in text, or length. */
+/* needle is in lower case. */
+static bool text_at(const char *text, size_t length, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *needle)
+{
+    size_t k = 0U;
+    while (needle[k] != '\0' && at + k < length
+           && lower(text[at + k]) == needle[k]) {
+        k++;
+    }
+    return (bool)(needle[k] == '\0');
+}
+
+/* Return the position in text after from, or length. */
+static size_t find_from(const char *text, size_t length, size_t from, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *needle)
+{
+    size_t at = from;
+    while (at < length && !text_at(text, length, at, needle)) {
+        at++;
+    }
+    return at;
+}
+
 static size_t find_text(const char *text, size_t length, const char *needle)
 {
-    size_t matched = 0U;
-    for (size_t i = 0U; i < length; ++i) {
-        size_t k = 0U;
-        while (needle[k] != '\0' && i + k < length
-               && lower(text[i + k]) == needle[k]) {
-            k++;
+    return find_from(text, length, 0U, needle);
+}
+
+static size_t line_start(const char *text, size_t at)
+{
+    while (at > 0U && text[at - 1U] != '\n') {
+        at--;
+    }
+    return at;
+}
+
+/* Find a message of ngspice. The line with the path of the result file is not
+ * one, because a directory can have each name. */
+static size_t find_message(const char *text, size_t length, const char *needle)
+{
+    static const char path[] = "ascii raw file \"";
+    size_t at = find_text(text, length, needle);
+    while (at < length) {
+        if (!text_at(text, length, line_start(text, at), path)) {
+            return at;
         }
-        matched = k;
-        if (needle[matched] == '\0') {
-            return i;
-        }
+        at = find_from(text, length, at + 1U, needle);
     }
     return length;
 }
@@ -50,12 +83,8 @@ static size_t find_text(const char *text, size_t length, const char *needle)
 static void take_line(const char *text, size_t length, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
                       char out[CP_SIM_DETAIL_CAP])
 {
-    size_t from = at;
     size_t used = 0U;
-    while (from > 0U && text[from - 1U] != '\n') {
-        from--;
-    }
-    for (size_t i = from; i < length && text[i] != '\n'
+    for (size_t i = line_start(text, at); i < length && text[i] != '\n'
                           && used + 1U < (size_t)CP_SIM_DETAIL_CAP; ++i) {
         if (text[i] == '/' || text[i] == '\\') {
             used = 0U;
@@ -81,6 +110,8 @@ static const Marker markers[] = {
     {"unknown subckt", CP_SIM_REASON_MISSING_MODEL, true},
     {"can't find model", CP_SIM_REASON_MISSING_MODEL, true},
     {"unable to find definition of model", CP_SIM_REASON_MISSING_MODEL, true},
+    {"unable to find definition of given model", CP_SIM_REASON_MISSING_MODEL,
+     true},
     {"could not find a valid modelname", CP_SIM_REASON_MISSING_MODEL, true},
     {"timestep too small", CP_SIM_REASON_NOT_CONVERGED, true},
     /* After this, ngspice can give the state of a short transient analysis
@@ -89,6 +120,33 @@ static const Marker markers[] = {
     {"could not be simulated successfully", CP_SIM_REASON_NOT_CONVERGED, true},
     {"no convergence", CP_SIM_REASON_NOT_CONVERGED, true},
     {"iteration limit", CP_SIM_REASON_NOT_CONVERGED, true},
+    /* ngspice 42 ends with 0 after these texts, but it did not use the model
+     * as it is written: it dropped a line or a parameter, or it used another
+     * value. The texts are those of the program for all permitted models. */
+    {"ignor", CP_SIM_REASON_UNSUPPORTED, true},
+    {" set to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"reset to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"changed to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"increased to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"limited to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"clamped to ", CP_SIM_REASON_UNSUPPORTED, true},
+    {"effect disabled", CP_SIM_REASON_UNSUPPORTED, true},
+    {"skipped", CP_SIM_REASON_UNSUPPORTED, true},
+    {"removed", CP_SIM_REASON_UNSUPPORTED, true},
+    {"replaced", CP_SIM_REASON_UNSUPPORTED, true},
+    {"overwrit", CP_SIM_REASON_UNSUPPORTED, true},
+    {"will override", CP_SIM_REASON_UNSUPPORTED, true},
+    {"already exists", CP_SIM_REASON_UNSUPPORTED, true},
+    {"implicitly", CP_SIM_REASON_UNSUPPORTED, true},
+    {"is used.", CP_SIM_REASON_UNSUPPORTED, true},
+    {"not supported", CP_SIM_REASON_UNSUPPORTED, true},
+    {"not yet implemented", CP_SIM_REASON_UNSUPPORTED, true},
+    {"could not be set up", CP_SIM_REASON_UNSUPPORTED, true},
+    {"unknown parameter", CP_SIM_REASON_UNSUPPORTED, true},
+    {"unrecognized parameter", CP_SIM_REASON_UNSUPPORTED, true},
+    {"undefined parameter", CP_SIM_REASON_UNSUPPORTED, true},
+    {"no such function", CP_SIM_REASON_UNSUPPORTED, true},
+    {"unknown device type", CP_SIM_REASON_UNSUPPORTED, true},
     {"singular matrix", CP_SIM_REASON_NOT_CONVERGED, false},
     {"gmin stepping failed", CP_SIM_REASON_NOT_CONVERGED, false}};
 
@@ -99,7 +157,7 @@ static const Marker *find_marker(const char *log, size_t length, // NOLINT(bugpr
 {
     detail[0] = '\0';
     for (size_t i = 0U; i < sizeof markers / sizeof markers[0]; ++i) {
-        const size_t at = find_text(log, length, markers[i].text);
+        const size_t at = find_message(log, length, markers[i].text);
         if (at < length && (markers[i].final || !final_only)) {
             take_line(log, length, at, detail);
             return &markers[i];
@@ -117,7 +175,7 @@ static CpSimReason find_cause(const char *log, size_t length, // NOLINT(bugprone
     if (marker != NULL) {
         return marker->reason;
     }
-    const size_t at = find_text(log, length, "error");
+    const size_t at = find_message(log, length, "error");
     if (at < length) {
         take_line(log, length, at, detail);
     }
@@ -277,6 +335,25 @@ static bool ended(CpSimulation *s, size_t run, CpSpawnResult result, // NOLINT(b
     }
 }
 
+/* The log can refuse a result, so Copperline must read all of it. The other
+ * ends of the program already have a reason. */
+static bool log_present(CpSimulation *s, size_t run, CpSpawnResult result, // NOLINT(bugprone-easily-swappable-parameters)
+                        CpSimRead status)
+{
+    if (status == CP_SIM_READ_OK
+        || (result != CP_SPAWN_OK && result != CP_SPAWN_EXIT)) {
+        return true;
+    }
+    if (status == CP_SIM_READ_LIMIT) {
+        stop(s, run, CP_SIM_REASON_OUTPUT_LIMIT,
+             "The log of ngspice is larger than the documented limit.");
+    } else {
+        stop(s, run, CP_SIM_REASON_TOOL_FAILURE,
+             "ngspice wrote no log, or the log cannot be read.");
+    }
+    return false;
+}
+
 static bool raw_present(CpSimulation *s, size_t run, CpSimRead status, // NOLINT(bugprone-easily-swappable-parameters)
                         size_t log_length)
 {
@@ -410,15 +487,17 @@ static bool examine(CpSimulation *s, size_t run, const Names *names,
     const CpBenchTest *test = &s->bench.tests[s->report.runs[run].test];
     size_t log_length = 0U;
     size_t raw_length = 0U;
+    CpSimRead log_status = CP_SIM_READ_FAILED;
     CpSimRead status = CP_SIM_READ_FAILED;
     CpDeckNames variables;
     if (!keep_file(s, run, "log", names->log, s->log, sizeof s->log,
-                   &log_length, &status)
+                   &log_length, &log_status)
         || !keep_file(s, run, "raw", names->raw, s->check->text,
                       sizeof s->check->text, &raw_length, &status)) {
         return false;
     }
-    if (!ended(s, run, result, log_length)
+    if (!log_present(s, run, result, log_status)
+        || !ended(s, run, result, log_length)
         || !raw_present(s, run, status, log_length)) {
         return true;
     }
