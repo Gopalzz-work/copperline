@@ -233,7 +233,8 @@ typedef enum {
      * inductor pad on the net of the trace. It is 0 for a trace in the area of
      * the inductor without a ground plane between them. If no copper counts,
      * set none_found. The feedback trace is all copper of the subject net,
-     * which is never the output net of the converter. */
+     * which is never the output net of the converter. For a converter that
+     * senses on its output net, use CP_OBL_GENERAL_PERSON_CHECK. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
     /* mm, max: Longest straight distance from the copper of an oscillator pad
      * to the copper of the nearest pin of the chip on the same net. The chip
@@ -363,16 +364,22 @@ typedef enum {
      * input, on each layer that has this copper. No ring is one gap. */
     CP_OBL_CRITICAL_GUARD_RING_GAPS,
     /* mm, min: Narrowest copper in the path of the current. With parallel
-     * branches, use the widest path. */
+     * branches, use the widest path, and the note gives the narrowest copper
+     * of the other branches. This value does not show how the current divides:
+     * a short, narrow branch can have most of it. Thus always use it with
+     * CP_OBL_CURRENT_DENSITY for the same current. */
     CP_OBL_CURRENT_COPPER_WIDTH,
     /* count, min: Vias in parallel at the layer change of the current with the
      * fewest vias. Without a layer change, set none_found. */
     CP_OBL_CURRENT_VIA_COUNT,
     /* V, max: Voltage drop along the path of the current, with the resistance
-     * of the copper at its highest temperature. The note gives this
-     * temperature. */
+     * of the copper at its highest temperature. Calculate this temperature
+     * from CP_OBL_INPUT_CURRENT and CP_OBL_INPUT_AMBIENT of this obligation.
+     * The note gives it. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
-    /* A/mm2, max: Highest current density in the path of the current. */
+    /* A/mm2, max: Highest current density in the path of the current, in all
+     * its parallel branches. The resistance of each branch gives its part of
+     * the current. If the check cannot calculate this, it is incomplete. */
     CP_OBL_CURRENT_DENSITY,
     /* degC, max: Highest calculated temperature of the copper in the path of
      * the current, from the inputs of this obligation only.
@@ -447,11 +454,13 @@ typedef enum {
      * CP_OBL_ROLE_SERVES back to the pad with CP_OBL_ROLE_SUBJECT, also
      * through resistors in series. It starts on the pad only if it touches no
      * other copper of the net of this pad before it, such as the copper of the
-     * load current. */
+     * load current. Copper without load current, such as a second sense line,
+     * does not count. */
     CP_OBL_SENSE_OFF_PAD_STARTS,
-    /* mm, max: Length of the sense lines that do not run side by side. "Side
-     * by side" is as for CP_OBL_PAIR_UNCOUPLED_LENGTH, at any gap. Always use
-     * it with CP_OBL_SENSE_PARTS_BETWEEN. */
+    /* mm, max: Length of a sense line that does not run side by side with the
+     * other one: the larger length of the two lines. "Side by side" is as for
+     * CP_OBL_PAIR_UNCOUPLED_LENGTH, at any gap. Always use it with
+     * CP_OBL_SENSE_PARTS_BETWEEN. */
     CP_OBL_SENSE_UNPAIRED_LENGTH,
     /* count, max: Pads, vias, traces and areas of filled copper of other nets
      * between the two sense lines, on the same layer. */
@@ -733,8 +742,9 @@ typedef struct {
  * check only. It never covers a violation that KiCad reports. The values must
  * be in this range also with their stated error. A waiver of a failure needs a
  * complete measurement: it has no effect with skipped, object_missing,
- * incomplete, estimate or outside_model, because a worse value is then
- * possible. Both hashes are 0 for the other kinds. */
+ * incomplete, estimate or outside_model, or if examined is 0, because a worse
+ * value is then possible. Complete the check first. Both hashes are 0 for the
+ * other kinds. */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
@@ -756,9 +766,9 @@ typedef struct {
  * obligation without a dispute, or all bytes of the profile file. The text of
  * an obligation has all that a decision depends on: the objects with their
  * identities, mandatory, unconfirmed, withdrawn, the inputs and all limits,
- * also those that were taken back. If an agent gave an input, or a limit with
- * CP_OBL_SOURCE_CALCULATION, it also has CpOblSet.derived, because a current or
- * a temperature depends on more than the objects. */
+ * also those that were taken back. It also has CpOblSet.derived, because a
+ * value of an agent and the reason of an engineer can depend on parts that are
+ * not objects. Thus each decision about an obligation is for one design. */
 typedef struct {
     const CpOblDecision *decision;
     const char *target;
@@ -833,14 +843,14 @@ void cp_obl_init(CpOblSet *set);
  * and unconfirmed come from the handoff, or else from the engine, or else from
  * an agent. match comes from the engine, or else in the same order.
  *
- * A draft that is equal to the last one of its origin changes nothing. A limit
- * that cp_obl_withdraw_limit took back then stays so. A limit that was absent
- * in an earlier round is in force again. Each other draft, and each new
- * identity of an object, ends the proof of all decisions about the obligation,
- * also of a removal. An obligation has at most CP_OBL_LIMITS_EACH limits. If a
- * draft is refused for this reason, take back a limit of an agent first, which
- * frees its place. A limit of the design that was replaced or not given any
- * more also frees its place.
+ * A draft that is equal to the last one of its origin does not change the
+ * obligation. A limit that cp_obl_withdraw_limit took back then stays so. A
+ * limit that was absent in an earlier round is in force again. Each other
+ * draft, and each new identity of an object, ends the proof of all decisions
+ * about the obligation, also of a removal. An obligation has at most
+ * CP_OBL_LIMITS_EACH limits. If a draft is refused for this reason, take back a
+ * limit of an agent first, which frees its place. A limit of the design that
+ * was replaced or not given any more also frees its place.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
@@ -858,18 +868,20 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
  *   all decisions about it. It stays, as one of the origin that is left or of
  *   an agent, until somebody who may do so removes it.
  * - Each identity that this round did not give is then 0.
- * - It ends the proof of all decisions about an obligation with an input of an
- *   agent, or a calculated limit of an agent. Call cp_obl_verify after the
- *   round: the authority proves them again only for the same design_hash.
+ * - The proof of each decision about an obligation ends when the round begins.
+ *   Call cp_obl_verify after the round: the authority proves the decisions
+ *   again only for the same design_hash.
  *
  * design_hash is never 0. It is a hash of all that the two read: the parts,
- * values, pins and nets, and the complete content of the handoff with its
- * limits, inputs and statements. A release needs it for the current design,
- * because the file cannot show that somebody deleted its last obligations or
- * added a part. A draft of the engine or the handoff outside a round, or a
- * call without a round, means that the set is not derived. Do not end the
- * round if one item of the handoff has no rule here and was left out, or if a
- * draft was refused. */
+ * values, pins and nets, the positions of locked parts, and the complete
+ * content of the handoff with its limits, inputs and statements. A release
+ * needs it for the current design, because the file cannot show that somebody
+ * deleted its last obligations or added a part. A draft of the engine or the
+ * handoff outside a round, or a call without a round, means that the set is not
+ * derived, and ends the same proofs. An engineer cannot decide about an
+ * obligation in such a set, also after a load. Do not end the round if an item
+ * of the handoff has no rule here and was left out, or if a draft was refused.
+ */
 void cp_obl_derive_begin(CpOblSet *set);
 /* Give the current identities of the objects of one obligation, in the order of
  * cp_obl_object. count is CpObligation.object_count. A new identity ends the
@@ -902,7 +914,9 @@ bool cp_obl_dispute(CpOblSet *set, uint32_t number, const char *by,
                     const char *reason, CpError *error);
 /* Record a decision. authority can be NULL. Anyone can remove an obligation
  * that is not mandatory. Each other decision needs the proof of an engineer,
- * and is refused with CP_STATUS_GATE and engineer_required without it. */
+ * and is refused with CP_STATUS_GATE and engineer_required without it. If the
+ * set is not derived, a decision with an authority that needs this proof is
+ * refused with not_derived, but not the adoption of a profile. */
 bool cp_obl_decide(CpOblSet *set, const CpOblDecision *decision,
                    const struct CpLayoutProfile *profile,
                    const CpOblAuthority *authority, CpError *error);
@@ -926,7 +940,8 @@ bool cp_obl_active(const CpOblSet *set, const CpObligation *item);
 /* Write "OB-014". */
 bool cp_obl_id(uint32_t number, char *out, size_t cap);
 
-/* Prove each decision again, for example after a load. Return the number of
+/* Prove each decision again, after a load and each round. A decision about an
+ * obligation has no proof if the set is not derived. Return the number of
  * decisions that need the proof of an engineer and have none. */
 size_t cp_obl_verify(CpOblSet *set, const struct CpLayoutProfile *profile,
                      const CpOblAuthority *authority);
