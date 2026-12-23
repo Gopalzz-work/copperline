@@ -299,6 +299,7 @@ The check does not find these faults:
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
+- **Back drills:** the check does not support them. KiCad 10.0.9 writes the same back drills in two files, so a board with back drills gives failures such as `duplicate_file` and `copper_extra`. A counterbore or a countersink gives `copper_graphics`.
 - **Special edges:** castellated holes, V-cuts, milled plated edges and panels.
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
 - **Text and filled shapes on the outline layer:** they give failures, also in a good package. A dashed line does too.

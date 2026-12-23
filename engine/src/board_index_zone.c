@@ -1,5 +1,11 @@
 #include "board_index_build.h"
 
+/* KiCad gives a zone without the field these values. */
+enum {
+    DEFAULT_CLEARANCE = 500000,
+    DEFAULT_THICKNESS = 250000
+};
+
 /* The outline records of a zone come before its filled polygons. KiCad writes
  * them in this order. If a file has another order, move the last record. */
 static void sort_outline(CpBoardBuilder *builder, const CpBoardZone *zone)
@@ -154,7 +160,7 @@ static bool read_zone_value(CpBoardBuilder *builder, CpBoardZone *zone)
 static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
 {
     static const char *const names[] = {
-        "filled_polygon", "polygon", "keepout", "connect_pads", "attr"
+        "filled_polygon", "polygon", "keepout", "connect_pads", "attr", "placement"
     };
     if (read_zone_value(builder, zone)) {
         return;
@@ -175,18 +181,30 @@ static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
     case 4U:
         read_attributes(builder, zone);
         break;
+    case 5U:
+        zone->rule_area = true;
+        cp_board_field_skip(builder);
+        break;
     default:
         cp_board_field_skip(builder);
         break;
     }
 }
 
+static bool on_copper(const CpBoardIndex *index, CpBoardLayerSet layers)
+{
+    return cp_board_layer_overlap(layers, cp_board_layer_range(0U, index->copper_count));
+}
+
+/* KiCad gives a net only to a zone with copper. A rule area has no clearance. */
 void cp_board_read_zone(CpBoardBuilder *builder, uint32_t footprint)
 {
     static const CpBoardZone empty = {0};
     CpBoardZone zone = empty;
     zone.source.start = builder->open;
     zone.net = CP_BOARD_NONE;
+    zone.clearance = DEFAULT_CLEARANCE;
+    zone.min_thickness = DEFAULT_THICKNESS;
     zone.footprint = footprint;
     zone.first_polygon = builder->counts.polygons;
     zone.box = cp_board_box_empty();
@@ -200,5 +218,11 @@ void cp_board_read_zone(CpBoardBuilder *builder, uint32_t footprint)
         field = cp_board_field_next(builder);
     }
     zone.source.end = (uint32_t)builder->lexer.pos;
+    if (zone.rule_area || !on_copper(builder->index, zone.layers)) {
+        zone.net_name = empty.net_name;
+    }
+    if (zone.rule_area) {
+        zone.clearance = 0;
+    }
     cp_board_put_zone(builder, &zone);
 }

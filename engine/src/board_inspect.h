@@ -11,9 +11,9 @@
  * engine needs no new read of the board. */
 
 enum {
-    /* The size of a reply. A token of a language model is at least two bytes
-     * of this JSON, so a default reply has at most 1,500 tokens and a reply
-     * with a limit has at most 8,000. */
+    /* The size of a reply. A token of a language model is about two bytes or more
+     * of this JSON, and a byte outside ASCII counts as two. So a default reply
+     * has at most 1,500 tokens and a reply with a limit has at most 8,000. */
     CP_BOARD_REPLY_BYTES = 3000,
     CP_BOARD_REPLY_MAX_BYTES = 16000
 };

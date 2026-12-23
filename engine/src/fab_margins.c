@@ -44,10 +44,10 @@ static bool find_field(const CpFabWork *work, const CpBoardSource *source, const
             quoted = (bool)(c != '"');
         } else if (c == '"') {
             quoted = true;
+        } else if (c == '(' && depth == 1U
+                   && field_at(&text[at + 1U], source->end - at - 1U, name, field)) {
+            return true;
         } else if (c == '(') {
-            if (depth == 1U && field_at(&text[at + 1U], source->end - at - 1U, name, field)) {
-                return true;
-            }
             depth++;
         } else if (c == ')') {
             depth--;

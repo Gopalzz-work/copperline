@@ -59,8 +59,9 @@ cp_fab_expect_failure("${report}" "drill" "hole_missing" "" "" "shorter buried v
 # A via without its pad on an inner layer that nothing uses.
 cp_fab_margin_board("(remove_unused_layers yes)" "(remove_unused_layers no)" "all layers used")
 cp_fab_expect_failure("${report}" "copper" "via_differs" "" "" "all layers used")
-cp_fab_expect_failure("${report}" "copper" "pad_differs" "J1 pin 1" "" "all layers used")
 cp_fab_expect_failure("${report}" "connections" "point_without_copper" "" "A" "all layers used")
+cp_fab_margin_board("(remove_unused_layers yes)\n\t\t\t(keep_end_layers yes)" "(remove_unused_layers no)" "pad on all layers")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "J1 pin 1" "" "pad on all layers")
 
 # The pads of a net tie overlap, and one of them is in the zone of its net.
 cp_fab_margin_board("(net_tie_pad_groups \"1, 2\")" "" "no net tie")
@@ -102,6 +103,7 @@ foreach(change
     "F_Mask.gts|%ADD12RoundRect,0.350000X|%ADD12RoundRect,0.450000X|U1 pin 6"
     "F_Paste.gtp|%ADD10R,0.940000X0.940000*%|%ADD10R,0.940000X0.040000*%|U1 pin 1"
     "F_Paste.gtp|%ADD16FreePoly1,0.000000*%|%ADD16FreePoly1,90.000000*%|U1 pin 9"
+    "F_Paste.gtp|%ADD20FreePoly2,0.000000*%|%ADD20C,0.440000*%|U3 pin 1"
     "B_Mask.gbs|%ADD15C,2.040000*%|%ADD15C,1.040000*%|J1 pin 2")
   string(REPLACE "|" ";" change "${change}")
   list(GET change 0 name)
@@ -128,7 +130,7 @@ cp_fab_expect_failure("${report}" "openings" "opening_missing" "A" "mask_top" "c
 
 # When the board has drawings on the layer, or when KiCad joins the openings, an
 # area has no result. It is never a pass, and a flash is still a failure.
-set(rect "(gr_rect\n")
+set(rect "(gr_rect\n\t\t(start 0 0)")
 set(circle "(gr_circle (center 51 21) (end 52 21) (stroke (width 0) (type solid)) (fill yes) (layer \"F.Mask\"))")
 set(text "(gr_text \"X\" (at 51 21 0) (layer \"F.Mask\") (effects (font (size 1 1) (thickness 0.15))))")
 string(CONCAT zone "(zone (net \"\") (layer \"F.Mask\") (hatch edge 0.5) (connect_pads (clearance 0.3))"
@@ -151,6 +153,33 @@ foreach(change "${rect}|${circle} ${rect}" "${rect}|${text} ${rect}" "${rect}|${
       cp_fab_expect_failure("${report}" "openings" "opening_extra" "" "mask_top" "${new}")
     endif()
   endforeach()
+endforeach()
+
+# The shapes of a custom pad: an arc, a curve, a rectangle with round corners, a
+# polygon with an arc and a circle.
+foreach(change
+    "U3 pin 1|(mid -1 0)|(mid -0.95 0)" "U3 pin 1|(end -1 0)|(end -1.2 0)"
+    "U3 pin 2|(xy 1 -0.6)|(xy 1 -0.5)" "U3 pin 2|(xy 0 1) (xy 1 1)|(xy 0 1.1) (xy 1 1)"
+    "U3 pin 3|(radius 0.3)|(radius 0.25)" "U3 pin 3|(end 0.9 1.1)|(end 0.9 1.15)"
+    "U3 pin 4|(mid 1.3 0)|(mid 1.35 0)" "U3 pin 4|(end -0.3 0)|(end -0.27 0)"
+    "U3 pin 4|(xy -0.8 0.8)|(xy -0.8 0.75)")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 pad)
+  list(GET change 1 old)
+  list(GET change 2 new)
+  cp_fab_margin_board("${old}" "${new}" "${new}")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "fab-margins-F_Cu.gtl" "${pad} with ${new}")
+endforeach()
+# The same arc from its other end.
+cp_fab_margins()
+file(COPY_FILE "${board}" "${changed}")
+cp_fab_change("${changed}" "(start 0 1)" "(start 0 -1)")
+cp_fab_change("${changed}" "(mid -1 0)\n\t\t\t\t\t(end 0 -1)" "(mid -1 0)\n\t\t\t\t\t(end 0 1)")
+cp_fab_check(3 "other end of an arc" "${p}" --board "${changed}")
+cp_fab_expect_state("${report}" "copper" "pass" "other end of an arc")
+foreach(shape 1 2 3 4)
+  cp_fab_margin_file("-F_Cu.gtl" "FreePoly${shape},0.000000*%" "FreePoly${shape},180.000000*%" "turned shape ${shape}")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "U3 pin ${shape}" "" "turned shape ${shape}")
 endforeach()
 
 # KiCad writes a slash in a value as {slash}.

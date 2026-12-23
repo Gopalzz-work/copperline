@@ -214,26 +214,29 @@ static bool other_side(const CpFabWork *work, const CpFabPoint *point, uint32_t 
 
 /* Find the copper of each pad. Only a hole connects the layers of a pad, so
  * keep the first object only. Mark all of them for missing_points. */
+static void find_point(CpFabWork *work, size_t index)
+{
+    const CpFabPoint *point = &work->netlist.points[index];
+    /* An offset can put the position of a pad on its edge. */
+    CpGerberProbe probe = {point->at, point->at, (int32_t)CP_FAB_POSITION_NM};
+    uint32_t *first = &work->point_objects[index];
+    probe.radius = point->drill > 0 ? point->drill / 2 : probe.radius;
+    cp_gerber_find(&work->grid, &probe, 0, &work->hits);
+    for (size_t i = 0U; i < work->hits.count; ++i) {
+        uint32_t object = work->hits.objects[i];
+        if (!other_side(work, point, object)) {
+            *first = *first == CP_GERBER_NO_OBJECT ? object : *first;
+            work->matched[object] = true;
+            check_point_net(work, point, object);
+        }
+    }
+}
+
 static void find_points(CpFabWork *work, size_t layer)
 {
     for (size_t i = 0U; i < work->netlist.count; ++i) {
-        const CpFabPoint *point = &work->netlist.points[i];
-        if (!on_layer(work, point, layer)) {
-            continue;
-        }
-        /* An offset can put the position of a pad on its edge. */
-        CpGerberProbe probe = {point->at, point->at, (int32_t)CP_FAB_POSITION_NM};
-        probe.radius = point->drill > 0 ? point->drill / 2 : probe.radius;
-        cp_gerber_find(&work->grid, &probe, 0, &work->hits);
-        for (size_t j = 0U; j < work->hits.count; ++j) {
-            uint32_t object = work->hits.objects[j];
-            if (other_side(work, point, object)) {
-                continue;
-            }
-            work->point_objects[i] = work->point_objects[i] == CP_GERBER_NO_OBJECT
-                ? object : work->point_objects[i];
-            work->matched[object] = true;
-            check_point_net(work, point, object);
+        if (on_layer(work, &work->netlist.points[i], layer)) {
+            find_point(work, i);
         }
     }
 }
@@ -403,6 +406,7 @@ static bool can_be_bare(const CpFabWork *work)
 static void missing_copper(CpFabWork *work)
 {
     bool bare = can_be_bare(work);
+    bool unknown = false;
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         const CpFabPoint *point = &work->netlist.points[i];
         if (point->drill > 0 && !point->plated) {
@@ -413,9 +417,7 @@ static void missing_copper(CpFabWork *work)
             continue;
         }
         if (bare && point->drill > 0) {
-            if (!work->has_board) {
-                cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT, "--board");
-            }
+            unknown = true;
             continue;
         }
         CpFabFinding finding;
@@ -424,6 +426,9 @@ static void missing_copper(CpFabWork *work)
         name_of(work, point->net, finding.other);
         cp_fab_place(&finding, point->at);
         cp_fab_fail(&work->results, &finding);
+    }
+    if (unknown && !work->has_board) {
+        cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_MISSING_INPUT, "--board");
     }
 }
 

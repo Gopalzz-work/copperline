@@ -35,27 +35,39 @@ static void part_finding(CpFabWork *work, CpFabCheckId check, CpFabCode code,
 }
 
 /* KiCad writes some letters of a value as a word in the board, for example
- * "{slash}", but not in the other files. */
+ * "{slash}", but not in the other files. Give the letter at this place, and the
+ * number of bytes that it uses. */
+static char board_letter(const char *board, size_t *len)
+{
+    static const struct {
+        const char *word;
+        char letter;
+    } words[] = {
+        {"{slash}", '/'}, {"{backslash}", '\\'}, {"{dblquote}", '"'}, {"{quote}", '\''},
+        {"{lt}", '<'}, {"{gt}", '>'}, {"{bar}", '|'}, {"{comma}", ','}, {"{colon}", ':'},
+        {"{space}", ' '}, {"{dollar}", '$'}, {"{tab}", '\t'}, {"{return}", '\n'},
+        {"{brace}", '{'}};
+    for (size_t i = 0U; board[0] == '{' && i < sizeof words / sizeof words[0]; ++i) {
+        size_t same = 0U;
+        while (words[i].word[same] != '\0' && words[i].word[same] == board[same]) {
+            same++;
+        }
+        if (words[i].word[same] == '\0') {
+            *len = same;
+            return words[i].letter;
+        }
+    }
+    *len = 1U;
+    return board[0];
+}
+
 static bool same_text(const char *board, const char *file)
 {
-    static const char *const words[] = {
-        "{slash}", "{backslash}", "{dblquote}", "{quote}", "{lt}", "{gt}", "{bar}", "{comma}",
-        "{colon}", "{space}", "{dollar}", "{tab}", "{return}", "{brace}"};
-    static const char letters[] = "/\\\"'<>|,: $\t\n{";
     size_t i = 0U;
     size_t j = 0U;
+    size_t len = 0U;
     while (board[i] != '\0' && file[j] != '\0') {
-        char letter = board[i];
-        size_t len = 1U;
-        for (size_t k = 0U; letter == '{' && len == 1U && k < sizeof words / sizeof words[0]; ++k) {
-            size_t same = 0U;
-            while (words[k][same] != '\0' && words[k][same] == board[i + same]) {
-                same++;
-            }
-            letter = words[k][same] == '\0' ? letters[k] : letter;
-            len = words[k][same] == '\0' ? same : len;
-        }
-        if (letter != file[j]) {
+        if (board_letter(&board[i], &len) != file[j]) {
             return false;
         }
         i += len;

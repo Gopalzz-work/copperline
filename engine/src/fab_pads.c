@@ -192,6 +192,8 @@ static bool same_box(const Pair *pair)
     const CpGerberStore *store = &pair->work->store;
     const CpGerberObject *flash = &store->objects[pair->object];
     const CpBoardBox box = cp_fab_pad_box(pair->copper, pair->angle);
+    const CpBoardBox least = pair->copper->outline == CP_BOARD_OUTLINE_CUSTOM
+        ? cp_fab_custom_box(&pair->work->board, pair->copper, pair->angle) : box;
     CpBoardPoint origin = pair->work->origin;
     int64_t left = INT64_MAX;
     int64_t right = INT64_MIN;
@@ -210,11 +212,13 @@ static bool same_box(const Pair *pair)
     }
     const int64_t larger[4] = {box.min.x - (left + origin.x), right + origin.x - box.max.x,
                                box.min.y - (origin.y - top), origin.y - bottom - box.max.y};
+    const int64_t smaller[4] = {left + origin.x - least.min.x, least.max.x - (right + origin.x),
+                                origin.y - top - least.min.y, least.max.y - (origin.y - bottom)};
     bool same = true;
     int64_t step = (int64_t)pad_step(pair->copper);
     for (size_t i = 0U; i < 4U; ++i) {
-        bool smaller = (bool)(pair->copper->chamfer == 0U && larger[i] < -step);
-        same = (bool)(same && !smaller && larger[i] <= step);
+        bool part = (bool)(pair->copper->chamfer == 0U && smaller[i] > step);
+        same = (bool)(same && !part && larger[i] <= step);
     }
     return same;
 }
@@ -238,7 +242,9 @@ static bool same_custom(const Pair *pair)
          * curve are not on the curve. */
         uint32_t first = shape->kind == CP_BOARD_SHAPE_CIRCLE ? 1U : 0U;
         uint32_t step = shape->kind == CP_BOARD_SHAPE_CURVE ? 3U : 1U;
-        for (uint32_t k = first; k < shape->point_count && same; k += step) {
+        /* The corners of a rectangle with round corners have no copper. */
+        uint32_t end = shape->corner_radius > 0 ? 0U : shape->point_count;
+        for (uint32_t k = first; k < end && same; k += step) {
             same = (bool)(gap_at(pair, board->points[shape->first_point + k])
                           <= (double)POLYGON_STEP_NM);
         }

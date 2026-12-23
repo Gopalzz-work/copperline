@@ -136,7 +136,8 @@ static Change radius_change(const CpBoardCopper *copper, CpFabMargin margin)
 
 /* The box of the opening of a pad: the box of the pad with its margin. A round
  * corner makes the box of a turned pad smaller. */
-static void set_box(Opening *opening, const CpBoardCopper *copper, double angle, CpFabMargin margin)
+static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper *copper,
+                    double angle, CpFabMargin margin)
 {
     double turn = angle * 3.14159265358979323846 / 180.0;
     double across = fabs(cos(turn));
@@ -144,10 +145,15 @@ static void set_box(Opening *opening, const CpBoardCopper *copper, double angle,
     double x = (double)margin.x * across + (double)margin.y * along;
     double y = (double)margin.x * along + (double)margin.y * across;
     CpBoardBox box = cp_fab_pad_box(copper, angle);
+    CpBoardBox least = copper->outline == CP_BOARD_OUTLINE_CUSTOM
+        ? cp_fab_custom_box(&work->board, copper, angle) : box;
     CpBoardPoint at = copper->center;
     const double sides[SIDES] = {
         (double)at.x - (double)box.min.x + x, (double)box.max.x - (double)at.x + x,
         (double)at.y - (double)box.min.y + y, (double)box.max.y - (double)at.y + y};
+    const double inner[SIDES] = {
+        (double)at.x - (double)least.min.x + x, (double)least.max.x - (double)at.x + x,
+        (double)at.y - (double)least.min.y + y, (double)least.max.y - (double)at.y + y};
     Change change = radius_change(copper, margin);
     bool free = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->chamfer_ratio > 0.0
                        || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID);
@@ -164,7 +170,7 @@ static void set_box(Opening *opening, const CpBoardCopper *copper, double angle,
         less += 3.0 * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
     }
     for (size_t i = 0U; i < (size_t)SIDES; ++i) {
-        opening->least[i] = sides[i] - less - step;
+        opening->least[i] = inner[i] - less - step;
         opening->most[i] = sides[i] - change.least * (across + along - 1.0) + step;
     }
     opening->at = at;
@@ -182,7 +188,7 @@ static void compare_pad(const Side *side, uint32_t pad)
     if (copper == NULL) {
         return;
     }
-    set_box(&opening, copper, record->angle, margin);
+    set_box(work, &opening, copper, record->angle, margin);
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
     Found found = find_opening(side, &opening);
     bool open = (bool)((int64_t)copper->size.x + 2 * (int64_t)margin.x > 0
@@ -212,7 +218,7 @@ static void compare_via(const Side *side, uint32_t index)
     if (copper == NULL || mask == CP_FAB_VIA_COVERED) {
         return;
     }
-    set_box(&opening, copper, 0.0, margin);
+    set_box(work, &opening, copper, 0.0, margin);
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
     Found found = find_opening(side, &opening);
     if (found == OPENING_NONE && mask == CP_FAB_VIA_OPEN

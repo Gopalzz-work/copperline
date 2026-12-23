@@ -18,11 +18,13 @@ typedef struct {
 } Point;
 
 /* The lines of a shape, seen from one point: the distance to the nearest one,
- * and if the lines are around the point. */
+ * and if the lines are around the point. low and high are the box of the lines. */
 typedef struct {
     Point at;
     double nearest;
     bool inside;
+    Point low;
+    Point high;
 } View;
 
 static Point point_of(const CpBoardIndex *board, const CpBoardShape *shape, uint32_t index)
@@ -47,6 +49,10 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
         ? ((view->at.x - a.x) * x + (view->at.y - a.y) * y) / square : 0.0;
     Point near = point_at(a, b, fmin(fmax(part, 0.0), 1.0));
     view->nearest = fmin(view->nearest, hypot(view->at.x - near.x, view->at.y - near.y));
+    view->low.x = fmin(view->low.x, fmin(a.x, b.x));
+    view->low.y = fmin(view->low.y, fmin(a.y, b.y));
+    view->high.x = fmax(view->high.x, fmax(a.x, b.x));
+    view->high.y = fmax(view->high.y, fmax(a.y, b.y));
     if ((a.y > view->at.y) != (b.y > view->at.y)
         && view->at.x < a.x + (view->at.y - a.y) / y * x) {
         view->inside = (bool)!view->inside;
@@ -143,34 +149,78 @@ static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShap
     }
 }
 
+static View view_from(Point at)
+{
+    double far = (double)CP_GERBER_MAX_NM * 4.0;
+    View view = {at, far, false, {far, far}, {-far, -far}};
+    return view;
+}
+
+/* The lines of each shape but a circle. */
+static void see_shape(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
+{
+    Point first = point_of(board, shape, 0U);
+    if (shape->kind == CP_BOARD_SHAPE_ARC) {
+        see_arc(view, first, point_of(board, shape, 1U), point_of(board, shape, 2U));
+    } else if (shape->kind == CP_BOARD_SHAPE_CURVE) {
+        see_curve(view, board, shape);
+    } else if (shape->kind == CP_BOARD_SHAPE_LINE) {
+        see_line(view, first, point_of(board, shape, 1U));
+    } else if (shape->kind == CP_BOARD_SHAPE_RECT && shape->corner_radius > 0) {
+        see_round_rect(view, board, shape);
+    } else {
+        see_polygon(view, board, shape);
+    }
+}
+
 /* The gap between one shape of the pad and a point. It is negative inside. */
 static double shape_gap(const CpBoardIndex *board, const CpBoardShape *shape, Point at)
 {
-    View view = {at, (double)CP_GERBER_MAX_NM * 4.0, false};
+    View view = view_from(at);
     bool fill = (bool)(shape->fill != CP_BOARD_FILL_NONE);
-    uint32_t count = shape->point_count;
-    if (count == 0U) {
+    if (shape->point_count == 0U) {
         return view.nearest;
     }
-    Point first = point_of(board, shape, 0U);
     if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        Point middle = point_of(board, shape, 0U);
         Point edge = point_of(board, shape, 1U);
-        double gap = hypot(at.x - first.x, at.y - first.y)
-            - hypot(edge.x - first.x, edge.y - first.y);
+        double gap = hypot(at.x - middle.x, at.y - middle.y)
+            - hypot(edge.x - middle.x, edge.y - middle.y);
         return (fill ? gap : fabs(gap)) - (double)shape->width / 2.0;
     }
-    if (shape->kind == CP_BOARD_SHAPE_ARC) {
-        see_arc(&view, first, point_of(board, shape, 1U), point_of(board, shape, 2U));
-    } else if (shape->kind == CP_BOARD_SHAPE_CURVE) {
-        see_curve(&view, board, shape);
-    } else if (shape->kind == CP_BOARD_SHAPE_LINE) {
-        see_line(&view, first, point_of(board, shape, 1U));
-    } else if (shape->kind == CP_BOARD_SHAPE_RECT && shape->corner_radius > 0) {
-        see_round_rect(&view, board, shape);
-    } else {
-        see_polygon(&view, board, shape);
-    }
+    see_shape(&view, board, shape);
     return (fill && view.inside ? -view.nearest : view.nearest) - (double)shape->width / 2.0;
+}
+
+/* The index has a box that can be larger than a curve or a turned rectangle
+ * with round corners. The box of their lines is never larger than the copper. */
+CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle)
+{
+    CpBoardCopper anchor = *copper;
+    anchor.outline = copper->anchor;
+    CpBoardBox box = cp_fab_pad_box(&anchor, angle);
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
+        double half = (double)shape->width / 2.0;
+        Point zero = {0.0, 0.0};
+        View view = view_from(zero);
+        if (shape->point_count == 0U) {
+            continue;
+        }
+        if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+            Point edge = point_of(board, shape, 1U);
+            zero = point_of(board, shape, 0U);
+            half += hypot(edge.x - zero.x, edge.y - zero.y);
+            see_line(&view, zero, zero);
+        } else {
+            see_shape(&view, board, shape);
+        }
+        box.min.x = (int32_t)fmin((double)box.min.x, view.low.x - half);
+        box.min.y = (int32_t)fmin((double)box.min.y, view.low.y - half);
+        box.max.x = (int32_t)fmax((double)box.max.x, view.high.x + half);
+        box.max.y = (int32_t)fmax((double)box.max.y, view.high.y + half);
+    }
+    return box;
 }
 
 /* The gap between all copper of the pad and a point of the board. */
@@ -217,6 +267,7 @@ static bool double_line(const CpGerberStore *store, const CpGerberShape *shape, 
     return false;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
                              uint32_t object)
 {

@@ -279,6 +279,8 @@ typedef struct {
 double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
 /* The box of a pad on the board. */
 CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
+/* The box of a custom pad, or a smaller one. */
+CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle);
 /* The edge of the flash is on the edge of the shapes of a custom pad. */
 bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
                              uint32_t object);

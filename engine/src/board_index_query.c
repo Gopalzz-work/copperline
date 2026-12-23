@@ -269,11 +269,14 @@ CpBoardCopperState cp_board_copper_state(const CpBoardIndex *index, CpBoardRef r
     }
     if (ref.kind == CP_BOARD_KIND_VIA) {
         const CpBoardVia *via = &index->vias[ref.index];
+        if (cp_board_layer_has(via->drills.layers, layer)) {
+            return CP_BOARD_COPPER_NONE;
+        }
         return layer_state(via->unused, (bool)(layer == via->top || layer == via->bottom),
                            cp_board_layer_has(via->zone_layers, layer));
     }
     const CpBoardPad *pad = &index->pads[ref.index];
-    if (drilled_away(pad, copper)) {
+    if (drilled_away(pad, copper) || cp_board_layer_has(pad->drills.layers, layer)) {
         return CP_BOARD_COPPER_NONE;
     }
     if (pad->type != CP_BOARD_PAD_THRU_HOLE) {

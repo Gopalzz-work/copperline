@@ -1,8 +1,8 @@
 #include "board_index_build.h"
 
 enum {
-    /* KiCad gives a line without a width this width. */
-    DEFAULT_WIDTH = 200000,
+    /* KiCad gives a line without a width this width: 0.1 mm. */
+    DEFAULT_WIDTH = 100000,
     /* The letter size of a text without a size: 60 mil. */
     DEFAULT_LETTER = 1524000,
     CURVE_POINTS = 4
@@ -96,7 +96,7 @@ void cp_board_field_mask(CpBoardBuilder *builder, CpBoardLayer *layer, bool *mas
     }
 }
 
-static void read_place(CpBoardBuilder *builder, CpBoardShape *shape, Draft *draft)
+static void read_place(CpBoardBuilder *builder, Draft *draft)
 {
     static const char *const names[] = {"start", "mid", "end", "center", "pts"};
     switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
@@ -113,8 +113,6 @@ static void read_place(CpBoardBuilder *builder, CpBoardShape *shape, Draft *draf
         cp_board_field_point(builder, &draft->center);
         break;
     case 4U:
-        shape->first_point = builder->counts.points;
-        shape->first_arc = builder->counts.arcs;
         cp_board_read_points(builder, &draft->run);
         break;
     default:
@@ -160,7 +158,7 @@ static void read_shape_field(CpBoardBuilder *builder, CpBoardShape *shape, Draft
         cp_board_field_length(builder, &shape->corner_radius);
         break;
     default:
-        read_place(builder, shape, draft);
+        read_place(builder, draft);
         break;
     }
 }
@@ -175,6 +173,8 @@ static void put_points(CpBoardBuilder *builder, CpBoardShape *shape, Draft *draf
     }
     shape->first_point = builder->counts.points;
     shape->first_arc = builder->counts.arcs;
+    /* A list of points in this shape has no meaning. */
+    draft->run.arcs = 0U;
     cp_board_put_point(builder, shape->kind == CP_BOARD_SHAPE_CIRCLE
         ? draft->center : draft->start);
     draft->run.points = 2U;
@@ -416,6 +416,8 @@ void cp_board_read_label(CpBoardBuilder *builder, const CpBoardFootprint *parent
         field = cp_board_field_next(builder);
     }
     label->source.end = (uint32_t)builder->lexer.pos;
+    /* KiCad hides only the texts of a footprint. */
+    label->hidden = (bool)(label->hidden && parent != NULL);
     if (parent != NULL) {
         label->position = cp_board_place(parent, label->position);
     }
