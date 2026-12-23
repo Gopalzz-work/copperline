@@ -572,26 +572,15 @@ static bool run_schematic(const Run *run)
 }
 
 /* The report lists each external check as not checked, so the call also does. */
-static void native_items(CpMcpView *view, CpMcpOperation operation)
+static void native_items(CpMcpView *view, CpNativeKind kind)
 {
-    static const char *const codes[] = {"kicad_connections", "electrical_rules"};
-    static const char *const messages[] = {
-        "KiCad did not read the result. Run check_schematic after the edit.",
-        "The electrical rules check did not run."};
-    for (size_t i = 0U; i < sizeof codes / sizeof codes[0]; ++i) {
+    for (size_t i = 0U; i < cp_native_open_count(kind); ++i) {
+        const CpNativeNote *open = cp_native_open_at(kind, i);
         CpMcpItem *item = item_add(view, "not_checked");
         if (item != NULL) {
-            item_id(item, (const char *const[8]){"not_checked:", codes[i],
+            item_id(item, (const char *const[8]){"not_checked:", open->code,
                                                  NULL});
-            item_text(item, codes[i], messages[i]);
-        }
-    }
-    if (operation != CP_MCP_OP_LOOKUP_NET) {
-        CpMcpItem *item = item_add(view, "not_checked");
-        if (item != NULL) {
-            item_id(item, (const char *const[8]){"not_checked:preview", NULL});
-            item_text(item, "preview_only",
-                "The preview is not an edit and not a verification. See not_checked and invalidated in the report.");
+            item_text(item, open->code, open->message);
         }
     }
 }
@@ -631,7 +620,7 @@ static bool run_native(const Run *run)
                 : "The preview passed the native checks and wrote no file.",
             " KiCad did not check the result.", NULL});
         inspection_limits(view);
-        native_items(view, operation);
+        native_items(view, request.kind);
     } else {
         cp_mcp_view_fail(view, &n->error.error);
     }

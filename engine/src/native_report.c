@@ -7,16 +7,11 @@
 /* The reports copperline.lookup.v1 and copperline.native-preview.v1. They have
  * no time and no fact about the cache, so equal projects give equal bytes. */
 
-typedef struct {
-    const char *code;
-    const char *message;
-} Note;
-
-static const Note lookup_open[] = {
+static const CpNativeNote lookup_open[] = {
     {"kicad_connections", "KiCad did not read the project. Copperline found the pins from the positions in the sheets."},
     {"electrical_rules", "The electrical rules check did not run."}};
 
-static const Note value_open[] = {
+static const CpNativeNote value_open[] = {
     {"kicad_connections", "KiCad did not read the edited sheet."},
     {"electrical_rules", "The electrical rules check did not run."},
     {"requirements", "No requirement was compared with the new value."},
@@ -25,19 +20,19 @@ static const Note value_open[] = {
     {"part_evidence", "The part number and its evidence were not compared with the new value."},
     {"drawing", "The space for the new text was not compared with the other elements."}};
 
-static const Note block_open[] = {
+static const CpNativeNote block_open[] = {
     {"kicad_connections", "KiCad did not read the edited sheet."},
     {"electrical_rules", "The electrical rules check did not run."},
     {"drawing_review", "No person reviewed the sheet."}};
 
-static const Note value_native[] = {
+static const CpNativeNote value_native[] = {
     {"connections", "Each pin has the same net as before."},
     {"symbols", "Only the value of the named part differs."},
     {"names", "All labels and sheet names are equal."},
     {"identifiers", "All identifiers are equal."},
     {"places", "All places are equal."}};
 
-static const Note block_native[] = {
+static const CpNativeNote block_native[] = {
     {"connections", "Each pin has the same net as before."},
     {"symbols", "All symbols, fields and definitions are equal."},
     {"names", "All labels and sheet names are equal."},
@@ -45,7 +40,7 @@ static const Note block_native[] = {
     {"places", "Only elements of the named block moved."},
     {"readability", "No element covers another one, and no crossing is near a connection."}};
 
-static const Note value_invalid[] = {
+static const CpNativeNote value_invalid[] = {
     {"electrical_rules", "A result for the base revision is not a result for this edit."},
     {"requirements", "A measurement of a circuit with the old value is not valid."},
     {"simulation", "A simulation with the old value is not valid."},
@@ -53,15 +48,33 @@ static const Note value_invalid[] = {
     {"part_evidence", "The binding of the part to its part record is not valid."},
     {"approvals", "An approval of the base revision does not include this edit."}};
 
-static const Note block_invalid[] = {
+static const CpNativeNote block_invalid[] = {
     {"electrical_rules", "A result for the base revision is not a result for this edit."},
     {"drawing_review", "A review of the old drawing does not include this edit."},
     {"approvals", "An approval of the base revision does not include this edit."}};
 
+static const struct {
+    const CpNativeNote *notes;
+    size_t count;
+} open_checks[] = {
+    {lookup_open, sizeof lookup_open / sizeof lookup_open[0]},
+    {value_open, sizeof value_open / sizeof value_open[0]},
+    {block_open, sizeof block_open / sizeof block_open[0]}};
+
+size_t cp_native_open_count(CpNativeKind kind)
+{
+    return open_checks[kind].count;
+}
+
+const CpNativeNote *cp_native_open_at(CpNativeKind kind, size_t index)
+{
+    return &open_checks[kind].notes[index];
+}
+
 typedef struct {
     const char *key;
     const char *state;
-    const Note *notes;
+    const CpNativeNote *notes;
     size_t count;
 } Notes;
 
@@ -251,8 +264,9 @@ static void write_lookup(CpJsonWriter *w, const CpNative *n)
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
-    const Notes open = {"not_checked", "not_checked", lookup_open,
-                        sizeof lookup_open / sizeof lookup_open[0]};
+    const Notes open = {"not_checked", "not_checked",
+        open_checks[CP_NATIVE_LOOKUP].notes,
+        open_checks[CP_NATIVE_LOOKUP].count};
     write_notes(w, &open);
 }
 
@@ -380,9 +394,7 @@ static void write_preview(CpJsonWriter *w, const CpNative *n)
         value ? sizeof value_native / sizeof value_native[0]
               : sizeof block_native / sizeof block_native[0]};
     const Notes open = {"not_checked", "not_checked",
-        value ? value_open : block_open,
-        value ? sizeof value_open / sizeof value_open[0]
-              : sizeof block_open / sizeof block_open[0]};
+        open_checks[n->request.kind].notes, open_checks[n->request.kind].count};
     const Notes invalid = {"invalidated", NULL,
         value ? value_invalid : block_invalid,
         value ? sizeof value_invalid / sizeof value_invalid[0]

@@ -71,6 +71,16 @@ typedef struct {
     size_t length;
 } CpNative;
 
+/* A check that the report names, with its reason. */
+typedef struct {
+    const char *code;
+    const char *message;
+} CpNativeNote;
+
+/* The external checks that no operation of this kind runs. */
+size_t cp_native_open_count(CpNativeKind kind);
+const CpNativeNote *cp_native_open_at(CpNativeKind kind, size_t index);
+
 /* The storage of this process. */
 CpNative *cp_native(void);
 /* Run one operation. The result is only in the storage, and it stays there for

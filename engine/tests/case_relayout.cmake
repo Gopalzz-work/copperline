@@ -112,10 +112,25 @@ if(at EQUAL -1)
   cp_fail("lock: the locked symbol moved")
 endif()
 
+# One block gets a new place, and all other blocks count as locked.
+file(READ "${base}/source/channel.kicad_sch" text)
+string(REGEX MATCH "\\(reference \"(R[0-9]+)\"\\)" found "${text}")
+set(reference "${CMAKE_MATCH_1}")
+relayout("block" 0 "${base}/source" --sheet channel.kicad_sch --output
+  "${base}/block" --block "${reference}")
+same_project(block channel.kicad_sch "block")
+string(JSON total GET "${out}" blocks total)
+string(JSON locked GET "${out}" blocks locked)
+if(locked EQUAL 0 OR NOT locked LESS total)
+  cp_fail("block: ${locked} of ${total} blocks are locked")
+endif()
+
 # Refusals write nothing.
 set(good "${base}/source" --sheet channel.kicad_sch --output "${base}/none")
 refused("unknown lock" unknown_lock ${good} --lock 00000000)
 refused("repeated lock" repeated_lock ${good} --lock "${uuid}" --lock "${uuid}")
+refused("unknown block" unknown_reference ${good} --block R999)
+refused("two blocks" usage ${good} --block R1 --block R2)
 refused("unknown sheet" unknown_sheet "${base}/source" --sheet none.kicad_sch
   --output "${base}/none")
 refused("no project" missing_project "${base}/empty" --sheet channel.kicad_sch

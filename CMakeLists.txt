@@ -554,6 +554,30 @@ if(BUILD_TESTING)
   set_tests_properties(unit_tx_faults PROPERTIES
     TIMEOUT 300 LABELS "production;unit;mandatory")
 
+  # The warm session with a hook between the result and the last comparison.
+  add_executable(copperline-bench-fixture engine/bench/fixture.c)
+  set_target_properties(copperline-bench-fixture PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_executable(copperline-session-tests
+    engine/tests/test_session.c engine/src/session.c)
+  target_include_directories(copperline-session-tests PRIVATE
+    engine/include engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  target_compile_definitions(copperline-session-tests
+    PRIVATE COPPERLINE_TEST_FAULTS=1)
+  target_link_libraries(copperline-session-tests PRIVATE copperline_core)
+  if(WIN32)
+    target_compile_definitions(copperline-session-tests PRIVATE COPPERLINE_TEST_WINDOWS=1)
+  elseif(APPLE)
+    target_compile_definitions(copperline-session-tests PRIVATE _DARWIN_C_SOURCE)
+  else()
+    target_compile_definitions(copperline-session-tests PRIVATE _XOPEN_SOURCE=700)
+  endif()
+  if(MSVC)
+    target_compile_definitions(copperline-session-tests PRIVATE COPPERLINE_COMPILER_MSVC=1)
+  endif()
+  set_target_properties(copperline-session-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
@@ -857,6 +881,21 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 240
     LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_relayout case_relayout.cmake)
+  copperline_add_installed_case(installed_native case_native.cmake)
+  add_test(NAME installed_session
+    COMMAND ${CMAKE_COMMAND}
+      "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+      "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
+      "-DBENCH_FIXTURE=$<TARGET_FILE:copperline-bench-fixture>"
+      "-DSESSION_TESTS=$<TARGET_FILE:copperline-session-tests>"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_session.cmake")
+  set_tests_properties(installed_session PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+    LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
