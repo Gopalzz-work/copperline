@@ -540,7 +540,21 @@ static bool rt_build_stage_name(const char *base, char out[CP_NAME_CAP])
     return (bool)(!text.failed);
 }
 
-static bool prepare_destination(const CpContext *context, const char *copy_path,
+/* The staged copy is read again by path: its sheets and the project file, which
+ * has a name as long as the root sheet. The staging path is longer than the
+ * destination. */
+static bool rt_staging_paths_fit(const RoundtripPlan *plan, const char *staging)
+{
+    char path[CP_PATH_CAP];
+    bool fit = true;
+    for (size_t i = 0U; fit && i < plan->sheet_file_count; ++i) {
+        fit = cp_path_join(path, staging, plan->sheet_files[i]);
+    }
+    return fit;
+}
+
+static bool prepare_destination(const CpContext *context,
+                                const RoundtripPlan *plan, const char *copy_path,
                                 CpDirRef *parent_dir,
                                 char parent_path[CP_PATH_CAP],
                                 char dest_base[CP_NAME_CAP],
@@ -562,8 +576,9 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
     }
     char staging[CP_PATH_CAP];
     if (!cp_path_join(dest, parent_path, dest_base)
-        || !cp_path_join(staging, parent_path, stage_name)) {
-        return rt_set_limit(error, "The copy destination path exceeds the documented budget.");
+        || !cp_path_join(staging, parent_path, stage_name)
+        || !rt_staging_paths_fit(plan, staging)) {
+        return rt_set_limit(error, "The path of a file in the copy, with the staging suffix, exceeds the documented budget.");
     }
     if (cp_platform_entry_kind(dest) != CP_ENTRY_NONE) {
         return rt_set_input(error, "destination_exists",
@@ -1046,7 +1061,8 @@ static size_t rt_edit_instance_of(const CpContext *context,
     for (size_t i = 0U; i < result->edit_instance_count; ++i) {
         if (context->part_sheet[part] == (int)result->edit_instance_sheets[i]
             && cp_text_is(context->parts[part].reference,
-                          result->edit_instance_references[i])) {
+                          result->edit_instance_references[i])
+            && cp_text_is(context->parts[part].uuid, result->edit_uuid)) {
             return i;
         }
     }
@@ -1604,8 +1620,28 @@ static bool rt_list_edit_instances(const CpContext *context,
     return true;
 }
 
-/* The Value of a power symbol is the name of a net. KiCad starts the reference
- * of each power symbol with '#', also if its library definition is changed. */
+/* The reference of the request is unique in its instance of the edit sheet, so
+ * it gives the identity of the edited symbol. In another instance the symbol
+ * can have the same reference as a different symbol. */
+static void rt_set_edit_uuid(const CpContext *context,
+                             const CpRoundtripRequest *request,
+                             const RoundtripPlan *plan,
+                             CpRoundtripResult *result)
+{
+    for (size_t i = 0U; i < context->part_count; ++i) {
+        if (rt_is_edit_file(plan, (size_t)context->part_sheet[i])
+            && cp_text_is(context->parts[i].reference,
+                          request->edit_reference)) {
+            rt_copy_field(result->edit_uuid, CP_UUID_CAP,
+                          context->parts[i].uuid);
+            return;
+        }
+    }
+}
+
+/* The inventory of parts has no power symbols. The Value of a power symbol is
+ * the name of a net. KiCad starts the reference of each power symbol with '#',
+ * also if its library definition is changed. */
 static bool rt_refuse_power_symbol(const CpContext *context,
                                    const CpRoundtripResult *result,
                                    CpError *error)
@@ -1621,7 +1657,7 @@ static bool rt_refuse_power_symbol(const CpContext *context,
     for (size_t i = 0U; i < result->edit_instance_count; ++i) {
         marked = (bool)(marked || result->edit_instance_references[i][0] == '#');
     }
-    if (!marked && parts == result->edit_instance_count) {
+    if (!marked && parts >= result->edit_instance_count) {
         return true;
     }
     cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "power_symbol",
@@ -1641,17 +1677,44 @@ static bool rt_is_edit_reference(const CpRoundtripResult *result,
     return false;
 }
 
+/* KiCad ends the reference of a symbol without annotation with '?'. Such a
+ * reference names no part, so equal ones do not show that symbols are one part. */
+static bool rt_is_unannotated(const char *reference)
+{
+    size_t len = rt_text_len(reference, CP_NAME_CAP);
+    return (bool)(len > 0U && len < CP_NAME_CAP && reference[len - 1U] == '?');
+}
+
+/* edited counts the parts that are the edited symbol: one for each instance.
+ * One more is a different symbol with the same identity and reference. A
+ * reference without annotation counts only if the request selects by it. */
+static bool rt_part_conflicts(const CpContext *context,
+                              const CpRoundtripRequest *request,
+                              const CpRoundtripResult *result, size_t part,
+                              size_t *edited)
+{
+    const char *reference = context->parts[part].reference;
+    if (rt_edit_instance_of(context, result, part)
+        < result->edit_instance_count) {
+        *edited += 1U;
+        return (bool)(*edited > result->edit_instance_count);
+    }
+    return (bool)(rt_is_edit_reference(result, reference)
+        && (!rt_is_unannotated(reference)
+            || cp_text_is(reference, request->edit_reference)));
+}
+
 /* The units of one part, and duplicate references, can be on several sheets.
  * One edit changes one symbol, so the others would keep the old Value. */
 static bool rt_refuse_shared_reference(const CpContext *context,
+                                       const CpRoundtripRequest *request,
                                        const RoundtripPlan *plan,
                                        const CpRoundtripResult *result,
                                        CpError *error)
 {
+    size_t edited = 0U;
     for (size_t i = 0U; i < context->part_count; ++i) {
-        if (!rt_is_edit_reference(result, context->parts[i].reference)
-            || rt_edit_instance_of(context, result, i)
-                < result->edit_instance_count) {
+        if (!rt_part_conflicts(context, request, result, i, &edited)) {
             continue;
         }
         bool same_file = rt_is_edit_file(plan, (size_t)context->part_sheet[i]);
@@ -1708,9 +1771,12 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
     plan->edit_source_len = len;
     plan->edit_sheet_index = sheet_index;
     if (!rt_find_edit_span(context, request, plan, len, error)
-        || !rt_list_edit_instances(context, plan, len, result, error)
-        || !rt_refuse_power_symbol(context, result, error)
-        || !rt_refuse_shared_reference(context, plan, result, error)
+        || !rt_list_edit_instances(context, plan, len, result, error)) {
+        return false;
+    }
+    rt_set_edit_uuid(context, request, plan, result);
+    if (!rt_refuse_power_symbol(context, result, error)
+        || !rt_refuse_shared_reference(context, request, plan, result, error)
         || !rt_check_edit_size(context, request, plan, len, error)) {
         return false;
     }
@@ -2894,8 +2960,8 @@ static bool rt_run_copy_stage(CpContext *context,
     char stage_name[CP_NAME_CAP];
     CpDirRef parent_dir;
     cp_platform_dir_init(&parent_dir);
-    if (!prepare_destination(context, request->copy_path, &parent_dir, parent_path,
-                             dest_base, stage_name, dest, error)) {
+    if (!prepare_destination(context, plan, request->copy_path, &parent_dir,
+                             parent_path, dest_base, stage_name, dest, error)) {
         return false;
     }
     rt_copy_field(result->copy_directory, CP_PATH_CAP, dest);
