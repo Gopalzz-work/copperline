@@ -143,7 +143,7 @@ A tuning profile for differential pairs has one gap for each layer, so a net cla
 
 ## What KiCad does not examine
 
-KiCad leaves out some objects and gives no message. We measured this with KiCad 10.0.9.
+KiCad leaves out some objects and gives no message. We measured this with KiCad 10.0.9. The list has the cases that we found, and it can be incomplete: Copperline proves that the checks of KiCad ran with the correct limits, not that KiCad examines each object.
 
 | Object | Check | Result of Copperline |
 | --- | --- | --- |
