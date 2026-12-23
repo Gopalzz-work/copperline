@@ -445,9 +445,9 @@ static const Row rows[] = {
     /* Shapes of a pad */
     {"flip the shapes of a pad", MOVE,
      PART("F.Cu", "0 0", "(pad \"1\" smd custom (at 0 0) (size 1 1) (layers \"F.Cu\") (primitives"
-     " (gr_rect (start -1 -2) (end 1 3) (width 0) (fill yes)) (gr_bbox (start -1 -2) (end 1 3))))"),
+     " (gr_rect (start -1 -2) (end 1 3) (width 0) (fill yes)) (gr_bbox (start -1 -2) (end 1 3) (fill yes))))"),
      PART("B.Cu", "0 0 180", "(pad \"1\" smd custom (at 0 0 180) (size 1 1) (layers \"B.Cu\") (primitives"
-     " (gr_rect (start -1 -3) (end 1 2) (width 0) (fill yes)) (gr_bbox (start -1 -3) (end 1 2))))"),
+     " (gr_rect (start -1 -3) (end 1 2) (width 0) (fill yes)) (gr_bbox (start -1 -3) (end 1 2) (fill yes))))"),
      NULL, FLIP},
     /* The text of a dimension has its lock. */
     {"lock a dimension with a locked text", LOCK,
@@ -522,6 +522,10 @@ static const Row rows[] = {
     {"library zone with copper on a missing layer", LIBRARY,
      KEEP(" (zone (layers \"F.Cu\" \"In5.Cu\") (property (layer \"F.Cu\") (hatch_position (xy 1 2))) (property (layer \"In5.Cu\") (hatch_position (xy 1 2))) (fill yes (island_removal_mode 0)) (filled_polygon (layer \"F.Cu\")) (filled_polygon (layer \"In5.Cu\")))"),
      KEEP(" (zone (layer \"F.Cu\") (property (layer \"F.Cu\") (hatch_position (xy 1 2))) (fill yes (island_removal_mode 0)) (filled_polygon (layer \"F.Cu\")))"),
+     NULL, NO_MOTION},
+    {"library number box without a fill", LIBRARY,
+     KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_bbox (start 0 0) (end 1 1)) (gr_bbox (start 0 0) (end 1 1) (fill no))))"),
+     KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_bbox (start 0 0) (end 1 1) (fill yes)) (gr_bbox (start 0 0) (end 1 1) (fill no))))"),
      NULL, NO_MOTION},
     {"library shapes without a fill", LIBRARY,
      KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0)) (gr_circle (center 0 0) (end 1 0) (width 0.1)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1))))"),
@@ -858,7 +862,7 @@ static const Row rows[] = {
     {"library pad with a filled circle of width 0", CHECK,
      WHOLE("(pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0) (fill yes))))"),
      "", NULL, NO_MOTION},
-    {"library pad with a arc of width 0", CHECK,
+    {"library pad with an arc of width 0", CHECK,
      WHOLE("(pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_arc (start 1 0) (mid 0.5 0.5) (end 0 0) (width 0))))"),
      NULL, "invalid_footprint", NO_MOTION},
     {"library pad with an open poly of width 0", CHECK,
@@ -870,6 +874,15 @@ static const Row rows[] = {
     {"library pad with a curve of width 0", CHECK,
      WHOLE("(pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_curve (pts (xy 0 0) (xy 1 0) (xy 1 1) (xy 2 1)) (width 0))))"),
      NULL, "invalid_footprint", NO_MOTION},
+    {"library pad stack with a line of width 0", CHECK,
+     WHOLE(STACKED("(mode front_inner_back)" SHAPE("Inner") "(layer \"B.Cu\" (shape custom) (size 1 1) (options (anchor circle)) (primitives (gr_line (start 0 0) (end 1 0) (width 0))))")),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library pad stack with a line", CHECK,
+     WHOLE(STACKED("(mode front_inner_back)" SHAPE("Inner") "(layer \"B.Cu\" (shape custom) (size 1 1) (options (anchor circle)) (primitives (gr_line (start 0 0) (end 1 0) (width 0.1))))")),
+     "", NULL, NO_MOTION},
+    {"library pad with shapes of width 0 without a fill list", CHECK,
+     WHOLE("(pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_rect (start 0 0) (end 1 1) (width 0)) (gr_circle (center 0 0) (end 1 0) (width 0)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0))))"),
+     "", NULL, NO_MOTION},
     {"library custom pad without shapes", CHECK,
      WHOLE("(pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (options (anchor c"
          "ircle)))"),

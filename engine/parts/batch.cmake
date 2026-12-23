@@ -7,6 +7,8 @@ copperline_part(batch
     engine/src/board_batch_edit.c
     engine/src/board_batch_group.c
     engine/src/board_batch_inner.c
+    engine/src/board_batch_report.c
+    engine/src/board_batch_save.c
     engine/src/board_batch_survey.c
     engine/src/board_object_box.c
     engine/src/board_object_corner.c
@@ -30,6 +32,8 @@ copperline_part(batch
     FILES engine/tests/test_board_batch.c
   PROGRAM copperline-board-object-tests
     FILES engine/tests/test_board_object.c
+  PROGRAM copperline-board-save-tests
+    FILES engine/tests/test_board_batch_save.c
   PROGRAM copperline-board-batch
     FILES engine/tests/board_batch_tool.c
 
@@ -40,6 +44,19 @@ copperline_part(batch
   CASE unit_board_object
     RUN copperline-board-object-tests
     TIMEOUT 60
+  CASE unit_board_batch_save
+    RUN copperline-board-save-tests
+    ARGS "@WORK@"
+    TIMEOUT 60
+  CASE installed_board_batch_save
+    SCRIPT engine/tests/case_board_batch_save.cmake
+    DEFINES "BATCH_EXE=$<TARGET_FILE:copperline-board-batch>"
+    TIMEOUT 60
+  CASE installed_board_batch_save_real_kicad
+    SCRIPT engine/tests/case_board_batch_save_real_kicad.cmake
+    REAL_KICAD
+    DEFINES "BATCH_EXE=$<TARGET_FILE:copperline-board-batch>"
+    TIMEOUT 240
   CASE installed_board_batch_real_kicad
     SCRIPT engine/tests/case_board_batch_real_kicad.cmake
     REAL_KICAD
