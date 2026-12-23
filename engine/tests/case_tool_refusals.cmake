@@ -96,7 +96,7 @@ refused(invalid_destination missing/new-copy.kicad_pcb roundtrip b.kicad_pcb --c
   missing/new-copy.kicad_pcb)
 string(REPEAT "n" 101 name)
 refused(limit_exceeded ${name}.kicad_pcb roundtrip b.kicad_pcb --copy ${name}.kicad_pcb)
-if(NOT "limit_exceeded|1023 bytes, and 110 for the name" IN_LIST seen)
+if(NOT "limit_exceeded|1022 bytes, and 110 for the name" IN_LIST seen)
   cp_fail("The refusal of a long name does not say the limit")
 endif()
 string(REPEAT "n" 100 name)

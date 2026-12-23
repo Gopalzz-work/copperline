@@ -1,10 +1,17 @@
+#include <string.h>
 #include "board_copy.h"
 #include "platform/platform.h"
 #include "text.h"
 
 enum {
-    CHUNK_BYTES = 4096
+    CHUNK_BYTES = 4096,
+    COPY_NAME_MAX = 110,  /* The documented limit for the name of the copy. */
+    STAGE_STEM_MAX = 40   /* The longest name that the staging directory keeps. */
 };
+
+/* The name in the private directory. It is short, because Windows permits only
+ * 259 characters in a path. */
+static const char staged_name[] = "copy.kicad_pcb";
 
 typedef struct {
     CpDirRef parent;
@@ -27,7 +34,7 @@ static bool fail_input(CpError *error, const char *reason, const char *message)
 static bool fail_io(CpError *error, const char *reason, const char *message)
 {
     cp_error_set(error, CP_STATUS_INTERNAL, "io_error", reason, message,
-        "Check the permissions and free space of the destination, then retry with a new file name.");
+        "Check the permissions, the free space and the length of the path, then retry with a new file name.");
     return false;
 }
 
@@ -49,20 +56,40 @@ static bool split_path(const char *path, Destination *dest)
                   && cp_path_join(dest->dest, dest->parent_path, dest->base));
 }
 
+/* The staging directory has the name of the copy, or for a long name its hash.
+ * Thus its path and the staged file are not much longer than the copy. */
+static bool name_stage(Destination *dest)
+{
+    char hash_text[32];
+    uint64_t hash = cp_board_hash_start();
+    size_t len = strlen(dest->base);
+    CpText text;
+    cp_text_init(&text, dest->stage_name, sizeof dest->stage_name);
+    if (len <= (size_t)STAGE_STEM_MAX) {
+        cp_text_add(&text, dest->base);
+    } else {
+        cp_hash_fnv1a_text(&hash, dest->base);
+        if (!cp_hash_format(hash_text, hash)) {
+            return false;
+        }
+        cp_text_add(&text, "copy-");
+        cp_text_add(&text, &hash_text[sizeof "fnv1a64:" - 1U]);
+    }
+    cp_text_add(&text, ".copperline-stage");
+    return (bool)(!text.failed && len <= (size_t)COPY_NAME_MAX
+                  && cp_path_join(dest->stage_path, dest->parent_path, dest->stage_name));
+}
+
 static bool prepare(const char *path, Destination *dest, CpError *error)
 {
-    CpText text;
+    char staged[CP_PATH_CAP];
     cp_platform_dir_init(&dest->parent);
     cp_platform_dir_init(&dest->stage);
     if (!split_path(path, dest)) {
         return fail_input(error, "invalid_destination",
             "The copy must name a new file in an existing directory.");
     }
-    cp_text_init(&text, dest->stage_name, sizeof dest->stage_name);
-    cp_text_add(&text, dest->base);
-    cp_text_add(&text, ".copperline-stage");
-    if (text.failed
-        || !cp_path_join(dest->stage_path, dest->parent_path, dest->stage_name)) {
+    if (!name_stage(dest) || !cp_path_join(staged, dest->stage_path, staged_name)) {
         return fail_input(error, "limit_exceeded",
             "The path of the copy is longer than the documented limit.");
     }
@@ -109,7 +136,7 @@ static bool write_stage(const Destination *dest, const CpBoardWorkspace *board,
                         CpError *error)
 {
     CpPlatformFile file = {-1, NULL, false, {0}};
-    if (cp_platform_file_create_at(&file, &dest->stage, dest->base) != CP_FILE_OK) {
+    if (cp_platform_file_create_at(&file, &dest->stage, staged_name) != CP_FILE_OK) {
         return fail_io(error, "write_failed", "The staged copy cannot be created.");
     }
     CpFileResult wrote = cp_platform_file_write(&file, board->data, board->len);
@@ -225,7 +252,7 @@ static bool publish(const Destination *dest, CpError *error)
     cp_test_stage_env_swap(dest->stage_path, "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH");
 #endif
     if (!cp_platform_dir_matches_at(&dest->parent, dest->stage_name, &dest->owned)
-        || !cp_path_join(staged, dest->stage_path, dest->base)
+        || !cp_path_join(staged, dest->stage_path, staged_name)
         || !cp_platform_rename(staged, dest->dest)) {
         return fail_io(error, "publish_failed",
             "The complete copy cannot be moved to its name.");
@@ -239,7 +266,7 @@ static bool fill_and_publish(const CpBoardCopyRequest *request, ChangeCursor cha
     if (!write_stage(dest, request->board, error)) {
         return false;
     }
-    if (!verify_copy(&dest->stage, dest->base, request->board)) {
+    if (!verify_copy(&dest->stage, staged_name, request->board)) {
         return fail_io(error, "verify_failed", "The staged copy is not equal to the board.");
     }
     if (!verify_source(request, changes)) {

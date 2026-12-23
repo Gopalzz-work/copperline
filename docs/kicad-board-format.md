@@ -208,7 +208,9 @@ A list without a name in a place where the format has none is an unknown item. A
 
 **Older formats.** Copperline does not convert a board. Copy the board, run `kicad-cli pcb upgrade --force <copy>` with the KiCad version in the error, and use the copy. Keep the original. The error names the newest version whose boards can be edited.
 
-**Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
+**Length of the path.** The name of a copy has at most 110 bytes and its path at most 1,022. Windows permits 259 characters, and Copperline needs up to 31 of them for its private directory beside the copy.
+
+**Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. The directory is `<name of the copy>.copperline-stage`, or `copy-<hash>.copperline-stage` if the name has more than 40 bytes. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
 
 **Read-only boards.** `writers` lists the tested generators. Copperline can inspect and copy a board from another generator or version if it has a supported format. The report has `"read_only": true` with the reason, and an edit is refused. KiCad writes only its major and minor version, for example `10.0`. The file cannot prove the exact KiCad patch or build that saved it.
 
