@@ -100,6 +100,7 @@ modes=(
   library-fp-table
   library-symbol
   library-footprint
+  board
 )
 : > "$out/replay.log"
 mode_json=""

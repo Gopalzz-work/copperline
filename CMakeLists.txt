@@ -40,6 +40,15 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/inspect.c
   engine/src/roundtrip.c
   engine/src/report.c
+  engine/src/board_format.c
+  engine/src/board_lex.c
+  engine/src/board_number.c
+  engine/src/board_read.c
+  engine/src/board_workspace.c
+  engine/src/board_edit.c
+  engine/src/board_copy.c
+  engine/src/board_report.c
+  engine/src/board_cli.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -81,6 +90,17 @@ copperline_load_build_profile("${COPPERLINE_KICAD_BUILDS_FILE}"
   "${COPPERLINE_GENERATED_PROFILE_HEADER}")
 target_include_directories(copperline_core PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Every profiles/kicad-*-board.json file adds one readable board format.
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineBoardFormat.cmake)
+set(COPPERLINE_BOARD_FORMATS_DIR "${CMAKE_CURRENT_LIST_DIR}/profiles" CACHE PATH
+  "Directory with the kicad-*-board.json board format data")
+copperline_load_board_formats("${COPPERLINE_BOARD_FORMATS_DIR}"
+  COPPERLINE_BOARD_FORMATS COPPERLINE_BOARD_FORMAT_FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/copperline_board_formats.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${COPPERLINE_BOARD_FORMAT_FILES})
+message(STATUS "KiCad board formats: ${COPPERLINE_BOARD_FORMATS}")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
   "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
@@ -217,6 +237,18 @@ if(BUILD_TESTING)
   target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-board-tests engine/tests/test_board.c)
+  add_executable(copperline-board-grammar engine/tests/test_board_grammar.c)
+  foreach(_cp_board_exe copperline-board-tests copperline-board-grammar)
+    target_link_libraries(${_cp_board_exe} PRIVATE copperline_core)
+    target_include_directories(${_cp_board_exe} PRIVATE engine/src)
+    set_target_properties(${_cp_board_exe} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  endforeach()
+  if(UNIX)
+    target_link_libraries(copperline-board-tests PRIVATE m)
+  endif()
 
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
@@ -387,6 +419,25 @@ if(BUILD_TESTING)
   set_tests_properties(unit_profile_data PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
+  add_test(NAME unit_board
+    COMMAND $<TARGET_FILE:copperline-board-tests>
+      "${CMAKE_SOURCE_DIR}/fixtures/boards" "${COPPERLINE_TEST_WORK}")
+  add_test(NAME unit_board_fixtures
+    COMMAND ${CMAKE_COMMAND}
+      "-DGRAMMAR_EXE=$<TARGET_FILE:copperline-board-grammar>"
+      "-DFORMATS_DIR=${COPPERLINE_BOARD_FORMATS_DIR}"
+      "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_board_fixtures.cmake")
+  add_test(NAME unit_board_format_data
+    COMMAND ${CMAKE_COMMAND}
+      "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineBoardFormat.cmake"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_board_format_data.cmake")
+  set_tests_properties(unit_board unit_board_fixtures unit_board_format_data PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 120
+    LABELS "production;unit;mandatory")
   add_test(NAME unit_coverage_gate
     COMMAND ${CMAKE_COMMAND}
       "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/coverage-gate.cmake"
@@ -459,6 +510,23 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_settings case_settings.cmake)
   copperline_add_installed_case(installed_roundtrip_synthetic case_roundtrip_synthetic.cmake)
   copperline_add_installed_case(installed_roundtrip_upgrade_synthetic case_roundtrip_upgrade_synthetic.cmake)
+  copperline_add_installed_case(installed_board_inspect case_board_inspect.cmake)
+  copperline_add_installed_case(installed_board_copy case_board_copy.cmake)
+  copperline_add_installed_case(installed_board_edit case_board_edit.cmake)
+  copperline_add_installed_case(installed_board_faults case_board_faults.cmake)
+  add_test(NAME installed_board_new_format
+    COMMAND ${CMAKE_COMMAND}
+      "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DC_COMPILER=${CMAKE_C_COMPILER}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_board_new_format.cmake")
+  set_tests_properties(installed_board_new_format PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 300
+    LABELS "production;installed;mandatory")
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()
@@ -493,5 +561,20 @@ if(BUILD_TESTING)
     set_tests_properties(installed_roundtrip_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_board_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_board_real_kicad.cmake")
+    set_tests_properties(installed_board_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 240
+      LABELS "production;installed;mandatory;real-kicad")
+    # KiCad programs share one lock file in the temporary directory. Two at the
+    # same time can write a warning that these tests do not accept.
+    set_tests_properties(installed_real_kicad installed_roundtrip_real_kicad
+      installed_board_real_kicad PROPERTIES RESOURCE_LOCK kicad_cli)
   endif()
 endif()

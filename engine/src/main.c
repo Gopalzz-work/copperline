@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "copperline/copperline.h"
+#include "board_cli.h"
 #include "inspect.h"
 #include "report.h"
 #include "roundtrip.h"
@@ -23,6 +24,8 @@ static bool write_usage(FILE *out)
     const char *usage =
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
+        "       copperline inspect <board.kicad_pcb>\n"
+        "       copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb> [--edit-track UUID --edit-width MM]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -289,6 +292,9 @@ int copperline_main(int argc, char **argv)
             return 1;
         }
         return 0;
+    }
+    if (cp_board_cli_accepts(argc, argv)) {
+        return cp_board_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);

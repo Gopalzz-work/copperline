@@ -16,6 +16,15 @@ install/bin/copperline inspect fixtures/inspect-mini --part R1
 
 The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. See the [inspection CLI reference](docs/inspect-cli.md) for the machine-readable result, budgets, trusted settings and the recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
+Both commands also accept a KiCad board file. They read the complete board without a loss, copy it, and can change the width of one track:
+
+```sh
+install/bin/copperline inspect board.kicad_pcb
+install/bin/copperline roundtrip board.kicad_pcb --copy new.kicad_pcb
+```
+
+The [board format reference](docs/kicad-board-format.md) gives the options, limits and the steps to add a KiCad version. A new board format needs a data file and test boards. It needs no C change, unless KiCad changes one of the [few names and rules in C](docs/kicad-board-format.md#names-and-rules-in-c).
+
 ## Run the local checks
 
 From the repository root:
@@ -49,7 +58,7 @@ Do not use the experimental branch as the production baseline.
 
 - [Design documents](docs/README.md) and [glossary](GLOSSARY.md)
 - [Manual Power of Ten, CERT C and MISRA-informed review](docs/manual-review-c11.md)
-- [Profiles](profiles/kicad-10-builds.json), [qualification fixtures](fixtures/qualification.json) and [coverage baseline](engine/coverage-baseline.json)
+- [Profiles](profiles/kicad-10-builds.json), [board format data](profiles/kicad-10-board.json), [qualification fixtures](fixtures/qualification.json) and [coverage baseline](engine/coverage-baseline.json)
 - [Prototype overview layout](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/OVERVIEW.md) and [component placement](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/COMPONENTS.md)
 - [Phase 1 on GitHub](https://github.com/Gopalzz-work/copperline/issues/1) and [session handoff](docs/HANDOFF.md)
 - [Changelog](CHANGELOG.md) and [license](LICENSE)
