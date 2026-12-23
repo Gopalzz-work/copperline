@@ -227,6 +227,11 @@ static void test_pin_in_body(TestState *state)
         const char *pin;
         CpSchemBox body;
     } cases[] = {
+        {"-3 1 0) (hide no", {-3, -5, 5, 5}}, {"-4 1", {-5, -5, 5, 5}},
+        {"-4 1 0) (hide yes", {-5, -5, 5, 5}},
+        {"-4 1 0) (hide", {-5, -5, 5, 5}},
+        {"-4 1 0))(pin passive line (at 0 1 0", {-4, -5, 5, 5}},
+        {"0 1 0))(pin passive line (at -4 1 0", {-4, -5, 5, 5}},
         {"-4 1 0", {-4, -5, 5, 5}}, {"4 1 180", {-5, -5, 4, 5}},
         {"1 -4 90", {-5, -5, 5, 4}}, {"1 4 270", {-5, -4, 5, 5}},
         {"-2 1 0", {-5, -5, 5, 5}}, {"-5 1 0", {-5, -5, 5, 5}},
@@ -258,6 +263,9 @@ static void test_pin_in_body(TestState *state)
     static const char *const bad[] = {
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 x 0))))",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 1 up))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 (a)))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 1 (a)))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (hide",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1"};
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check_cond(state, !cp_symbol_bodies(bad[i], strlen(bad[i]), &part),

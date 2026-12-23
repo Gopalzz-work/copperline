@@ -1,3 +1,4 @@
+#include "requirements_internal.h"
 #include "schem_symbol.h"
 #include "sexpr_walk.h"
 #include "text.h"
@@ -7,11 +8,13 @@
 
 /* A graphic can be higher than the end of a pin by this length, for example the
  * arrows of the light of a LED. */
-enum { BODY_STEPS = 1048576, OVERHANG = 2540000, DEGREE = 1000000 };
+enum { BODY_STEPS = 1048576, OVERHANG = 2540000, DEGREE = 1000000,
+       NO_ANGLE = -1 };
 
 typedef struct {
     CpSexprReader reader;
     CpSchemPart *part;
+    CpSchemBox whole[CP_CIRCUIT_MAX_UNITS + 1];
     unsigned unit;
     bool ends;
     CpSchemBox *box;
@@ -88,35 +91,43 @@ static CpKlibStatus take_graphic(Body *b)
     return status;
 }
 
-/* The end of the pin is inside the area. A wire comes to it from the outside, so
- * the area stops there. */
-static void cut(CpSchemBox *box, const CpSchemBox *whole, int64_t angle,
-                int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    const int64_t reach = (int64_t)OVERHANG;
-    if (angle == 0 && x - whole->left <= reach) {
-        box->left = x > box->left ? x : box->left;
-    } else if (angle == 180 * (int64_t)DEGREE && whole->right - x <= reach) {
-        box->right = x < box->right ? x : box->right;
-    } else if (angle == 90 * (int64_t)DEGREE && whole->bottom - y <= reach) {
-        box->bottom = y < box->bottom ? y : box->bottom;
-    } else if (angle == 270 * (int64_t)DEGREE && y - whole->top <= reach) {
-        box->top = y > box->top ? y : box->top;
-    } else {
-        return;
-    }
-}
-
 static int64_t least(int64_t a, int64_t b) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return a < b ? a : b;
 }
 
+static int64_t most(int64_t a, int64_t b) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return a > b ? a : b;
+}
+
+/* The end of the pin is inside the area. A wire comes to it from the outside, so
+ * the area stops there. whole is the area before all cuts. */
+static void cut(CpSchemBox *box, const CpSchemBox *whole, int64_t angle,
+                int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const int64_t reach = (int64_t)OVERHANG;
+    if (box->left > box->right) {
+        return;
+    }
+    if (angle == 0 && x - whole->left <= reach) {
+        box->left = least(most(x, box->left), box->right);
+    } else if (angle == 180 * (int64_t)DEGREE && whole->right - x <= reach) {
+        box->right = most(least(x, box->right), box->left);
+    } else if (angle == 90 * (int64_t)DEGREE && whole->bottom - y <= reach) {
+        box->bottom = most(least(y, box->bottom), box->top);
+    } else if (angle == 270 * (int64_t)DEGREE && y - whole->top <= reach) {
+        box->top = least(most(y, box->top), box->bottom);
+    } else {
+        return;
+    }
+}
+
 /* The pin with its end at the point of b, for one unit. */
 static void cut_unit(Body *b, unsigned unit, int64_t angle) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    CpSchemBox *common = &b->part->bodies[0];
-    CpSchemBox *own = &b->part->bodies[unit];
+    const CpSchemBox *own = &b->whole[unit];
+    const CpSchemBox *common = &b->whole[0];
     CpSchemBox whole = common->left > common->right ? *own : *common;
     if (whole.left > whole.right) {
         return;
@@ -124,37 +135,71 @@ static void cut_unit(Body *b, unsigned unit, int64_t angle) // NOLINT(bugprone-e
     if (own->left <= own->right) {
         whole.left = least(whole.left, own->left);
         whole.top = least(whole.top, own->top);
-        whole.right = -least(-whole.right, -own->right);
-        whole.bottom = -least(-whole.bottom, -own->bottom);
+        whole.right = most(whole.right, own->right);
+        whole.bottom = most(whole.bottom, own->bottom);
     }
     if (b->x > whole.left && b->x < whole.right && -b->y > whole.top
         && -b->y < whole.bottom) {
-        cut(common, &whole, angle, b->x, -b->y);
-        cut(own, &whole, angle, b->x, -b->y);
+        cut(&b->part->bodies[0], &whole, angle, b->x, -b->y);
+        cut(&b->part->bodies[unit], &whole, angle, b->x, -b->y);
     }
 }
 
-/* The reader is after the word pin. A pin of unit 0 belongs to all units. */
+/* The point and the angle of a pin. Without an angle, the group is closed. */
+static CpKlibStatus take_end(Body *b, int64_t *angle)
+{
+    CpSexprToken token;
+    CpKlibStatus status = cp_walk_point(&b->reader, &b->x, &b->y);
+    if (status == CP_KLIB_OK) {
+        status = cp_walk_next(&b->reader, &token);
+    }
+    if (status != CP_KLIB_OK || token.kind == CP_SEXPR_TOKEN_CLOSE) {
+        return status;
+    }
+    if (token.kind != CP_SEXPR_TOKEN_ATOM
+        || !cp_json_number_micro(&b->reader.text[token.start], token.len,
+                                 angle)) {
+        return CP_KLIB_MALFORMED;
+    }
+    return cp_walk_skip(&b->reader, b->reader.depth);
+}
+
+/* The word after hide is yes, or there is no word. */
+static CpKlibStatus take_hide(Body *b, bool *hidden)
+{
+    CpSexprToken token;
+    CpKlibStatus status = cp_walk_next(&b->reader, &token);
+    if (status != CP_KLIB_OK || token.kind == CP_SEXPR_TOKEN_CLOSE) {
+        *hidden = true;
+        return status;
+    }
+    *hidden = cp_sexpr_token_is(&b->reader, &token, "yes");
+    return cp_walk_skip(&b->reader, b->reader.depth);
+}
+
+/* The reader is after the word pin. A pin of unit 0 belongs to all units. No
+ * wire comes to a hidden pin inside the body, so this pin does not cut it. */
 static CpKlibStatus take_pin(Body *b)
 {
-    char word[CP_WALK_WORD_CAP];
-    const unsigned depth = b->reader.depth;
     const unsigned last = b->unit == 0U ? (unsigned)CP_CIRCUIT_MAX_UNITS
                                         : b->unit;
-    int64_t angle = 0;
-    CpKlibStatus status = cp_walk_child(&b->reader, word);
-    if (status == CP_KLIB_OK && cp_text_is(word, "at")) {
-        status = cp_walk_point(&b->reader, &b->x, &b->y);
-        status = status == CP_KLIB_OK ? cp_walk_length(&b->reader, &angle)
-                                      : status;
-        for (unsigned i = b->unit; status == CP_KLIB_OK && i <= last; ++i) {
-            cut_unit(b, i, angle);
+    int64_t angle = NO_ANGLE;
+    bool hidden = false;
+    CpKlibStatus status = CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)BODY_STEPS && status == CP_KLIB_OK; ++i) {
+        char word[CP_WALK_WORD_CAP];
+        status = cp_walk_child(&b->reader, word);
+        if (status != CP_KLIB_OK) {
+            break;
         }
+        status = cp_text_is(word, "at") ? take_end(b, &angle)
+            : cp_text_is(word, "hide") ? take_hide(b, &hidden)
+            : cp_walk_skip(&b->reader, b->reader.depth);
     }
-    if (status == CP_KLIB_END) {
-        return CP_KLIB_OK;
+    for (unsigned i = b->unit; !hidden && angle >= 0 && i <= last; ++i) {
+        cut_unit(b, i, angle);
     }
-    return status == CP_KLIB_OK ? cp_walk_skip(&b->reader, depth) : status;
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
 /* The unit and the style are the two last numbers of the name: NAME_2_1. */
@@ -248,6 +293,11 @@ bool cp_symbol_bodies(const char *text, size_t length, CpSchemPart *part)
     Body b;
     cp_zero_bytes(&b, sizeof b);
     b.part = part;
-    return (bool)(take_symbol(&b, text, length, false)
-                  && take_symbol(&b, text, length, true));
+    if (!take_symbol(&b, text, length, false)) {
+        return false;
+    }
+    for (size_t i = 0U; i <= (size_t)CP_CIRCUIT_MAX_UNITS; ++i) {
+        b.whole[i] = part->bodies[i];
+    }
+    return take_symbol(&b, text, length, true);
 }
