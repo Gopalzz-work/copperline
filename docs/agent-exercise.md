@@ -56,7 +56,7 @@ In run 1 the reason of the request named the pads of `D2` as beneath the crystal
 | Each view repeated the outline of the complete board | A crop has only the outline near its area |
 | A view of the top layer listed and named parts of the bottom side | These parts are in one list and have no name on the picture |
 | The text did not say if the copper of a zone is at a place | The text gives the covered part of the area, and a table with 4 x 4 cells for a selected area |
-| The guide did not say how to look beneath a part | It has the steps |
+| The guide did not say how to look beneath a part | It has one sentence about it, and [Board pictures](board-pictures.md#what-is-beneath-a-part) has the steps. Runs 3 and 4 had a longer text with an example, but the guide must stay below two pages. |
 
 ## Open points
 
@@ -69,5 +69,5 @@ In run 1 the reason of the request named the pads of `D2` as beneath the crystal
 - The agents had other tools, and the instructions did not permit them. The records of all four runs were read, and only run 3 has a deviation.
 - All agents were of the same type. Another type of agent can have other problems.
 - The example of a request in the guide is similar to question 4, so it helps with the choice of `waive`.
-- In runs 3 and 4 the guide had an example area that is near the crystal of this board. The agents used the exact box from a reply. The example is different now.
+- In runs 3 and 4 the guide had an example area that is near the crystal of this board. The agents used the exact box from a reply. The guide has no such example now.
 - One board and one task are no proof for other tasks.

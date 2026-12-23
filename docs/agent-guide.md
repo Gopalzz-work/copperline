@@ -50,15 +50,7 @@ copperline review board.kicad_pcb
 
 ## Pictures
 
-Ask for a small area: one part, one net, or up to 16 `objects` of a finding. The text has the same facts as the picture, so you can work without the picture. On a picture of a full board, not each name has a place. The text says how many names are missing.
-
-To find what is beneath a part, take the `box` of the part from the first view. Then call `view_board` with this `area` and only the layer of the other side:
-
-```json
-{"name": "view_board", "arguments": {"board": "board.kicad_pcb", "area": "100,80,10,10", "layers": "F.Cu"}}
-```
-
-`area` is left, top, width and height. The box of a turned part is larger than the part, so compare the positions with its pins. `covers of this area` says how much copper of a zone is there, and the 4 x 4 cells say where. The smallest area has sides of 0.5 mm.
+Ask for one part, one net, an area, or up to 16 `objects` of a finding. The text has the facts of the picture. For what is beneath a part, ask for its `box` as `area` (left, top, width, height) on the `layers` of the other side. A turned part is smaller than its box.
 
 ## Long work
 
