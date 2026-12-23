@@ -2543,6 +2543,10 @@ static int run_path_boundary_tests(void)
                                                         sizeof env_out)
                                        == CP_ENV_ABSENT && env_out[0] == '\0',
                                    label, "empty env differed");
+            failures += check_bool(cp_platform_env_exists(env_name)
+                                       && !cp_platform_env_exists("COPPERLINE_NO_ENV")
+                                       && !cp_platform_env_exists(NULL),
+                                   label, "existing env differed");
         }
         if (failures == 0 && setenv(env_name, "value", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
             failures += fail_text(label, "environment set failed");

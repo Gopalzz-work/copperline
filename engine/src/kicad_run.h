@@ -18,7 +18,8 @@
 enum {
     CP_KICAD_TEMP_COUNT = 3,
     CP_KICAD_ENV_COUNT = 9,
-    CP_KICAD_CONFIG_BYTES = 65536
+    CP_KICAD_CONFIG_BYTES = 65536,
+    CP_KICAD_BOARD_TIMES = 30
 };
 
 typedef struct {
@@ -64,6 +65,8 @@ bool cp_kicad_path(const CpKicadRun *run, const char *name,
 bool cp_kicad_use(CpKicadRun *run, const CpContext *context, CpError *error);
 /* Note one symbol identifier. Power symbols are not parts of the project. */
 void cp_kicad_use_symbol(CpKicadRun *run, const char *id);
+/* Note the library of one footprint. */
+void cp_kicad_use_footprint(CpKicadRun *run, const char *id);
 /* Write the configuration and set the environment for KiCad. */
 bool cp_kicad_configure(CpKicadRun *run, CpError *error);
 
@@ -74,6 +77,12 @@ bool cp_kicad_netlist(CpKicadRun *run, const char *schematic, const char *name,
                       char *text, size_t cap, size_t *length, CpError *error);
 bool cp_kicad_rules(CpKicadRun *run, const char *schematic, const char *name,
                     char *text, size_t cap, size_t *length, CpError *error);
+/* The design rules check of a board with the comparison with its schematic. With
+ * refill, KiCad fills the zones first and saves the board. This run gets
+ * CP_KICAD_BOARD_TIMES times the time limit of the other ones. */
+bool cp_kicad_board_rules(CpKicadRun *run, const char *board, const char *name,
+                          bool refill, char *text, size_t cap, size_t *length,
+                          CpError *error);
 /* Draw each sheet to a new directory. */
 bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name,
                    CpError *error);

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "sink.h"
 #include "status.h"
 
@@ -51,7 +52,27 @@ typedef struct {
      * its webs, in nanometres. They are 0 if the board has none. */
     int64_t mask_expansion;
     int64_t mask_web;
+    /* Texts whose value KiCad takes from the place of the board file or from the
+     * selected design variant, and the
+     * dimensions with the decimal separator or the unit of the user. */
+    size_t place_texts;
+    /* Visible texts in a font of the computer, on a layer that KiCad checks. The
+     * language and the fonts of the computer change the shape of such a text. */
+    size_t font_texts;
+    /* Footprints with a visible field that can have another value in a design
+     * variant, and the texts with a variable that can show such a field. */
+    size_t variant_texts;
 } CpProofCopyFacts;
+
+/* True if a text can use the git revision, the path of its board file, the name of
+ * the design variant, a time or a random number, such as "${VCSHASH}" and "@{vcsbranch()}". A name that is made of parts, such as
+ * "${VCS${X}}", counts too, because its value is not known here. */
+bool cp_proof_place_text(const char *text, size_t len);
+
+/* False if a word before the quoted text says that KiCad does not draw it: the
+ * path of a 3D model, the directory for plots and the name of a group. start is
+ * the place after the first quote. */
+bool cp_proof_is_text(const char *text, size_t start);
 
 /* The board and its rules must not use a name of the canary. */
 bool cp_proof_names_free(const char *text, size_t len, CpError *error);

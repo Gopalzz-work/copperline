@@ -685,6 +685,16 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     return out[0] != '\0' ? CP_ENV_OK : CP_ENV_ABSENT;
 }
 
+bool cp_platform_env_exists(const char *key)
+{
+    return (bool)(key != NULL && GetEnvironmentVariableA(key, NULL, 0U) != 0U);
+}
+
+const char *cp_platform_utf8_locale(void)
+{
+    return "C.UTF-8";
+}
+
 bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return (bool)(key != NULL && key[0] != '\0'

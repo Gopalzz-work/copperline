@@ -7,7 +7,9 @@
 #include "../src/board_drc.h"
 #include "../src/board_proof.h"
 #include "../src/board_proof_copy.h"
+#include "../src/board_proof_env.h"
 #include "../src/board_rules.h"
+#include "../src/platform/platform.h"
 #include "../src/text.h"
 
 enum { TEXT_CAP = 1048576, OUT_CAP = 4194304, MUTATIONS = 20000 };
@@ -1547,7 +1549,7 @@ static void test_not_examined(void)
         " (zone (keepout (footprints allowed)))");
     static const char *const courtyards[] = {"courtyards_overlap", "pth_inside_courtyard",
                                              "npth_inside_courtyard"};
-    CpProofCopyFacts found;
+    CpProofCopyFacts found = {0};
     check(cp_proof_scan(pads, sizeof pads - 1U, &found, &error), "scan");
     check_count(found.pad_stacks, 1U, "plated pads with a pad stack");
     check_count(found.slots, 2U, "slots");
@@ -1622,7 +1624,7 @@ static void test_open_holes(void)
          " (layer \"Inner\" (size 1.4)) (layer \"B.Cu\" (size 1.8))))", false},
         {"(via (at 1 1) (size 0.6) (drill 0.3)) (gr_text \"a\" (size 9 9))", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
-        CpProofCopyFacts found;
+        CpProofCopyFacts found = {0};
         const int len = snprintf(scratch, sizeof scratch, "(kicad_pcb %s)", cases[i].object);
         check(len > 0 && cp_proof_scan(scratch, (size_t)len, &found, &error), "scan");
         check(found.open_holes == (cases[i].open ? 1U : 0U), cases[i].object);
@@ -1677,7 +1679,7 @@ static void test_left_out(void)
 #undef PLAIN
 #undef VIA
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
-        CpProofCopyFacts found;
+        CpProofCopyFacts found = {0};
         const int len = snprintf(scratch, sizeof scratch, "(kicad_pcb %s)", cases[i].objects);
         check(len > 0 && cp_proof_scan(scratch, (size_t)len, &found, &error), "scan");
         check(found.open_holes == cases[i].open && found.hidden_rings == cases[i].rings
@@ -1693,7 +1695,7 @@ static void test_areas(void)
         " (vias not_allowed) (pads allowed) (footprints allowed)))"
         " (footprint \"f\" (zone (keepout (vias allowed) (pads not_allowed)))"
         " (zone (keepout (vias allowed) (pads not_allowed)))))";
-    CpProofCopyFacts found;
+    CpProofCopyFacts found = {0};
     check(cp_proof_scan(text, sizeof text - 1U, &found, &error), "scan");
     check_count(found.via_areas, 1U, "areas for vias");
     check_count(found.pad_areas, 2U, "areas for pads");
@@ -1747,7 +1749,7 @@ static void test_other_layers(void)
     static const char text[] = "(kicad_pcb (zone (net \"\") (uuid \"1\")"
         " (filled_polygon (layer \"F.SilkS\") (pts (xy 1 1)))"
         " (filled_polygon (layer \"B.Cu\") (pts (xy 2 2)))))";
-    CpProofCopyFacts found;
+    CpProofCopyFacts found = {0};
     CpSink sink;
     check(cp_proof_scan(text, sizeof text - 1U, &found, &error), "scan");
     check_count(found.fills, 1U, "filled areas on copper");
@@ -2068,7 +2070,7 @@ static void test_copies(void)
     check_count(copy.fills, 3U, "filled areas");
     check_count(copy.other_fills, 1U, "filled areas of a footprint");
     check_count(copy.plain_holes + copy.plated_holes, 0U, "a pad without a type");
-    CpProofCopyFacts holes;
+    CpProofCopyFacts holes = {0};
     static const char hole[] = BOARD("(footprint \"f\" (pad \"\" np_thru_hole circle"
         " (at 0 0)) (pad \"np_thru_hole\" thru_hole circle) (pad))");
     check(cp_proof_scan(hole, sizeof hole - 1U, &holes, &error), "scan holes");
@@ -2221,7 +2223,7 @@ static void test_project(void)
         "\"net_settings\":{\"m\":{},\"classes\":[{\"name\":\"Default\","
         "\"clearance\":0.2,\"diff_pair_gap\":0.2,\"c\":[1]},{\"clearance\":%s}]},"
         "\"z\":null}";
-    CpProofProject got;
+    CpProofProject got = {0};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const int len = snprintf(scratch, sizeof scratch, form, cases[i].minimum,
                                  cases[i].clearance);
@@ -2265,7 +2267,7 @@ static void test_tuning_profile(void)
                  {"\"50 Ohm\"", true, "0", false}, {"\"90 Ohm\"", true, "1", true},
                  {"\"" X64 X64 X64 "\"", true, "1", true},
                  {"\"90 Ohm\"", true, "10", true}, {"\"90 Ohm\"", true, "[1]", false}};
-    CpProofProject got;
+    CpProofProject got = {0};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const int len = snprintf(scratch, sizeof scratch, "{\"net_settings\":"
             "{\"classes\":[{\"tuning_profile\":%s},{\"tuning_profile\":\"\"}]},"
@@ -2364,6 +2366,387 @@ static void test_catalog(void)
     check(cp_drc_check_at(cp_drc_check_count()) == NULL, "no such check");
 }
 
+/* A text with the git revision or the path of the board file. */
+static void test_place_text(void)
+{
+    static const struct {
+        const char *text;
+        bool place;
+    } cases[] = {
+        {"${VCSHASH}", true}, {"R ${VCSSHORTHASH}", true}, {"@{vcsbranch()}", true},
+        {"@{ upper ( vcsidentifier ( 8 ) ) }", true}, {"${FILEPATH}", true},
+        {"${CURRENT_TIME_HH_MM_SS}", true}, {"${VARIANT}", true},
+        {"${VARIANT_DESC}", true}, {"${R2:VARIANT}", true}, {"@{upper(\\\"${VARIANT}\\\")}", true},
+        {"@{now()}", true}, {"@{random()}", true}, {"${PCB_VARIANT}", false},
+        {"${VARIANT_CODE}", false}, {"VARIANT now() random()", false}, {"${snow}", false},
+        {"${VCS${X}}", true}, {"${${X}}", true}, {"${A@{1}}", true},
+        {"@{\\\"${A\\\" + \\\"B}\\\"}", true},
+        {"", false}, {"VCSHASH vcs FILEPATH", false}, {"${REFERENCE}", false},
+        {"${R1:VALUE} VCS", false}, {"${R1:VCSHASH}", true},
+        {"${A}${B}", false}, {"@{1 + 2} ${A}", false}, {"$", false}, {"${", false},
+        {"$5 {VCS}", false}, {"${CURRENT_DATE", false}, {"@", false}};
+    char text[256];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        (void)snprintf(text, sizeof text, BOARD("(gr_text \"a \\\" b\") (gr_text \"%s\")"),
+                       cases[i].text);
+        check(cp_proof_scan(text, strlen(text), &copy, &error)
+              && copy.place_texts == (cases[i].place ? 1U : 0U), cases[i].text);
+        judge_needs();
+        check((problem(CP_PROOF_PLACE_TEXT, NULL) != NULL) == cases[i].place,
+              cases[i].text);
+        const int len = snprintf(scratch, sizeof scratch,
+            "{\"text_variables\":{\"N\":1,\"V\":\"%s\",\"W\":\"\"}}", cases[i].text);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error)
+              && project.place_text == cases[i].place, cases[i].text);
+    }
+    static const char number[] = "{\"text_variables\":{\"V\":\"\\u0024{VCSHASH}\"}}";
+    check(cp_proof_project_read(number, sizeof number - 1U, &work.pull, &project,
+                                &error) && project.place_text, "a character as a number");
+    static const char list[] = "{\"text_variables\":[\"${VCSHASH}\"]}";
+    check(cp_proof_project_read(list, sizeof list - 1U, &work.pull, &project,
+                                &error) && !project.place_text, "no variables");
+}
+
+/* A font of the computer can give a text another shape on another computer. */
+static void test_font(void)
+{
+#define FONT "(effects (font (face \"Arial\") (size 1 1)))"
+    static const struct {
+        const char *text;
+        size_t count;
+    } cases[] = {
+        {"(gr_text \"a\" (at 1 1) (layer \"F.Cu\") " FONT ")", 1U},
+        {"(gr_text \"a\" (layer \"B.SilkS\" knockout) " FONT ")", 1U},
+        {"(gr_text \"a\" (layer \"Edge.Cuts\") " FONT ") (gr_text_box \"b\" (layer \"F.Mask\") "
+         FONT ")", 2U},
+        {"(footprint \"a:b\" (layer \"F.Cu\") (property \"R\" \"R1\" (layer \"F.SilkS\") "
+         FONT "))", 1U},
+        {"(footprint \"a:b\" (layer \"F.Cu\") (property \"R\" \"R1\" (layer \"F.SilkS\") "
+         "(hide yes) " FONT ") (fp_text user \"b\" (layer \"F.CrtYd\") " FONT "))", 1U},
+        {"(gr_text \"a\" (layer \"F.Fab\") " FONT ") (gr_text \"a\" (layer \"User.1\") "
+         FONT ")", 0U},
+        {"(gr_text \"a\" (layer \"Dwgs.User\") " FONT ") (gr_text \"a\" (layer \"Eco1.User\") "
+         FONT ")", 0U},
+        {"(gr_text \"(face \\\"\" (layer \"F.Cu\") (effects (font (size 1 1))))", 0U}};
+#undef FONT
+    char text[512];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        (void)snprintf(text, sizeof text, BOARD("%s"), cases[i].text);
+        check(cp_proof_scan(text, strlen(text), &copy, &error)
+              && copy.font_texts == cases[i].count, cases[i].text);
+        judge_needs();
+        const CpProofProblem *found = problem(CP_PROOF_FONT_TEXT, "a.kicad_pcb");
+        check((found != NULL) == (cases[i].count > 0U)
+              && (found == NULL || (found->count == cases[i].count
+                                    && found->verdict == CP_PROOF_NOT_CHECKED)),
+              cases[i].text);
+    }
+}
+
+/* KiCad examines the default design variant only. */
+static void test_variant(void)
+{
+#define FONT "(effects (font (size 1 1)))"
+#define PART(name, layer, variant) "(footprint \"a:b\" (layer \"F.Cu\") (property \"" name \
+    "\" \"10k\" (layer \"" layer "\") " FONT ") " variant ")"
+#define DNP "(variant (name \"B\") (dnp yes))"
+#define VALUE "(variant (name \"B\") (field (name \"Value\") (value \"100k\")))"
+#define NAME "(variant (name \"B\") (field (name \"Reference\") (value \"R102\")))"
+#define PLAIN PART("Reference", "F.SilkS", VALUE)
+    static const struct {
+        const char *text;
+        size_t count;
+    } cases[] = {
+        {PART("Value", "F.SilkS", VALUE), 1U},
+        {PART("Value", "F.SilkS", VALUE VALUE) PART("MPN", "F.Cu", VALUE), 2U},
+        {PART("Value", "F.SilkS", DNP), 0U}, {PART("Value", "F.Fab", VALUE), 0U},
+        {PART("Value", "F.SilkS\") (hide yes) (id \"1", VALUE), 0U}, {PLAIN, 0U},
+        {PART("Value", "F.SilkS", "") PLAIN, 0U},
+        /* The dialog of KiCad can also change the reference in a variant. */
+        {PART("Reference", "F.SilkS", NAME), 1U}, {PART("Reference", "F.Fab", NAME), 0U},
+        {PART("Value", "F.SilkS", NAME), 0U}, {PART("Value", "F.SilkS", NAME VALUE), 1U},
+        {PART("Value", "F.Fab", NAME) "(fp_text user \"${REFERENCE}\" (layer \"F.Cu\") " FONT
+         ") (gr_text \"${T}\" (layer \"F.Cu\") " FONT ")", 2U},
+        {PLAIN "(gr_text \"${REFERENCE} ${VALUE}\" (layer \"F.Cu\") " FONT ")", 1U},
+        /* A text can show the field of each footprint. */
+        {PLAIN "(gr_text \"${R2:VALUE}\" (layer \"F.Cu\") " FONT ")", 1U},
+        {"(gr_text \"@{upper(\\\"a\\\")}\" (layer \"F.Cu\") " FONT ")" PLAIN, 1U},
+        {PLAIN "(gr_text_box \"${T}\" (layer \"F.Cu\") " FONT ") (table (cells (table_cell "
+         "\"${T}\" (layer \"F.Cu\") " FONT ")))", 2U},
+        {PLAIN "(barcode (at 0 0) (layer \"F.Cu\") (text \"${T}\") (text_height 1))", 1U},
+        {PLAIN "(gr_text \"${T}\" (layer \"F.Fab\") " FONT ")", 0U},
+        {PLAIN "(group \"${T}\") (gr_text \"${REFERENCE}\" (layer \"F.Cu\") " FONT ")"
+         "(gr_text \"$5 {T}\" (layer \"F.Cu\") " FONT ")", 0U},
+        {PART("Value", "F.Cu", DNP) "(gr_text \"${R2:VALUE}\" (layer \"F.Cu\") " FONT ")", 0U}};
+#undef PLAIN
+#undef NAME
+#undef VALUE
+#undef DNP
+#undef PART
+#undef FONT
+    char text[1024];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        (void)snprintf(text, sizeof text, BOARD("%s"), cases[i].text);
+        check(cp_proof_scan(text, strlen(text), &copy, &error)
+              && copy.variant_texts == cases[i].count, cases[i].text);
+        judge_needs();
+        const CpProofProblem *found = problem(CP_PROOF_VARIANT_TEXT, "a.kicad_pcb");
+        check((found != NULL) == (cases[i].count > 0U)
+              && (found == NULL || (found->count == cases[i].count
+                                    && found->verdict == CP_PROOF_NOT_CHECKED)),
+              cases[i].text);
+    }
+}
+
+/* The settings of the user select the decimal separator and the unit of a
+ * dimension. */
+static void test_dimension(void)
+{
+#define DIMENSION(layer, units, value) "(dimension (type aligned) (layer \"" layer \
+    "\") (pts (xy 1.5 2)) (format (prefix \"\") (suffix \"\") " units " (precision 2) " \
+    value ") (gr_text \"15.00\" (at 1.5 1.5) (layer \"" layer "\")))"
+#define WRITTEN "(override_value \"15.0\")"
+    static const struct {
+        const char *text;
+        size_t count;
+    } cases[] = {
+        {DIMENSION("F.Cu", "(units 2) (units_format 1)", ""), 1U},
+        {DIMENSION("F.Cu", "(units 3) (units_format 0)", "")
+         DIMENSION("Edge.Cuts", "(units 3) (units_format 1)", ""), 2U},
+        {DIMENSION("Dwgs.User", "(units 3) (units_format 1)", ""), 0U},
+        /* A written value still has the unit of the user. */
+        {DIMENSION("F.Cu", "(units 3) (units_format 1)", WRITTEN), 1U},
+        {DIMENSION("F.Cu", "(units 3) (units_format 0)", WRITTEN), 0U},
+        {DIMENSION("F.Cu", "(units 2) (units_format 1)", WRITTEN), 0U},
+        {DIMENSION("F.Cu", "(units 3) (units_format 1)", WRITTEN)
+         DIMENSION("F.Cu", "(units 2) (units_format 1)", WRITTEN), 1U},
+        {DIMENSION("F.Cu", "(units 2) (units_format 1)", WRITTEN)
+         "(gr_text \"1.5\" (layer \"F.Cu\"))", 0U},
+        /* A center mark has no text. */
+        {"(dimension (type center) (layer \"F.Cu\") (pts (xy 1 2)))"
+         "(gr_text \"1.5\" (layer \"F.Cu\"))", 0U}};
+#undef WRITTEN
+#undef DIMENSION
+    char text[1024];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        (void)snprintf(text, sizeof text, BOARD("%s"), cases[i].text);
+        check(cp_proof_scan(text, strlen(text), &copy, &error)
+              && copy.place_texts == cases[i].count, cases[i].text);
+    }
+}
+
+/* The texts of the board and the text variables of the project, and the variable
+ * in the problem or NULL. count is the number of such variables. */
+static void check_environment(const char *text, const char *variables,
+                              const char *name, size_t count)
+{
+    static CpProofVariables names;
+    reset();
+    clean(&saved);
+    int len = snprintf(scratch, sizeof scratch, BOARD("%s"), text);
+    if (len <= 0 || (size_t)len >= sizeof scratch) {
+        check(false, text);
+        return;
+    }
+    cp_proof_variables_board(&names, scratch, (size_t)len);
+    len = snprintf(scratch, sizeof scratch,
+                   "{\"a\":[\"${CP_A}\"],\"text_variables\":{%s}}", variables);
+    check(len > 0 && cp_proof_variables_project(&names, scratch, (size_t)len,
+                                                &work.pull, &error), text);
+    judge_needs();
+    input.variables = &names;
+    cp_proof_judge(&input, &result);
+    const CpProofProblem *found = problem(CP_PROOF_ENVIRONMENT_VARIABLE, name);
+    check((found != NULL) == (name != NULL)
+          && (found == NULL || (found->count == count
+                                && found->verdict == CP_PROOF_NOT_CHECKED))
+          && (problem(CP_PROOF_ENVIRONMENT_VARIABLE, NULL) != NULL) == (name != NULL),
+          text);
+    for (int cut = 0; cut < len; ++cut) {
+        check(!cp_proof_variables_project(&names, scratch, (size_t)cut, &work.pull,
+                                          &error), "a cut project");
+    }
+}
+
+/* KiCad gives no finding for a text variable that only the environment has. */
+static void test_environment(void)
+{
+    static const struct {
+        const char *text;
+        const char *variables;
+        const char *name;
+        size_t count;
+    } cases[] = {
+        {"(gr_text \"T ${CP_A}\")", "", "CP_A", 1U},
+        {"(gr_text \"${CP_A}${CP_EMPTY}${CP_A}\")", "\"CP_NONE\":\"1\"", "CP_A", 2U},
+        {"(gr_text \"${CP_A} ${CP_EMPTY}\")", "\"CP_A\":\"1\"", "CP_EMPTY", 1U},
+        {"(gr_text \"a \\\" ${CP_A}\")", "\"b\":{\"CP_A\":\"1\"}", "CP_A", 1U},
+        {"(gr_text \"${B}\")", "\"B\":\"${CP_A}\"", "CP_A", 1U},
+        {"(gr_text \"${B}\")", "\"B\":\"${CP_A}\",\"CP_A\":\"\"", NULL, 0U},
+        {"(gr_text \"${CP_A}\")", "\"CP_A\":\"${CP_A}\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A}\")", "\"CP_A\":\"T ${CP_A} C\",\"CP_A\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A}\")", "\"CP_A\":\"${B}\",\"B\":\"${CP_A}\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A}\")", "\"CP_A\":\"@{1}\"", "CP_A", 1U},
+        /* The text stays as it is after a backslash. */
+        {"(gr_text \"\\\\${CP_A}\")", "\"CP_A\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${B}\")", "\"B\":\"\\\\${CP_A}\",\"CP_A\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A {x}}\")", "\"CP_A {x\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A}\")", "\"CP_A\":1", "CP_A", 1U},
+        {"(gr_text \"${CP_NONE} ${} $CP_A {CP_A} ${ CP_A} ${CP_AB} ${\")", "", NULL, 0U},
+        /* The first word is sufficient for KiCad. */
+        {"(gr_text \"${CP_A C}\")", "", "CP_A C", 1U},
+        {"(gr_text \"${CP_A }\")", "\"CP_A\":\"1\"", "CP_A ", 1U},
+        {"(gr_text \"${CP_A.x} ${CP_A-1}\")", "", "CP_A.x", 2U},
+        {"(gr_text \"${CP_A \xC2\xB5}\")", "", "CP_A \xC2\xB5", 1U},
+        {"(gr_text \"${B}\")", "\"B\":\"${CP_A C}\",\"CP_A\":\"1\"", "CP_A C", 1U},
+        {"(gr_text \"${CP_A C}\")", "\"CP_A C\":\"1\"", NULL, 0U},
+        {"(gr_text \"${TITLE C}\")", "", "TITLE C", 1U},
+        {"(gr_text \"x ${CP_A\")", "\"CP_A\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${CP_A} ${CP_A\")", "\"CP_A\":\"1\"", "CP_A", 1U},
+        {"(gr_text \"${cp_z9 C}\")", "", "cp_z9 C", 1U},
+        {"(gr_text \"${CP_A:VALUE}\")", "", NULL, 0U},
+        /* KiCad does not draw these. */
+        {"(footprint \"a:b\" (model \"${CP_A}/a.step\"))", "", NULL, 0U},
+        {"(setup (pcbplotparams (outputdirectory \"${CP_A}/a\")))", "", NULL, 0U},
+        {"(group \"${CP_A}\")", "", NULL, 0U},
+        {"(gr_text \"${REVISION} ${LAYER}\")", "", NULL, 0U},
+        /* KiCad finds its own directories without the environment. */
+        {"(property \"L\" \"${KICAD7_SYMBOL_DIR}/a.sp\")", "", NULL, 0U},
+        {"(gr_text \"${KICAD7_SYMBOL_DIR C}\")", "", "KICAD7_SYMBOL_DIR C", 1U},
+        {"(gr_text \"${KICAD7_X}\")", "", "KICAD7_X", 1U},
+        {"(gr_text \"${KICAD_X}\")", "", "KICAD_X", 1U}};
+    check(cp_platform_env_set("CP_A", "value") && cp_platform_env_set("CP_NONE", NULL)
+          && cp_platform_env_set("REVISION", "2") && cp_platform_env_set("LAYER", "3")
+          && cp_platform_env_set("TITLE", "4") && cp_platform_env_set("cp_z9", "5")
+          && cp_platform_env_set("KICAD7_SYMBOL_DIR", "6")
+          && cp_platform_env_set("KICAD7_X", "7") && cp_platform_env_set("KICAD_X", "8"),
+          "set the environment");
+    /* Windows has no variable with an empty value. */
+    check(cp_platform_env_set("CP_EMPTY", "")
+          && (cp_platform_env_exists("CP_EMPTY")
+              || cp_platform_env_set("CP_EMPTY", "x")), "set an empty variable");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_environment(cases[i].text, cases[i].variables, cases[i].name,
+                          cases[i].count);
+    }
+    /* A name that is too long for the comparison. */
+    char text[1024] = "(gr_text \"${CP_A ";
+    size_t at = strlen(text);
+    while (at < 600U) {
+        text[at] = 'x';
+        at++;
+    }
+    (void)snprintf(&text[at], sizeof text - at, "}\")");
+    check_environment(text, "", "CP_A", 1U);
+    /* More variables than the list has room for are never a pass. */
+    (void)snprintf(text, sizeof text, "(gr_text \"");
+    char values[1024] = "\"x\":\"\"";
+    at = strlen(text);
+    size_t end = strlen(values);
+    for (unsigned i = 0U; i <= (unsigned)CP_PROOF_MAX_VARIABLES; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "CP_V%u", i);
+        check(cp_platform_env_set(name, "1"), name);
+        at += (size_t)snprintf(&text[at], sizeof text - at, "${%s}", name);
+        end += (size_t)snprintf(&values[end], sizeof values - end, ",\"%s\":\"\"", name);
+    }
+    (void)snprintf(&text[at], sizeof text - at, "\")");
+    check_environment(text, "", "CP_V0", (size_t)CP_PROOF_MAX_VARIABLES + 1U);
+    check_environment(text, values, "", 1U);
+}
+
+/* KiCad compares a footprint with its library only if it finds the library. */
+static void test_library(void)
+{
+    static const struct {
+        const char *severities;
+        bool found;
+        bool ignored;
+        bool passed;
+    } cases[] = {
+        {"\"lib_footprint_mismatch\":\"error\"", true, false, true},
+        {"\"lib_footprint_mismatch\":\"error\"", false, false, false},
+        {"\"a\":1,\"lib_footprint_mismatch\":\"error\"", true, true, false},
+        {"\"lib_footprint_mismatch\":\"warning\"", false, false, true},
+        {"\"lib_footprint_mismatch\":\"ignore\",\"b\":\"error\"", false, false, true},
+        {"\"lib_footprint_mismatch\":\"error\",\"lib_footprint_mismatch\":\"warning\"",
+         false, false, true},
+        {"\"lib_footprint_mismatch\":null", false, false, true},
+        {"", true, true, true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        if (cases[i].ignored) {
+            ignored_list = "{\"key\":\"lib_footprint_issues\",\"description\":\"x\"}";
+        }
+        if (cases[i].found) {
+            clean(&saved);
+        } else {
+            one_level(&saved, "lib_footprint_issues", "warning", "");
+        }
+        ignored_list = "";
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rule_severities\":{%s},\"rules\":{\"min_clearance\":0.1}}}}",
+            cases[i].severities);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error), cases[i].severities);
+        judge_needs();
+        check((problem(CP_PROOF_LIBRARY_MISSING, "lib_footprint_mismatch") == NULL)
+              == cases[i].passed
+              && (result.verdict == CP_PROOF_PASS) == cases[i].passed, cases[i].severities);
+    }
+}
+
+/* The settings that name another file of the project. */
+static void test_project_files(void)
+{
+    static const struct {
+        const char *text;
+        const char *file;
+        bool root;
+    } cases[] = {
+        {"{}", "", true}, {"{\"a\":[{}],\"pcbnew\":{\"b\":{}}}", "", true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"\"},\"schematic\":{}}", "", true},
+        {"{\"pcbnew\":{\"a\":1,\"page_layout_descr_file\":\"f/a.kicad_wks\"}}",
+         "f/a.kicad_wks", true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"${KIPRJMOD}/a\",\"b\":2},"
+         "\"schematic\":{\"top_level_sheets\":[]}}", "a", true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"kicad-embed://a\"},"
+         "\"schematic\":{\"c\":[1],\"top_level_sheets\":[{\"filename\":\"r\","
+         "\"name\":\"R\"},{\"uuid\":{},\"filename\":\"r\"}]}}", "", true},
+        {"{\"pcbnew\":[]}", NULL, true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":null}}", NULL, true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"${KIPRJMOD}/../a\"}}", NULL, true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"${KIPRJMOD}\"}}", NULL, true},
+        {"{\"pcbnew\":{\"page_layout_descr_file\":\"a\\\\b\"}}", NULL, true},
+        {"{\"schematic\":1}", "", false},
+        {"{\"schematic\":{\"top_level_sheets\":{}}}", "", false},
+        {"{\"schematic\":{\"top_level_sheets\":[1]}}", "", false},
+        {"{\"schematic\":{\"top_level_sheets\":[{}]}}", "", false},
+        {"{\"schematic\":{\"top_level_sheets\":[{\"filename\":\"r\"},"
+         "{\"filename\":\"s\"}]}}", "", false}};
+    char file[CP_SHEET_FILE_CAP];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *text = cases[i].text;
+        const size_t len = strlen(text);
+        const bool good = cp_proof_project_drawing_sheet(text, len, &work.pull,
+                                                         file, &error);
+        check(good == (cases[i].file != NULL)
+              && (!good || strcmp(file, cases[i].file) == 0), text);
+        check(cp_proof_project_root_only(text, len, &work.pull, "r", &error)
+              == cases[i].root, text);
+        for (size_t cut = 0U; cut < len; ++cut) {
+            check(!cp_proof_project_drawing_sheet(text, cut, &work.pull, file, &error)
+                  && !cp_proof_project_root_only(text, cut, &work.pull, "r", &error),
+                  "project files in a project that ends early");
+        }
+    }
+}
+
 int main(void)
 {
     test_catalog();
@@ -2392,6 +2775,13 @@ int main(void)
     test_needs();
     test_open_types();
     test_project();
+    test_project_files();
+    test_place_text();
+    test_environment();
+    test_font();
+    test_variant();
+    test_dimension();
+    test_library();
     test_tuning_profile();
     test_rule_scope();
     test_unused_rules();

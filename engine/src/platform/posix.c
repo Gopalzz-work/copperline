@@ -484,6 +484,11 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     return CP_ENV_OK;
 }
 
+bool cp_platform_env_exists(const char *key)
+{
+    return (bool)(key != NULL && getenv(key) != NULL); // NOLINT(concurrency-mt-unsafe)
+}
+
 bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (key == NULL || key[0] == '\0') {
@@ -491,6 +496,15 @@ bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-
     }
     return value == NULL ? unsetenv(key) == 0 // NOLINT(concurrency-mt-unsafe)
                          : setenv(key, value, 1) == 0; // NOLINT(concurrency-mt-unsafe)
+}
+
+const char *cp_platform_utf8_locale(void)
+{
+#ifdef __APPLE__
+    return "en_US.UTF-8";
+#else
+    return "C.UTF-8";
+#endif
 }
 
 bool cp_platform_temp_directory(char out[CP_PATH_CAP])

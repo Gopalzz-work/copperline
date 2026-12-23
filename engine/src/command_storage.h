@@ -1,6 +1,7 @@
 #ifndef CP_COMMAND_STORAGE_H
 #define CP_COMMAND_STORAGE_H
 
+#include "board_proof_run.h"
 #include "check.h"
 #include "circuit_inspect.h"
 #include "eval.h"
@@ -83,6 +84,8 @@ typedef union {
     CpRailRun rail;
     /* review. */
     CpReview review;
+    /* check board. */
+    CpProofRun proof;
     /* mcp. The commands lookup and preview use only mcp.native. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
