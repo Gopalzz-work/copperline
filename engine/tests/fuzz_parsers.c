@@ -52,6 +52,7 @@
 #include "../src/sheet_read.h"
 #include "../src/text.h"
 #include "fuzz_simulate.h"
+#include "fuzz_vary.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -618,7 +619,8 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
     } else if (!fuzz_part_mode(mode, len, &sink)
-               && !fuzz_simulate(mode, fuzz_input, len, &sink)) {
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)
+               && !fuzz_vary(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {

@@ -119,6 +119,8 @@ modes=(
   circuit-bench
   spice-model
   spice-raw
+  variation-study
+  variation-samples
 )
 : > "$out/replay.log"
 mode_json=""

@@ -14,6 +14,7 @@
 #include "simulate_cli.h"
 #include "status.h"
 #include "text.h"
+#include "vary_cli.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
@@ -47,6 +48,7 @@ static bool write_usage(FILE *out)
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
+        "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -56,6 +58,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
+        "Sensitivity and random samples of a reviewed variation study with simulate variation.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -361,6 +364,13 @@ static bool is_kicad_check(const char *command, const char *what) // NOLINT(bugp
                       && cp_text_is(what, "expectation")));
 }
 
+static int simulate_cli(int argc, char **argv, CpContext *context)
+{
+    return argc >= 3 && cp_text_is(argv[2], "variation")
+        ? cp_vary_cli_run(argc, argv, context, stdout)
+        : cp_simulate_cli_run(argc, argv, context, stdout);
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -396,7 +406,7 @@ int copperline_main(int argc, char **argv)
         return cp_schem_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
-        return cp_simulate_cli_run(argc, argv, context, stdout);
+        return simulate_cli(argc, argv, context);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

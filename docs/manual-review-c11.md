@@ -198,6 +198,24 @@ This section records the additions of ticket #20. It does not claim approval.
 - **Accepted risk:** ngspice is not isolated by the system. The time, the memory and the size of its files are limited as for `kicad-cli`. The hashes find accidental changes only.
 - `platform/win32.c` and the Windows program `ngspice_con` were not tested locally. AFL++ did not run locally. Human review is pending.
 
+## Ticket #23 inventory and evidence
+
+This section records the additions of ticket #23. It does not claim approval.
+
+| Item | Inventory after ticket #23 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 113 | 103 before ticket #23 plus 10: `engine/src/vary_math.c`, `vary_stats.c`, `vary_samples.c`, `vary_study.c`, `vary_check.c`, `vary_run.c`, `vary_judge.c`, `vary_notes.c`, `vary_report.c` and `vary_cli.c`. |
+| Headers | 80 | 76 before ticket #23 plus 4: `vary.h`, `vary_study.h`, `vary_run.h` and `vary_cli.h`. |
+| Owned static and coverage sources | 111 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the inputs, the corners, each start of ngspice and the evidence are those of the circuit simulation. `platform/` is not changed.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. A study has at most 1000 samples and 16 parameters. The operation object is static. The program has about 837 MB of zero storage.
+- **Stack:** the deepest path of the command line has 29656 bytes, as before, and the path of `simulate variation` has 24088 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Floating point:** the samples need only basic operations, `sqrt` and `log`, and each sample is rounded to a millionth of its unit. A replay permits a difference of two millionths, because another C library can round `log` in another way. The report has whole millionths only.
+- **Signals:** the handler sets one `volatile sig_atomic_t` and restores the default action of its own signal (CERT SIG30-C and SIG31-C). The call of `signal` in the handler is a recorded exception to CERT SIG34-C: a second signal must end the program. All other work is in the loop.
+- **Accepted risk:** a second signal ends the program without cleanup, so a private directory can stay. The digest of a review finds accidental changes only.
+- `platform/win32.c` and Ctrl+C on Windows were not tested locally. AFL++ did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
