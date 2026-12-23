@@ -109,10 +109,13 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_snapshot_compare \
   unit_expectation \
   unit_kicad_readers \
+  unit_sim_result unit_spice_data unit_spice_bench \
+  installed_simulate_circuit \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
   unit_relayout installed_relayout installed_relayout_real_kicad \
-  installed_schematic_real_check)
+  installed_schematic_real_check
+  installed_simulate_real)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -163,6 +166,9 @@ write_pass_logs() {
     sim_result.c sim_report.c sim_tool.c sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
     system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
     system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+    spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+    spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+    spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

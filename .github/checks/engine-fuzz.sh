@@ -127,6 +127,9 @@ modes=(
   system-model
   system-variables
   system-series
+  circuit-bench
+  spice-model
+  spice-raw
 )
 : > "$out/replay.log"
 mode_json=""

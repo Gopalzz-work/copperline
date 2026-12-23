@@ -192,9 +192,10 @@ if(NOT shown_result EQUAL 0)
 endif()
 # Only Linux builds without a sanitizer have the library that hides the KiCad of
 # the host.
-set(targets copperline copperline-kicad-stub copperline-fault-cli
-  copperline-discovery-probe copperline-omc-stub
-  copperline-test-engine-wrapper)
+set(targets copperline copperline-kicad-stub copperline-ngspice-stub
+  copperline-omc-stub
+  copperline-fault-cli
+  copperline-discovery-probe copperline-test-engine-wrapper)
 if(shown MATCHES "copperline-hide-host-kicad")
   list(APPEND targets copperline-hide-host-kicad)
 endif()
@@ -587,5 +588,31 @@ foreach(real IN ITEMS AUTO ON)
 endforeach()
 cp_read_root("${work}/omc-AUTO" omc_root)
 cp_remove_root("${omc_root}")
+
+# The real simulator tests need ngspice 42. Another version stops ON, and AUTO
+# leaves the tests out with a message.
+if(UNIX)
+  set(other_ngspice "${work}/ngspice-other")
+  file(WRITE "${other_ngspice}"
+    "#!/bin/sh\necho '** ngspice-43 : Circuit level simulation program'\n")
+  file(CHMOD "${other_ngspice}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  foreach(mode IN ITEMS AUTO ON)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}"
+        -B "${work}/ngspice-${mode}" -G Ninja -DBUILD_TESTING=OFF
+        -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+        "-DCOPPERLINE_REAL_NGSPICE_TESTS=${mode}"
+        "-DCOPPERLINE_NGSPICE_PROGRAM=${other_ngspice}"
+      RESULT_VARIABLE ngspice_result OUTPUT_VARIABLE ngspice_text
+      ERROR_VARIABLE ngspice_error)
+    string(REGEX REPLACE "[ \n]+" " " ngspice_text "${ngspice_text}${ngspice_error}")
+    if(NOT ngspice_text MATCHES "They need ngspice 42 .*Found: ngspice 43\\.")
+      message(FATAL_ERROR "${mode} does not name the version of ngspice: ${ngspice_text}")
+    endif()
+    if((mode STREQUAL "AUTO" AND NOT ngspice_result EQUAL 0)
+       OR (mode STREQUAL "ON" AND ngspice_result EQUAL 0))
+      message(FATAL_ERROR "${mode} with ngspice 43 has a wrong result: ${ngspice_result}")
+    endif()
+  endforeach()
+endif()
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_config")

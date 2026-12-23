@@ -15,6 +15,7 @@
 #include "requirements_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
+#include "simulate_cli.h"
 #include "status.h"
 #include "stock_cli.h"
 #include "system_cli.h"
@@ -57,6 +58,7 @@ static bool write_usage(FILE *out)
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline simulate system <scenario.json> --output <new-directory>\n"
+        "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -71,6 +73,7 @@ static bool write_usage(FILE *out)
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Compare a reviewed Modelica model with the requirements in OpenModelica with simulate system.\n"
+        "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -100,6 +103,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline generate expectation | "
         "copperline relayout | "
         "copperline simulate system | "
+        "copperline simulate circuit | "
         "copperline mcp --root <dir>. "
         "Operands and options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
@@ -447,6 +451,9 @@ int copperline_main(int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
         return cp_relayout_cli_run(context, argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
+        return cp_simulate_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

@@ -1,0 +1,23 @@
+Title: t
+Date: d
+Plotname: Transient Analysis
+Flags: real
+No. Variables: 3
+No. Points: 3       
+Variables:
+	0	time	time
+	1	v(n1)	voltage
+	2	v(n2)	voltage
+Values:
+0		0.000000e+00
+	0.000000e+00
+	1.000000e-01
+
+1		5.000000e-04
+	1.500000e+00
+	1.000000e-01
+
+2		1.000000e-03
+	3.000000e+00
+	1.000000e-01
+

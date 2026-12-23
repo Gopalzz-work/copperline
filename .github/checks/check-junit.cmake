@@ -23,7 +23,8 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_unicode_texts_real_kicad installed_real_part_evidence
     installed_schematic_real_kicad installed_schematic_real_local
     installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
-    installed_schematic_real_check)
+    installed_schematic_real_check
+    installed_simulate_real)
 endif()
 
 function(cp_escape out_var input)

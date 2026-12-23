@@ -37,6 +37,8 @@ The `check schematic` and `check upgrade` commands run KiCad on private copies: 
 
 The `simulate system` command compares a reviewed Modelica model with the requirements in the installed OpenModelica: `copperline simulate system <scenario.json> --output <new-directory>`. It runs each corner of each operating point and writes the report and the values to a new directory. A pass is evidence for the model, and not for the circuit on the board. See [system simulation](docs/system-simulation.md).
 
+The `simulate circuit` command runs a reviewed test bench with ngspice: `copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>`. It uses the netlist of KiCad, compares each measured value with a requirement, and keeps the input and the result of each run. A pass is evidence for the models and not an approval. See [circuit simulation](docs/circuit-simulation.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).

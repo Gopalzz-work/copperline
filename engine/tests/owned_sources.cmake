@@ -164,6 +164,23 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/system_inputs.c
   engine/src/system_operation.c
   engine/src/system_cli.c
+  engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_notes.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_run.c
+  engine/src/simulate_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
