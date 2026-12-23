@@ -161,6 +161,16 @@ sources=(
   engine/src/schem_cli.c
   engine/src/relayout_map.c
   engine/src/relayout_blocks.c
+  engine/src/toolchain_cache.c
+  engine/src/sheet_reuse.c
+  engine/src/relayout_select.c
+  engine/src/session.c
+  engine/src/native_lookup.c
+  engine/src/native_compare.c
+  engine/src/native_preview.c
+  engine/src/native_run.c
+  engine/src/native_report.c
+  engine/src/native_cli.c
   engine/src/relayout_groups.c
   engine/src/relayout_place.c
   engine/src/relayout_files.c
@@ -183,9 +193,61 @@ sources=(
   engine/src/erc_report.c
   engine/src/json_pull.c
   engine/src/netlist_read.c
+  engine/src/sha256.c
+  engine/src/project_files.c
+  engine/src/preview_binding.c
+  engine/src/preview_files.c
+  engine/src/command_text.c
+  engine/src/eval.c
+  engine/src/eval_apply.c
+  engine/src/eval_class.c
+  engine/src/eval_cli.c
+  engine/src/eval_compare.c
+  engine/src/eval_edit.c
+  engine/src/eval_explain.c
+  engine/src/eval_finding.c
+  engine/src/eval_homes.c
+  engine/src/eval_merge.c
+  engine/src/eval_next.c
+  engine/src/eval_parts.c
+  engine/src/eval_pins.c
+  engine/src/eval_report.c
+  engine/src/eval_scope.c
+  engine/src/eval_state.c
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/project_tx.c
+  engine/src/tx_run.c
+  engine/src/tx_files.c
+  engine/src/tx_journal.c
+  engine/src/tx_cli.c
+  engine/src/sheet_merge.c
+  engine/src/sheet_merge_class.c
+  engine/src/sheet_merge_hash.c
+  engine/src/sheet_merge_item.c
+  engine/src/sheet_merge_read.c
+  engine/src/sheet_merge_write.c
+  engine/src/upgrade_tools.c
+  engine/src/upgrade.c
+  engine/src/upgrade_record.c
+  engine/src/upgrade_adopt.c
+  engine/src/upgrade_report.c
+  engine/src/upgrade_cli.c
+  engine/src/decision_record.c
+  engine/src/decision_log.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_affected.c
+  engine/src/review_report.c
+  engine/src/review_decide.c
+  engine/src/review_show.c
+  engine/src/review_sign.c
+  engine/src/review_cli.c
+  engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

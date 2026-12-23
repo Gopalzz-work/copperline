@@ -495,6 +495,52 @@ size_t cp_kicad_drawing_settle(char *text, size_t length)
     return length - (size_t)(end - found);
 }
 
+/* Remove the bytes from start to end. Return the new length. */
+static size_t cut(char *text, size_t length, size_t start, size_t end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (size_t i = end; i <= length; ++i) {
+        text[start + (i - end)] = text[i];
+    }
+    return length - (end - start);
+}
+
+/* Return the place after the version of KiCad and this tag, or NULL. */
+static const char *after_version(const char *at, const char *tag)
+{
+    while ((*at >= '0' && *at <= '9') || *at == '.') {
+        at++;
+    }
+    return strncmp(at, tag, strlen(tag)) == 0 ? at + strlen(tag) : NULL;
+}
+
+size_t cp_kicad_drawing_unversion(char *text, size_t length)
+{
+    static const char hidden[] = ">KiCad E.D.A. ";
+    static const char drawn[] =
+        "<g class=\"stroked-text\"><desc>KiCad E.D.A. ";
+    const char *start = strstr(text, drawn);
+    const char *end = start == NULL
+        ? NULL : after_version(start + (sizeof drawn - 1U), "</desc>");
+    end = end == NULL ? NULL : strstr(end, "</g>");
+    if (end != NULL) {
+        length = cut(text, length, (size_t)(start - text),
+                     (size_t)(end - text) + 4U);
+    }
+    /* The same text again, for a search in the drawing. */
+    start = strstr(text, hidden);
+    end = start == NULL
+        ? NULL : after_version(start + (sizeof hidden - 1U), "</text>");
+    if (end == NULL) {
+        return length;
+    }
+    size_t open = (size_t)(start - text);
+    while (open > 0U && text[open] != '<') {
+        open--;
+    }
+    return strncmp(&text[open], "<text ", 6U) == 0
+        ? cut(text, length, open, (size_t)(end - text)) : length;
+}
+
 bool cp_kicad_drawing_complete(const char *text, size_t length)
 {
     static const char tail[] = "</svg>";

@@ -10,6 +10,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | --- | --- |
 | How do I inspect a KiCad project and read the result? | [Inspection CLI](inspect-cli.md) |
 | How do I copy or edit a KiCad project without losing bytes? | [Round-trip CLI](roundtrip-cli.md) |
+| How do I change a KiCad project in place, and keep the edits of a person? | [Preview and apply a change](edits.md) |
 | How do I define, question and check engineering requirements? | [Requirements validation](requirements.md) |
 | Can I write a circuit in TSX? | [Optional tscircuit adapter](tscircuit-adapter.md) |
 | How do I check a part, its pins and its footprint against the installed libraries? | [Part evidence](part-evidence.md) |
@@ -21,9 +22,13 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I draw an overview with blocks and traceable paths? | [Schematic overview](schematic-overview.md) |
 | How do I check rail budgets, logic levels, connectors and power sequences? | [Rail check](rail-check.md) |
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
+| How do I find the pins of a net, or see the result of one edit, without a start of KiCad? | [Fast lookups and previews](native-previews.md) |
+| How fast are they, and how is this measured? | [Benchmark](benchmark.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
+| What do the checks prove, and how does a person approve a design? | [Review a design and record decisions](review.md) |
+| How do I recover an interrupted change, or undo a finished one? | [Transactions](transactions.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
-| How do I change KiCad versions without risking a project? | [Upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
+| How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |

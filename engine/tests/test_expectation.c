@@ -467,6 +467,23 @@ static void test_drawing(void)
                  == sizeof plain - 1U), "drawing", "without a time");
 }
 
+/* The version of KiCad in the drawing sheet is not a part of the design. */
+static void test_drawing_version(void)
+{
+    char named[] = "<svg><path/><text x=\"1\"\nopacity=\"0\">KiCad E.D.A. 10.0.9</text>\n"
+        "<g class=\"stroked-text\"><desc>KiCad E.D.A. 10.0.9</desc>\n<path d=\"M1\"/></g><path/></svg>";
+    char plain[] = "<svg><text x=\"1\">KiCad E.D.A. plan</text>"
+        "<g class=\"stroked-text\"><desc>KiCad E.D.A. plan</desc></g></svg>";
+    size_t length = cp_kicad_drawing_unversion(named, sizeof named - 1U);
+    check((bool)(length == strlen(named)
+                 && cp_text_is(named, "<svg><path/>\n<path/></svg>")),
+          "drawing", "version");
+    length = cp_kicad_drawing_unversion(plain, sizeof plain - 1U);
+    check((bool)(length == sizeof plain - 1U
+                 && strstr(plain, "<desc>KiCad E.D.A. plan</desc>") != NULL),
+          "drawing", "another text");
+}
+
 static void test_environment(void)
 {
     static const char name[] = "COPPERLINE_TEST_ENVIRONMENT";
@@ -595,6 +612,7 @@ int main(void)
     test_many_fields();
     test_note_budget();
     test_drawing();
+    test_drawing_version();
     test_environment();
     if (failures > 0) {
         return 1;

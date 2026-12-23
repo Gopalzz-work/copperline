@@ -290,6 +290,45 @@ compare("no project" "${kicad}" inspect_project
 compare("absent project" "${kicad}" inspect_project
   [=[{"project":"absent"}]=] inspect "${root}/absent")
 
+# Fast lookups and previews. Each server process here has no earlier request.
+compare("lookup" "${kicad}" lookup_net
+  [=[{"project":"schematic","name":"GND"}]=]
+  lookup "${root}/schematic" --net GND)
+expect_result("lookup" none ON)
+cp_json_assert_eq("${envelope}" "inspection" "lookup" kind)
+expect_open("lookup" "not_checked:kicad_connections" not_checked)
+expect_open("lookup" "not_checked:electrical_rules" not_checked)
+string(JSON revision GET "${out}" revision)
+compare("absent lookup" "${kicad}" lookup_net
+  [=[{"project":"schematic","name":"NONE"}]=]
+  lookup "${root}/schematic" --net NONE)
+expect_result("absent lookup" none OFF)
+compare("value preview" "${kicad}" preview_value
+  "{\"project\":\"schematic\",\"sheet\":\"bias.kicad_sch\",\"reference\":\"R302\",\"value\":\"47k\",\"revision\":\"${revision}\"}"
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R302
+  --value 47k --revision "${revision}")
+expect_result("value preview" none OFF)
+expect_open("value preview" "not_checked:simulation" not_checked)
+expect_open("value preview" "not_checked:requirements" not_checked)
+compare("block preview" "${kicad}" preview_block
+  [=[{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302"}]=]
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R302 --place)
+expect_result("block preview" none OFF)
+expect_open("block preview" "not_checked:drawing_review" not_checked)
+compare("preview of an absent part" "${kicad}" preview_value
+  [=[{"project":"schematic","sheet":"bias.kicad_sch","reference":"R9","value":"1"}]=]
+  preview "${root}/schematic" --sheet bias.kicad_sch --reference R9 --value 1)
+expect_result("preview of an absent part" error OFF)
+string(REPEAT "0" 64 other_revision)
+compare("stale revision" "${kicad}" lookup_net
+  "{\"project\":\"schematic\",\"name\":\"GND\",\"revision\":\"${other_revision}\"}"
+  lookup "${root}/schematic" --net GND --revision "${other_revision}")
+cp_json_assert_eq("${out}" "stale_revision" "stale revision" error reason)
+compare("lookup without KiCad" "" lookup_net
+  [=[{"project":"schematic","name":"GND"}]=]
+  lookup "${root}/schematic" --net GND)
+expect_result("lookup without KiCad" error OFF)
+
 # Circuit JSON
 compare("circuit" "" inspect_circuit_json
   [=[{"file":"circuit-json/dual-follower.json"}]=]
@@ -677,9 +716,85 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-set(compare_expected 56)
+# The second round of a warm session has the same reports and starts no KiCad.
+# With full, an earlier result has no effect. Other operations between them do
+# not change the kept project.
+set(others
+  [=[inspect_project|{"project":"project"}]=]
+  [=[check_part|{"record":"parts/dual-amplifier.json"}]=]
+  [=[check_requirements|{"file":"requirements/requirements-ambiguous.json"}]=]
+  [=[inspect_circuit_json|{"file":"circuit-json/dual-follower.json"}]=])
+set(calls "")
+set(index 0)
+foreach(option IN ITEMS "" "" ",\"full\":true")
+  foreach(call IN ITEMS
+      [=[lookup_net|{"project":"schematic","name":"GND"]=]
+      [=[preview_value|{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302","value":"47k"]=]
+      [=[preview_block|{"project":"schematic","sheet":"bias.kicad_sch","reference":"R302"]=])
+    string(FIND "${call}" "|" bar)
+    string(SUBSTRING "${call}" 0 ${bar} tool)
+    math(EXPR bar "${bar}+1")
+    string(SUBSTRING "${call}" ${bar} -1 arguments)
+    math(EXPR index "${index}+1")
+    mcp_call(line "${index}" "${tool}" "${arguments}${option}}")
+    string(APPEND calls "${line}\n")
+    if(index GREATER 2 AND index LESS 7)
+      list(POP_FRONT others other)
+      string(REPLACE "|" ";" other "${other}")
+      list(GET other 0 tool)
+      list(GET other 1 arguments)
+      mcp_call(line "10${index}" "${tool}" "${arguments}")
+      string(APPEND calls "${line}\n")
+    endif()
+  endforeach()
+endforeach()
+mcp_session("${kicad}" "${calls}")
+cp_assert_eq("${session_result}" "0" "warm session")
+set(rest "${session_out}")
+set(index 0)
+foreach(answer RANGE 1 13)
+  string(FIND "${rest}" "\n" end)
+  string(SUBSTRING "${rest}" 0 ${end} line)
+  math(EXPR end "${end}+1")
+  string(SUBSTRING "${rest}" ${end} -1 rest)
+  string(JSON id GET "${line}" id)
+  if(id GREATER 100)
+    string(JSON other GET "${line}" result structuredContent report)
+    cp_assert_match("${other}" "schema" "other operation ${id}")
+    continue()
+  endif()
+  math(EXPR index "${index}+1")
+  cp_assert_eq("${id}" "${index}" "order of the answers")
+  string(JSON report_${index} GET "${line}" result structuredContent report)
+  string(JSON work GET "${line}" result structuredContent session)
+  cp_json_get(processes error "${work}" kicad_processes)
+  cp_json_get(parsed error "${work}" files_parsed)
+  cp_json_get(full error "${work}" full)
+  # A new or full session reads both sheets and asks KiCad for its version. An
+  # edit reads its own sheet again.
+  if(index EQUAL 1 OR index GREATER 6)
+    if(processes EQUAL 0 OR parsed LESS 2)
+      cp_fail("call ${index} used an earlier result: ${work}")
+    endif()
+  elseif(NOT processes EQUAL 0 OR parsed GREATER 1)
+    cp_fail("call ${index} is not warm: ${work}")
+  endif()
+  if((full AND index LESS 7) OR (NOT full AND index GREATER 6))
+    cp_fail("call ${index}: full is ${full}")
+  endif()
+  if(index GREATER 3)
+    math(EXPR first "${index}-3")
+    if(NOT "${report_${index}}" STREQUAL "${report_${first}}")
+      cp_fail("call ${index} differs from call ${first}")
+    endif()
+  endif()
+endforeach()
+cp_assert_eq("${rest}" "" "13 answers")
+cp_assert_eq("${index}" "9" "answers of the session")
+
+set(compare_expected 63)
 if(NOT WIN32)
-  set(compare_expected 67)
+  set(compare_expected 74)
 endif()
 if(NOT compare_count EQUAL compare_expected)
   cp_fail("only ${compare_count} operations were compared")

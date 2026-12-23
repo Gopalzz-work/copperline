@@ -25,6 +25,8 @@ enum {
     CP_READ_MAX_CHILDREN = 1024,
     CP_READ_MAX_NODES = 262144,
     CP_READ_MAX_UUIDS = 131072,
+    /* A power of two above two times the number of names of a project. */
+    CP_READ_NAME_SLOTS = 262144,
     CP_READ_FILE_BYTES = 16777216
 };
 
@@ -108,7 +110,8 @@ typedef struct {
 } CpReadChild;
 
 /* The local nodes of a file are its wires, then its points and then the pins
- * of its symbols. */
+ * of its symbols. from is the file of the earlier project that gave these
+ * records, or CP_SCHEM_NONE when the file was parsed. */
 typedef struct {
     char name[CP_SCHEM_FILE_CAP];
     char uuid[CP_UUID_CAP];
@@ -117,9 +120,17 @@ typedef struct {
     CpReadRange points;
     CpReadRange wires;
     CpReadRange children;
+    CpReadRange uuids;
     size_t node_start;
     size_t node_count;
+    int from;
 } CpReadSheet;
+
+/* The first node with a global name. The slot is empty when name is NULL. */
+typedef struct {
+    const char *name;
+    unsigned node;
+} CpReadName;
 
 /* One instance of a file. node_start is its first node in set. */
 typedef struct {
@@ -158,6 +169,7 @@ typedef struct {
     size_t local_count;
     unsigned set[CP_READ_MAX_NODES];
     size_t set_count;
+    CpReadName names[CP_READ_NAME_SLOTS];
     CpKlibSymbol symbol;
     char text[CP_READ_FILE_BYTES + 1];
 } CpReadProject;
@@ -170,14 +182,39 @@ typedef struct {
     void *context;
 } CpReadSource;
 
+/* An earlier project with its connections. same gives the index of its file with
+ * this name and exactly this text, or CP_SCHEM_NONE. The records of such a file
+ * are copied, so only a changed sheet is parsed. The result has the same records
+ * in the same order as a full read. */
+typedef int (*CpReadSame)(void *context, const char *name, const char *text,
+                          size_t length);
+typedef struct {
+    const CpReadProject *project;
+    CpReadSame same;
+    void *context;
+} CpReadPrevious;
+
 /* Read the root sheet and each sheet below it. */
 bool cp_read_project(CpReadProject *project, const char *name,
                      const CpReadSource *source, CpSchemError *error);
+/* The same with the unchanged sheets of an earlier project, or NULL. */
+bool cp_read_project_again(CpReadProject *project, const char *name,
+                           const CpReadSource *source,
+                           const CpReadPrevious *previous, CpSchemError *error);
+/* Copy the records of one file of the earlier project into the next file. */
+bool cp_read_reuse(CpReadProject *project, const CpReadProject *previous,
+                   int index, CpSchemError *error);
 /* Parse one sheet from project->text into the next file. */
 bool cp_read_sheet(CpReadProject *project, const char *file, size_t length,
                    CpSchemError *error);
 /* Join the nodes of all files and instances. */
 bool cp_read_connect(CpReadProject *project, CpSchemError *error);
+/* The same with the joined nodes of each file that came from the earlier
+ * project. The nodes of the instances are always joined again. */
+bool cp_read_connect_again(CpReadProject *project,
+                           const CpReadProject *previous, CpSchemError *error);
+/* The first node of the net of a node of the instances. */
+unsigned cp_read_node_net(const CpReadProject *project, size_t node);
 /* The net of one symbol pin in one instance. Two pins are connected when the
  * numbers are equal. */
 unsigned cp_read_pin_net(CpReadProject *project, size_t instance,
@@ -187,6 +224,8 @@ unsigned cp_read_point_net(CpReadProject *project, size_t instance,
                            size_t point);
 /* The net of a wire in one instance. */
 unsigned cp_read_wire_net(CpReadProject *project, size_t instance, size_t wire);
+/* True for a power symbol whose value is the name of its net. */
+bool cp_read_names_net(const CpReadProject *p, const CpReadSymbol *s);
 /* True when a pin of the definition belongs to this unit and body style 1. */
 bool cp_read_pin_used(const CpReadPin *pin, unsigned unit);
 

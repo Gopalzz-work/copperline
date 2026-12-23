@@ -43,6 +43,16 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
 bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
                           CpError *error);
 
+/* List and check each installation, and select none. */
+bool cp_toolchain_list(CpToolchain *toolchain, const char *project_root,
+                       CpError *error);
+
+/* Use this installation for each selection until a call with NULL. path is the
+ * path of a candidate of cp_toolchain_list. The recorded profile and KICAD_CLI
+ * then have no effect on the selection, and the record stays as it is. Only the
+ * upgrade command uses this, for a preview of a copy. */
+void cp_toolchain_pin(const char *path);
+
 /* One operation can resolve the toolchain more than one time. Between a call
  * with true and a call with false, each installation that a machine setting
  * excludes gets its two version calls only one time. The result shows it, but

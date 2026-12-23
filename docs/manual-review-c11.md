@@ -276,20 +276,41 @@ This section records the additions of ticket #16. It does not claim approval.
 - **Correction 2:** the state of a unit is that of its symbol and of the sheets above it, and a rule area that can change it stops the check. KiCad 10.0.8 showed that an area around a sheet symbol has no effect on the parts in the sheet. The loops over the sheets above a unit and over the fields of an object have the number of sheets and of fields as their limit. There is no new source file.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
 
-## Tickets #13, #14, #16 and #18 together
+## Ticket #17 inventory and evidence
+
+This section records the additions of ticket #17. It does not claim approval.
+
+| Item | Inventory after ticket #17 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 127 | 89 before ticket #17 plus 38: `sha256.c`, `project_files.c`, `preview_binding.c`, `preview_files.c`, `command_text.c`, 16 `eval*.c`, `project_tx.c`, 4 `tx_*.c`, 6 `sheet_merge*.c` and 6 `upgrade*.c`. |
+| Headers | 84 | 68 before ticket #17 plus 16. |
+| Owned static and coverage sources | 126 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** a preview copies the project with `roundtrip` and compares it with the readers of `check`. `eval` and `upgrade` use one preview directory (`preview_files.c`), one binding (`preview_binding.c`) and one quoting of a command (`command_text.c`). Only `project_tx.c` writes to a project.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation objects are static, and the program has about 1,081 MiB of zero storage. The system gives memory only for the pages that a run uses. `upgrade` uses the work storage of `check`, and `eval` has its own in the [shared command storage](#shared-command-storage).
+- **Stack:** the largest frame of the new sources has 12288 bytes, in `preview_binding.c` (GCC 13.3.0, `-O3 -fstack-usage`). No frame of the engine is above 16384 bytes. MSVC was not measured.
+- **OS calls:** they are only in `platform/`. `project_tx.c` moves files through pinned directory handles, and no move replaces a file. It has the lock of the transaction directory of the project (`fcntl` on POSIX, a file without sharing on Windows), so one process at a time changes a project. The system frees the lock when the process ends.
+- **SHA-256:** `sha256.c` is tested with published values, also with one million bytes in parts. It finds changes. It does not show who confirmed a preview.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds stops and failures for the transaction and the upgrade. The installed program does not have them.
+- **Accepted risk:** the lock check finds a KiCad editor that has the project open at the start of a change, but it does not prevent a later start. Windows has no flush for the names in a directory. A board in a project is copied, and its content is not compared.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
+- `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
+
+## Tickets #13, #14, #16, #17 and #18 together
 
 The sections above count each ticket alone. This section has the numbers after the merge. It does not claim approval.
 
 | Item | Inventory | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 150 | 118 with tickets #13 and #14, 14 of ticket #18 and 18 of ticket #16 |
-| Headers | 100 | 83 with tickets #13 and #14, 4 of ticket #18 and 13 of ticket #16 |
-| Owned static and coverage sources | 149 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 188 | 118 with tickets #13 and #14, 14 of ticket #18, 18 of ticket #16 and 38 of ticket #17 |
+| Headers | 116 | 83 with tickets #13 and #14, 4 of ticket #18, 13 of ticket #16 and 16 of ticket #17 |
+| Owned static and coverage sources | 187 | `platform/win32.c` stays in the Windows MSVC job. |
 
-- **Static storage:** the operation objects of the command have about 1,045 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this.
-- **Stack:** the deepest path of the command line has 30,168 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library).
+- **Static storage:** the operation objects of the command have about 1,351 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this. The [shared command storage](#shared-command-storage) reduces it after this merge.
+- **Stack:** the deepest path of the command line has 30,184 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library).
 - **MCP:** `check_rails` has the operation number 6 and `check_schematic` has 7. The server has eight tools.
-- **Fuzzing:** `fuzz_replay` has 31 modes.
+- **Fuzzing:** `fuzz_replay` has 32 modes.
 
 ## Ticket #13 inventory and evidence
 
@@ -310,6 +331,52 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
 - **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
+## Shared command storage
+
+This section records a change of the static storage after tickets #13, #14, #16, #17 and #18. It does not claim approval.
+
+- **Reason:** Windows cannot start a program image of 2 GiB or more, and a usual Linux link fails near the same size. Each ticket added static objects. With all open tickets together, the estimate was about 1,850 MiB.
+- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part`, `check rails`, `review` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. With the tickets #13 to #18, the program needs 692 MiB instead of 1,290 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file. The new header `command_storage.h` is the 117th header. These numbers are from before ticket #25. With it, the program needs 761 MiB and has 125 headers.
+- **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
+- **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
+- **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `rail_cli.c`, `relayout_cli.c`, `review_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
+- **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
+
+## Ticket #25 inventory and evidence
+
+This section records the additions of ticket #25. It does not claim approval.
+
+- **New sources:** 2 `decision_*.c`, 11 `review*.c` and `authority_ssh.c`. With the sources of #13 to #18, the engine has 202 owned C sources.
+- **Authority:** `authority_ssh.c` is the only method that proves a person, and `review_sign.c` is the only place that selects it. No option, variable or file of a project can select another list or another program. The program checks the owner, the rights and the links of the list each time.
+- **OS calls:** they are only in `platform/`: a child process that gets bytes as its input, a child process at the terminal, a text for the terminal, the system paths, and the check of the rights. No shell is used.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The history of 999 records is one static object of about 17 MB. The `review` command uses the shared command storage. The storage of the search for affected decisions and of the sheets of a review is not in it, because `eval` and `upgrade` use both at the same time.
+- **Test hooks:** only a build with `COPPERLINE_TEST_FAULTS` can select another list, another program or another date. `unit_authority` tests that the product library ignores such variables.
+- **Input of `ssh-keygen`:** it asks for the password before it reads standard input. `strace` showed this with OpenSSH 9.6p1 on Linux. So the bytes stay unchanged in that time: sealed memory on Linux, a pipe on other POSIX systems, and a file without sharing on Windows. The tests on Linux run the seal and the pipe.
+- **Accepted risk:** an agent with administrator rights, or one that reads the password, can sign. The history does not show that somebody removed its newest records. See the limits in [review](review.md#authority).
+- **Not run locally:** Windows and macOS. `platform/win32.c` was compiled with MinGW-w64. Human review is pending.
+
+## Ticket #26 inventory and evidence
+
+This section records the additions of ticket #26. It does not claim approval.
+
+| Item | Inventory after ticket #26 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 212 | 202 with ticket #25 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
+| Headers | 128 | 125 with ticket #25 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
+| Owned static and coverage sources | 211 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
+- **Late results:** the session compares all files again after the result. If one differs, the report has no result.
+- **Separate proof:** `native_compare.c` compares the edited project with the project before the edit. The tests compare each warm report with the report of an empty session, and all nets of the benchmark project with the netlist of KiCad.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The session keeps two project models and the bytes of the files (306 MiB), and the KiCad files (64 MiB). The session is in `command_storage.h`, beside the union of the MCP operations, because another operation can run between two calls. With the tickets #13 to #18, #25 and #26, the program needs 933 MiB. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process.
+- **OS calls:** the new sources contain no OS call.
+- **Shared storage of `relayout`:** its object of 85 MiB is now also a member of `CpCommandStorage`.
+- **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one function that the session calls before the last comparison. The installed program does not have it.
+- **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static session and report objects.
+- Human review is pending.
 
 ## Human review record
 

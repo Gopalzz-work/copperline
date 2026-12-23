@@ -38,7 +38,7 @@ An exit of 0 from `kicad-cli` alone never gives a pass.
 | `inspection_only` | `blocked` | 3 | There is no accepted result of the KiCad that wrote the source. The comparison is information only. |
 | `incomplete` | `blocked` | 3 to 7 | A part of the comparison has no result. |
 
-The command does not adopt the upgrade. That is [issue #17](https://github.com/Gopalzz-work/copperline/issues/17). To get the upgraded files, use [`roundtrip`](roundtrip-cli.md), and give that copy as `--target`.
+This command only compares. To upgrade a project, use [`copperline upgrade`](upgrade.md). It makes the evidence and the copy, runs this comparison, and adopts the result after a confirmation.
 
 **KiCad saves the private copy of the target one time before the comparison.** `resave_differences` compares the files that you gave with the files after that save. It has these items only:
 
@@ -66,7 +66,7 @@ If the basis is `none`, `evidence_problem` has the cause and `next_step` has the
 | `no_evidence`, another recorded KiCad 10 | There is no result of the recorded KiCad. | `copperline generate expectation --project <project> --output <file>` with the recorded KiCad, then `--evidence <file>` |
 | `not_a_project_baseline`, `other_inputs`, `other_toolchain`, `other_libraries` | The file is not evidence for these files, this KiCad or these libraries. | The same command |
 
-**Limit:** Copperline supports KiCad 10 and later, so it cannot make evidence with an older KiCad. A project in an older format is always `inspection_only`. Before you upgrade from one KiCad 10 build to the next, make evidence with the current build:
+**Limit:** Copperline supports KiCad 10 and later, so it cannot make evidence with an older KiCad. A project in an older format is always `inspection_only`. [`copperline upgrade`](upgrade.md) makes the evidence itself if the old build is still installed. If the new build replaces it, make the evidence before that:
 
 ```sh
 copperline generate expectation --project <project> --output <project>-evidence.json
@@ -183,7 +183,7 @@ These errors are about the input or the computer:
 | `duplicate_reference`, `unannotated_reference` | Two parts have one reference, or a part has none. Annotate the schematic in KiCad. |
 | `rule_area_units` | The check cannot find [which units a rule area contains](#parts-with-more-units) |
 | `unit_not_found` | The files do not have the symbol of a unit, or a sheet above it, with its UUID |
-| `temporary_in_project` | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. Copperline makes no directory there. |
+| `temporary_in_project` | `TMPDIR`, `TMP` or `TEMP` names a directory in the project. Copperline makes no directory there. |
 | `invalid_destination` | That directory is in the libraries of an installed KiCad, for example through a link, or a library directory or table cannot be read. If it is below the share directory of the selected KiCad, the reason is `probe_failed`. Use a directory outside the KiCad libraries. |
 | `pin_on_two_nets` | KiCad gives one pin on two nets |
 | `limit_exceeded` | More than a [limit](#limits) |
