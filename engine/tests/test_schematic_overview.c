@@ -1545,7 +1545,7 @@ static void test_supply_port(TestState *state)
     check_supply(state, CP_SCHEM_NONE, "supply of the second instance");
 }
 
-/* More labels with notes than the texts of one sheet. */
+/* More labels with notes than a sheet without tables has texts. */
 static void test_limits(TestState *state)
 {
     clear_board(8, 20);
@@ -1562,9 +1562,10 @@ static void test_limits(TestState *state)
             board.nets[(b + 2) % 8][p][7] = net - 2;
         }
     }
-    check_text(state, run_board(), "limit_exceeded", "too many texts");
-    check_text(state, harness.error.subject, "board.kicad_sch",
-               "sheet at the limit");
+    check_text(state, run_board(), "", "many texts");
+    check_cond(state, root_layout(), "many texts layout");
+    check_cond(state, (bool)(harness.layout.text_count > 1024U
+        && paths_complete() && jumps_named()), "many texts paths");
 }
 
 static void test_lane_limit(TestState *state)

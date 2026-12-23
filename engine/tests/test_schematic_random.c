@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "index_rows.h"
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
 #include "../src/schem_overview.h"
@@ -56,6 +57,8 @@ static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
 static size_t links;
+static size_t index_rows;
+static IndexSheet index_sheet;
 static char first_store[HARNESS_STORE_CAP];
 /* What the design says that KiCad must read, for both orders of the input. */
 static CpSnapshot expected;
@@ -417,6 +420,27 @@ static bool rules_obeyed(void)
     return true;
 }
 
+/* Each sheet in the style detail has a table for each part that needs one, and
+ * each row has the pins of the graph. */
+static bool index_agrees(void)
+{
+    for (size_t i = 0U; i < harness.design.sheet_count; ++i) {
+        /* The table of an overview has its own tests. */
+        if (harness.design.sheets[i].style == CP_STYLE_OVERVIEW) {
+            continue;
+        }
+        const char *result = index_compare(i, &index_sheet);
+        if (result[0] != '\0' || index_sheet.omitted) {
+            (void)cp_schem_refuse(&harness.error,
+                result[0] == '\0' ? "index_omitted" : "index_differs",
+                harness.design.sheets[i].file, result);
+            return false;
+        }
+        index_rows += index_sheet.row_count;
+    }
+    return true;
+}
+
 /* No drawn object of the last sheet touches another one, and all are on the
  * paper. */
 static bool layout_clean(void)
@@ -536,7 +560,8 @@ static bool run_once(uint32_t start)
     make_design();
     write_texts();
     const char *reason = harness_run();
-    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()) {
+    if (reason[0] != '\0' || !layout_clean() || !rules_obeyed()
+        || !index_agrees()) {
         (void)fprintf(stderr, "FAIL seed %u%s: %s%s %s: %s\n", start,
                       with_overviews ? " overview"
                           : harness_vertical ? " detail" : "", reason,
@@ -583,7 +608,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[7] = {0U};
+    size_t totals[8] = {0U};
     size_t routes[ROUTE_KINDS] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         /* The detail style, the simple style, and overviews with sheets in the
@@ -604,8 +629,9 @@ int main(int argc, char **argv)
         count_routes(routes);
     }
     totals[6] = links;
+    totals[7] = index_rows;
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 7U; ++i) {
+    for (size_t i = 0U; i < 8U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
@@ -619,8 +645,8 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "FAIL no overview\n");
         return 1;
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks\n",
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins, %zu links in banks, %zu rows in pin indexes\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
-                 totals[5], totals[6]);
+                 totals[5], totals[6], totals[7]);
     return 0;
 }
