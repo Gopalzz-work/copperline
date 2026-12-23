@@ -3,7 +3,7 @@
 #include "text.h"
 
 enum {
-    CHUNK_BYTES = 16384
+    CHUNK_BYTES = 4096
 };
 
 typedef struct {
@@ -120,20 +120,40 @@ static bool write_stage(const Destination *dest, const CpBoardWorkspace *board,
     return true;
 }
 
-/* Compare one source byte range with the board in memory. */
-static bool same_range(const CpBoardCopyRequest *request, size_t offset,
-                       const char *chunk, size_t len)
+/* The changes before a position of the source file. */
+typedef struct {
+    const CpBoardChange *items;
+    size_t count;
+    size_t next;
+    size_t removed;
+    size_t added;
+} ChangeCursor;
+
+/* Go to the change that contains this position or comes after it. */
+static void find_change(ChangeCursor *cursor, size_t at)
 {
-    const CpBoardChange *change = &request->change;
-    const CpBoardWorkspace *board = request->board;
+    for (size_t i = cursor->next; i < cursor->count; ++i) {
+        const CpBoardChange *change = &cursor->items[i];
+        if (at < change->start || at - change->start < change->old_len) {
+            break;
+        }
+        cursor->removed += change->old_len;
+        cursor->added += change->new_len;
+        cursor->next++;
+    }
+}
+
+/* Compare one source byte range with the board in memory. */
+static bool same_range(const CpBoardWorkspace *board, ChangeCursor *cursor,
+                       size_t offset, const char *chunk, size_t len)
+{
     for (size_t i = 0U; i < len; ++i) {
         size_t at = offset + i;
-        if (at >= change->start && at < change->start + change->old_len) {
+        find_change(cursor, at);
+        if (cursor->next < cursor->count && at >= cursor->items[cursor->next].start) {
             continue;
         }
-        if (at >= change->start) {
-            at = at - change->old_len + change->new_len;
-        }
+        at = at - cursor->removed + cursor->added;
         if (at >= board->len || board->data[at] != chunk[i]) {
             return false;
         }
@@ -143,8 +163,8 @@ static bool same_range(const CpBoardCopyRequest *request, size_t offset,
 
 /* Compare an open file with the board in memory outside the changed bytes.
  * expected is the length that the file must have. */
-static bool compare_file(CpPlatformFile *file, const CpBoardCopyRequest *request,
-                         size_t expected, uint64_t *hash)
+static bool compare_file(CpPlatformFile *file, const CpBoardWorkspace *board,
+                         ChangeCursor cursor, size_t expected, uint64_t *hash)
 {
     char chunk[CHUNK_BYTES];
     size_t offset = 0U;
@@ -157,7 +177,7 @@ static bool compare_file(CpPlatformFile *file, const CpBoardCopyRequest *request
         if (got == 0U) {
             break;
         }
-        if (offset + got > expected || !same_range(request, offset, chunk, got)) {
+        if (offset + got > expected || !same_range(board, &cursor, offset, chunk, got)) {
             return false;
         }
         cp_hash_fnv1a_update(hash, (const unsigned char *)chunk, got);
@@ -170,29 +190,30 @@ static bool compare_file(CpPlatformFile *file, const CpBoardCopyRequest *request
 static bool verify_copy(const CpDirRef *dir, const char *name,
                         const CpBoardWorkspace *board)
 {
-    CpBoardCopyRequest whole = {NULL, NULL, board, 0U, {0U, 0U, 0U}};
+    static const ChangeCursor none = {NULL, 0U, 0U, 0U, 0U};
     CpPlatformFile file = {-1, NULL, false, {0}};
     uint64_t hash = 0U;
     if (cp_platform_file_open_at(&file, dir, name) != CP_FILE_OK) {
         return false;
     }
-    bool same = compare_file(&file, &whole, board->len, &hash);
+    bool same = compare_file(&file, board, none, board->len, &hash);
     bool closed = cp_platform_file_close(&file);
     return (bool)(same && closed);
 }
 
 /* Read the source again. It must have the bytes that were read at the start,
  * and the copy must be equal to it outside the changed bytes. */
-static bool verify_source(const CpBoardCopyRequest *request)
+static bool verify_source(const CpBoardCopyRequest *request, ChangeCursor changes)
 {
-    const CpBoardChange *change = &request->change;
+    ChangeCursor all = changes;
     CpPlatformFile file = {-1, NULL, false, {0}};
     uint64_t hash = 0U;
-    size_t len = request->board->len - change->new_len + change->old_len;
+    find_change(&all, SIZE_MAX);
+    size_t len = request->board->len - all.added + all.removed;
     if (cp_platform_file_open(&file, NULL, request->source_path) != CP_FILE_OK) {
         return false;
     }
-    bool same = compare_file(&file, request, len, &hash);
+    bool same = compare_file(&file, request->board, changes, len, &hash);
     bool closed = cp_platform_file_close(&file);
     return (bool)(same && closed && hash == request->source_hash);
 }
@@ -212,7 +233,7 @@ static bool publish(const Destination *dest, CpError *error)
     return true;
 }
 
-static bool fill_and_publish(const CpBoardCopyRequest *request,
+static bool fill_and_publish(const CpBoardCopyRequest *request, ChangeCursor changes,
                              const Destination *dest, CpError *error)
 {
     if (!write_stage(dest, request->board, error)) {
@@ -221,7 +242,7 @@ static bool fill_and_publish(const CpBoardCopyRequest *request,
     if (!verify_copy(&dest->stage, dest->base, request->board)) {
         return fail_io(error, "verify_failed", "The staged copy is not equal to the board.");
     }
-    if (!verify_source(request)) {
+    if (!verify_source(request, changes)) {
         return fail_input(error, "source_changed",
             "The original board changed during the copy.");
     }
@@ -238,6 +259,14 @@ static bool fill_and_publish(const CpBoardCopyRequest *request,
 bool cp_board_copy_write(const CpBoardCopyRequest *request,
                          char out_path[CP_PATH_CAP], CpError *error)
 {
+    return cp_board_copy_write_batch(request, &request->change, 1U, out_path, error);
+}
+
+bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
+                               const CpBoardChange *changes, size_t count,
+                               char out_path[CP_PATH_CAP], CpError *error)
+{
+    ChangeCursor cursor = {changes, count, 0U, 0U, 0U};
     Destination dest;
     out_path[0] = '\0';
     dest.owned.part1 = 0U;
@@ -249,7 +278,7 @@ bool cp_board_copy_write(const CpBoardCopyRequest *request,
         return close_handles(&dest) ? false
             : fail_io(error, "cleanup_failed", "A directory handle cannot be closed.");
     }
-    bool written = fill_and_publish(request, &dest, error);
+    bool written = fill_and_publish(request, cursor, &dest, error);
     bool removed = cp_platform_remove_owned_at(&dest.parent, dest.stage_name,
         dest.stage_path, &dest.stage, &dest.owned);
     bool closed = close_handles(&dest);
