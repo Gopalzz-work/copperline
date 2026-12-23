@@ -139,9 +139,10 @@ modes=(
   decision-json
 )
 : > "$out/replay.log"
-mode_json=""
-completed=0
-for mode in "${modes[@]}"; do
+# Replay and fuzz one mode. This runs in a process of its own, so a failure ends
+# only this process, and the loop below then stops the job.
+fuzz_mode() {
+  local mode="$1" seed_dir seed_count work_dir seed attempt fuzz_rc stats failures execs
   seed_dir="$repo_root/engine/fuzz/corpus/$mode"
   [[ -d "$seed_dir" ]] || fail "missing corpus directory: ${mode}"
   seed_count="$(find "$seed_dir" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
@@ -194,13 +195,35 @@ for mode in "${modes[@]}"; do
     fail "fuzzer stats do not prove a bounded zero-crash run for mode ${mode}: ${stats}"
   fi
   execs="$(awk '$1 == "execs_done" {print $3}' "$stats")"
-  if [[ -z "$mode_json" ]]; then
-    mode_json="{\"mode\":\"${mode}\",\"seeds\":${seed_count},\"execs\":${execs},\"crashes\":0,\"hangs\":0}"
-  else
-    mode_json="${mode_json},{\"mode\":\"${mode}\",\"seeds\":${seed_count},\"execs\":${execs},\"crashes\":0,\"hangs\":0}"
-  fi
-  completed=$((completed + 1))
+  printf '{"mode":"%s","seeds":%s,"execs":%s,"crashes":0,"hangs":0}' \
+    "$mode" "$seed_count" "$execs" > "$out/mode-${mode}.json"
   printf 'fuzz %s: seeds=%s execs=%s\n' "$mode" "$seed_count" "$execs" | tee -a "$log"
+}
+
+# Three modes run at a time, because a hosted runner has four processors. One
+# after the other, 45 modes need more than the 25 minutes of the hosted job.
+running=0
+failed=0
+for mode in "${modes[@]}"; do
+  if [[ "$running" -ge 3 ]]; then
+    wait -n || failed=1
+    running=$((running - 1))
+  fi
+  [[ "$failed" -eq 0 ]] || break
+  fuzz_mode "$mode" &
+  running=$((running + 1))
+done
+while [[ "$running" -gt 0 ]]; do
+  wait -n || failed=1
+  running=$((running - 1))
+done
+[[ "$failed" -eq 0 ]] || fail "a fuzz mode failed; see the message above"
+mode_json=""
+completed=0
+for mode in "${modes[@]}"; do
+  [[ -s "$out/mode-${mode}.json" ]] || fail "no result for fuzz mode ${mode}"
+  mode_json="${mode_json}${mode_json:+,}$(cat "$out/mode-${mode}.json")"
+  completed=$((completed + 1))
 done
 
 [[ "$completed" -eq "${#modes[@]}" ]] || fail "not all fuzz modes completed"
