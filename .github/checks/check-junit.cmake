@@ -28,7 +28,8 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_simulate_real
     installed_variation_real
     installed_eval_real_kicad installed_upgrade_real_kicad
-    installed_native_real_kicad)
+    installed_native_real_kicad
+    installed_schematic_real_drawings)
 endif()
 # required_cases.cmake adds the cases of engine/parts. PARTS_ONLY checks a report
 # that has only these cases.

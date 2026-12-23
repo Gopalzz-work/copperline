@@ -105,6 +105,7 @@ binaries=(
   "$build/copperline-schematic-random-tests"
   "$build/copperline-schematic-layout-tests"
   "$build/copperline-schematic-overview-tests"
+  "$build/copperline-schematic-index-tests"
   "$build/copperline-schematic-path-tests"
   "$build/copperline-relayout-tests"
   "$build/copperline-rail-tests"
@@ -136,6 +137,7 @@ binaries=(
   "$build/copperline-authority-tests"
   "$build/copperline-authority-fault-tests"
   "$build/copperline-session-tests"
+  "$build/copperline-drawings-tests"
 )
 parts_programs="$(cmake -DLIST=programs -P .github/checks/parts.cmake)"
 parts_objects=("$build/copperline")
