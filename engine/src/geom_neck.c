@@ -26,14 +26,19 @@ typedef struct {
     int32_t layer;
 } Spot;
 
+/* from and to have one circle for each port. They are in the memory of the net, because
+ * they are too large for the stack. */
 typedef struct {
     CpGeomNet *net;
     const CpGeomEnds *ends;
     CpGeomPlaces places;
     CpGeomHeap heap;
-    CpGeomCircle from[CP_GEOM_MAX_PORTS];
-    CpGeomCircle to[CP_GEOM_MAX_PORTS];
+    CpGeomCircle *from;
+    CpGeomCircle *to;
 } Search;
+
+/* One function can use 16 KB of the stack: see docs/requirements.md. */
+_Static_assert(sizeof(Search) <= 8192U, "a search is too large for the stack");
 
 static CpGeomTriangle *triangle_at(const Search *search, Spot spot)
 {
@@ -345,6 +350,8 @@ CpGeomStatus cp_geom_neck(CpGeomNet *net, const CpGeomEnds *ends, CpGeomNeck *ne
         return status;
     }
     search.heap = cp_geom_heap(net);
+    search.from = net->layers[0].memory->circles[0];
+    search.to = net->layers[0].memory->circles[1];
     measure_ports(&search, ends->from, search.places.from, ends->from_count, search.from);
     measure_ports(&search, ends->to, search.places.to, ends->to_count, search.to);
     measure_links(net);

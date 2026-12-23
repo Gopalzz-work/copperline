@@ -79,7 +79,7 @@ static bool read_corners(CpObjectText object, int64_t angle, Box *box)
 
 static bool read_box(CpObjectText object, int64_t angle, Box *box)
 {
-    CpObjectSpan end;
+    CpObjectSpan end = {0U, 0U};
     CpBoardPoint first;
     CpBoardPoint last;
     box->ends = (bool)(cp_object_child(object, CP_NAME_START, 0U, &box->span)
