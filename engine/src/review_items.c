@@ -41,6 +41,13 @@ static bool depends(const CpReviewRow *row, const CpReviewItem *item)
     return (bool)(i < item->input_count);
 }
 
+bool cp_review_item_has_row(const CpReview *review, size_t item, size_t row) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(item < review->item_count && row < review->row_count
+                  && (cp_text_is(review->items[item].id, CP_REVIEW_FINAL)
+                      || depends(&review->rows[row], &review->items[item])));
+}
+
 static void item_digest(const CpReview *review, CpReviewItem *item)
 {
     CpSha256 hash;
@@ -126,6 +133,13 @@ static const char *digest_in(const CpDecisionEntry *entry, const char *id)
     return "";
 }
 
+bool cp_review_waiver_date_ok(const CpReviewRow *row, const char *expires)
+{
+    return (bool)(cp_text_is(expires, "revision")
+                  || (row->use_count > 0U
+                      && !cp_text_is(row->reason, "stale_requirement")));
+}
+
 const char *cp_review_waiver_problem(const CpReview *review,
                                      const CpReviewRow *row,
                                      const CpDecisionEntry *entry)
@@ -138,6 +152,9 @@ const char *cp_review_waiver_problem(const CpReview *review,
     }
     if (!cp_text_is(digest_in(entry, row->key), row->digest)) {
         return "result_changed";
+    }
+    if (!cp_review_waiver_date_ok(row, entry->decision.expires)) {
+        return "date_not_permitted";
     }
     if (cp_decision_expired(&entry->decision, review->manifest,
                             review->today)) {

@@ -159,6 +159,51 @@ static bool hash_evidence(CpReview *review, size_t index)
         row->evidence);
 }
 
+/* Requirement */
+
+static void quantity_line(CpSha256 *hash, bool present,
+                          const CpQuantity *quantity)
+{
+    char text[48];
+    if (!present || !cp_quantity_format(quantity, text, sizeof text)) {
+        text[0] = '\0';
+    }
+    cp_sha256_line(hash, text);
+}
+
+/* What the requirement asks for in the case of the row. A result is for one
+ * subject, measurement and set of conditions, and new limits do not change it.
+ * A waiver is also for the limits: it must not accept the result of new ones. */
+static void requirement_digest(const CpReview *review, const CpReviewRow *row,
+                               bool limits, char out[CP_SHA256_CAP])
+{
+    const CpRequirement *source =
+        &review->requirements.requirements.requirements[row->requirement];
+    CpSha256 hash;
+    cp_sha256_init(&hash);
+    cp_sha256_line(&hash, source->subject);
+    cp_sha256_line(&hash, cp_measurement_name(source->measurement));
+    if (limits) {
+        quantity_line(&hash, source->limits.has_min, &source->limits.min);
+        quantity_line(&hash, source->limits.has_max, &source->limits.max);
+    }
+    for (size_t i = 0U; i < source->case_count; ++i) {
+        const CpOperatingCase *operating = &source->cases[i];
+        for (size_t k = 0U; operating->point == row->point
+             && k < operating->condition_count; ++k) {
+            const CpCondition *condition = &operating->conditions[k];
+            const bool number =
+                (bool)(condition->kind == CP_CONDITION_QUANTITY);
+            cp_sha256_line(&hash, condition->name);
+            quantity_line(&hash, number, &condition->min);
+            quantity_line(&hash, number, &condition->max);
+            cp_sha256_line(&hash, number
+                ? "" : cp_load_mode_name(condition->load_mode));
+        }
+    }
+    cp_sha256_final(&hash, out);
+}
+
 /* State */
 
 static void set_state(CpReviewRow *row, CpEvidenceState state,
@@ -211,6 +256,9 @@ static const char *evidence_problem(const CpReview *review,
         && cp_review_row_uses(row, (size_t)CP_REVIEW_IN_TOOLCHAIN)) {
         return "toolchain_not_recorded";
     }
+    if (!cp_text_is(row->requirement_hash, row->requirement_current)) {
+        return "stale_requirement";
+    }
     for (size_t i = 0U; i < row->use_count; ++i) {
         if (cp_review_use_is_stale(review, &row->uses[i])) {
             return "stale_input";
@@ -242,53 +290,13 @@ static void decide(const CpReview *review, CpReviewRow *row)
     }
 }
 
-/* Digest */
-
-static void quantity_line(CpSha256 *hash, bool present,
-                          const CpQuantity *quantity)
-{
-    char text[48];
-    if (!present || !cp_quantity_format(quantity, text, sizeof text)) {
-        text[0] = '\0';
-    }
-    cp_sha256_line(hash, text);
-}
-
-/* What the requirement asks for in this case. A waiver for old limits or old
- * conditions must not accept the result of new ones. */
-static void requirement_digest(const CpReview *review, const CpReviewRow *row,
-                               char out[CP_SHA256_CAP])
-{
-    const CpRequirement *source =
-        &review->requirements.requirements.requirements[row->requirement];
-    CpSha256 hash;
-    cp_sha256_init(&hash);
-    cp_sha256_line(&hash, source->subject);
-    cp_sha256_line(&hash, cp_measurement_name(source->measurement));
-    quantity_line(&hash, source->limits.has_min, &source->limits.min);
-    quantity_line(&hash, source->limits.has_max, &source->limits.max);
-    for (size_t i = 0U; i < source->case_count; ++i) {
-        const CpOperatingCase *operating = &source->cases[i];
-        for (size_t k = 0U; operating->point == row->point
-             && k < operating->condition_count; ++k) {
-            const CpCondition *condition = &operating->conditions[k];
-            const bool number =
-                (bool)(condition->kind == CP_CONDITION_QUANTITY);
-            cp_sha256_line(&hash, condition->name);
-            quantity_line(&hash, number, &condition->min);
-            quantity_line(&hash, number, &condition->max);
-            cp_sha256_line(&hash, number
-                ? "" : cp_load_mode_name(condition->load_mode));
-        }
-    }
-    cp_sha256_final(&hash, out);
-}
+/* Digest of a row */
 
 static void row_digest(const CpReview *review, CpReviewRow *row)
 {
     char requirement[CP_SHA256_CAP];
     CpSha256 hash;
-    requirement_digest(review, row, requirement);
+    requirement_digest(review, row, true, requirement);
     cp_sha256_init(&hash);
     cp_sha256_line(&hash, "row");
     cp_sha256_line(&hash, row->key);
@@ -321,6 +329,8 @@ bool cp_review_make_rows(CpReview *review, const CpReviewFile *file)
         if (!hash_evidence(review, i)) {
             return false;
         }
+        requirement_digest(review, &review->rows[i], false,
+                           review->rows[i].requirement_current);
         decide(review, &review->rows[i]);
         row_digest(review, &review->rows[i]);
     }

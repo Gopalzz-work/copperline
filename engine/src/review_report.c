@@ -5,7 +5,7 @@
 
 /* One JSON report of a review. It reads only the CpReview. */
 
-static const char *item_state_name(CpReviewItemState state)
+const char *cp_review_item_state_name(CpReviewItemState state)
 {
     static const char *const names[] = {"pending", "approved", "rejected",
                                         "superseded"};
@@ -49,13 +49,14 @@ void cp_review_summary(const CpReview *review, char out[CP_SUMMARY_CAP])
 }
 
 /* Only a command that exists now and that helps. */
-static void next_command(const CpReview *review, char *out, size_t cap)
+void cp_review_next_command(const CpReview *review,
+                            char out[CP_REVIEW_COMMAND_CAP])
 {
     char path[CP_PATH_CAP];
     CpText text;
     bool question = cp_text_is(review->error.category, "invalid_requirements");
     out[0] = '\0';
-    cp_text_init(&text, out, cap);
+    cp_text_init(&text, out, CP_REVIEW_COMMAND_CAP);
     if (cp_text_is(review->error.reason, "transaction_pending")) {
         cp_text_add(&text, "copperline tx");
         cp_command_argument(&text, review->project);
@@ -155,7 +156,7 @@ static void write_names(CpJsonWriter *w, const CpReview *review,
     cp_json_write_end(w);
 }
 
-static bool is_changed(const CpReview *review, size_t input)
+bool cp_review_input_changed(const CpReview *review, size_t input)
 {
     bool changed = false;
     for (size_t r = 0U; !changed && r < review->row_count; ++r) {
@@ -180,7 +181,7 @@ static void write_changed(CpJsonWriter *w, const CpReview *review,
     size_t changed = 0U;
     for (size_t i = 0U; item->state == CP_ITEM_SUPERSEDED && i < count; ++i) {
         const size_t input = last ? i : item->inputs[i];
-        if (!is_changed(review, input)) {
+        if (!cp_review_input_changed(review, input)) {
             continue;
         }
         if (changed == 0U) {
@@ -203,7 +204,7 @@ static void write_items(CpJsonWriter *w, const CpReview *review)
         const CpReviewItem *item = &review->items[i];
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "id", item->id);
-        cp_json_write_text(w, "state", item_state_name(item->state));
+        cp_json_write_text(w, "state", cp_review_item_state_name(item->state));
         cp_json_write_text(w, "digest", item->digest);
         cp_json_write_text(w, "title", item->title);
         cp_json_write_text(w, "risk", item->risk);
@@ -289,6 +290,7 @@ static void write_row(CpJsonWriter *w, const CpReview *review,
     write_quantity(w, "measured", row->has_measured, &row->measured);
     cp_json_write_bool(w, "claimed", row->claimed);
     cp_json_write_optional(w, "tool", row->tool);
+    cp_json_write_text(w, "requirement_sha256", row->requirement_current);
     write_evidence(w, row);
     write_uses(w, review, row);
     write_waiver(w, review, row);
@@ -344,7 +346,7 @@ static void write_counts(CpJsonWriter *w, const CpReview *review)
     cp_json_write_object(w, "counts");
     cp_json_write_uint(w, "items", review->item_count);
     for (unsigned i = 0U; i <= (unsigned)CP_ITEM_SUPERSEDED; ++i) {
-        cp_json_write_uint(w, item_state_name((CpReviewItemState)i),
+        cp_json_write_uint(w, cp_review_item_state_name((CpReviewItemState)i),
                            count_items(review, (CpReviewItemState)i));
     }
     cp_json_write_uint(w, "rows", review->row_count);
@@ -415,7 +417,7 @@ static void write_history(CpJsonWriter *w, const CpReview *review)
     cp_json_write_end(w);
 }
 
-static void write_error(CpJsonWriter *w, const CpError *error)
+void cp_review_write_error(CpJsonWriter *w, const CpError *error)
 {
     if (error->status == CP_STATUS_OK) {
         cp_json_write_null(w, "error");
@@ -433,14 +435,14 @@ static void write_error(CpJsonWriter *w, const CpError *error)
 bool cp_review_report(const CpReview *review, CpSink *sink)
 {
     char summary[CP_SUMMARY_CAP];
-    char next[CP_PATH_CAP * 4 + 64];
+    char next[CP_REVIEW_COMMAND_CAP];
     CpJsonWriter w;
     if (review == NULL || sink == NULL) {
         return false;
     }
     const bool good = (bool)(review->error.status == CP_STATUS_OK);
     cp_review_summary(review, summary);
-    next_command(review, next, sizeof next);
+    cp_review_next_command(review, next);
     cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", CP_REVIEW_REPORT_SCHEMA);
@@ -465,7 +467,7 @@ bool cp_review_report(const CpReview *review, CpSink *sink)
     write_later(&w, review);
     write_refused(&w, review);
     write_history(&w, review);
-    write_error(&w, &review->error);
+    cp_review_write_error(&w, &review->error);
     cp_json_write_end(&w);
     return cp_json_write_finish(&w);
 }

@@ -111,11 +111,12 @@ static bool read_optional(const Loader *l, int object, const char *key, // NOLIN
                   || read_text(l, object, key, out, cap));
 }
 
-static bool read_hash(const Loader *l, int object, char out[CP_SHA256_CAP])
+static bool read_hash(const Loader *l, int object, const char *key,
+                      char out[CP_SHA256_CAP])
 {
-    return (bool)(read_text(l, object, "sha256", out, CP_SHA256_CAP)
+    return (bool)(read_text(l, object, key, out, CP_SHA256_CAP)
                   && (cp_sha256_text_ok(out)
-                      || fail(l, cp_json_tree_member(l->tree, object, "sha256"),
+                      || fail(l, cp_json_tree_member(l->tree, object, key),
                               "64 lowercase hexadecimal digits are required.")));
 }
 
@@ -164,13 +165,14 @@ static bool read_id(const Loader *l, int object, char out[CP_REVIEW_ID_CAP])
     if (!read_text(l, object, "id", out, CP_REVIEW_ID_CAP)) {
         return false;
     }
-    bool reserved = cp_text_is(out, CP_REVIEW_FINAL);
+    bool reserved = (bool)(cp_text_is(out, CP_REVIEW_FINAL)
+                           || cp_text_is(out, CP_REVIEW_ALL));
     for (size_t i = 0U; i < (size_t)CP_REVIEW_IN_COUNT; ++i) {
         reserved = (bool)(reserved || cp_text_is(out, built_in[i]));
     }
     if (reserved) {
         return cp_review_refuse(l->error, "reserved_id",
-            "Copperline makes this input or item. Use another name.", out);
+            "Copperline uses this name. Use another name.", out);
     }
     return (bool)(is_id(out)
         || fail(l, cp_json_tree_member(l->tree, object, "id"),
@@ -294,7 +296,7 @@ static bool read_uses(const Loader *l, int object, CpReviewRow *result)
         if (!members(l, node, keys, 2U)
             || !read_text(l, node, "id", id, sizeof id)
             || !take_input(l, id, used, i, &used[i])
-            || !read_hash(l, node, use->hash)) {
+            || !read_hash(l, node, "sha256", use->hash)) {
             return false;
         }
         use->input = used[i];
@@ -311,7 +313,7 @@ static bool read_evidence(const Loader *l, int object, CpReviewRow *result)
     return (bool)(node < 0
                   || (members(l, node, keys, 2U)
                       && read_path(l, node, "path", result->evidence)
-                      && read_hash(l, node, result->evidence_hash)));
+                      && read_hash(l, node, "sha256", result->evidence_hash)));
 }
 
 static bool read_outcome(const Loader *l, int object, CpReviewRow *result)
@@ -389,7 +391,8 @@ static bool read_key(const Loader *l, int object, char out[CP_REVIEW_KEY_CAP])
 static bool read_result(const Loader *l, int node)
 {
     static const char *const keys[] = {"requirement", "case", "method",
-        "measured", "outcome", "reason", "tool", "evidence", "inputs"};
+        "measured", "outcome", "reason", "tool", "requirement_sha256",
+        "evidence", "inputs"};
     CpReviewFile *file = l->file;
     if (file->result_count >= (size_t)CP_REVIEW_MAX_ROWS) {
         return cp_review_refuse(l->error, "limit_exceeded",
@@ -397,7 +400,7 @@ static bool read_result(const Loader *l, int node)
     }
     CpReviewRow *result = &file->results[file->result_count];
     cp_zero_bytes(result, sizeof *result);
-    if (!members(l, node, keys, 9U) || !read_key(l, node, result->key)) {
+    if (!members(l, node, keys, 10U) || !read_key(l, node, result->key)) {
         return false;
     }
     const bool measured =
@@ -411,6 +414,7 @@ static bool read_result(const Loader *l, int node)
                                   sizeof result->tool)
                       : read_optional(l, node, "tool", result->tool,
                                       sizeof result->tool))
+        || !read_hash(l, node, "requirement_sha256", result->requirement_hash)
         || !read_evidence(l, node, result) || !read_uses(l, node, result)) {
         return false;
     }

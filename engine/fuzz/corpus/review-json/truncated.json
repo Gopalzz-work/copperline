@@ -24,6 +24,7 @@
         "unit": "V"
       },
       "tool": "ngspice 42",
+      "requirement_sha256": "370925051524f2353ead6ffb071682dd77c404be3bbe3bc085e1cf9b9d90f945",
       "evidence": {
         "path": "evidence/nominal.json",
         "sha256": "981bb7eda2b96e093b38dca12b505ec37402ced15d2117bb519960eecb817294"
