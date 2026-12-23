@@ -1,0 +1,86 @@
+# Recognition of circuits
+
+Copperline finds common circuits on a KiCad board and proposes their layout obligations. It needs only the board file. A schematic, a Phase 1 manifest or a stated limit is not necessary.
+
+`engine/src/recognise.h` is the interface: `cp_recognise` reads a [board index](kicad-board-format.md#the-index-in-c) and adds obligations to a set. No command uses it yet.
+
+## What it finds
+
+| Kind | Necessary evidence | Obligations |
+| --- | --- | --- |
+| `converter` | An inductor from a switch node to an output with a capacitor to ground. The switch node has a pin with the name of a switch pin, or transistors and diodes to a supply and ground. A half bridge without an inductor also counts, for example for a motor. | Length and layers of the loop with the switched current, area of the switch node, distance of the feedback net, copper width and vias of the power path |
+| `gate_driver` | An output with the pin name of a gate drive that goes to the gate of a transistor, directly or through a resistor | Length and layers of the gate loop, copper width of the gate net |
+| `sense_resistor` | At most 1 ohm, and an amplifier or controller that measures at both ends, or at one end if the other end is ground | Start of the sense lines at the pads, side-by-side sense lines, parts between them, copper width of the measured path |
+| `thermal_pad` | A pad between the other pads with at least four times the area of each of them | Vias in the pad, contact with a plane, copper area |
+| `crystal` | The name or value of a crystal or oscillator, and signal pins that go to one IC | Distance to the chip, side, board edge, plane edge, connectors, ground beneath it, signals beneath it and near it |
+| `memory_lane` | Eight data lines from one memory to one other IC, with a strobe | Impedance, equal length, vias and layers, plane crossings, ground vias |
+| `pair` | Two nets with opposite polarity in their names or pin names, the name of a fast interface, and the same two ends | Width, gap, uncoupled length, unpaired vias, spacing, skew, differential impedance, plane crossings, ground vias |
+| `clock` | The net name of a clock, or the pin name of a clock on an IC | Board edge, layers, spacing, plane crossings, ground vias |
+| `reset` | The net name or pin name of a reset | Board edge, plane crossings |
+| `protection` | The name of a protection part, a ground pin, and a net that goes directly to a connector | Distance to the connector, order of the path, side branches, trace width, distance of the ground via. For a common-mode choke: copper beneath it |
+| `isolation` | The name or pins of an isolation part, pads in two rows, and no common net or conducting part between the two sides | Clearance, creepage, copper between the sides |
+| `decoupling` | A supply pin of an IC and a capacitor from its net to ground | Distance to the pin, loop inductance, own ground via, thin connections |
+
+The names of nets, pins, parts and values are only text that someone wrote. The rules look for common words in them. They do not use a list of boards or part numbers of one manufacturer, apart from common names of protection and isolation parts. No rule contains a limit for a layout.
+
+## What a match says
+
+- `facts` gives the evidence in sentences, such as "U2.6 has the pin name of a switch node".
+- `missing` says which evidence is not there. A match with incomplete evidence has `possible` set and proposes nothing. An engineer can still add the obligation.
+- `examined` gives the number of parts, pads and nets, the parts of an unknown type and the IC pins without a name. A board without pin names gives few matches, and these numbers show why. No match never means that a board has no such circuit.
+
+Every obligation from recognition is unconfirmed until an engineer accepts it. Recognition gives no limit. The layout profile supplies one with its source, or the obligation stays an open question.
+
+The same board gives the same matches, obligations and texts on every run. If a part moves, the obligations stay the same. If the value of a part in the evidence changes, the text changes, so an earlier decision of an engineer ends and the obligation is a question again. An obligation that two circuits need is proposed one time, with the evidence of the first circuit.
+
+## Objects of the obligations
+
+A check that measures an obligation gets its objects by role:
+
+| Obligations | Objects |
+| --- | --- |
+| Loop of a converter | Subjects: pads in the order of the loop. Capacitor, high element, switch node, low element, shunt if there is one, ground of the capacitor. Serves: the switch net. |
+| Loop of a gate driver | Subjects: pads in the order of the loop. Driver output, both pads of the resistor, gate, source, return pin of the driver. |
+| Pair | Subjects: positive net, negative net, then the next two nets after series parts, and so on. |
+| Memory lane | Subjects: data nets, then the mask net. For matching, plane crossings and ground vias also the strobe nets. |
+| Decoupling | Subject: the capacitor pads. Serves: the supply pin. Reference: the ground net. |
+| Crystal, distance to the chip | Subject and serves alternate: a pad of the crystal, and the pin that it goes to. |
+| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, the check finds the connectors by the class of each part. |
+| Sense resistor | Subjects: the two pads of the resistor. Serves: the two pins that measure. |
+| Isolation | Subject: the part. References: the ground or supply net of each side. |
+
+## Known limits
+
+- **Not recognised:** flyback, forward and SEPIC converters, charge pumps, modules with a built-in inductor, fuses, RS-485 pairs with only the names A and B, and memory lanes with a series resistor in each line.
+- **Protection** counts only if the part is directly on the net of a connector. A part after a filter or resistor is a possible match.
+- **Old memories** without a strobe give a possible memory lane, because no length rule applies without one.
+- **Two transistors in one part** are separate only if their pins have a digit, such as S1 and S2. Without digits, all pins count as one transistor.
+- **Decoupling:** the obligations for the value and the order of several capacitors are not proposed, because the board does not say which values the IC needs.
+- **Limits of size:** 65,536 nets, 16,384 parts and 4,096 matches. A larger board gives an error, not a partial result.
+
+## False matches
+
+`copperline-recognise-tests` fails on each match that is not in the expected list and on each expected match that is missing.
+
+| Test data | Matches | False | Missed |
+| --- | --- | --- | --- |
+| 15 circuits and 19 look-alikes in the unit test | All expected | 0 | 0 |
+| `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
+| `fixtures/recognition/look-alikes.kicad_pcb` | 1, and 6 possible | 0 | 0 |
+
+These boards were made for the rules, so they do not show the error rate on other boards. The 19 KiCad demonstration boards are a better test, because other people made them. The rules give 888 matches and 36 possible matches there. An agent read the list of matches and compared the doubtful ones with the nets of the board. No engineer did this. Missed circuits were not counted. The work found these causes of false matches. Each one is now corrected and has a look-alike or name test:
+
+- the package in a value, such as `R1206_10K`, read as a resistance;
+- clock requests, debug clocks and I2C clocks taken as fast clocks;
+- the hold pin of a serial flash taken as a reset;
+- the gate pin of an ideal-diode controller taken as a gate driver;
+- series capacitors of one pair matched to the net of another pair;
+- a load switch with its driver in one dual transistor taken as a half bridge.
+
+`.github/checks/board-recognition.sh` counts the matches on these boards again and compares them with `fixtures/recognition/demo-boards.txt`. It takes about half a minute and needs KiCad and network access:
+
+```sh
+.github/checks/board-recognition.sh build/engine/copperline-recognise-tests
+```
+
+If you find a false match, add a small circuit to the look-alikes in `engine/tests/recognise_cases.c` first. Then correct the rule.

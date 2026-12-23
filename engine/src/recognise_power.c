@@ -63,18 +63,62 @@ static uint32_t ground_shunt(const CpRcCircuit *c, uint32_t net)
     return CP_BOARD_NONE;
 }
 
-/* Another net of a transistor or diode on the switch net. */
-static void add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t net)
+/* Another net of a transistor or diode on the switch net. Return true if it
+ * goes to ground, also through a shunt. */
+static bool add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t net)
 {
     if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
-        node->to_ground = true;
-    } else if (cp_rc_net_capacitors(c, net) > 0U) {
+        return true;
+    }
+    if (cp_rc_net_capacitors(c, net) > 0U) {
         node->rail = net;
-    } else if (node->shunt == CP_BOARD_NONE) {
+        return false;
+    }
+    if (node->shunt == CP_BOARD_NONE) {
         node->shunt = ground_shunt(c, net);
         node->foot = net;
-        node->to_ground = (bool)(node->to_ground || node->shunt != CP_BOARD_NONE);
     }
+    return (bool)(node->shunt != CP_BOARD_NONE && node->foot == net);
+}
+
+/* The digits in the name of a pin, as bits. */
+static uint32_t pin_digits(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    uint32_t digits = 0U;
+    cp_rc_pad_function(c, pad, name);
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (name[i] >= '0' && name[i] <= '9') {
+            digits |= UINT32_C(1) << (uint32_t)(name[i] - '0');
+        }
+    }
+    return digits;
+}
+
+static bool is_gate(const CpRcCircuit *c, uint32_t pad)
+{
+    return (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GATE) != 0U);
+}
+
+/* The digits of the pins on the net without the gate pins, if the part has two transistors. The pins
+ * of one transistor have the same digit: S1, G1 and D1. Return 0 for a part
+ * with one gate pin or without digits. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t channel_digits(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t digits = 0U;
+    uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+    if (gate == CP_BOARD_NONE
+        || cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, gate + 1U) == CP_BOARD_NONE) {
+        return 0U;
+    }
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        if (cp_rc_pad_of(c, fp->first_pad + i)->net == net && !is_gate(c, fp->first_pad + i)) {
+            digits |= pin_digits(c, fp->first_pad + i);
+        }
+    }
+    return digits;
 }
 
 static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t part)
@@ -95,20 +139,20 @@ static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t par
     } else {
         node->transistors++;
     }
+    uint32_t channel = channel_digits(c, part, node->sw);
+    bool ground = false;
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
-        bool gate = (bool)((cp_rc_pad_bits(c, fp->first_pad + i) & (uint32_t)CP_RC_PIN_GATE) != 0U);
-        if (net != node->sw && !gate && cp_rc_net_real(c, net)) {
-            add_far_net(c, node, net);
+        uint32_t pad = fp->first_pad + i;
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        uint32_t digits = pin_digits(c, pad);
+        bool other = (bool)(channel != 0U && digits != 0U && (channel & digits) == 0U);
+        if (net != node->sw && !is_gate(c, pad) && !other && cp_rc_net_real(c, net)) {
+            ground = (bool)(add_far_net(c, node, net) || ground);
         }
     }
-    if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && cp_rc_ground_pad(c, part) != CP_BOARD_NONE) {
-        node->low_side = true;
-    }
-    if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && node->shunt != CP_BOARD_NONE
-        && cp_rc_part_pad_on(c, part, node->foot) != CP_BOARD_NONE) {
-        node->low_side = true;
-    }
+    node->to_ground = (bool)(node->to_ground || ground);
+    node->low_side = (bool)(node->low_side
+                            || (ground && cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR));
 }
 
 static void add_chip_pin(const CpRcCircuit *c, SwitchNode *node, uint32_t pad)
@@ -400,8 +444,7 @@ static void check_bridge(CpRcCircuit *c, uint32_t net)
     node.sw = net;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        bool gate = (bool)((cp_rc_pad_bits(c, cp_rc_net_pad(c, net, i)) & (uint32_t)CP_RC_PIN_GATE) != 0U);
-        if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && !gate
+        if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR && !is_gate(c, cp_rc_net_pad(c, net, i))
             && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) != CP_BOARD_NONE) {
             add_switch_part(c, &node, part);
         }
