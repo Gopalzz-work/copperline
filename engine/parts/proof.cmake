@@ -1,0 +1,80 @@
+# Proof of a board with the design rules check of KiCad (#55).
+copperline_part(proof
+  SOURCES
+    engine/src/board_drc.c
+    engine/src/board_drc_catalog.c
+    engine/src/board_rules.c
+    engine/src/board_rules_classes.c
+    engine/src/board_rules_write.c
+    engine/src/board_proof.c
+    engine/src/board_proof_collect.c
+    engine/src/board_proof_copy.c
+    engine/src/board_proof_needs.c
+    engine/src/board_proof_project.c
+    engine/src/board_proof_report.c
+
+  PROGRAM copperline-board-proof-tests
+    FILES engine/tests/test_board_proof.c
+  PROGRAM copperline-board-proof-tool
+    FILES engine/tests/board_proof_tool.c
+
+  CASE unit_board_proof
+    RUN copperline-board-proof-tests
+    TIMEOUT 60
+
+  CASE installed_board_proof_rules_loaded
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=rules-loaded"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_same_count
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=same-count"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_broken_rules
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=broken-rules"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_ignored
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=ignored"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_strictest_limit
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=strictest-limit"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_hidden_limits
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=hidden-limits"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_hidden_shorts
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=hidden-shorts"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_other_limits
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=other-limits"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_one_place
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=one-place"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_project_limits
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=project-limits"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_cut_list
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=cut-list"
+    REAL_KICAD
+    TIMEOUT 120
+)
