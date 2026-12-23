@@ -4,22 +4,24 @@
 
 enum {
     NUMBER_CAP = 24,
+    /* The longest text of a report: one line about a picture, or a recovery. */
+    TEXT_MAX = 4096,
     DECIMALS = 1000000
 };
 
-void cp_board_json_init(CpBoardJson *json, FILE *out)
+void cp_board_json_init(CpBoardJson *json, CpSink *out)
 {
     json->out = out;
     json->failed = false;
     json->bytes = 0U;
 }
 
-/* Without a file, only count the bytes. */
+/* Without an output, only count the bytes. */
 static void put_char(CpBoardJson *json, char value)
 {
-    if (json->out != NULL && !json->failed
-        && fputc((int)(unsigned char)value, json->out) == EOF) {
-        json->failed = true;
+    if (json->out != NULL && !json->failed) {
+        cp_sink_char(json->out, value);
+        json->failed = json->out->failed;
     }
     json->bytes += (unsigned char)value > 127U ? 2U : 1U;
 }
@@ -33,20 +35,16 @@ void cp_board_json_raw(CpBoardJson *json, const char *text)
 
 void cp_board_json_string(CpBoardJson *json, const char *text)
 {
-    static const char hex[] = "0123456789abcdef";
+    char part[CP_JSON_CHAR_CAP];
+    size_t len = 0U;
+    size_t used = 1U;
+    while (len < (size_t)TEXT_MAX && text[len] != '\0') {
+        len++;
+    }
     put_char(json, '"');
-    for (size_t i = 0U; i < (size_t)CP_PATH_CAP && text[i] != '\0'; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (c == (unsigned char)'"' || c == (unsigned char)'\\') {
-            put_char(json, '\\');
-            put_char(json, text[i]);
-        } else if (c < 32U) {
-            cp_board_json_raw(json, "\\u00");
-            put_char(json, hex[((unsigned int)c >> 4U) & 0x0FU]);
-            put_char(json, hex[(unsigned int)c & 0x0FU]);
-        } else {
-            put_char(json, text[i]);
-        }
+    for (size_t at = 0U; at < len && used > 0U; at += used) {
+        used = cp_json_char(&text[at], len - at, part);
+        cp_board_json_raw(json, part);
     }
     put_char(json, '"');
 }
@@ -115,5 +113,5 @@ void cp_board_json_field(CpBoardJson *json, const char *name)
 bool cp_board_json_finish(CpBoardJson *json)
 {
     cp_board_json_raw(json, "}\n");
-    return (bool)(!json->failed && fflush(json->out) == 0);
+    return (bool)(!json->failed && cp_sink_flush(json->out));
 }

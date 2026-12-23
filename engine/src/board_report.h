@@ -4,10 +4,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include "board.h"
 #include "board_edit.h"
 #include "board_json.h"
+#include "refusal.h"
+#include "sink.h"
 
 /* The facts of one board command. info is empty until the board was read. */
 typedef struct {
@@ -25,6 +26,8 @@ typedef struct {
     const char *uuid;
     CpBoardTrack before;
     CpBoardTrack after;
+    /* The names for an error. The report adds the file. */
+    CpRefusalFacts refusal;
 } CpBoardResult;
 
 typedef struct {
@@ -36,7 +39,7 @@ typedef struct {
  * true when the command was successful. The caller closes the document. */
 bool cp_board_report_heading(CpBoardJson *json, const CpBoardHeading *heading,
                              const CpBoardResult *result);
-bool cp_board_inspect_report(const CpBoardResult *result, FILE *out);
-bool cp_board_copy_report(const CpBoardResult *result, FILE *out);
+bool cp_board_inspect_report(const CpBoardResult *result, CpSink *out);
+bool cp_board_copy_report(const CpBoardResult *result, CpSink *out);
 
 #endif

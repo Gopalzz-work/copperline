@@ -375,7 +375,7 @@ static void answer(CpBoardReply *reply)
 }
 
 bool cp_board_answer(const CpBoardResult *result, const CpBoardIndex *index,
-                     const CpBoardQuestion *question, FILE *out)
+                     const CpBoardQuestion *question, CpSink *out)
 {
     static const CpBoardHeading heading = {"copperline.board-query.v1", "inspect"};
     CpBoardReply reply;

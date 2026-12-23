@@ -1,4 +1,5 @@
 #include "board_report.h"
+#include "text.h"
 
 static const char *read_only_reason(const CpBoardInfo *info)
 {
@@ -93,20 +94,36 @@ static void put_items(CpBoardJson *json, const CpBoardItemList *list)
     cp_board_json_raw(json, "]}");
 }
 
+/* Write the value that the reader measured for this error. Return false for an
+ * error without such a value. */
+static bool measured_text(const CpBoardResult *result, CpText *text)
+{
+    const CpBoardInfo *info = &result->info;
+    if (cp_text_is(result->error.category, "unsupported_format")
+        && info->unknown.total > 0U) {
+        cp_text_uint(text, info->unknown.total);
+        cp_text_add(text, " unknown items");
+        return true;
+    }
+    if (cp_text_is(result->error.category, "unsupported_format") && info->has_number) {
+        cp_text_add(text, "format ");
+        cp_text_uint(text, info->number);
+        return true;
+    }
+    return false;
+}
+
 static void put_error(CpBoardJson *json, const CpBoardResult *result)
 {
-    const CpError *error = &result->error;
-    cp_board_json_field(json, "error");
-    cp_board_json_first(json, "category");
-    cp_board_json_string(json, error->category);
-    cp_board_json_field(json, "code");
-    cp_board_json_uint(json, (unsigned long long)error->status);
-    cp_board_json_field(json, "reason");
-    cp_board_json_string(json, error->reason);
-    cp_board_json_field(json, "message");
-    cp_board_json_string(json, error->message);
-    cp_board_json_field(json, "recovery");
-    cp_board_json_string(json, error->recovery);
+    char measured[CP_NAME_CAP];
+    CpText text;
+    CpRefusalFacts facts = result->refusal;
+    cp_text_init(&text, measured, sizeof measured);
+    facts.file = result->path;
+    if (facts.measured == NULL && measured_text(result, &text)) {
+        facts.measured = measured;
+    }
+    cp_refusal_write(json, &cp_board_refusals, &result->error, &facts);
     if (result->info.line > 0U) {
         cp_board_json_field(json, "line");
         cp_board_json_uint(json, result->info.line);
@@ -142,7 +159,7 @@ bool cp_board_report_heading(CpBoardJson *json, const CpBoardHeading *heading,
     return ok;
 }
 
-bool cp_board_inspect_report(const CpBoardResult *result, FILE *out)
+bool cp_board_inspect_report(const CpBoardResult *result, CpSink *out)
 {
     static const CpBoardHeading heading = {"copperline.board-inspect.v1", "inspect"};
     CpBoardJson json;
@@ -194,7 +211,7 @@ static void put_edit(CpBoardJson *json, const CpBoardResult *result)
     cp_board_json_raw(json, "}");
 }
 
-bool cp_board_copy_report(const CpBoardResult *result, FILE *out)
+bool cp_board_copy_report(const CpBoardResult *result, CpSink *out)
 {
     static const CpBoardHeading heading = {"copperline.board-copy.v1", "roundtrip"};
     CpBoardJson json;

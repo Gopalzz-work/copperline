@@ -3,20 +3,43 @@
 #include "board_workspace.h"
 #include "text.h"
 
+static const CpRefusalRule view_rules[] = {
+    {"nothing_to_draw", NULL, "picture_subject", CP_REFUSAL_QUERY, "0 objects with an area",
+     "1 or more"},
+    {"invalid_layer", NULL, "picture_layers", CP_REFUSAL_ARGUMENT, NULL,
+     "names of copper layers of this board, with commas"},
+    {"invalid_area", NULL, "picture_area", CP_REFUSAL_ARGUMENT, "an area that does not fit",
+     "an area on the board and 400 to 1280 pixels"},
+    {"limit_exceeded", "too much work", "picture_work", CP_REFUSAL_FILE,
+     "more than 4000000000 steps", "4000000000 steps"},
+    {"limit_exceeded", "larger than the documented limit of 3 MiB", "picture_size",
+     CP_REFUSAL_FILE, "more than 3145728 bytes", "3145728 bytes"},
+    {"picture_failed", NULL, "picture_size", CP_REFUSAL_FILE, "a size without pixels",
+     "400 to 1280 pixels"},
+    {"invalid_destination", NULL, "destination", CP_REFUSAL_OUTPUT, "a name that cannot be used",
+     "a new .png file in an existing directory"},
+    {"usage", "The size must", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "a whole number from 400 to 1280"},
+    {"usage", "The line must", "arguments", CP_REFUSAL_ARGUMENT, NULL, "a whole number from 1"},
+    {"usage", "fewer lines", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "at most the total_lines of the text"},
+    {"usage", "The area must", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "LEFT,TOP,WIDTH,HEIGHT in mm, each less than 2147"},
+    {"usage", "The side must", "arguments", CP_REFUSAL_ARGUMENT, NULL, "top or bottom"},
+    {"usage", "The note must", "arguments", CP_REFUSAL_ARGUMENT, NULL, "127 bytes"},
+    {"usage", "Select a part", "arguments", CP_REFUSAL_ARGUMENT, NULL, "1 subject"},
+    {"usage", "Use --note", "arguments", CP_REFUSAL_ARGUMENT, NULL, "1 to 16 objects"}
+};
+
+const CpRefusalTable cp_view_refusals = {
+    view_rules, sizeof view_rules / sizeof view_rules[0], &cp_board_refusals
+};
+
 static void put_error(CpBoardJson *json, const CpViewResult *result)
 {
-    const CpError *error = &result->error;
-    cp_board_json_field(json, "error");
-    cp_board_json_first(json, "category");
-    cp_board_json_string(json, error->category);
-    cp_board_json_field(json, "code");
-    cp_board_json_uint(json, (unsigned long long)error->status);
-    cp_board_json_field(json, "reason");
-    cp_board_json_string(json, error->reason);
-    cp_board_json_field(json, "message");
-    cp_board_json_string(json, error->message);
-    cp_board_json_field(json, "recovery");
-    cp_board_json_string(json, error->recovery);
+    CpRefusalFacts facts = result->refusal;
+    facts.file = result->path;
+    cp_refusal_write(json, &cp_view_refusals, &result->error, &facts);
     if (result->line > 0U) {
         cp_board_json_field(json, "line");
         cp_board_json_uint(json, result->line);
@@ -31,13 +54,17 @@ static void put_picture(CpBoardJson *json, const CpViewResult *result)
     const CpView *view = result->view;
     uint64_t hash = cp_board_hash_start();
     cp_board_json_field(json, "picture");
-    if (result->output == NULL) {
+    if (!result->encoded) {
         cp_board_json_raw(json, "null");
         return;
     }
     cp_hash_fnv1a_update(&hash, view->file, view->file_size);
     cp_board_json_first(json, "file");
-    cp_board_json_string(json, result->output);
+    if (result->output == NULL) {
+        cp_board_json_raw(json, "null");
+    } else {
+        cp_board_json_string(json, result->output);
+    }
     cp_board_json_field(json, "width");
     cp_board_json_uint(json, (unsigned long long)view->scene.frame.width);
     cp_board_json_field(json, "height");
@@ -85,7 +112,7 @@ static void put_facts(CpBoardJson *json, const CpViewFacts *facts)
     cp_board_json_raw(json, facts->len > 0U ? "]}" : "[]}");
 }
 
-bool cp_view_report(const CpViewResult *result, FILE *out)
+bool cp_view_report(const CpViewResult *result, CpSink *out)
 {
     CpBoardJson json;
     bool ok = (bool)(result->error.status == CP_STATUS_OK);

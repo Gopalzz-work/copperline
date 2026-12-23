@@ -1,5 +1,6 @@
 #include "mcp_cli.h"
 #include <stdio.h>
+#include "copperline_parts_mcp.h"
 #include "mcp_server.h"
 #include "platform/platform.h"
 #include "status.h"
@@ -128,6 +129,7 @@ int cp_mcp_cli_run(int argc, char **argv)
     if (config.report_limit == 0U) {
         config.report_limit = (size_t)CP_MCP_DEFAULT_REPORT_LIMIT;
     }
+    config.extension = CP_PARTS_MCP;
     if (!cp_platform_stdout_open()) {
         return (int)CP_STATUS_INTERNAL;
     }

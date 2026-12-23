@@ -4,10 +4,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "mcp_extension.h"
 #include "mcp_message.h"
 #include "mcp_result.h"
 #include "mcp_tools.h"
 #include "platform/platform.h"
+#include "tool_call.h"
 
 /* Fixed budgets of one server process. Keep docs/mcp-server.md in step. */
 enum {
@@ -33,11 +35,12 @@ typedef struct {
     void *context;
 } CpMcpIo;
 
-/* root is a canonical directory. */
+/* root is a canonical directory. extension is NULL or the tools of the parts. */
 typedef struct {
     char root[CP_PATH_CAP];
     unsigned time_limit_ms;
     size_t report_limit;
+    const CpMcpExtension *extension;
 } CpMcpConfig;
 
 typedef enum {
@@ -54,13 +57,16 @@ typedef enum {
     CP_MCP_STOP_OUTPUT = 4
 } CpMcpStop;
 
+/* A call has arguments for a tool of the server, or extra for a tool of the
+ * extension. extra.tool is then not NULL. */
 typedef struct {
     CpMcpId id;
     CpMcpEra era;
     CpMcpArguments arguments;
+    CpToolCall extra;
 } CpMcpCall;
 
-typedef struct {
+typedef struct CpMcpServer {
     CpMcpConfig config;
     CpMcpIo io;
     CpJsonTree tree;
@@ -93,5 +99,24 @@ typedef struct {
  * end of the input, 1 after an input or output failure. */
 int cp_mcp_server_run(CpMcpServer *server, const CpMcpConfig *config,
                       const CpMcpIo *io);
+
+/* For an extension. The output function is the emit function of a block sink
+ * with the server as its context. Report the result of the last flush, because
+ * a failed output ends the server. */
+bool cp_mcp_server_send(void *context, const char *data, size_t len);
+void cp_mcp_server_sent(CpMcpServer *s, CpSink *sink);
+/* Answer a request with an error. refuse uses the current message. */
+void cp_mcp_server_error(CpMcpServer *s, const CpMcpId *id, int code, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *problem);
+void cp_mcp_server_refuse(CpMcpServer *s, int code, const char *problem); // NOLINT(bugprone-easily-swappable-parameters)
+/* A member of the params of the current message, or CP_JSON_TREE_NONE. */
+int cp_mcp_server_parameter(const CpMcpServer *s, const char *key);
+/* Refuse params with other members. NULL ends the list. */
+bool cp_mcp_server_known(CpMcpServer *s, const char *const names[5]);
+/* The time, or 0 if the clock failed. That also stops the operation. */
+uint64_t cp_mcp_server_now(CpMcpServer *s);
+/* Add a call to the end of the queue, or refuse it if the queue is full. */
+bool cp_mcp_server_queue(CpMcpServer *s, const CpMcpCall *call);
+void cp_mcp_server_unqueue(CpMcpServer *s, size_t index);
 
 #endif
