@@ -135,6 +135,12 @@ typedef enum {
  *   of a part object with CP_OBL_ROLE_SUBJECT, but never one with
  *   CP_OBL_ROLE_AWAY_FROM. The nets of a part with another role, such as the
  *   chip of an oscillator, are not nets of the obligation.
+ * - A pair has two lines. With two net objects, each is one line. With more,
+ *   because parts such as resistors are in series, the nets with
+ *   CP_OBL_ROLE_SUBJECT are one line and those with CP_OBL_ROLE_SERVES are the
+ *   other one. A rule about widths, gaps, distances and impedances is for each
+ *   section between two such parts, and a length or a number of vias is the sum
+ *   of the line.
  * - A signal is each net that is not a net of the obligation and not a supply
  *   net. A net object with CP_OBL_ROLE_AWAY_FROM is always a signal, also if it
  *   is a supply net.
@@ -146,14 +152,16 @@ typedef enum {
  *   net. An obligation can name a supply that this text does not include, such
  *   as one with a feed-forward capacitor, with CP_OBL_ROLE_SERVES.
  * - The oscillator copper is all pads of the parts with CP_OBL_ROLE_SUBJECT,
- *   and the traces, vias and filled copper of the nets of these parts, but not
- *   of the ground net or a supply net. "Beneath the oscillator" is beneath this
- *   copper or between the pads of one of these parts.
+ *   and the traces, vias and filled copper of the net objects with this role.
+ *   The obligation names each net of a crystal, but not the output of an
+ *   oscillator module: that trace belongs to the CP_OBL_CRITICAL rules. The
+ *   note of the check names each other net of these parts that is not the
+ *   ground net or a supply net. "Beneath the oscillator" is beneath this copper
+ *   or between the pads of one of these parts.
  * - A ground via is a via or a plated hole that connects to a ground plane on
  *   another layer. A distance from a pad to it is along the copper of the layer
- *   of the pad, and never through another via. A part uses the ground via that
- *   is the nearest one to its ground pad in this way. If a ground pad has such
- *   a hole itself, or is on the only ground plane, the distance is 0.
+ *   of the pad, and never through another via. If a ground pad has such a hole
+ *   itself, or is on the only ground plane, the distance is 0.
  * - In a thermal pad and at a layer change, a plated hole of a pad counts as a
  *   via, because a footprint can have its thermal vias as pads.
  * - A connector is a part with the letters J, P, CN, CON, CONN, USB or JST
@@ -170,7 +178,8 @@ typedef enum {
  *   the nearest pad of the same part with a side. If a net of a part with a
  *   side is on both sides, or a net of a subject on none, the check is
  *   incomplete: a part across the barrier is possibly not a subject.
- * - The area of a part is the smallest rectangle around its pads.
+ * - The area of a part is the smallest rectangle, turned with the part, around
+ *   its pads and its courtyard.
  * - The fan-out of a part does not count for a distance between two nets that
  *   both connect to the part: its pads, and a trace from such a pad as long as
  *   its distance to the other net grows.
@@ -184,11 +193,15 @@ typedef enum {
      * and planes. */
     CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
     /* mm, max: Distance along the copper from the ground pad of the capacitor
-     * to a ground via that no other part uses. Without such a via, set
-     * absent. */
+     * to its own ground via. A via belongs to one part only: take all pairs of
+     * a ground pad and a via on the board in the order of their distance, the
+     * shortest first, and give each via one time and each pad one via. If two
+     * distances are equal, the smaller UUID of the pad, and then of the via,
+     * is first. If the capacitor gets no via, set absent. */
     CP_OBL_DECOUPLING_OWN_GROUND_VIA,
-    /* count, max: Capacitor pads with a trace between the pad and its via that
-     * is narrower than the smaller side of the pad. */
+    /* count, max: Capacitor pads with a trace or a spoke of a zone between the
+     * pad and its nearest via that is narrower than the smaller side of the
+     * pad. */
     CP_OBL_DECOUPLING_THIN_CONNECTION,
     /* ratio, max: Largest divided by smallest capacitance of the capacitors in
      * parallel at one supply pin. */
@@ -214,7 +227,8 @@ typedef enum {
     /* mm, max: Longest straight distance from the copper of an oscillator pad
      * to the copper of the nearest pin of the chip on the same net. If its net
      * has no pin of the chip, because a resistor is in series, use the nearest
-     * pin with CP_OBL_ROLE_SERVES. Pads of the ground net do not count. */
+     * pin with CP_OBL_ROLE_SERVES that is not on the net of another oscillator
+     * pad. Pads of the ground net do not count. */
     CP_OBL_OSCILLATOR_CHIP_DISTANCE,
     /* count, max: Oscillator parts that are not on the side of the chip. */
     CP_OBL_OSCILLATOR_OTHER_SIDE,
@@ -229,7 +243,8 @@ typedef enum {
      * If there is none, set none_found. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
     /* count, max: Gaps in the ground plane of the oscillator beneath it. No
-     * plane at all is one gap. */
+     * plane at all is one gap. Oscillator copper past the outer edge of the
+     * plane is also a gap. */
     CP_OBL_OSCILLATOR_GROUND_GAPS,
     /* count, max: Other signals beneath the oscillator, on each layer from the
      * oscillator to its ground plane, with the layer of that plane. Without a
@@ -339,7 +354,8 @@ typedef enum {
     /* A/mm2, max: Highest current density in the path of the current. */
     CP_OBL_CURRENT_DENSITY,
     /* degC, max: Highest calculated temperature of the copper in the path of
-     * the current. */
+     * the current. If a part heats this copper and the inputs of this
+     * obligation do not include it, set outside_model. */
     CP_OBL_CURRENT_TEMPERATURE,
     /* count, min: Vias that connect to a plane and have their center inside the
      * thermal pad. */
@@ -350,15 +366,16 @@ typedef enum {
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
      * thermal pad, or at its largest pad without one. The copper that only its
-     * other pins connect to does not count. */
+     * other pins connect to does not count. If more than one pad is the
+     * largest, give the smallest area. */
     CP_OBL_HEAT_COPPER_AREA,
     /* mm, min: Smallest distance from the pads of the hot part to the
      * courtyard, or to the pads without a courtyard, of the parts with
      * CP_OBL_ROLE_AWAY_FROM: electrolytic capacitors and precision parts. The
      * obligation lists them, because a board does not show what they are. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
-    /* degC, max: Highest calculated temperature of the part. If another part
-     * also heats it and the calculation does not include this, set
+    /* degC, max: Highest calculated temperature of the part, from the inputs
+     * of this obligation only. If another part also heats it, set
      * outside_model. */
     CP_OBL_HEAT_TEMPERATURE,
     /* mm, max: Straight distance from the copper of the connector pin to the
@@ -367,7 +384,8 @@ typedef enum {
     /* count, max: Paths from the connector to the circuit that do not go
      * through the pad of the protection part first. If a branch goes to this
      * pad before the path comes to the circuit, the path belongs to
-     * CP_OBL_PROTECTION_SIDE_BRANCH and does not count here. */
+     * CP_OBL_PROTECTION_SIDE_BRANCH and does not count here. Always use it
+     * with that rule. */
     CP_OBL_PROTECTION_PATH_ORDER,
     /* mm, max: Length of the branch from the signal path to the pad of the
      * protection part. */
@@ -379,9 +397,13 @@ typedef enum {
      * part to its ground via. Without such a via, set absent. */
     CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
     /* count, max: Pieces of copper in the area of the filter or the choke. On
-     * each other layer, each area of filled copper and each trace counts. On
-     * its own layer, those of a net that the part does not have count, and
-     * those of one side in the area of the pads of the other side. */
+     * each other layer, each area of filled copper, trace and via counts, but
+     * not the pads of other parts. On its own layer, those of a net that the
+     * part does not have count, and those of one side in the area around the
+     * pads of the other side. The pins with CP_OBL_ROLE_SUBJECT are one side,
+     * such as the input, and those with CP_OBL_ROLE_SERVES are the other one.
+     * A ground pin has no side. If the obligation names the part and not its
+     * pins, the check is incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
@@ -409,9 +431,12 @@ typedef enum {
     CP_OBL_MECHANICS_LOCK_OFFSET,
     /* mm, max: Height of the highest part in the area, or 0 without a part.
      * The area is a rule area with CP_OBL_ROLE_SUBJECT. A part is in it if a
-     * part of its courtyard is. */
+     * part of its courtyard is, or without a courtyard a part of its pads and
+     * shapes. The area is for the sides of the board that its layers name. A
+     * part in it without a known height counts as skipped. */
     CP_OBL_MECHANICS_HEIGHT,
-    /* count, max: Pairs of parts with courtyards that overlap. */
+    /* count, max: Pairs of parts with courtyards that overlap. A part with
+     * pads but without a courtyard counts as skipped. */
     CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
     /* count, max: Subjects without a mark for their polarity on the board. The
      * obligation lists the parts with a polarity. */
