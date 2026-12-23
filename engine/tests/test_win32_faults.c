@@ -1717,6 +1717,48 @@ static int check_list_and_lock(const CpDirRef *dir)
     return failures;
 }
 
+static DWORD WINAPI close_later(LPVOID context)
+{
+    Sleep(200U);
+    return CloseHandle((HANDLE)context) != 0 ? 0U : 1U;
+}
+
+/* A program that reads a file of a directory stops its rename only for a time. */
+static int check_short_reader(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows short reader";
+    char path[CP_PATH_CAP];
+    CpDirRef stage;
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    cp_platform_dir_init(&stage);
+    if (cp_platform_dir_make_at(left, "stage") != CP_DIR_OK
+        || !cp_path_join(path, root, "left/stage/file")
+        || !write_file(path, "text")
+        || !cp_platform_dir_open_at(left, "stage", &stage)
+        || !cp_platform_dir_identity_ref(&stage, &owned)) {
+        return fail_text(label, "setup");
+    }
+    HANDLE reader = CreateFileA(path, GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (reader == INVALID_HANDLE_VALUE) {
+        return fail_text(label, "reader");
+    }
+    HANDLE thread = CreateThread(NULL, 0U, close_later, reader, 0U, NULL);
+    if (!cp_platform_publish(left, "stage", &stage, &owned, "done")) {
+        failures += fail_text(label, "rename");
+    }
+    if (thread == NULL || WaitForSingleObject(thread, 5000U) != WAIT_OBJECT_0
+        || CloseHandle(thread) == 0
+        || !cp_platform_unlink_at(&stage, "file")
+        || !cp_platform_dir_close(&stage)
+        || !cp_platform_rmdir_at(left, "done")) {
+        failures += fail_text(label, "cleanup");
+    }
+    return failures;
+}
+
 /* The current directory of a process can be the project, as in a terminal. */
 static int check_current_directory(const CpDirRef *left, const char *root)
 {
@@ -1771,6 +1813,7 @@ static int run_transaction_files_test(void)
     } else {
         failures = check_list_and_lock(&left);
         failures += check_current_directory(&left, root);
+        failures += check_short_reader(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {

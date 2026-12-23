@@ -1650,6 +1650,7 @@ static const NTSTATUS WinStatusNameNotFound = (NTSTATUS)0xC0000034L;
 static const NTSTATUS WinStatusPathNotFound = (NTSTATUS)0xC000003AL;
 static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
 static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
+static const NTSTATUS WinStatusAccessDenied = (NTSTATUS)0xC0000022L;
 
 static bool win_name_ok(const char *name)
 {
@@ -2283,6 +2284,22 @@ CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
     return CP_DIR_OK;
 }
 
+/* A program that only reads a file of a directory stops its rename for a short
+ * time, for example a virus scanner or 'copperline tx'. */
+enum { WIN_RENAME_RETRIES = 20, WIN_RENAME_WAIT_MS = 50 };
+
+static NTSTATUS win_rename_once(HANDLE source, void *block, ULONG size)
+{
+    IO_STATUS_BLOCK iosb = {0};
+#ifdef COPPERLINE_COMPILER_MSVC
+    return NtSetInformationFile(source, &iosb, block, size,
+                                (ULONG)WIN_FILE_RENAME_INFORMATION);
+#else
+    return NtSetInformationFile(source, &iosb, block, size,
+                                FileRenameInformation);
+#endif
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
                                         const char *dest_name)
@@ -2309,7 +2326,6 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
     for (size_t i = 0U; i <= len; ++i) {
         buffer.info.FileName[i] = wdest[i];
     }
-    IO_STATUS_BLOCK iosb = {0};
     ULONG block_size = (ULONG)(offsetof(FILE_RENAME_INFO, FileName)
         + len * sizeof(wchar_t));
     /* Windows refuses a block that is smaller than the structure, which has space
@@ -2317,13 +2333,13 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
     if (block_size < (ULONG)sizeof(FILE_RENAME_INFO)) {
         block_size = (ULONG)sizeof(FILE_RENAME_INFO);
     }
-#ifdef COPPERLINE_COMPILER_MSVC
-    NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
-                                           (ULONG)WIN_FILE_RENAME_INFORMATION);
-#else
-    NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
-                                           FileRenameInformation);
-#endif
+    NTSTATUS status = win_rename_once(source, &buffer, block_size);
+    for (unsigned i = 0U; i < (unsigned)WIN_RENAME_RETRIES
+         && (status == WinStatusSharingViolation
+             || status == WinStatusAccessDenied); ++i) {
+        cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
+        status = win_rename_once(source, &buffer, block_size);
+    }
     return NT_SUCCESS(status);
 }
 

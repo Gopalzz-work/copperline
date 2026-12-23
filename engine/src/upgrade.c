@@ -90,13 +90,10 @@ bool cp_upgrade_check_lock(CpUpgrade *u, const CpProjectFiles *files)
         "Save the project and close KiCad. If KiCad is not open, delete the lock file.");
 }
 
-/* An interrupted change leaves a mix of two revisions. */
+/* An open change leaves a mix of two revisions. */
 bool cp_upgrade_is_settled(CpUpgrade *u)
 {
-    return (bool)(!cp_tx_is_pending(u->directory)
-        || cp_upgrade_refuse(u, CP_STATUS_GATE, "transaction_pending",
-            "An interrupted change of this project waits for a recovery.",
-            "Run 'copperline tx <project>' to see the change, and follow its next step."));
+    return cp_tx_is_settled(u->directory, &u->error);
 }
 
 bool cp_upgrade_sibling(const CpUpgrade *u, const char *suffix,

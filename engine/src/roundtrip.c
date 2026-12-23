@@ -3,6 +3,7 @@
 #include "library_convert.h"
 #include "library_guard.h"
 #include "platform/platform.h"
+#include "project_files.h"
 #include "sexpr.h"
 #include "text.h"
 
@@ -81,6 +82,21 @@ static bool rt_set_input(CpError *error, const char *reason, const char *message
     cp_error_set(error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Provide a valid KiCad project and a new copy destination outside the original project.");
     return false;
+}
+
+/* A stopped copy leaves this directory. Only a person knows if it still runs. */
+static void rt_set_staging_exists(CpError *error, const char *staging)
+{
+    char recovery[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, "If no other Copperline command runs, delete the directory '");
+    cp_text_add(&text, staging);
+    cp_text_add(&text, "'. Then run the command again.");
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "staging_exists",
+        "The copy staging directory already exists. A stopped command can leave it.",
+        text.failed ? "Delete the directory '<output>.copperline-stage' if no other Copperline command runs. Then run the command again."
+                    : recovery);
 }
 
 static bool rt_set_limit(CpError *error, const char *message)
@@ -437,6 +453,9 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
     if (!rt_join_rel(rel, rel_dir, name) || !cp_path_join(full, root, rel)) {
         return rt_set_limit(error, "A project entry path exceeds the documented budget.");
     }
+    if (cp_project_entry_is_history(rel)) {
+        return true;
+    }
     CpEntryKind entry_kind = cp_platform_entry_kind(full);
     if (entry_kind == CP_ENTRY_LINK) {
         return rt_set_input(error, "path_escape",
@@ -596,8 +615,8 @@ static bool prepare_destination(const CpContext *context,
             "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
-        return rt_set_input(error, "staging_exists",
-            "The copy staging directory already exists. Remove it after checking ownership.");
+        rt_set_staging_exists(error, staging);
+        return false;
     }
     cp_platform_dir_init(parent_dir);
 #ifdef COPPERLINE_TEST_FAULTS
@@ -629,8 +648,8 @@ static bool rt_create_stage(const char *parent_path, const char *stage_name,
     CpDirResult made = cp_platform_stage_create(parent_dir, stage_name, staging,
                                                 stage_dir, owned);
     if (made == CP_DIR_EXISTS) {
-        return rt_set_input(error, "staging_exists",
-            "The copy staging directory already exists. Remove it after checking ownership.");
+        rt_set_staging_exists(error, staging);
+        return false;
     }
     if (made == CP_DIR_UNCERTAIN) {
         rt_set_cleanup_failed(error);

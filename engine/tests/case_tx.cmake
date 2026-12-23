@@ -260,6 +260,67 @@ if(busy LESS 2 OR recovery_busy LESS 2)
   message(FATAL_ERROR "The processes did not meet: ${busy}, ${recovery_busy}")
 endif()
 
+# Another process completes a change of another file before the first one has the
+# lock. The first one then changes nothing, because no preview shows the result.
+# A stopped one leaves an open transaction.
+foreach(wait RANGE 1 2)
+  foreach(stop IN ITEMS 0 9)
+    tx_start()
+    file(COPY "${project}/" DESTINATION "${base}/other")
+    file(WRITE "${base}/other/notes.txt" "other notes\n")
+    cp_snapshot("${base}/other" other_files)
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" "-DFAULT_CLI=${FAULT_CLI}" "-DBASE=${base}"
+        "-DSTOP=${stop}" -P "${CMAKE_CURRENT_LIST_DIR}/tx_other.cmake"
+      COMMAND "${CMAKE_COMMAND}" -E env "COPPERLINE_TEST_TX_WAIT=${wait}"
+        "COPPERLINE_TEST_TX_GO=${base}/go" "${FAULT_CLI}" tx-test-apply
+        "my project" content
+      WORKING_DIRECTORY "${base}" RESULTS_VARIABLE results
+      OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
+    if("${stop}" STREQUAL "0")
+      cp_assert_eq("${results}" "0;4" "other change at ${wait}: ${error}")
+      cp_expect_error(4 "${json}" 4 "stale_preview" "project_changed"
+        "other change at ${wait}")
+      cp_snapshot("${project}" found)
+      cp_assert_unchanged("${other_files}" "${found}" "other change at ${wait}")
+    else()
+      cp_assert_eq("${results}" "0;3" "other stop at ${wait}: ${error}")
+      cp_expect_error(3 "${json}" 3 "open_transaction" "transaction_pending"
+        "other stop at ${wait}")
+      tx_recover(json result "${CLI}" 0)
+      cp_snapshot("${project}" found)
+      cp_assert_unchanged("${old_files}" "${found}" "other stop at ${wait}")
+    endif()
+  endforeach()
+endforeach()
+
+# KiCad and Git write their history at each time: before a change, while it is
+# open, and before its undo. It is no part of the project.
+foreach(stop IN ITEMS 0 14)
+  tx_start()
+  cp_write_history("${project}" one)
+  tx_apply(result ${stop})
+  if("${stop}" STREQUAL "0")
+    cp_assert_eq("${result}" "0" "history")
+    tx_show(json)
+  else()
+    cp_assert_eq("${result}" "${STOPPED}" "history")
+  endif()
+  file(REMOVE_RECURSE "${project}/.history")
+  cp_write_history("${project}" two)
+  if("${stop}" STREQUAL "0")
+    tx_recover(json result "${CLI}" 0 --checkpoint 0001)
+  else()
+    tx_recover(json result "${CLI}" 0)
+  endif()
+  cp_assert_eq("${result}" "0" "history: ${json}")
+  file(READ "${project}/.history/objects/20/x.kicad_sch" text)
+  cp_assert_eq("${text}" "two\n" "history")
+  file(REMOVE_RECURSE "${project}/.history" "${project}/.git")
+  cp_snapshot("${project}" found)
+  cp_assert_unchanged("${old_files}" "${found}" "history")
+endforeach()
+
 # A damaged open transaction blocks each change. The text says how to go on.
 tx_start()
 file(MAKE_DIRECTORY "${state}/pending")

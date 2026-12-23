@@ -60,8 +60,18 @@ bool cp_preview_path(const CpPreviewPlace *place, char out[CP_PATH_CAP],
     return true;
 }
 
-/* The bytes of the first file prove who made the directory. */
-static bool has_marker(const char *path)
+static bool starts_with(const char *text, const char *start) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    while (start[i] != '\0' && start[i] == text[i]) {
+        i++;
+    }
+    return (bool)(start[i] == '\0');
+}
+
+/* The bytes of the first file prove who made the directory. With partial, a
+ * power failure can have cut them. */
+static bool has_marker(const char *path, bool partial)
 {
     CpPlatformFile file = {-1, NULL, false, {0}};
     char name[CP_PATH_CAP];
@@ -82,7 +92,8 @@ static bool has_marker(const char *path)
     }
     text[used] = '\0';
     return (bool)(cp_platform_file_close(&file)
-                  && cp_text_is(text, marker_text));
+                  && (cp_text_is(text, marker_text)
+                      || (partial && starts_with(marker_text, text))));
 }
 
 /* Only entries of a preview, and the first file. A stop can come before the
@@ -109,7 +120,7 @@ static bool is_ours(const char *path)
             return false;
         }
     }
-    return (bool)(count == 0U || has_marker(path));
+    return (bool)(count == 0U || has_marker(path, (bool)(count == 1U)));
 }
 
 /* A preview without a binding is one that an interruption left. */
@@ -151,7 +162,7 @@ static bool remove_earlier(const char *path, bool by_default, CpError *error)
     }
     if (!is_unchanged(path)) {
         return refuse(error, CP_STATUS_INPUT, "preview_in_use",
-            "The earlier preview was changed, or KiCad has it open.",
+            "The earlier preview was changed or is damaged, or KiCad has it open.",
             "Close KiCad and save the changes elsewhere. Then remove the directory of the preview, or name another one with --preview.");
     }
     return (bool)(cp_platform_remove_owned_tree(path, &identity)
@@ -183,7 +194,7 @@ bool cp_preview_discard(const char *path, CpError *error)
 {
     CpDirIdentity identity = {0U, 0U};
     const bool good = (bool)(cp_platform_dir_identity(path, &identity)
-        && has_marker(path)
+        && has_marker(path, false)
         && cp_platform_remove_owned_tree(path, &identity));
     return (bool)(good || refuse(error, CP_STATUS_INTERNAL, "cleanup_failed",
         "The incomplete preview cannot be removed.",

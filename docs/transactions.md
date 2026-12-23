@@ -30,7 +30,7 @@ The state is in `<project>.copperline`, next to the project. KiCad does not see 
 | `pending/` | The open transaction. There is at most one |
 | `0001/` to `0999/` | The finished transactions (checkpoints) |
 | `prepare-<n>/` | A preparation. It contains copies only, and the project is not changed yet |
-| `lock` | The process that changes something keeps this empty file. A second one gets `transaction_busy`. The system releases it when the process ends |
+| `lock` | The process that changes something keeps this empty file. A second one gets `transaction_busy`, or `transaction_pending` when the first one already has its transaction open. The system releases it when the process ends |
 | `*/journal.json` | The paths, actions, SHA-256 hashes and new directories. It does not change after the start |
 | `*/before/<n>` | The old file of entry `n` |
 | `*/after/<n>` | The new file of entry `n`, before it moves into the project or after a recovery |
@@ -38,11 +38,11 @@ The state is in `<project>.copperline`, next to the project. KiCad does not see 
 
 A finished change removes each preparation that an interruption left. If all nine names are in use, the next change removes them first. Copperline never removes a preparation that has an old file.
 
-Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change needs a free number: it is refused after `0999`.
+Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change, a recovery and an undo need a free number: they are refused after `0999` (`limit_exceeded`). Only the undo of `0999` itself is possible, because it keeps its number.
 
 ## Steps of a change
 
-1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable.
+1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable. Take the lock, and compare all files of the project with the preview again, also those that the change does not contain.
 2. Copy the new files to a `prepare-<n>` directory, check their hashes, write the journal, and flush them to the storage device.
 3. Rename the directory to `pending`. This is the start of the transaction.
 4. For each file, move the old file to `before`, read it again, and move the new file to its place.
@@ -75,6 +75,7 @@ An undo of a checkpoint also uses these rules. If you changed one file after the
 - A recovery needs a project that Copperline can read. For example, remove a link that was added to the project.
 - Windows has no flush for the names in a directory. After a power failure, the last moves can be missing. The places show this, and the recovery uses them.
 - An empty directory of a deleted file stays in the project.
+- The history of a project, `.history` of KiCad and `.git`, is not read or changed. A sheet there is refused.
 
 ## Tests
 

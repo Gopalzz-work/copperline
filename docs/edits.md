@@ -77,7 +77,7 @@ The digest covers the bytes of all files of the project, of the baseline, of the
 | `toolchain_changed` | 4 | The selected KiCad or its libraries are different. |
 | `other_preview` | 4 | The preview is for another project, or for an upgrade. |
 | `preview_blocked` | 3 | The state of the preview does not permit an apply. |
-| `transaction_pending` | 3 | An interrupted change waits for its recovery. |
+| `transaction_pending` | 3 | An earlier change is not complete. It waits for its recovery, or it still runs. |
 | `project_open` | 2 | There is a lock file of a KiCad editor. `open_file` names it. |
 | `locked_file` | 2 | A file is read-only, or another program keeps it open. |
 
