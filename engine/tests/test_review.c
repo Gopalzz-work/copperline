@@ -338,6 +338,11 @@ static const char *scan_body(const char *body)
     " (instances (project \"t\" (path \"/root\" (reference \"X1\") (unit " unit ")))))"
 #define SYMBOL(name, place, unit) "(symbol " SYMBOL_REST(name, place, unit)
 
+#define POWER(net, place) "(symbol (lib_id \"T:P\") (at " place \
+    ") (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid \"p\")" \
+    " (property \"Reference\" \"#PWR1\" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))" \
+    " (property \"Value\" \"" net "\" (at 0 0 0) (effects (font (size 1.27 1.27))))" \
+    " (instances (project \"t\" (path \"/root\" (reference \"#PWR1\") (unit 1)))))"
 #define DIRECTIVE "X(netclass_flag \"\" (length 2.54) (shape round) (at 38.1 25.4 0) (uuid \"f\"))"
 
 static const Case contacts[] = {
@@ -831,12 +836,24 @@ static void test_index_names(void)
         {"/AUX", "V5", 1U, 0U, ""}, {"/AUX", "AUX", 1U, 0U, ""},
         {"/GND", "V5", 1U, 0U, "stale_index 1"},
         {"/AUX", "GND", 1U, 0U, "stale_index 1"},
-        {"/AUX", "IN", 1U, 0U, "stale_index 1"}, {"/A/IN", "IN", 1U, 0U, ""},
+        {"/A/IN", "IN", 1U, 0U, ""},
         {"/AUX", "/AUX", 1U, 0U, ""}, {"/AUX", "/A/IN", 1U, 0U, ""},
         {"VCC", "V5", 1U, 0U, "stale_index 1"},
         /* The child sheet has a net with the name of another net. */
-        {"/A/V5", "V5", 1U, 0U, "stale_index 1"},
-        {"/A/V5", "/A/V5", 1U, 0U, ""}, {"/A/LOW", "LOW", 1U, 0U, ""},
+        {"/A/V5", "V5", 1U, 2U, "stale_index 1"},
+        {"/A/V5", "/A/V5", 1U, 2U, ""}, {"/A/LOW", "LOW", 1U, 2U, ""},
+        /* The other net has the name from a power symbol. */
+        {"/A/PG", "PG", 1U, 2U, "stale_index 1"},
+        {"/A/PG", "LOW", 1U, 2U, ""},
+        /* The port goes to VIN, and KiCad uses the name of a global label. */
+        {"V9", "VIN", 1U, 1U, ""}, {"V9", "V9", 1U, 1U, ""},
+        {"V9", "V5", 1U, 1U, "stale_index 1"},
+        {"V9", "K4", 1U, 1U, "stale_index 1"}, {"V9", "LC", 1U, 1U, ""},
+        /* The net has a second global name, which the root sheet has too. */
+        {"AA", "G1", 1U, 5U, ""}, {"AA", "G2", 1U, 5U, "stale_index 1"},
+        /* Two nets of the root sheet have the name of the sheet pin. */
+        {"/A/B", "B", 1U, 3U, "stale_index 1"},
+        {"/A/B", "/A/B", 1U, 3U, ""},
         /* A global label and a label with one text, and a directive on a
          * crossing. */
         {"G1", "G2", 1U, 0U, ""}, {"/H1", "H2", 1U, 0U, ""},
@@ -845,14 +862,25 @@ static void test_index_names(void)
         {"/1_X", "/1_X", 0U, 0U, ""}, {"/1_X", "2_X", 0U, 0U, "stale_index 1"},
         {"/GND", "V5", 0U, 0U, "stale_index 1"}, {"G1", "G2", 0U, 0U, ""},
         /* A pin at a sheet pin does not go to the wire below them. */
-        {"/A/IN", "IN", 0U, 2U, ""}, {"/A/IN", "K1", 0U, 2U, "stale_index 1"}};
+        {"/A/IN", "IN", 0U, 2U, ""}, {"/A/IN", "K1", 0U, 2U, "stale_index 1"},
+        /* A label with the name of a sheet pin is another net. */
+        {"/A/B", "K2", 0U, 4U, "stale_index 1"},
+        {"/A/B", "B", 0U, 4U, "stale_index 1"}, {"/A/B", "/A/B", 0U, 4U, ""},
+        /* A wire end at a sheet pin does not go to the wire below them. */
+        {"/K4", "K4", 0U, 6U, ""}, {"/K4", "VIN", 0U, 6U, "stale_index 1"}};
     static char body[TEXT_CAP];
     static const End pin[] = {{0U, "1", false}};
     write_sheet("c.kicad_sch", "c",
-                "R R1 38.1 29.21 /root/A 45\nP IN 38.1 25.4");
+                "R R1 38.1 29.21 /root/A 45\nP IN 38.1 25.4\nP C 38.1 33.02\n"
+                "R R2 76.2 29.21 /root/A 85\nL LOW 76.2 25.4\n"
+                "L V5 76.2 25.4\nL PG 76.2 25.4\nP B 76.2 33.02\nL LC 38.1 33.02\n"
+                "R R3 114.3 29.21 /root/A 125\n"
+                "X(global_label \"G1\" (at 114.3 33.02 0) (uuid \"g\"))\n"
+                "X(global_label \"AA\" (at 114.3 33.02 0) (uuid \"a\"))");
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         (void)snprintf(body, sizeof body,
-            "S A c.kicad_sch 101.6 101.6\nI IN 101.6 106.68\nE /root 2\n"
+            "S A c.kicad_sch 101.6 101.6\nI IN 101.6 106.68\n"
+            "I C 101.6 116.84\nI B 121.92 106.68\nE /root 2\n"
             "R R2 38.1 29.21 /root 45\nL ${#}_X 38.1 25.4\n"
             "W 25.4 76.2 50.8 76.2\nL V5 25.4 76.2\nL AUX 38.1 76.2\n"
             "W 25.4 88.9 50.8 88.9\nL GND 25.4 88.9\n"
@@ -862,6 +890,10 @@ static void test_index_names(void)
             "W 38.1 109.22 38.1 119.38\nL H2 38.1 109.22\n"
             "X(netclass_flag \"\" (length 2.54) (shape round) (at 38.1 114.3 0) (uuid \"d\"))\n"
             "R R3 101.6 110.49 /root 45\nW 101.6 104.14 101.6 111.76\nL K1 101.6 104.14\n"
+            "R R4 121.92 110.49 /root 45\nL B 139.7 25.4\nL K2 139.7 25.4\n"
+            "R R5 101.6 123.19 /root 45\nW 101.6 115.57 101.6 119.38\nL K4 101.6 119.38\n"
+            "W 88.9 116.84 101.6 116.84\nL VIN 88.9 116.84\n"
+            "X" POWER("PG", "139.7 50.8 0") "\n"
             "T 76.2 25.4 1.27 Pins of R9\nT 76.2 27.94 1.27 Pin\n"
             "T 83.82 27.94 1.27 Function\nT 96.52 27.94 1.27 Net\n"
             "T 114.3 27.94 1.27 Goes to\nT 76.2 30.48 1.27 1\n"

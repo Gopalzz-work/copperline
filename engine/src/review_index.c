@@ -354,25 +354,12 @@ static bool own_name_agrees(const CpReview *r, size_t pin, const char *stated)
         return cp_review_net_is(name, stated);
     }
     /* The netlist has the value of a text variable, and the label does not. */
-    return (bool)(cp_review_net_named(r, net, stated)
-        || cp_review_same_name(name, stated)
+    return (bool)(cp_review_same_name(name, stated)
         || (starts(name, place)
-            && cp_review_same_name(&name[text_length(place)], stated)));
-}
-
-/* True when KiCad has the name of the net from a label on the sheet of the
- * index. */
-static bool is_named_here(const Index *x, size_t pin)
-{
-    const CpReview *r = x->review;
-    const CpSnapshot *s = &r->check.sides[0].snapshot;
-    const char *name = cp_snap_text(s, s->nets[s->pins[pin].net].name);
-    const int instance = index_instance(x, pin);
-    const char *place = instance < 0 ? ""
-        : cp_review_word(r, r->instances[instance].place);
-    return (bool)(place[0] != '\0' && starts(name, place)
-                  && cp_review_names_net(r, x->file,
-                                         &name[text_length(place)]));
+            && cp_review_same_name(&name[text_length(place)], stated))
+        || (cp_review_net_named(r, net, stated)
+            && !cp_review_net_elsewhere(r,
+                r->instances[r->spots[pin].instance].file, net, stated)));
 }
 
 /* True for a label of the net on the sheet of the pin, with the path of that
@@ -387,10 +374,11 @@ static bool is_full_label(const CpReview *r, const CpRvSpot *spot,
                                          &stated[text_length(place)]));
 }
 
-/* KiCad names a net after its highest sheet. The index can have the name of
- * another sheet. On the sheet of the index, a name is the one of the label
- * there. A name of the sheet of the pin is right if the sheet of the index does
- * not have the net and does not have that name for another one. */
+/* KiCad names a net after its highest sheet or after a global label. The index
+ * can have each name that the net has on its own sheet, on the sheet of the pin
+ * or in the netlist. Another net on the sheet of the index must not have the
+ * name, because a reader looks for it there. The ports connect the net to that
+ * sheet, and a global name is one net on all sheets. */
 static bool name_agrees(const Index *x, size_t pin, const char *stated)
 {
     const CpReview *r = x->review;
@@ -407,11 +395,14 @@ static bool name_agrees(const Index *x, size_t pin, const char *stated)
             && cp_review_net_from(r, (size_t)instance, name, stated))) {
         return true;
     }
-    if (is_named_here(x, pin) || cp_review_labels_net(r, x->file, stated)) {
-        return false;
+    const size_t above = instance < 0 || spot->net == 0U ? 0U
+        : cp_review_net_above(r, spot->instance, spot->net, instance);
+    if (cp_review_net_elsewhere(r, x->file, above, stated)) {
+        return cp_review_net_global(r, spot->net, stated);
     }
     return (bool)(cp_review_net_is(name, stated)
-        || (spot->net != 0U && cp_review_net_named(r, spot->net, stated)));
+        || cp_review_net_named(r, above, stated)
+        || cp_review_net_named(r, spot->net, stated));
 }
 
 /* A pin without a net has no ends. A net can have the name "open". */

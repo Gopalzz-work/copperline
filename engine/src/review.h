@@ -213,10 +213,16 @@ typedef struct {
     size_t net;
 } CpRvSpot;
 
-/* A name of a net on the drawing of one sheet file. */
+/* A name of a net on the drawing of one sheet file. sheet is the UUID of the
+ * child sheet for the name of one of its pins, and 0 for a label or a power
+ * symbol. port is true when a port has the name, and global is true when a
+ * global label or a power symbol has it. */
 typedef struct {
     size_t net;
     CpRvName name;
+    CpRvName sheet;
+    bool port;
+    bool global;
 } CpRvNetName;
 
 typedef struct {
@@ -330,11 +336,6 @@ int cp_review_instance(const CpReview *review, const char *path);
 
 /* The files, the links between them and the references, in review_scan.c. */
 bool cp_review_scan(CpReview *review);
-/* True when a sheet of the project has this name for a net. */
-bool cp_review_names_net(const CpReview *review, size_t file, const char *name);
-/* The same for the labels and the ports only. */
-bool cp_review_labels_net(const CpReview *review, size_t file,
-                          const char *name);
 void cp_review_links(CpReview *review);
 void cp_review_references(CpReview *review);
 
@@ -356,6 +357,16 @@ size_t cp_review_joined(size_t file, size_t pin);
  * drawing of this instance. */
 bool cp_review_net_from(const CpReview *review, size_t instance,
                         const char *name, const char *stated);
+/* True when a label or a power symbol gives this name to another net of the
+ * file. */
+bool cp_review_net_elsewhere(const CpReview *review, size_t file, size_t net,
+                             const char *name);
+/* Follow the net of a drawing through the ports up to the sheet of the other
+ * instance. The result is the net there, or 0. */
+size_t cp_review_net_above(const CpReview *review, int instance, size_t net,
+                           int target);
+/* True when a global label or a power symbol gives the net this name. */
+bool cp_review_net_global(const CpReview *review, size_t net, const char *name);
 /* True when the net of a drawing has this name. NULL is any name. */
 bool cp_review_net_named(const CpReview *review, size_t net, const char *name);
 /* List the open pins. All files need their spots first. */

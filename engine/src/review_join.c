@@ -270,25 +270,58 @@ static size_t number_of(size_t file, size_t node) // NOLINT(bugprone-easily-swap
     return (file * (size_t)MAX_NODES) + top_of(node) + 1U;
 }
 
+/* The kind of the item of a name. A pin has the name of its power symbol. */
+static CpRvKind kind_of(const Name *name)
+{
+    return name->node < (size_t)CP_RV_MAX_ITEMS
+        ? joins.map->items[name->node].kind : CP_RV_SYMBOL;
+}
+
+static bool is_global(CpRvKind kind)
+{
+    return (bool)(kind == CP_RV_GLOBAL || kind == CP_RV_SYMBOL);
+}
+
+/* The labels with one text are next to each other, and the list has that name
+ * one time for a net. Each pin of a child sheet has its own entry. */
+static bool keep_name(CpReview *r, const Name *name, size_t net)
+{
+    const char *text = cp_rv_word(joins.map, name->text);
+    const CpRvKind kind = kind_of(name);
+    CpRvNetName *last = r->net_name_count == 0U ? NULL
+        : &r->net_names[r->net_name_count - 1U];
+    if (last != NULL && kind != CP_RV_SHEET_PIN && last->sheet == 0U
+        && last->net == net
+        && cp_text_is(cp_review_word(r, last->name), text)) {
+        last->port = (bool)(last->port || kind == CP_RV_PORT);
+        last->global = (bool)(last->global || is_global(kind));
+        return true;
+    }
+    if (r->net_name_count >= (size_t)CP_RV_MAX_NET_NAMES) {
+        return cp_review_limit(r, "names of nets");
+    }
+    CpRvNetName *out = &r->net_names[r->net_name_count];
+    out->net = net;
+    out->name = cp_review_keep(r, text);
+    out->port = (bool)(kind == CP_RV_PORT);
+    out->global = is_global(kind);
+    out->sheet = 0U;
+    if (kind == CP_RV_SHEET_PIN) {
+        const size_t sheet = joins.map->items[name->node].parent;
+        out->sheet = cp_review_keep(r, cp_rv_word(joins.map,
+            joins.map->items[sheet].uuid));
+    }
+    r->net_name_count++;
+    return true;
+}
+
 static bool keep_names(CpReview *r, size_t file)
 {
     for (size_t i = 0U; i < joins.name_count; ++i) {
         const Name *name = &joins.names[joins.name_order[i]];
-        const char *text = cp_rv_word(joins.map, name->text);
-        const size_t net = number_of(file, name->node);
-        const CpRvNetName *last = r->net_name_count == 0U ? NULL
-            : &r->net_names[r->net_name_count - 1U];
-        if (last != NULL && last->net == net
-            && cp_text_is(cp_review_word(r, last->name), text)) {
-            continue;
+        if (!keep_name(r, name, number_of(file, name->node))) {
+            return false;
         }
-        if (r->net_name_count >= (size_t)CP_RV_MAX_NET_NAMES) {
-            return cp_review_limit(r, "names of nets");
-        }
-        CpRvNetName *out = &r->net_names[r->net_name_count];
-        out->net = net;
-        out->name = cp_review_keep(r, text);
-        r->net_name_count++;
     }
     return true;
 }
@@ -321,16 +354,92 @@ bool cp_review_net_named(const CpReview *review, size_t net, const char *name)
     return found;
 }
 
-/* True when the net that has the stated name on the sheet also has this other
- * name there. */
-static bool shares_net(const CpReview *review, size_t file, const char *stated, // NOLINT(bugprone-easily-swappable-parameters)
-                       const char *name)
+static bool in_file(const CpRvNetName *name, size_t file)
 {
     const size_t start = file * (size_t)MAX_NODES;
+    return (bool)(name->net > start && name->net <= start + (size_t)MAX_NODES);
+}
+
+bool cp_review_net_elsewhere(const CpReview *review, size_t file, size_t net, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *name)
+{
     bool found = false;
     for (size_t i = 0U; i < review->net_name_count && !found; ++i) {
         const CpRvNetName *own = &review->net_names[i];
-        found = (bool)(own->net > start && own->net <= start + (size_t)MAX_NODES
+        found = (bool)(in_file(own, file) && own->sheet == 0U
+            && own->net != net
+            && cp_review_same_name(cp_review_word(review, own->name), name));
+    }
+    return found;
+}
+
+/* The net of the pin of this child sheet, or 0. */
+static size_t pin_net(const CpReview *review, const CpRvInstance *child,
+                      const char *name)
+{
+    const char *uuid = cp_review_word(review,
+                                      review->links[child->link].uuid);
+    const size_t file = review->instances[child->parent].file;
+    size_t net = 0U;
+    for (size_t i = 0U; i < review->net_name_count && net == 0U; ++i) {
+        const CpRvNetName *own = &review->net_names[i];
+        if (in_file(own, file) && own->sheet != 0U
+            && cp_text_is(cp_review_word(review, own->sheet), uuid)
+            && cp_text_is(cp_review_word(review, own->name), name)) {
+            net = own->net;
+        }
+    }
+    return net;
+}
+
+/* The net on the sheet above, through a port, or 0. */
+static size_t port_net(const CpReview *review, const CpRvInstance *child,
+                       size_t net)
+{
+    size_t found = 0U;
+    for (size_t i = 0U; i < review->net_name_count && found == 0U
+                        && child->parent >= 0; ++i) {
+        const CpRvNetName *name = &review->net_names[i];
+        if (name->net == net && name->port) {
+            found = pin_net(review, child, cp_review_word(review, name->name));
+        }
+    }
+    return found;
+}
+
+size_t cp_review_net_above(const CpReview *review, int instance, size_t net, // NOLINT(bugprone-easily-swappable-parameters)
+                           int target)
+{
+    int at = instance;
+    size_t own = net;
+    while (at != target && at >= 0 && own != 0U) {
+        const CpRvInstance *here = &review->instances[at];
+        own = port_net(review, here, own);
+        at = here->parent;
+    }
+    return at == target ? own : 0U;
+}
+
+bool cp_review_net_global(const CpReview *review, size_t net, const char *name)
+{
+    bool found = false;
+    for (size_t i = 0U; i < review->net_name_count && !found; ++i) {
+        const CpRvNetName *own = &review->net_names[i];
+        found = (bool)(own->net == net && own->global
+            && cp_review_same_name(cp_review_word(review, own->name), name));
+    }
+    return found;
+}
+
+/* True when the net that has the stated name on the sheet also has a label with
+ * this other name there. */
+static bool shares_net(const CpReview *review, size_t file, const char *stated, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *name)
+{
+    bool found = false;
+    for (size_t i = 0U; i < review->net_name_count && !found; ++i) {
+        const CpRvNetName *own = &review->net_names[i];
+        found = (bool)(in_file(own, file) && own->sheet == 0U
             && cp_review_same_name(cp_review_word(review, own->name), name)
             && cp_review_net_named(review, own->net, stated));
     }

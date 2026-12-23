@@ -377,34 +377,6 @@ bool cp_review_scan(CpReview *review)
 
 /* Checks of the links */
 
-bool cp_review_names_net(const CpReview *review, size_t file, const char *name)
-{
-    for (size_t i = 0U; i < review->link_count; ++i) {
-        const CpRvLink *link = &review->links[i];
-        if (link->file == file && link->kind != CP_LINK_CHILD
-            && link->kind != CP_LINK_PAGE
-            && cp_review_same_name(cp_review_word(review, link->name),
-                                   name)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool cp_review_labels_net(const CpReview *review, size_t file, // NOLINT(bugprone-easily-swappable-parameters)
-                          const char *name)
-{
-    const CpRvFile *own = &review->files[file];
-    bool found = false;
-    for (size_t i = 0U; i < own->link_count && !found; ++i) {
-        const CpRvLink *link = &review->links[own->link_start + i];
-        found = (bool)((link->kind == CP_LINK_LABEL
-                        || link->kind == CP_LINK_PORT)
-            && cp_review_same_name(cp_review_word(review, link->name), name));
-    }
-    return found;
-}
-
 static void report_link(CpReview *r, CpRvRule rule, const CpRvLink *link,
                         CpRvName other)
 {
