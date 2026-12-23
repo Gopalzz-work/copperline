@@ -1,4 +1,0 @@
-static void show(void){ printf("outcome %d reason %d detail %s missing %u step %d open %u %u tracks %u vias %u partial %u %u blockers", board.outcome, board.result.reason, board.result.detail, board.result.missing, board.result.step, board.result.open_from, board.result.open_to, board.result.track_count, board.result.via_count, board.result.partial_track, board.result.partial_via);
- for(uint32_t i=0;i<board.result.blocker_count;i++) printf(" %u",board.result.blockers[i]); printf(" ok %d len %.3f\n", result_is_correct(), (double)board.result.length/1e6);
- for(uint32_t i=0;i<board.result.track_count;i++) printf("  T l%u %.4f %.4f - %.4f %.4f\n", board.tracks[i].layer, board.tracks[i].from.x/1e6, board.tracks[i].from.y/1e6, board.tracks[i].to.x/1e6, board.tracks[i].to.y/1e6);
- for(uint32_t i=0;i<board.result.via_count;i++) printf("  V %.4f %.4f\n", board.vias[i].at.x/1e6, board.vias[i].at.y/1e6);}
