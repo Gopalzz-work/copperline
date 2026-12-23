@@ -107,6 +107,7 @@ test("a result is complete only without a missing connection and a new error", (
   assert.equal(judge(run, { ...clean, open: ["other"] }, nets).complete, true);
   assert.equal(judge({ ...run, locked_changed: 1 }, clean, nets).complete, false);
   assert.equal(judge({ ...run, check: { ok: true, unrouted: 1 } }, clean, nets).complete, false);
+  assert.equal(judge({ ...run, check: { ok: true, unrouted: 0, outside: 2 } }, clean, nets).complete, false);
   const refused = judge({ ...run, check: { ok: false, reason: "session_width" } }, clean, nets);
   assert.deepEqual([refused.complete, refused.failed], [false, { session_width: 1 }]);
   assert.deepEqual(newErrors({ counts: { clearance: 2 } },
