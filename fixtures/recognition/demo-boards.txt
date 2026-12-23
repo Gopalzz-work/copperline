@@ -10,7 +10,7 @@ CM5_MINIMA_3 thermal_pad 1 0
 One-Air-Max converter 3 0
 One-Air-Max crystal 1 0
 One-Air-Max decoupling 11 1
-One-Air-Max obligations 114 0
+One-Air-Max obligations 116 0
 One-Air-Max pair 1 0
 One-Air-Max protection 1 0
 One-Air-Max reset 3 0
@@ -84,7 +84,7 @@ vme-wren converter 8 0
 vme-wren crystal 2 1
 vme-wren decoupling 214 0
 vme-wren memory_lane 4 0
-vme-wren obligations 2667 0
+vme-wren obligations 2668 0
 vme-wren pair 22 2
 vme-wren protection 67 7
 vme-wren reset 7 0

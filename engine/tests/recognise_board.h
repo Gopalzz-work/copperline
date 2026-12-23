@@ -7,7 +7,10 @@
  *     U1|Package_SO:SOIC-8|LM5160|sheet|x|y|angle
  *     .1|VIN|power_in|+12V|x|y|w|h
  *
- * A line with a '.' is a pad of the part above it. Lengths are in micrometres.
+ *     =MPN|GRM155R71C104KA88|
+ *
+ * A line with '=' is a field of the part above it. A line with a '.' is a pad of
+ * the part above it. Lengths are in micrometres.
  * The position of a pad is in its footprint, before the rotation. Each field
  * after the net is optional: the pads are then in two rows. */
 
@@ -20,7 +23,8 @@ enum {
     TB_PARTS = 16384,
     TB_PADS = 65536,
     TB_NETS = 16384,
-    TB_NET_TABLE = 32768
+    TB_NET_TABLE = 32768,
+    TB_LABELS = 64
 };
 
 typedef struct {
@@ -31,6 +35,7 @@ typedef struct {
     CpBoardPad pads[TB_PADS];
     CpBoardCopper copper[TB_PADS];
     CpBoardNet nets[TB_NETS];
+    CpBoardLabel labels[TB_LABELS];
     CpBoardRef net_items[TB_PADS];
     uint32_t net_table[TB_NET_TABLE];
 } TestBoard;

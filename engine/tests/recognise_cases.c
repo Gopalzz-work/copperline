@@ -317,16 +317,131 @@ const RecogniseCase recognise_circuits[] = {
      "clock CKA;clock CKB;"},
     {"supply module with a hyphen in its value",
      "PS1|Module:SIP-4|DC-DC 5V|s1|0|0|0\n" ".1|VIN|power_in|+5V|0|0|1500|1500|t\n.2|GND|power_in|GND|2540|0|1500|1500|t\n.3|-VOUT|power_out|GND_ISO|5080|0|1500|1500|t\n.4|+VOUT|power_out|+5V_ISO|7620|0|1500|1500|t\n",
-     "isolation PS1;"}
+     "isolation PS1;"},
+    {"converter with a feedback pin and an output sense pin",
+     "U1|Package_SO:MSOP-8|BUCK0003|s1|0|0|0\n" ".1|PGND|power_in|GND\n.2|VIN|power_in|VIN\n.5|FB|input|FBN|6000|1950\n.6|VOS|input|+3V3|6000|1300\n.7|SW|output|SW1|6000|650\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+3V3\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|VIN\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|+3V3\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|10k|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"converter with the output sense pin first",
+     "U1|Package_SO:MSOP-8|BUCK0003|s1|0|0|0\n" ".1|PGND|power_in|GND\n.2|VIN|power_in|VIN\n.5|VOS|input|+3V3|6000|1950\n.6|FB|input|FBN|6000|1300\n.7|SW|output|SW1|6000|650\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+3V3\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|VIN\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|+3V3\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|10k|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"two amplifiers with the same pin names and two shunts at ground",
+     "U1|Package_SO:SOIC-8|LM0358|s1|0|0|0\n" ".1||output|OUT1\n.2|-|input|INV1\n.3|+|input|FOOT1\n.4|V-|power_in|GND\n.5|+|input|FOOT2\n.6|-|input|INV2\n.7||output|OUT2\n"
+     "R1|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT1\n.2||passive|GND\n"
+     "R2|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT2\n.2||passive|GND\n"
+     "R3|Resistor_SMD:R_0402|1k|s1|2000|5000|0\n" ".1||passive|INV1\n.2||passive|GND\n"
+     "R4|Resistor_SMD:R_0402|1k|s1|2000|5000|0\n" ".1||passive|INV2\n.2||passive|GND\n"
+     "R5|Resistor_SMD:R_0402|47k|s1|2000|5000|0\n" ".1||passive|INV1\n.2||passive|OUT1\n"
+     "R6|Resistor_SMD:R_0402|47k|s1|2000|5000|0\n" ".1||passive|INV2\n.2||passive|OUT2\n",
+     "sense_resistor R1;sense_resistor R2;"},
+    {"two amplifiers with the same pin names directly at two shunts",
+     "U1|Package_SO:VSSOP-8|INA0002|s1|0|0|0\n" ".2|-|input|GND\n.3|+|input|FOOT1\n.5|+|input|FOOT2\n.6|-|input|GND\n"
+     "R1|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT1\n.2||passive|GND\n"
+     "R2|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT2\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;"},
+    {"monitor with the channel number after the sign",
+     "U1|Package_DFN_QFN:VQFN-16|INA0003|s1|0|0|0\n" ".1|IN-3|input|+5V_C\n.2|IN+3|input|+5V\n.3|GND|power_in|GND\n.11|IN-1|input|+5V_A\n.12|IN+1|input|+5V\n.14|IN-2|input|+5V_B\n.15|IN+2|input|+5V\n"
+     "R1|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|+5V\n.2||passive|+5V_A\n"
+     "R2|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|+5V\n.2||passive|+5V_B\n"
+     "R3|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|+5V\n.2||passive|+5V_C\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+5V_A\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|3000|9000|0\n" ".1||passive|+5V_B\n.2||passive|GND\n"
+     "C3|Capacitor_SMD:C_0805|10u|s1|6000|9000|0\n" ".1||passive|+5V_C\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;sense_resistor R3;"},
+    {"boost converter with a battery pin",
+     "U1|Package_DFN_QFN:QFN-16|BOOST0002|s1|0|0|0\n" ".1|VOUT|power_out|+5V\n.3|SW|input|SW1\n.5|PGND|power_in|GND\n.8|VBAT|power_in|VBAT\n.14|FB|input|FBN\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|VBAT\n.2||passive|SW1\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|VBAT\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+5V\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|1M|s1|2000|5000|0\n" ".1||passive|+5V\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"boost converter with three pins",
+     "U1|Package_TO_SOT_SMD:SOT-23|BOOST0003|s1|0|0|0\n" ".1|VOUT|power_out|+5V\n.2|SW|input|SW1\n.3|GND|power_in|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|VBAT\n.2||passive|SW1\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|VBAT\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+5V\n.2||passive|GND\n",
+     "converter U1;"},
+    {"boost converter with the switch pin L",
+     "U1|Package_TO_SOT_SMD:SOT-363|BOOST0004|s1|0|0|0\n" ".1|VIN|power_in|VBAT\n.2|FB|input|FBN\n.3|GND|power_in|GND\n.4|VOUT|power_out|+3V3\n.5|L|input|SW1\n.6|EN|input|VBAT\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|VBAT\n.2||passive|SW1\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|VBAT\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|+3V3\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|10k|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-down converter with an emitter pin",
+     "U1|Package_SO:SOIC-8|MC0063|s1|0|0|0\n" ".1|SwC|open_collector|+12V\n.2|SwE|open_emitter|SW1\n.3|TC|passive|TC\n.4|GND|power_in|GND\n.5|Vfb|input|FBN\n.6|Vcc|power_in|+12V\n.7|Ipk|input|+12V\n.8|DC|open_collector|+12V\n"
+     "D1|Diode_SMD:D_SMA|SS34|s1|4000|4000|0\n" ".1|K|passive|SW1\n.2|A|passive|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+3V3\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+12V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+3V3\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|+3V3\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|10k|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-up converter with a collector pin",
+     "U1|Package_SO:SOIC-8|MC0063|s1|0|0|0\n" ".1|SwC|open_collector|SW1\n.2|SwE|open_emitter|GND\n.3|TC|passive|TC\n.4|GND|power_in|GND\n.5|Vfb|input|FBN\n.6|Vcc|power_in|+12V\n.7|Ipk|input|+12V\n.8|DC|open_collector|+12V\n"
+     "D1|Diode_SMD:D_SMA|SS34|s1|4000|4000|0\n" ".1|K|passive|+28V\n.2|A|passive|SW1\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|+12V\n.2||passive|SW1\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+12V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+28V\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|47k|s1|2000|5000|0\n" ".1||passive|+28V\n.2||passive|FBN\n"
+     "R2|Resistor_SMD:R_0402|2k2|s1|2000|5000|0\n" ".1||passive|FBN\n.2||passive|GND\n",
+     "converter U1;decoupling U1;"},
+    {"step-down converter with a source pin",
+     "U1|Package_SO:SOIC-8|OFF0001|s1|0|0|0\n" ".1|BP|passive|BPN\n.2|FB|input|FBN\n.4|D|passive|+HV\n.5|S|passive|SW1\n.6|S|passive|SW1\n"
+     "D1|Diode_SMD:D_SMA|SS34|s1|4000|4000|0\n" ".1|K|passive|SW1\n.2|A|passive|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+12V\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+HV\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|+12V\n.2||passive|GND\n"
+     "C3|Capacitor_SMD:C_0805|10u|s1|2000|9000|0\n" ".1||passive|BPN\n.2||passive|SW1\n",
+     "converter U1;"},
+    {"inverting converter in one IC",
+     "U1|Package_DFN_QFN:QFN-20|INV0001|s1|0|0|0\n" ".1|PVIN2|power_in|+5V\n.2|SW2|output|SWN\n.3|PGND|power_in|GND\n.4|FB2|input|FBN\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SWN\n.2||passive|GND\n"
+     "D1|Diode_SMD:D_SMA|SS34|s1|4000|4000|0\n" ".1|K|passive|SWN\n.2|A|passive|-15V\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+5V\n.2||passive|GND\n"
+     "C2|Capacitor_SMD:C_0805|10u|s1|9000|9000|0\n" ".1||passive|-15V\n.2||passive|GND\n"
+     "R1|Resistor_SMD:R_0402|100k|s1|2000|5000|0\n" ".1||passive|-15V\n.2||passive|FBN\n",
+     "converter U1;decoupling U1;"},
+    {"full-bridge driver with letters before the output names",
+     "U1|Package_SO:SOIC-20|DRV0081|s1|0|0|0\n" ".4|VSS|power_in|GND\n.11|AHO|output|GA\n.12|AHS|passive|PHA\n.13|ALO|output|GB\n.14|ALS|passive|GND|6000|2540\n"
+     "Q1|Package_SO:PowerPAK|NMOS|s1|6000|0|0\n" ".1|S|passive|PHA\n.4|G|input|GA\n.5|D|passive|+24V\n"
+     "Q2|Package_SO:PowerPAK|NMOS|s1|6000|0|0\n" ".1|S|passive|GND\n.4|G|input|GB\n.5|D|passive|PHA\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+24V\n.2||passive|GND\n",
+     "converter PHA;gate_driver U1;gate_driver U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
 const RecogniseCase recognise_decoys[] = {
-    {"two amplifiers with the same pin names do not show which pin is correct",
-     "U1|Package_SO:VSSOP-8|INA0002|s1|0|0|0\n" ".2|-|input|GND\n.3|+|input|FOOT1\n.5|+|input|FOOT2\n.6|-|input|GND\n"
-     "R1|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT1\n.2||passive|GND\n"
-     "R2|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|FOOT2\n.2||passive|GND\n",
-     "?sense_resistor R1;?sense_resistor R2;"},
+    {"a dual transistor without channel names does not show the source of a gate",
+     "U1|Package_SO:SOIC-8|DRV0001|s1|0|0|0\n" ".3|LO|output|GL1\n.4|COM|power_in|GND\n"
+     "Q1|Package_TO_SOT_SMD:TSOT-26|DUAL|s1|6000|0|0\n" ".1|G|input|GL1\n.5|S|passive|GND\n.6|D|passive|LOAD1\n.2|S|passive|VX\n.3|G|input|GP\n.4|D|passive|LOAD2\n",
+     "?gate_driver U1;"},
+    {"a large pad at the limit of the coordinates is not between the other pads",
+     "U1|Package_X:MODULE|CHIP0010|s1|0|0|0\n" ".1|A1|input|N1|2146000|1460\n.2|A2|input|N2|2146000|1480\n"
+     ".3|A3|input|N3|2146000|1520\n.4|A4|input|N4|2146000|1540\n.5|TAB|passive|N5|2147400|1500|3000|3000\n",
+     ""},
+    {"a pin without a name and an inductor is only a possible converter",
+     "U1|Package_SO:SOIC-8|CHIP0009|s1|0|0|0\n" ".1||output|SW1\n.4|GND|power_in|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+5V\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+5V\n.2||passive|GND\n",
+     "?converter L1;"},
+    {"a pin with an unknown name and a diode is only a possible converter",
+     "U1|Package_SO:SOIC-8|CHIP0009|s1|0|0|0\n" ".1|QX|output|SW1\n.4|GND|power_in|GND\n"
+     "D1|Diode_SMD:D_SMA|SS34|s1|4000|4000|0\n" ".1|K|passive|SW1\n.2|A|passive|GND\n"
+     "L1|Inductor_SMD:L_1210|4u7|s1|5000|0|0\n" ".1||passive|SW1\n.2||passive|+5V\n"
+     "C1|Capacitor_SMD:C_0805|10u|s1|0|9000|0\n" ".1||passive|+5V\n.2||passive|GND\n",
+     "?converter L1;"},
     {"two amplifiers at one supply do not show which pin is correct",
      "U1|Package_SO:VSSOP-8|INA0002|s1|0|0|0\n" ".2|-|input|OUT1\n.3|+|input|V24\n.5|+|input|V24\n.6|-|input|OUT2\n"
      "R1|Resistor_SMD:R_0402|10m|s1|2000|5000|0\n" ".1||passive|V24\n.2||passive|OUT1\n"
@@ -626,7 +741,55 @@ const RecogniseObjects recognise_objects[] = {
     {"clock through a series resistor", CP_OBL_CRITICAL_LAYERS,
      "S:CKB"},
     {"supply module with a hyphen in its value", CP_OBL_ISOLATION_CLEARANCE,
-     "S:PS1 R:GND R:GND_ISO"}
+     "S:PS1 R:GND R:GND_ISO"},
+    {"converter with a feedback pin and an output sense pin", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FBN A:SW1 A:L1"},
+    {"converter with the output sense pin first", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FBN A:SW1 A:L1"},
+    {"two amplifiers with the same pin names and two shunts at ground", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R1.1 S:R1.2 V:U1.3"},
+    {"two amplifiers with the same pin names and two shunts at ground", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R2.1 S:R2.2 V:U1.5"},
+    {"two amplifiers with the same pin names directly at two shunts", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R1.1 S:R1.2 V:U1.3"},
+    {"two amplifiers with the same pin names directly at two shunts", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R2.1 S:R2.2 V:U1.5"},
+    {"monitor with the channel number after the sign", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R1.1 S:R1.2 V:U1.12 V:U1.11"},
+    {"monitor with the channel number after the sign", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R2.1 S:R2.2 V:U1.15 V:U1.14"},
+    {"monitor with the channel number after the sign", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R3.1 S:R3.2 V:U1.2 V:U1.1"},
+    {"monitor with the channel number after the sign", CP_OBL_DECOUPLING_PIN_DISTANCE,
+     NULL},
+    {"boost converter with a battery pin", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:U1.1 S:U1.5 S:C2.2 V:SW1"},
+    {"boost converter with a battery pin", CP_OBL_CURRENT_COPPER_WIDTH,
+     "S:+5V"},
+    {"boost converter with a battery pin", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FBN A:SW1 A:L1"},
+    {"boost converter with three pins", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:U1.1 S:U1.3 S:C2.2 V:SW1"},
+    {"boost converter with the switch pin L", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:U1.4 S:U1.3 S:C2.2 V:SW1"},
+    {"step-down converter with an emitter pin", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.1 S:U1.2 S:D1.1 S:D1.2 S:C1.2 V:SW1"},
+    {"step-down converter with an emitter pin", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FBN A:SW1 A:L1"},
+    {"step-up converter with a collector pin", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:D1.1 S:D1.2 S:U1.1 S:U1.2 S:C2.2 V:SW1"},
+    {"step-down converter with a source pin", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.4 S:U1.5 S:D1.1 S:D1.2 S:C1.2 V:SW1"},
+    {"inverting converter in one IC", CP_OBL_SWITCHING_LOOP_LENGTH,
+     NULL},
+    {"inverting converter in one IC", CP_OBL_SWITCHING_NODE_AREA,
+     "S:SWN"},
+    {"inverting converter in one IC", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FBN A:SWN A:L1"},
+    {"full-bridge driver with letters before the output names", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.11 S:Q1.4 S:Q1.1 S:U1.12"},
+    {"full-bridge driver with letters before the output names", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.13 S:Q2.4 S:Q2.1 S:U1.14"}
 };
 
 const unsigned recognise_objects_count =

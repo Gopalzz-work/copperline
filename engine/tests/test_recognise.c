@@ -456,13 +456,28 @@ static void test_other_value(void)
 /* A circuit without a part of its loop says so. It keeps its other obligations. */
 static void test_incomplete(void)
 {
+    static const struct {
+        const char *name;
+        const char *missing;
+    } items[] = {
+        {"inverting converter in one IC", "an inverting converter"},
+        {"two amplifiers with the same pin names and two shunts at ground", "at ground is not known"},
+        {"boost converter with three pins", "feedback pin"}
+    };
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        check(run(find_case(items[i].name)->board, &set)
+                  && strstr(result.matches[0].missing, items[i].missing) != NULL
+                  && !result.matches[0].possible && result.matches[0].number_count > 0U,
+              items[i].name, result.matches[0].missing);
+    }
     static const char source[] =
         "U1|Package_SO:SOIC-8|DRV0001|s1|0|0|0\n.3|LO|output|GL1\n.4|COM|power_in|GND\n"
         "Q1|Package_SO:SO-8|DUAL|s1|6000|0|0\n.1|S1|passive|GND\n.2|G2|input|GL1\n.3|D2|passive|COIL\n";
     cp_obl_init(&set);
     check(run(find_case("two channels and one input without a capacitor")->board, &set)
               && strstr(result.matches[0].missing, "loop") != NULL
-              && result.matches[0].number_count > 0U && result.matches[1].missing[0] == '\0',
+              && result.matches[0].number_count > 0U
+              && strstr(result.matches[1].missing, "loop") == NULL,
           "incomplete", result.matches[0].missing);
     check(run(source, &set) && result.match_count > 0U
               && strstr(result.matches[0].missing, "source") != NULL,
@@ -548,13 +563,21 @@ static void test_identity(void)
         {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GND\n"
          "R1|Resistor_SMD:R_0402|1k|s1|0|0|0\n.1||passive|+3V3\n.2||passive|A\n", true, true, false},
         {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.2||passive|+3V3\n.1||passive|GND\n", false, false, false},
-        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GNDA\n", false, true, true}
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n.1||passive|+3V3\n.2||passive|GNDA\n", false, true, true},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n=MPN|A1|\n.1||passive|+3V3\n.2||passive|GND\n", false, false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n=LCSC Part|A1|\n.1||passive|+3V3\n.2||passive|GND\n", false, false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n=ManufacturerPartNumber|A1|\n.1||passive|+3V3\n.2||passive|GND\n", false, false, false},
+        {"C1|Capacitor_SMD:C_0402|100n|s1|0|0|0\n=Description|A1|\n.1||passive|+3V3\n.2||passive|GND\n", true, true, true}
     };
     Identities start = identities_of(first);
+    uint64_t design = result.design_hash;
     check(start.part != 0U && start.pin != 0U && start.pin != start.part && start.net != 0U
               && start.reference != 0U && start.reference != start.net, "identity", "one is not known");
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         Identities now = identities_of(items[i].source);
+        /* The hash of the design changes with the parts and nets. */
+        check((result.design_hash == design) == (items[i].part && items[i].net), "design",
+              items[i].source);
         check((now.part == start.part) == items[i].part, "identity of a part", items[i].source);
         check((now.pin == start.pin) == items[i].pin, "identity of a pin", items[i].source);
         check((now.net == start.net) == items[i].net, "identity of a net", items[i].source);
@@ -747,6 +770,13 @@ static void test_pins(void)
         {"CLKREQ#", "1", CP_RC_PIN_CLOCK, false}, {"SUSCLK", "1", CP_RC_PIN_CLOCK, false},
         {"VLXSMPS", "1", CP_RC_PIN_SWITCH, true}, {"VREG_LX", "1", CP_RC_PIN_SWITCH, true},
         {"DCDC_LX", "1", CP_RC_PIN_SWITCH, true}, {"VIN_C", "1", CP_RC_PIN_POWER_IN, true},
+        {"IN+1", "1", CP_RC_PIN_SENSE_WEAK, true}, {"IN-1", "1", CP_RC_PIN_SENSE_WEAK, true},
+        {"IN-1", "1", CP_RC_PIN_POWER_IN, false}, {"-IN", "1", CP_RC_PIN_SENSE_WEAK, true},
+        {"-IN", "1", CP_RC_PIN_POWER_IN, false}, {"INA+", "1", CP_RC_PIN_SENSE_WEAK, true},
+        {"V_{IN+}", "1", CP_RC_PIN_SENSE_WEAK, true}, {"+VIN", "1", CP_RC_PIN_POWER_IN, true},
+        {"+VIN", "1", CP_RC_PIN_SENSE_WEAK, false}, {"+", "1", CP_RC_PIN_SENSE_WEAK, true},
+        {"IN1", "1", CP_RC_PIN_SENSE_WEAK, false}, {"MDI[0]+", "1", CP_RC_PIN_SENSE_WEAK, false},
+        {"C1^{+}", "1", CP_RC_PIN_SENSE_WEAK, false},
         {"VDD_SENSE", "1", CP_RC_PIN_SUPPLY, false}, {"VDDA", "1", CP_RC_PIN_SUPPLY, true},
         {"GND1", "1", CP_RC_PIN_GROUND, true}, {"", "", CP_RC_PIN_GROUND, false}
     };

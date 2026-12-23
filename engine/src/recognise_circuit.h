@@ -129,8 +129,9 @@ uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint3
                         uint32_t *series);
 typedef enum {
     CP_RC_MEASURE_NONE = 0,
-    CP_RC_MEASURE_UNCLEAR = 1, /* Two pins have the same name and net. */
-    CP_RC_MEASURE_FOUND = 2
+    CP_RC_MEASURE_UNCLEAR = 1, /* The names do not say which pins are correct. */
+    CP_RC_MEASURE_ONE_END = 2, /* The same, but only for the end at ground. */
+    CP_RC_MEASURE_FOUND = 3
 } CpRcMeasure;
 
 /* Find an IC with a pin at each end of the part, directly or behind one series

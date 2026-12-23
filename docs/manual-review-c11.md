@@ -11,6 +11,7 @@ Reviewed owned production C11 sources:
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
 - `engine/src/board_*.c` for ticket #53. See [the board reader](#board-reader-ticket-53).
 - `engine/src/board_index*.c`, `board_inspect*.c` and `board_json.c` for ticket #54. See [the board index](#board-index-ticket-54).
+- `engine/src/recognise*.c` for ticket #57. See [circuit recognition](#circuit-recognition-ticket-57).
 - Public headers under `engine/include` and internal headers under `engine/src`.
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
@@ -98,6 +99,24 @@ Reviewed files: `board_index*.c`, `board_inspect*.c`, `board_json.c`, the change
 | Accepted boards only | The index reader expects a board that `cp_board_read` accepted. For other text it stops with an error, and it never reads outside the text. The fuzz mode `board-index` checks this. |
 | Output | Texts from the board are escaped in JSON and cut after 128 bytes, at a character boundary. Pages limit a reply to 3,000 or 16,000 bytes. |
 | Unmeasured copper | Copper without an outline is counted. A later clearance check must refuse a complete result if this count is not 0. |
+
+## Circuit recognition (ticket #57)
+
+Reviewed files: `recognise*.c` and their headers. The tests and fixtures are not part of the review.
+
+| Subject | Review result |
+| --- | --- |
+| Memory | No allocation. The caller has the result, about 14 MB, as a static object. Each array has a fixed size in `recognise.h`. A full array gives `limit_exceeded`, and the caller must not save the obligations. |
+| Recursion and loops | No recursion, `goto` or function pointers. Each loop visits the pads of a part, the pads of a net, the parts, or the entries of a table with a fixed size. A search in a hash table stops after one pass. |
+| Integer safety | Record numbers and counts use `uint32_t` and are checked against the size of the array. Areas and sums of coordinates use `uint64_t`, `int64_t` or `double`. The hashes use unsigned arithmetic, which wraps by definition. |
+| Text from the board | Names go into buffers of a fixed size. A longer name is cut. The value of a part keeps a hash of the whole value then, so another long value changes the text. The rules compare parts and nets by their record numbers, not by a cut name. The names are data: they are never a format string, a path or a command. |
+| Format strings | Each text comes from a constant in the source. Only `$1`, `$2` and `$3` in these constants are replaced. |
+| Analyzer exceptions | `bugprone-easily-swappable-parameters` has `NOLINTNEXTLINE` comments directly above static or internal functions with adjacent record numbers, such as a part and a net. All are `uint32_t` in the board index. The tests compare the resulting objects, which a wrong order changes. |
+| Hash collisions | An identity has 64 bits and is not cryptographic. A person who edits a board on purpose could make two equal values. The identity finds accidental changes only. |
+| Incomplete results | A match with incomplete evidence is `possible` and proposes nothing. The result counts parts and pins that the rules could not read, so an empty list never means that a board has no such circuit. |
+
+- **Tests:** `copperline-recognise-tests` with the address and undefined-behaviour sanitizers; circuits, look-alikes, limits, ten equal runs and texts with special characters; `board-recognition.sh` for the KiCad demonstration boards.
+- **Risk:** the rules read names that people wrote. Unknown names give missed circuits, and an engineer must confirm each obligation. No engineer has examined the matches on the demonstration boards.
 
 ## Tools and evidence
 

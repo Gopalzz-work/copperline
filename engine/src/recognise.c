@@ -43,6 +43,7 @@ static uint64_t hash_part(const CpRcCircuit *c, uint32_t part)
         cp_rc_hash_text(c, &hash, pad->number);
         cp_rc_hash_text(c, &hash, pad->function);
         cp_rc_hash_text(c, &hash, pad->pin_type);
+        cp_rc_hash_word(&hash, (uint32_t)pad->type);
         cp_rc_hash_text(c, &hash, pad->net_name);
         if (pad->copper_count > 0U) {
             CpBoardPoint size = c->board->copper[pad->first_copper].size;

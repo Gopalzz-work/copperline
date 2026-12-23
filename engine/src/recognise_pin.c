@@ -47,7 +47,7 @@ static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
                               && word[len - 3U] <= '9');
         return voltage ? '\0' : last;
     }
-    if (last < 'A' || last > 'D') {
+    if ((last < 'A' || last > 'D') && last != 'N' && last != 'P') {
         return '\0';
     }
     /* The D of "GND" is not a channel: "GN" is not a ground pin. */
@@ -98,7 +98,8 @@ unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery 
     }
     if (name[0] == 'P') {
         score += 4U;
-    } else if (name[0] != 'A' && name[0] != 'D' && name[0] != 'S') {
+    } else if ((name[0] != 'A' && name[0] != 'D' && name[0] != 'S')
+               || cp_rc_name_has(name, " AHS ALS ")) {
         score += 2U;
     }
     return score + ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_POWER_IN) != 0U ? 1U : 0U);
@@ -276,21 +277,38 @@ static unsigned pin_fit(const char *near, const char *far, bool sense)
     return a == 0U || b == 0U || !sense ? 1U : 0U;
 }
 
-/* True if another pin of the IC has the same net and the same name. */
-static bool repeated(const CpRcCircuit *c, uint32_t pad)
+/* The other pins of the IC with the same name as this pin. */
+typedef struct {
+    bool any;
+    bool other_net;
+} Twins;
+
+static Twins find_twins(const CpRcCircuit *c, uint32_t pad)
 {
     char name[CP_NAME_CAP];
     char other[CP_NAME_CAP];
+    Twins twins = {false, false};
     const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, pad)->footprint);
     cp_rc_pad_function(c, pad, name);
     for (uint32_t i = fp->first_pad; i < fp->first_pad + fp->pad_count; ++i) {
         cp_rc_pad_function(c, i, other);
-        if (i != pad && cp_rc_pad_of(c, i)->net == cp_rc_pad_of(c, pad)->net
-            && cp_text_is(name, other)) {
-            return true;
+        if (i != pad && cp_text_is(name, other)) {
+            twins.any = true;
+            twins.other_net = (bool)(twins.other_net
+                                     || cp_rc_pad_of(c, i)->net != cp_rc_pad_of(c, pad)->net);
         }
     }
-    return false;
+    return twins;
+}
+
+/* Two amplifiers in one IC can have the same names: "+", "-", "+" and "-". Then
+ * no name says which pins are one amplifier, unless all equal names are on one
+ * net. */
+static bool is_unclear(const CpRcCircuit *c, uint32_t near, uint32_t far)
+{
+    Twins a = find_twins(c, near);
+    Twins b = find_twins(c, far);
+    return (bool)(a.any && b.any && (a.other_net || b.other_net));
 }
 
 /* The pin of this IC at the far end. If the IC has the other input of the same
@@ -341,8 +359,7 @@ static uint32_t look_near(const CpRcCircuit *c, uint32_t net, Measured *m, uint3
             *near = pad;
         }
         if (other != CP_BOARD_NONE) {
-            m->unclear = (bool)((m->bits == m->far_bits)
-                                && (repeated(c, pad) || repeated(c, other)));
+            m->unclear = (bool)(m->bits == m->far_bits && is_unclear(c, pad, other));
             return other;
         }
     }
@@ -370,7 +387,10 @@ CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, u
     pins[first] = near;
     pins[1U - first] = far;
     if (m.unclear) {
-        return CP_RC_MEASURE_UNCLEAR;
+        /* The pin at the end that is not ground is directly on the net. */
+        bool ground_far = (bool)(cp_rc_net_class(c, m.far) == CP_RC_NET_GROUND);
+        pins[1U - first] = ground_far ? CP_BOARD_NONE : far;
+        return ground_far ? CP_RC_MEASURE_ONE_END : CP_RC_MEASURE_UNCLEAR;
     }
     return near != CP_BOARD_NONE
             && (far != CP_BOARD_NONE || cp_rc_net_class(c, m.far) == CP_RC_NET_GROUND)

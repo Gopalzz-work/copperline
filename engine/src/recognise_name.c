@@ -2,7 +2,7 @@
 #include "text.h"
 
 enum {
-    PIN_RULES = 20,
+    PIN_RULES = 21,
     MICRO = 1000000,
     LANE_BITS = 8,
     CHANNEL_BITS = 64
@@ -16,21 +16,24 @@ typedef struct {
 /* The words of each pin function. '*' accepts more text and '~' accepts more
  * digits. Text after "_" is part of the word: "OSC_IN" is OSCIN. */
 static const PinRule pin_rules[PIN_RULES] = {
-    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH VREGPGND "},
+    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH ALS BLS VREGPGND "},
     {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
-    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND VREGVIN VDDSMPS "},
+    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN VDDSMPS "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
-    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX* LXA LXB L1 L2 HS~ VREGLX"
-                      " DCDCLX "},
-    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ VREGFB VFBSMPS "},
+    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX* LXA LXB"
+                      " L L1 L2 HS~ AHS BHS SWOUT SWP VREGLX DCDCLX "},
+    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ FBP FBN FBX FBOUT NFB VOSENSE VOSNS VREGFB"
+                        " VFBSMPS "},
     {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
-                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~ "},
-    {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTH OUTL VO VOUT~ "},
-    {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN "},
-    {CP_RC_PIN_GATE, " G~ GATE~ "},
+                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~"
+                   " AHO ALO BHO BLO HOA HOB HOC LOA LOB LOC HON HOP LON LOP HVG LVG GON GOFF GOUT VOH VOL"
+                   " OUTH OUTL OUTSRC OUTSNK "},
+    {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTPUT VO VOUT~ "},
+    {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN INPUT "},
+    {CP_RC_PIN_GATE, " G~ GN GP GATE~ "},
     {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ ISEN* SENP SENN SEN+ SEN-"
-                   " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN "},
+                   " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN AISEN BISEN "},
     {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN + - CS~ "},
     {CP_RC_PIN_OSCILLATOR, " XTAL* XT~ XTI XTO OSC* XI~ XO~ XIN* XOUT* X1 X2 EXTAL* HSE* LSE* HFXT* LFXT*"
                         " XTA XTB XC1 XC2 XL1 XL2 RTCX* "},
@@ -39,8 +42,9 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_MASK, " DM~ LDM~ UDM~ DML~ DMU~ DQM* LDQM* UDQM* DMI* DBI* "},
     {CP_RC_PIN_ANODE, " A~ ANODE~ "},
     {CP_RC_PIN_CATHODE, " K~ KATHODE~ CATHODE~ "},
-    {CP_RC_PIN_SOURCE, " S~ SOURCE~ "},
-    {CP_RC_PIN_DRAIN, " D~ DRAIN~ "}
+    {CP_RC_PIN_SOURCE, " S~ SN SP SOURCE~ "},
+    {CP_RC_PIN_DRAIN, " D~ DN DP DRAIN~ "},
+    {CP_RC_PIN_SWITCH_WEAK, " SWE SWC E E1 C C1 EMITOUT COLOUT "}
 };
 
 static bool is_digit(char c)
@@ -116,7 +120,7 @@ bool cp_rc_name_upper(char *out, size_t cap, const char *name)
             c = '/';
             i += 6U;
         }
-        if (c == '~' || c == '{' || c == '}') {
+        if (c == '~' || c == '^' || c == '{' || c == '}') {
             continue;
         }
         if (used + 1U >= cap) {
@@ -232,7 +236,9 @@ bool cp_rc_name_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP]
     bool ended = false;
     while (name[i] != '\0' && !ended) {
         char c = name[i];
-        bool sign = (bool)((c == '+' || c == '-') && !is_word(name[i + 1U]));
+        /* The sign of "MDI[0]+" alone says nothing about the pin. */
+        bool alone = (bool)(used == 0U && i > 0U && name[i - 1U] != '/');
+        bool sign = (bool)((c == '+' || c == '-') && !is_word(name[i + 1U]) && !alone);
         if (is_word(c) || sign || (c == '+' && used > 0U)) {
             put_letter(word, &used, c);
         } else {
@@ -302,6 +308,32 @@ static uint32_t function_bits(const char *word)
     return bits;
 }
 
+/* True for the input of an amplifier with one sign, such as "IN+", "-IN",
+ * "IN1-", "IN-1" or "INA+". In "+VIN", the sign belongs to a supply. */
+static bool is_amplifier_input(const char *name)
+{
+    char word[CP_RC_WORD_CAP];
+    size_t used = 0U;
+    size_t signs = 0U;
+    size_t i = 0U;
+    for (size_t k = 0U; name[k] != '\0'; ++k) {
+        if (name[k] == '+' || name[k] == '-') {
+            signs++;
+        } else if (name[k] != '_') {
+            put_letter(word, &used, name[k]);
+        }
+    }
+    word[used] = '\0';
+    bool leading = (bool)(name[0] == '+' || name[0] == '-');
+    if (!leading && (word[0] == 'V' || word[0] == 'A')) {
+        i = 1U;
+    }
+    if (signs != 1U || word[i] != 'I' || word[i + 1U] != 'N') {
+        return false;
+    }
+    return word_in(word + i, " IN~ INA INB INC IND INS INF ");
+}
+
 uint32_t cp_rc_name_pin(const char *function, const char *number)
 {
     char name[CP_NAME_CAP];
@@ -315,6 +347,9 @@ uint32_t cp_rc_name_pin(const char *function, const char *number)
         return 0U;
     }
     cp_rc_name_remove_number(name, upper);
+    if (is_amplifier_input(name)) {
+        return (uint32_t)CP_RC_PIN_SENSE_WEAK;
+    }
     for (size_t step = 0U; step < sizeof name && cp_rc_name_function(name, &at, word); ++step) {
         bits |= function_bits(word);
         quad = (bool)(quad || word_in(word, " HOLD~ NHOLD IO3 SIO3 DQ3 "));

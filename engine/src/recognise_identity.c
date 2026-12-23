@@ -16,7 +16,11 @@ static bool is_part_number(const CpRcCircuit *c, CpBoardText field)
 {
     char name[CP_NAME_CAP];
     cp_rc_circuit_upper(c, field, name);
-    return (bool)(cp_rc_name_has(name, " MPN* PN PARTNUMBER PARTNO PARTNUM ")
+    if (cp_rc_name_has(name, " PRICE* STOCK* URL LINK* ")) {
+        return false;
+    }
+    return (bool)(cp_rc_name_has(name, " MPN* PN PARTNO PARTNUM LCSC* JLCPCB* SKU ")
+                  || cp_rc_name_contains(name, "PARTNUMBER")
                   || (cp_rc_name_has(name, " P ") && cp_rc_name_has(name, " N "))
                   || (cp_rc_name_has(name, " PART ")
                       && (cp_rc_name_has(name, " NUMBER NO NUM NR ")

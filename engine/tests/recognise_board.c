@@ -66,6 +66,23 @@ static void add_part(TestBoard *b, char fields[FIELDS][FIELD])
     fp->first_pad = b->index.counts.pads;
 }
 
+static bool add_field(TestBoard *b, char fields[FIELDS][FIELD])
+{
+    uint32_t at = b->index.counts.labels;
+    uint32_t part = b->index.counts.footprints - 1U;
+    if (at >= (uint32_t)TB_LABELS) {
+        return false;
+    }
+    CpBoardFootprint *fp = &b->footprints[part];
+    fp->first_label = fp->label_count == 0U ? at : fp->first_label;
+    fp->label_count++;
+    b->labels[at].footprint = part;
+    b->labels[at].name = keep(b, fields[0] + 1);
+    b->labels[at].text = keep(b, fields[1]);
+    b->index.counts.labels++;
+    return true;
+}
+
 static void add_pad(TestBoard *b, char fields[FIELDS][FIELD])
 {
     uint32_t at = b->index.counts.pads;
@@ -105,9 +122,10 @@ bool test_board_make(TestBoard *board, const char *source)
         const char *end = strchr(line, '\n');
         size_t len = end == NULL ? strlen(line) : (size_t)(end - line);
         bool pad = (bool)(line[0] == '.');
+        bool field = (bool)(line[0] == '=');
         if (board->index.counts.pads >= (uint32_t)TB_PADS
             || board->index.counts.footprints >= (uint32_t)TB_PARTS
-            || (pad && board->index.counts.footprints == 0U)) {
+            || ((pad || field) && board->index.counts.footprints == 0U)) {
             return false;
         }
         size_t count = split(line, len, fields);
@@ -116,6 +134,10 @@ bool test_board_make(TestBoard *board, const char *source)
         }
         if (len > 0U && pad) {
             add_pad(board, fields);
+        } else if (len > 0U && field) {
+            if (!add_field(board, fields)) {
+                return false;
+            }
         } else if (len > 0U) {
             add_part(board, fields);
         }
@@ -127,6 +149,7 @@ bool test_board_make(TestBoard *board, const char *source)
     board->index.pads = board->pads;
     board->index.copper = board->copper;
     board->index.nets = board->nets;
+    board->index.labels = board->labels;
     board->index.net_items = board->net_items;
     board->index.net_capacity = (uint32_t)TB_NETS;
     board->index.net_table = board->net_table;
