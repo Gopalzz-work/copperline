@@ -1,6 +1,7 @@
 #include "measure_critical.h"
 #include <math.h>
 #include "geom_math.h"
+#include "measure_piece.h"
 
 /* The gaps in a guard ring.
  *
@@ -427,7 +428,7 @@ static bool read_input(CpMeasure *m, const CpBoardNet *record, Found *found)
     cp_geom_shapes_clear(&m->shapes);
     for (uint32_t i = 0U; i < record->item_count; ++i) {
         const CpBoardRef ref = m->index->net_items[record->first_item + i];
-        if (!cp_measure_shapes(m, ref, found->layer, &m->shapes)) {
+        if (!cp_piece_shapes(m, ref, found->layer, &m->shapes)) {
             return false;
         }
         if (found->input.kind == CP_BOARD_KIND_NONE && m->shapes.shape_count > 0U) {

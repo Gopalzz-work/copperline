@@ -1,6 +1,7 @@
 #include "measure_work.h"
 #include <math.h>
 #include "geom_math.h"
+#include "measure_piece.h"
 
 /* Distances between two nets that go to the same part.
  *
@@ -106,7 +107,7 @@ static bool read_object(CpMeasure *m, CpMeasureCounted *copper, CpBoardRef ref,
     for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
         const uint32_t first = copper->list.shape_count;
         if (cp_board_layer_has(layers, (CpBoardLayer)i)
-            && (!cp_measure_shapes(m, ref, (CpBoardLayer)i, &copper->list)
+            && (!cp_piece_shapes(m, ref, (CpBoardLayer)i, &copper->list)
                 || !name_shapes(copper, first, ref, (CpBoardLayer)i))) {
             return false;
         }
@@ -506,7 +507,7 @@ size_t cp_measure_nearest_net(CpMeasure *m, const CpMeasureNetSearch *search, Cp
         const CpMeasureSearch one = {
             m->index->net_items[record->first_item + i], search->on, search->near,
             search->same_layer, true, search->kinds};
-        compared += cp_measure_nearest(m, &one, gap);
+        compared += cp_measure_nearest(m, &one, gap) ? 1U : 0U;
     }
     return compared + compare_shared(m, search, gap);
 }
@@ -557,7 +558,7 @@ size_t cp_measure_subject_gap(CpMeasure *m, const CpMeasureNetSearch *search, Cp
         }
         const CpMeasureSearch near = {ref, search->on, search->near, search->same_layer, true,
                                       search->kinds};
-        compared += cp_measure_nearest(m, &near, gap);
+        compared += cp_measure_nearest(m, &near, gap) ? 1U : 0U;
         if (net != CP_BOARD_NONE && is_new(&done, net)) {
             compared += compare_shared(m, &one, gap);
         }
