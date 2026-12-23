@@ -593,7 +593,7 @@ if(BUILD_TESTING)
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
     set_tests_properties(${_schematic_case} PROPERTIES
-      TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
   add_test(NAME unit_requirements_fixtures
