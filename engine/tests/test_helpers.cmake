@@ -44,6 +44,16 @@ function(cp_json_type out_var err_var json)
   set(${err_var} "${error}" PARENT_SCOPE)
 endfunction()
 
+# Change a file and give it its bytes again. On Windows, file(WRITE) changes the
+# line ends.
+function(cp_hold_file path)
+  file(COPY_FILE "${path}" "${WORK}/held-file")
+endfunction()
+
+function(cp_return_file path)
+  file(COPY_FILE "${WORK}/held-file" "${path}")
+endfunction()
+
 # The limit of one command in seconds. A case can set a longer one.
 if(NOT DEFINED CP_RUN_TIMEOUT)
   set(CP_RUN_TIMEOUT 30)

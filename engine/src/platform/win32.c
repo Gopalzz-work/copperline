@@ -1797,6 +1797,19 @@ bool cp_platform_dir_open(CpDirRef *dir, const char *path)
     return true;
 }
 
+static NTSTATUS win_open_directory(HANDLE parent, const wchar_t *name,
+                                   ACCESS_MASK removal, HANDLE *handle)
+{
+    return win_relative_open_ex(parent, name,
+        GENERIC_READ | GENERIC_WRITE | removal | SYNCHRONIZE
+            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, handle);
+}
+
 bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
                              CpDirRef *child)
 {
@@ -1807,14 +1820,11 @@ bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
     }
     cp_platform_dir_init(child);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
-        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
-            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    NTSTATUS status = win_open_directory(parent->handle, wname, DELETE, &handle);
+    if (status == WinStatusSharingViolation) {
+        /* The current directory of a process refuses only its removal. */
+        status = win_open_directory(parent->handle, wname, 0U, &handle);
+    }
     if (!NT_SUCCESS(status)) {
         return false;
     }
@@ -2302,6 +2312,11 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
     IO_STATUS_BLOCK iosb = {0};
     ULONG block_size = (ULONG)(offsetof(FILE_RENAME_INFO, FileName)
         + len * sizeof(wchar_t));
+    /* Windows refuses a block that is smaller than the structure, which has space
+     * for more than one character. */
+    if (block_size < (ULONG)sizeof(FILE_RENAME_INFO)) {
+        block_size = (ULONG)sizeof(FILE_RENAME_INFO);
+    }
 #ifdef COPPERLINE_COMPILER_MSVC
     NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
                                            (ULONG)WIN_FILE_RENAME_INFORMATION);

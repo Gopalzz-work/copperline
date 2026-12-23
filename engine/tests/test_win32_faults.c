@@ -1717,6 +1717,33 @@ static int check_list_and_lock(const CpDirRef *dir)
     return failures;
 }
 
+/* The current directory of a process can be the project, as in a terminal. */
+static int check_current_directory(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows current directory";
+    char before[CP_PATH_CAP] = {0};
+    char path[CP_PATH_CAP];
+    CpDirRef dir;
+    const DWORD length = GetCurrentDirectoryA((DWORD)sizeof before, before);
+    int failures = 0;
+    cp_platform_dir_init(&dir);
+    if (length == 0U || length >= (DWORD)sizeof before
+        || !cp_path_join(path, root, "left/dir")
+        || SetCurrentDirectoryA(path) == 0) {
+        return fail_text(label, "setup");
+    }
+    if (!cp_platform_dir_open_at(left, "dir", &dir)
+        || cp_platform_dir_make_at(&dir, "new") != CP_DIR_OK
+        || !cp_platform_rmdir_at(&dir, "new")
+        || cp_platform_rmdir_at(left, "dir")) {
+        failures += fail_text(label, "open");
+    }
+    if (!cp_platform_dir_close(&dir) || SetCurrentDirectoryA(before) == 0) {
+        failures += fail_text(label, "close");
+    }
+    return failures;
+}
+
 static int run_transaction_files_test(void)
 {
     const char *label = "windows transaction files";
@@ -1743,6 +1770,7 @@ static int run_transaction_files_test(void)
         failures = fail_text(label, "fixture setup failed");
     } else {
         failures = check_list_and_lock(&left);
+        failures += check_current_directory(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {
