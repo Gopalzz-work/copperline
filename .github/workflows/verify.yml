@@ -183,6 +183,7 @@ jobs:
             installed_s6_unreadable_libraries \
             installed_k1_recorded_selection installed_k1_recorded_missing \
             installed_k1_ambiguous installed_invalid_input installed_limits \
+            installed_image_size \
             installed_unsupported_format installed_timeout \
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \

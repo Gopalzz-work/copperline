@@ -1030,6 +1030,34 @@ static void test_waivers(void)
     expect_row("R1", CP_EVIDENCE_PASS, "");
 }
 
+/* A second read in one process has no result of the first one. */
+static void test_second_read(void)
+{
+    Model fewer = base_model;
+    start();
+    read_good("first read");
+    check((bool)(review.rows[0].has_measured && review.rows[4].claimed
+                 && review.rows[0].evidence[0] != '\0'
+                 && review.rows[0].use_count > 0U),
+          "second read", "the first read has results");
+    fewer.result_count = 0U;
+    render(&fewer);
+    read_good("second read");
+    check((bool)(review.row_count == 8U), "second read", "rows");
+    for (size_t i = 0U; i < review.row_count; ++i) {
+        const CpReviewRow *row = &review.rows[i];
+        check((bool)(row->original == CP_EVIDENCE_NOT_CHECKED
+                     && !row->has_measured && !row->claimed && !row->duplicate
+                     && row->use_count == 0U && row->waiver == NULL
+                     && row->note[0] == '\0' && row->tool[0] == '\0'
+                     && row->requirement_hash[0] == '\0'
+                     && row->evidence[0] == '\0' && row->evidence_hash[0] == '\0'
+                     && row->evidence_current[0] == '\0'
+                     && cp_text_is(row->reason, "missing_result")),
+              "second read", row->key);
+    }
+}
+
 static void test_nothing(void)
 {
     static const Model nothing = {1U, {{NULL, NULL, NULL, NULL, NONE, 0U, NULL}}, 0U,
@@ -3039,6 +3067,7 @@ int main(void)
     test_items();
     test_damage();
     test_waivers();
+    test_second_read();
     test_nothing();
     test_format();
     test_transaction();

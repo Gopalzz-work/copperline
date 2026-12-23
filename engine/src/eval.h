@@ -303,7 +303,7 @@ typedef struct {
     CpAffected affected;
     CpEvalState state;
     char block_reason[40];
-    char summary[CP_SUMMARY_CAP];
+    char summary[CP_SUMMARY_CAP * 2];
     CpError error;
     char texts[CP_REV_COUNT][CP_MAX_TREE_FILE_BYTES + 1];
     CpCheck *check;

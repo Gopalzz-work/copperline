@@ -1,4 +1,5 @@
 #include "review_cli.h"
+#include "command_storage.h"
 #include "platform/platform.h"
 #include "review_decide.h"
 #include "review_internal.h"
@@ -39,7 +40,7 @@ typedef struct {
 } Arguments;
 
 /* Too large for the stack. One process runs one command. */
-static CpReview review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReview *const cli_review = &cp_command_storage.review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReviewRecord record; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* One line for each mode, in the order of the modes. */
@@ -188,19 +189,19 @@ static int finish(const Arguments *a, FILE *out)
     CpSink sink;
     cp_sink_file(&sink, out);
     const bool wrote = a->mode == MODE_SHOW
-        ? cp_review_report(&review, &sink)
-        : cp_review_record_report(&review, &record, &sink);
-    return wrote && cp_sink_flush(&sink) ? (int)review.error.status
+        ? cp_review_report(cli_review, &sink)
+        : cp_review_record_report(cli_review, &record, &sink);
+    return wrote && cp_sink_flush(&sink) ? (int)cli_review->error.status
                                          : (int)CP_STATUS_INTERNAL;
 }
 
 static void show(const Arguments *a)
 {
     char summary[CP_SUMMARY_CAP];
-    if (cp_review_read(a->input, cp_review_authority(), &review)
-        && a->require_approved && !review.approved) {
-        cp_review_summary(&review, summary);
-        cp_error_set(&review.error, CP_STATUS_GATE, "not_approved",
+    if (cp_review_read(a->input, cp_review_authority(), cli_review)
+        && a->require_approved && !cli_review->approved) {
+        cp_review_summary(cli_review, summary);
+        cp_error_set(&cli_review->error, CP_STATUS_GATE, "not_approved",
             "not_approved", summary,
             "Correct each result in 'blocking', and ask a person for a decision about each item in it.");
     }
@@ -215,7 +216,7 @@ static bool add(const Arguments *a)
     for (size_t i = 0U; i < a->target_count; ++i) {
         request.targets[i] = a->targets[i];
     }
-    return cp_review_add(&request, cp_review_authority(), &review, &record);
+    return cp_review_add(&request, cp_review_authority(), cli_review, &record);
 }
 
 static bool to_terminal(void *context, const char *data, size_t len)
@@ -235,7 +236,7 @@ static bool sign(const Arguments *a)
     CpSink display;
     cp_sink_blocks(&display, block, sizeof block, to_terminal, NULL);
     return cp_review_sign_record(&signing, cp_review_authority(),
-                                 cp_review_sign, &display, &review, &record);
+                                 cp_review_sign, &display, cli_review, &record);
 }
 
 static int run(const Arguments *a, FILE *out)
@@ -246,8 +247,8 @@ static int run(const Arguments *a, FILE *out)
     } else {
         good = a->mode == MODE_SIGN ? sign(a) : add(a);
     }
-    if (!good && review.error.status == CP_STATUS_OK) {
-        cp_error_set(&review.error, CP_STATUS_INTERNAL, "internal", "internal",
+    if (!good && cli_review->error.status == CP_STATUS_OK) {
+        cp_error_set(&cli_review->error, CP_STATUS_INTERNAL, "internal", "internal",
                      "The decision cannot be recorded.",
                      "Read the review again before you repeat the decision.");
     }
@@ -275,7 +276,7 @@ int cp_review_cli_run(int argc, char **argv, FILE *out)
     }
     cp_zero_bytes(&a, sizeof a);
     a.mode = MODE_SHOW;
-    cp_error_clear(&review.error);
+    cp_error_clear(&cli_review->error);
     for (int i = 2; i < argc && a.problem == NULL && !a.help; ++i) {
         i = read_argument(argc, argv, i, &a);
     }
@@ -286,7 +287,7 @@ int cp_review_cli_run(int argc, char **argv, FILE *out)
         a.problem = mode_problem(&a);
     }
     if (a.problem != NULL) {
-        cp_error_set(&review.error, CP_STATUS_INPUT, "invalid_input", "usage",
+        cp_error_set(&cli_review->error, CP_STATUS_INPUT, "invalid_input", "usage",
                      a.problem, usage[a.mode]);
         return finish(&a, out);
     }

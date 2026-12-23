@@ -1,6 +1,7 @@
 #include "check.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
+#include "command_storage.h"
 #include "inspect.h"
 #include "mcp_path.h"
 #include "mcp_tools.h"
@@ -11,28 +12,8 @@
 #include "report.h"
 #include "text.h"
 
-typedef struct {
-    CpPartWork work;
-    CpPartCheck check;
-} PartStorage;
-
-typedef struct {
-    CpContext context;
-    CpCheck check;
-} SchematicStorage;
-
-/* Only one operation runs at a time. The storage is too large for the stack. */
-typedef union {
-    CpContext inspect;
-    CpCircuitInspect circuit;
-    CpRequirementsWork requirements;
-    PartStorage part;
-    CpRailRun rail;
-    SchematicStorage schematic;
-} Storage;
-
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static Storage storage;
+/* Only one operation runs at a time. The type is in command_storage.h. */
+static CpMcpStorage *const storage = &cp_command_storage.mcp; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* One call. sink takes the report. other is the second input, or NULL. */
 typedef struct {
@@ -164,7 +145,7 @@ static void inspect_view(const CpContext *context, CpMcpView *view)
 
 static bool run_inspect(const Run *run)
 {
-    CpContext *context = &storage.inspect;
+    CpContext *context = &storage->inspect;
     CpMcpOperation operation = run->arguments->tool->operation;
     const CpInspectRequest request = {run->path,
         operation == CP_MCP_OP_INSPECT_PART ? run->arguments->name : NULL,
@@ -182,7 +163,7 @@ static bool run_inspect(const Run *run)
 
 static bool run_circuit(const Run *run)
 {
-    CpCircuitInspect *inspect = &storage.circuit;
+    CpCircuitInspect *inspect = &storage->circuit;
     CpMcpView *view = run->view;
     const CpCircuitInspectRequest request = {run->path, run->root};
     if (cp_circuit_inspect_file(&request, inspect)) {
@@ -328,7 +309,7 @@ static void recorded_claims(CpMcpView *view,
 
 static bool run_requirements(const Run *run)
 {
-    CpRequirementsWork *work = &storage.requirements;
+    CpRequirementsWork *work = &storage->requirements;
     CpRequirementsCheckRequest *request = &run->arguments->requirements;
     const CpRequirementsFile file = {run->root, run->path};
     /* A copy of the arguments has another address. */
@@ -475,11 +456,11 @@ static void open_symbols_item(CpMcpView *view, const CpPartCheck *check)
 
 static bool run_part(const Run *run)
 {
-    CpPartCheck *check = &storage.part.check;
+    CpPartCheck *check = &storage->part.check;
     CpMcpView *view = run->view;
     const CpPartRequest request = {run->path, run->other,
                                    run->arguments->flag, run->root};
-    view->status = cp_part_check_run(&request, &storage.part.work, check);
+    view->status = cp_part_check_run(&request, &storage->part.work, check);
     if (check->error.status != CP_STATUS_OK) {
         cp_mcp_view_fail(view, &check->error);
     } else {
@@ -581,7 +562,7 @@ static const char *rail_verdict(const CpRailCheck *check)
 
 static bool run_rails(const Run *run)
 {
-    CpRailRun *rail = &storage.rail;
+    CpRailRun *rail = &storage->rail;
     CpMcpView *view = run->view;
     view->status = cp_rail_check_run(run->path, run->root, rail);
     if (rail->error.error.status != CP_STATUS_OK) {
@@ -651,10 +632,10 @@ static void schematic_view(const CpCheck *check, CpMcpView *view)
 
 static bool run_schematic(const Run *run)
 {
-    CpCheck *check = &storage.schematic.check;
+    CpCheck *check = &storage->schematic.check;
     const CpCheckRequest request = {CP_CHECK_DESIGN, run->path, NULL,
                                     run->other, run->root};
-    run->view->status = cp_check_run(&request, &storage.schematic.context,
+    run->view->status = cp_check_run(&request, &storage->schematic.context,
                                      check);
     if (check->error.status == CP_STATUS_OK) {
         schematic_view(check, run->view);

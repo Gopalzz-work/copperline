@@ -1,17 +1,19 @@
 #include "check_cli.h"
 #include "check.h"
+#include "command_storage.h"
 #include "json_write.h"
 #include "schem_expect.h"
 #include "schem_run.h"
 #include "text.h"
 
-/* Too large for the stack. One process runs one command. */
-static CpCheck cli_check; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static CpSchemRun cli_design; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* The storage of all commands. One process runs one command. */
+CpCommandStorage cp_command_storage; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCheck *const cli_check = &cp_command_storage.check.check; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSchemRun *const cli_design = &cp_command_storage.check.design; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 CpCheck *cp_check_cli_work(void)
 {
-    return &cli_check;
+    return cli_check;
 }
 
 typedef enum {
@@ -130,7 +132,7 @@ static int write_check(FILE *out, CpStatus status)
 {
     CpSink sink;
     cp_sink_file(&sink, out);
-    return cp_check_report_write(&cli_check, &sink) && cp_sink_flush(&sink)
+    return cp_check_report_write(cli_check, &sink) && cp_sink_flush(&sink)
         && fflush(out) == 0 ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
@@ -150,14 +152,14 @@ static bool refuse(CpCheck *c, CpStatus status, const char *reason, // NOLINT(bu
 static bool add_inputs(CpCheck *c, const char *plan)
 {
     CpExpectation *e = &c->expectation;
-    const CpSchematic *d = &cli_design.design;
+    const CpSchematic *d = &cli_design->design;
     char name[CP_NAME_CAP];
     bool good = (bool)(cp_copy(e->kind, sizeof e->kind, "design")
         && cp_copy(e->project, sizeof e->project, d->project)
         && cp_path_basename(name, plan) == CP_PATH_NAME_OK
-        && cp_expect_add_input(e, name, cli_design.plan_hash)
-        && cp_expect_add_input(e, cli_design.plan.circuit,
-                               cli_design.circuit_hash));
+        && cp_expect_add_input(e, name, cli_design->plan_hash)
+        && cp_expect_add_input(e, cli_design->plan.circuit,
+                               cli_design->circuit_hash));
     for (size_t i = 0U; i < d->part_count && good; ++i) {
         good = cp_expect_add_input(e, d->parts[i].id, d->parts[i].record_hash);
     }
@@ -189,12 +191,12 @@ static bool design_expectation(CpCheck *c, const Arguments *a,
     if (!take_findings(c, a, context)) {
         return false;
     }
-    if (cp_schem_design(&request, &cli_design) != CP_STATUS_OK) {
-        c->error = cli_design.error.error;
+    if (cp_schem_design(&request, cli_design) != CP_STATUS_OK) {
+        c->error = cli_design->error.error;
         return refuse(c, CP_STATUS_INTERNAL, "design_failed",
                       "The design cannot be made.");
     }
-    if (!cp_schem_expect(&cli_design.design, &c->expected)
+    if (!cp_schem_expect(&cli_design->design, &c->expected)
         || (a->findings != NULL
             && (!cp_snap_take_findings(&c->expected, &c->sides[0].snapshot)
                 || !cp_expect_add_input(&c->expectation, "findings",
@@ -312,27 +314,27 @@ static bool write_expectation_report(const CpCheck *c, const Arguments *a,
 
 static int run_expectation(const Arguments *a, CpContext *context, FILE *out)
 {
-    cp_error_clear(&cli_check.error);
-    cp_expect_reset(&cli_check.expectation);
-    if (!make_expectation(&cli_check, a, context)) {
-        (void)refuse(&cli_check, CP_STATUS_INTERNAL, "internal",
+    cp_error_clear(&cli_check->error);
+    cp_expect_reset(&cli_check->expectation);
+    if (!make_expectation(cli_check, a, context)) {
+        (void)refuse(cli_check, CP_STATUS_INTERNAL, "internal",
                      "The expectation cannot be made.");
     }
-    return write_expectation_report(&cli_check, a, out)
-        ? (int)cli_check.error.status : (int)CP_STATUS_INTERNAL;
+    return write_expectation_report(cli_check, a, out)
+        ? (int)cli_check->error.status : (int)CP_STATUS_INTERNAL;
 }
 
 static int usage_error(const Arguments *a, FILE *out)
 {
-    cp_error_set(&cli_check.error, CP_STATUS_INPUT, "invalid_input", "usage",
+    cp_error_set(&cli_check->error, CP_STATUS_INPUT, "invalid_input", "usage",
                  a->problem, usages[a->command]);
     if (a->command == COMMAND_EXPECTATION) {
-        return write_expectation_report(&cli_check, a, out)
+        return write_expectation_report(cli_check, a, out)
             ? (int)CP_STATUS_INPUT : (int)CP_STATUS_INTERNAL;
     }
-    cli_check.mode = a->command == COMMAND_UPGRADE ? CP_CHECK_UPGRADE
-                                                   : CP_CHECK_DESIGN;
-    (void)cp_copy(cli_check.summary, sizeof cli_check.summary, a->problem);
+    cli_check->mode = a->command == COMMAND_UPGRADE ? CP_CHECK_UPGRADE
+                                                    : CP_CHECK_DESIGN;
+    (void)cp_copy(cli_check->summary, sizeof cli_check->summary, a->problem);
     return write_check(out, CP_STATUS_INPUT);
 }
 
@@ -377,5 +379,5 @@ int cp_check_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     const CpCheckRequest request = {
         upgrade ? CP_CHECK_UPGRADE : CP_CHECK_DESIGN, a.input, a.target,
         upgrade ? a.evidence : a.expect, NULL};
-    return write_check(out, cp_check_run(&request, context, &cli_check));
+    return write_check(out, cp_check_run(&request, context, cli_check));
 }
