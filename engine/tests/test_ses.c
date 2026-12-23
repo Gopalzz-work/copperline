@@ -31,7 +31,7 @@ static CpSesItem items[ITEM_CAP];
 static uint32_t order[ITEM_CAP];
 static uint32_t open_nets[SES_CAP];
 static uint32_t links[ITEM_CAP];
-static CpSession session;
+static CpRouterSession session;
 static CpSesResult result;
 static CpError error;
 static const CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP};
@@ -46,7 +46,7 @@ static void check(bool ok, const char *label)
 
 static void reset(void)
 {
-    const CpSession empty = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
+    const CpRouterSession empty = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
                              components, SES_CAP, 0U, 0U};
     session = empty;
     cp_error_clear(&error);

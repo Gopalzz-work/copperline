@@ -39,6 +39,14 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_C_COMPILER=clang
 run_logged cmake --build "$build"
 
+# A program can include each header, so all headers together must compile. Two
+# types with one name fail here.
+for header in engine/src/*.h; do
+  printf '#include "%s"\n' "${header##*/}"
+done > "$out/headers.c"
+run_logged clang -std=c11 -Wall -Wextra -Werror -fsyntax-only \
+  -I engine/include -I engine/src -I "$build/generated" "$out/headers.c"
+
 sources=(
   engine/src/main.c
   engine/src/inspect.c

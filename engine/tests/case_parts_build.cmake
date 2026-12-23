@@ -1,5 +1,5 @@
 # Add a part to an existing build with new files only. The next build has its
-# command, tests and fuzz mode. The local preset leaves out all board tests.
+# command, tests and fuzz mode. The local preset leaves out all board parts.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/parts_sample.cmake")
