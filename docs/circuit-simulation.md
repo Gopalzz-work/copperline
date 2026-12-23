@@ -163,8 +163,7 @@ A model file is in the directory of the bench or below it. `hash` is its reviewe
 - Permitted: `.subckt`, `.ends`, `.model`, `.param` and `.func`. An element is permitted only in a subcircuit. The elements A, N, O, P, U and Y are refused.
 - Refused: `.include`, `.lib`, `.control`, `.end`, `.global`, `.if`, `.params` and each other statement. Also a subcircuit in a subcircuit, the functions `POLY`, `TABLE`, `LAPLACE` and `VSWITCH`, each random function and the word `limit`, which gives a random value in ngspice, and a name that ends in `file`.
 - The characters `"`, `\`, `$`, `#`, `@`, `[`, `]` and the backtick are refused outside a comment.
-- All model files of a bench have one name space. The case of a name has no effect. A second `.param` or `.func` with the same name is refused with `repeated_model`, also in another file, because ngspice silently uses the last one for all lines. The same is true for two models, parameters or functions with one name in a subcircuit. A name in a subcircuit can hide a global one.
-- A resistor, capacitor or inductor without a value is refused. ngspice ignores it.
+- All model files of a bench have one name space. The case of a name has no effect. A second `.param` or `.func` with the same name is refused with `repeated_model`, also in another file, because ngspice silently uses the last one for all lines. The same is true for two models, parameters or functions with one name in a subcircuit. A name in a subcircuit can hide a global one, with the limits below.
 - ngspice silently uses 1 mohm for a resistor of 0 ohm in a model.
 - `level` is only one of the plain numbers of this table. Another number, an expression or a form such as `1.0` is `unsupported_model`.
 
@@ -177,6 +176,53 @@ A model file is in the directory of the bench or below it. `hash` is its reviewe
 | Each other type | 1 |
 
 The models BSIM3, BSIM4 and BSIMSOI are not in the table: ngspice 42 writes files such as `b3v33check.log` in the working directory for them, or it can write them. With the levels of the table, each type was run with ngspice 42 and wrote no file there, also with an unknown `version`. Copperline does not change the working directory of ngspice, so these files could overwrite a file of the project.
+
+### Texts that ngspice changes silently
+
+ngspice 42 ends with 0 and prints nothing for each text of these tables, but it uses another value or drops a part. Copperline refuses them with `malformed_model`, or with `repeated_model` for two meanings of one name. The message has the line and the defect.
+
+| Numbers | ngspice uses |
+| --- | --- |
+| `1k5`, `1_000`, `1.5.3k`, `1k+500`, `rs=5,00`, `1k 5` | 1000, 1, 1.5, 1000, 5, and 5 |
+| `0x10`, `1e` | 0, or a hexadecimal number in braces, and 1 |
+
+A value is one number, one name of a parameter, or an expression in braces or quotation marks. A number has digits, an optional exponent, and then only letters. The letters are the scale factor and a unit, so `10uF`, `1kohm`, `4.7K` and `2.5V` are permitted. **`M` is always milli and `MEG` is mega. `F` is femto and `A` is atto, also in `1F` and `1A`. `mil` is 25.4 µm.** This is the documented reading of ngspice, so Copperline does not refuse it. A parameter and a value in a call can also have an expression without braces and spaces, such as `g=2*3`.
+
+| Expressions | Defect of ngspice |
+| --- | --- |
+| `2*-a`, `a>0 ? -b : 5`, `2*-3**2`, `!a^2` | The sign goes to another part. Write `2*(-a)`. |
+| `a ? b ? 1 : 2 : 3` | The result is wrong. Write `a ? (b ? 1 : 2) : 3`. |
+| `max(1,5,3)`, `sqrt 4`, `exp+3`, `(2,3)` | A part is dropped |
+| `1mil` in an expression | It is 1 milli |
+| `f(a==b)`, and `==` or `!=` in `.func` | The function gets another text or value |
+| `k==3`, `k>3`, `floor(k)` in a source, for a parameter `k` | ngspice rounds `k`. Compare it in `.param`. |
+| `1<v(a)<3` in a source | `<` and `==` have one precedence |
+
+The rules for a sign, `? :` and `1mil` are only for the values before the simulation, not for an expression with `v()`, `i()`, `time`, `temper` or `hertz`. `x**y` and `x^y` use the absolute value of `x`, as the manual states. In a source, `pow(x,y)` also does.
+
+| Elements and models | ngspice |
+| --- | --- |
+| R, C, L, I or K without a value, or R, C or L with two | Uses 0 or one of them, or removes the element |
+| `dc 5 dc 6`, two functions of time, a wrong number of values, or an odd list for `pwl` | Uses a part of them |
+| A parameter two times, also with two names such as `vto` and `vt0` | Uses the last one |
+| `C1 a b {v(a)}` | Reads a charge. Write `c=` or `q=`. |
+| `temp`, `tc`, `ic` or a model for R, C or L with an expression of the simulation | Ignores it. `m`, `tc1` and `tc2` are permitted. |
+| `.model d1 d(rs)`, `d(rs=5 00)`, or `m` in a model that is not a diode | Ignores it |
+| Commas, brackets or a text after `)` in a `vdmos` model, or `pchan` in one of its values | Drops them, never ends, or changes the type |
+| A fourth node for a transistor with a `vdmos` model that is not its source | Ignores it |
+
+| Names | ngspice |
+| --- | --- |
+| `g.x`, `+g`, `.g` or `1g` as a parameter or a function | Assigns `g`. A name has only letters, digits and `_`, and it does not start with a digit. |
+| A function `max`, `abs`, `v`, `i`, `u`, or another one that ngspice has | Replaces its own function in all files |
+| A parameter `time`, `temper`, `hertz`, `e`, `dc`, `ac`, `off`, or `pi` with another value | Uses its own value, or changes an element |
+| A parameter with the name of a function, a model or a subcircuit | Replaces the name of the model in an element |
+| A parameter of a subcircuit that hides a global one, if the subcircuit calls another one or a global function uses the name | Changes the global parameter there |
+| A default value of `.subckt` that has the name of a `.param` in it | Uses the inner parameter |
+
+A call must have the number of nodes of its `.subckt`, and only parameters that this line has. This is also checked if the subcircuit is later in the file or in a later file. An argument such as `k={j}` is refused if the called subcircuit has its own `j` and the call has no `j={j}`, because ngspice uses the inner `j`. ngspice reports a name that no file defines, and the run has no result.
+
+Copperline does not check that the times of `pwl` increase, or that a value is reasonable.
 
 ## Runs and evidence
 
@@ -232,7 +278,9 @@ The margin of a violation is always negative, also if the value rounds to the li
 
 The result file decides first, and the log can only refuse a result. ngspice 42 can end with 0 and write a plausible value after each method of its solver failed. A log with `source stepping failed`, `timestep too small` or a similar text always gives `not_converged`. A failed gmin stepping alone does not, because a later method can find the result.
 
-ngspice 42 also ends with 0 after it dropped or replaced a part of a model. A log with a text such as `- ignored`, `set to`, `limited to`, `reset to` or `not supported` always gives `unsupported`, and `detail` has the line. The usual fix is to remove a parameter that ngspice does not have from the model. A voltage source without a value is an ammeter, and its line does not refuse the result.
+ngspice 42 also ends with 0 after it dropped or replaced a part of a model. A log with a text such as `- ignored`, `set to`, `limited to`, `reset to` or `not supported` always gives `unsupported`, and `detail` has the line. The usual fix is to remove a parameter that ngspice does not have from the model. A voltage source without a value is an ammeter, and its line does not refuse the result. The rows of the table `Initial Transient Solution` are not messages, because a node can have a name such as `removed`. A message between the rows is found.
+
+`detail` has `(path)` in place of an absolute path. The rest of the line stays, also with a `/` such as in `w/l`.
 
 Copperline must read the complete log. A run without a log, or with a log of more than 256 KiB, has no result.
 
@@ -252,7 +300,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | The bench file | 256 KiB |
 | One model file, all models | 256 KiB and 1 MiB |
 | Points of one analysis | 100,000 |
-| Parameters and functions of all models | 4,096 |
+| Parameters and functions of all models, with the models, the calls and the arguments in their subcircuits | 4,096 |
 | Time for all runs | 10 minutes. The last run gets only the rest of this time. |
 | Result file, log | 32 MiB and 256 KiB |
 | A resistor in `vary` | About 9.2 Mohm |
@@ -270,10 +318,10 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | Test | Evidence |
 | --- | --- |
 | `unit_sim_result` | The corners, the comparison with the limits and the report |
-| `unit_spice_data` | The filter of the models, the result file and the measurements |
+| `unit_spice_data` | The filter of the models with the texts that ngspice changes silently, the result file and the measurements |
 | `unit_spice_bench` | The bench, the times of the steps, the binding of the pins and the input of ngspice |
 | `installed_simulate_circuit` | The command with recorded answers: each value, a violation, each failure of the program, each refused input |
-| `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
+| `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, forms of the models of manufacturers, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
 | `fuzz_replay` | The modes `circuit-bench`, `spice-model` and `spice-raw` |
 
 `COPPERLINE_REAL_NGSPICE_TESTS` is `AUTO`, `ON` or `OFF`. The test needs ngspice 42 and the tested KiCad. With `ON`, a missing program or another version stops the configuration. With `AUTO`, the configuration states it and leaves the test out. The production job uses `ON`. The hand calculation is in [the fixture](../fixtures/simulation/README.md).
