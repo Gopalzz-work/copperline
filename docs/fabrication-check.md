@@ -111,7 +111,7 @@ A profile has the limits of one process of one fabricator. `profiles/fab-jlcpcb.
 
 Copperline uses only the profile that you give. A limit without a value is NOT CHECKED for that field, and the other fields stay checked. A profile without an entry for the layers and copper of the board judges no limit.
 
-The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper.
+The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper. The page has no tolerance for holes without plating, so `npth_hole_tolerance` is NOT CHECKED for a board that has them.
 
 The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. The maintainer has not decided this choice yet.
 
@@ -134,7 +134,7 @@ A distance between two objects and the ring of a hole can only have `min` and `r
 | --- | --- |
 | `board_length`, `board_width` | The longer and the shorter side of the outline |
 | `board_thickness` | The thickness in the job file |
-| `track_width` | Width of each track and arc. The thin lines and arcs that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. At a filled polygon that crosses itself, a side can be outside of the area. Such a side is thin copper and is measured. |
+| `track_width` | Width of each track and arc. The thin lines and arcs that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. At a filled polygon that crosses itself, a side can be outside of the area. Such a side is thin copper and is measured. A filled circle is measured with its diameter. |
 | `clearance` | Distance between copper of different nets on one layer |
 | `hole_size`, `npth_hole_size` | Diameter of a hole with and without plating |
 | `slot_width`, `npth_slot_width` | Width of a slot with and without plating |
@@ -144,7 +144,7 @@ A distance between two objects and the ring of a hole can only have `min` and `r
 | `hole_clearance`, `via_hole_clearance`, `npth_hole_clearance` | Distance from the hole edge to copper of another net |
 | `inner_hole_clearance`, `inner_via_hole_clearance` | The same distance on inner layers |
 | `edge_clearance` | Distance from copper to the board edge |
-| `silk_line_width`, `silk_clearance` | Width of a legend line, and its distance to a mask opening |
+| `silk_line_width`, `silk_clearance` | Width of a legend line or diameter of a filled circle, and its distance to a mask opening |
 | `plated_hole_tolerance`, `npth_hole_tolerance` | See below |
 | `hole_position_tolerance` | Largest position error of a hole (`max`) |
 

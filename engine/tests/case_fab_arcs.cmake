@@ -149,4 +149,51 @@ foreach(change "arc|chord|near|pass" "arc|chord|far|fail" "bow|left|other|fail" 
   cp_fab_check(3 "${change}" "${p}" --board "${board}")
   cp_fab_expect_state("${report}" "track_width" "${state}" "${change}")
 endforeach()
+
+# KiCad writes a filled circle as two half arcs. Their width is half of the
+# diameter of the circle. A ring and a half arc have only the width of their line.
+# The profile here has a limit for the legend and not only advice.
+file(COPY_FILE "${fab_jlcpcb}" "${base}/profile.json")
+cp_fab_change("${base}/profile.json" "\"id\": \"silk_line_width\",\n      \"recommended\"" "\"id\": \"silk_line_width\",\n      \"min\"")
+function(cp_fab_halves out width radius)
+  math(EXPR right "32000000 + ${radius}")
+  math(EXPR left "32000000 - ${radius}")
+  set(${out}_first "%ADD90C,${width}*%\nD90*\nX${right}Y-38000000D02*\nG75*\nG02*\nX${left}Y-38000000I-${radius}J0D01*\nG01*\n" PARENT_SCOPE)
+  set(${out}_second "X${left}Y-38000000D02*\nG75*\nG02*\nX${right}Y-38000000I${radius}J0D01*\nG01*\n" PARENT_SCOPE)
+  set(${out}_again "X${left}Y-38000000D02*\nG75*\nG03*\nX${right}Y-38000000I${radius}J0D01*\nG01*\n" PARENT_SCOPE)
+  set(${out}_large "X${left}Y-38000000D02*\nG75*\nG02*\nX${right}Y-38000000I${radius}J400000D01*\nG01*\n" PARENT_SCOPE)
+  math(EXPR top "38000000 - ${radius}")
+  set(${out}_quarter "X32000000Y-${top}D02*\nG75*\nG02*\nX${right}Y-38000000I0J-${radius}D01*\nG01*\n" PARENT_SCOPE)
+  set(${out}_oval "X${left}Y-38000000D02*\nX${right}Y-38000000D01*\n" PARENT_SCOPE)
+endfunction()
+foreach(change "track_width|B_Cu.gbl|0.090000|45000|second|0.18" "track_width|B_Cu.gbl|0.045000|22500|second|0.09|0.1"
+    "track_width|B_Cu.gbl|0.090000|45100|second|0.09|0.1" "track_width|B_Cu.gbl|0.090000|45000||0.09|0.1"
+    "track_width|B_Cu.gbl|0.090000|45000|again|0.09|0.1" "track_width|B_Cu.gbl|0.090000|45000|oval|0.09|0.1"
+    "track_width|B_Cu.gbl|0.090000|45000|large|0.09|0.1" "track_width|B_Cu.gbl|0.090000|45000|quarter|0.09|0.1"
+    "silk_line_width|F_Silkscreen.gto|0.100000|50000|second|0.2"
+    "silk_line_width|F_Silkscreen.gto|0.070000|35000|second|0.14|0.15"
+    "silk_line_width|F_Silkscreen.gto|0.100000|400000|second|0.1|0.15")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 check)
+  list(GET change 1 name)
+  list(GET change 2 width)
+  list(GET change 3 radius)
+  list(GET change 4 other)
+  list(GET change 5 measured)
+  list(LENGTH change length)
+  cp_fab_halves(halves "${width}" "${radius}")
+  cp_fab_arcs()
+  cp_fab_draw("${p}/fab-arcs-${name}" "${halves_first}${halves_${other}}")
+  cp_fab_run(3 "circle ${change}" check package "${p}" --board "${board}" --profile "${base}/profile.json")
+  if(length EQUAL 7)
+    list(GET change 6 limit)
+    cp_fab_expect_failure("${report}" "${check}" "below_limit" "" "fab-arcs-${name}" "circle ${change}")
+    cp_fab_expect_text("${report}" "\"measured\":${measured},\"limit\":${limit}" "circle ${change}")
+  else()
+    cp_fab_expect_state("${report}" "${check}" "pass" "circle ${change}")
+    if(NOT "${report}" MATCHES "\"check\":\"${check}\",\"state\":\"pass\",\"examined\":[0-9]+,\"failed\":0,\"least\":${measured},")
+      message(FATAL_ERROR "circle ${change}: the least width is not ${measured}: ${report}")
+    endif()
+  endif()
+endforeach()
 message(STATUS "PASS installed_fab_arcs")

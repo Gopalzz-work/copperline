@@ -381,6 +381,8 @@ void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count);
 void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure);
 /* Mark in matched the lines of a layer that are only the sides of an area. */
 void cp_fab_find_edges(CpFabWork *work, const CpFabLayer *layer);
+/* The width of a line or an arc, or the diameter of a filled circle. */
+int32_t cp_fab_line_width(const CpFabWork *work, const CpFabLayer *layer, size_t index);
 /* The largest distance that a check must look at. */
 int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId last);
 const char *cp_fab_net_name(const CpFabWork *work, uint32_t object);

@@ -10,7 +10,9 @@ enum {
     /* The measured points of a line in an area. */
     EDGE_PARTS = 32,
     /* KiCad draws an arc of an area again when it changes the area. */
-    EDGE_STEP_NM = 6000
+    EDGE_STEP_NM = 6000,
+    /* The coordinates and the middle of an arc in a file are rounded. */
+    CIRCLE_STEP_NM = 10
 };
 
 void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count)
@@ -263,6 +265,46 @@ void cp_fab_find_edges(CpFabWork *work, const CpFabLayer *layer)
     }
 }
 
+/* The two objects are the two halves of one circle without a hole. */
+static bool is_disc(const CpGerberStore *store, const CpGerberObject *left, const CpGerberObject *right)
+{
+    const CpGerberObject *halves[2] = {left, right};
+    double side[2] = {0.0, 0.0};
+    double x = ((double)left->a.x + (double)left->b.x) / 2.0;
+    double y = ((double)left->a.y + (double)left->b.y) / 2.0;
+    double across = (double)left->b.x - (double)left->a.x;
+    double down = (double)left->b.y - (double)left->a.y;
+    double radius = hypot(across, down) / 2.0;
+    bool disc = (bool)(left->kind == CP_GERBER_ARC && right->kind == CP_GERBER_ARC
+                       && same_point(left->a, right->b) && same_point(left->b, right->a)
+                       && left->width == right->width && left->net == right->net
+                       && left->shapes == 1U && right->shapes == 1U
+                       && radius <= (double)left->width / 2.0 + (double)CIRCLE_STEP_NM);
+    for (size_t i = 0U; i < 2U && disc; ++i) {
+        const CpGerberShape *shape = &store->shapes[halves[i]->shape];
+        for (uint32_t k = 0U; k < shape->count && disc; ++k) {
+            CpGerberPoint at = store->points[shape->first + k];
+            double dx = (double)at.x - x;
+            double dy = (double)at.y - y;
+            double off = across * dy - down * dx;
+            disc = (bool)(fabs(hypot(dx, dy) - radius) <= (double)CIRCLE_STEP_NM);
+            side[i] = fabs(off) > fabs(side[i]) ? off : side[i];
+        }
+    }
+    return (bool)(disc && ((side[0] < 0.0 && side[1] > 0.0) || (side[0] > 0.0 && side[1] < 0.0)));
+}
+
+/* KiCad writes a filled circle as two arcs. Their width is half of its diameter. */
+int32_t cp_fab_line_width(const CpFabWork *work, const CpFabLayer *layer, size_t index)
+{
+    const CpGerberObject *object = &work->store.objects[index];
+    bool disc = (bool)((index + 1U < layer->end && is_disc(&work->store, object, object + 1))
+                       || (index > layer->first && is_disc(&work->store, object - 1, object)));
+    double length = hypot((double)object->b.x - (double)object->a.x,
+                          (double)object->b.y - (double)object->a.y);
+    return disc ? cp_fab_nm((double)object->width + length) : object->width;
+}
+
 static void copper_sizes(CpFabWork *work, const CpFabLayer *layer)
 {
     cp_fab_find_edges(work, layer);
@@ -277,8 +319,8 @@ static void copper_sizes(CpFabWork *work, const CpFabLayer *layer)
                           && object->function == CP_GERBER_FUNCTION_VIA_PAD);
         bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);
         if (pad || (line && !work->matched[i])) {
-            CpFabMeasure measure = {pad ? CP_FAB_VIA_DIAMETER : CP_FAB_TRACK_WIDTH, object->width,
-                                    object->a, cp_fab_net_name(work, (uint32_t)i),
+            CpFabMeasure measure = {pad ? CP_FAB_VIA_DIAMETER : CP_FAB_TRACK_WIDTH,
+                                    pad ? object->width : cp_fab_line_width(work, layer, i), object->a, cp_fab_net_name(work, (uint32_t)i),
                                     work->files.files[layer->file].name};
             cp_fab_count(work, measure.check, 1U);
             cp_fab_judge(work, &measure);

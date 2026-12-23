@@ -401,7 +401,8 @@ static void legend_lines(CpFabWork *work, const CpFabLayer *silk)
         const CpGerberObject *object = &work->store.objects[i];
         bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);
         if (line && !work->matched[i]) {
-            CpFabMeasure measure = {CP_FAB_SILK_LINE_WIDTH, object->width, object->a, "line",
+            CpFabMeasure measure = {CP_FAB_SILK_LINE_WIDTH, cp_fab_line_width(work, silk, i),
+                                    object->a, "line",
                                     work->files.files[silk->file].name};
             cp_fab_count(work, CP_FAB_SILK_LINE_WIDTH, 1U);
             cp_fab_judge(work, &measure);

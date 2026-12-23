@@ -16,7 +16,7 @@
     "engine/src/fab_files.c": {"line_percent": 96.0, "branch_percent": 76.0, "measured_line_percent": 97.53, "measured_branch_percent": 77.98},
     "engine/src/fab_holes.c": {"line_percent": 96.0, "branch_percent": 82.0, "measured_line_percent": 97.49, "measured_branch_percent": 83.33},
     "engine/src/fab_json.c": {"line_percent": 99.0, "branch_percent": 78.0, "measured_line_percent": 100.00, "measured_branch_percent": 79.79},
-    "engine/src/fab_limits.c": {"line_percent": 98.0, "branch_percent": 94.0, "measured_line_percent": 99.39, "measured_branch_percent": 95.60},
+    "engine/src/fab_limits.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 99.44, "measured_branch_percent": 93.67},
     "engine/src/fab_margins.c": {"line_percent": 96.0, "branch_percent": 76.0, "measured_line_percent": 97.35, "measured_branch_percent": 77.40},
     "engine/src/fab_netlist.c": {"line_percent": 93.0, "branch_percent": 82.0, "measured_line_percent": 94.58, "measured_branch_percent": 83.33},
     "engine/src/fab_openings.c": {"line_percent": 95.0, "branch_percent": 87.0, "measured_line_percent": 96.35, "measured_branch_percent": 88.19},

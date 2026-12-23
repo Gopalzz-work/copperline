@@ -345,7 +345,7 @@
       "minus": 0.08,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Finished size of a plated hole: +0.13 mm and -0.08 mm"
+      "evidence": "Through-holes: +0.13 / -0.08"
     },
     {
       "id": "hole_position_tolerance",
