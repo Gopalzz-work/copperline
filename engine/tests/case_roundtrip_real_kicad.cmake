@@ -17,7 +17,7 @@ function(cp_run_real workdir out_var err_var res_var)
     "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}"
     "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000"
     "${CLI}" ${ARGN})
   set(${out_var} "${out}" PARENT_SCOPE)
   set(${err_var} "${err}" PARENT_SCOPE)
@@ -31,7 +31,7 @@ function(cp_kicad_workdir workdir out_var err_var res_var)
     "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}"
     "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000"
     "${REAL_KICAD_CLI}" ${ARGN})
   set(${out_var} "${out}" PARENT_SCOPE)
   set(${err_var} "${err}" PARENT_SCOPE)

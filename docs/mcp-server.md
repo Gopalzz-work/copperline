@@ -216,7 +216,7 @@ The limits of each operation also apply. See the reference page of each command.
 
 ## Cancellation
 
-One operation runs at a time. While it runs, the server reads its input at each file open, at each file read, at each eighth symbol of a library search, during the comparison with a reviewed statement and about each 2 ms while it waits for `kicad-cli`. At these points it answers `ping`, sends errors and stops the operation after:
+One operation runs at a time. While it runs, the server reads its input at each file open, at each file read, at each eighth symbol of a library search, during the comparison with a reviewed statement and about each 2 ms while it waits for `kicad-cli`. It does not read its input while it stops `kicad-cli`, which can take about 6 seconds on a machine that stalls. At these points it answers `ping`, sends errors and stops the operation after:
 
 - `notifications/cancelled` with the ID of the call. There is no answer to a cancelled call.
 - the time limit. The answer has the reason `operation_time_limit`.
@@ -227,7 +227,7 @@ The server cannot stop between these points. A short calculation on data that it
 
 ## Signals
 
-On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. The exception is `simulate variation` after its first simulation: see [variation study](variation-study.md#cancel). If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This takes at most about one second, with two exceptions:
+On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. The exception is `simulate variation` after its first simulation: see [variation study](variation-study.md#cancel). If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
 
 - A process that waits in the kernel, for example for a disk or a network file system, does not end before that wait ends. The command then ends without it, and `kicad-cli` can stay for a longer time.
 - While the server writes an answer to a client that does not read, a signal can wait until that write ends. The limit is 60 seconds.

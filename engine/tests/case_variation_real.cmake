@@ -17,7 +17,7 @@ file(COPY "${FIXTURES}/schematic-check/project" DESTINATION "${base}")
 set(launcher "")
 set(program_env "PATH=${base}/empty" "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS=60000" "HOME=${base}/home"
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000" "HOME=${base}/home"
   "COPPERLINE_NGSPICE=${REAL_NGSPICE}" "COPPERLINE_SIM_TIMEOUT_MS=30000")
 
 # The gain of the amplifier in the model is 100000, so the output is 25 uV below

@@ -31,6 +31,7 @@ enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
        POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
        POSIX_SETTLE_GROUP_MAX = 2500, POSIX_SETTLE_WORK_MAX = 1048576,
+       POSIX_SETTLE_GROUP_MS = 5000,
        POSIX_FEED_MAX = 256, POSIX_COMPARE_MAX = 4096 };
 
 /* Linux gives a child its input in sealed memory. Each other system uses a
@@ -2492,7 +2493,8 @@ static GroupState group_state(pid_t pgid, const char *proc_root,
 #endif
 }
 
-static bool wait_budget_exhausted(uint64_t start, bool have_clock)
+static bool wait_budget_exhausted(uint64_t start, bool have_clock,
+                                  unsigned limit_ms)
 {
     if (!have_clock) {
         return false;
@@ -2501,7 +2503,7 @@ static bool wait_budget_exhausted(uint64_t start, bool have_clock)
     if (!cp_platform_clock_ms(&now) || now < start) {
         return true;
     }
-    return (bool)(now - start >= (uint64_t)POSIX_GROUP_RETRY_MS);
+    return (bool)(now - start >= (uint64_t)limit_ms);
 }
 
 static bool wait_group_empty_with(pid_t pid, const char *proc_root,
@@ -2516,7 +2518,8 @@ static bool wait_group_empty_with(pid_t pid, const char *proc_root,
         if (kill(-pid, 0) != 0 && errno == ESRCH) {
             return true;
         }
-        if (*work == 0U || wait_budget_exhausted(start, have_clock)) {
+        if (*work == 0U || wait_budget_exhausted(start, have_clock,
+                                                 POSIX_GROUP_RETRY_MS)) {
             return false;
         }
         if (group_state(pid, proc_root, scan_cap, work) == CP_GROUP_EMPTY) {
@@ -2527,7 +2530,8 @@ static bool wait_group_empty_with(pid_t pid, const char *proc_root,
     if (kill(-pid, 0) != 0 && errno == ESRCH) {
         return true;
     }
-    if (*work == 0U || wait_budget_exhausted(start, have_clock)) {
+    if (*work == 0U || wait_budget_exhausted(start, have_clock,
+                                                 POSIX_GROUP_RETRY_MS)) {
         return false;
     }
     return (bool)(group_state(pid, proc_root, scan_cap, work)
@@ -2615,8 +2619,12 @@ static bool settle_group(pid_t pid, int *status)
     unsigned unknown = 0U;
     int ended = 0;
     GroupState group = CP_GROUP_LIVE;
+    uint64_t start = 0U;
+    const bool have_clock = cp_platform_clock_ms(&start);
     for (unsigned i = 0U; i < POSIX_SETTLE_GROUP_MAX && group != CP_GROUP_EMPTY
-                          && unknown < POSIX_UNKNOWN_MAX; ++i) {
+                          && unknown < POSIX_UNKNOWN_MAX
+                          && !wait_budget_exhausted(start, have_clock,
+                                                    POSIX_SETTLE_GROUP_MS); ++i) {
         ended = ended == 1 ? 1 : child_ended(pid);
         if (ended < 0) {
             return false;

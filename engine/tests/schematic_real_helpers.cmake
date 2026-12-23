@@ -42,7 +42,7 @@ function(copperline label status)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "ProgramFiles=${base}/empty"
     "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-    "COPPERLINE_KICAD_TIMEOUT_MS=60000" "${CLI}" ${ARGN})
+    "COPPERLINE_KICAD_TIMEOUT_MS=25000" "${CLI}" ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
   cp_assert_empty_stderr("${err}" "${label}")
   set(out "${out}" PARENT_SCOPE)

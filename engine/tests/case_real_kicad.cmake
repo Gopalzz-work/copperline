@@ -22,7 +22,7 @@ cp_run("${base}/cwd" out err res
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}"
   "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000"
   "${CLI}" inspect "${base}/project" --part R1)
 cp_assert_eq("${res}" "0" "real KiCad inspect exit (${err})")
 if(NOT "${err}" STREQUAL "")
@@ -77,7 +77,7 @@ cp_run("${base}/cwd" out_net err_net res_net
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}"
   "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+  "COPPERLINE_KICAD_TIMEOUT_MS=25000"
   "${CLI}" inspect "${base}/project" --net VCC)
 cp_assert_eq("${res_net}" "0" "real KiCad net inspect exit (${err_net})")
 cp_json_assert_eq("${out_net}" "net" "net kind" "selection" "kind")

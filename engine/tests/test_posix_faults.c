@@ -4680,18 +4680,34 @@ static int run_transaction_files_test(void)
 }
 
 /* A program that is stopped at its time limit gives a timeout, also if the
- * machine needs about two seconds to end it. */
+ * machine needs about two seconds to end it. The wait has a limit. */
 static int run_late_end_test(void)
 {
+    static const struct {
+        unsigned checks;
+        CpSpawnResult result;
+    } cases[] = {{100U, CP_SPAWN_TIMEOUT}, {1000U, CP_SPAWN_TIMEOUT},
+                 {1000000U, CP_SPAWN_FAILED}};
     const char *const argv[] = {"/bin/sh", "-c", "sleep 30", NULL};
-    char text[16] = {0};
-    size_t length = 0U;
-    int code = 0;
-    cp_test_delay_end(1000U);
-    const CpSpawnResult result = cp_platform_spawn_capture(argv, 100U, NULL,
-        NULL, text, sizeof text, &length, &code);
-    cp_test_delay_end(0U);
-    return check_bool(result == CP_SPAWN_TIMEOUT, "late end", "timeout");
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char text[16] = {0};
+        size_t length = 0U;
+        int code = 0;
+        uint64_t start = 0U;
+        uint64_t end = 0U;
+        failures += check_bool(cp_platform_clock_ms(&start), "late end", "start");
+        cp_test_delay_end(cases[i].checks);
+        const CpSpawnResult result = cp_platform_spawn_capture(argv, 100U, NULL,
+            NULL, text, sizeof text, &length, &code);
+        cp_test_delay_end(0U);
+        failures += check_bool(result == cases[i].result, "late end", "result");
+        failures += check_bool(cp_platform_clock_ms(&end)
+            && end - start < 15000U, "late end", "time");
+    }
+    /* The last program ended, but nobody reaped it. */
+    failures += check_bool(waitpid(-1, NULL, 0) > 0, "late end", "reap");
+    return failures;
 }
 
 int main(int argc, char **argv)
