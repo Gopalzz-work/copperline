@@ -140,7 +140,7 @@ static void check_repeat(const char *label, const CpBoardIndex *index, size_t ru
 
 /* ---- All obligations of a circuit -------------------------------------- */
 
-static char golden[LINES_CAP * 2];
+static char golden[LINES_CAP * 4];
 static bool print_lists = false;
 
 /* Read the complete lists of the obligations. */
@@ -542,6 +542,14 @@ static void test_large_nets(void)
         ADD_LARGE("C%u|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
     }
     check_time("many pads on one net", 200U);
+    large_used = 0U;
+    ADD_LARGE("U1|Package_BGA:BGA|DRV|s1|0|0|0\n.1|GND|power_in|GND\n.2|HO|output|G\n.3|N|input|A\n");
+    for (unsigned i = 1U; i <= 12000U; ++i) {
+        ADD_LARGE(".A%u|VS|power_in|VRAW\n.B%u|L|power_in|LINE\n", i, i);
+    }
+    ADD_LARGE("Q1|Package_TO:TO-252|NMOS|s1|0|0|0\n.1|G|input|G\n.2|D|passive|+48V\n.3|S|passive|VRAW\n");
+    ADD_LARGE("C1|Capacitor_SMD:C|1n|s1|0|0|0\n.1||passive|VRAW\n.2||passive|GND\n");
+    check_time("many pins with a return or mains name", 1U);
 }
 
 /* Too many matches or obligations give an error, never a partial success. */
@@ -981,7 +989,7 @@ static void test_high_names(void)
         {"BSTB", "VS", true}, {"BSTC", "VS", true}, {"BOOT", "VS", true}, {"BOOST", "TS", true},
         {"VBST", "VS", true}, {"VBOOT", "VS", true}, {"CBOOT", "VS", true}, {"V_{B}", "V_{S}", true},
         {"SEL", "SW", true}, {"SEL", "VS", false}, {"SEL", "TS", false}, {"HGATE", "VS", false},
-        {"HO", "OUT", false}, {"HO", "VSENSE", false}
+        {"HO", "OUT", true}, {"VBOOT", "BRIDGE", true}, {"SEL", "OUT", false}, {"HO", "VSENSE", false}
     };
     static char source[LINES_CAP];
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {

@@ -438,7 +438,8 @@ static bool find_mains(const CpRcCircuit *c, Barrier *b)
             others++;
         }
     }
-    certain = (bool)(certain || (line && output));
+    /* A bridge rectifier can have the same pins. */
+    certain = (bool)(certain || (line && output && !cp_rc_reference_has(c, b->part, " BR DB ")));
     return (bool)((named || certain) && mains >= 2U && others > 0U);
 }
 

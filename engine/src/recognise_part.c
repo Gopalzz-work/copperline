@@ -188,20 +188,9 @@ static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *star
 
 const char cp_rc_high_returns[] = " VS~ HS~ SH~ TS~ VSA VSB VSC HSA HSB HSC ";
 
-/* A controller of a load switch or of an ideal diode can have "GATE" or "HGATE",
- * and "VS" is its supply then. */
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
 {
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    char name[CP_NAME_CAP];
-    bool high = false;
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        cp_rc_pad_function(c, pad, name);
-        high = (bool)(high || cp_rc_name_has(name, " HO~ HOA HOB HOC AHO BHO HIDRV~ HDRV~ TG~ UGATE~"
-                                                   " VB~ HB~ AHB BHB BS~ BST~ BSTA BSTB BSTC BOOT~"
-                                                   " BOOST~ VBST~ VBOOT~ CBOOT~ "));
-    }
-    return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
+    return c->r->parts[part].high;
 }
 
 /* True for the return pin of the high output of a gate driver. Its name can also be
@@ -215,15 +204,17 @@ static bool is_high_return(const CpRcCircuit *c, uint32_t pad)
 }
 
 /* A net is a supply if an IC has a power pin on it and a capacitor connects it
- * to ground. A switch node also has a power pin, but no such capacitor. */
+ * to ground. A switch node also has a power pin, but usually no such capacitor.
+ * The return of a high output has a transistor. Without one, "VS" is a supply. */
 static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
 {
+    bool switched = cp_rc_net_has_class(c, net, CP_RC_PART_TRANSISTOR);
     uint32_t pads = cp_rc_net_pads(c, net);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
         if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_IC
-            && starts_with(c, item->pin_type, "POWER_") && !is_high_return(c, pad)
+            && starts_with(c, item->pin_type, "POWER_") && (!switched || !is_high_return(c, pad))
             && (cp_rc_pad_bits(c, pad)
                 & ((uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH)) == 0U) {
             return (bool)(cp_rc_net_capacitors(c, net) > 0U);
@@ -235,12 +226,12 @@ static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
 /* True for a pin that takes or gives the power of its net, and not for the switch
  * pin of a converter or the return of a high-side gate driver. filtered: the net
  * has a capacitor to ground. */
-static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
+static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered, bool switched)
 {
     static const uint32_t ends = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_POWER_OUT;
     uint32_t bits = cp_rc_pad_bits(c, pad);
     if ((bits & ((uint32_t)CP_RC_PIN_SWITCH | (uint32_t)CP_RC_PIN_GROUND)) != 0U
-        || is_high_return(c, pad)) {
+        || (switched && is_high_return(c, pad))) {
         return false;
     }
     if (filtered) {
@@ -279,12 +270,13 @@ static bool supply_by_use(const CpRcCircuit *c, uint32_t net, CpRcSupplyName nam
 {
     uint32_t pads = cp_rc_net_pads(c, net);
     bool filtered = (bool)(cp_rc_net_capacitors(c, net) > 0U);
+    bool switched = cp_rc_net_has_class(c, net, CP_RC_PART_TRANSISTOR);
     bool signal = (bool)(named == CP_RC_SUPPLY_SIGNAL);
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
         CpRcPartClass type = cp_rc_class_of(c, item->footprint);
-        if (type == CP_RC_PART_IC && power_pin(c, pad, filtered)) {
+        if (type == CP_RC_PART_IC && power_pin(c, pad, filtered, switched)) {
             return true;
         }
         signal = (bool)(signal || type == CP_RC_PART_CRYSTAL

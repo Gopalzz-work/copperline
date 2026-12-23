@@ -10,7 +10,8 @@ enum {
     AREA_FACTOR = 4,
     TAB_FACTOR = 2,
     MAX_PADS_SORT = 4096,
-    GATES_COMPARED = 16 /* On one gate net, for a pair of switches. */
+    GATES_COMPARED = 16, /* On one gate net, for a pair of switches. */
+    LINE_PADS = 256      /* On one net of a rectifier. A larger net is no such net. */
 };
 
 /* ---- Converters -------------------------------------------------------- */
@@ -545,15 +546,152 @@ static bool is_static_gate(const CpRcCircuit *c, uint32_t gate)
     return true;
 }
 
+/* True if the IC connects to the gate, directly or through a resistor. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool drives_gate(const CpRcCircuit *c, uint32_t chip, uint32_t gate)
+{
+    uint32_t net = cp_rc_pad_of(c, gate)->net;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    bool found = (bool)(cp_rc_net_real(c, net) && cp_rc_part_pad_on(c, chip, net) != CP_BOARD_NONE);
+    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS && !found; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        uint32_t next = cp_rc_across_resistor(c, part, net);
+        found = (bool)(next != CP_BOARD_NONE && cp_rc_part_pad_on(c, chip, next) != CP_BOARD_NONE);
+    }
+    return found;
+}
+
+/* True if a pin of the part has one of the names. */
+static bool has_pin_name(const CpRcCircuit *c, uint32_t part, const char *names)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        if (cp_rc_name_has(name, names)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if the gate is on the net or has a resistor to it. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool gate_follows(const CpRcCircuit *c, uint32_t gate, uint32_t net)
+{
+    uint32_t own = cp_rc_pad_of(c, gate)->net;
+    uint32_t pads = cp_rc_net_pads(c, own);
+    bool found = (bool)(own == net);
+    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS && !found; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, own, i))->footprint;
+        found = (bool)(cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+                       && cp_rc_part_across(c, part, own) == net);
+    }
+    return found;
+}
+
+/* True if the net has a transistor whose gate follows the other net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool controls_back(const CpRcCircuit *c, uint32_t net, uint32_t other)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        uint32_t gate = cp_rc_class_of(c, part) != CP_RC_PART_TRANSISTOR || is_gate(c, pad)
+            ? CP_BOARD_NONE : cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+        if (gate != CP_BOARD_NONE && gate_follows(c, gate, other)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if the gate follows a net whose transistors follow this one. Four such
+ * transistors replace the diodes of a bridge rectifier. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool is_crossed(const CpRcCircuit *c, uint32_t gate, uint32_t net)
+{
+    uint32_t own = cp_rc_pad_of(c, gate)->net;
+    uint32_t pads = cp_rc_net_pads(c, own);
+    if (pads > (uint32_t)LINE_PADS) {
+        return false;
+    }
+    bool found = controls_back(c, own, net);
+    for (uint32_t i = 0U; i < pads && !found; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, own, i))->footprint;
+        uint32_t next = cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+            ? cp_rc_part_across(c, part, own) : CP_BOARD_NONE;
+        found = (bool)(next != CP_BOARD_NONE && next != net
+                       && cp_rc_net_class(c, next) == CP_RC_NET_SIGNAL && controls_back(c, next, net));
+    }
+    return found;
+}
+
+/* True if the IC drives two transistors at the net, each with its own gate net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool drives_two(const CpRcCircuit *c, uint32_t chip, uint32_t net)
+{
+    uint32_t first = CP_BOARD_NONE;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        uint32_t gate = cp_rc_class_of(c, part) != CP_RC_PART_TRANSISTOR || is_gate(c, pad)
+            ? CP_BOARD_NONE : cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+        if (gate == CP_BOARD_NONE || !drives_gate(c, chip, gate)) {
+            continue;
+        }
+        if (first != CP_BOARD_NONE && first != cp_rc_pad_of(c, gate)->net) {
+            return true;
+        }
+        first = cp_rc_pad_of(c, gate)->net;
+    }
+    return false;
+}
+
+/* True if an IC takes its input from the net and drives two transistors there. It
+ * replaces the diodes of a bridge rectifier. A gate driver has its input at
+ * another net. The two lines of a rectifier can have the names "L" and "R". */
+static bool is_rectified(const CpRcCircuit *c, uint32_t net)
+{
+    static const uint32_t input = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_DRIVE_IN
+        | (uint32_t)CP_RC_PIN_ANODE | (uint32_t)CP_RC_PIN_MAINS;
+    char name[CP_NAME_CAP];
+    uint32_t last = CP_BOARD_NONE;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        cp_rc_pad_function(c, pad, name);
+        bool line = (bool)((cp_rc_pad_bits(c, pad) & input) != 0U
+                           || (cp_rc_name_has(name, " L ") && has_pin_name(c, part, " R "))
+                           || (cp_rc_name_has(name, " R ") && has_pin_name(c, part, " L ")));
+        if (!line || part == last || cp_rc_class_of(c, part) != CP_RC_PART_IC) {
+            continue;
+        }
+        if (drives_two(c, part, net)) {
+            return true;
+        }
+        last = part;
+    }
+    return false;
+}
+
 /* True if a transistor at the net can switch. The transistor of a protection
- * against the wrong polarity has only resistors and a diode at its gate. */
+ * against the wrong polarity has only resistors and a diode at its gate. Those of
+ * a rectifier follow the voltage at its input. */
 static bool can_switch(const CpRcCircuit *c, const SwitchNode *node)
 {
+    if (is_rectified(c, node->sw)) {
+        return false;
+    }
     for (size_t i = 0U; i < node->part_count; ++i) {
         uint32_t part = node->parts[i];
         uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
         if (cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR
-            && (gate == CP_BOARD_NONE || !is_static_gate(c, gate))) {
+            && (gate == CP_BOARD_NONE
+                || (!is_static_gate(c, gate) && !is_crossed(c, gate, node->sw)))) {
             return true;
         }
     }
@@ -1382,7 +1520,7 @@ static void check_bridge(CpRcCircuit *c, uint32_t net)
     }
     /* The rail has a capacitor to ground. */
     if (!node.low_side || (cp_rc_net_class(c, node.rail) != CP_RC_NET_SUPPLY && !source_follows(c, &node))
-        || has_converter(c, net)
+        || has_converter(c, net) || !can_switch(c, &node)
         || !cp_rc_match_begin(c, CP_RECOG_CONVERTER, CP_BOARD_NONE, net)) {
         return;
     }
@@ -1538,6 +1676,9 @@ static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
     for (size_t i = 0U; i < 2U; ++i) {
         uint32_t net = pads[i] == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, pads[i])->net;
         CpRcNetClass type = cp_rc_net_class(c, net);
+        if (type == CP_RC_NET_SIGNAL && is_rectified(c, net)) {
+            return true;
+        }
         if (type == CP_RC_NET_SUPPLY || (type == CP_RC_NET_SIGNAL && shunt_to_supply(c, net))) {
             supplies++;
         } else if (type == CP_RC_NET_SIGNAL && is_steady(c, drive, net)) {

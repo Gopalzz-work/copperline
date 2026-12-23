@@ -102,6 +102,7 @@ typedef struct {
     CpRcPartClass type;
     uint32_t ends[2];
     bool series; /* A resistor of at most 1 kohm. */
+    bool high;   /* A gate driver with an output for a high transistor. */
 } CpRecogPart;
 
 /* What was examined. A board without parts or nets gives no match, and these

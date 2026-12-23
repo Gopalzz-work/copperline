@@ -1759,6 +1759,95 @@ decoupling.thin_connection | S:C3.1 S:C3.2
 ## high-side driver whose return pin is not connected
 switching.loop_length switching.loop_layers | S:U1.5 S:Q1.1 S:Q1.3
 current.copper_width current.density | S:GH
+## half bridge controller with a supply pin VS and a return pin OUT
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:HB
+switching.node_area | S:HB
+current.copper_width current.density current.via_count | S:HVDC
+current.copper_width current.density current.via_count | S:HB
+switching.loop_length switching.loop_layers | S:U1.15 S:Q1.4 S:Q1.1 S:U1.14
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.11 S:Q2.4 S:Q2.1 S:U1.10
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C4.1 V:U1.12 R:GND
+decoupling.own_ground_via | S:C4.2 R:GND
+decoupling.thin_connection | S:C4.1 S:C4.2
+## half bridge driver with a return pin OUT and a capacitor
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:VBUS
+current.copper_width current.density current.via_count | S:PH
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.6
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.5 S:R2.1 S:R2.2 S:Q2.4 S:Q2.1 S:U1.4
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.2 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## half bridge driver with a return pin BRIDGE and a capacitor
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+switching.node_area | S:PH
+current.copper_width current.density current.via_count | S:VBUS
+current.copper_width current.density current.via_count | S:PH
+switching.loop_length switching.loop_layers | S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.5
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.4 S:R2.1 S:R2.2 S:Q2.4 S:Q2.1 S:U1.3
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.8 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## motor bridge whose high transistors follow the other output
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.1 S:Q1.5 S:Q3.5 S:Q3.1 S:C1.2 V:OUT_A
+switching.node_area | S:OUT_A
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:OUT_A
+switching.loop_length switching.loop_layers | S:C1.1 S:Q2.1 S:Q2.5 S:Q4.5 S:Q4.1 S:C1.2 V:OUT_B
+switching.node_area current.copper_width current.density current.via_count | S:OUT_B
+## half bridge controller whose supply pin VS is on a net with a voltage at the end
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:HB
+switching.node_area | S:HB
+current.copper_width current.density current.via_count | S:HVDC
+current.copper_width current.density current.via_count | S:HB
+switching.loop_length switching.loop_layers | S:U1.15 S:Q1.4 S:Q1.1 S:U1.14
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.11 S:Q2.4 S:Q2.1 S:U1.10
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C4.1 V:U1.12 R:GND
+decoupling.own_ground_via | S:C4.2 R:GND
+decoupling.thin_connection | S:C4.1 S:C4.2
+## step-down controller with its input on a net without the name of a supply
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:VO
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.4
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.3 S:Q2.4 S:Q2.1 S:U1.6
+current.copper_width current.density | S:GL
+## step-down controller with a switch pin and a sense pin OUT
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+12V
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:VO
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.4
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.3 S:Q2.4 S:Q2.1 S:U1.6
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## half bridge driver with the return pin L
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+48V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.2 S:Q1.4 S:Q1.1 S:U1.4
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.3 S:Q2.4 S:Q2.1 S:U1.6
+current.copper_width current.density | S:GL
+## power receiver with a coil and a converter with the pin L
+switching.node_area current.copper_width current.density current.via_count | S:SWX
+current.copper_width current.density current.via_count | S:+5V
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
@@ -1995,3 +2084,26 @@ current.copper_width current.density current.via_count | S:SN
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.8 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
+## a rectifier with four transistors and a controller is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.6 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a rectifier with a controller behind a filter is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.6 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a rectifier with a controller and gate resistors is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.6 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a rectifier with a controller with the pins L and R is not a converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.6 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a rectifier with transistors that follow the other line is not a converter
+## a rectifier with gates directly at the other line is not a converter
+## two transistors with resistors at their gates are not a half bridge
+## a bridge rectifier with the pins L and N does not isolate
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.8 R:HGND
+decoupling.own_ground_via | S:C1.2 R:HGND
+decoupling.thin_connection | S:C1.1 S:C1.2

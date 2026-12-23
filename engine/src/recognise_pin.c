@@ -48,32 +48,75 @@ static bool is_emitter(const CpRcCircuit *c, uint32_t pad)
     return cp_rc_name_has(name, " E~ EMITTER~ ");
 }
 
-/* True for a pin for alternating current: "AC/L", or one of the pins "L" and "N".
- * Another pin of the IC on another net must also have such a name. One pin "AC"
- * is the supply of a battery charger. */
-static bool is_mains(const CpRcCircuit *c, uint32_t pad)
+/* True if the part has a pin with a name from each list, on two different nets. */
+static bool has_two_lines(const CpRcCircuit *c, uint32_t part, const char *left, const char *right)
 {
-    static const char alternating[] = " AC AC1 AC2 ACL ACN ";
     char name[CP_NAME_CAP];
-    const CpBoardPad *item = cp_rc_pad_of(c, pad);
-    if (item->footprint == CP_BOARD_NONE) {
-        return false;
-    }
-    cp_rc_pad_function(c, pad, name);
-    bool both = cp_rc_name_has(name, alternating);
-    bool line = cp_rc_name_has(name, " L ");
-    if (!both && !line && !cp_rc_name_has(name, " N ")) {
-        return false;
-    }
-    const CpBoardFootprint *fp = cp_rc_part_of(c, item->footprint);
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t first = CP_BOARD_NONE; /* The pad of the first one. */
     bool found = false;
-    for (uint32_t other = fp->first_pad; other < fp->first_pad + fp->pad_count; ++other) {
-        cp_rc_pad_function(c, other, name);
-        found = (bool)(found || (cp_rc_pad_of(c, other)->net != item->net
-                                 && cp_rc_name_has(name, both ? alternating
-                                                              : (line ? " N " : " L "))));
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        if (first == CP_BOARD_NONE && cp_rc_name_has(name, left)) {
+            first = pad;
+        }
+    }
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        found = (bool)(found || (first != CP_BOARD_NONE && cp_rc_name_has(name, right)
+                                 && cp_rc_pad_of(c, pad)->net != cp_rc_pad_of(c, first)->net));
     }
     return found;
+}
+
+/* Mark the pins for alternating current: "AC/L", or the pins "L" and "N". Another
+ * pin of the part on another net must also have such a name. One pin "AC" is the
+ * supply of a battery charger, and one pin "L" is the switch pin of a converter. */
+static void mark_mains(CpRcCircuit *c, uint32_t part)
+{
+    static const char alternating[] = " AC AC1 AC2 ACL ACN ";
+    const bool both = has_two_lines(c, part, alternating, alternating);
+    const bool wires = has_two_lines(c, part, " L ", " N ");
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        if ((both && cp_rc_name_has(name, alternating)) || (wires && cp_rc_name_has(name, " L N "))) {
+            c->r->pins[pad] = (uint32_t)CP_RC_PIN_MAINS;
+        }
+    }
+}
+
+/* A controller of a load switch or of an ideal diode can have "GATE" or "HGATE",
+ * and "VS" is its supply then. */
+static bool has_high_output(const CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
+    bool high = false;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && !high; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        high = cp_rc_name_has(name, " HO~ HOA HOB HOC AHO BHO HIDRV~ HDRV~ TG~ UGATE~ VB~ HB~ AHB BHB"
+                                    " BS~ BST~ BSTA BSTB BSTC BOOT~ BOOST~ VBST~ VBOOT~ CBOOT~ ");
+    }
+    return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
+}
+
+/* Some half-bridge drivers have the name "OUT" for the return of the high output.
+ * They have no switch pin. */
+static void mark_return(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    char name[CP_NAME_CAP];
+    if (cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) != CP_BOARD_NONE) {
+        return;
+    }
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        if (cp_rc_name_has(name, " OUT~ BRIDGE~ ")) {
+            c->r->pins[pad] = (uint32_t)CP_RC_PIN_SWITCH;
+        }
+    }
 }
 
 void cp_rc_circuit_read_pins(CpRcCircuit *c)
@@ -88,8 +131,12 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         if (is_emitter(c, pad)) {
             c->r->pins[pad] |= (uint32_t)CP_RC_PIN_SOURCE;
         }
-        if (is_mains(c, pad)) {
-            c->r->pins[pad] = (uint32_t)CP_RC_PIN_MAINS;
+    }
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        mark_mains(c, part);
+        c->r->parts[part].high = has_high_output(c, part);
+        if (c->r->parts[part].high) {
+            mark_return(c, part);
         }
     }
 }
