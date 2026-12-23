@@ -4389,6 +4389,26 @@ static int run_limit_test(void)
 }
 #endif
 
+static void count_cleanup(void *context)
+{
+    unsigned *calls = (unsigned *)context;
+    (*calls)++;
+}
+
+static int run_cleanup_test(void)
+{
+    const char *label = "cleanup before the end";
+    unsigned calls = 0U;
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_run_cleanup();
+    cp_platform_run_cleanup();
+    int failures = check_bool(calls == 1U, label, "one call");
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_set_cleanup(NULL, NULL);
+    cp_platform_run_cleanup();
+    return failures + check_bool(calls == 1U, label, "removed");
+}
+
 static int run_signal_test(void)
 {
     static const int numbers[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
@@ -4482,6 +4502,7 @@ int main(int argc, char **argv)
     int failures = 0;
     failures += run_interrupt_test();
     failures += run_signal_test();
+    failures += run_cleanup_test();
 #ifdef COPPERLINE_PLATFORM_LINUX
     failures += run_limit_test();
 #endif

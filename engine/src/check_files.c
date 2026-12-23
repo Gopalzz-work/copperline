@@ -5,8 +5,8 @@
 
 /* The files of the source and of the upgraded copy. KiCad writes each sheet in
  * another form when the format changes. Such a file is format_only if none of
- * its objects and values has a difference, and if this KiCad writes the same
- * bytes from the source. The last rule also finds a change that no list has,
+ * its objects has a difference, and if this KiCad writes the same bytes from
+ * the source. The last rule also finds a change that no list has,
  * for example of a drawing or of a cached symbol. */
 
 static bool ends_with(const char *text, const char *suffix) // NOLINT(bugprone-easily-swappable-parameters)
@@ -20,52 +20,6 @@ static bool ends_with(const char *text, const char *suffix) // NOLINT(bugprone-e
         tail++;
     }
     return (bool)(length >= tail && cp_text_is(&text[length - tail], suffix));
-}
-
-/* True when path names an object of this sheet, and not of a sheet below. */
-static bool is_in_sheet(const char *path, const char *sheet) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    size_t at = 0U;
-    while (sheet[at] != '\0' && path[at] == sheet[at]) {
-        at++;
-    }
-    if (sheet[at] != '\0' || (path[at] != '\0' && path[at] != '/')) {
-        return false;
-    }
-    at += path[at] == '/' ? 1U : 0U;
-    while (path[at] != '\0' && path[at] != '/') {
-        at++;
-    }
-    return (bool)(path[at] == '\0');
-}
-
-static bool is_in_file(const CpSnapshot *s, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
-                       const char *file)
-{
-    for (size_t k = 0U; k < s->sheet_count; ++k) {
-        if (cp_text_is(cp_snap_text(s, s->sheets[k].file), file)
-            && is_in_sheet(path, cp_snap_text(s, s->sheets[k].path))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* True when a recorded difference is about an object of this file. */
-static bool has_difference(const CpCheck *c, const char *file)
-{
-    const CpSnapshot *s = &c->sides[0].snapshot;
-    if (c->comparison.count > c->comparison.stored) {
-        return true;
-    }
-    for (size_t i = 0U; i < c->comparison.stored; ++i) {
-        const CpDifference *item = &c->comparison.items[i];
-        if (item->level == CP_LEVEL_BLOCKING && item->path[0] != '\0'
-            && is_in_file(s, item->path, file)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 static bool read_file(const CpCheckSide *side, const char *file, char *text, // NOLINT(bugprone-easily-swappable-parameters)
@@ -123,8 +77,8 @@ static CpDiffKind file_kind(CpCheck *c, const char *file)
 {
     for (size_t i = 0U; i < c->file_count; ++i) {
         if (cp_text_is(c->files[i], file)) {
-            return c->file_differs[i] || has_difference(c, file)
-                ? CP_DIFF_FILE_CHANGED : compare_saved(c, i);
+            return c->file_differs[i] ? CP_DIFF_FILE_CHANGED
+                                      : compare_saved(c, i);
         }
     }
     return cp_text_is(file, "copperline-toolchain.json")
