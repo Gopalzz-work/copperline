@@ -487,9 +487,36 @@ jobs:
             evidence/production/
           if-no-files-found: error
 
+  authoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Install the pinned packages without package scripts
+        run: npm ci --ignore-scripts --prefix adapters/tscircuit
+      - name: Test the optional tscircuit adapter in isolation
+        run: bash .github/checks/authoring.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authoring
+          path: evidence/authoring/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -501,9 +528,11 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
+          AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success
+          test "$AUTHORING" = success
