@@ -161,42 +161,46 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
         || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)) {
         return false;
     }
-    /* The router can have only one shape of a pad on each layer. */
-    uint64_t seen = 0U;
-    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
-        const CpBoardLayerSet *layers = &job->copper[pad->first_copper + i].layers;
-        if ((seen & layers->bits[0]) != 0U) {
-            return false;
-        }
-        seen |= layers->bits[0];
-    }
     return true;
+}
+
+/* Is the point in the copper, and not at its edge? */
+static bool well_in(const CpBoardPoint *points, const CpDsnShape *copper, CpBoardPoint point)
+{
+    CpSesShape centre = {&point, 1U, 0.0, false, false};
+    CpSesShape shape = {&points[copper->first_point], copper->point_count,
+                        (double)copper->width / 2.0, copper->filled, copper->filled};
+    CpSesShape edge = {shape.points, shape.count, 0.0, true, false};
+    if (!copper->filled) {
+        return cp_ses_closer(&centre, &shape, -(double)CP_DSN_TOLERANCE_NM);
+    }
+    return (bool)(cp_ses_closer(&centre, &shape, 0.0)
+                  && !cp_ses_closer(&centre, &edge, (double)CP_DSN_TOLERANCE_NM));
+}
+
+bool cp_dsn_pad_holds(const CpDsnCopper *copper, uint32_t count,
+                      const CpBoardPoint *points, CpBoardPoint position)
+{
+    uint64_t used = 0U;
+    uint64_t good = 0U;
+    for (uint32_t i = 0U; i < count; ++i) {
+        used |= copper[i].layers.bits[0];
+        if ((copper[i].layers.bits[0] & ~good) != 0U
+            && well_in(points, &copper[i].shape, position)) {
+            good |= copper[i].layers.bits[0];
+        }
+    }
+    return (bool)(used == good);
 }
 
 /* Freerouting moves the centre of a pad that is not inside its copper. Then the
  * locked tracks to that centre are at a place that the check does not know. */
-static bool centre_ok(const CpDsnJob *job, const CpDsnPad *pad)
-{
-    CpSesShape centre = {&pad->position, 1U, 0.0, false, false};
-    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
-        const CpDsnShape *copper = &job->copper[pad->first_copper + i].shape;
-        CpSesShape shape = {&job->points[copper->first_point], copper->point_count,
-                            (double)copper->width / 2.0, copper->filled, copper->filled};
-        CpSesShape edge = {shape.points, shape.count, 0.0, true, false};
-        if (!cp_ses_closer(&centre, &shape,
-                           copper->filled ? 0.0 : -(double)CP_DSN_TOLERANCE_NM)
-            || (copper->filled
-                && cp_ses_closer(&centre, &edge, (double)CP_DSN_TOLERANCE_NM))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool centres_ok(const CpDsnJob *job)
 {
     for (uint32_t i = 0U; i < job->pad_count; ++i) {
-        if (!centre_ok(job, &job->pads[i])) {
+        const CpDsnPad *pad = &job->pads[i];
+        if (!cp_dsn_pad_holds(&job->copper[pad->first_copper], pad->copper_count,
+                              job->points, pad->position)) {
             return false;
         }
     }

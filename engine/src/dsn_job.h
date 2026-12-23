@@ -66,7 +66,9 @@ typedef struct {
     uint32_t pad_count;
 } CpDsnComponent;
 
-/* A pad with copper. net is CP_BOARD_NONE for a pad without a net. */
+/* A pad with copper. All its shapes are one piece for the connections. On each
+ * layer with copper of the pad, the position must be in one of the shapes. net
+ * is CP_BOARD_NONE for a pad without a net. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
@@ -164,6 +166,11 @@ typedef struct {
 /* Check every index, count and length of a job. The other functions need a job
  * that this function accepted. */
 bool cp_dsn_job_check(const CpDsnJob *job, CpError *error);
+
+/* Is the position in the copper of a pad, and not at its edge, on each layer that
+ * the copper has? */
+bool cp_dsn_pad_holds(const CpDsnCopper *copper, uint32_t count,
+                      const CpBoardPoint *points, CpBoardPoint position);
 
 /* Round a length or coordinate to the router grid, in steps of the grid. */
 int32_t cp_dsn_grid(int32_t nm);

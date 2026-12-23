@@ -6,6 +6,9 @@ typedef struct {
     CpBoardPoint b;
 } Edge;
 
+/* The square of a distance that is smaller than one nanometre. */
+static const double TOUCHING = 0.25;
+
 /* The cross product of (b - a) and (c - a). It fits: each difference is at
  * most 2e9. */
 static int64_t cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
@@ -140,15 +143,32 @@ bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap)
     if (contains(left, right) || contains(right, left)) {
         return true;
     }
-    if (reach <= 0.0) {
+    if (reach < 0.0) {
         return false;
     }
+    /* Without a width, two edges that cross have no space between them. */
+    double square = reach > 0.0 ? reach * reach : TOUCHING;
     uint32_t edges = edge_count(left);
     for (uint32_t i = 0U; i < edges; ++i) {
         Edge edge = edge_at(left, i);
-        if (edge_closer(&edge, right, reach * reach)) {
+        if (edge_closer(&edge, right, square)) {
             return true;
         }
     }
     return false;
+}
+
+bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape)
+{
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        const CpDsnContour *contour = &job->contours[i];
+        const CpBoardPoint *points = &job->points[contour->first_point];
+        CpSesShape edge = {points, contour->point_count, 0.0, true, false};
+        if (cp_ses_inside(points, contour->point_count, shape->points[0])
+            == contour->hole
+            || cp_ses_closer(&edge, shape, -(double)CP_DSN_TOLERANCE_NM)) {
+            return false;
+        }
+    }
+    return true;
 }
