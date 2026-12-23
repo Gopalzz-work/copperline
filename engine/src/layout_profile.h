@@ -25,11 +25,12 @@ typedef struct {
  * person compared the limit with the printed book or the original document.
  * Both are empty before that. */
 typedef struct {
+    size_t source; /* The position in CpLayoutProfile.sources. */
     bool has_limit;
     CpOblLimit limit;
     char evidence[CP_OBL_TEXT_CAP];
     char statement[CP_OBL_TEXT_CAP];
-    char confirmed_by[CP_OBL_ID_CAP];
+    char confirmed_by[CP_OBL_PERSON_CAP];
     char confirmed_on[CP_OBL_ID_CAP];
 } CpProfileView;
 
