@@ -56,6 +56,18 @@ typedef struct {
 CpStatus cp_simulate_circuit(const CpSimulateRequest *request,
                              CpContext *context, CpSimulation *simulation);
 
+/* The steps of cp_simulate_circuit, for a caller that runs more than the
+ * corners with the same inputs. After cp_simulate_open, the report has each
+ * test and each run, and no run has started. Always call cp_simulate_close,
+ * also after a failure: good is false if a step failed. It publishes the
+ * evidence, restores the environment and gives the status. */
+bool cp_simulate_open(const CpSimulateRequest *request, CpContext *context,
+                      CpSimulation *simulation);
+/* False only for an error of Copperline. */
+bool cp_simulate_corners(CpSimulation *simulation);
+CpStatus cp_simulate_close(const CpSimulateRequest *request,
+                           CpSimulation *simulation, bool good);
+
 /* The steps with ngspice, in simulate_run.c. */
 bool cp_simulate_solver(CpSimulation *simulation);
 /* Set the variables of ngspice. KiCad must not get them. */

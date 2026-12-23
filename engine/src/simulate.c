@@ -270,7 +270,7 @@ static bool add_tests(CpSimulation *s)
                             "The methods of the requirements cannot be used."));
 }
 
-static bool run_all(CpSimulation *s)
+bool cp_simulate_corners(CpSimulation *s)
 {
     for (size_t i = 0U; i < s->report.run_count; ++i) {
         if (s->report.runs[i].reason != CP_SIM_REASON_NOT_RUN) {
@@ -315,39 +315,52 @@ static bool publish(CpSimulation *s, const char *output)
                   || write_failed(s));
 }
 
-static bool simulate(CpSimulation *s, const CpSimulateRequest *request,
-                     CpContext *context)
+static bool is_complete(const CpSimulateRequest *request)
 {
-    return (bool)(read_inputs(s, request)
+    return (bool)(request != NULL && request->project != NULL
+                  && request->bench != NULL && request->requirements != NULL
+                  && request->output != NULL);
+}
+
+bool cp_simulate_open(const CpSimulateRequest *request, CpContext *context,
+                      CpSimulation *s)
+{
+    cp_sim_report_reset(&s->report, "simulate_circuit", "ngspice");
+    cp_sim_env_init(&s->environment);
+    s->stage.open = false;
+    s->status = CP_STATUS_INTERNAL;
+    return (bool)(is_complete(request) && context != NULL && s->check != NULL
+        && read_inputs(s, request)
         && find_project(s, request->project)
         && cp_simulate_solver(s)
         && cp_sim_stage_output(&s->stage, request->output, s->project_root,
                                &s->report.error)
         && read_design(s, request, context) && add_tests(s)
-        && cp_simulate_environment(s) && run_all(s)
-        && publish(s, request->output));
+        && cp_simulate_environment(s));
 }
 
-CpStatus cp_simulate_circuit(const CpSimulateRequest *request,
-                             CpContext *context, CpSimulation *s)
+CpStatus cp_simulate_close(const CpSimulateRequest *request, CpSimulation *s,
+                           bool good)
 {
-    if (request == NULL || context == NULL || s == NULL || s->check == NULL
-        || request->project == NULL || request->bench == NULL
-        || request->requirements == NULL || request->output == NULL) {
-        return CP_STATUS_INTERNAL;
-    }
-    cp_sim_report_reset(&s->report, "simulate_circuit", "ngspice");
-    cp_sim_env_init(&s->environment);
-    s->stage.open = false;
-    s->status = CP_STATUS_INTERNAL;
-    const bool good = simulate(s, request, context);
+    const bool stored = (bool)(good && publish(s, request->output));
     const bool restored = cp_sim_env_restore(&s->environment,
                                              &s->report.error);
     const bool closed = cp_sim_stage_close(&s->stage, &s->report.error);
-    if (!good || !restored || !closed) {
+    if (!stored || !restored || !closed) {
         (void)write_failed(s);
         (void)cp_copy(s->report.output, sizeof s->report.output, "");
         s->status = cp_sim_conclude(&s->report);
     }
     return s->status;
+}
+
+CpStatus cp_simulate_circuit(const CpSimulateRequest *request,
+                             CpContext *context, CpSimulation *s)
+{
+    if (s == NULL || !is_complete(request)) {
+        return CP_STATUS_INTERNAL;
+    }
+    const bool good = (bool)(cp_simulate_open(request, context, s)
+                             && cp_simulate_corners(s));
+    return cp_simulate_close(request, s, good);
 }
