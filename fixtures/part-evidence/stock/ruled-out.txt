@@ -1,4 +1,4 @@
-# Stock symbols of KiCad 10.0.8 that the pads of their own stock footprint rule
+# Stock symbols of KiCad 10.0.9 that the pads of their own stock footprint rule
 # out. One line has the symbol and the footprint. The real library case fails
 # for each symbol that is not here and for each line that is no longer correct.
 

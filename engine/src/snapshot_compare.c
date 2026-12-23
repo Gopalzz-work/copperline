@@ -49,6 +49,7 @@ static const KindRule rules[CP_DIFF_KIND_COUNT] = {
     {"exclusion_removed", CP_PART_FINDINGS, BLOCK, BLOCK},
     {"rule_ignored", CP_PART_FINDINGS, BLOCK, BLOCK},
     {"rule_active", CP_PART_FINDINGS, NOTE, REVIEW},
+    {"rule_setting_changed", CP_PART_FINDINGS, BLOCK, BLOCK},
     {"drawing_missing", CP_PART_DRAWINGS, BLOCK, BLOCK},
     {"drawing_extra", CP_PART_DRAWINGS, BLOCK, BLOCK},
     {"drawing_changed", CP_PART_DRAWINGS, NOTE, REVIEW},
@@ -61,10 +62,14 @@ static const KindRule rules[CP_DIFF_KIND_COUNT] = {
     {"object_moved", CP_PART_PLACEMENT, BLOCK, BLOCK},
     {"object_changed", CP_PART_PLACEMENT, BLOCK, BLOCK},
     {"lines_changed", CP_PART_PLACEMENT, REVIEW, REVIEW},
+    {"object_field_changed", CP_PART_FIELDS, BLOCK, BLOCK},
+    {"object_attribute_changed", CP_PART_FITTED, BLOCK, BLOCK},
+    {"unit_attributes_differ", CP_PART_FITTED, BLOCK, BLOCK},
     {"file_format_only", CP_PART_FILES, NOTE, NOTE},
     {"file_changed", CP_PART_FILES, BLOCK, BLOCK},
     {"file_missing", CP_PART_FILES, BLOCK, BLOCK},
-    {"file_extra", CP_PART_FILES, BLOCK, BLOCK}
+    {"file_extra", CP_PART_FILES, BLOCK, BLOCK},
+    {"file_not_confirmed", CP_PART_FILES, REVIEW, REVIEW}
 };
 
 const char *cp_diff_name(CpDiffKind kind)
@@ -623,14 +628,58 @@ static void list_pins(const Compare *m, const CpNetGroup *group,
     }
 }
 
+/* KiCad makes a name from the reference and the pin of one pin of the net, for
+ * example "Net-(R1-Pad1)". A label can have such a text too, so the name is
+ * automatic only if the net has a pin of that part. */
+static bool is_from_pin(const CpSnapshot *s, const CpSnapPin *pin)
+{
+    static const char *const starts[] = {"unconnected-(", "Net-("};
+    const char *name = cp_snap_text(s, s->nets[pin->net].name);
+    const char *reference =
+        cp_snap_text(s, s->components[pin->component].reference);
+    for (size_t i = 0U; i < 2U; ++i) {
+        size_t at = 0U;
+        size_t k = 0U;
+        while (starts[i][at] != '\0' && name[at] == starts[i][at]) {
+            at++;
+        }
+        if (starts[i][at] != '\0') {
+            continue;
+        }
+        while (reference[k] != '\0' && name[at + k] == reference[k]) {
+            k++;
+        }
+        /* The letter of a unit can follow the reference. */
+        const char next = name[at + k];
+        if (reference[k] == '\0'
+            && (next == '-' || (next >= 'A' && next <= 'Z'))) {
+            return true;
+        }
+    }
+    /* The plan does not know the name that KiCad gives to an open pin. */
+    return cp_text_is(name, "unconnected-(no trace)");
+}
+
+static void find_automatic(const CpSnapshot *s, bool *automatic)
+{
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        automatic[i] = false;
+    }
+    for (size_t i = 0U; i < s->pin_count; ++i) {
+        const CpSnapPin *pin = &s->pins[i];
+        automatic[pin->net] = (bool)(automatic[pin->net]
+                                     || is_from_pin(s, pin));
+    }
+}
+
 /* A name that is now on other pins is a wrong label, also if no pin lost its
  * connection. A name that no other net has is only another name. */
-static CpDiffKind name_kind(const Compare *m, const char *expected, // NOLINT(bugprone-easily-swappable-parameters)
-                            const char *actual)
+static CpDiffKind name_kind(const Compare *m, const CpNetGroup *group,
+                            const char *expected, const char *actual) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const bool moved_away = (bool)(!cp_snap_automatic_name(expected)
+    const bool moved_away = (bool)(!m->w->left_automatic[group->left]
         && cp_snap_find_net(m->right, m->w->right_names, expected) >= 0);
-    const bool taken = (bool)(!cp_snap_automatic_name(actual)
+    const bool taken = (bool)(!m->w->right_automatic[group->right]
         && cp_snap_find_net(m->left, m->w->left_names, actual) >= 0);
     return moved_away || taken ? CP_DIFF_NET_NAME_MOVED : CP_DIFF_NET_NAME;
 }
@@ -642,11 +691,11 @@ static void compare_group(const Compare *m, const CpNetGroup *group)
     const char *expected = left_text(m, left->name);
     const char *actual = right_text(m, right->name);
     if (m->w->left_net[group->left] == (int)group->right) {
-        const bool automatic = (bool)(cp_snap_automatic_name(expected)
-                                      && cp_snap_automatic_name(actual));
+        const bool automatic = (bool)(m->w->left_automatic[group->left]
+                                      && m->w->right_automatic[group->right]);
         if (!automatic && !cp_text_is(expected, actual)) {
             list_pins(m, group, cp_compare_add(m->c,
-                name_kind(m, expected, actual), expected, expected, actual));
+                name_kind(m, group, expected, actual), expected, expected, actual));
         }
         if (!same_statement(left_text(m, left->net_class),
                             right_text(m, right->net_class))) {
@@ -681,6 +730,8 @@ void cp_compare_design(const CpSnapshot *expected, const CpSnapshot *actual,
                    expected);
     cp_index_order(work->right_names, actual->net_count, cp_snap_order_net,
                    actual);
+    find_automatic(expected, work->left_automatic);
+    find_automatic(actual, work->right_automatic);
     for (size_t i = 0U; i < count; ++i) {
         compare_group(&m, &work->groups[i]);
     }

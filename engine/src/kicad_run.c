@@ -64,13 +64,69 @@ static bool make_stage(CpKicadRun *run)
     return false;
 }
 
+/* The first CP_KICAD_TEMP_COUNT names have the directory for temporary files. */
+static const char *const variables[CP_KICAD_ENV_COUNT] = {
+    "TMPDIR", "TMP", "TEMP", "LC_ALL", "LANGUAGE", "KICAD_CONFIG_HOME",
+    "KICAD10_SYMBOL_DIR", "KICAD10_FOOTPRINT_DIR", "KICAD10_TEMPLATE_DIR"
+};
+
+/* Set the next variables of the list, and note their old values. */
+static bool set_variables(CpKicadRun *run, const char *const *values,
+                          size_t count)
+{
+    const size_t first = run->saved_count;
+    for (size_t i = 0U; i < count; ++i) {
+        CpKicadSaved *saved = &run->saved[first + i];
+        const CpEnvResult old = cp_platform_env_get(variables[first + i],
+            saved->value, sizeof saved->value);
+        if (old == CP_ENV_OVER_LIMIT) {
+            return false;
+        }
+        saved->present = (bool)(old == CP_ENV_OK);
+        run->saved_count++;
+        if (!cp_platform_env_set(variables[first + i], values[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool restore_environment(CpKicadRun *run)
+{
+    bool good = true;
+    for (size_t i = 0U; i < run->saved_count; ++i) {
+        good = (bool)(cp_platform_env_set(variables[i],
+                          run->saved[i].present ? run->saved[i].value : NULL)
+                      && good);
+    }
+    run->saved_count = 0U;
+    return good;
+}
+
+static bool use_temporary(CpKicadRun *run)
+{
+    char path[CP_PATH_CAP];
+    const char *const values[CP_KICAD_TEMP_COUNT] = {path, path, path};
+    return (bool)(cp_path_join(path, run->path, "temporary")
+        && cp_platform_dir_make_at(&run->root, "temporary") == CP_DIR_OK
+        && set_variables(run, values, (size_t)CP_KICAD_TEMP_COUNT));
+}
+
+/* The process ends after this, so an error has no reader. */
+static void close_at_end(void *context)
+{
+    CpError error;
+    cp_error_clear(&error);
+    (void)cp_kicad_close((CpKicadRun *)context, &error);
+}
+
 bool cp_kicad_open(CpKicadRun *run, CpError *error)
 {
     if (run == NULL || error == NULL) {
         return false;
     }
     run->open = false;
-    run->environment = false;
+    run->saved_count = 0U;
     run->tool.path[0] = '\0';
     run->symbols.loaded = false;
     run->footprints.loaded = false;
@@ -89,25 +145,12 @@ bool cp_kicad_open(CpKicadRun *run, CpError *error)
         return io_error(error, "A private temporary directory cannot be made.");
     }
     run->open = true;
-    return true;
-}
-
-static const char *const variables[CP_KICAD_ENV_COUNT] = {
-    "LC_ALL", "LANGUAGE", "KICAD_CONFIG_HOME", "KICAD10_SYMBOL_DIR",
-    "KICAD10_FOOTPRINT_DIR", "KICAD10_TEMPLATE_DIR"
-};
-
-static bool restore_environment(CpKicadRun *run)
-{
-    bool good = true;
-    for (size_t i = 0U; i < (size_t)CP_KICAD_ENV_COUNT && run->environment;
-         ++i) {
-        good = (bool)(cp_platform_env_set(variables[i],
-                          run->saved[i].present ? run->saved[i].value : NULL)
-                      && good);
+    cp_platform_set_cleanup(close_at_end, run);
+    if (!use_temporary(run)) {
+        (void)cp_kicad_close(run, error);
+        return io_error(error, "A private temporary directory cannot be made.");
     }
-    run->environment = false;
-    return good;
+    return true;
 }
 
 bool cp_kicad_close(CpKicadRun *run, CpError *error)
@@ -115,6 +158,7 @@ bool cp_kicad_close(CpKicadRun *run, CpError *error)
     if (run == NULL || error == NULL || !run->open) {
         return true;
     }
+    cp_platform_set_cleanup(NULL, NULL);
     bool good = restore_environment(run);
     good = (bool)(cp_platform_remove_owned_at(&run->parent, run->name,
                       run->path, &run->root, &run->owned) && good);
@@ -192,14 +236,14 @@ static bool select_tool(CpKicadRun *run, const CpContext *context,
     if (tc->selected_index < 0) {
         return set_error(error, CP_STATUS_ENV, "missing_cli",
             "No tested KiCad is selected.",
-            "Install a tested KiCad 10.0.8 build with the official libraries.");
+            "Install a tested KiCad 10 build with the official libraries.");
     }
     const CpCandidate *tool = &tc->candidates[tc->selected_index];
     if (run->tool.path[0] != '\0') {
         return same_tool(run, tool) ? true
             : set_error(error, CP_STATUS_ENV, "toolchain_changed",
-                "The selected KiCad changed during the check.",
-                "Do not change the KiCad installation during a check, and run the command again.");
+                "The two projects select different KiCad installations.",
+                "Set KICAD_CLI to the new KiCad, and run the command again.");
     }
     run->tool = *tool;
     run->timeout_ms = tc->timeout_ms;
@@ -296,29 +340,15 @@ static bool set_environment(CpKicadRun *run)
     char symbols[CP_PATH_CAP];
     char footprints[CP_PATH_CAP];
     char templates[CP_PATH_CAP];
-    const char *const values[CP_KICAD_ENV_COUNT] = {"C", "", config, symbols,
-                                                    footprints, templates};
+    const char *const values[] = {"C", "", config, symbols, footprints,
+                                  templates};
     if (!cp_path_join(config, run->path, "config")
         || !cp_path_join(symbols, run->tool.library_root, "symbols")
         || !cp_path_join(footprints, run->tool.library_root, "footprints")
         || !cp_path_join(templates, run->tool.library_root, "template")) {
         return false;
     }
-    for (size_t i = 0U; i < (size_t)CP_KICAD_ENV_COUNT; ++i) {
-        const CpEnvResult old = cp_platform_env_get(variables[i],
-            run->saved[i].value, sizeof run->saved[i].value);
-        if (old == CP_ENV_OVER_LIMIT) {
-            return false;
-        }
-        run->saved[i].present = (bool)(old == CP_ENV_OK);
-    }
-    run->environment = true;
-    for (size_t i = 0U; i < (size_t)CP_KICAD_ENV_COUNT; ++i) {
-        if (!cp_platform_env_set(variables[i], values[i])) {
-            return false;
-        }
-    }
-    return true;
+    return set_variables(run, values, sizeof values / sizeof values[0]);
 }
 
 bool cp_kicad_configure(CpKicadRun *run, CpError *error)

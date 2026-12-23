@@ -338,9 +338,32 @@ static bool is_certain(const char *text, const CpAmount *a)
     if (next[0] == ' ') {
         next++;
     }
+    /* A prefix is a letter. The micro sign has two forms, and the sign of a
+     * tolerance has the first byte of one of them. */
+    const bool prefix = (bool)((next[0] >= 'a' && next[0] <= 'z')
+        || (next[0] >= 'A' && next[0] <= 'Z')
+        || (next[0] == '\xC2' && next[1] == '\xB5')
+        || (next[0] == '\xCE' && next[1] == '\xBC'));
     return (bool)(a->unit != CP_AMOUNT_ANY
-                  || (next[0] != '\0' && next[0] != ' ' && next[0] != '/'
-                      && (int)a->count + a->exponent <= 0));
+                  || (prefix && (int)a->count + a->exponent <= 0));
+}
+
+/* A second number can be a part of the first one: 1 000 is not 1. The same is
+ * true for 1/4 k. */
+static bool is_one_number(const char *text, const CpAmount *a)
+{
+    const char *next = after_number(text);
+    bool whole = true;
+    for (const char *c = text; c != next; ++c) {
+        whole = (bool)(whole && c[0] != '.');
+    }
+    if (next[0] == '/') {
+        return (bool)(!is_digit(next[1]) || !whole || a->exponent >= 0);
+    }
+    while (next[0] == ' ' || next[0] == ',') {
+        next++;
+    }
+    return (bool)(next == after_number(text) || !is_digit(next[0]));
 }
 
 /* A value such as 100n without a unit is probably that of a capacitor. */
@@ -367,14 +390,14 @@ static bool take_amount(const CpBenchPart *p, const CpAmount *a,
                   && amount_quantity(a, inductor_units, 3U, 0, out));
 }
 
-/* Read the value of the symbol. Return NULL, or the problem. A second number
- * can be a part of the first one: 1 000 is not 1. */
+/* Read the value of the symbol. Return NULL, or the problem. The text after the
+ * amount is a comment. */
 static const char *read_value(const CpBenchPart *p, const char *text,
                               CpQuantity *out)
 {
     CpAmount a;
-    const char *next = after_number(text);
-    if ((next[0] == ' ' && is_digit(next[1])) || !cp_amount_from_text(text, &a)
+    size_t rest = 0U;
+    if (!cp_amount_from_text(text, &a, &rest) || !is_one_number(text, &a)
         || !take_amount(p, &a, out)) {
         return " has a value that is not a value of this kind of part: ";
     }

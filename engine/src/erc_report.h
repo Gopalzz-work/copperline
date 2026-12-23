@@ -23,6 +23,12 @@ typedef struct {
  * KiCad about each sheet. */
 bool cp_erc_read(const char *text, size_t length, const char *version,
                  CpSnapshot *snapshot, CpErcWork *work, CpError *error);
+/* Add each setting of the rules check that is not the default of KiCad 10: the
+ * severities of the rules, the map of the pin conflicts and the connection
+ * grid. text is the project file. A setting can hide a finding, and the report
+ * does not show all of them, so an unknown form is refused. */
+bool cp_erc_settings(const char *text, size_t length, CpSnapshot *snapshot,
+                     CpErcWork *work, CpError *error);
 /* Convert millimetres to nanometres, with the resolution of KiCad of 100 nm.
  * Return false for a number above one kilometre. */
 bool cp_erc_position(const char *number, size_t length, int64_t *out);

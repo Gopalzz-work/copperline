@@ -90,15 +90,15 @@ A fitted part that shares a net with a simulated part, and that is not in `parts
 
 ### Values
 
-The value of a resistor, capacitor or inductor is a number with an optional prefix and unit: `10k`, `4k7`, `4.7 uF`, `100nF`. The text after a space or `/` is a comment, as in `100nF 50V` or `10k/0402`. Each port in the report has the value that Copperline read. Compare it with the schematic.
+The value of a resistor, capacitor or inductor is a number with an optional prefix and unit: `10k`, `4k7`, `4.7 uF`, `100nF`. The text after a space, `/`, `, ` or the sign of a tolerance is a comment, as in `100nF 50V`, `10k/0402` or `10k±1%`. Each port in the report has the value that Copperline read. Compare it with the schematic.
 
 These values are `unsupported`, because their size is not certain:
 
-- A digit directly after the first number and a space: `1 000` or `10 1%`.
+- A digit after the first number and a space or a comma: `1 000` or `10 1%`. A fraction: `1/4`.
 - A capacitor or an inductor without a prefix and without a unit: `100`. Write `100nF`.
 - A capacitor of 1 F or more, or an inductor of 1 H or more, without the unit.
 - A resistor of less than 1 mohm without the unit ohm: `100n`.
-- A text that is not a value of this kind of part: `10k±1%` or `NTC`, or a value with the unit of another kind, such as `10uH` for a resistor.
+- A text that is not a value of this kind of part: `NTC`, or a value with the unit of another kind, such as `10uH` for a resistor.
 
 ### Stimuli and loads
 
