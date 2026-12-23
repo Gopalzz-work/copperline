@@ -81,6 +81,13 @@ typedef struct {
     uint32_t net;
 } CpFabTie;
 
+/* A pad of the Gerber files with the names that the netlist gives it. */
+typedef struct {
+    uint32_t part;
+    uint32_t pin;
+    uint32_t object;
+} CpFabPadName;
+
 /* What the contact of two objects of one layer means. */
 typedef enum {
     /* They are one piece of copper. */
@@ -142,7 +149,10 @@ typedef struct {
     uint32_t order[CP_FAB_MAX_POINTS];
     /* The holes by rising x of their middle. */
     uint32_t hole_order[CP_DRILL_MAX_HOLES];
-    /* The pads of the outer layers, to find the origin of the netlist. */
+    /* The pads of the outer layers, to find the origin of the netlist: those with
+     * a part and a pin, in the order of these names, and the others. */
+    CpFabPadName pad_names[CP_DRILL_MAX_HOLES];
+    size_t pad_name_count;
     CpDrillList pads;
     uint32_t pad_order[CP_DRILL_MAX_HOLES];
     /* The position of the board that is the origin of the Gerber files. The

@@ -291,6 +291,226 @@ static void test_offset(void)
     }
 }
 
+/* Parts with two pads. The netlist and the copper have their names, and KiCad
+ * rounds the positions of the netlist. */
+typedef struct {
+    size_t pads;
+    CpGerberPoint origin;
+    /* The offset of the copper, in one direction or in four. */
+    int32_t offset;
+    size_t direction;
+    bool turned;
+    /* Each pad has a hole, and the drill files have it. */
+    bool drilled;
+    bool kept;
+    /* The pads are a regular grid with ten rows. */
+    bool grid;
+    /* The Gerber files have no names, and the outer pads are missing. */
+    bool nameless;
+} Parts;
+
+static const CpGerberPoint far_origin = {100000000, -140000000};
+
+static int32_t rounded(int32_t nm)
+{
+    int32_t half = nm < 0 ? -(int32_t)CP_FAB_NETLIST_STEP_NM / 2 : (int32_t)CP_FAB_NETLIST_STEP_NM / 2;
+    return (nm + half) / (int32_t)CP_FAB_NETLIST_STEP_NM * (int32_t)CP_FAB_NETLIST_STEP_NM;
+}
+
+/* The name of a part or a pin, or its first characters. */
+static uint32_t name_of(size_t number, bool part, bool complete)
+{
+    char name[24];
+    int len = snprintf(name, sizeof name, part ? "U%zu-LONG" : "%zuABCD", 100U + number);
+    size_t cut = part ? 6U : 4U;
+    return cp_gerber_name(&work.store, name, complete ? (size_t)len : cut);
+}
+
+static void add_drilled(CpGerberPoint at)
+{
+    CpDrillHole hole = {at, at, 1000000, 0U, 1U, 2U, true, false};
+    work.drills.holes[work.drills.count] = hole;
+    work.drills.count++;
+}
+
+static void add_part_pad(const Parts *parts, size_t index)
+{
+    static const int32_t turns[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+    const int32_t *turn = turns[parts->turned ? index % 4U : parts->direction];
+    CpGerberPoint at = {(int32_t)random_to(90000U) * 1000, (int32_t)random_to(90000U) * 1000};
+    if (parts->grid) {
+        at.x = (int32_t)(index / 10U) * (int32_t)PITCH;
+        at.y = (int32_t)(index % 10U) * (int32_t)PITCH;
+    }
+    bool outer = (bool)(at.x < 9000000 || at.x > 81000000 || at.y < 9000000 || at.y > 81000000);
+    CpFabPoint point = {{rounded(at.x), rounded(at.y)}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 1U, true, false};
+    point.part = name_of(index / 2U, true, false);
+    point.pin = name_of(index % 2U, false, false);
+    point.drill = parts->drilled ? 1000000 : 0;
+    work.netlist.points[index] = point;
+    at.x += parts->origin.x;
+    at.y += parts->origin.y;
+    if (parts->drilled && parts->kept) {
+        add_drilled(at);
+    }
+    at.x += turn[0] * parts->offset;
+    at.y += turn[1] * (parts->offset * 4 / 5);
+    if (!parts->nameless || !outer) {
+        add_flash(1U, at);
+        CpGerberObject *pad = &work.store.objects[work.store.object_count - 1U];
+        pad->part = parts->nameless ? 0U : name_of(index / 2U, true, true);
+        pad->pin = parts->nameless ? 0U : name_of(index % 2U, false, true);
+    }
+}
+
+static void make_parts(const Parts *parts)
+{
+    clear_copper();
+    cp_fab_results_init(&work.results);
+    work.drills.count = 0U;
+    work.netlist.count = parts->pads;
+    work.netlist_ready = true;
+    /* The names do not have the order of the pads. */
+    for (size_t i = parts->pads; i > 0U; --i) {
+        (void)name_of(i * 7U % parts->pads, true, false);
+    }
+    for (size_t i = 0U; i < parts->pads; ++i) {
+        add_part_pad(parts, i);
+    }
+}
+
+/* Add holes that have no name. The drill files have them at other places when moved
+ * is not 0. */
+static void add_vias(size_t count, int32_t moved)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        CpGerberPoint at = {(int32_t)random_to(90000U) * 1000, (int32_t)random_to(90000U) * 1000};
+        CpFabPoint point = {{rounded(at.x), rounded(at.y)}, 0U, 0U, 0U, 0U, 1000000, 0U, 0U, 0U, true,
+                            true};
+        work.netlist.points[work.netlist.count] = point;
+        work.netlist.count++;
+        at.x += far_origin.x + moved * (int32_t)(i * i);
+        at.y += far_origin.y;
+        add_drilled(at);
+    }
+}
+
+/* An offset of half of the pad puts its position on the edge of the copper. */
+static void test_edge_offset(void)
+{
+    static CpBoardOther other;
+    for (size_t round = 0U; round < 24U; ++round) {
+        Parts parts = {.pads = 4U + 4U * (round / 2U), .origin = far_origin, .offset = 500000,
+                       .direction = round / 2U % 4U, .turned = (bool)(round >= 12U)};
+        make_parts(&parts);
+        give_board(&other, "(setup (aux_axis_origin 100 140))");
+        /* Without the board, nothing shows the origin of these pads exactly. */
+        work.has_board = (bool)(round % 2U == 0U || !parts.turned);
+        bool found = finds_origin(parts.origin);
+        check(found == work.has_board, "origin", "position on the edge of the pad");
+        check(work.netlist_ready == work.has_board, "netlist", "position on the edge of the pad");
+        const CpFabCheckResult *result = &work.results.checks[CP_FAB_CONNECTIONS];
+        check(result->reason == (work.has_board ? CP_FAB_CODE_NONE : CP_FAB_MISSING_INPUT),
+              "reason", "position on the edge of the pad");
+        work.has_board = false;
+    }
+}
+
+/* Most pads have an offset, and the board has another drill origin now. Holes or
+ * most pads without an offset show the origin, and else it is not known. */
+static void test_unknown_origin(void)
+{
+    static CpBoardOther other;
+    for (size_t round = 0U; round < 24U; ++round) {
+        size_t kind = round % 4U;
+        Parts parts = {.pads = 8U + 2U * round, .origin = far_origin, .offset = kind == 1U ? 0 : 450000,
+                       .turned = (bool)(kind != 3U), .drilled = (bool)(kind == 2U), .kept = true};
+        make_parts(&parts);
+        /* The pads with one offset agree with a wrong origin, but the vias do not. */
+        add_vias(kind == 3U ? 4U : 0U, 0);
+        give_board(&other, "(setup (aux_axis_origin 70 90))");
+        work.has_board = (bool)(round % 8U < 4U);
+        bool known = (bool)(kind != 0U);
+        check(finds_origin(parts.origin) == known, "origin", "another drill origin");
+        check(work.netlist_ready == known, "netlist", "another drill origin");
+        /* The mean of many points is better than one rounded position. */
+        check((bool)(kind == 0U || round < 8U
+                     || (labs((long)work.netlist_origin.x - parts.origin.x) < 700L
+                         && labs((long)work.netlist_origin.y - parts.origin.y) < 700L)),
+              "mean", "another drill origin");
+        check((bool)(known || work.results.checks[CP_FAB_DRILL].reason
+                     == (work.has_board ? CP_FAB_NOTHING_EXAMINED : CP_FAB_MISSING_INPUT)),
+              "reason", "another drill origin");
+        work.has_board = false;
+    }
+}
+
+/* The drill files do not have the plated holes. The pads show the origin, with
+ * the board and without it. */
+static void test_removed_holes(void)
+{
+    static CpBoardOther other;
+    for (size_t round = 0U; round < 8U; ++round) {
+        Parts parts = {.pads = 20U, .origin = far_origin, .drilled = true,
+                       .grid = (bool)(round % 4U < 2U)};
+        make_parts(&parts);
+        /* Two holes without plating are still there. */
+        add_vias(round < 4U ? 0U : 2U, 0);
+        for (size_t i = 0U; i < work.drills.count; ++i) {
+            work.drills.holes[i].plated = false;
+            work.netlist.points[parts.pads + i].plated = false;
+        }
+        give_board(&other, "(setup (aux_axis_origin 100 140))");
+        work.has_board = (bool)(round % 2U == 0U);
+        check((bool)(finds_origin(parts.origin) && work.netlist_ready), "origin",
+              "no drill file with the plated holes");
+        work.has_board = false;
+    }
+}
+
+/* The drill origin of the board changed by one pitch of a regular grid. */
+static void test_changed_origin(void)
+{
+    static CpBoardOther other;
+    for (size_t round = 0U; round < 4U; ++round) {
+        Parts parts = {.pads = 100U, .origin = far_origin, .drilled = (bool)(round % 2U == 0U),
+                       .kept = (bool)(round < 2U), .grid = true};
+        make_parts(&parts);
+        give_board(&other, "(setup (aux_axis_origin 102.54 140))");
+        check((bool)(finds_origin(parts.origin) && work.netlist_ready), "origin",
+              "drill origin that changed by one pitch");
+        work.has_board = false;
+    }
+}
+
+/* Gerber files without names, and the outer pads are missing. */
+static void test_nameless(void)
+{
+    for (size_t round = 0U; round < 6U; ++round) {
+        const Parts parts = {.pads = 60U + round, .origin = far_origin, .nameless = true};
+        make_parts(&parts);
+        check((bool)(finds_origin(parts.origin) && work.netlist_ready), "origin", "pads without names");
+    }
+}
+
+/* The netlist of another board gives failures, also when all pads of the board
+ * have an offset. */
+static void test_foreign_netlist(void)
+{
+    for (size_t round = 0U; round < 6U; ++round) {
+        bool holes = (bool)(round % 3U == 2U);
+        const Parts parts = {.pads = 40U, .origin = far_origin, .offset = holes ? 450000 : 0,
+                             .turned = true, .drilled = (bool)(round % 3U == 1U), .kept = true};
+        make_parts(&parts);
+        for (size_t i = 0U; i < work.netlist.count && !holes; ++i) {
+            work.netlist.points[i].at.x = (int32_t)random_to(90000U) * 1000;
+        }
+        add_vias(holes ? 8U : 0U, 1000000);
+        (void)finds_origin(parts.origin);
+        check(work.netlist_ready, "netlist", "netlist of another board");
+    }
+}
+
 /* No origin agrees with a large netlist. The search must leave steps to the other
  * checks. */
 static void test_other_netlist(void)
@@ -542,6 +762,12 @@ int main(int argc, char **argv)
     test_other_holes();
     test_one_hole();
     test_offset();
+    test_edge_offset();
+    test_unknown_origin();
+    test_removed_holes();
+    test_changed_origin();
+    test_nameless();
+    test_foreign_netlist();
     test_other_netlist();
     test_large_hole();
     test_many_points();
