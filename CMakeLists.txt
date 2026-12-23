@@ -128,6 +128,9 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/sha256.c
+  engine/src/project_files.c
+  engine/src/preview_binding.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -429,7 +432,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation)
+      snapshot_compare expectation preview)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
