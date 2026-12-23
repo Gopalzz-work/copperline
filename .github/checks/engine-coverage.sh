@@ -110,6 +110,7 @@ binaries=(
   "$build/copperline-upgrade-cli"
   "$build/copperline-schematic-layout-tests"
   "$build/copperline-relayout-tests"
+  "$build/copperline-session-tests"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"
