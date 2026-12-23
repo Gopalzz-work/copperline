@@ -541,7 +541,7 @@ The sections of the tickets count each one alone or on an earlier base. This sec
 | Owned static and coverage sources | 308 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
 
 - **Static storage:** the program needs about 978 MiB (`size`, GCC 13.3.0, `-O3`). The objects of `check constraints`, `generate constraints`, `check stress`, `simulate circuit`, `simulate system`, `simulate variation` and `generate review` are members of `CpCommandStorage` too. `drawings_cli.c`, `pcb_cli.c`, `stress_cli.c`, `simulate_cli.c`, `system_cli.c` and `vary_cli.c` name it. The netlist check that `simulate circuit` and `simulate variation` need is in the same struct as their own object.
-- **Stack:** the deepest path of the command line has 30,848 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The recovery text of an error now has 1,024 bytes instead of 512.
+- **Stack:** the deepest path of the command line has 31,480 bytes. It is `generate schematic` with the pin index of a detail sheet. One error object of `schem_layout_sides.c` is static for this. The deepest path of the server has 30,560 bytes, in the tool `check_schematic`. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The recovery text of an error now has 1,024 bytes instead of 512.
 - **Fuzzing:** `fuzz_replay` has 47 modes.
 - **Verifier:** the bundled verifier reads 512 source entries. The build has more than 256.
 

@@ -106,7 +106,7 @@ static const char notes[] =
     "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
     "Pins of a net with lookup, and the result of one edit without a change to a file\n"
     "with preview. KiCad does not check these answers.\n"
-    "Read-only Model Context Protocol server for AI agents with mcp.\n"
+    "Model Context Protocol server for AI agents with mcp.\n"
     "Recovery of an interrupted change and undo of a finished change with tx.\n"
     "Requirements matrix, open decisions and decision records of a design with review.\n"
     "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"

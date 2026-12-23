@@ -548,7 +548,8 @@ jobs:
 
   production:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Phase 1 needs 17 minutes. The tests of engine/parts run two times.
+    timeout-minutes: 40
     env:
       CC: gcc
       CANDIDATE_REVISION: >-

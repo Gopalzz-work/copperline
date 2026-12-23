@@ -4,11 +4,13 @@
 #include "text.h"
 
 /* parts are the components with a table in the natural order of their
- * references. rails is true for each supply net of the graph. */
+ * references. rails is true for each supply net of the graph. unused is the
+ * error of a sheet that has no space for the index. */
 typedef struct {
     size_t parts[CP_CIRCUIT_MAX_COMPONENTS];
     size_t part_count;
     bool rails[CP_CIRCUIT_MAX_NETS];
+    CpSchemError unused;
 } Sides;
 
 /* Too large for the stack. One process runs one command. */
@@ -171,11 +173,9 @@ bool cp_layout_with_sides(const CpSchematic *design, size_t sheet,
     cp_layout_start(layout, 0U);
     const CpIndexRequest request = {design, sheet, s->parts, s->part_count,
         s->rails, layout->frame.index.right - layout->frame.index.left};
-    CpSchemError unused;
-    cp_zero_bytes(&unused, sizeof unused);
     const bool on_sheet = (bool)(s->part_count > 0U
         && cp_index_prepare(&request)
-        && place(design, sheet, layout, true, &unused));
+        && place(design, sheet, layout, true, &s->unused));
     if (!on_sheet && !place(design, sheet, layout, false, error)) {
         return false;
     }
