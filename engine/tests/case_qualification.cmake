@@ -95,11 +95,17 @@ file(WRITE "${candidate_profile}" "{
 ")
 
 set(candidate_build "${base}/candidate-engine")
+set(sanitizer_options "")
+if(NOT "${SANITIZER_FLAGS}" STREQUAL "")
+  set(sanitizer_options "-DCMAKE_C_COMPILER=${SANITIZER_COMPILER}"
+    "-DCMAKE_C_FLAGS=${SANITIZER_FLAGS}")
+endif()
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${candidate_build}"
     -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
     -DCOPPERLINE_REAL_KICAD_TESTS=OFF
     "-DCOPPERLINE_KICAD_BUILDS_FILE=${candidate_profile}"
+    ${sanitizer_options}
   RESULT_VARIABLE config_res
   OUTPUT_VARIABLE config_out
   ERROR_VARIABLE config_err

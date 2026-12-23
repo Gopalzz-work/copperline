@@ -478,6 +478,24 @@ set(zero_a "${base}/zero-a.json")
 cp_write_coverage("${zero_a}" "${entry_a_zero};${entry_b}" 10 9 90.0 20 13 65.0)
 cp_expect_gate("zero_measurement" "${zero_a}" "${thresholds_ok}" FALSE "zero_measurement")
 
+# llvm-cov lists a header that only gives the text of a macro, without a line of
+# code. Such a header is no measurement. A header with code needs a threshold.
+cp_coverage_file("/repo/engine/src/macro.h" 0 0 0.0 0 0 0.0)
+set(entry_macro "${CP_COVERAGE_ENTRY}")
+cp_write_coverage("${base}/macro.json" "${entry_a};${entry_macro};${entry_b}"
+  20 17 85.0 20 13 65.0)
+cp_expect_gate("header_without_code" "${base}/macro.json" "${thresholds_ok}" TRUE "")
+cp_coverage_file("/repo/engine/src/macro.h" 5 5 100.0 2 2 100.0)
+set(entry_macro "${CP_COVERAGE_ENTRY}")
+cp_write_coverage("${base}/macro-code.json" "${entry_a};${entry_macro};${entry_b}"
+  25 22 88.0 22 15 68.18)
+cp_expect_gate("header_with_code" "${base}/macro-code.json" "${thresholds_ok}" FALSE "missing_threshold")
+cp_coverage_file("/repo/engine/src/c.c" 0 0 0.0 0 0 0.0)
+set(entry_c "${CP_COVERAGE_ENTRY}")
+cp_write_coverage("${base}/zero-c.json" "${entry_a};${entry_c};${entry_b}"
+  20 17 85.0 20 13 65.0)
+cp_expect_gate("source_without_code" "${base}/zero-c.json" "${thresholds_ok}" FALSE "zero_measurement")
+
 # Reviewed line and branch thresholds.
 cp_coverage_file("/repo/engine/src/a.c" 10 6 60.0 10 7 70.0)
 set(entry_a_low_line "${CP_COVERAGE_ENTRY}")

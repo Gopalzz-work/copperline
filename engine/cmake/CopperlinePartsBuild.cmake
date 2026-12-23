@@ -51,7 +51,7 @@ foreach(_cp_key IN LISTS CP_PART_COMMANDS)
        AND NOT CP_SHARED_MAIN MATCHES "copperline ${_cp_words}[^a-z0-9_-]")
       list(APPEND _cp_named "${_cp_words}")
       string(REGEX REPLACE " [[|-].*" "" _cp_line "${_cp_line}")
-      string(APPEND _cp_recovery " \\\n    \" | copperline ${_cp_line}\"")
+      string(APPEND _cp_recovery " \\\n    \" | ${_cp_line}\"")
     endif()
   endforeach()
 endforeach()
@@ -129,16 +129,19 @@ list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
 target_sources(copperline_core PRIVATE ${_cp_absolute})
 # As in CMakeLists.txt, the fault program compiles only the sources with a fault
-# hook again. The bundled verifier reads at most 256 compile entries.
+# hook again.
 if(BUILD_TESTING)
   foreach(_cp_source IN LISTS _cp_absolute)
     file(STRINGS "${_cp_source}" _cp_fault_hook
-      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS|CP_UPGRADE_STOP")
     if(_cp_fault_hook)
       target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
     endif()
   endforeach()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cp_absolute})
+  # This program compiles main.c with another build profile. That directory stays
+  # the first one.
+  target_include_directories(copperline-upgrade-cli PRIVATE "${_cp_generated}")
 endif()
 
 # Engine sources can call functions of the math library. Some test programs

@@ -77,7 +77,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
   installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
-  installed_limits installed_unsupported_format installed_timeout \
+  installed_limits installed_image_size installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
@@ -99,11 +99,26 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_reference_review \
   unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
-  unit_schematic_layout unit_schematic_path \
+  unit_schematic_layout unit_schematic_path unit_schematic_overview \
   installed_schematic installed_schematic_review \
+  unit_rail installed_rail_check \
+  installed_upgrade_check \
+  installed_schematic_check \
+  unit_snapshot_compare \
+  unit_eval installed_eval \
+  unit_expectation unit_preview \
+  unit_project_tx unit_tx_faults installed_tx \
+  unit_kicad_readers unit_sheet_merge \
+  unit_upgrade installed_upgrade \
+  unit_decision unit_decision_faults \
+  unit_review installed_review \
+  unit_authority unit_authority_faults \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_detail \
-  unit_relayout installed_relayout installed_relayout_real_kicad)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check
+  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_native installed_session installed_native_real_kicad)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -147,11 +162,26 @@ write_pass_logs() {
     reference_cli.c \
     part_import_input.c part_import_convert.c part_import_compare.c \
     part_import.c part_import_report.c part_import_cli.c \
+    rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+    rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+    sha256.c project_files.c preview_binding.c \
+    preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
+    eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
+    xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
+    expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+    project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
+    upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
+    decision_record.c decision_log.c \
+    review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+    authority_ssh.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+    sheet_merge.c sheet_merge_class.c sheet_merge_hash.c sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
     schem_cli.c sexpr_walk.c \
     relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+    toolchain_cache.c sheet_reuse.c relayout_select.c session.c native_lookup.c \
+    native_compare.c native_preview.c native_run.c native_report.c native_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
