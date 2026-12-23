@@ -911,11 +911,15 @@ static void test_long_differences(TestState *state)
         256U, 257U, 900U, 1990U, 1998U};
     for (size_t form = 0U; form < 2U; ++form) {
         const char *item = form == 0U ? "field value Note" : "statement note";
-        for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
-            for (size_t k = 0U; k < 2000U; k += 2U) {
+        for (size_t i = 0U; i < 2U * (sizeof places / sizeof places[0]); ++i) {
+            /* With one byte before the characters, the cuts are inside them. */
+            size_t shift = i % 2U;
+            (void)memset(value, 'x', 2000U);
+            for (size_t k = shift; k + 1U < 2000U; k += 2U) {
                 (void)memcpy(&value[k], "\xC3\x96", 2U);
             }
-            size_t at = places[i] - places[i] % 2U;
+            size_t at = places[i / 2U];
+            at = at >= 1998U ? 1998U - shift : at - at % 2U + shift;
             (void)memcpy(&value[at], "AB", 2U);
             put_long(left, sizeof left, form == 0U, value);
             (void)memcpy(&value[at], "YZ", 2U);
@@ -927,7 +931,11 @@ static void test_long_differences(TestState *state)
                        && !found_differences.complete
                        && strstr(d->before, "AB") != NULL
                        && strstr(d->after, "YZ") != NULL
-                       && strstr(d->after, "...") != NULL
+                       && (at < 100U
+                           || strncmp(d->before, "...", 3U) == 0)
+                       && (at >= 1700U
+                           || strcmp(&d->before[strlen(d->before) - 3U],
+                                     "...") == 0)
                        && cp_utf8_valid(d->before, strlen(d->before))
                        && cp_utf8_valid(d->after, strlen(d->after)), item);
         }
