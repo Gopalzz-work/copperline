@@ -3,7 +3,7 @@
 
 enum {
     CORNERS = 4,
-    /* The width that KiCad gives a line of width 0. */
+    /* The width that KiCad gives a line without a width. */
     LINE_NM = 100000
 };
 
@@ -132,7 +132,7 @@ static void add_outline(CpObjectText object, const Rectangle *rectangle, CpText 
     cp_text_char(out, ')');
 }
 
-/* KiCad gives a line of width 0 the width 0.1 mm when it saves. The result gives
+/* KiCad gives a line of width 0 or less the width 0.1 mm when it saves. The result gives
  * the end of the copied bytes. */
 static size_t add_width(CpObjectText object, size_t copied, CpText *out)
 {
@@ -144,7 +144,7 @@ static size_t add_width(CpObjectText object, size_t copied, CpText *out)
     }
     CpObjectText list = cp_object_part(object, stroke);
     if (!cp_object_child_value(list, CP_NAME_WIDTH, 0U, &value)
-        || !cp_object_length_parse(cp_object_part(list, value), &width) || width != 0) {
+        || !cp_object_length_parse(cp_object_part(list, value), &width) || width > 0) {
         return copied;
     }
     cp_object_add(out, object.data, copied, stroke.start + value.start);

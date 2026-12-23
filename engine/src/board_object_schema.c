@@ -953,6 +953,17 @@ static bool check_line(CpObjectText shape)
         && cp_object_length_parse(cp_object_part(list, width), &nm) && (nm > 0 || filled);
 }
 
+/* The same for a shape of a pad. A shape without a fill list is filled if it has no
+ * line. A width below 0 is not possible here. */
+static bool check_part_line(CpObjectText shape, bool area)
+{
+    CpObjectSpan width;
+    int32_t nm = 0;
+    return cp_object_child_value(shape, CP_NAME_WIDTH, 0U, &width)
+        && cp_object_length_parse(cp_object_part(shape, width), &nm)
+        && (nm > 0 || (area && !child_is(shape, CP_NAME_FILL, "no")));
+}
+
 /* Only the removal of small islands has an area. */
 static bool check_islands(CpObjectText fill)
 {
@@ -1253,8 +1264,15 @@ static bool check_object(Checker *checker, const Frame *frame)
         return check_line(object);
     case IN_ARC:
         return check_arc(object, true) && check_line(object);
+    case IN_PART_LINE:
+    case IN_PART_CURVE:
+        return check_part_line(object, false);
+    case IN_PART_RECT:
+    case IN_PART_CIRCLE:
+    case IN_PART_POLY:
+        return check_part_line(object, true);
     case IN_PART_ARC:
-        return check_arc(object, true);
+        return check_arc(object, true) && check_part_line(object, false);
     case IN_PTS_ARC:
         return check_arc(object, false);
     case IN_BOX:
