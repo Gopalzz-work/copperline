@@ -1524,7 +1524,10 @@ static void test_terminal(void)
 typedef enum {
     TERMINAL_NONE = 0,
     TERMINAL_FRONT = 1,
-    TERMINAL_BACK = 2
+    TERMINAL_BACK = 2,
+    /* In the foreground until the question, and then in the background, where
+     * the command gets SIGTERM. */
+    TERMINAL_LEFT = 3
 } Terminal;
 
 /* What the person types. NULL is nothing. */
@@ -1541,6 +1544,8 @@ typedef struct {
     char screen[16384];
     size_t used;
     bool echo;
+    /* The signal that ended the command, or 0. */
+    int number;
 } Outcome;
 
 /* "copperline review amp.review.json --sign 1 --key <key>" with its report in
@@ -1571,14 +1576,38 @@ static const char *run_command(const char *key)
     return code == 0 ? "" : "refused";
 }
 
-/* The process that has the session. Its end takes the terminal away on macOS,
- * so it stays until the parent has seen the state of the terminal. */
-static void session_leader(pid_t worker, int done)
+/* The signal that ended or stopped the worker, 0 after a normal end, or
+ * NO_SIGNAL. */
+enum { NO_SIGNAL = 127 };
+
+static int worker_end(pid_t worker)
 {
-    char end = '\0';
-    bool good = (bool)(worker > 0 && waitpid(worker, NULL, 0) == worker);
-    good = (bool)(read(done, &end, 1U) == 0 && good);
-    _exit(good ? 0 : 1);
+    int status = 0;
+    if (worker <= 0 || waitpid(worker, &status, WUNTRACED) != worker) {
+        return NO_SIGNAL;
+    }
+    if (WIFSTOPPED(status)) {
+        (void)kill(worker, SIGKILL);
+        return waitpid(worker, NULL, 0) == worker ? WSTOPSIG(status) : NO_SIGNAL;
+    }
+    return WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+}
+
+/* The process that has the session. Its end takes the terminal away on macOS,
+ * so it stays until the parent has seen the state of the terminal. A byte of the
+ * parent takes the terminal away from the worker. */
+static void session_leader(const Session *s, pid_t worker, int done)
+{
+    char byte = '\0';
+    bool good = true;
+    if (s->terminal == TERMINAL_LEFT) {
+        good = (bool)(worker > 0 && read(done, &byte, 1U) == 1
+                      && tcsetpgrp(STDIN_FILENO, getpgrp()) == 0
+                      && kill(worker, SIGTERM) == 0);
+    }
+    const int number = worker_end(worker);
+    good = (bool)(read(done, &byte, 1U) == 0 && good);
+    _exit(good ? number : NO_SIGNAL);
 }
 
 /* In the child: get the terminal, sign in a process of its own, and send the
@@ -1594,27 +1623,34 @@ static void session_child(const Session *s, const char *name, int result,
                        && dup2(fd, STDERR_FILENO) >= 0);
     }
     /* The keyboard stops the worker only. */
-    ready = (bool)(signal(SIGINT, SIG_IGN) != SIG_ERR && ready);
+    ready = (bool)(signal(SIGINT, SIG_IGN) != SIG_ERR
+                   && signal(SIGTTOU, SIG_IGN) != SIG_ERR && ready);
     const pid_t worker = fork();
     if (worker != 0) {
         (void)close(result);
-        session_leader(worker, done);
+        session_leader(s, worker, done);
     }
-    ready = (bool)(signal(SIGINT, SIG_DFL) != SIG_ERR && close(done) == 0
-                   && ready);
-    if (s->terminal == TERMINAL_BACK) {
+    if (s->terminal == TERMINAL_BACK || s->terminal == TERMINAL_LEFT) {
         ready = (bool)(ready && setpgid(0, 0) == 0);
     }
+    if (s->terminal == TERMINAL_LEFT) {
+        ready = (bool)(ready && tcsetpgrp(STDIN_FILENO, getpgrp()) == 0);
+    }
+    ready = (bool)(signal(SIGINT, SIG_DFL) != SIG_ERR
+                   && signal(SIGTTOU, SIG_DFL) != SIG_ERR && close(done) == 0
+                   && ready);
     const char *const reason = !ready ? "no session"
         : (s->command ? run_command(s->key) : sign_record(s->key));
     const char *const answer = reason[0] == '\0' ? "signed" : reason;
     _exit(write(result, answer, strlen(answer)) > 0 ? 0 : 1);
 }
 
-/* Show the screen and type the text once after the question. The last step is
- * the reason of the child. */
-static bool session_step(const Session *s, int screen, int result, Outcome *o)
+/* Show the screen and type the text once after the question. For TERMINAL_LEFT,
+ * the text goes to the leader. The last step is the reason of the child. */
+static bool session_step(const Session *s, int screen, int leader, int result, // NOLINT(bugprone-easily-swappable-parameters)
+                         Outcome *o)
 {
+    const int input = s->terminal == TERMINAL_LEFT ? leader : screen;
     struct pollfd files[2] = {{screen, POLLIN, 0}, {result, POLLIN, 0}};
     if (poll(files, 2U, 30000) <= 0) {
         return false;
@@ -1627,7 +1663,7 @@ static bool session_step(const Session *s, int screen, int result, Outcome *o)
         o->screen[o->used] = '\0';
         if (!asked && s->typed != NULL
             && strstr(o->screen, "assphrase") != NULL) {
-            check((bool)(write(screen, s->typed, strlen(s->typed)) > 0),
+            check((bool)(write(input, s->typed, strlen(s->typed)) > 0),
                   "session", "type");
         }
     }
@@ -1658,7 +1694,7 @@ static void run_session(const Session *s, Outcome *o)
     }
     check((bool)(keep >= 0 && child > 0 && close(ends[1]) == 0
                  && close(done[0]) == 0), "session", "start");
-    for (unsigned i = 0U; i < 1000U && session_step(s, screen, ends[0], o);
+    for (unsigned i = 0U; i < 1000U && session_step(s, screen, done[1], ends[0], o);
          ++i) {
     }
     /* A child that ends by a signal sends nothing. */
@@ -1666,11 +1702,14 @@ static void run_session(const Session *s, Outcome *o)
     check((bool)(got >= 0), "session", "result");
     o->echo = (bool)(tcgetattr(keep, &mode) == 0
                      && (mode.c_lflag & (tcflag_t)ECHO) != 0);
-    check((bool)(close(done[1]) == 0 && waitpid(child, NULL, 0) == child
-                 && close(ends[0]) == 0
+    int status = 0;
+    check((bool)(close(done[1]) == 0 && waitpid(child, &status, 0) == child
+                 && WIFEXITED(status) && close(ends[0]) == 0
                  && close(keep) == 0 && close(screen) == 0), "session", "end");
+    o->number = WIFEXITED(status) ? WEXITSTATUS(status) : NO_SIGNAL;
 }
 
+/* An empty reason is for a command that a signal ends after the question. */
 static void in_session(Terminal terminal, const char *key, const char *typed, // NOLINT(bugprone-easily-swappable-parameters)
                        const char *reason, const char *label)
 {
@@ -1678,8 +1717,14 @@ static void in_session(Terminal terminal, const char *key, const char *typed, //
     static Outcome o; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     run_session(&s, &o);
     check(cp_text_is(o.reason, reason), label, o.reason);
-    check((bool)(strstr(o.screen, "secret") == NULL && o.echo), label,
+    /* A command in the background must not change the terminal. */
+    check((bool)(strstr(o.screen, "secret") == NULL
+                 && o.echo == (terminal != TERMINAL_LEFT)), label,
           "the terminal");
+    const int stop = terminal == TERMINAL_LEFT ? SIGTERM : SIGINT;
+    check(o.number == (reason[0] == '\0' ? stop : 0), label, "the signal");
+    check((bool)(reason[0] != '\0' || strstr(o.screen, "assphrase") != NULL),
+          label, "the question");
     check((bool)(exists("0001.json.sig") == cp_text_is(reason, "signed")), label,
           "signature file");
 }
@@ -1719,6 +1764,8 @@ static void test_terminal(void)
     check(cp_platform_env_set(FAKE, "stay"), "fake", "stay");
     in_session(TERMINAL_FRONT, "first", "\003", "",
                "interrupt of a program that stays");
+    in_session(TERMINAL_LEFT, "first", "x", "",
+               "end of a command in the background");
     check(cp_platform_env_set(FAKE, NULL), "fake", "none");
     tools.verifier = keygen;
 }

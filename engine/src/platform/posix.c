@@ -30,6 +30,7 @@ enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
        POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
+       POSIX_SETTLE_GROUP_MAX = 2500, POSIX_SETTLE_WORK_MAX = 1048576,
        POSIX_FEED_MAX = 256, POSIX_COMPARE_MAX = 4096 };
 
 /* Linux gives a child its input in sealed memory. Each other system uses a
@@ -52,6 +53,7 @@ static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_late_ends; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -77,6 +79,13 @@ void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_fail_limits(unsigned count);
 void cp_test_miss_group_kills(unsigned count);
+void cp_test_delay_end(unsigned count);
+
+/* The next checks find that the child still runs, as on a machine that stalls. */
+void cp_test_delay_end(unsigned count)
+{
+    cp_test_late_ends = count;
+}
 
 void cp_test_fail_limits(unsigned count)
 {
@@ -214,6 +223,7 @@ void cp_test_reset_faults(void)
     cp_test_missed_group_kills = 0U;
     cp_test_flush_failures = 0U;
     cp_test_failed_limits = 0U;
+    cp_test_late_ends = 0U;
 }
 
 void cp_test_fail_next_flush(void)
@@ -2556,6 +2566,12 @@ bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
 static int child_ended(pid_t pid)
 {
     siginfo_t info = {0};
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_late_ends > 0U) {
+        cp_test_late_ends--;
+        return 0;
+    }
+#endif
     if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
         return errno == EINTR ? 0 : -1;
     }
@@ -2591,14 +2607,15 @@ static GroupState kill_and_look(pid_t pid, bool look, unsigned *work)
  * system: a process that a member starts at the same time can join the group
  * after the signal. So repeat the signal until the leader ended and no other
  * live process is in the group. Only then reap the leader, because its zombie
- * keeps the number of the group. */
+ * keeps the number of the group. A busy machine can need seconds to end a
+ * process after the signal. */
 static bool settle_group(pid_t pid, int *status)
 {
-    unsigned work = POSIX_GROUP_WORK_MAX;
+    unsigned work = POSIX_SETTLE_WORK_MAX;
     unsigned unknown = 0U;
     int ended = 0;
     GroupState group = CP_GROUP_LIVE;
-    for (unsigned i = 0U; i < POSIX_SETTLE_MAX && group != CP_GROUP_EMPTY
+    for (unsigned i = 0U; i < POSIX_SETTLE_GROUP_MAX && group != CP_GROUP_EMPTY
                           && unknown < POSIX_UNKNOWN_MAX; ++i) {
         ended = ended == 1 ? 1 : child_ended(pid);
         if (ended < 0) {
@@ -2798,6 +2815,15 @@ static bool request_ok(const SpawnRequest *r, unsigned longest_ms)
     return true;
 }
 
+/* A child that was stopped can leave the echo of the terminal off. In the
+ * background, the terminal belongs to another process group. A change of its
+ * mode is then wrong, and SIGTTOU would stop this process. */
+static bool terminal_back(const TerminalState *terminal)
+{
+    return (bool)(terminal == NULL || tcgetpgrp(terminal->fd) != getpgrp()
+        || tcsetattr(terminal->fd, TCSANOW, &terminal->before) == 0);
+}
+
 /* Run the child to its end. This does not close the files. */
 static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
 {
@@ -2810,7 +2836,10 @@ static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
     if (!copy_args(storage, args, r->argv) || !guard_block(&guard)) {
         return CP_SPAWN_FAILED;
     }
+    /* The terminal must be set back before the signals are released, because one
+     * of them can end this process. */
     if (!spawn_child(args, files, &guard.mask, &pid)) {
+        (void)terminal_back(files->terminal);
         guard_release(&guard);
         return CP_SPAWN_FAILED;
     }
@@ -2821,10 +2850,7 @@ static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
         wait.start = UINT64_MAX;
     }
     CpSpawnResult result = wait_child(pid, &wait);
-    /* A child that was stopped can leave the echo of the terminal off. This
-     * must be before guard_stop, which can end this process by a signal. */
-    if (files->terminal != NULL
-        && tcsetattr(files->terminal->fd, TCSANOW, &files->terminal->before) != 0) {
+    if (!terminal_back(files->terminal)) {
         result = CP_SPAWN_FAILED;
     }
     guard_stop(&guard);

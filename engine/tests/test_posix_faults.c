@@ -29,6 +29,7 @@ void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_miss_group_kills(unsigned count);
+void cp_test_delay_end(unsigned count);
 void cp_test_fail_limits(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -4678,6 +4679,21 @@ static int run_transaction_files_test(void)
     return failures;
 }
 
+/* A program that is stopped at its time limit gives a timeout, also if the
+ * machine needs about two seconds to end it. */
+static int run_late_end_test(void)
+{
+    const char *const argv[] = {"/bin/sh", "-c", "sleep 30", NULL};
+    char text[16] = {0};
+    size_t length = 0U;
+    int code = 0;
+    cp_test_delay_end(1000U);
+    const CpSpawnResult result = cp_platform_spawn_capture(argv, 100U, NULL,
+        NULL, text, sizeof text, &length, &code);
+    cp_test_delay_end(0U);
+    return check_bool(result == CP_SPAWN_TIMEOUT, "late end", "timeout");
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -4693,6 +4709,7 @@ int main(int argc, char **argv)
     int failures = 0;
     failures += run_interrupt_test();
     failures += run_signal_test();
+    failures += run_late_end_test();
     failures += run_cleanup_test();
 #ifdef COPPERLINE_PLATFORM_LINUX
     failures += run_limit_test();

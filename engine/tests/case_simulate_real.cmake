@@ -16,7 +16,7 @@ file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/tmp" "${base}/home"
 file(COPY "${FIXTURES}/schematic-check/project" DESTINATION "${base}")
 set(program_env "PATH=${base}/empty" "ProgramFiles=${base}/empty"
   "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
-  "COPPERLINE_KICAD_TIMEOUT_MS=" "HOME=${base}/home"
+  "COPPERLINE_KICAD_TIMEOUT_MS=60000" "HOME=${base}/home"
   "COPPERLINE_NGSPICE=${REAL_NGSPICE}" "COPPERLINE_SIM_TIMEOUT_MS=30000")
 
 # Start files of the user with a command. No run can use them.

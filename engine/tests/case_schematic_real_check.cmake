@@ -140,7 +140,8 @@ endif()
 copy_project(missing)
 file(REMOVE "${base}/missing/bias.kicad_sch")
 cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
-  "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}" "${CLI}"
+  "KICAD_CLI=${REAL_KICAD_CLI}" "KICAD_SHARE=${REAL_KICAD_SHARE}"
+  "COPPERLINE_KICAD_TIMEOUT_MS=60000" "${CLI}"
   check schematic "${base}/missing" --expect "${base}/expect.json")
 cp_assert_eq("${result}" "2" "missing sheet: exit ${out}")
 cp_json_assert_eq("${out}" "incomplete" "missing sheet" verdict)
