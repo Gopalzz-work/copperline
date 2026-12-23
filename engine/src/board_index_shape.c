@@ -173,6 +173,8 @@ static void put_points(CpBoardBuilder *builder, CpBoardShape *shape, Draft *draf
     }
     shape->first_point = builder->counts.points;
     shape->first_arc = builder->counts.arcs;
+    /* A list of points in this shape has no meaning. */
+    draft->run.arcs = 0U;
     cp_board_put_point(builder, shape->kind == CP_BOARD_SHAPE_CIRCLE
         ? draft->center : draft->start);
     draft->run.points = 2U;

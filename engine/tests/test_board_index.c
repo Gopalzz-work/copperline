@@ -958,6 +958,27 @@ static void test_cut_text(void)
     cp_board_workspace_release(&board);
 }
 
+/* cp_board_read refuses points in a line. The index must stay in its arrays for
+ * such a text, also in memory with old content. */
+static void test_refused_text(void)
+{
+    static const char text[] =
+        "(kicad_pcb (layers (0 F.Cu signal))\n"
+        "(fp_line (start 0 0) (end 1 0) (pts (xy 0 0) (arc (start 1 0) (mid 2 1) (end 1 2))) (layer F.Cu))\n"
+        "(gr_circle (center 0 0) (end 1 0) (pts (arc (start 1 0) (mid 2 1) (end 1 2))) (layer F.Cu)))\n";
+    if (!file_write(work_path, text, sizeof text - 1U)
+        || !cp_board_workspace_open_indexed(&board, work_path, 0U, &error)) {
+        check(false, "open a text that is not a board");
+        return;
+    }
+    memset(board.index, 0xAA, board.index_size);
+    check((bool)(!cp_board_read(board.data, board.len, NULL, &info, &error)
+                 && cp_board_index_build(&board_index, &board, &error)
+                 && board_index.counts.shapes == 2U && board_index.shapes[0].arc_count == 0U
+                 && board_index.shapes[1].arc_count == 0U), "points in a line and in a circle");
+    cp_board_workspace_release(&board);
+}
+
 static void test_panel(void)
 {
     size_t len = panel_write(panel, sizeof panel);
@@ -1001,6 +1022,7 @@ int main(int argc, char **argv)
     test_unmeasured();
     test_number_forms();
     test_cut_text();
+    test_refused_text();
     test_numbered_nets();
     test_panel();
     random_updates(fixture_path, (uint32_t)EDITS, 1U);
