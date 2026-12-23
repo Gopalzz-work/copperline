@@ -173,7 +173,7 @@ static int fuzz_board(size_t len, unsigned *sink)
     if (!ok || !cp_board_track_read(fuzz_input, &info, &track, &error)) {
         return 0;
     }
-    CpBoardWorkspace work = {fuzz_input, sizeof fuzz_input, len, 0U};
+    CpBoardWorkspace work = {fuzz_input, sizeof fuzz_input, len, 0U, NULL, 0U};
     CpBoardEdit edit = {track.width_start, track.width_end, "0.125"};
     if (!cp_board_edit_apply(&work, &edit, &query, &info, &after, &error)) {
         if (work.capacity - len >= sizeof "0.125") {

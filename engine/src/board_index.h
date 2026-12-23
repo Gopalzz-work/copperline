@@ -11,17 +11,23 @@
 
 /* The index of one open board: every object with its position, net and layers.
  *
- *     cp_board_workspace_open_indexed(&workspace, path, &error)
+ *     cp_board_workspace_open_indexed(&workspace, path, 0, &error)
  *     cp_board_read(workspace.data, workspace.len, ...)
  *     cp_board_index_build(&index, &workspace, &error)
  *
  * The records are arrays in file order. They are in the allocation of the
  * workspace, so they need no release. Read the arrays directly, but never
- * change them. */
+ * change them.
+ *
+ * A coordinate or box outside the range of int32_t stops at its limit. */
 
+/* The type of a layer. The first four are copper layers. */
 typedef enum {
-    CP_BOARD_LAYER_COPPER = 0,
-    CP_BOARD_LAYER_OTHER = 1
+    CP_BOARD_LAYER_SIGNAL = 0,
+    CP_BOARD_LAYER_POWER = 1,
+    CP_BOARD_LAYER_MIXED = 2,
+    CP_BOARD_LAYER_JUMPER = 3,
+    CP_BOARD_LAYER_OTHER = 4
 } CpBoardLayerType;
 
 /* One row of the layer table. name is the KiCad name, for example "F.Cu".
@@ -57,13 +63,16 @@ enum {
     CP_BOARD_CHAMFER_BOTTOM_RIGHT = 8
 };
 
-/* The copper of one pad or via on the layers in the set. Most pads have one.
- * A pad with a pad stack has one for each different layer.
- * center is the middle of the copper on the board. It is not the position of
+/* The outline of one pad or via on the layers in the set. Most pads have one.
+ * A pad with a pad stack has one for each different layer. The set also has the
+ * mask and paste layers of the pad; their openings use this outline and a
+ * margin. center is the middle of the copper on the board. It is not the position of
  * the hole when the pad has an offset. size is the size before the rotation
  * by the angle of the pad. A custom outline is the anchor (a circle or a
  * rectangle of this size) together with its primitives, which are records of
- * the shapes array. box contains the rotated copper. */
+ * the shapes array. chamfer names the corners of a rectangle or a round
+ * rectangle that are cut by chamfer_ratio. delta is only for a trapezoid.
+ * box contains the rotated outline. */
 typedef struct {
     CpBoardLayerSet layers;
     CpBoardOutline outline;
@@ -116,10 +125,26 @@ typedef struct {
     bool net_tie;
 } CpBoardFootprint;
 
+/* How KiCad removes the copper of a pad or via from inner layers without a
+ * connection. The copper records have the outline for every layer, as if no
+ * copper was removed. Use cp_board_copper_state to find the copper that exists.
+ *   ALWAYS: copper on every layer.
+ *   REMOVE_ALL: remove it from each layer without a connection.
+ *   KEEP_ENDS: the same, but keep the first and the last layer.
+ *   ENDS_ONLY: copper only on the first and the last layer. */
+typedef enum {
+    CP_BOARD_UNUSED_ALWAYS = 0,
+    CP_BOARD_UNUSED_REMOVE_ALL = 1,
+    CP_BOARD_UNUSED_KEEP_ENDS = 2,
+    CP_BOARD_UNUSED_ENDS_ONLY = 3
+} CpBoardUnused;
+
 /* position is the position of the pad and its hole on the board. angle is the
  * angle of the pad on the board. A footprint can have more than one pad with
  * the same number, and a pad can have no number. layers contains all layers,
- * also mask and paste. drill is 0 for a pad without a hole. */
+ * also mask and paste. A pad can have no copper layer, for example an opening
+ * for paste. drill is 0 for a pad without a hole. zone_layers has the layers
+ * where a zone connects to the pad. */
 typedef struct {
     CpBoardSource source;
     CpBoardText number;
@@ -135,9 +160,9 @@ typedef struct {
     uint32_t first_copper;
     uint32_t copper_count;
     CpBoardPadType type;
+    CpBoardUnused unused;
+    CpBoardLayerSet zone_layers;
     bool drill_oval;
-    bool remove_unused_layers;
-    bool keep_end_layers;
     CpBoardBox box;
 } CpBoardPad;
 
@@ -166,7 +191,8 @@ typedef enum {
     CP_BOARD_VIA_MICRO = 3
 } CpBoardViaType;
 
-/* layers contains every copper layer from top to bottom. */
+/* layers contains every copper layer from top to bottom. unused and zone_layers
+ * have the same meaning as for a pad. */
 typedef struct {
     CpBoardSource source;
     CpBoardText net_name;
@@ -181,8 +207,8 @@ typedef struct {
     CpBoardLayer top;
     CpBoardLayer bottom;
     bool locked;
-    bool remove_unused_layers;
-    bool keep_end_layers;
+    CpBoardUnused unused;
+    CpBoardLayerSet zone_layers;
     CpBoardBox box;
 } CpBoardVia;
 
@@ -221,7 +247,7 @@ typedef struct {
 
 /* A closed line through its points. The last point is not equal to the first
  * by rule: connect them. An arc has three points: start, mid and end. arcs has
- * the index of each first point, in rising order. The filled copper of a zone
+ * the start of each arc in rising order, counted from first_point. The filled copper of a zone
  * has no arcs, and its holes are connected to its edge by a line that occurs
  * two times. layer is CP_BOARD_NO_LAYER for the outline of a zone. */
 typedef struct {
@@ -244,16 +270,24 @@ typedef enum {
     CP_BOARD_SHAPE_POLYGON = 5
 } CpBoardShapeKind;
 
+/* The fill of a shape. A hatch is lines across the area. */
+typedef enum {
+    CP_BOARD_FILL_NONE = 0,
+    CP_BOARD_FILL_SOLID = 1,
+    CP_BOARD_FILL_HATCH = 2
+} CpBoardFill;
+
 /* A graphic line of the board or of a footprint, or a primitive of a custom
  * pad. Its points in the points array are:
  *   line: start, end            arc: start, mid, end
  *   circle: center, a point on the circle
  *   rect: 4 corners in order    curve: 4 control points
  *   polygon: its corners. arcs has the arcs, as for a zone.
- * width is the width of the line. A filled shape also has its area as copper
- * or ink. The parent is a footprint, a pad, or nothing for the board. A
+ * width is the width of the line. A shape with a solid fill also has its area as
+ * copper or ink. The parent is a footprint, a pad, or nothing for the board. A
  * primitive has no source and its layer is CP_BOARD_NO_LAYER: use the layers
- * of its copper record. mask_open has the same meaning as for a track.
+ * of its copper record. The number box and the spoke template of a custom pad
+ * are not copper and have no record. mask_open has the same meaning as for a track.
  * corner_radius is for a rectangle with round corners.
  * The board outline is the shapes on the layer "Edge.Cuts". */
 typedef struct {
@@ -270,14 +304,15 @@ typedef struct {
     CpBoardBox box;
     CpBoardShapeKind kind;
     CpBoardLayer layer;
-    bool filled;
+    CpBoardFill fill;
     bool locked;
     bool mask_open;
 } CpBoardShape;
 
 /* Text on the board or in a footprint. name is the name of a footprint field,
  * for example "Reference", or empty. text can contain variables, such as
- * "${REFERENCE}". size is the width and height of one letter. */
+ * "${REFERENCE}". size is the width and height of one letter. The index has no
+ * outline of the letters. A field without a position has no layer. */
 typedef struct {
     CpBoardSource source;
     CpBoardText name;
@@ -296,15 +331,19 @@ typedef struct {
     bool bottom;
 } CpBoardLabel;
 
-/* An object of the board that has no other record: a group, a dimension, a
- * table, a setting. type is the name of its list. */
+/* An object of the board or of a footprint that has no other record: a text box,
+ * a table, a dimension, a barcode, an image, a group, a setting. type is the
+ * name of its list. The index has no geometry of these objects. */
 typedef struct {
     CpBoardSource source;
     CpBoardText type;
+    uint32_t footprint;
+    CpBoardLayer layer;
 } CpBoardOther;
 
 /* Items of the net are the references from first_item in net_items: pads,
- * tracks, vias, zones and shapes, in this order. */
+ * tracks, vias, zones and shapes, in this order. The primitives of a pad are
+ * part of the pad and are not items. */
 typedef struct {
     CpBoardText name;
     uint32_t first_item;
@@ -362,6 +401,7 @@ typedef struct {
     uint32_t *arcs;
     CpBoardNet *nets;
     uint32_t net_count;
+    uint32_t net_capacity;
     CpBoardRef *net_items;
     uint32_t net_item_count;
     uint32_t *net_table;
@@ -371,19 +411,26 @@ typedef struct {
     uint32_t copper_count;
     /* References to a layer that the layer table does not have. */
     uint32_t missing_layers;
+    /* Labels, other objects and hatched shapes on a copper layer. They have
+     * copper without an outline in the index, so a measurement of the copper is
+     * not complete. */
+    uint32_t unmeasured_copper;
     unsigned char *memory;
     size_t memory_size;
     size_t memory_used;
 } CpBoardIndex;
 
 /* Build the index of a board that cp_board_read accepted. The workspace must
- * be open with cp_board_workspace_open_indexed. */
+ * be open with cp_board_workspace_open_indexed. Return false with the reason
+ * limit_exceeded when the memory for the index is too small. */
 bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace,
                           CpError *error);
 
 /* Follow one change of the bytes in the workspace. Call it after the change
- * and after cp_board_read accepted the result. It reads only the changed
- * objects again. The result is equal to the result of a build. */
+ * and after cp_board_read accepted the result. The change is the difference
+ * from the text of the last build or update, not from the source file. It
+ * reads only the changed objects again. The result is equal to the result of a
+ * build. After false, the index is not valid until the next build. */
 bool cp_board_index_update(CpBoardIndex *index, const CpBoardWorkspace *workspace,
                            const CpBoardChange *change, CpError *error);
 
@@ -392,8 +439,8 @@ bool cp_board_text_is(const CpBoardIndex *index, CpBoardText text,
                       const char *value);
 bool cp_board_text_equal(const CpBoardIndex *index, CpBoardText left,
                          CpBoardText right);
-/* Copy a text without its escapes. Return false if out is too small: out then
- * has the first part of the text. */
+/* Copy a text and replace its escapes. Return false if out is too small: out
+ * then has the first part of the text. */
 bool cp_board_text_copy(const CpBoardIndex *index, CpBoardText text, char *out,
                         size_t cap);
 
@@ -413,14 +460,17 @@ uint32_t cp_board_pad_find(const CpBoardIndex *index, uint32_t footprint,
  * objects with this UUID, and the first one. */
 size_t cp_board_uuid_find(const CpBoardIndex *index, const char *uuid,
                           CpBoardRef *ref);
-/* Find a layer by its KiCad name or its user name. */
+/* Find a layer by its KiCad name, or else by its user name. */
 CpBoardLayer cp_board_layer_find(const CpBoardIndex *index, const char *name);
 
 bool cp_board_layer_has(CpBoardLayerSet set, CpBoardLayer layer);
 bool cp_board_layer_overlap(CpBoardLayerSet left, CpBoardLayerSet right);
 
-/* The common facts of an object. source is NULL for a primitive of a pad. The
- * net is CP_BOARD_NONE for an object without a net. */
+/* The common facts of an object. The net is CP_BOARD_NONE for an object without
+ * a net. The box of a footprint contains its pads and shapes, and its layers
+ * are the copper layer of its side. A primitive has the source, net and layers
+ * of its pad. A label has a box at its position without a size. An object
+ * without geometry has an empty box. */
 typedef struct {
     const CpBoardSource *source;
     uint32_t net;
@@ -431,13 +481,30 @@ typedef struct {
 
 bool cp_board_facts(const CpBoardIndex *index, CpBoardRef ref, CpBoardFacts *facts);
 
-/* The copper of a pad or via on one layer, or NULL. */
+/* The outline of a pad or via on one layer, or NULL. */
 const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef ref,
                                         CpBoardLayer layer);
 
+/* The copper of a pad or via on one copper layer:
+ *   NONE: no copper, because the layer is not in its set, because KiCad always
+ *     removes it, or because the drill of an unplated hole removes it.
+ *   PRESENT: copper.
+ *   IF_CONNECTED: copper only if a track, a via or another pad of the net
+ *     touches the outline on this layer. A zone alone does not count. */
+typedef enum {
+    CP_BOARD_COPPER_NONE = 0,
+    CP_BOARD_COPPER_PRESENT = 1,
+    CP_BOARD_COPPER_IF_CONNECTED = 2
+} CpBoardCopperState;
+
+CpBoardCopperState cp_board_copper_state(const CpBoardIndex *index, CpBoardRef ref,
+                                         CpBoardLayer layer);
+
 /* Step through the pads, tracks, vias, zones and shapes that have a layer of
  * the set and a box that touches the area. Start with *ref = {0}. Return false
- * at the end. A box is only a first test: measure the real copper after it. */
+ * at the end. A box is only a first test: measure the real copper after it.
+ * Primitives come only with their pad. Labels and other objects do not occur:
+ * see unmeasured_copper. */
 typedef struct {
     CpBoardLayerSet layers;
     CpBoardBox area;
