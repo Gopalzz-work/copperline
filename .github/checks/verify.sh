@@ -125,6 +125,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -165,6 +167,9 @@ test -f engine/tests/mcp_feeder.cmake
 test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_stock.c
+test -f engine/tests/case_stock.cmake
+test -f fixtures/stock/request.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -234,7 +239,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -262,7 +269,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session)
+  installed_mcp_session unit_stock installed_stock)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -292,7 +299,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -453,7 +462,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 13 and
+jq -e '.ok and (.cases | length) == 14 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -461,6 +470,7 @@ jq -e '.ok and (.cases | length) == 13 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

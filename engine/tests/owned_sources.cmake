@@ -43,6 +43,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

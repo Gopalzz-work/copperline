@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements` and `check part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part` and `check stock` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -22,6 +22,8 @@ The command reports project inventory, a selected part or net, and the resolved 
 The requirements command reads structured requirements, reports questions by requirement ID, accepts a load-mode resolution and evaluates evidence for named requirement IDs and operating points. See [requirements validation](docs/requirements.md) for the schema, CLI grammar, reports and budgets.
 
 The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. With `--open-symbols` it lists each stock symbol that no proof rules out. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
+
+The `check stock` command compares the quantities for a build with the stock in one saved provider response. It works offline and changes no file. Old, missing or ambiguous data gives `unknown`, never a pass. Live lookup is off and not verified. See [stock check](docs/stock-check.md).
 
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
