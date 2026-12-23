@@ -129,13 +129,28 @@ static void set_name(CpDigestItem *item, const char *name, size_t len)
     cp_hash_fnv1a_update(&item->identity[0], (const unsigned char *)name, len);
 }
 
+/* KiCad can save a board with other line endings than those that it opened. CR LF
+ * and LF have the same hash, so the difference has only the changed objects. */
+static void hash_lines(CpObjectText object, uint64_t *hash)
+{
+    size_t start = 0U;
+    for (size_t i = 1U; i < object.len; ++i) {
+        if (object.data[i] == '\n' && object.data[i - 1U] == '\r') {
+            cp_hash_fnv1a_update(hash, (const unsigned char *)object.data + start,
+                                 i - 1U - start);
+            start = i;
+        }
+    }
+    cp_hash_fnv1a_update(hash, (const unsigned char *)object.data + start, object.len - start);
+}
+
 void cp_batch_digest_item(CpObjectText object, CpDigestItem *item)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
     item->type = cp_object_type(object);
     item->content = cp_board_hash_start();
-    cp_hash_fnv1a_update(&item->content, (const unsigned char *)object.data, object.len);
+    hash_lines(object, &item->content);
     item->has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
         && read_uuid(cp_object_part(object, uuid), item->identity));
     if (!item->has_uuid) {

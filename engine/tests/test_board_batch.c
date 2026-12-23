@@ -1794,6 +1794,46 @@ static bool use_crlf(void)
     return open_text(len);
 }
 
+/* KiCad saves a board with its own line endings. The difference then has the
+ * object that changed, and no others. */
+static void test_line_endings(void)
+{
+    static const char *const now[4] = {
+        LINE("1", "01") LINE("2", "02") LINE("3", "03"),
+        LINE("1", "01") LINE("7", "02") LINE("3", "03"),
+        LINE("1", "01") LINE("2", "02") LINE("3", "03") LINE("4", "04"),
+        LINE("1", "01") LINE("2", "02")
+    };
+    static CpBoardDifference difference;
+    for (size_t i = 0U; i < 8U; ++i) {
+        bool swap = (bool)(i >= 4U);
+        size_t row = i % 4U;
+        if (!open_body("", swap ? now[row] : now[0]) || !use_crlf()) {
+            return;
+        }
+        cp_board_digest(swap ? &new_digest : &old_digest, &board);
+        if (!open_body("", swap ? now[0] : now[row])) {
+            return;
+        }
+        cp_board_digest(swap ? &old_digest : &new_digest, &board);
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        check(difference.changed == (row == 1U ? 1U : 0U)
+                  && difference.created == (row == 2U ? 1U : 0U)
+                  && difference.deleted == (row == 3U ? 1U : 0U)
+                  && difference.only_layout == (row == 0U),
+              "other line endings are not a change of an object");
+    }
+    /* A carriage return alone is a change. */
+    if (open_body("", LINE("1", "01"))) {
+        cp_board_digest(&old_digest, &board);
+        char *line = strstr(board.data, "\t\t(end");
+        line[0] = '\r';
+        cp_board_digest(&new_digest, &board);
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        check(difference.changed == 1U && !difference.only_layout, "one other byte");
+    }
+}
+
 static void check_crlf(void)
 {
     bool same = true;
@@ -2158,6 +2198,8 @@ static void test_wrong_new(void)
         {2U, "invalid_via", 1U, NULL, NULL, 0, 300000, 300000},
         {2U, "invalid_via", 1U, "F.Cu", "F.Cu", 0, 600000, 300000},
         {2U, "layer_not_copper", 1U, "F.Cu", "In7.Cu", 0, 600000, 300000},
+        {2U, "invalid_via", 1U, "In1.Cu", NULL, 0, 600000, 300000},
+        {2U, "invalid_via", 1U, "F.Cu,B.Cu", NULL, 0, 600000, 300000},
         {3U, "invalid_points", 2U, "F.Cu", NULL, 0, 0, 0},
         {5U, "layer_not_found", 2U, "User.9", NULL, MM, 0, 0},
         {5U, "invalid_width", 2U, "F.SilkS", NULL, 0, 0, 0},
@@ -2184,6 +2226,18 @@ static void test_wrong_new(void)
         if (!refused(&creates[wrong[i].base], 1U, wrong[i].reason, 0U)) {
             printf("  new object %lu\n", (unsigned long)i);
         }
+    }
+    /* A via through the board can name one of its two ends. */
+    static const char *const ends[3] = {NULL, "F.Cu", "B.Cu"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        make_specs();
+        specs[2].layer = ends[i];
+        specs[2].last_layer = NULL;
+        bool planned = plan(&creates[2], 1U);
+        const char *made = batch.memory.data + batch.patches[0].new_text;
+        check(planned && strstr(made, "(via\n") != NULL
+                  && strstr(made, "(layers \"F.Cu\" \"B.Cu\")") != NULL,
+              "a via through the board");
     }
     static const int32_t letters[2] = {999, 250000001};
     for (size_t i = 0U; i < 2U; ++i) {
@@ -2571,6 +2625,7 @@ int main(int argc, char **argv)
     test_refusals();
     test_changed_board();
     test_difference();
+    test_line_endings();
     test_teardrops();
     test_large_difference();
     test_refill();
