@@ -31,7 +31,7 @@
       "Device:D"
     ]
   },
-  "footprint": "Copperline_Packages:D_0603",
+  "footprint": "Diode_SMD:D_0603_1608Metric",
   "model": {
     "applicable": false,
     "reason": "No simulation in this check"

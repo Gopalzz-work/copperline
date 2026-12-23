@@ -127,6 +127,21 @@ static void start(CpSchemRun *run)
     run->published = false;
 }
 
+CpStatus cp_schem_design(const CpSchemRequest *request, CpSchemRun *run)
+{
+    if (request == NULL || request->plan == NULL || run == NULL) {
+        return CP_STATUS_INTERNAL;
+    }
+    start(run);
+    if (load_plan(request, run) && load_circuit(run)
+        && cp_schem_resolve_parts(request, run)
+        && cp_schem_model_build(&run->design, &run->plan, &run->error)) {
+        return CP_STATUS_OK;
+    }
+    return run->error.error.status == CP_STATUS_OK
+        ? CP_STATUS_INTERNAL : run->error.error.status;
+}
+
 CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run)
 {
     if (request == NULL || request->plan == NULL || request->output == NULL

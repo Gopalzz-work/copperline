@@ -27,9 +27,19 @@ The `check stock` command compares the quantities for a build with the stock in 
 
 The `check reference` command checks the instances of a reviewed reference circuit: operating conditions, exact pins, calculated values and limits. After a change it names each item that needs a new review. See [reference circuits](docs/reference-circuits.md) for the files, the report and the limits.
 
-The `generate schematic` command writes a draft KiCad 10 project from a Circuit JSON file and part records: `copperline generate schematic <plan.json> --output <new-directory>`. It uses the official symbols first and generates a symbol in the project library only for a confirmed miss. It reads the files again and compares each part, pin and net with the input before it publishes them. It never changes an earlier revision or an installed library. See [schematic generation](docs/schematic-generation.md) for the plan, the output, the refusals and the limits.
+The `check rails` command examines the current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences of a circuit: `copperline check rails <model.json>`. A reviewed rail model states the numbers that the circuit, the requirements and the part records cannot give. A missing, unreviewed or changed number does not pass, and an absolute maximum never replaces an operating limit. A pass is not a verified design. See [rail check](docs/rail-check.md) for the model, the report and the limits.
+
+The `generate schematic` command writes a draft KiCad 10 project from a Circuit JSON file and part records: `copperline generate schematic <plan.json> --output <new-directory>`. It uses the official symbols first and generates a symbol in the project library only for a confirmed miss. It reads the files again and compares each part, pin and net with the input before it publishes them. It never changes an earlier revision or an installed library. See [schematic generation](docs/schematic-generation.md) for the plan, the output, the refusals and the limits, and [schematic overview](docs/schematic-overview.md) for functional blocks with traceable paths.
 
 The `relayout` command gives one existing sheet a new layout in a copy of the project: `copperline relayout <project> --sheet <file> --output <new-directory>`. It moves connected blocks and compares all connections, symbols and texts with the source before it publishes the copy. See [the layout change](docs/relayout-cli.md).
+
+The `check schematic` and `check upgrade` commands run KiCad on private copies: `copperline check schematic <project> --expect <expectation.json>` compares the parts, the connected pins and the findings of KiCad with a reviewed file from `copperline generate expectation`, and `copperline check upgrade <project>` compares a project with its upgrade and gives one verdict. They do not change the project. See [schematic check](docs/schematic-check.md).
+
+To move a project to a newer installed KiCad, run `copperline upgrade <project>`, and then the command that its report gives. The original project does not change. See [upgrade a project](docs/upgrade.md).
+
+To see which requirements are proved and what a person must still decide, run `copperline review <name>.review.json`. A person approves an exact revision with a signing key that has a password, so an agent cannot approve its own work. See [review a design](docs/review.md).
+
+The `lookup` and `preview` commands answer from the project files: the pins of a net, or the result of a new value or a new place before the edit. In the MCP server, a repeated request starts no KiCad process if the session can keep the installation. A preview writes no file and is not a verification. See [fast lookups and previews](docs/native-previews.md) and the [benchmark](docs/benchmark.md).
 
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 

@@ -1,0 +1,3 @@
+dual-follower.svg
+dual-follower-LEFT.svg
+dual-follower-RIGHT.svg

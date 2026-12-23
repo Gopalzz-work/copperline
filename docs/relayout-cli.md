@@ -5,7 +5,7 @@
 **The result is a draft for a reviewer.** Copperline proves that the connections are equal. It does not prove that the sheet is easy to read.
 
 ```sh
-copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory> [--lock <uuid>]...
+copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory> [--lock <uuid>]... [--block <reference>]
 ```
 
 | Option | Content |
@@ -13,6 +13,7 @@ copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory
 | `--sheet` | The file name of the sheet, for example `power.kicad_sch`. All instances of this sheet change, because they use one file. |
 | `--output` | A new directory outside the source project. |
 | `--lock` | The identifier (`uuid`) of a symbol, child sheet, wire, label, mark or text. Its block keeps its places. Use the option again for more locks, at most 64. |
+| `--block` | The reference of one part. Only its block, with the other blocks of its group, gets a new place. All others stay. The group can have at most 25 parts. |
 
 | Exit | Meaning |
 | ---: | --- |
