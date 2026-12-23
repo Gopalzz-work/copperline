@@ -543,6 +543,8 @@ else()
   search("relative" "relative:${base}/directory:" missing_simulator)
 endif()
 search("not in PATH" "${base}/empty" missing_simulator)
+# The PATH of the host can be longer than the limit for the search of KiCad.
+list(APPEND without "PATH=${base}/empty")
 set(program_env ${without} "COPPERLINE_NGSPICE=ngspice")
 refuse("relative program" 7 invalid_simulator)
 
