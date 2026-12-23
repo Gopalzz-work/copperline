@@ -1,0 +1,701 @@
+/* The layout change of one existing sheet, without files: the places in the
+ * text, the blocks, the space in a block, the page and the comparison. The
+ * working directory is the repository root. */
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "schem_harness.h"
+#include "../src/relayout.h"
+#include "../src/text.h"
+
+enum { SHEET_CAP = 262144, MM = 1000000, GRID = 1270000 };
+
+typedef struct {
+    int failures;
+    int checks;
+} TestState;
+
+/* A sheet that the test writes, and the changed sheet. */
+typedef struct {
+    char data[SHEET_CAP];
+    size_t length;
+} Sheet;
+
+static CpRelayout run;
+static CpContext context;
+static Sheet source;
+static Sheet result;
+static Sheet again;
+static unsigned next_uuid;
+
+static void check_cond(TestState *state, bool condition, const char *label)
+{
+    state->checks++;
+    if (!condition) {
+        state->failures++;
+        (void)fprintf(stderr, "FAIL %s (%s %s)\n", label,
+                      run.error.error.reason, run.error.subject);
+    }
+}
+
+static void check_reason(TestState *state, const char *expected,
+                         const char *label)
+{
+    state->checks++;
+    if (strcmp(run.error.error.reason, expected) != 0) {
+        state->failures++;
+        (void)fprintf(stderr, "FAIL %s: %s, expected %s (%s)\n", label,
+                      run.error.error.reason, expected, run.error.subject);
+    }
+}
+
+/* Writer */
+
+static void add(const char *text)
+{
+    const size_t length = strlen(text);
+    if (source.length + length < sizeof source.data) {
+        (void)memcpy(&source.data[source.length], text, length + 1U);
+        source.length += length;
+    }
+}
+
+/* A place in grid steps, as KiCad writes it. */
+static const char *at(int x, int y, int angle)
+{
+    static char text[96];
+    (void)snprintf(text, sizeof text, "(at %d.%02d %d.%02d %d)", x * 127 / 100,
+                   x * 127 % 100, y * 127 / 100, y * 127 % 100, angle);
+    return text;
+}
+
+static const char *uuid(void)
+{
+    static char text[64];
+    next_uuid++;
+    (void)snprintf(text, sizeof text,
+                   "(uuid \"00000000-0000-4000-8000-%012u\")", next_uuid);
+    return text;
+}
+
+/* A resistor with two pins, a device with four pins and a power input, and a
+ * definition without graphics. */
+static void begin(const char *paper)
+{
+    source.length = 0U;
+    next_uuid = 0U;
+    add("(kicad_sch (version 20260306) (generator \"eeschema\") ");
+    add(uuid());
+    add(paper);
+    add(" (lib_symbols (symbol \"T:R\" (property \"Reference\" \"R\" (at 0 0 0))"
+        " (symbol \"R_0_1\" (rectangle (start -1.016 -2.54) (end 1.016 2.54)))"
+        " (symbol \"R_1_1\" (pin passive line (at 0 3.81 270) (length 1.27)"
+        " (name \"\") (number \"1\")) (pin passive line (at 0 -3.81 90)"
+        " (length 1.27) (name \"\") (number \"2\"))))");
+    add(" (symbol \"T:U\" (property \"Reference\" \"U\" (at 0 0 0))"
+        " (symbol \"U_1_1\" (rectangle (start -5.08 5.08) (end 5.08 -5.08))"
+        " (pin input line (at -7.62 2.54 0) (length 2.54) (name \"A\") (number \"1\"))"
+        " (pin input line (at -7.62 -2.54 0) (length 2.54) (name \"B\") (number \"2\"))"
+        " (pin output line (at 7.62 2.54 180) (length 2.54) (name \"Y\") (number \"3\"))"
+        " (pin power_in line (at 7.62 -2.54 180) (length 2.54) (name \"V\") (number \"4\")))))");
+}
+
+static void finish(void)
+{
+    add(" (sheet_instances (path \"/\" (page \"1\"))) (embedded_fonts no))\n");
+}
+
+/* The fields are at the right of the body. */
+static void symbol(const char *kind, const char *reference, const char *value, // NOLINT(bugprone-easily-swappable-parameters)
+                   int x, int y)
+{
+    char text[512];
+    const int side = kind[0] == 'U' ? -4 : 1;
+    const int up = kind[0] == 'U' ? -6 : -1;
+    (void)snprintf(text, sizeof text, " (symbol (lib_id \"T:%s\") ", kind);
+    add(text);
+    add(at(x, y, 0));
+    add(" (unit 1) (body_style 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) ");
+    add(uuid());
+    (void)snprintf(text, sizeof text, " (property \"Reference\" \"%s\" ",
+                   reference);
+    add(text);
+    add(at(x + side, y + up, 0));
+    add(" (effects (font (size 1.27 1.27)) (justify left)))");
+    (void)snprintf(text, sizeof text, " (property \"Value\" \"%s\" ", value);
+    add(text);
+    add(at(x + side, y + up + 2, 0));
+    add(kind[0] == 'U' ? " (hide yes)" : "");
+    add(" (effects (font (size 1.27 1.27)) (justify left)))");
+    (void)snprintf(text, sizeof text,
+        " (instances (project \"t\" (path \"/00000000-0000-4000-8000-000000000001\""
+        " (reference \"%s\") (unit 1)))))", reference);
+    add(text);
+}
+
+static void wire(int x1, int y1, int x2, int y2)
+{
+    char text[256];
+    (void)snprintf(text, sizeof text,
+        " (wire (pts (xy %d.%02d %d.%02d) (xy %d.%02d %d.%02d)) ",
+        x1 * 127 / 100, x1 * 127 % 100, y1 * 127 / 100, y1 * 127 % 100,
+        x2 * 127 / 100, x2 * 127 % 100, y2 * 127 / 100, y2 * 127 % 100);
+    add(text);
+    add(uuid());
+    add(")");
+}
+
+static void label(const char *name, int x, int y, int angle)
+{
+    char text[256];
+    (void)snprintf(text, sizeof text, " (label \"%s\" ", name);
+    add(text);
+    add(at(x, y, angle));
+    add(" (effects (font (size 1.27 1.27)) (justify ");
+    add(angle >= 180 ? "right bottom)) " : "left bottom)) ");
+    add(uuid());
+    add(")");
+}
+
+static void mark(const char *word, int x, int y)
+{
+    char text[128];
+    (void)snprintf(text, sizeof text, " (%s (at %d.%02d %d.%02d) ", word,
+                   x * 127 / 100, x * 127 % 100, y * 127 / 100, y * 127 % 100);
+    add(text);
+    add(uuid());
+    add(")");
+}
+
+static void note(const char *words, int x, int y)
+{
+    char text[256];
+    (void)snprintf(text, sizeof text, " (text \"%s\" (exclude_from_sim no) ",
+                   words);
+    add(text);
+    add(at(x, y, 0));
+    add(" (effects (font (size 1.27 1.27)) (justify left top)) ");
+    add(uuid());
+    add(")");
+}
+
+/* Steps */
+
+static bool give(void *from, const char *name, char *text, size_t cap,
+                 size_t *length)
+{
+    const Sheet *sheet = from;
+    (void)name;
+    if (sheet->length >= cap) {
+        return false;
+    }
+    (void)memcpy(text, sheet->data, sheet->length + 1U);
+    *length = sheet->length;
+    return true;
+}
+
+static bool keep(void *to, const char *data, size_t length)
+{
+    Sheet *sheet = to;
+    if (sheet->length + length >= sizeof sheet->data) {
+        return false;
+    }
+    (void)memcpy(&sheet->data[sheet->length], data, length);
+    sheet->length += length;
+    sheet->data[sheet->length] = '\0';
+    return true;
+}
+
+static bool load(Sheet *sheet)
+{
+    const CpReadSource reader = {give, sheet};
+    (void)memset(&run.error, 0, sizeof run.error);
+    run.context = &context;
+    (void)cp_copy(context.project_name, sizeof context.project_name, "t");
+    (void)cp_copy(run.sheet, sizeof run.sheet, "t.kicad_sch");
+    if (!cp_relayout_read(&run, &reader, &run.before)
+        || !cp_move_map_read(&run.map, sheet->data, sheet->length, run.sheet,
+                             &run.error)) {
+        return false;
+    }
+    run.blocks.project = &run.project;
+    run.blocks.file = &run.project.files[0];
+    run.blocks.map = &run.map;
+    run.blocks.error = &run.error;
+    return cp_blocks_find(&run.blocks);
+}
+
+static bool change(void)
+{
+    return (bool)(cp_blocks_space(&run.blocks) && cp_blocks_place(&run.blocks)
+                  && cp_blocks_check(&run.blocks));
+}
+
+/* Write the changed sheet, and compare it with the source. */
+static bool prove(const Sheet *from, Sheet *to)
+{
+    const CpReadSource reader = {give, to};
+    to->length = 0U;
+    return (bool)(cp_relayout_splice(&run.map, from->data, from->length, keep,
+                                     to)
+                  && cp_relayout_read(&run, &reader, &run.after)
+                  && cp_relayout_compare(&run));
+}
+
+static bool relayout(void)
+{
+    return (bool)(load(&source) && change() && prove(&source, &result));
+}
+
+/* A second change moves nothing. */
+static bool settled(void)
+{
+    return (bool)(load(&result) && change() && prove(&result, &again)
+                  && result.length == again.length
+                  && memcmp(result.data, again.data, result.length) == 0);
+}
+
+static const CpMoveElement *element(const char *name)
+{
+    for (size_t i = 0U; i < run.map.element_count; ++i) {
+        if (strcmp(cp_block_name(&run.blocks, i), name) == 0) {
+            return &run.map.elements[i];
+        }
+    }
+    return NULL;
+}
+
+static CpMovePoint place(const char *name)
+{
+    const CpMoveElement *e = element(name);
+    const CpMovePoint none = {-1, -1};
+    const CpMovePoint now = {e == NULL ? 0 : e->at[0].x + e->shift[0].x,
+                             e == NULL ? 0 : e->at[0].y + e->shift[0].y};
+    return e == NULL ? none : now;
+}
+
+/* Tests */
+
+/* A resistor with a label at both pins. */
+static void divider(const char *reference, const char *value, int x, int y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char name[64];
+    symbol("R", reference, value, x, y);
+    wire(x, y - 3, x, y - 5);
+    wire(x, y + 5, x, y + 3);
+    (void)snprintf(name, sizeof name, "%s_A", reference);
+    label(name, x, y - 5, 0);
+    (void)snprintf(name, sizeof name, "%s_B", reference);
+    label(name, x, y + 5, 0);
+}
+
+static void test_blocks(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    divider("R2", "10k", 100, 100);
+    divider("R1", "10k", 60, 110);
+    symbol("U", "U1", "Device", 100, 60);
+    wire(94, 58, 90, 58);
+    mark("no_connect", 94, 62);
+    note("Title", 20, 14);
+    note("Filter", 58, 100);
+    note("A note", 150, 100);
+    finish();
+    check_cond(state, relayout(), "blocks: change");
+    check_cond(state, run.blocks.block_count == 3U, "blocks: three blocks");
+    check_cond(state, place("R1").x < place("R2").x
+               && place("R1").y == place("R2").y,
+               "blocks: equal blocks are in one row in the order of their names");
+    const CpMoveElement *first = element("R1");
+    size_t headings = 0U;
+    size_t fixed = 0U;
+    for (size_t i = 0U; i < run.map.element_count; ++i) {
+        const CpMoveElement *e = &run.map.elements[i];
+        if (e->kind == CP_MOVE_TEXT) {
+            headings += run.blocks.heading[i] && first != NULL
+                && e->shift[0].x == first->shift[0].x
+                && e->shift[0].y == first->shift[0].y ? 1U : 0U;
+            fixed += e->shift[0].x == 0 && e->shift[0].y == 0 ? 1U : 0U;
+        }
+    }
+    check_cond(state, headings == 1U && fixed == 2U,
+               "blocks: only the heading moves with its block");
+    check_cond(state, settled(), "blocks: a second change is equal");
+}
+
+/* The value covers the next resistor. The wire between them gets longer. */
+static void test_space(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    symbol("R", "R1", "10k 0.1% 25ppm", 60, 100);
+    symbol("R", "R2", "10k", 66, 100);
+    wire(60, 97, 66, 97);
+    wire(60, 103, 66, 103);
+    finish();
+    check_cond(state, relayout(), "space: change");
+    check_cond(state, run.blocks.blocks[0].stretched, "space: stretched");
+    const int64_t distance = place("R2").x - place("R1").x;
+    check_cond(state, distance > 6 * (int64_t)GRID && distance % GRID == 0,
+               "space: grid steps");
+    check_cond(state, place("R2").y == place("R1").y, "space: one axis");
+    check_cond(state, settled(), "space: a second change is equal");
+    /* The label is between two pins of a device. The device is rigid. */
+    begin(" (paper \"A4\")");
+    symbol("U", "U1", "Device", 100, 60);
+    symbol("R", "R1", "Long value of R1", 86, 61);
+    wire(94, 58, 86, 58);
+    wire(94, 62, 90, 62);
+    wire(90, 62, 90, 64);
+    wire(90, 64, 86, 64);
+    finish();
+    check_cond(state, relayout(), "space: next to a device");
+    check_cond(state, settled(), "space: device, second change");
+}
+
+/* The area of a label, as KiCad 10.0.8 draws it: the justification gives the
+ * direction, and the angle gives only the axis. */
+static void test_labels(TestState *state)
+{
+    static const struct {
+        int angle;
+        const char *side;
+        int x;
+        int y;
+    } cases[] = {{0, "left", 1, 0}, {180, "right", -1, 0}, {180, "left", 1, 0},
+        {0, "right", -1, 0}, {90, "left", 0, -1}, {270, "right", 0, 1},
+        {270, "left", 0, -1}, {90, "right", 0, 1}};
+    static const char *const kinds[] = {"label", "hierarchical_label",
+                                        "global_label"};
+    for (size_t i = 0U; i < 24U; ++i) {
+        const size_t k = i % 8U;
+        char text[256];
+        begin(" (paper \"A4\")");
+        (void)snprintf(text, sizeof text,
+            " (%s \"NAME\" (at 100 100 %d) (effects (font (size 1.27 1.27)) (justify %s)) (uuid \"a\"))",
+            kinds[i / 8U], cases[k].angle, cases[k].side);
+        add(text);
+        finish();
+        check_cond(state, load(&source) && run.blocks.area_count == 1U,
+                   "labels: load");
+        const CpSchemBox box = run.blocks.areas[0].box;
+        const int64_t middle_x = (box.left + box.right) / 2 - 100 * (int64_t)MM;
+        const int64_t middle_y = (box.top + box.bottom) / 2 - 100 * (int64_t)MM;
+        (void)snprintf(text, sizeof text, "labels: %s %d %s", kinds[i / 8U],
+                       cases[k].angle, cases[k].side);
+        check_cond(state, cases[k].x == 0
+                   || middle_x * cases[k].x > 2 * (int64_t)MM, text);
+        check_cond(state, cases[k].y == 0
+                   || middle_y * cases[k].y > 2 * (int64_t)MM, text);
+    }
+}
+
+static void test_locks(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 100, 100);
+    divider("R2", "10k", 140, 100);
+    finish();
+    char id[CP_UUID_CAP];
+    check_cond(state, load(&source), "locks: load");
+    (void)cp_copy(id, sizeof id, run.map.elements[2].uuid);
+    check_cond(state, cp_blocks_lock(&run.blocks, id) && change()
+               && prove(&source, &result), "locks: change");
+    const CpMoveElement *kept = element("R1");
+    const CpMoveElement *moved = element("R2");
+    check_cond(state, kept != NULL && kept->shift[0].x == 0
+               && kept->shift[0].y == 0, "locks: R1 stays");
+    check_cond(state, moved != NULL
+               && (moved->shift[0].x != 0 || moved->shift[0].y != 0),
+               "locks: R2 moves");
+    check_cond(state, load(&source) && cp_blocks_lock(&run.blocks, id)
+               && cp_blocks_lock(&run.blocks, run.map.elements[7].uuid)
+               && !change(), "locks: all");
+    check_reason(state, "nothing_to_move", "locks: all");
+    check_cond(state, load(&source) && !cp_blocks_lock(&run.blocks, "x"),
+               "locks: unknown");
+    check_reason(state, "unknown_lock", "locks: unknown");
+}
+
+static void check_refused(TestState *state, const char *reason,
+                          const char *name)
+{
+    finish();
+    check_cond(state, !relayout(), name);
+    check_reason(state, reason, name);
+}
+
+static void test_refusals(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    symbol("R", "R1", "10k", 60, 100);
+    symbol("R", "R2", "10k", 60, 100);
+    check_refused(state, "layout_overlap", "refusal: bodies at one place");
+    begin(" (paper \"A4\")");
+    wire(50, 50, 60, 50);
+    wire(60, 50, 70, 50);
+    wire(60, 40, 60, 50);
+    wire(60, 50, 60, 60);
+    mark("junction", 60, 50);
+    check_refused(state, "layout_crossing", "refusal: four arms");
+    begin(" (paper \"A4\")");
+    wire(50, 50, 70, 50);
+    wire(60, 40, 60, 60);
+    mark("junction", 60, 50);
+    check_refused(state, "layout_crossing", "refusal: junction on a crossing");
+    begin(" (paper \"A0\")");
+    add(" (wire (pts (xy 100 100) (xy 101 100)) (uuid \"a\"))");
+    add(" (wire (pts (xy 100 100) (xy 100 120)) (uuid \"b\"))");
+    add(" (wire (pts (xy 100 120) (xy 100.5 120)) (uuid \"c\"))");
+    add(" (wire (pts (xy 100.5 120) (xy 100.5 90)) (uuid \"d\"))");
+    check_refused(state, "layout_crossing", "refusal: crossing at a wire end");
+    begin(" (paper \"A4\")");
+    for (int i = 0; i < 40; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "R%d", i + 1);
+        divider(name, "A value of forty characters in one field", 20 + i, 60);
+    }
+    check_refused(state, "layout_page_full", "refusal: full page");
+    begin(" (paper \"A5\")");
+    divider("R1", "10k", 60, 60);
+    check_refused(state, "unsupported_paper", "refusal: other paper");
+    begin(" (paper \"A4\" portrait)");
+    divider("R1", "10k", 60, 60);
+    check_refused(state, "unsupported_paper", "refusal: portrait");
+    begin(" (paper \"A4\")");
+    note("Only a text", 60, 60);
+    check_refused(state, "nothing_to_move", "refusal: no block");
+}
+
+static void test_objects(TestState *state)
+{
+    static const char *const objects[] = {"polyline", "rectangle", "arc",
+        "circle", "bezier", "image", "table", "text_box", "unknown_word"};
+    for (size_t i = 0U; i < sizeof objects / sizeof objects[0]; ++i) {
+        char text[64];
+        begin(" (paper \"A4\")");
+        divider("R1", "10k", 60, 60);
+        (void)snprintf(text, sizeof text, " (%s (uuid \"x\"))", objects[i]);
+        add(text);
+        check_refused(state, "unsupported_object", objects[i]);
+    }
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 60, 60);
+    add(" (text \"Turned\" (at 10 10 45) (effects (font (size 1.27 1.27))) (uuid \"x\"))");
+    check_refused(state, "unsupported_object", "text at 45 degrees");
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 60, 60);
+    add(" (symbol (lib_id \"T:R\") (unit 1) (uuid \"x\"))");
+    check_refused(state, "sheet_malformed", "symbol without a place");
+}
+
+/* The comparison finds a defect in the copy. */
+static void test_compare(TestState *state)
+{
+    static const struct {
+        const char *from;
+        const char *to;
+        const char *subject;
+    } edits[] = {
+        {"(label \"R1_A\"", "(label \"R2_A\"", "nets"},
+        {"(property \"Value\" \"10k\"", "(property \"Value\" \"11k\"", "symbols"},
+        {"(dnp no)", "(dnp yes)", "symbols"},
+        {"(label \"R1_A\"", "(label \"R9_A\"", "names"},
+        {"8000-000000000003", "8000-000000000999", "identifiers"}};
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 100, 100);
+    divider("R2", "22k", 140, 100);
+    finish();
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        const CpReadSource reader = {give, &result};
+        check_cond(state, relayout(), "compare: change");
+        check_cond(state, harness_edit(result.data, sizeof result.data,
+                                       edits[i].from, edits[i].to),
+                   "compare: edit");
+        result.length = strlen(result.data);
+        check_cond(state, cp_relayout_read(&run, &reader, &run.after)
+                   && !cp_relayout_compare(&run), edits[i].subject);
+        check_reason(state, "readback_mismatch", edits[i].subject);
+        check_cond(state, strcmp(run.error.subject, edits[i].subject) == 0,
+                   edits[i].subject);
+    }
+    check_cond(state, relayout(), "compare: places");
+    const CpReadSource unchanged = {give, &source};
+    check_cond(state, cp_relayout_read(&run, &unchanged, &run.after)
+               && !cp_relayout_compare(&run), "compare: old places");
+}
+
+/* Each damaged text gives a result and no fault. */
+static void test_damage(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    divider("R1", "10k", 60, 60);
+    note("A note", 80, 60);
+    finish();
+    const size_t length = source.length;
+    size_t accepted = 0U;
+    for (size_t i = 0U; i + 2U < length; ++i) {
+        (void)memset(&run.error, 0, sizeof run.error);
+        accepted += cp_move_map_read(&run.map, source.data, i, "t.kicad_sch",
+                                     &run.error) ? 1U : 0U;
+    }
+    check_cond(state, accepted == 0U, "damage: a cut text is a refusal");
+    for (size_t i = 0U; i < length; ++i) {
+        const char before = source.data[i];
+        source.data[i] = ')';
+        (void)memset(&run.error, 0, sizeof run.error);
+        const bool good = cp_move_map_read(&run.map, source.data, length,
+                                           "t.kicad_sch", &run.error);
+        source.data[i] = before;
+        if (good == (run.error.error.status != CP_STATUS_OK)) {
+            check_cond(state, false, "damage: a refusal has a reason");
+        }
+    }
+}
+
+/* Random ladders of resistors with long values. */
+static unsigned next_random(unsigned *seed)
+{
+    *seed = *seed * 1103515245U + 12345U;
+    return (*seed >> 16U) & 0x7FFFU;
+}
+
+static void ladder(unsigned *seed, unsigned *number, int top)
+{
+    static const char *const values[] = {"10k", "4.7k 1%", "22k 0.1% 25ppm",
+                                         "A long value"};
+    const unsigned count = 1U + next_random(seed) % 4U;
+    int x = 20 + (int)(next_random(seed) % 20U);
+    for (unsigned i = 0U; i < count; ++i) {
+        const int next = x + 4 + (int)(next_random(seed) % 12U);
+        char name[16];
+        (void)snprintf(name, sizeof name, "%s%u",
+                       next_random(seed) % 3U == 0U ? "C" : "R", *number);
+        (*number)++;
+        symbol("R", name, values[next_random(seed) % 4U], x, top);
+        if (i + 1U < count) {
+            wire(x, top - 3, next, top - 3);
+        } else {
+            wire(x, top - 5, x, top - 3);
+            label("NET_WITH_A_NAME", x, top - 5,
+                  next_random(seed) % 2U == 0U ? 0 : 180);
+        }
+        if (next_random(seed) % 3U == 0U) {
+            mark("no_connect", x, top + 3);
+        }
+        x = next;
+    }
+}
+
+static void test_random(TestState *state)
+{
+    enum { DESIGNS = 60 };
+    size_t stretched = 0U;
+    for (unsigned design = 0U; design < (unsigned)DESIGNS; ++design) {
+        unsigned seed = design + 1U;
+        unsigned number = 1U;
+        begin(" (paper \"A3\")");
+        for (int row = 0; row < 6; ++row) {
+            ladder(&seed, &number, 40 + row * 14);
+        }
+        finish();
+        char name[64];
+        (void)snprintf(name, sizeof name, "random %u", design);
+        check_cond(state, relayout(), name);
+        for (size_t i = 0U; i < run.blocks.block_count; ++i) {
+            stretched += run.blocks.blocks[i].stretched ? 1U : 0U;
+        }
+        check_cond(state, settled(), name);
+    }
+    check_cond(state, stretched > 10U, "random: some blocks need more space");
+}
+
+/* Each sheet of a generated project, also one with two instances. */
+static bool give_stored(void *from, const char *name, char *text, size_t cap,
+                        size_t *length)
+{
+    const HarnessFile *file = harness_file(name);
+    const Sheet *changed = from;
+    if (changed != NULL && strcmp(name, run.sheet) == 0) {
+        return give(from, name, text, cap, length);
+    }
+    if (file == NULL || file->length >= cap) {
+        return false;
+    }
+    (void)memcpy(text, &harness.store[file->start], file->length);
+    text[file->length] = '\0';
+    *length = file->length;
+    return true;
+}
+
+static bool change_stored(const HarnessFile *file)
+{
+    const CpReadSource before = {give_stored, NULL};
+    const CpReadSource after = {give_stored, &result};
+    (void)memset(&run.error, 0, sizeof run.error);
+    (void)cp_copy(run.sheet, sizeof run.sheet, file->name);
+    if (!cp_relayout_read(&run, &before, &run.before)
+        || !cp_move_map_read(&run.map, &harness.store[file->start],
+                             file->length, file->name, &run.error)) {
+        return false;
+    }
+    size_t index = 0U;
+    while (index < run.project.file_count
+           && strcmp(run.project.files[index].name, file->name) != 0) {
+        index++;
+    }
+    run.blocks.file = &run.project.files[index];
+    result.length = 0U;
+    return (bool)(index < run.project.file_count
+        && cp_blocks_find(&run.blocks) && change()
+        && cp_relayout_splice(&run.map, &harness.store[file->start],
+                              file->length, keep, &result)
+        && cp_relayout_read(&run, &after, &run.after)
+        && cp_relayout_compare(&run));
+}
+
+static void test_generated(TestState *state)
+{
+    static const char *const names[] = {"dual-switch", "dual-follower"};
+    for (size_t i = 0U; i < 2U; ++i) {
+        char plan[64];
+        char circuit[64];
+        (void)snprintf(plan, sizeof plan, "%s.plan.json", names[i]);
+        (void)snprintf(circuit, sizeof circuit, "%s.json", names[i]);
+        const bool ready = (bool)(harness_fixture(plan, circuit)
+                                  && harness_run()[0] == '\0');
+        check_cond(state, ready, names[i]);
+        (void)cp_copy(context.project_name, sizeof context.project_name,
+                      names[i]);
+        size_t sheets = 0U;
+        for (size_t k = 0U; k < harness.file_count && ready; ++k) {
+            if (strstr(harness.files[k].name, ".kicad_sch") != NULL) {
+                check_cond(state, change_stored(&harness.files[k]),
+                           harness.files[k].name);
+                sheets++;
+            }
+        }
+        check_cond(state, sheets >= 2U, "generated: sheets");
+    }
+}
+
+int main(void)
+{
+    TestState state = {0, 0};
+    test_blocks(&state);
+    test_space(&state);
+    test_labels(&state);
+    test_locks(&state);
+    test_refusals(&state);
+    test_objects(&state);
+    test_compare(&state);
+    test_damage(&state);
+    test_random(&state);
+    test_generated(&state);
+    if (state.failures != 0) {
+        (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
+                      state.checks);
+        return 1;
+    }
+    (void)printf("PASS relayout: %d checks\n", state.checks);
+    return 0;
+}
