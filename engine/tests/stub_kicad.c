@@ -1144,6 +1144,7 @@ static int answer_drawings(const char *directory, const char *output) // NOLINT(
     while (status == 0 && fgets(line, (int)sizeof line, in) != NULL) {
         char path[CP_PATH_CAP];
         if (!replace_text(line, sizeof line, "\n", "")
+            || !replace_text(line, sizeof line, "\r", "")
             || !cp_path_join(path, output, line)) {
             status = 2;
             continue;
@@ -1160,7 +1161,7 @@ static int answer_drawings(const char *directory, const char *output) // NOLINT(
 static bool record_settings(const char *directory)
 {
     static const char *const names[] = {"LC_ALL", "LANGUAGE",
-                                        "KICAD10_SYMBOL_DIR"};
+        "KICAD10_SYMBOL_DIR", "TMPDIR", "TMP", "TEMP"};
     char path[CP_PATH_CAP];
     if (!marker_present(directory, "stub-settings")
         || !cp_path_join(path, directory, "settings.txt")) {
@@ -1197,8 +1198,10 @@ static bool run_check_command(const char *directory, int argc, char **argv,
     }
     *status = record_settings(directory) ? 0 : 2;
     if (cp_text_is(command, "upgrade")) {
-        if (answer_path(directory, file, "no-file", answer)
-            && !copy_answer(answer, file, file)) {
+        if (answer_path(directory, file, "no-file", answer)) {
+            *status = copy_answer(answer, file, file) ? *status : 2;
+        } else if (marker_present(directory, "stub-upgrade")
+                   && rewrite_upgrade_file(file, false, false) != 0) {
             *status = 2;
         }
         return true;

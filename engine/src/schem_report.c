@@ -1,3 +1,4 @@
+#include "schem_overview.h"
 #include "schem_run.h"
 #include "schem_symbol.h"
 #include "text.h"
@@ -12,7 +13,7 @@ typedef struct {
 
 static const Limit limits[] = {
     {"reviewer", "Copperline did not check who wrote a reviewed statement. The statement is not an approval."},
-    {"circuit_statements", "A statement of the circuit with the result not_compared has no counterpart in the plan or the part record. These are supplier numbers, ratings and secondary values."},
+    {"circuit_statements", "A statement of the circuit with the result not_compared has no counterpart in the plan or the part record. These are supplier numbers, ratings and secondary values. For the result amount_only the amounts are equal, but only one side has the text in the list amount_only, for example a tolerance."},
     {"circuit_attributes", "The other fields of the circuit are not read and not compared, for example do_not_connect, must_be_connected and ftype. See docs/circuit-json.md."},
     {"alternate_functions", "The part record does not state alternate pin functions. A generated symbol has none."},
     {"earlier_sheet_edits", "Edits in the sheets of the previous revision were not read and are not in the new project."},
@@ -200,6 +201,8 @@ static const char *result_name(CpStatementResult result)
         return "used";
     case CP_STATEMENT_OVERRIDDEN:
         return "overridden";
+    case CP_STATEMENT_AMOUNT_ONLY:
+        return "amount_only";
     case CP_STATEMENT_NOT_COMPARED:
     default:
         return "not_compared";
@@ -244,6 +247,42 @@ static void write_override(CpJsonWriter *w, const CpSchemRun *run,
         ? d->parts[own->part].orderable_id : own->value);
     cp_json_write_text(w, "reason",
         run->plan.overrides[d->statements[at].override].reason);
+    cp_json_write_end(w);
+}
+
+static void write_partial(CpJsonWriter *w, const CpSchematic *d,
+                          size_t component, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpCircuitStatement *s = &d->graph.statements[at];
+    const CpSchemStatement *own = &d->statements[at];
+    const char *value = d->components[component].value;
+    if (own->result != CP_STATEMENT_AMOUNT_ONLY) {
+        return;
+    }
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "component",
+                       d->graph.components[component].source_component_id);
+    cp_json_write_text(w, "field", cp_circuit_field_name(s->field));
+    cp_json_write_text(w, "circuit", s->text);
+    cp_json_write_text(w, "project", value);
+    cp_json_write_text(w, "only_in", own->rest_in_value ? "project"
+                                                        : "circuit");
+    cp_json_write_text(w, "text", own->rest_in_value ? &value[own->rest]
+                                                     : &s->text[own->rest]);
+    cp_json_write_end(w);
+}
+
+/* Each statement with an equal amount and with a text that nothing compared,
+ * because only the circuit or only the project has it. */
+static void write_amount_only(CpJsonWriter *w, const CpSchematic *d)
+{
+    cp_json_write_array(w, "amount_only");
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        const CpCircuitComponent *c = &d->graph.components[i];
+        for (size_t k = 0U; k < c->statement_count; ++k) {
+            write_partial(w, d, i, c->statement_start + k);
+        }
+    }
     cp_json_write_end(w);
 }
 
@@ -293,6 +332,57 @@ static void write_sheets(CpJsonWriter *w, const CpSchematic *d)
         cp_json_write_text(w, "file", d->sheets[instance->sheet].file);
         cp_json_write_text(w, "uuid", instance->uuid);
         cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
+static const char *route_name(CpOverviewRoute route)
+{
+    static const char *const names[] = {"none", "straight_wire", "power_lane",
+        "forward_lane", "feedback_lane", "labels", "labels", "labels",
+        "labels"};
+    return names[(size_t)route];
+}
+
+/* Why a path has labels, or an empty text. */
+static const char *route_reason(CpOverviewRoute route)
+{
+    static const char *const names[] = {"", "", "", "", "", "part_on_sheet",
+        "more_than_one_row", "too_many_lanes", "paper_too_small"};
+    return names[(size_t)route];
+}
+
+static void write_overview(CpJsonWriter *w, const CpSchematic *d, size_t sheet)
+{
+    const CpSchemSheet *s = &d->sheets[sheet];
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "file", s->file);
+    cp_json_write_text(w, "order_search", cp_overview_order_complete(sheet)
+                                              ? "complete" : "budget_reached");
+    cp_json_write_array(w, "paths");
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        CpOverviewRoute route = cp_overview_route(s->net_start + i);
+        if (route == CP_ROUTE_NONE) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "net", d->nets[s->net_start + i].name);
+        cp_json_write_text(w, "path", route_name(route));
+        cp_json_write_optional(w, "reason", route_reason(route));
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+/* How each overview shows its paths. A path with labels is a long jump. */
+static void write_overviews(CpJsonWriter *w, const CpSchematic *d)
+{
+    cp_json_write_array(w, "overviews");
+    for (size_t i = 0U; i < d->sheet_count; ++i) {
+        if (d->sheets[i].style == CP_STYLE_OVERVIEW) {
+            write_overview(w, d, i);
+        }
     }
     cp_json_write_end(w);
 }
@@ -390,13 +480,14 @@ static void write_differences(CpJsonWriter *w, const char *key,
 {
     cp_json_write_object(w, key);
     cp_json_write_uint(w, "count", (unsigned long long)list->count);
-    cp_json_write_bool(w, "complete", (bool)(list->stored == list->count));
+    cp_json_write_bool(w, "complete", list->complete);
     cp_json_write_array(w, "items");
     for (size_t i = 0U; i < list->stored; ++i) {
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "item", list->items[i].item);
         cp_json_write_optional(w, "before", list->items[i].before);
         cp_json_write_optional(w, "after", list->items[i].after);
+        cp_json_write_bool(w, "excerpt", list->items[i].excerpt);
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -423,8 +514,10 @@ static void write_symbols(CpJsonWriter *w, const CpSchemChanges *changes,
         } else if (details) {
             cp_json_write_null(w, "edit");
         }
-        if (details) {
+        if (details && s->replacement_known) {
             write_differences(w, "replacement", &s->difference);
+        } else if (details) {
+            cp_json_write_null(w, "replacement");
         }
         cp_json_write_end(w);
     }
@@ -479,7 +572,9 @@ static void write_project(CpJsonWriter *w, const CpSchemRun *run)
     write_kept(w, &run->design);
     write_components(w, &run->design);
     write_overrides(w, run);
+    write_amount_only(w, &run->design);
     write_sheets(w, &run->design);
+    write_overviews(w, &run->design);
     write_open(w, "no_connects", &run->design, true);
     write_open(w, "open_pins", &run->design, false);
     write_checks(w, &run->proof);
@@ -546,7 +641,7 @@ static const char *status_name(const CpSchemRun *run)
 static const char *summary(const CpSchemRun *run)
 {
     if (run->published) {
-        return "The project is a draft. The files have the components, pins, nets and values of this report. See overrides and not_checked for the statements of the input that differ or were not compared.";
+        return "The project is a draft. The files have the components, pins, nets and values of this report. See overrides, amount_only and not_checked for the statements of the input that differ or were not compared.";
     }
     return run->preview
         ? "The symbols of the previous revision need a decision. Nothing was written."

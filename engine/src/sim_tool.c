@@ -2,7 +2,8 @@
 #include "inspect.h"
 #include "text.h"
 
-enum { STAGE_TRIES = 32, PATH_CAP = 65536 };
+/* cp_platform_env_get of Windows refuses a buffer of more than 65535 bytes. */
+enum { STAGE_TRIES = 32, PATH_CAP = 65535 };
 
 static const char trouble[] =
     "Check the space and the permissions of the directory, and run the command again.";

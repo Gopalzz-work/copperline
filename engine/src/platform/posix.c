@@ -42,6 +42,7 @@ static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-co
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
@@ -55,7 +56,13 @@ bool cp_test_close_fault(const CpPlatformFile *file);
 void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
+void cp_test_fail_limits(unsigned count);
 void cp_test_miss_group_kills(unsigned count);
+
+void cp_test_fail_limits(unsigned count)
+{
+    cp_test_failed_limits = count;
+}
 
 void cp_test_miss_group_kills(unsigned count)
 {
@@ -186,6 +193,7 @@ void cp_test_reset_faults(void)
     cp_test_file_read_failures = 0U;
     cp_test_file_close_failures = 0U;
     cp_test_missed_group_kills = 0U;
+    cp_test_failed_limits = 0U;
 }
 
 void cp_test_fail_next_file_read(void)
@@ -1967,6 +1975,7 @@ static void guard_stop(const EndGuard *guard)
     int number = (int)end_signal;
     end_signal = 0;
     if (number != 0) {
+        cp_platform_run_cleanup();
         (void)raise(number);
     }
     guard_release(guard);
@@ -1981,22 +1990,66 @@ static void guard_stop(const EndGuard *guard)
 #define POSIX_SANITIZED 1
 #endif
 
-/* A child that ended already has no limits to set. A sanitizer reserves more
- * address space than the limit, so its test programs keep their own. */
-static void limit_child(pid_t pid)
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The C library of GNU has its own type for the name of a limit. */
+#ifdef __GLIBC__
+typedef __rlimit_resource_t LimitName;
+#else
+typedef int LimitName;
+#endif
+
+/* A limit that is lower already stays, because only root can raise it. A child
+ * that ended already has no limits to set. */
+static bool lower_limit(pid_t pid, LimitName resource, rlim_t bytes) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct rlimit limit = {0, 0};
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_failed_limits > 0U) {
+        cp_test_failed_limits--;
+        return false;
+    }
+#endif
+    if (prlimit(pid, resource, NULL, &limit) != 0) {
+        return errno == ESRCH;
+    }
+    limit.rlim_max = limit.rlim_max < bytes ? limit.rlim_max : bytes;
+    limit.rlim_cur = limit.rlim_cur < limit.rlim_max ? limit.rlim_cur
+                                                     : limit.rlim_max;
+    return (bool)(prlimit(pid, resource, &limit, NULL) == 0
+                  || errno == ESRCH);
+}
+#endif
+
+/* A sanitizer reserves more address space than the limit, so its test programs
+ * keep their own. */
+static bool limit_child(pid_t pid)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
-    const struct rlimit file = {(rlim_t)CP_CHILD_MAX_FILE,
-                                (rlim_t)CP_CHILD_MAX_FILE};
-    (void)prlimit(pid, RLIMIT_FSIZE, &file, NULL);
+    if (!lower_limit(pid, RLIMIT_FSIZE, (rlim_t)CP_CHILD_MAX_FILE)) {
+        return false;
+    }
 #ifndef POSIX_SANITIZED
-    const rlim_t bytes = (rlim_t)CP_CHILD_MAX_MEMORY_MIB * (rlim_t)1048576;
-    const struct rlimit memory = {bytes, bytes};
-    (void)prlimit(pid, RLIMIT_AS, &memory, NULL);
+    return lower_limit(pid, RLIMIT_AS,
+        (rlim_t)CP_CHILD_MAX_MEMORY_MIB * (rlim_t)1048576);
+#else
+    return true;
 #endif
 #else
     (void)pid;
+    return true;
 #endif
+}
+
+/* Stop a child that must not run, and reap it. */
+static void drop_child(pid_t pid)
+{
+    (void)kill(-pid, SIGKILL);
+    (void)kill(pid, SIGKILL);
+    for (unsigned i = 0U; i < POSIX_READ_EINTR_MAX; ++i) {
+        if (waitpid(pid, NULL, 0) == pid || errno != EINTR) {
+            return;
+        }
+    }
 }
 
 /* mask is the signal mask of the child. */
@@ -2028,14 +2081,15 @@ static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
     if (posix_spawn_file_actions_destroy(&actions) != 0) {
         clean = false;
     }
-    if (spawned == 0) {
-        limit_child(pid);
+    if (spawned != 0) {
+        return false;
     }
-    if (spawned == 0 && clean) {
-        *pid_out = pid;
-        return true;
+    if (!limit_child(pid) || !clean) {
+        drop_child(pid);
+        return false;
     }
-    return false;
+    *pid_out = pid;
+    return true;
 }
 
 /* Call this only while the leader is not reaped: its zombie keeps the number of

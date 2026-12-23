@@ -1,5 +1,6 @@
 #include "sheet_marks.h"
 #include "index_sort.h"
+#include "schem_symbol.h"
 #include "status.h"
 #include "text.h"
 
@@ -21,7 +22,8 @@ static const struct {
     {"bus_entry", CP_MARK_BUS_ENTRY, "bus entry"},
     {"wire", CP_MARK_WIRE, "wire"},
     {"bus", CP_MARK_BUS, "bus"},
-    {"text", CP_MARK_TEXT, "text"}
+    {"text", CP_MARK_TEXT, "text"},
+    {"rule_area", CP_MARK_RULE_AREA, "rule area"}
 };
 
 /* Store a text, and return its offset, or 0 when it does not fit. */
@@ -42,14 +44,26 @@ static size_t store(CpMarks *m, const char *text)
     return at;
 }
 
+/* Read one text. The hash of its bytes stands for a long text. */
+static CpKlibStatus read_text(CpMarks *m, char text[CP_MARKS_TEXT_CAP])
+{
+    CpSexprReader probe = m->reader;
+    CpSexprToken token;
+    CpKlibStatus status = cp_walk_text(&m->reader, text,
+                                       (size_t)CP_MARKS_TEXT_CAP);
+    if (status == CP_KLIB_LIMIT && m->reader.error == CP_SEXPR_OK) {
+        status = cp_walk_next(&probe, &token);
+        if (status == CP_KLIB_OK) {
+            cp_symbol_hash(&probe.text[token.start], token.len, text);
+        }
+    }
+    return status;
+}
+
 static CpKlibStatus read_store(CpMarks *m, size_t *out)
 {
     char text[CP_MARKS_TEXT_CAP];
-    CpKlibStatus status = cp_walk_text(&m->reader, text, sizeof text);
-    /* A long comment is known by its position. */
-    if (status == CP_KLIB_LIMIT && m->reader.error == CP_SEXPR_OK) {
-        return CP_KLIB_OK;
-    }
+    CpKlibStatus status = read_text(m, text);
     if (status == CP_KLIB_OK && text[0] != '\0') {
         *out = store(m, text);
         status = *out == 0U ? CP_KLIB_LIMIT : CP_KLIB_OK;
@@ -153,19 +167,111 @@ static CpKlibStatus read_letter(CpSexprReader *r, char *out)
     return status;
 }
 
-/* The name and the file of a child sheet make its text. */
+/* These texts have another place: the hierarchy has the file of a sheet and the
+ * reference of each use of a symbol, and KiCad makes the list of the sheets of
+ * a global label again. The property has the reference of one use only. */
+static bool is_known_elsewhere(CpMarkKind kind, const char *name)
+{
+    if (kind == CP_MARK_SHEET) {
+        return (bool)(cp_text_is(name, "Sheetfile")
+                      || cp_text_is(name, "Sheet file"));
+    }
+    if (kind == CP_MARK_SYMBOL) {
+        return cp_text_is(name, "Reference");
+    }
+    return (bool)(cp_text_is(name, "Intersheetrefs")
+                  || cp_text_is(name, "Intersheet References"));
+}
+
+/* An empty field says nothing: a new format can add one. An older format has
+ * "~" for an empty text. */
+static CpKlibStatus add_field(CpMarks *m, CpMark *mark, const char *name)
+{
+    char value[CP_MARKS_TEXT_CAP];
+    const CpKlibStatus status = read_text(m, value);
+    if (status != CP_KLIB_OK || value[0] == '\0' || cp_text_is(value, "~")) {
+        return status;
+    }
+    if (m->field_count >= (size_t)CP_MARKS_MAX_FIELDS) {
+        return CP_KLIB_LIMIT;
+    }
+    CpMarkField *field = &m->fields[m->field_count];
+    field->owner = (size_t)(mark - m->marks);
+    field->name = store(m, name);
+    field->value = store(m, value);
+    m->field_count++;
+    mark->field_count++;
+    return field->name == 0U || field->value == 0U ? CP_KLIB_LIMIT
+                                                   : CP_KLIB_OK;
+}
+
+/* The name of a child sheet is its text. */
 static CpKlibStatus read_property(CpMarks *m, CpMark *mark)
 {
     char name[CP_MARKS_TEXT_CAP];
-    CpKlibStatus status = cp_walk_text(&m->reader, name, sizeof name);
-    if (status == CP_KLIB_LIMIT && m->reader.error == CP_SEXPR_OK) {
-        return CP_KLIB_OK;
+    CpSexprReader probe = m->reader;
+    CpSexprToken token;
+    CpKlibStatus status = cp_walk_next(&probe, &token);
+    if (status == CP_KLIB_OK && cp_sexpr_token_is(&probe, &token, "private")) {
+        m->reader = probe;
     }
-    if (status != CP_KLIB_OK || mark->kind != CP_MARK_SHEET
-        || (!cp_text_is(name, "Sheetname") && !cp_text_is(name, "Sheet name"))) {
+    status = status == CP_KLIB_OK ? read_text(m, name) : status;
+    if (status != CP_KLIB_OK || is_known_elsewhere(mark->kind, name)) {
         return status;
     }
-    return read_store(m, &mark->text);
+    if (mark->kind == CP_MARK_SHEET && (cp_text_is(name, "Sheetname")
+                                        || cp_text_is(name, "Sheet name"))) {
+        return read_store(m, &mark->text);
+    }
+    return add_field(m, mark, name);
+}
+
+static const struct {
+    const char *word;
+    const char *usual;
+    unsigned bit;
+    const char *name;
+} states[] = {
+    {"dnp", "no", CP_STATE_NOT_FITTED, "do not populate"},
+    {"in_bom", "yes", CP_STATE_NOT_IN_BOM, "not in the bill of materials"},
+    {"on_board", "yes", CP_STATE_NOT_ON_BOARD, "not on the board"},
+    {"exclude_from_sim", "no", CP_STATE_NOT_IN_SIMULATION,
+     "not in the simulation"},
+    {"in_pos_files", "yes", CP_STATE_NOT_IN_POSITIONS,
+     "not in the position files"}
+};
+
+/* Read the statement, if word is the name of one. */
+static CpKlibStatus read_state(CpSexprReader *r, const char *word,
+                               CpMark *mark)
+{
+    const size_t count = sizeof states / sizeof states[0];
+    CpSexprToken token;
+    size_t i = 0U;
+    while (i < count && !cp_text_is(word, states[i].word)) {
+        i++;
+    }
+    if (i == count) {
+        return CP_KLIB_OK;
+    }
+    const CpKlibStatus status = cp_walk_next(r, &token);
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
+    if (!cp_sexpr_token_is(r, &token, "yes")
+        && !cp_sexpr_token_is(r, &token, "no")) {
+        return CP_KLIB_MALFORMED;
+    }
+    mark->state |= cp_sexpr_token_is(r, &token, states[i].usual)
+        ? 0U : states[i].bit;
+    return CP_KLIB_OK;
+}
+
+static CpKlibStatus read_body(CpSexprReader *r, CpMark *mark)
+{
+    const CpKlibStatus status = cp_walk_version(r, &mark->body);
+    mark->body = mark->body == 1U ? 0U : mark->body;
+    return status;
 }
 
 static CpKlibStatus read_part(CpMarks *m, const char *word, CpMark *mark)
@@ -192,7 +298,12 @@ static CpKlibStatus read_part(CpMarks *m, const char *word, CpMark *mark)
     if (cp_text_is(word, "unit") && mark->kind == CP_MARK_SYMBOL) {
         return cp_walk_version(r, &mark->unit);
     }
-    return cp_text_is(word, "property") ? read_property(m, mark) : CP_KLIB_OK;
+    if (mark->kind == CP_MARK_SYMBOL && (cp_text_is(word, "body_style")
+                                         || cp_text_is(word, "convert"))) {
+        return read_body(r, mark);
+    }
+    return cp_text_is(word, "property") ? read_property(m, mark)
+                                        : read_state(r, word, mark);
 }
 
 static bool has_leading_text(CpMarkKind kind)
@@ -200,6 +311,25 @@ static bool has_leading_text(CpMarkKind kind)
     return (bool)(kind == CP_MARK_LABEL || kind == CP_MARK_GLOBAL_LABEL
                   || kind == CP_MARK_PORT || kind == CP_MARK_DIRECTIVE
                   || kind == CP_MARK_TEXT || kind == CP_MARK_SHEET_PIN);
+}
+
+/* The outline of a rule area has the points and the UUID of the area. */
+static CpKlibStatus read_outline(CpMarks *m, CpMark *mark)
+{
+    char word[CP_WALK_WORD_CAP];
+    const unsigned depth = m->reader.depth;
+    CpKlibStatus status = CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_TOKENS
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_walk_child(&m->reader, word);
+        if (status == CP_KLIB_OK) {
+            status = read_part(m, word, mark);
+        }
+        if (status == CP_KLIB_OK) {
+            status = cp_walk_skip(&m->reader, depth + 1U);
+        }
+    }
+    return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
 
 /* depth is the depth inside the group of the object. */
@@ -220,7 +350,8 @@ static CpKlibStatus read_simple(CpMarks *m, CpMarkKind kind, // NOLINT(bugprone-
             return CP_KLIB_OK;
         }
         if (status == CP_KLIB_OK) {
-            status = read_part(m, word, mark);
+            status = kind == CP_MARK_RULE_AREA && cp_text_is(word, "polyline")
+                ? read_outline(m, mark) : read_part(m, word, mark);
         }
         if (status == CP_KLIB_OK) {
             status = cp_walk_skip(&m->reader, depth + 1U);
@@ -338,6 +469,28 @@ static int order_id(const void *context, size_t left, size_t right) // NOLINT(bu
     return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
 }
 
+static int order_field(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpMarks *m = context;
+    const CpMarkField *a = &m->fields[left];
+    const CpMarkField *b = &m->fields[right];
+    int order = by_number((int64_t)a->owner, (int64_t)b->owner);
+    order = order != 0 ? order : cp_string_compare(&m->text[a->name],
+                                                   &m->text[b->name]);
+    return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
+}
+
+/* The fields of a sheet and of its pins can alternate in the file. */
+static void sort_fields(CpMarks *m)
+{
+    size_t start = 0U;
+    cp_index_order(m->field_order, m->field_count, order_field, m);
+    for (size_t i = 0U; i < m->count; ++i) {
+        m->marks[i].field_start = start;
+        start += m->marks[i].field_count;
+    }
+}
+
 CpKlibStatus cp_marks_read(CpMarks *m, const char *text, size_t length)
 {
     if (m == NULL || text == NULL) {
@@ -345,6 +498,7 @@ CpKlibStatus cp_marks_read(CpMarks *m, const char *text, size_t length)
     }
     m->count = 0U;
     m->id_count = 0U;
+    m->field_count = 0U;
     m->text[0] = '\0';
     m->text_used = 1U;
     CpKlibStatus status = read_ids(m, text, length);
@@ -354,6 +508,7 @@ CpKlibStatus cp_marks_read(CpMarks *m, const char *text, size_t length)
     if (status == CP_KLIB_OK) {
         cp_index_order(m->order, m->count, order_mark, m);
         cp_index_order(m->id_order, m->id_count, order_id, m);
+        sort_fields(m);
     }
     return status;
 }
@@ -416,6 +571,47 @@ bool cp_marks_has_id(const CpMarks *m, const char *uuid)
         }
     }
     return false;
+}
+
+/* An object without a UUID has no name, so no search finds it. */
+const CpMark *cp_marks_find(const CpMarks *m, const char *uuid, // NOLINT(bugprone-easily-swappable-parameters)
+                            CpMarkKind kind)
+{
+    size_t low = 0U;
+    size_t high = uuid[0] == '\0' ? 0U : m->count;
+    const size_t end = high;
+    while (low < high) {
+        const size_t middle = low + ((high - low) / 2U);
+        const CpMark *mark = &m->marks[m->order[middle]];
+        if (cp_string_compare(&m->text[mark->uuid], uuid) < 0) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    for (size_t i = low; i < end; ++i) {
+        const CpMark *mark = &m->marks[m->order[i]];
+        if (!cp_text_is(&m->text[mark->uuid], uuid)) {
+            return NULL;
+        }
+        if (mark->kind == kind) {
+            return mark;
+        }
+    }
+    return NULL;
+}
+
+void cp_marks_state(unsigned state, char *out, size_t cap)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    for (size_t i = 0U; i < sizeof states / sizeof states[0]; ++i) {
+        if ((state & states[i].bit) != 0U) {
+            cp_text_add(&text, text.len == 0U ? "" : ", ");
+            cp_text_add(&text, states[i].name);
+        }
+    }
+    cp_text_add(&text, state == 0U ? "usual" : "");
 }
 
 static void put_length(CpText *out, int64_t value)
@@ -502,17 +698,86 @@ static void add_difference(const MarkCompare *m, CpDiffKind kind,
         ? &m->left->text[left->uuid] : &m->right->text[right->uuid]);
 }
 
+/* subject is "symbol in a.kicad_sch" and the name of the field, if any. */
+static void add_detail(const MarkCompare *m, CpDiffKind kind,
+                       const CpMark *left, const char *field, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *before, const char *after)
+{
+    char subject[CP_COMPARE_TEXT_CAP];
+    CpText text;
+    cp_text_init(&text, subject, sizeof subject);
+    cp_text_add(&text, kinds[left->kind].name);
+    cp_text_add(&text, " in ");
+    cp_text_add(&text, m->file);
+    cp_text_add(&text, field[0] == '\0' ? "" : ": ");
+    cp_text_add(&text, field);
+    CpDifference *item = cp_compare_add(m->c, kind, subject, before, after);
+    (void)cp_copy(item->path, sizeof item->path, &m->left->text[left->uuid]);
+}
+
+static const CpMarkField *field_at(const CpMarks *m, const CpMark *mark,
+                                   size_t index)
+{
+    return index < mark->field_count
+        ? &m->fields[m->field_order[mark->field_start + index]] : NULL;
+}
+
+/* Both lists have the order of the names, so the time is linear. */
+static void compare_fields(const MarkCompare *m, const CpMark *left,
+                           const CpMark *right)
+{
+    size_t i = 0U;
+    size_t k = 0U;
+    while (i < left->field_count || k < right->field_count) {
+        const CpMarkField *a = field_at(m->left, left, i);
+        const CpMarkField *b = field_at(m->right, right, k);
+        const char *name = a == NULL ? "" : &m->left->text[a->name];
+        const char *other = b == NULL ? "" : &m->right->text[b->name];
+        int order = a == NULL ? 1 : -1;
+        if (a != NULL && b != NULL) {
+            order = cp_string_compare(name, other);
+        }
+        const char *before = a == NULL || order > 0
+            ? NULL : &m->left->text[a->value];
+        const char *after = b == NULL || order < 0
+            ? NULL : &m->right->text[b->value];
+        if (order != 0 || !cp_text_is(before, after)) {
+            add_detail(m, CP_DIFF_OBJECT_FIELD, left, order > 0 ? other : name,
+                       before, after);
+        }
+        i += order <= 0 ? 1U : 0U;
+        k += order >= 0 ? 1U : 0U;
+    }
+}
+
+/* KiCad reads the fields and the statements of one unit only, so a netlist does
+ * not show those of the other units. */
+static void compare_content(const MarkCompare *m, const CpMark *left,
+                            const CpMark *right)
+{
+    compare_fields(m, left, right);
+    if (left->state != right->state) {
+        char before[CP_COMPARE_TEXT_CAP];
+        char after[CP_COMPARE_TEXT_CAP];
+        cp_marks_state(left->state, before, sizeof before);
+        cp_marks_state(right->state, after, sizeof after);
+        add_detail(m, CP_DIFF_OBJECT_STATE, left, "", before, after);
+    }
+}
+
 static void compare_pair(const MarkCompare *m, const CpMark *left,
                          const CpMark *right)
 {
     m->c->compared[CP_PART_PLACEMENT]++;
     if (left->kind != right->kind || left->unit != right->unit
+        || left->body != right->body
         || !cp_text_is(&m->left->text[left->text],
                        &m->right->text[right->text])) {
         add_difference(m, CP_DIFF_OBJECT_TEXT, left, right);
     } else if (!same_place(left, right)) {
         add_difference(m, CP_DIFF_OBJECT_MOVED, left, right);
     }
+    compare_content(m, left, right);
 }
 
 static void compare_ids(const MarkCompare *m)

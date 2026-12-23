@@ -165,7 +165,7 @@ A sample is different if a parameter differs by more than two millionths of its 
 The first line has the identity. The next line has the names of the columns, and then there is one line for each requested sample:
 
 ```text
-# copperline.variation-samples.v1 study=... bench=... requirements=... models=... design=... kicad=KiCad%2010.0.8 solver=ngspice%2042 generator=splitmix64-counter-1 engine=... requested=200 executed=200 parameters=2
+# copperline.variation-samples.v1 study=... bench=... requirements=... models=... design=... kicad=KiCad%2010.0.9 solver=ngspice%2042 generator=splitmix64-counter-1 engine=... requested=200 executed=200 parameters=2
 sample,state,reason,measured,measured_unit,margin,margin_unit,R201[kohm],R202[kohm]
 1,pass,none,2.504189,V,0.095811,V,9.977395,10.011085
 2,not_checked,not_converged,,,,,10.063210,9.991002
@@ -232,7 +232,7 @@ The check of the bench also runs with the conditions of the study. Thus a reason
 | `unit_vary_math` | The generator, the distributions, the correlation, the interval, the percentiles, the table and its comparison |
 | `unit_vary_study` | Each refusal of a study, the digest, the limits, the ranks, the counts, the yield and the verdict |
 | `installed_simulate_variation` | The command with a small program in place of ngspice: each value calculated again from the table, violations, samples without a value, cancel and signals, the time limit, reviews and replays |
-| `installed_variation_real` | KiCad 10.0.8 and ngspice 42: 100 samples and the sensitivity against the formula of a divider, a replay, a violation and correlated parts |
+| `installed_variation_real` | KiCad 10.0.9 and ngspice 42: 100 samples and the sensitivity against the formula of a divider, a replay, a violation and correlated parts |
 | `fuzz_replay` | The modes `variation-study` and `variation-samples` |
 
 The [fixture](../fixtures/variation/README.md) has the calculation by hand.

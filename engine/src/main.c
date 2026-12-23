@@ -6,13 +6,18 @@
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
+#include "part_import_cli.h"
 #include "platform/platform.h"
+#include "rail.h"
+#include "reference_cli.h"
+#include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
 #include "simulate_cli.h"
 #include "status.h"
+#include "stock_cli.h"
 #include "text.h"
 #include "vary_cli.h"
 
@@ -43,10 +48,15 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "       copperline check stock <request.json> [--response <response.json>] [options]\n"
+        "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline check rails <model.json>\n"
         "       copperline check schematic <project> --expect <expectation.json>\n"
         "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
+        "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
         "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
         "       copperline mcp --root <directory>\n"
@@ -54,7 +64,12 @@ static bool write_usage(FILE *out)
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
+        "Read-only comparison of build quantities with one saved stock response with check stock.\n"
+        "Read-only check of reference circuits and their instances with check reference.\n"
+        "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
+        "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
+        "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
@@ -73,11 +88,22 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
-        "copperline inspect --circuit-json <file> | "
-        "copperline check requirements <file> | "
-        "copperline check part <record.json> | "
-        "copperline mcp --root <directory>");
+        /* At most 511 bytes, so only the first command has its operands. */
+        "Usage: copperline inspect (<project> | --circuit-json <file>) | "
+        "copperline check requirements | "
+        "copperline check part | "
+        "copperline check stock | "
+        "copperline check reference | "
+        "copperline check rails | "
+        "copperline check schematic | "
+        "copperline check upgrade | "
+        "copperline import part | "
+        "copperline generate schematic | "
+        "copperline generate expectation | "
+        "copperline relayout | "
+        "copperline simulate circuit | "
+        "copperline mcp --root <dir>. "
+        "Operands and options: --help.");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -354,14 +380,26 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
-/* The commands of check_cli.c. */
-static bool is_kicad_check(const char *command, const char *what) // NOLINT(bugprone-easily-swappable-parameters)
+/* Each check command. The requirements command also reports an unknown name. */
+static int check_cli(int argc, char **argv)
 {
-    return (bool)((cp_text_is(command, "check")
-                   && (cp_text_is(what, "schematic")
-                       || cp_text_is(what, "upgrade")))
-                  || (cp_text_is(command, "generate")
-                      && cp_text_is(what, "expectation")));
+    if (argc >= 3 && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stock")) {
+        return cp_stock_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "reference")) {
+        return cp_ref_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "rails")) {
+        return cp_rail_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && (cp_text_is(argv[2], "schematic")
+                      || cp_text_is(argv[2], "upgrade"))) {
+        return cp_check_cli_run(argc, argv, &g_context, stdout);
+    }
+    return cp_requirements_cli_run(argc, argv, stdout);
 }
 
 static int simulate_cli(int argc, char **argv, CpContext *context)
@@ -391,19 +429,22 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "part")) {
-        return cp_part_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && is_kicad_check(argv[1], argv[2])) {
-        return cp_check_cli_run(argc, argv, context, stdout);
-    }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
-        return cp_requirements_cli_run(argc, argv, stdout);
+        return check_cli(argc, argv);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "import")) {
+        return cp_part_import_cli_run(argc, argv, stdout);
     }
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "generate")
+        && cp_text_is(argv[2], "expectation")) {
+        return cp_check_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
+        return cp_relayout_cli_run(context, argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
         return simulate_cli(argc, argv, context);

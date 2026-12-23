@@ -570,6 +570,22 @@ file(READ "${base}/cwd/new/report.json" stored)
 cp_assert_eq("${stored}" "${out}" "plain name: report")
 file(REMOVE_RECURSE "${base}/cwd/new")
 
+# The directory for temporary files is never in the project.
+file(MAKE_DIRECTORY "${base}/project/temporary")
+cp_snapshot("${base}/project" before)
+foreach(place IN ITEMS "${base}/project" "${base}/project/temporary")
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${program_env}
+    "TMPDIR=${place}" "TMP=${place}" "TEMP=${place}"
+    "${CLI}" simulate circuit "${base}/project" --bench "${base}/bench/bench.json"
+    --requirements "${base}/bench/requirements.json" --output "${base}/cwd/new")
+  cp_assert_eq("${result}" "2" "temporary files in the project: ${out}")
+  cp_json_assert_eq("${out}" "temporary_in_project" "temporary files" error reason)
+  cp_assert_absent("${base}/cwd/new" "temporary files in the project")
+endforeach()
+cp_snapshot("${base}/project" after)
+cp_assert_unchanged("${before}" "${after}" "temporary files in the project")
+file(REMOVE_RECURSE "${base}/project/temporary")
+
 # The directory for temporary files must exist and be writable.
 if(UNIX)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env ${program_env}

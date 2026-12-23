@@ -90,15 +90,17 @@ A fitted part that shares a net with a simulated part, and that is not in `parts
 
 ### Values
 
-The value of a resistor, capacitor or inductor is a number with an optional prefix and unit: `10k`, `4k7`, `4.7 uF`, `100nF`. The text after a space or `/` is a comment, as in `100nF 50V` or `10k/0402`. Each port in the report has the value that Copperline read. Compare it with the schematic.
+The value of a resistor, capacitor or inductor is a number with an optional prefix and unit: `10k`, `4k7`, `4.7 uF`, `100nF`. If the value has a prefix or a unit, the text after a space, `/`, `, ` or the sign of a tolerance is a comment, as in `100nF 50V`, `10k/0402` or `10k±1%`. After a number alone, only a tolerance, a voltage and then a power are permitted: `10 ±5%`. Each port in the report has the value that Copperline read. Compare it with the schematic.
 
 These values are `unsupported`, because their size is not certain:
 
-- A digit directly after the first number and a space: `1 000` or `10 1%`.
+- A digit after the first number and a space or a comma: `1 000` or `10 1%`. A fraction: `1/4`.
+- Another text after a number alone: `10 ±5% k` or `100 / 10k`.
+- A size as a part of the number: `0402` or `10k0402`.
 - A capacitor or an inductor without a prefix and without a unit: `100`. Write `100nF`.
-- A capacitor of 1 F or more, or an inductor of 1 H or more, without the unit.
+- A capacitor of 1 F or more, or an inductor of 1 H or more, without the unit. A value of 10,000 F or 10,000 H and more: `10MF`.
 - A resistor of less than 1 mohm without the unit ohm: `100n`.
-- A text that is not a value of this kind of part: `10k±1%` or `NTC`, or a value with the unit of another kind, such as `10uH` for a resistor.
+- A text that is not a value of this kind of part: `NTC`, or a value with the unit of another kind, such as `10uH` for a resistor.
 
 ### Stimuli and loads
 
@@ -310,7 +312,7 @@ ngspice 42 also ends with 0 after it dropped or replaced a part of a model. A lo
 
 Copperline must read the complete log. A run without a log, or with a log of more than 256 KiB, has no result.
 
-Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `wrong_terminal`, `wrong_kind`, `unconnected_ground`, `unconnected_stimulus`, `unused_stimulus`, `unused_step`, `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `invalid_simulator` and `missing_simulator`.
+Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `wrong_terminal`, `wrong_kind`, `unconnected_ground`, `unconnected_stimulus`, `unused_stimulus`, `unused_step`, `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `temporary_in_project`, `invalid_simulator` and `missing_simulator`.
 
 ## ngspice
 

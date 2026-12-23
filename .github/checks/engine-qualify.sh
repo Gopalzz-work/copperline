@@ -32,7 +32,7 @@ for tool in cmake ninja sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: ${tool}"
 done
 
-official="e432beac2668303194ba2040274f9e5efe773fc0"
+official="dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3"
 ubuntu="0000000000000000000000000000000000000000"
 candidate=""
 for suffix in 01 02 03 04 05 06 07 08; do
@@ -48,8 +48,8 @@ manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
 {
   echo "tree=${tree}"
   echo "fixture_manifest_sha256=${manifest_sha}"
-  echo "current_build=10.0.8+${official}"
-  echo "candidate_build=10.0.8+${candidate}"
+  echo "current_build=10.0.9+${official}"
+  echo "candidate_build=10.0.9+${candidate}"
   echo "evidence_note=synthetic redistributable toolchain fixtures; not a customer project"
 } | tee -a "$log"
 
@@ -69,11 +69,20 @@ cat > "$candidate_profile" <<EOF
   "schema": "copperline.kicad-builds.v1",
   "adapter": "kicad",
   "profile_id": "kicad-10",
-  "version": "10.0.8",
+  "version": "10.0.9",
   "builds": [
     "${official}",
     "${ubuntu}",
     "${candidate}"
+  ],
+  "earlier": [
+    {
+      "version": "10.0.8",
+      "builds": [
+        "e432beac2668303194ba2040274f9e5efe773fc0",
+        "${ubuntu}"
+      ]
+    }
   ]
 }
 EOF
@@ -95,11 +104,11 @@ make_stub() {
   printf '%s\n' "$commit" > "$dir/bin/stub-commit.txt"
   cp -R fixtures/synthetic-kicad/share/kicad/. "$dir/share/kicad/"
 }
-make_stub "$out/current-stub" "10.0.8" "$official"
-make_stub "$out/candidate-stub" "10.0.8" "$candidate"
-make_stub "$out/wrong-fingerprint-stub" "10.0.8" "$candidate"
+make_stub "$out/current-stub" "10.0.9" "$official"
+make_stub "$out/candidate-stub" "10.0.9" "$candidate"
+make_stub "$out/wrong-fingerprint-stub" "10.0.9" "$candidate"
 printf '\n' >> "$out/wrong-fingerprint-stub/share/kicad/template/sym-lib-table"
-make_stub "$out/prerelease-stub" "10.0.9" "$candidate"
+make_stub "$out/prerelease-stub" "10.0.10" "$candidate"
 
 cur_cli="$out/current-stub/bin/kicad-cli"
 cur_share="$out/current-stub/share/kicad"
@@ -152,7 +161,7 @@ grep -Fq '"qualification":"qualified_for_data_only_proposal"' "$out/compatible-r
   fail "compatible report did not qualify for a data-only proposal"
 grep -Fq '"promotion":"none"' "$out/compatible-report.json" ||
   fail "compatible report must record promotion none"
-grep -Fq '"exact_build":"10.0.8+'"${candidate}"'"' "$out/compatible-report.json" ||
+grep -Fq '"exact_build":"10.0.9+'"${candidate}"'"' "$out/compatible-report.json" ||
   fail "compatible report did not record the candidate exact build"
 
 # 2. Wrong library fingerprint is rejected and differences are recorded.
