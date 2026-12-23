@@ -6,7 +6,7 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 
 ## Plan
 
-`layouts` is optional. A sheet without an entry has the style `simple`.
+`layouts` is optional. A sheet without an entry has the style `simple`. If an entry of the plan has the style `overview`, a sheet without an entry has the style `detail`.
 
 ```json
 "layouts": [

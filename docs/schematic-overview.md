@@ -26,6 +26,8 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 
 A block must state a role, an order or both. If a sheet file is used more than one time, state each of its child sheets for one instance only.
 
+The other sheets of a plan with an overview have the style `detail`, if `layouts` does not state another style. Thus a person can follow the wires of the overview into the child sheets. State `simple` for a sheet that must have labels only.
+
 ## What the drawing shows
 
 - **Blocks.** Each block has its functional title, its page, its sheet name, its file and its role. If the plan does not state the role, the drawing says so. Copperline does not invent one.
