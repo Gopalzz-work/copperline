@@ -569,6 +569,34 @@ static void test_rows(TestState *state)
                "rows: no group is in the space of an earlier row");
 }
 
+/* A row has a low group and then a high one. The next row starts below the high
+ * one, also at the place below the low one. */
+static void test_high_row(TestState *state)
+{
+    begin(" (paper \"A4\")");
+    note("Low", 12, 26);
+    for (int i = 0; i < 5; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "R%d", i + 1);
+        divider(name, "10k", 14 + i * 15, 37);
+    }
+    note("High", 110, 26);
+    wire(112, 42, 112, 70);
+    for (int i = 0; i < 9; ++i) {
+        char name[16];
+        (void)snprintf(name, sizeof name, "R%d", i + 6);
+        divider(name, "10k", i < 6 ? 112 + i * 15 : 14 + (i - 6) * 15,
+                i < 6 ? 37 : 101);
+    }
+    note("Next", 12, 90);
+    finish();
+    check_owners(state, "high row");
+    check_cond(state, heading_place("Low").y == heading_place("High").y
+               && heading_place("Next").y
+                   > place("R6").y + 38 * (int64_t)MM,
+               "high row: the next row is below the high group");
+}
+
 /* The last parts of a lower group are below the heading of another group with
  * the same function. */
 static void test_three_groups(TestState *state)
@@ -1147,6 +1175,7 @@ int main(void)
     test_two_texts(&state);
     test_three_groups(&state);
     test_rows(&state);
+    test_high_row(&state);
     test_left_of_page(&state);
     test_odd_channel(&state);
     test_crossings(&state);

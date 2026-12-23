@@ -62,7 +62,7 @@ The blocks stay in groups by function in this order. A group with a heading is a
 | Power flags | References that start with `#` |
 | Test points | `TP` |
 
-A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The upper edges of the blocks of a row are at one height, with a difference of one or two grid steps. Equal blocks have the space for their longest text above them.
+A supply is a net with a power input pin in the sheet. In a group, the references give the order. Equal blocks of a group are next to each other at equal distances, also when their values have different lengths. A block that is one grid step of 1.27 mm beside its equal blocks gets this step. Two blocks are equal if they have the same parts at the same distances and the same place in a grid step. The upper edges of the blocks of a row have a difference of less than 5.08 mm. Equal blocks have the space for their longest text above them.
 
 The command uses the regions of a [generated sheet](schematic-generation.md): first the space for the circuit, then the page below the heading, and then the full page. If the groups do not fit, each block gets its own place. The title block stays free. The paper and the sizes of the texts do not change.
 

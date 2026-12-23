@@ -48,12 +48,11 @@ static int64_t heading_lift(const CpBlock *block)
     return larger(up(block->title.bottom - block->reach.top), 0);
 }
 
-/* A heading that starts to the left of its block needs space there.
- *
- * Load the equal blocks from first, and return the position after them. Each
+/* Load the equal blocks from first, and return the position after them. Each
  * one has the space for the longest texts of all, so repeated channels are in
  * one line and at equal distances. A block that is one grid step beside the
- * full steps of the first one gets this step. */
+ * full steps of the first one gets this step. A heading that starts to the left
+ * of its block gets space there. */
 static size_t load_equal(const CpBlocks *b, Placer *p, size_t first)
 {
     const CpBlock *one = block_at(b, first);
