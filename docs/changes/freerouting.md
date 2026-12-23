@@ -15,7 +15,7 @@
 
 ## Manual C review
 
-This review is for the 16 sources in `engine/parts/freerouting.cmake`. No human review is recorded.
+This review is for the 17 sources in `engine/parts/freerouting.cmake`. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |
@@ -23,7 +23,7 @@ This review is for the 16 sources in `engine/parts/freerouting.cmake`. No human 
 | Fixed bounds | Each loop stops at a number from the job, the session or a constant. The job check refuses more than `CP_DSN_MAX_RECORDS` records and more than `CP_DSN_MAX_SHAPE_POINTS` points in a shape. The loop over the parts of a track stops when a step moves nothing. Each step goes to a different track end, pad or via, so their number is the limit. |
 | Memory | No `malloc`. The caller supplies all arrays with their sizes. The job from a board counts its records in a first pass and writes them in a second pass. The two counts must be equal. A table with the members of locked groups is in the same memory. A small array gives `limit_exceeded` or `session_limit`. A command must put arrays above 16 MiB in the shared command storage. |
 | Integers and `double` | Coordinates are whole nanometres. Differences are calculated as `int64_t` or `double`. Distances use `double`, which has every whole nanometre in the permitted range. The job from a board also uses `sin`, `cos`, `atan2`, `ceil`, `floor`, `sqrt` and `fabs` for arcs and angles, and the result becomes whole nanometres. |
-| Text of the board and project | The board text comes from the board reader and its index. The project file goes through the JSON reader with its limits. Both have a fuzz mode. A net class pattern becomes a list of at most 1,032 states, so the time is at most the number of states for each character of a name. The work of all nets and patterns, of the outline, and of the search for pad positions has one limit (`CP_DSN_STEPS`). |
+| Text of the board and project | The board text comes from the board reader and its index. The project file goes through the JSON reader with its limits. Both have a fuzz mode. A net class pattern becomes a list of at most 1,032 states, so the time is at most the number of states for each character of a name. The work of all nets and patterns, of the outline, of the search for pad positions, and of the comparison of tracks with areas has one limit (`CP_DSN_STEPS`). |
 | Text from the router | The session and the result file are untrusted. Both readers have a length, a limit for the depth and a fuzz mode, and they refuse each item that they do not know in the used parts. |
 | Process | The arguments go to the program without a shell. The environment, the temporary directory and the end of child processes have [known gaps](../freerouting.md#the-router-process). |
 | Assertions (rule 5) | No `assert`. Each check stays active in a release build and gives an error with a reason. |

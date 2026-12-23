@@ -188,6 +188,8 @@ static bool reserve_fixed(CpDsnBuild *build, Arena *arena)
     build->classes = reserve(arena, nets + 1U, sizeof *build->classes);
     build->via_types = reserve(arena, vias, sizeof *build->via_types);
     build->drills = reserve(arena, vias, sizeof *build->drills);
+    build->kept_tracks = reserve(arena, index->counts.tracks, sizeof *build->kept_tracks);
+    build->kept_vias = reserve(arena, index->counts.vias, sizeof *build->kept_vias);
     build->edges = reserve(arena, index->counts.shapes + 1U, sizeof *build->edges);
     return (bool)!arena->full;
 }
@@ -212,6 +214,10 @@ static bool reserve_lists(CpDsnBuild *build, Arena *arena)
         list->bytes = reserve(arena, list->count + 1U, cp_dsn_record_size((CpDsnListKind)i));
         list->capacity = list->count;
     }
+    build->wire_tracks = reserve(arena, build->lists[CP_DSN_LIST_WIRES].count,
+                                 sizeof *build->wire_tracks);
+    build->job_vias = reserve(arena, build->lists[CP_DSN_LIST_VIAS].count,
+                              sizeof *build->job_vias);
     return (bool)!arena->full;
 }
 
@@ -372,6 +378,8 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
     fill_job(&build, &board->job);
     board->uses = build.uses;
     board->drills = build.drills;
+    board->kept_tracks = build.kept_tracks;
+    board->kept_vias = build.kept_vias;
     board->left_out_zones = build.left_out_zones;
     board->memory_used = arena.used;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
@@ -381,5 +389,6 @@ bool cp_dsn_board_job(const CpBoardIndex *index, const CpDsnRules *rules,
         return cp_dsn_refuse(&build, "limit_exceeded",
             "The board has a copper item that is too large, or too many of them.");
     }
-    return cp_dsn_job_check(&board->job, error);
+    return (bool)(cp_dsn_keep_fixed(&build, &board->job)
+                  && cp_dsn_job_check(&board->job, error));
 }

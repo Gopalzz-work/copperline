@@ -68,6 +68,11 @@ typedef struct {
     const CpDsnNetUse *uses;
     /* The drill of each via type of the job, for the new vias. */
     const int32_t *drills;
+    /* One value for each track and via of the index. true means that it stays on the
+     * board: it is locked, it is an arc, its net is not for the router, the router
+     * cannot make it again, or the request keeps it. The result of the router replaces all others. */
+    const bool *kept_tracks;
+    const bool *kept_vias;
     uint32_t routed_nets;
     /* Copper zones that are not in the job, such as a zone that does not connect its
      * pads. The router then connects them with tracks. */

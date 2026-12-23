@@ -79,6 +79,13 @@ typedef struct {
     uint32_t class_count;
     CpDsnViaType *via_types;
     int32_t *drills;
+    /* One value for each track and via of the index: true when it stays. */
+    bool *kept_tracks;
+    bool *kept_vias;
+    /* The track or via of the index for each unlocked wire and via of the job, in
+     * the second pass. */
+    uint32_t *wire_tracks;
+    uint32_t *job_vias;
     uint32_t via_type_count;
     /* The shapes on "Edge.Cuts" that are not used yet. */
     uint32_t *edges;
@@ -192,6 +199,8 @@ bool cp_dsn_pads(CpDsnBuild *build);
 void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */
 bool cp_dsn_tracks(CpDsnBuild *build);
+/* Lock the tracks and vias of the complete job that the router cannot make again. */
+bool cp_dsn_keep_fixed(CpDsnBuild *build, const CpDsnJob *job);
 /* Add the rule areas, zones, graphic copper and copper texts. */
 bool cp_dsn_areas(CpDsnBuild *build);
 

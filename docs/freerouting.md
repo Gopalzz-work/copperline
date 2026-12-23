@@ -40,6 +40,8 @@ Some copper is an area in the job, not a pad or track: drawn copper, a pad witho
 
 The router must keep a locked track or via. As in KiCad, each member of a locked group is locked, also in a group in that group. A tuning pattern is such a group. An arc is always locked, because the router has no arcs.
 
+An unlocked track also stays when the router cannot make it again: it is on a layer without routing, or it overlaps an area without tracks, such as the box of a copper text. The same is true for a via in an area without vias. Without this, the router changes some of these tracks, and the check refuses the complete session.
+
 ### Nets that stay with KiCad
 
 The router does not get these nets. Their copper is locked. `uses` has the reason for each net.
@@ -143,7 +145,7 @@ Only the nets for the router are examined. `nets` is their number, and `skipped_
 
 The outline of a zone counts as connected copper. A slot in the board, or a zone of a different net, can cut the real zone. A pad that KiCad does not connect to zones (`zone_connect 0`, for the pad or its footprint) is not connected by one here either. Freerouting does not know this rule, so such a connection can stay open. The result field `by_zones` is the number of connections that only a zone makes. Do not call a board complete until KiCad confirms them.
 
-After success, the tracks and vias with `added = true` replace **all** unlocked tracks and vias of the board. Remove those first. The check looked at the board without them, so old unlocked copper together with the new tracks can cause a short circuit. An unlocked track that the router kept also has `added = true`.
+After success, the tracks and vias with `added = true` replace **all** unlocked tracks and vias of the job. Remove those from the board first. `kept_tracks` and `kept_vias` of `CpDsnBoard` have one value for each track and via of the index: `true` means that it stays, `false` means that you must remove it. Do not use the word `locked` in the board file for this, because other copper stays too, such as arcs. The check looked at the board without them, so old unlocked copper together with the new tracks can cause a short circuit. An unlocked track that the router kept also has `added = true`.
 
 This check does not measure clearances. KiCad must check the board after the zones are filled again.
 

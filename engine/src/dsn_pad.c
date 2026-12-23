@@ -444,6 +444,16 @@ static void count_track(CpDsnBuild *build, CpDsnListKind kind)
     build->lists[CP_DSN_LIST_POINTS].count += 2U;
 }
 
+/* Remember the object of the index for the next record of the job. */
+static void put_source(const CpDsnBuild *build, CpDsnListKind kind, uint32_t *sources,
+                       uint32_t index)
+{
+    const CpDsnList *list = &build->lists[kind];
+    if (cp_dsn_points(build) != NULL && list->count < list->capacity) {
+        sources[list->count] = index;
+    }
+}
+
 /* A locked track beyond the outline is an area for the router, and an unlocked
  * one is not in the job. */
 static void put_wire(CpDsnBuild *build, const CpDsnWire *wire)
@@ -483,8 +493,9 @@ static void add_arc(CpDsnBuild *build, const CpBoardPoint arc[3], CpDsnWire wire
     }
 }
 
-static void add_track(CpDsnBuild *build, const CpBoardSegment *track)
+static void add_track(CpDsnBuild *build, uint32_t index)
 {
+    const CpBoardSegment *track = &build->index->tracks[index];
     const CpBoardPoint arc[3] = {track->start, track->mid, track->end};
     uint32_t net = net_slot(build, track->net);
     int32_t width = track->width < (int32_t)CP_DSN_MIN_WIDTH_NM
@@ -492,26 +503,32 @@ static void add_track(CpDsnBuild *build, const CpBoardSegment *track)
     CpDsnWire wire = {{track->start, track->end}, net, width, track->layer,
                       (bool)(stays(build, track->locked, track->source.uuid)
                              || !is_routed(build, net))};
+    build->kept_tracks[index] = (bool)(track->arc || wire.locked
+                                       || track->layer >= build->index->copper_count);
     if (track->layer >= build->index->copper_count) {
         return;
     }
     if (track->arc) {
         add_arc(build, arc, wire);
     } else {
+        put_source(build, CP_DSN_LIST_WIRES, build->wire_tracks, index);
         put_wire(build, &wire);
     }
 }
 
 /* The same for the copper of a via. */
-static void put_via(CpDsnBuild *build, const CpBoardVia *via, CpDsnViaType type)
+static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
 {
+    const CpBoardVia *via = &build->index->vias[index];
     uint32_t net = net_slot(build, via->net);
     CpDsnVia record = {via->position, net, cp_dsn_via_type(build, type, via->drill),
                        (bool)(stays(build, via->locked, via->source.uuid)
                               || !is_routed(build, net))};
+    build->kept_vias[index] = record.locked;
     if (cp_dsn_points(build) == NULL) {
         count_track(build, CP_DSN_LIST_VIAS);
     } else if (!is_far(build, via->position)) {
+        put_source(build, CP_DSN_LIST_VIAS, build->job_vias, index);
         cp_dsn_put(build, CP_DSN_LIST_VIAS, &record);
     } else if (record.locked) {
         build->target = CP_DSN_TARGET_KEEPOUT;
@@ -541,10 +558,11 @@ static bool add_via(CpDsnBuild *build, uint32_t index)
     }
     /* The hole of a blind via ends at its last layer. */
     CpBoardLayerSet closed = cp_dsn_all_layers(build);
+    build->kept_vias[index] = true;
     closed.bits[0] &= type.layers.bits[0] | ~via->layers.bits[0];
     add_bare_hole(build, &hole, closed, hole_clearance(build, via->net, 0));
     if (type.layers.bits[0] != 0U) {
-        put_via(build, via, type);
+        put_via(build, index, type);
     }
     return true;
 }
@@ -553,7 +571,7 @@ bool cp_dsn_tracks(CpDsnBuild *build)
 {
     const CpBoardIndex *index = build->index;
     for (uint32_t i = 0U; i < index->counts.tracks; ++i) {
-        add_track(build, &index->tracks[i]);
+        add_track(build, i);
     }
     for (uint32_t i = 0U; i < index->counts.vias; ++i) {
         if (!add_via(build, i)) {

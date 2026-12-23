@@ -26,11 +26,6 @@ typedef enum {
     FROM_UNLOCKED = 2
 } TrackSource;
 
-typedef enum {
-    FOR_TRACKS = 0,
-    FOR_VIAS = 1
-} KeepoutUse;
-
 enum {
     LINE_SAMPLES = 32
 };
@@ -459,22 +454,6 @@ static bool foreign_net(const Check *check, uint32_t line, uint32_t net) // NOLI
         "The router session changes a net that is not for the router.");
 }
 
-static bool in_keepout(const Check *check, const CpSesShape *shape,
-                       const CpBoardLayerSet *layers, KeepoutUse use)
-{
-    const CpDsnJob *job = check->job;
-    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
-        const CpDsnKeepout *area = &job->keepouts[i];
-        CpSesShape other = shape_of(job, &area->shape);
-        if ((use == FOR_TRACKS ? area->tracks : area->vias)
-            && cp_dsn_layers_overlap(&area->layers, layers)
-            && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool kept_out(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return refuse_at(check, line, net, "session_keepout",
@@ -530,7 +509,7 @@ static bool check_wire(const Check *check, CpSesWire *wire)
         return refuse_at(check, wire->line, wire->net, "session_width",
             "The router session has a track that is narrower than its net class.");
     }
-    if (in_keepout(check, &shape, &layers, FOR_TRACKS)) {
+    if (cp_ses_in_area(job, &shape, &layers, CP_SES_FOR_TRACKS)) {
         return kept_out(check, wire->line, wire->net);
     }
     if (!cp_ses_on_board(check->job, &shape)) {
@@ -557,7 +536,7 @@ static bool check_via(const Check *check, CpSesVia *via)
     if (same_place) {
         return true;
     }
-    if (in_keepout(check, &shape, &type->layers, FOR_VIAS)) {
+    if (cp_ses_in_area(job, &shape, &type->layers, CP_SES_FOR_VIAS)) {
         return kept_out(check, via->line, via->net);
     }
     if (!cp_ses_on_board(check->job, &shape)) {

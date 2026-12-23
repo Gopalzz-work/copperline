@@ -10,6 +10,7 @@ copperline_part(freerouting
     engine/src/dsn_pad.c
     engine/src/dsn_area.c
     engine/src/dsn_board.c
+    engine/src/dsn_keep.c
     engine/src/dsn_rules.c
     engine/src/dsn_write.c
     engine/src/ses_geom.c

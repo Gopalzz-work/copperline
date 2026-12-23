@@ -172,3 +172,25 @@ bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape)
     }
     return true;
 }
+
+static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
+{
+    CpSesShape result = {&job->points[shape->first_point], shape->point_count,
+                         (double)shape->width / 2.0, shape->filled, shape->filled};
+    return result;
+}
+
+bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
+                    const CpBoardLayerSet *layers, CpSesAreaUse use)
+{
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        CpSesShape other = shape_of(job, &area->shape);
+        if ((use == CP_SES_FOR_TRACKS ? area->tracks : area->vias)
+            && cp_dsn_layers_overlap(&area->layers, layers)
+            && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
+            return true;
+        }
+    }
+    return false;
+}

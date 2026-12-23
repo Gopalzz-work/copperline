@@ -85,8 +85,9 @@ typedef struct {
  * This is not a check of clearances: KiCad does that.
  *
  * After success the tracks and vias with added = true replace all unlocked
- * tracks and vias of the board. Remove those first: the check looked at the
- * board without them. An unlocked track that the router kept also has added =
+ * tracks and vias of the job. Remove those from the board first: the check looked
+ * at the board without them. CpDsnBoard.kept_tracks and kept_vias name the
+ * tracks and vias that stay on a KiCad board. An unlocked track that the router kept also has added =
  * true. work->open has the missing connections of each net. session->line and
  * session->net say where a refused item is. */
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,

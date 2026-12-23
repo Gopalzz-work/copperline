@@ -951,6 +951,117 @@ static void test_groups(void)
                  && board.uses[0] == CP_DSN_NET_PAD), "a via over the edge in a locked group");
 }
 
+/* Set text to "1" for each track and via that stays, "0" for the others. */
+static bool stays(const char *body, const CpDsnBoardRequest *request, const char *expected)
+{
+    char found[16] = {0};
+    size_t count = 0U;
+    if (!make_with(body, request)
+        || board_index.counts.tracks + board_index.counts.vias >= sizeof found) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < board_index.counts.tracks; ++i) {
+        found[count++] = board.kept_tracks[i] ? '1' : '0';
+    }
+    for (uint32_t i = 0U; i < board_index.counts.vias; ++i) {
+        found[count++] = board.kept_vias[i] ? '1' : '0';
+    }
+    return strcmp(found, expected) == 0;
+}
+
+/* The caller removes the tracks and vias that the router replaces. */
+static void test_kept(void)
+{
+    static const char copper[] = OUTLINE PAIR SEGMENT(5, 5, 9, 5, "")
+        SEGMENT(9, 5, 9, 9, "(locked yes)")
+        "(arc (start 9 9) (mid 10.5 7.5) (end 12 9) (width 0.3) (layer \"B.Cu\") (net \"A\"))"
+        SEGMENT(38, 5, 41, 5, "")
+        "(segment (start 1 1) (end 2 1) (width 0.3) (layer \"F.Cu\"))"
+        VIA("9 9", "") VIA("12 9", "(locked yes)") VIA("9 31", "")
+        "(via (at 15 9) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\"))";
+    static const bool reserved[] = {true};
+    CpDsnBoardRequest request = {NULL, {{0U, 0U}}, false};
+    check(stays(copper, &request, "011010101"), "the copper that the router replaces");
+    request.keep_tracks = true;
+    check(stays(copper, &request, "111111111"), "all copper stays");
+    request.keep_tracks = false;
+    request.reserved = reserved;
+    check(stays(copper, &request, "111111111"), "the copper of a reserved net stays");
+    request.reserved = NULL;
+    check(stays(OUTLINE PAIR GROUP_TRACK GROUP_VIA GROUP("g1", "(locked yes)", VIA_ID),
+                &request, "01"), "the copper of a locked group");
+}
+
+/* Copper of the net A in the area SQUARE, which is 10 mm to 20 mm. */
+#define THIN(x1, x2, layer) "(segment (start " #x1 " 15) (end " #x2 " 15) (width 0.2)" \
+    " (layer \"" layer "\") (net \"A\"))"
+#define NO_TRACKS RULE_AREA("\"F.Cu\"", "not_allowed", "allowed")
+#define NO_VIAS RULE_AREA("\"F.Cu\"", "allowed", "not_allowed")
+
+/* The router cannot make these tracks and vias again, so they stay. */
+static void test_not_replaced(void)
+{
+    static const struct {
+        const char *copper;
+        const char *kept;
+    } cases[] = {
+        {THIN(5, 9, "F.Cu") THIN(5, 9, "In2.Cu") THIN(5, 9, "B.Cu"), "010"},
+        {NO_TRACKS THIN(12, 14, "F.Cu") THIN(12, 14, "B.Cu") VIA("15 15", ""), "100"},
+        {NO_TRACKS THIN(5, 25, "F.Cu") THIN(21, 25, "F.Cu"), "10"},
+        /* The end of the track is at 20.1 mm minus the radius. */
+        {NO_TRACKS THIN(20.0999, 25, "F.Cu") THIN(20.1001, 25, "F.Cu"), "10"},
+        {NO_VIAS THIN(12, 14, "F.Cu") VIA("15 15", "") VIA("20.3999 15", "") VIA("20.4001 15", ""),
+         "0110"},
+        /* The other tracks and vias must not move the numbers. */
+        {NO_TRACKS NO_VIAS THIN(38, 41, "F.Cu") THIN(12, 14, "B.Cu")
+             "(arc (start 25 9) (mid 26.5 7.5) (end 28 9) (width 0.3) (layer \"B.Cu\") (net \"A\"))"
+             THIN(12, 14, "F.Cu") THIN(25, 28, "F.Cu") VIA("30 31", "") VIA("25 15", "")
+             VIA("15 15", ""), "00110001"},
+        /* The box of a text on a copper layer is an area too. */
+        {"(gr_text \"TEXT\" (at 15 15 0) (layer \"F.Cu\")"
+             " (effects (font (size 1 1) (thickness 0.15))))"
+             THIN(12, 18, "F.Cu") THIN(25, 28, "F.Cu"), "10"}
+    };
+    const CpDsnBoardRequest request = {NULL, {{0U, 0U}}, false};
+    const CpDsnBoardRequest front = {NULL, {{1U, 0U}}, false};
+    char body[TEXT_CAP / 8];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(body, sizeof body, "%s%s", OUTLINE PAIR, cases[i].copper);
+        check(stays(body, &request, cases[i].kept), cases[i].copper);
+    }
+    check((bool)(make(OUTLINE PAIR THIN(5, 9, "F.Cu") THIN(5, 9, "In2.Cu"))
+                 && !board.job.wires[0].locked && board.job.wires[1].locked),
+          "the job has the track as locked");
+    check((bool)(make(OUTLINE PAIR NO_VIAS VIA("25 15", "") VIA("15 15", ""))
+                 && !board.job.vias[0].locked && board.job.vias[1].locked),
+          "the job has the via as locked");
+    check(stays(OUTLINE PAIR THIN(5, 9, "F.Cu") THIN(5, 9, "B.Cu") VIA("25 15", ""), &front,
+                "010"), "a layer that the request does not have");
+}
+
+/* Many tracks and areas with very many lines. */
+static void test_much_area(uint32_t tracks, bool accepted)
+{
+    static char body[TEXT_CAP - 8192];
+    CpText out;
+    cp_text_init(&out, body, sizeof body);
+    cp_text_add(&out, OUTLINE PAIR);
+    for (uint32_t i = 0U; i < 8U; ++i) {
+        cp_text_add(&out, "(zone (layers \"F.Cu\") (hatch edge 0.5) (keepout (tracks not_allowed)"
+                          " (vias allowed)) (polygon (pts");
+        for (uint32_t k = 0U; k < 50U; ++k) {
+            cp_text_add(&out, "(arc (start 0 -500) (mid -500 0) (end 0 500))");
+        }
+        cp_text_add(&out, ")))");
+    }
+    for (uint32_t i = 0U; i < tracks; ++i) {
+        cp_text_add(&out, "(segment (start 5 9) (end 9 9) (width 1) (layer \"B.Cu\") (net \"A\"))");
+    }
+    bool ok = make(body);
+    check(accepted ? ok : (bool)(!ok && cp_text_is(error.reason, "limit_exceeded")),
+          "many tracks and areas");
+}
+
 /* Each group is in the next one, and the last one is locked. */
 static void test_nested_groups(uint32_t groups, bool accepted)
 {
@@ -1230,6 +1341,10 @@ int main(void)
     test_no_connection();
     test_tracks();
     test_groups();
+    test_kept();
+    test_not_replaced();
+    test_much_area(1U, true);
+    test_much_area(700U, false);
     test_far_tracks();
     test_requests();
     test_limits();

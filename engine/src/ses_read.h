@@ -9,7 +9,7 @@
 
 /* A straight track of a router session. fixed means that the session marks it
  * as locked. added is set by cp_ses_check: the track is not locked copper of the
- * board. The added tracks and vias replace all unlocked ones of the board. */
+ * job. The added tracks and vias replace all unlocked ones of the job. */
 typedef struct {
     CpBoardPoint ends[2];
     uint32_t net;
