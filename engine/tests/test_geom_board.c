@@ -254,8 +254,8 @@ static void test_unused_pairs(void)
 
 /* A back drill is the hole on its layers, but KiCad looks no farther than the copper
  * and the normal hole. A pad without a plated hole counts only for its first copper
- * layer. KiCad 10.0.9 keeps the copper on the same layers. The layers of a back drill
- * have no copper. */
+ * layer. A tertiary drill has the size of the normal hole. KiCad 10.0.9 keeps the copper
+ * on the same layers. The layers of a back drill have no copper. */
 static void test_unused_drills(void)
 {
 #define VIA(x, y, size, more) \
@@ -264,6 +264,9 @@ static void test_unused_drills(void)
         "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers In2.Cu B.Cu) " more ")\n"
 #define ALL "(remove_unused_layers yes) (keep_end_layers no) (net A)"
 #define DRILL(size, last) "(backdrill (size " size ") (layers B.Cu " last "))"
+#define THIRD(size) "(tertiary_drill (size " size ") (layers F.Cu In1.Cu))"
+#define UPPER(x, y, more) \
+        "(via blind (at " x " " y ") (size 1.2) (drill 0.4) (layers F.Cu In1.Cu) " more ")\n"
 #define PART(x, y, kind, more) \
         "(footprint a (layer F.Cu) (at " x " " y ")\n" \
         "(pad 1 " kind " circle (at 0 0) (size 2 2) " more "))\n"
@@ -287,9 +290,17 @@ static void test_unused_drills(void)
         PART("0", "40", "thru_hole", "(drill 1) (layers *.Cu) " ALL "(uuid two1)")
         PART("1", "40", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid two2)")
         VIA("0", "45", "0.8", ALL "(uuid one1)")
-        PART("1", "45", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid one2)");
+        PART("1", "45", "np_thru_hole", "(drill 0.5) (layers *.Cu) " ALL "(uuid one2)")
+        VIA("0", "50", "1.2", ALL "(uuid third1)")
+        VIA("0.55", "50", "1.2", THIRD("0.9") ALL "(uuid third2)")
+        VIA("0", "55", "1.2", ALL "(uuid small1)")
+        VIA("0.35", "55", "1.2", THIRD("0.9") ALL "(uuid small2)")
+        UPPER("0", "60", ALL "(uuid upper1)")
+        VIA("0.7", "60", "1.2", THIRD("0.9") "(net A) (uuid upper2)");
 #undef VIA
 #undef LOWER
+#undef UPPER
+#undef THIRD
 #undef ALL
 #undef DRILL
 #undef PART
@@ -298,7 +309,9 @@ static void test_unused_drills(void)
         {"large1", "----"}, {"large2", "----"}, {"lower1", "----"}, {"lower2", "++--"},
         {"ends1", "+---"}, {"ends2", "+--+"}, {"middle1", "-+--"}, {"middle2", "-+-+"},
         {"above1", "----"}, {"above2", "-+-+"}, {"bare1", "+---"}, {"bare2", "++++"},
-        {"two1", "----"}, {"two2", "++++"}, {"one1", "+---"}, {"one2", "++++"}
+        {"two1", "----"}, {"two2", "++++"}, {"one1", "+---"}, {"one2", "++++"},
+        {"third1", "----"}, {"third2", "----"}, {"small1", "++++"}, {"small2", "--++"},
+        {"upper1", "----"}, {"upper2", "--++"}
     };
     if (!gt_open(body)) {
         gt_check(false, "open the board with back drills");

@@ -640,18 +640,20 @@ static CpGeomStatus add_hole(CpGeomShapes *list, const CpBoardIndex *index, CpBo
     return add_outline(list, &hole, &place);
 }
 
-/* The copper of a ring, or its hole where it can lose the copper. The back drill is the
- * hole on its layers, also if the copper always stays. */
+/* The copper of a ring, or its hole where it can lose the copper. On the layers of a back
+ * drill, it is always a hole, with the size of this drill. Only for a tertiary drill, KiCad uses
+ * the size of the normal hole. */
 static CpGeomStatus add_ring(CpGeomShapes *list, const CpBoardIndex *index,
                              const Ring *ring, CpBoardLayer layer)
 {
     const CpBoardDrills drills = drills_of(index, ring->ref);
-    if (drills.size > 0 && cp_board_layer_has(drills.layers, layer)) {
-        const CpBoardPoint size = {drills.size, drills.size};
-        return add_hole(list, index, ring->ref, size);
+    const bool drilled = (bool)(drills.size > 0 && cp_board_layer_has(drills.layers, layer));
+    const CpBoardPoint size = {drills.size, drills.size};
+    if (drilled || can_lose(ring, layer)) {
+        return add_hole(list, index, ring->ref,
+                        drilled && !drills.tertiary ? size : hole_size(index, ring->ref));
     }
-    return can_lose(ring, layer) ? add_hole(list, index, ring->ref, hole_size(index, ring->ref))
-        : add_copper(list, index, ring->ref, layer);
+    return add_copper(list, index, ring->ref, layer);
 }
 
 /* The shapes overlap. Two round shapes with a gap of 0 have no common copper. */
