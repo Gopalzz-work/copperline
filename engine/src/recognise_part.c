@@ -227,7 +227,7 @@ static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
         return (bool)((bits & (ends | (uint32_t)CP_RC_PIN_SUPPLY)) != 0U
                       || starts_with(c, cp_rc_pad_of(c, pad)->pin_type, "POWER_"));
     }
-    return (bool)((bits & (uint32_t)CP_RC_PIN_SUPPLY) != 0U && !cp_rc_name_has(name, " VS~ "));
+    return (bool)((bits & (uint32_t)CP_RC_PIN_SUPPLY) != 0U);
 }
 
 /* True for an IC pin that shows that its net is a signal. If the name starts with

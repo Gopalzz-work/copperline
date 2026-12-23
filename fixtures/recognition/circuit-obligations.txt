@@ -1523,6 +1523,31 @@ current.copper_width current.density current.via_count | S:+5V
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.5 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-down controller with a P transistor and a diode
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.1 S:Q1.5 S:D1.1 S:D1.2 S:C1.2 V:VSOL
+switching.node_area | S:VSOL
+switching.feedback_distance | S:FB A:VSOL A:L1
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:VSOL
+current.copper_width current.density current.via_count | S:LOAD
+switching.loop_length switching.loop_layers | S:U1.4 S:Q1.4 S:Q1.1 S:U1.1
+current.copper_width current.density | S:GP
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a step-down converter with a small capacitor at its switch node
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:OUTA
+switching.node_area | S:OUTA
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:OUTA
+current.copper_width current.density current.via_count | S:LOAD
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.1 S:Q1.3 S:U1.6
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.5 S:R2.1 S:R2.2 S:Q2.1 S:Q2.3 S:U1.4
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
@@ -1676,3 +1701,16 @@ decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.5 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
 ## a P-channel switch for a load with a diode and a filter is not a certain converter
+## a supply switch with a transistor that empties its capacitor is not a half bridge
+## a linear regulator with an output diode and a filter is not a certain converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a linear regulator with a fixed output and a sense pin at its output is not a certain converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## a switch for a load with a delay capacitor is not a certain converter
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2

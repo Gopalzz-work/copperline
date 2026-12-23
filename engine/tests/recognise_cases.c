@@ -1514,7 +1514,7 @@ const RecogniseCase recognise_circuits[] = {
      "converter OUTA;gate_driver U1;gate_driver U1;decoupling U1;"},
     {"a step-down converter with an output pin and a pin to compensate its loop",
      "U1|SOIC-8|LT0001\n.1|GND|power_in|GND\n.2|IN|input|CTL\n.3|COMP|passive|CL\n"
-     ".5|OUT|power_out|OUT\n.6|OUT|power_out|OUT\n.7|VIN|power_in|+24V\n.8|CS|output|CS\n"
+     ".5|OUT|power_out|OUT\n.6|OUT|power_out|OUT\n.7|VIN|power_in|+24V\n.8|NC|no_connect|\n"
      "D1|D_SMB|B360A\n.1|K|passive|OUT\n.2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n"
      ".2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n"
      ".1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
@@ -1526,7 +1526,26 @@ const RecogniseCase recognise_circuits[] = {
      ".1|K|passive|SW\n.2|A|passive|GND\nC1|C|22u\n.1||passive|+5V\n.2||passive|GND\n"
      "C2|C|22u\n.1||passive|+12V\n.2||passive|GND\nR1|R|100k\n.1||passive|+12V\n"
      ".2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
-     "converter U1;decoupling U1;"}
+     "converter U1;decoupling U1;"},
+    {"a step-down controller with a P transistor and a diode",
+     "Q1|SO-8|PMOS\n.1|S|passive|+24V\n.4|G|input|GP\n.5|D|passive|VSOL\nD1|D_SMA|SS34\n"
+     ".1|K|passive|VSOL\n.2|A|passive|GND\nL1|L_1210|10u\n.1||passive|VSOL\n"
+     ".2||passive|LOAD\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\nC2|C|10u\n"
+     ".1||passive|LOAD\n.2||passive|GND\nU1|SOT-23-6|CONTROLLER\n.1|VIN|power_in|+24V\n"
+     ".2|GND|power_in|GND\n.3|FB|input|FB\n.4|PGATE|output|GP\nR1|R|100k\n"
+     ".1||passive|LOAD\n.2||passive|FB\nR2|R|10k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;decoupling U1;"},
+    {"a step-down converter with a small capacitor at its switch node",
+     "U1|SOIC-8|DRIVER\n.1|VCC|power_in|+12V\n.2|IN|input|PWM\n.3|~{SD}|input|EN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LO\n.6|VS|passive|OUTA\n.7|HO|output|HO\n"
+     ".8|VB|passive|VB\nQ1|TO-220|NMOS\n.1|G|input|GH\n.2|D|passive|+24V\n"
+     ".3|S|passive|OUTA\nQ2|TO-220|NMOS\n.1|G|input|GL\n.2|D|passive|OUTA\n"
+     ".3|S|passive|GND\nR1|R|22\n.1||passive|HO\n.2||passive|GH\nR2|R|22\n.1||passive|LO\n"
+     ".2||passive|GL\nC1|C|100u\n.1||passive|+24V\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|+12V\n.2||passive|GND\nC3|C|100n\n.1||passive|VB\n.2||passive|OUTA\n"
+     "C4|C|10n\n.1||passive|OUTA\n.2||passive|GND\nL1|L_1210|10u\n.1||passive|OUTA\n"
+     ".2||passive|LOAD\nC5|C|10u\n.1||passive|LOAD\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;gate_driver U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -1942,7 +1961,37 @@ const RecogniseCase recognise_decoys[] = {
      ".1||passive|VSOL\n.2||passive|LOAD\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
      "C2|C|10u\n.1||passive|LOAD\n.2||passive|GND\nU1|QFN|MCU\n.1|PA0|output|CTL\n"
      ".2|VSS|power_in|GND\n",
-     "?converter L1;"}
+     "?converter L1;"},
+    {"a supply switch with a transistor that empties its capacitor is not a half bridge",
+     "Q1|SO-8|PMOS\n.1|S|passive|+5V\n.4|G|input|ON1\n.5|D|passive|SENSOR\n"
+     "Q2|SOT-23|NMOS\n.1|G|input|ON2\n.2|S|passive|GND\n.3|D|passive|SENSOR\nC1|C|10u\n"
+     ".1||passive|SENSOR\n.2||passive|GND\nC2|C|10u\n.1||passive|+5V\n.2||passive|GND\n"
+     "U1|QFN|MCU\n.1|PA0|output|ON1\n.2|PA1|output|ON2\n.3|VSS|power_in|GND\n"
+     "J1|Conn|SENSOR\n.1||passive|SENSOR\n.2||passive|GND\n",
+     ""},
+    {"a linear regulator with an output diode and a filter is not a certain converter",
+     "U1|SOT-23-5|REGULATOR\n.1|IN|power_in|+24V\n.2|GND|power_in|GND\n.3|EN|input|+24V\n"
+     ".4|ADJ|input|ADJ\n.5|OUT|power_out|OUT\nR1|R|30k\n.1||passive|OUT\n.2||passive|ADJ\n"
+     "R2|R|10k\n.1||passive|ADJ\n.2||passive|GND\nD1|D_SMB|SS34\n.1|K|passive|OUT\n"
+     ".2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n"
+     ".1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "J1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "?converter L1;decoupling U1;"},
+    {"a linear regulator with a fixed output and a sense pin at its output is not a certain converter",
+     "U1|SOT-23-5|REGULATOR\n.1|IN|power_in|+24V\n.2|GND|power_in|GND\n.3|EN|input|+24V\n"
+     ".4|FB|input|OUT\n.5|OUT|power_out|OUT\nD1|D_SMB|SS34\n.1|K|passive|OUT\n"
+     ".2|A|passive|GND\nL1|L_1210|10u\n.1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n"
+     ".1||passive|LOAD\n.2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "J1|Conn|OUT\n.1||passive|LOAD\n.2||passive|GND\n",
+     "?converter L1;decoupling U1;"},
+    {"a switch for a load with a delay capacitor is not a certain converter",
+     "U1|SOT-23-6|SWITCH\n.1|VIN|power_in|+24V\n.2|GND|power_in|GND\n.3|ON|input|CTL\n"
+     ".4|CT|passive|CT\n.5|QOD|passive|QOD\n.6|VOUT|power_out|OUT\nC3|C|1n\n"
+     ".1||passive|CT\n.2||passive|GND\nD1|D_SMB|SS34\n.1|K|passive|OUT\n.2|A|passive|GND\n"
+     "L1|L_1210|10u\n.1||passive|OUT\n.2||passive|LOAD\nC2|C|10u\n.1||passive|LOAD\n"
+     ".2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\nJ1|Conn|OUT\n"
+     ".1||passive|LOAD\n.2||passive|GND\n",
+     "?converter L1;decoupling U1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
