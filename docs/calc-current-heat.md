@@ -35,6 +35,14 @@ You must give these inputs, because a board file does not have them:
 - the resistivity of the copper and its temperature,
 - for heat: the conductivity of the copper and of the board, the coefficients of the two sides, and the ambient temperature.
 
+The solver does not ignore an input that it cannot use. These inputs give NOT CHECKED:
+
+- a current for the reference terminal that is not the sum of the other currents (within 1e-6 of the sum of their sizes): a load is then missing,
+- a hole that touches no copper, and, for heat, a hole or a piece of copper that is fully beside the box around the board outline,
+- losses in the board that you give to `cp_heat_joule`: that function calculates the losses of one net itself.
+
+The solver does not find copper that is drawn in a cut-out of the board. For heat, it calculates that copper as not present.
+
 ## How the sheet solver works
 
 Current in copper and heat in a board are the same problem: a flow in a stack of thin sheets, with holes between them. The solver divides the drawing into squares and makes two networks of resistors:
@@ -54,13 +62,26 @@ The density of an ideal sharp inner corner is infinite, so a limit for the densi
 
     density = integral of J^2 / integral of J
 
-The solver moves the window in steps of a quarter of its side and reports the highest mean. Then it divides the squares at the highest places and calculates again, until the squares there are not larger than 1/8 of the window.
+The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again, until the squares there are not larger than 1/8 of the window. If the memory is full before the squares are small enough for the window, the density is NOT CHECKED.
 
-- In a neck that is not shorter than the window, the result is the density of the neck. The width, the position and the angle of the neck do not matter.
-- In a neck that is shorter than the window, the result is lower than the density of the neck. For a neck of half the window, it is about half of that density or more.
+- In a neck of 1.25 windows or longer, the result is the density of the neck. The width, the position and the angle of the neck do not matter. So use a window of at most 0.8 of the length of the shortest neck.
+- In a shorter neck, the result is lower than the density of the neck. For a neck with the length of the window, it can be up to 16 % lower, also with very small squares. For a neck of half the window, it is about half of the density of the neck or more.
 - If other copper of the net is in the same window, the result is the mean of both. A thin track with little current can then be hidden by a wide track beside it. Use a window that is smaller than the distance between the tracks.
-- The range includes 7 % for the position, the angle and the size of the squares. We calculated 200 random drawings with a target of 20 %, 4 % and 0.4 %. In 399 of the 400 comparisons, the range contains the middle value of the finest solution. In the last one, that value is 0.4 % above the range.
+- The range includes 7 % for the position, the angle and the size of the squares.
 - A narrow piece of copper can have less power than the range of the total power. If the solution is coarse, its density can stay hidden. Use a smaller `target` if a net has long tracks and also small necks.
+
+The tests compare the density with values that do not come from this solver:
+
+| Drawing | Reference |
+| --- | --- |
+| Necks of 1.25 to 2.4 windows, 1/20 to 1/4 of the window wide, at different positions and angles | Current / (width x thickness) |
+| A neck of half the window, 1/5 of the window wide | 0.660 of the density in the neck, from finite differences |
+| Two necks of 1/10 and 1/8 of the window with wide copper between them, 1/20 of the window wide | 0.305 and 0.350 of the density in the necks, from finite differences |
+| A track with a square bend, for windows of 1/500, 1/10 and 3/10 of its width | 9.525, 2.596 and 1.807 times the density in the track, from a conformal map |
+
+At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map.
+
+We also compared the solver with itself in smaller squares. This shows only the effect of the size of the squares. We made 201 random drawings of turned tracks with 2 to 5 bends and calculated them with a target of 20 %, 4 % and 0.4 %. In three of them, the two pads touch, so they have no result. In 394 of the other 396 comparisons, the range contains the middle value of the finest solution. In the last two, the range ends 1.5 % and 2.6 % below that value.
 
 ## Published examples
 
@@ -117,7 +138,7 @@ The predictions use the middle of each input range. For the temperatures, the ra
 
 - Direct current and constant temperature only. There is no skin effect and no heating over time.
 - A pad with its solder has one potential and one temperature. The part itself is not in the model.
-- The current density is a mean in a square window. At a sharp inner corner it depends on the size of the window, so a limit must name the window. Use a window that is not larger than the length of the shortest neck and the distance between tracks.
+- The current density is a mean in a square window. At a sharp inner corner it depends on the size of the window, so a limit must name the window. Use a window of at most 0.8 of the length of the shortest neck, and at most the distance between tracks.
 - The rule of 300 degC uses the upper limit of the calculated temperature. A solution with a wide range can thus be NOT CHECKED although the board is colder. A smaller `target` or smaller tolerances can correct this.
 - A check of the temperature does not find thermal vias that are just outside their pad but still in its copper. In the test, the pad then has 101 to 107 degC instead of 99 to 105 degC. Ticket #58 must find this fault in the drawing. The temperature check finds vias that are outside the copper: 119 to 130 degC with a limit of 115 degC.
 - The coefficients for still air have an error of 25 %. For the lower side of a small board, the Rayleigh number is below the limit of the correlation, and the result is NOT CHECKED. Give a measured or an assumed coefficient.

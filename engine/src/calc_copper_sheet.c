@@ -227,6 +227,41 @@ static bool frame_drawing(CpSheetWork *work, const CpSheetProblem *problem, int3
     return true;
 }
 
+/* The box around all shapes of the outline of the board. */
+static CpBoardBox outline_box(const CpSheetProblem *problem)
+{
+    CpBoardBox all = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}};
+    for (uint32_t i = 0U; i < problem->drawing.shape_count; ++i) {
+        const CpCopperShape *shape = &problem->drawing.shapes[i];
+        const CpBoardBox box = cp_shape_box(&problem->drawing, shape);
+        if (shape->layer != (uint8_t)CP_COPPER_BOARD_LAYER) {
+            continue;
+        }
+        all.min.x = box.min.x < all.min.x ? box.min.x : all.min.x;
+        all.min.y = box.min.y < all.min.y ? box.min.y : all.min.y;
+        all.max.x = box.max.x > all.max.x ? box.max.x : all.max.x;
+        all.max.y = box.max.y > all.max.y ? box.max.y : all.max.y;
+    }
+    return all;
+}
+
+/* True if a shape of a board is fully beside the box of the outline. */
+static bool has_shape_beside(const CpSheetProblem *problem)
+{
+    if (!problem->board) {
+        return false;
+    }
+    const CpBoardBox board = outline_box(problem);
+    for (uint32_t i = 0U; i < problem->drawing.shape_count; ++i) {
+        const CpBoardBox box = cp_shape_box(&problem->drawing, &problem->drawing.shapes[i]);
+        if (box.min.x >= board.max.x || box.max.x <= board.min.x || box.min.y >= board.max.y
+            || box.max.y <= board.min.y) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint64_t used_layers(const CpSheetProblem *problem)
 {
     const uint64_t copper = (UINT64_C(1) << problem->layer_count) - 1U;
@@ -345,20 +380,38 @@ static void settle_terminals(Run *run)
     }
 }
 
+/* True if a contact touches copper in one of its layers. */
+static bool is_used(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t index)
+{
+    const CpSheetContact *contact = &problem->contacts[index];
+    bool used = false;
+    for (uint32_t k = 0U; k <= (uint32_t)contact->bottom - contact->top; ++k) {
+        used = (bool)(used || work->joint_used[CP_SHEET_BEST][work->joint[index] + k]);
+    }
+    return used;
+}
+
 /* The first terminal with a pad that has no copper, or CP_SHEET_NO_TERMINAL. */
 static uint32_t find_bare(const CpSheetWork *work, const CpSheetProblem *problem)
 {
     for (uint32_t i = 0U; i < problem->contact_count; ++i) {
-        const CpSheetContact *contact = &problem->contacts[i];
-        bool used = false;
-        for (uint32_t k = 0U; k <= (uint32_t)contact->bottom - contact->top; ++k) {
-            used = (bool)(used || work->joint_used[CP_SHEET_BEST][work->joint[i] + k]);
-        }
-        if (!used && contact->terminal != CP_SHEET_NO_TERMINAL) {
-            return contact->terminal;
+        if (problem->contacts[i].terminal != CP_SHEET_NO_TERMINAL
+            && !is_used(work, problem, i)) {
+            return problem->contacts[i].terminal;
         }
     }
     return CP_SHEET_NO_TERMINAL;
+}
+
+static bool has_bare_hole(const CpSheetWork *work, const CpSheetProblem *problem)
+{
+    for (uint32_t i = 0U; i < problem->contact_count; ++i) {
+        if (problem->contacts[i].terminal == CP_SHEET_NO_TERMINAL
+            && !is_used(work, problem, i)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* The first terminal without a path to the ground. */
@@ -395,6 +448,9 @@ static CpSheetStatus solve_kind(Run *run, CpSheetKind kind)
     const uint32_t bare = find_bare(work, run->problem);
     const uint32_t open = bare != CP_SHEET_NO_TERMINAL ? bare
                                                        : find_open(work, run->problem, kind);
+    if (kind == CP_SHEET_BEST && has_bare_hole(work, run->problem)) {
+        return CP_SHEET_BESIDE;
+    }
     if (open != CP_SHEET_NO_TERMINAL) {
         run->result->terminal = open;
         return kind == CP_SHEET_BEST ? CP_SHEET_OPEN : CP_SHEET_UNBOUNDED;
@@ -724,6 +780,10 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
     }
     result->window_nm = round_window(problem->window_nm);
     if (!frame_drawing(work, problem, result->window_nm)) {
+        return;
+    }
+    if (has_shape_beside(problem)) {
+        result->status = CP_SHEET_BESIDE;
         return;
     }
     work->hopeful = false;

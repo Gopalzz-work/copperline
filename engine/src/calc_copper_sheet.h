@@ -95,7 +95,9 @@ typedef enum {
     CP_SHEET_OPEN = 2,          /* A terminal has no path to the ground. */
     CP_SHEET_UNBOUNDED = 3,     /* There is a path, but no upper limit. */
     CP_SHEET_TOO_LARGE = 4,
-    CP_SHEET_NOT_CONVERGED = 5
+    CP_SHEET_NOT_CONVERGED = 5,
+    CP_SHEET_BESIDE = 6         /* A hole touches no copper, or copper is beside the
+                                   board. It would be ignored. */
 } CpSheetStatus;
 
 typedef struct {
@@ -104,6 +106,8 @@ typedef struct {
     CpBoardPoint at;
     uint32_t layer;
     bool found;
+    bool settled; /* Of a density: the squares are small enough at each place that
+                     can have it. */
 } CpSheetPeak;
 
 typedef struct {

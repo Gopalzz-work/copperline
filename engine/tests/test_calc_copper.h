@@ -1,7 +1,8 @@
 #ifndef COPPERLINE_TEST_CALC_COPPER_H
 #define COPPERLINE_TEST_CALC_COPPER_H
 
-/* Drawings for the tests of board current and heat. Lengths are in mm. */
+/* Drawings for the tests of board current and heat. Lengths are in mm. A function
+ * that not all programs use is inline. */
 #include <math.h>
 #include <stdio.h>
 #include "../src/calc_copper.h"
@@ -56,7 +57,7 @@ static bool contains(const CpCalcResult *result, double value)
                   && value <= result->high);
 }
 
-static bool refused(const CpCalcResult *result, CpCalcReason reason)
+static inline bool refused(const CpCalcResult *result, CpCalcReason reason)
 {
     return (bool)(result->state == CP_CALC_NOT_CHECKED && result->reason == reason
                   && !result->has_value);
@@ -114,7 +115,7 @@ static void add_pad(CpCopperShape area, uint8_t layer, uint32_t terminal) // NOL
     drawing.contact_count++;
 }
 
-static void add_hole(double x, double y, double drill, uint8_t bottom, CpCopperRange plating) // NOLINT(bugprone-easily-swappable-parameters)
+static inline void add_hole(double x, double y, double drill, uint8_t bottom, CpCopperRange plating) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpCopperContact contact = {disc(0U, x, y, drill), 0U, bottom, CP_SHEET_NO_TERMINAL,
                                      plating};
@@ -123,9 +124,10 @@ static void add_hole(double x, double y, double drill, uint8_t bottom, CpCopperR
 }
 
 /* The first terminal is the reference. */
-static void add_terminal(double current)
+static inline void add_terminal(double current)
 {
-    const CpCopperTerminal terminal = {true, current, (bool)(drawing.terminal_count == 0U)};
+    const bool reference = (bool)(drawing.terminal_count == 0U);
+    const CpCopperTerminal terminal = {!reference, current, reference};
     drawing.terminals[drawing.terminal_count] = terminal;
     drawing.terminal_count++;
 }
@@ -140,7 +142,7 @@ static void clear_drawing(double turn)
 }
 
 /* Copper with a sheet resistance of 1 mohm: 20 degC and 17.241 um. */
-static CpCopperNet make_net(uint32_t layers, double target)
+static inline CpCopperNet make_net(uint32_t layers, double target)
 {
     CpCopperNet net = {0};
     for (uint32_t i = 0U; i < layers; ++i) {

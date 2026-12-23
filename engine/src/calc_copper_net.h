@@ -56,7 +56,7 @@ typedef struct {
     double x[CP_NET_ALL_NODES];
     double b[CP_NET_ALL_NODES];
     double residual[CP_NET_ALL_NODES];
-    double step[CP_NET_MAX_NODES];
+    double step[CP_NET_MAX_NODES]; /* Also the sums of parallel links. */
     double flow[CP_NET_MAX_NODES];
     double factor[CP_NET_DIRECT * CP_NET_DIRECT];
     uint32_t link_count;

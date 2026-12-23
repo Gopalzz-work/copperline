@@ -448,7 +448,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
                       CpSheetResult *result, CpFlowSum *sum)
 {
     const CpFlowSum none = {0.0, 0.0, 0.0};
-    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false};
+    const CpSheetPeak empty = {0.0, 0.0, {0, 0}, 0U, false, false};
     Scan scan = {work, problem, result, sum, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, 0.0,
                  {{0, 0}, 0, 0U, 0.0}, 0.0, {0U, 0U}};
     *sum = none;

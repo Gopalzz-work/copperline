@@ -488,6 +488,10 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     if (sheet->status == CP_SHEET_SOLVED) {
         return true;
     }
+    if (sheet->status == CP_SHEET_BESIDE) {
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "hole or copper beside the board");
+        return false;
+    }
     if (sheet->status == CP_SHEET_INVALID || sheet->status == CP_SHEET_OPEN) {
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT,
                        sheet->status == CP_SHEET_OPEN ? "place of a heat source"
@@ -679,6 +683,11 @@ void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard 
     heated.loss_count = 1U; /* There is heat of a current, also before it is known. */
     cp_copper_start(&warm, &answer->copper);
     start_heat(&heated, &answer->heat);
+    if (board->loss_count > 0U) {
+        cp_calc_refuse(&answer->heat.peak, CP_CALC_REASON_INVALID_INPUT, "losses of the board");
+        withdraw_all(answer, &answer->heat.peak);
+        return;
+    }
     /* The copper would give its own name to this temperature. */
     if (!cp_copper_take(&answer->heat.peak, (size_t)BOARD_AMBIENT, &board->ambient)) {
         withdraw_all(answer, &answer->heat.peak);

@@ -91,19 +91,22 @@ static void fill_rows(CpNet *net, const CpNetLevel *level)
     }
 }
 
-/* The conductance of all links of a row. */
-static double add_entries(const CpNet *net, uint32_t start, uint32_t end) // NOLINT(bugprone-easily-swappable-parameters)
+/* Write the sum of the parallel links to each neighbour. Return the conductance of
+ * all links of the row. */
+static double write_sums(CpNet *net, uint32_t start, uint32_t end) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    double sum = 0.0;
+    double all = 0.0;
     for (uint32_t k = start; k < end; ++k) {
-        sum += (double)net->entries[k].conductance;
+        net->entries[k].conductance = (float)net->step[net->entries[k].to];
+        all += (double)net->entries[k].conductance;
     }
-    return sum;
+    return all;
 }
 
-/* Add the parallel links of the row of one node, and move the row to start. The
- * diagonal comes from the rounded sums: with any other sum, the difference would
- * be a conductance to the ground. */
+/* Add the parallel links of the row of one node, and move the row to start. Two
+ * pads can have thousands of equal links, so the sums are double. The diagonal
+ * comes from the rounded sums: with any other sum, the difference would be a
+ * conductance to the ground. */
 static void merge_row(CpNet *net, uint32_t at, uint32_t start) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const uint32_t end = net->row[at] + net->row_size[at];
@@ -112,16 +115,17 @@ static void merge_row(CpNet *net, uint32_t at, uint32_t start) // NOLINT(bugpron
         const CpNetEntry entry = net->entries[k];
         const uint32_t seen = net->mark[entry.to];
         if (seen != none && seen >= start && seen < next) {
-            net->entries[seen].conductance += entry.conductance;
+            net->step[entry.to] += (double)entry.conductance;
         } else {
             net->mark[entry.to] = next;
+            net->step[entry.to] = (double)entry.conductance;
             net->entries[next] = entry;
             next++;
         }
     }
     net->row[at] = start;
     net->row_size[at] = next - start;
-    net->diagonal[at] = net->ground[at] + add_entries(net, start, next);
+    net->diagonal[at] = net->ground[at] + write_sums(net, start, next);
 }
 
 /* Merge all rows and close the gaps between them. */
@@ -210,10 +214,12 @@ static uint32_t find_partner(const CpNet *net, const CpNetLevel *level, uint32_t
     return best_free >= strong_share * strongest ? best : none;
 }
 
-/* Join each node with its partner. Return the number of groups. */
+/* Join each node with its partner. Return the number of groups. All nodes without
+ * a path to the ground are one group, which has no equation. */
 static uint32_t pair_nodes(const CpNet *net, const CpNetLevel *level, uint32_t *group)
 {
     uint32_t count = 0U;
+    uint32_t floating = none;
     for (uint32_t i = 0U; i < level->node_count; ++i) {
         group[i] = none;
     }
@@ -221,7 +227,14 @@ static uint32_t pair_nodes(const CpNet *net, const CpNetLevel *level, uint32_t *
         if (group[i] != none) {
             continue;
         }
-        /* A node is not its own neighbour. */
+        if (!(net->diagonal[level->first_node + i] > 0.0) && floating != none) {
+            group[i] = floating;
+            continue;
+        }
+        if (!(net->diagonal[level->first_node + i] > 0.0)) {
+            floating = count;
+        }
+        /* A node is not its own neighbour, and a floating one has none. */
         const uint32_t partner = find_partner(net, level, i, group);
         group[i] = count;
         if (partner != none) {

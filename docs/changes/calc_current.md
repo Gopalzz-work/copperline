@@ -20,13 +20,13 @@
 | Fixed loop limits | Each loop has a limit from an array size or a constant: 64 rounds, 400 steps of the network solver, 2^20 moves in one cycle, 131072 squares. The end of a limit gives `NOT CHECKED`. |
 | No allocation | The caller supplies `CpSheetWork`, about 123 MB. On the stack, the largest object has 64 results of a terminal or 32 layers. |
 | Short functions | At most 60 lines and 3 levels, checked by clang-tidy. |
-| Checks of inputs and results | Each public function checks null pointers, counts, layers, finite numbers and coordinates before it uses them. The range is calculated in two ways and compared. |
+| Checks of inputs and results | The functions in `calc_copper.h` and `calc_heat.h` check null pointers, counts, layers, finite numbers and coordinates before they use them. The functions in the other headers get data that `cp_sheet_solve` checked. The range is calculated in two ways and compared. |
 | Small scope, no hidden state | No static data that changes. Two calls with the same input give the same result. |
 | Preprocessor and pointers | Constants only, no function pointers. |
 | Warnings | GCC and Clang with `-Wconversion -Wsign-conversion -Werror`, clang-tidy and Cppcheck have no findings. |
 | CERT INT30-C, INT32-C, FLP34-C | Coordinates are added in 64 bits. A `double` becomes an integer only after a limit check. |
 | CERT FLP30-C, FLP32-C | No loop counts with a floating-point number. The arguments of `sqrt`, `log2` and `pow` are not negative. |
 
-Exceptions: `// NOLINT(bugprone-easily-swappable-parameters)` marks functions with two parameters of the same type, for example a square and a side. Links of the network have `float` conductances to save memory. The sum of the links of each node uses the rounded values, so the network has no false link to the ground. The rounding changes a power by less than 1e-6, which is the margin of the range.
+Exceptions: `// NOLINT(bugprone-easily-swappable-parameters)` marks functions with two parameters of the same type, for example a square and a side. Links of the network have `float` conductances to save memory. Parallel links and the sum of the links of each node are added as `double`, and the sum uses the rounded links, so the network has no false link to the ground. The rounding of one link is at most 6e-8 of its value. The margin of the range is 1e-6 of the power.
 
 Tool results do not establish compliance with a standard.

@@ -95,6 +95,48 @@ static void test_strong_links(void)
     }
 }
 
+/* Two pads on both sides of a board have thousands of equal links between them.
+ * The rounding of their sum is not larger than that of one link. */
+static void test_many_links(void)
+{
+    static const double sizes[] = {0.1, 0.013, 0.7};
+    CpNet *net = &work.net;
+    clear_current();
+    current[0] = 1.0;
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        cp_net_clear(net);
+        for (int k = 0; k < 16384; ++k) {
+            cp_net_link(net, 0U, 1U, sizes[i]);
+        }
+        cp_net_link(net, 1U, CP_NET_GROUND, 1e6);
+        check((bool)(cp_net_prepare(net, 2U) && cp_net_solve(net, current, potential)
+                     && fabs(potential[0] * 16384.0 * sizes[i] / (1.0 + 16384.0 * sizes[i] / 1e6)
+                             - 1.0) < 1e-7), "network: many links");
+    }
+}
+
+/* A chain with a path to the ground, and three times as many nodes without one. */
+static void test_floating_nodes(void)
+{
+    enum { ROW = 4096, PIECES = 6144 };
+    CpNet *net = &work.net;
+    clear_current();
+    cp_net_clear(net);
+    cp_net_link(net, 0U, CP_NET_GROUND, 1.0);
+    for (uint32_t i = 1U; i < (uint32_t)ROW; ++i) {
+        cp_net_link(net, i, i - 1U, 1.0);
+    }
+    for (uint32_t i = 0U; i < (uint32_t)PIECES; ++i) {
+        cp_net_link(net, (uint32_t)ROW + 2U * i, (uint32_t)ROW + 2U * i + 1U, 1.0);
+    }
+    current[ROW - 1] = 1.0;
+    current[ROW] = 1.0;
+    check((bool)(cp_net_prepare(net, (uint32_t)ROW + 2U * (uint32_t)PIECES)
+                 && cp_net_solve(net, current, potential) && net->steps < 60U
+                 && close_to(potential[ROW - 1], (double)ROW) && potential[ROW] == 0.0),
+          "network: many nodes without a path");
+}
+
 /* The rounding can change a limit a little. More than that is an error. */
 static void test_order(void)
 {
@@ -464,6 +506,8 @@ int main(void)
 {
     test_small_network();
     test_strong_links();
+    test_many_links();
+    test_floating_nodes();
     test_order();
     test_network_limits();
     test_large_networks();

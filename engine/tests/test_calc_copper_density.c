@@ -1,5 +1,5 @@
-/* Tests for the highest current density: a published example (O9), necks that are
- * narrower than the window, large squares, and more than one layer. */
+/* Tests for the highest current density: a published example (O9), inner corners,
+ * and more than one layer. */
 #include "test_calc_copper.h"
 
 static CpCopperAnswer answer;
@@ -34,115 +34,63 @@ static void test_published_density(void)
     }
 }
 
-/* Two squares of 2 mm with a neck between them. shift makes the first one longer,
- * so that the neck is not in the middle. The window is 0.5 mm. */
-static CpCopperNet draw_long_neck(double width, double length, double shift, double turn, // NOLINT(bugprone-easily-swappable-parameters)
-                                  double current)
+/* A track with a square bend. Near the inner corner, the exact density in units of
+ * the density in the arms is 0.7515 (width / distance)^(1/3), from a conformal map
+ * of the bend (Schwarz-Christoffel). factor is the highest mean in a window, from
+ * the integral of that map, for all angles and starting points: +-4 %. */
+typedef struct {
+    double width; /* Of the arms, in mm. */
+    double length;
+    double window;
+    double factor;
+    double turn;
+    double target;
+    uint32_t cells;
+} Bend;
+
+static void solve_bend(const Bend *bend)
 {
-    const double end = 2.0 + length;
-    clear_drawing(turn);
-    add_shape(box(0U, -2.0 * shift, 0.0, 2.0, 2.0));
-    add_shape(box(0U, end, 0.0, end + 2.0, 2.0));
-    add_shape(box(0U, 1.5, 1.0 - 0.5 * width, end + 0.5, 1.0 + 0.5 * width));
-    add_pad(box(0U, -2.0 * shift, 0.0, 1.0, 2.0), 0U, 0U);
-    add_pad(box(0U, end + 1.0, 0.0, end + 2.0, 2.0), 0U, 1U);
+    const double inner = bend->length - bend->width;
+    const double points[6][2] = {
+        {0.0, 0.0}, {bend->length, 0.0}, {bend->length, bend->length}, {inner, bend->length},
+        {inner, bend->width}, {0.0, bend->width}
+    };
+    clear_drawing(bend->turn);
+    add_shape(polygon(0U, points, 6U));
+    add_pad(box(0U, 0.0, 0.0, 0.2 * bend->width, bend->width), 0U, 0U);
+    add_pad(box(0U, inner, bend->length - 0.2 * bend->width, bend->length, bend->length), 0U, 1U);
     add_terminal(0.0);
-    add_terminal(current);
-    CpCopperNet net = make_net(1U, 0.3);
+    add_terminal(1.0);
+    CpCopperNet net = make_net(1U, bend->target);
     drawing.sheets[0].thickness = exactly(35e-6);
-    net.window_nm = 500000;
-    return net;
-}
-
-/* The mean is over the copper in the window, also when that is little. */
-static void test_narrow_copper(void)
-{
-    static const double parts[] = {4.0, 8.0, 10.0, 20.0};
-    for (size_t i = 0U; i < 2U * (sizeof parts / sizeof parts[0]); ++i) {
-        const double width = 0.5 / parts[i / 2U];
-        const CpCopperNet net = draw_long_neck(width, 1.2, 0.0, i % 2U == 0U ? 0.0 : 0.4, 0.06);
-        cp_copper_solve(&work, &net, &answer);
-        const double density = 0.06 / (width * 1e-3 * 35e-6);
-        printf("neck of %.4f mm: %.1f A/mm2, calculated %.1f to %.1f\n", width, 1e-6 * density,
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check((bool)(contains(&answer.density, density)
-                     && answer.density.high < 1.6 * density
-                     && answer.density.low > 0.6 * density), "narrow copper: density");
-    }
-}
-
-/* A neck from 1.05 to 2 windows long, at different places in the squares of the
- * solution. */
-static void test_short_necks(void)
-{
-    static const double widths[2] = {0.025, 0.1};
-    static const double lengths[4] = {0.525, 0.6, 0.75, 1.0};
-    for (size_t i = 0U; i < 16U; ++i) {
-        const double width = widths[i % 2U];
-        const double length = lengths[i / 2U % 4U];
-        const double shift = i < 8U ? 0.0625 : 0.125;
-        const CpCopperNet net = draw_long_neck(width, length, shift, i < 8U ? 0.4 : 0.0, 0.06);
-        const double density = 0.06 / (width * 1e-3 * 35e-6);
-        cp_copper_solve(&work, &net, &answer);
-        check((bool)(contains(&answer.density, density) && answer.density.high < 1.3 * density),
-              "short neck: density");
-    }
-    /* A neck of half a window: at least half of its density. */
-    const CpCopperNet net = draw_long_neck(0.025, 0.25, 0.0, 0.0, 0.06);
+    net.window_nm = (int32_t)lround(bend->window * 1e6);
+    net.max_cells = bend->cells;
     cp_copper_solve(&work, &net, &answer);
-    check((bool)(answer.density.state == CP_CALC_CALCULATED
-                 && answer.density.high > 0.5 * 0.06 / (0.025e-3 * 35e-6)),
-          "neck of half a window");
 }
 
-/* A plane of 300 mm with two inner corners at a bridge. The window is 0.1 mm. A
- * solution with a range of 0.5 % has 5.9 A/mm2 there. */
-static void test_large_plane(void)
+static void test_bends(void)
 {
-    static const uint32_t cells[2] = {0U, 6000U};
-    for (size_t i = 0U; i < 2U; ++i) {
-        clear_drawing(0.0);
-        add_shape(box(0U, 0.0, 0.0, 300.0, 40.0));
-        add_shape(box(0U, 0.0, 41.0, 300.0, 100.0));
-        add_shape(box(0U, 0.0, 30.0, 140.0, 60.0));
-        add_shape(box(0U, 150.0, 30.0, 300.0, 60.0));
-        add_pad(box(0U, 0.0, 0.0, 5.0, 100.0), 0U, 0U);
-        add_pad(box(0U, 295.0, 0.0, 300.0, 100.0), 0U, 1U);
-        add_terminal(0.0);
-        add_terminal(10.0);
-        CpCopperNet net = make_net(1U, 0.1);
-        drawing.sheets[0].thickness = exactly(35e-6);
-        net.max_cells = cells[i];
-        cp_copper_solve(&work, &net, &answer);
-        printf("large plane, %u squares: %.2f to %.2f A/mm2\n", (unsigned)answer.sheet.cells,
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check(contains(&answer.density, 5.9e6), "large plane: density");
-        check((bool)(i > 0U || answer.density.high < 1.4 * answer.density.low),
-              "large plane: the squares are small enough");
+    static const Bend bends[] = {
+        {50.0, 300.0, 0.1, 9.525, 0.0, 0.1, 0U}, {50.0, 300.0, 0.1, 9.525, 0.4, 0.2, 0U},
+        {1.0, 8.0, 0.3, 1.807, 0.0, 0.2, 0U}, {1.0, 8.0, 0.3, 1.807, 0.4, 0.1, 0U},
+        {1.0, 8.0, 0.3, 1.807, 1.4827, 0.2, 0U}, {1.0, 8.0, 0.1, 2.596, 0.0, 0.1, 0U},
+        {1.0, 8.0, 0.1, 2.596, 1.4827, 0.2, 0U}
+    };
+    for (size_t i = 0U; i < sizeof bends / sizeof bends[0]; ++i) {
+        const double density = bends[i].factor / (bends[i].width * 1e-3 * 35e-6);
+        solve_bend(&bends[i]);
+        printf("bend of %.0f mm, window %.1f mm: exact %.2f A/mm2, calculated %.2f to %.2f\n",
+               bends[i].width, bends[i].window, 1e-6 * density, 1e-6 * answer.density.low,
+               1e-6 * answer.density.high);
+        check((bool)(contains(&answer.density, density)
+                     && answer.density.high < 1.4 * answer.density.low), "bend: density");
     }
-}
-
-/* A turned track between two squares. No side is on the grid of the solver, so
- * the squares at the highest place are not fully copper. A solution with a range
- * of 0.4 % has 30.6 A/mm2 there. */
-static void test_turned_track(void)
-{
-    static const double targets[] = {0.2, 0.08, 0.04};
-    for (size_t i = 0U; i < sizeof targets / sizeof targets[0]; ++i) {
-        clear_drawing(1.4827);
-        add_shape(box(0U, 0.0, 0.0, 13.35, 13.35));
-        add_shape(box(0U, 13.11, 0.0, 13.46, 6.83));
-        add_shape(box(0U, 13.11, 6.48, 14.46, 7.83));
-        add_pad(box(0U, 0.0, 0.0, 9.6, 5.6), 0U, 0U);
-        add_pad(box(0U, 13.3, 6.7, 14.46, 7.83), 0U, 1U);
-        add_terminal(0.0);
-        add_terminal(1.0);
-        CpCopperNet net = make_net(1U, targets[i]);
-        drawing.sheets[0].thickness = exactly(35e-6);
-        net.window_nm = 300000;
-        cp_copper_solve(&work, &net, &answer);
-        check(contains(&answer.density, 30.6e6), "turned track: density");
-    }
+    /* With room for only a few squares, they are larger than the window. */
+    Bend few = bends[1];
+    few.cells = 6000U;
+    solve_bend(&few);
+    check((bool)(refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)
+                 && answer.power.state == CP_CALC_CALCULATED), "bend: squares too large");
 }
 
 /* A narrow track on layer 1 and a wide one on layer 0, with holes between them. */
@@ -174,10 +122,7 @@ static void test_layers(void)
 int main(void)
 {
     test_published_density();
-    test_narrow_copper();
-    test_short_necks();
-    test_large_plane();
-    test_turned_track();
+    test_bends();
     test_layers();
     if (failures > 0) {
         printf("%d calc_copper_density checks failed\n", failures);

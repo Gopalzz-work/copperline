@@ -1,52 +1,8 @@
-/* Tests for the heat in a board: exact answers, published examples (O9),
- * thermal vias that move out of their pad (O4), and NOT CHECKED. */
-#include <string.h>
-#include "test_calc_copper.h"
-#include "../src/calc_heat.h"
-
-enum { MAX_PATCHES = 4096 };
+/* Tests for the heat in a board: exact answers, published examples (O9), and
+ * thermal vias that move out of their pad (O4). */
+#include "test_calc_heat.h"
 
 static CpHeatAnswer answer;
-static CpHeatJoule joule;
-static CpHeatSheet sheets[2];
-static CpCopperRange sources[4];
-static CpSheetPatch patches[MAX_PATCHES];
-
-/* Two sheets of 35 um with 1.5 mm between them. 10 W/(m2 K) on each side. */
-static CpHeatBoard make_board(uint32_t source_count)
-{
-    CpHeatBoard board = {0};
-    for (size_t i = 0U; i < 2U; ++i) {
-        sheets[i].thickness = exactly(35e-6);
-        sheets[i].insulation = exactly(1.5e-3);
-    }
-    board.drawing.shapes = drawing.shapes;
-    board.drawing.shape_count = drawing.shape_count;
-    board.drawing.points = drawing.points;
-    board.drawing.point_count = drawing.point_count;
-    board.sheets = sheets;
-    board.sheet_count = 2U;
-    board.contacts = drawing.contacts;
-    board.contact_count = drawing.contact_count;
-    board.sources = sources;
-    board.source_count = source_count;
-    board.copper = exactly(400.0);
-    board.along = exactly(0.8);
-    board.through = exactly(0.3);
-    board.top = exactly(10.0);
-    board.bottom = exactly(10.0);
-    board.ambient = exactly(25.0);
-    board.edge = exactly(0.0);
-    board.target = 0.04;
-    return board;
-}
-
-/* A solder area on both layers. */
-static void add_through_pad(CpCopperShape area, uint32_t source)
-{
-    add_pad(area, 0U, source);
-    drawing.contacts[drawing.contact_count - 1U].bottom = 1U;
-}
 
 /* O9, Texas Instruments SNVA419: examples of thermal resistance. */
 static void test_published_slabs(void)
@@ -271,35 +227,6 @@ static void test_published_board(void)
           "SNVA419: another unit does not match");
 }
 
-/* The places of the vias. */
-typedef enum {
-    IN_PAD = 0,
-    BESIDE_PAD = 1, /* On its island. */
-    BESIDE_ISLAND = 2
-} Place;
-
-/* O4: a pad of 5 mm x 5 mm on an island of copper, 9 vias of 0.3 mm to a full
- * plane on the bottom. The edge of the pad is at x = 32.5 mm, and the edge of the
- * island at 33.5 mm. */
-static void draw_pad(Place at)
-{
-    clear_drawing(0.0);
-    add_shape(box((uint8_t)CP_COPPER_BOARD_LAYER, 0.0, 0.0, 60.0, 40.0));
-    add_shape(box(0U, 26.5, 16.5, 33.5, 23.5));
-    add_shape(box(1U, 1.0, 1.0, 59.0, 39.0));
-    add_pad(box(0U, 27.5, 17.5, 32.5, 22.5), 0U, 0U);
-    for (int i = 0; i < 9; ++i) {
-        if (at == IN_PAD) {
-            add_hole(28.8 + 1.2 * (double)(i % 3), 18.8 + 1.2 * (double)(i / 3), 0.3, 1U,
-                     range(18e-6, 25e-6));
-        } else {
-            add_hole(at == BESIDE_PAD ? 33.0 : 34.0, 17.0 + 0.75 * (double)i, 0.3, 1U,
-                     range(18e-6, 25e-6));
-        }
-    }
-    sources[0] = exactly(1.5);
-}
-
 static void test_moved_vias(void)
 {
     const CpCalcBounds limit = {CP_CALC_DEGC, false, true, 0.0, 115.0};
@@ -342,196 +269,6 @@ static void test_moved_vias(void)
                  && answer.peak.given > 300.0), "a board that is too hot for the model");
 }
 
-/* A strip that is the full board, so that all of it has one temperature. */
-static CpCopperNet draw_heater(double current)
-{
-    clear_drawing(0.0);
-    add_shape(box((uint8_t)CP_COPPER_BOARD_LAYER, 0.0, 0.0, 60.0, 10.0));
-    add_shape(box(0U, 0.0, 0.0, 60.0, 10.0));
-    add_pad(box(0U, 0.0, 0.0, 0.5, 10.0), 0U, 0U);
-    add_pad(box(0U, 59.5, 0.0, 60.0, 10.0), 0U, 1U);
-    add_terminal(0.0);
-    add_terminal(current);
-    CpCopperNet net = make_net(1U, 0.04);
-    drawing.sheets[0].thickness = exactly(35e-6);
-    net.window_nm = 500000;
-    net.losses = patches;
-    net.loss_capacity = (uint32_t)MAX_PATCHES;
-    return net;
-}
-
-/* No result can stay when the other half has none: the resistance of the copper
- * needs its temperature. */
-static bool joule_refused(CpCalcReason reason)
-{
-    return (bool)(refused(&joule.copper.power, reason) && refused(&joule.copper.drop[1], reason)
-                  && refused(&joule.copper.density, reason) && refused(&joule.heat.peak, reason));
-}
-
-static void test_joule(void)
-{
-    CpCopperNet net = draw_heater(10.0);
-    CpHeatBoard board = make_board(0U);
-    board.contact_count = 0U;
-    cp_heat_joule(&work, &net, &board, &joule);
-    /* rise * 2 * 10 * 6e-4 = 100 * r20 * (1 + 0.00393 * (5 + rise)) */
-    const double r20 = CP_COPPER_RESISTIVITY * 59.0e-3 / (10e-3 * 35e-6);
-    const double cooling = 2.0 * 10.0 * 6e-4;
-    const double rise = 100.0 * r20 * (1.0 + 0.00393 * 5.0) / (cooling - 100.0 * r20 * 0.00393);
-    printf("heater: rise %.2f K, calculated peak %.2f to %.2f degC in %u rounds\n", rise,
-           joule.heat.peak.low, joule.heat.peak.high, (unsigned)joule.rounds);
-    check((bool)(contains(&joule.heat.peak, 25.0 + rise)
-                 && joule.heat.peak.high < 25.0 + 1.2 * rise), "joule: temperature");
-    check(contains(&joule.copper.power, rise * cooling), "joule: power");
-    check((bool)(joule.copper.drop[1].model->error_kind == CP_CALC_ERROR_ESTIMATE
-                 && joule.copper.power.model->error_kind == CP_CALC_ERROR_ESTIMATE
-                 && joule.heat.source[0].model->error_kind == CP_CALC_ERROR_ESTIMATE),
-          "joule: the results are estimates");
-    board.top.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
-                 && joule.copper.power.subject == joule.heat.peak.subject),
-          "joule: a missing input of the board");
-    board.top = exactly(10.0);
-    board.ambient.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
-                 && strcmp(joule.copper.power.subject, "ambient temperature") == 0
-                 && strcmp(joule.heat.peak.subject, "ambient temperature") == 0),
-          "joule: the ambient temperature is missing");
-    board.ambient = exactly(500.0);
-    cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
-                 && joule.copper.power.given == 500.0
-                 && strcmp(joule.copper.power.limit.input, "ambient temperature") == 0),
-          "joule: the ambient temperature is outside of the model");
-    board.ambient = exactly(25.0);
-    net.loss_capacity = 5U;
-    cp_heat_joule(&work, &net, &board, &joule);
-    check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: few places for the losses");
-    /* Here the copper has no constant temperature. */
-    net = draw_heater(45.0);
-    cp_heat_joule(&work, &net, &board, &joule);
-    check(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE), "joule: no constant temperature");
-    net.edge.given = false;
-    cp_heat_joule(&work, &net, &board, &joule);
-    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
-                 && joule.copper.power.subject == joule.heat.peak.subject),
-          "joule: a missing input of the net");
-    net.losses = NULL;
-    cp_heat_joule(&work, &net, &board, &joule);
-    check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: no room");
-    cp_heat_joule(&work, NULL, &board, &joule);
-    check(joule_refused(CP_CALC_REASON_NOTHING_EXAMINED), "joule: no net");
-    cp_heat_joule(&work, &net, &board, NULL);
-}
-
-/* The heat of a current that the caller supplies. */
-static void test_board_losses(void)
-{
-    static const CpSheetPatch loss = {{27500000, 17500000}, 5000000, 0U, 1.5};
-    draw_pad(IN_PAD);
-    CpHeatBoard board = make_board(0U);
-    board.contacts = &drawing.contacts[1]; /* Only the holes. */
-    board.contact_count = drawing.contact_count - 1U;
-    board.losses = patches;
-    board.loss_count = 1U;
-    board.loss_scale = exactly(1.0);
-    patches[0] = loss;
-    cp_heat_solve(&work, &board, &answer);
-    check((bool)(answer.peak.state == CP_CALC_CALCULATED && answer.peak.low > 80.0),
-          "losses: heat");
-    patches[0].flow = 0.0;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "losses: no heat");
-    patches[0].flow = -1.5;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: negative heat");
-    patches[0].flow = (double)NAN;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: not a number");
-    patches[0].flow = 1.5;
-    board.loss_scale = range(-1.0, 1.0);
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "losses: negative scale");
-    board.loss_scale.given = false;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_MISSING_INPUT), "losses: missing scale");
-}
-
-/* Holes and sources that are not usable. */
-static void test_board_contacts(void)
-{
-    draw_pad(IN_PAD);
-    const CpHeatBoard good = make_board(1U);
-    CpHeatBoard board = good;
-    board.contacts = NULL;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "board: no contacts");
-    board = good;
-    board.sources = NULL;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT), "board: no sources");
-    board = good;
-    drawing.contacts[1].plating.given = false;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_MISSING_INPUT), "board: hole plating");
-    drawing.contacts[1].plating = exactly(1e-3);
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_OUTSIDE_MODEL_RANGE),
-          "board: 1 mm of plating");
-    drawing.contacts[1].plating = exactly(20e-6);
-    drawing.contacts[1].area = box(0U, 28.0, 18.0, 28.3, 18.3);
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_INVALID_INPUT), "board: square hole");
-    cp_heat_solve(NULL, &good, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "board: no memory");
-}
-
-static void test_board_inputs(void)
-{
-    draw_pad(IN_PAD);
-    const CpHeatBoard good = make_board(1U);
-    CpHeatBoard board = good;
-    board.top.given = false;
-    cp_heat_solve(&work, &board, &answer);
-    check((bool)(refused(&answer.source[0], CP_CALC_REASON_MISSING_INPUT)
-                 && refused(&answer.peak, CP_CALC_REASON_MISSING_INPUT)),
-          "board: missing coefficient");
-    board = good;
-    board.ambient.given = false;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_MISSING_INPUT), "board: missing ambient");
-    board = good;
-    board.sheet_count = 1U;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_OUTSIDE_MODEL_RANGE), "board: one sheet");
-    board = good;
-    board.drawing.shapes = &drawing.shapes[1];
-    board.drawing.shape_count = 2U;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "board: no outline");
-    board = good;
-    board.source_count = 0U;
-    board.contact_count = 0U;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "board: no heat");
-    board = good;
-    sources[0] = exactly(-1.0);
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_INVALID_INPUT), "board: negative heat");
-    sources[0].given = false;
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_MISSING_INPUT), "board: missing heat");
-    sources[0] = exactly(1.5);
-    drawing.contacts[0].area = box(0U, 70.0, 0.0, 72.0, 2.0);
-    cp_heat_solve(&work, &board, &answer);
-    check(refused(&answer.source[0], CP_CALC_REASON_INVALID_INPUT), "board: a part beside it");
-    cp_heat_solve(&work, NULL, &answer);
-    check(refused(&answer.peak, CP_CALC_REASON_NOTHING_EXAMINED), "no board");
-    cp_heat_solve(&work, &good, NULL);
-}
-
 int main(void)
 {
     test_published_slabs();
@@ -542,10 +279,6 @@ int main(void)
     test_two_parts();
     test_published_board();
     test_moved_vias();
-    test_joule();
-    test_board_losses();
-    test_board_inputs();
-    test_board_contacts();
     if (failures > 0) {
         printf("%d calc_heat checks failed\n", failures);
         return 1;

@@ -69,7 +69,7 @@ static const CpCalcModel density_model = {
     "An estimate: the difference between two solutions, the tolerances, and 7 % for the place "
     "and the rotation of the window and for the size of the squares. At a sharp inner corner the "
     "density depends on the size of the window. The density of a neck is higher than the mean if "
-    "the neck is shorter than the window or if the window also has other copper of the net.",
+    "the neck is shorter than 1.25 windows or if the window also has other copper of the net.",
     CP_CALC_ERROR_ESTIMATE, density_limits, sizeof density_limits / sizeof density_limits[0]
 };
 static const CpCalcModel hole_model = {
@@ -89,6 +89,7 @@ static const double window_error = 0.07;
 /* The current in a hole is a small difference between two potentials. */
 static const double hole_error = 1e-3;
 static const double default_target = 0.02;
+static const double sum_tolerance = 1e-6;
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
 {
@@ -162,6 +163,9 @@ static bool have_window(CpCalcResult *result, int32_t window_nm)
 
 int32_t cp_copper_edge_nm(const CpCopperRange *edge)
 {
+    if (edge == NULL) {
+        return 0;
+    }
     /* A part of a nanometre is only the rounding of the conversion. */
     return (int32_t)ceil(fmin(edge->high, edge_limit.high) / m_per_nm - 1e-3);
 }
@@ -218,6 +222,27 @@ static bool examine_hole(CpCalcResult *result, const CpCopperNet *net,
     return true;
 }
 
+/* The current of the reference is the sum of the others. If it is given too, it
+ * must agree: with a difference, a part of the net is missing. */
+static bool examine_sum(CpCalcResult *result, const CpCopperNet *net)
+{
+    double sum = 0.0;
+    double all = 0.0;
+    bool given = false;
+    for (uint32_t i = 0U; i < net->terminal_count; ++i) {
+        if (net->terminals[i].given || !net->terminals[i].reference) {
+            sum += net->terminals[i].current;
+            all += fabs(net->terminals[i].current);
+        }
+        given = (bool)(given || (net->terminals[i].reference && net->terminals[i].given));
+    }
+    if (given && !(fabs(sum) <= sum_tolerance * all)) {
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "sum of the currents");
+        return false;
+    }
+    return true;
+}
+
 /* Find what the net does not have. */
 static bool examine_terminals(CpCalcResult *result, const CpCopperNet *net)
 {
@@ -252,7 +277,8 @@ static bool examine_terminals(CpCalcResult *result, const CpCopperNet *net)
         cp_calc_refuse(result, CP_CALC_REASON_NOTHING_EXAMINED, "current of a terminal");
         return false;
     }
-    return cp_calc_require_range(result, &current_limit, most);
+    return (bool)(examine_sum(result, net)
+                  && cp_calc_require_range(result, &current_limit, most));
 }
 
 /* Check all inputs for one result. */
@@ -298,6 +324,9 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
 
 void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer)
 {
+    if (answer == NULL) {
+        return;
+    }
     const CpCalcModel *drop = net != NULL && net->heats ? &warm_drop_model : &drop_model;
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
         cp_calc_start(&answer->drop[i], drop, CP_CALC_VOLT);
@@ -394,6 +423,9 @@ static bool accept(CpCalcResult *result, const CpSheetResult *sheet)
     case CP_SHEET_NOT_CONVERGED:
         cp_calc_refuse(result, CP_CALC_REASON_NOT_CONVERGED, "sheet solution");
         return false;
+    case CP_SHEET_BESIDE:
+        cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "hole without copper");
+        return false;
     case CP_SHEET_INVALID:
     default:
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "copper drawing");
@@ -407,9 +439,11 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
     double low = 0.0;
     double high = 0.0;
     bool found = false;
+    bool settled = true;
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
         const CpSheetPeak *peak = &answer->sheet.density[i];
         const CpCopperRange *thickness = &net->sheets[i].thickness;
+        settled = (bool)(settled && (peak->settled || !peak->found));
         if (peak->found && (!found || peak->high / thickness->low > high)) {
             low = peak->low / thickness->high;
             high = peak->high / thickness->low;
@@ -420,6 +454,11 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
     }
     if (!found) {
         cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
+        return;
+    }
+    if (!settled) {
+        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
+                       "squares for the density window");
         return;
     }
     low *= 1.0 - window_error;

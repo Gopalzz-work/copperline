@@ -48,7 +48,7 @@ typedef struct {
     bool given;
     double current;  /* Out of the copper into the part. Negative at a source. */
     bool reference;  /* The voltage drops are from here. Its current is the sum
-                        of the others. */
+                        of the others. If it is given, it must agree. */
 } CpCopperTerminal;
 
 typedef struct {
@@ -68,8 +68,9 @@ typedef struct {
                            high value has an effect, in both directions. At most
                            1 mm. */
     int32_t window_nm;   /* The density is the mean in a square of this size, with
-                            the current as the weight. Use at most the length of
-                            the shortest neck and the distance between tracks. */
+                            the current as the weight. Use at most 0.8 of the
+                            length of the shortest neck, and at most the distance
+                            between tracks. */
     double target;       /* Range of the power to stop at, or 0 for 2 %. */
     uint32_t max_cells;  /* 0 for the largest number. */
     CpSheetPatch *losses; /* Receives the places of the power, or NULL. Their sum

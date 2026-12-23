@@ -164,6 +164,39 @@ static void test_ignored(void)
     cp_copper_solve(&work, &net, &answer);
     check((bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
                  && answer.open_terminal == 1U), "a second pad without copper");
+    /* A hole that touches no copper. */
+    net = draw_neck(0.5, 1.0);
+    add_hole(20.0, 1.0, 0.3, 0U, exactly(25e-6));
+    net.contact_count = drawing.contact_count;
+    cp_copper_solve(&work, &net, &answer);
+    check((bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
+                 && strcmp(answer.power.subject, "hole without copper") == 0), "a hole beside");
+    drawing.contacts[net.contact_count - 1U].area.start.x = 1500000;
+    cp_copper_solve(&work, &net, &answer);
+    check(answer.power.state == CP_CALC_CALCULATED, "a hole in the copper");
+}
+
+/* The current of the reference can be given. Then it must be the sum. */
+static void test_sum(void)
+{
+    const CpCopperNet net = draw_neck(0.5, 1.0);
+    drawing.terminals[0].given = true;
+    drawing.terminals[0].current = -1.0;
+    cp_copper_solve(&work, &net, &answer);
+    check(answer.power.state == CP_CALC_CALCULATED, "sum of the currents: 0");
+    drawing.terminals[0].current = -3.0;
+    cp_copper_solve(&work, &net, &answer);
+    check((bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
+                 && strcmp(answer.power.subject, "sum of the currents") == 0),
+          "sum of the currents: 2 A have no terminal");
+    drawing.terminals[0].current = (double)NAN;
+    cp_copper_solve(&work, &net, &answer);
+    check(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT), "sum of the currents: no number");
+    drawing.terminals[0].given = false;
+    cp_copper_solve(&work, &net, &answer);
+    check(answer.power.state == CP_CALC_CALCULATED, "sum of the currents: not given");
+    cp_copper_start(&net, NULL);
+    check(cp_copper_edge_nm(NULL) == 0, "no edge tolerance");
 }
 
 /* Heat of 1 W in a square between four pads at the ground. Its power is 0.035144
@@ -220,6 +253,7 @@ int main(void)
     test_reasons();
     test_window_name();
     test_ignored();
+    test_sum();
     test_square_between_pads();
     if (failures > 0) {
         printf("%d calc_copper_limits checks failed\n", failures);
