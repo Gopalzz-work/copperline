@@ -416,8 +416,8 @@ static bool is_crossing(const Group *g, const size_t *lines, size_t count)
 /* KiCad connects a label and a pin of a child sheet to the middle of a wire. The
  * other points need a dot. A label also joins all wires and wire ends at its
  * place, but a pin of a symbol alone goes to the label and not to the wire. A
- * pin of a child sheet joins the wire ends too, but only one of two wires that
- * cross. */
+ * pin of a child sheet does not join two wires for certain: the result changes
+ * with the order of the objects in the file. */
 static void check_open_middle(const Group *g, const CpRvItem *wire)
 {
     static const bool kinds[POINT_BUS_END + 1] = {
@@ -427,16 +427,15 @@ static void check_open_middle(const Group *g, const CpRvItem *wire)
     static const bool sheets[POINT_BUS_END + 1] = {[POINT_SHEET_PIN] = true};
     const Point *first = group_point(g, 0U);
     const bool label = group_has(g, POINT_LABEL);
-    if (!label && !group_has(g, POINT_SHEET_PIN)) {
-        (void)report_open(g, kinds, wire);
+    const bool crossing = is_crossing(g, work.wires, g->c->wire_count);
+    if (!label) {
+        (void)report_open(g, crossing && group_has(g, POINT_SHEET_PIN)
+                                 ? sheets : kinds, wire);
         return;
     }
-    const bool crossing = is_crossing(g, work.wires, g->c->wire_count);
-    if (crossing && label) {
+    if (crossing) {
         report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
                      cp_review_object(g->c->review, wire));
-    } else if (crossing) {
-        (void)report_open(g, sheets, wire);
     } else if (group_has(g, POINT_WIRE_END) || group_has(g, POINT_ENTRY)) {
         report_point(g->c, CP_RULE_NO_DOT, first, 0U);
     } else {
@@ -462,10 +461,13 @@ static bool check_middle(const Group *g)
 static void check_bus_middle(const Group *g, const CpRvItem *bus)
 {
     static const bool ends[POINT_BUS_END + 1] = {[POINT_BUS_END] = true};
+    static const bool sheets[POINT_BUS_END + 1] = {[POINT_SHEET_PIN] = true};
     const Point *first = group_point(g, 0U);
+    const bool crossing = is_crossing(g, work.buses, g->c->bus_count);
     if (!group_has(g, POINT_LABEL)) {
-        (void)report_open(g, ends, bus);
-    } else if (is_crossing(g, work.buses, g->c->bus_count)) {
+        (void)report_open(g, crossing && group_has(g, POINT_SHEET_PIN)
+                                 ? sheets : ends, bus);
+    } else if (crossing) {
         report_point(g->c, CP_RULE_HIDDEN_JOIN, first,
                      cp_review_object(g->c->review, bus));
     } else if (group_has(g, POINT_BUS_END)) {

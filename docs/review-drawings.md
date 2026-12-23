@@ -54,13 +54,13 @@ An ignored rule hides its findings. The package lists all rules that KiCad ignor
 | `broken_page_link` | error | A text has a link to a page that is not there |
 | `repeated_reference` | error | Two components have the same reference. The rules check of KiCad does not report it. |
 | `no_reference` | error | A component has no number in its reference, or its reference ends with `?` |
-| `looks_connected` | error | An end that KiCad does not connect: a wire end, a pin or a bus entry on the middle of a wire without a dot, a wire end or a pin on a bus without a bus entry, or a bus end on the middle of a bus without a dot. KiCad connects a pin of a child sheet to the middle of a wire, so that is no finding. At a crossing, KiCad connects it to one of the wires only, so that is a finding. |
+| `looks_connected` | error | An end that KiCad does not connect: a wire end, a pin or a bus entry on the middle of a wire without a dot, a wire end or a pin on a bus without a bus entry, or a bus end on the middle of a bus without a dot. KiCad connects a pin of a child sheet to the middle of a wire, so that is no finding. If two wires cross there, or if a wire ends there, the order of the objects in the file decides which wires KiCad connects, so that is a finding. |
 | `looks_separate` | error | Two wires or two buses cross without a dot, but KiCad connects them, because a label or a directive is at the crossing |
 | `false_junction` | error | A dot has fewer than three branches |
 | `near_miss` | error | A wire end, a bus end or a no-connect mark touches nothing, and another object is one grid step away or less. A gap between two wires gives one finding for each end. A pin alone gives no such finding, because it is in the list of open pins. |
 | `stale_index`, `unreadable_index` | error | A pin index on a sheet does not agree with the netlist, or cannot be compared with it |
 | `fact_conflict`, `fact_without_object` | error | The facts file does not agree with the netlist or with itself |
-| `missing_dot` | warning | Three or more ends meet without a dot, or an end is on the middle of a wire at the place of a label, a directive or a pin of a child sheet. KiCad connects them. |
+| `missing_dot` | warning | Three or more ends meet without a dot, or an end is on the middle of a wire at the place of a label or a directive. KiCad connects them. |
 | `four_way_junction` | warning | Four or more branches meet at one dot |
 | `off_grid`, `slanted_wire` | warning | An object is not on the grid of 1.27 mm, or a wire is not horizontal or vertical |
 | `text_overlap`, `text_on_symbol`, `wire_through_text` | warning | A text touches another text, a symbol or a wire |
@@ -125,7 +125,7 @@ An unknown member is an error. All values are text. A component with a reference
 - A symbol can have another unit in each use of a sheet. The review examines the pins and the body of all these units at once.
 - KiCad writes one drawing file for two sheets if their names differ only in the case of a letter, in a slash and a hyphen, or in a backslash and an underscore. The review shows none of the two drawings and is `incomplete` with `drawing_name_shared`. Change one of the names.
 - The file name of a child sheet that is absolute, or has a backslash, an empty part, `.` or `..`, is refused with `path_escape`.
-- The names in a pin index are compared on the sheet of the part and on the root sheet. An index on another sheet can get a false `stale_index`.
+- The names in a pin index are compared on the sheet of the part and on the root sheet. An index on another sheet can get a false `stale_index`. If a label on the root sheet has a text variable, an index there must have the value and not the variable.
 - A project with several top-level sheets is not supported. The review shows only the sheets below the main schematic and is `incomplete`.
 - The rules check uses the severities, the exclusions and the pin conflict map of the project. A changed severity is not marked.
 - The frame and the title block are those of the default drawing sheet of KiCad.
@@ -149,7 +149,7 @@ The questions and the results are in the [exercise record](tracing-exercise.md).
 | --- | --- |
 | `unit_review` | Each rule with a case that has the fault and a case that does not. Changes of a pin index, facts files, damaged files. |
 | `installed_review` | The package, the refusals and each failure of KiCad with recorded answers. An error of KiCad stays an error when the drawing has no finding. |
-| `installed_schematic_real_review` | Each kind of fault with the pinned KiCad 10. The netlist of KiCad shows that the ends of `looks_connected` and `near_miss` are not connected, and that the ends of `missing_dot` are. |
+| `installed_schematic_real_review` | Each kind of fault with the pinned KiCad 10. The netlist of KiCad shows that the ends of `looks_connected` and `near_miss` on a wire are not connected, and that the ends of `missing_dot` are. |
 | `installed_schematic_real_overview`, `installed_schematic_real_detail`, `installed_schematic_real_numbers` | The generated drawings have no finding, also after a save by KiCad, with a slash in the name of a net and with pins at one place. A changed line of an index is stale. |
 | `unit_schematic_random`, `unit_schematic_index` | The review finds no error in the sheets of each random design and of each long, continued or reused pin index |
 | `fuzz_replay` | The modes `review-sheet` and `review-facts` |

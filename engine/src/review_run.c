@@ -25,7 +25,7 @@ static const CpRvRuleText rules[CP_RULE_COUNT] = {
     [CP_RULE_FOUR_WAY] = {"four_way_junction", false,
         "Four or more branches meet at this dot. Two dots with three branches each are clear, also on a copy."},
     [CP_RULE_NOT_CONNECTED] = {"looks_connected", true,
-        "This end is on a wire or a bus, but KiCad does not connect it. The middle of a wire needs a dot, and a bus needs a bus entry."},
+        "This end is on a wire or a bus, but KiCad does not connect it, or it connects only one of the lines here. The middle of a wire needs a dot, and a bus needs a bus entry."},
     [CP_RULE_NO_DOT] = {"missing_dot", false,
         "Three or more ends meet here without a dot. KiCad connects them, but a reader can doubt it."},
     [CP_RULE_NEAR_MISS] = {"near_miss", true,

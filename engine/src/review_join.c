@@ -198,12 +198,14 @@ static void collect(const CpRvMap *map)
 
 /* A dot, a label, a directive and a pin of a child sheet connect to the middle
  * of a wire. A pin of a symbol at the same place goes to them and not to the
- * wire. */
+ * wire. A pin of a child sheet does not join a wire end for certain. */
 static void join_middle(const Place *place, const bool has[PLACE_KINDS])
 {
-    const bool joins_wire = (bool)((has[PLACE_LABEL] || has[PLACE_SHEET_PIN])
-                                   && (has[PLACE_END] || !has[PLACE_PIN]));
-    if (!has[PLACE_DOT] && !joins_wire) {
+    const bool label = (bool)(has[PLACE_LABEL]
+                              && (has[PLACE_END] || !has[PLACE_PIN]));
+    const bool sheet_pin = (bool)(has[PLACE_SHEET_PIN] && !has[PLACE_END]
+                                  && !has[PLACE_PIN]);
+    if (!has[PLACE_DOT] && !label && !sheet_pin) {
         return;
     }
     for (size_t i = 0U; i < joins.wire_count; ++i) {

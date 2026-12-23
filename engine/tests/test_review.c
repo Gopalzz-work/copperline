@@ -402,7 +402,8 @@ static const Case contacts[] = {
     {"directive on a crossing", "W 25.4 25.4 50.8 25.4\nW 38.1 12.7 38.1 38.1\n" DIRECTIVE, "looks_separate 1"},
     {"directive and wire end on a wire", "W 25.4 25.4 50.8 25.4\nW 38.1 25.4 38.1 38.1\n" DIRECTIVE, "missing_dot 1"},
     {"directive and pin on a wire", "R R1 38.1 29.21 /root 45\nW 25.4 25.4 50.8 25.4\n" DIRECTIVE, "looks_connected 1"},
-    {"sheet pin and wire end on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nW 25.4 38.1 38.1 38.1", "missing_dot 1"},
+    {"sheet pin and wire end on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nW 25.4 38.1 38.1 38.1", "looks_connected 1"},
+    {"wire end before a sheet pin on a wire", "W 25.4 38.1 38.1 38.1\nW 38.1 30.48 38.1 45.72\nS A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2", "looks_connected 1"},
     {"sheet pin and pin on a wire", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nX" SYMBOL("T:R", "34.29 38.1 270", "1"), "looks_connected 1"},
     {"sheet pin on a crossing", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nW 38.1 30.48 38.1 45.72\nW 25.4 38.1 45.72 38.1", "looks_connected 1, wire_through_text 1"},
     {"power symbol with a hidden pin on a wire", "X" SYMBOL("T:P", "38.1 25.4 0", "1") "\nW 25.4 25.4 50.8 25.4", "looks_connected 1"},
@@ -423,6 +424,8 @@ static const Case contacts[] = {
     {"buses that cross", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1", ""},
     {"label on a crossing of buses", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1\nL D[0..7] 38.1 25.4", "looks_separate 1"},
     {"directive on a crossing of buses", "B 25.4 25.4 50.8 25.4\nB 38.1 12.7 38.1 38.1\n" DIRECTIVE, "looks_separate 1"},
+    {"sheet pin on a bus", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nB 38.1 30.48 38.1 45.72", ""},
+    {"sheet pin on a crossing of buses", "S A c.kicad_sch 38.1 25.4\nI IN 38.1 38.1\nE /root 2\nB 38.1 30.48 38.1 45.72\nB 25.4 38.1 45.72 38.1", "looks_connected 1, wire_through_text 1"},
     {"label on a bus", "B 25.4 25.4 50.8 25.4\nL D[0..7] 38.1 25.4", ""},
     {"gap to a bus", "B 25.4 25.4 50.8 25.4\nW 38.1 26.67 38.1 38.1",
      "near_miss 1"},
@@ -821,18 +824,28 @@ static void test_index_names(void)
         const char *net;
         const char *stated;
         size_t page;
+        size_t pin;
         const char *found;
     } names[] = {
         /* R9 is on the child sheet, and the table is on the root sheet. */
-        {"/AUX", "V5", 1U, ""}, {"/AUX", "AUX", 1U, ""},
-        {"/GND", "V5", 1U, "stale_index 1"},
-        {"/AUX", "GND", 1U, "stale_index 1"},
-        {"/AUX", "IN", 1U, "stale_index 1"}, {"/A/IN", "IN", 1U, ""},
-        {"/AUX", "/AUX", 1U, ""}, {"VCC", "V5", 1U, "stale_index 1"},
+        {"/AUX", "V5", 1U, 0U, ""}, {"/AUX", "AUX", 1U, 0U, ""},
+        {"/GND", "V5", 1U, 0U, "stale_index 1"},
+        {"/AUX", "GND", 1U, 0U, "stale_index 1"},
+        {"/AUX", "IN", 1U, 0U, "stale_index 1"}, {"/A/IN", "IN", 1U, 0U, ""},
+        {"/AUX", "/AUX", 1U, 0U, ""}, {"/AUX", "/A/IN", 1U, 0U, ""},
+        {"VCC", "V5", 1U, 0U, "stale_index 1"},
+        /* The child sheet has a net with the name of another net. */
+        {"/A/V5", "V5", 1U, 0U, "stale_index 1"},
+        {"/A/V5", "/A/V5", 1U, 0U, ""}, {"/A/LOW", "LOW", 1U, 0U, ""},
+        /* A global label and a label with one text, and a directive on a
+         * crossing. */
+        {"G1", "G2", 1U, 0U, ""}, {"/H1", "H2", 1U, 0U, ""},
         /* R9 is on the root sheet. */
-        {"/1_X", "${#}_X", 0U, ""}, {"/1_X", "1_X", 0U, ""},
-        {"/1_X", "/1_X", 0U, ""}, {"/1_X", "2_X", 0U, "stale_index 1"},
-        {"/GND", "V5", 0U, "stale_index 1"}};
+        {"/1_X", "${#}_X", 0U, 0U, ""}, {"/1_X", "1_X", 0U, 0U, ""},
+        {"/1_X", "/1_X", 0U, 0U, ""}, {"/1_X", "2_X", 0U, 0U, "stale_index 1"},
+        {"/GND", "V5", 0U, 0U, "stale_index 1"}, {"G1", "G2", 0U, 0U, ""},
+        /* A pin at a sheet pin does not go to the wire below them. */
+        {"/A/IN", "IN", 0U, 2U, ""}, {"/A/IN", "K1", 0U, 2U, "stale_index 1"}};
     static char body[TEXT_CAP];
     static const End pin[] = {{0U, "1", false}};
     write_sheet("c.kicad_sch", "c",
@@ -843,6 +856,12 @@ static void test_index_names(void)
             "R R2 38.1 29.21 /root 45\nL ${#}_X 38.1 25.4\n"
             "W 25.4 76.2 50.8 76.2\nL V5 25.4 76.2\nL AUX 38.1 76.2\n"
             "W 25.4 88.9 50.8 88.9\nL GND 25.4 88.9\n"
+            "L G1 38.1 25.4\nW 25.4 101.6 50.8 101.6\nL G2 25.4 101.6\n"
+            "X(global_label \"G1\" (at 50.8 101.6 0) (uuid \"g\"))\n"
+            "W 25.4 114.3 50.8 114.3\nL H1 25.4 114.3\n"
+            "W 38.1 109.22 38.1 119.38\nL H2 38.1 109.22\n"
+            "X(netclass_flag \"\" (length 2.54) (shape round) (at 38.1 114.3 0) (uuid \"d\"))\n"
+            "R R3 101.6 110.49 /root 45\nW 101.6 104.14 101.6 111.76\nL K1 101.6 104.14\n"
             "T 76.2 25.4 1.27 Pins of R9\nT 76.2 27.94 1.27 Pin\n"
             "T 83.82 27.94 1.27 Function\nT 96.52 27.94 1.27 Net\n"
             "T 114.3 27.94 1.27 Goes to\nT 76.2 30.48 1.27 1\n"
@@ -859,13 +878,14 @@ static void test_index_names(void)
                 || !cp_review_joins(&review, k - 1U)) {
                 failures++;
             }
-            net = k - 1U == names[i].page ? cp_review_joined(k - 1U, 0U) : net;
+            net = k - 1U == names[i].page ? cp_review_joined(k - 1U, names[i].pin)
+                                         : net;
         }
         const CpRvSpot spot = {(int)names[i].page, 0, 0, true, net};
         review.spots[0] = spot;
         review.finding_count = 0U;
         cp_review_indexes(&review, 0U);
-        check_text(found(), names[i].found, names[i].net);
+        check_text(found(), names[i].found, names[i].stated);
     }
 }
 

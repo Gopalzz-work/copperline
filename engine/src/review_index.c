@@ -375,9 +375,22 @@ static bool is_named_here(const Index *x, size_t pin)
                                          &name[text_length(place)]));
 }
 
+/* True for a label of the net on the sheet of the pin, with the path of that
+ * sheet: /A/B/OUT. */
+static bool is_full_label(const CpReview *r, const CpRvSpot *spot,
+                          const char *stated)
+{
+    const char *place = spot->net == 0U ? ""
+        : cp_review_word(r, r->instances[spot->instance].place);
+    return (bool)(place[0] != '\0' && starts(stated, place)
+                  && cp_review_net_named(r, spot->net,
+                                         &stated[text_length(place)]));
+}
+
 /* KiCad names a net after its highest sheet. The index can have the name of
- * another sheet. Such a name is right if its sheet or the sheet of the pin has
- * it, and no other net has it there. The ends of the net decide the rest. */
+ * another sheet. On the sheet of the index, a name is the one of the label
+ * there. A name of the sheet of the pin is right if the sheet of the index does
+ * not have the net and does not have that name for another one. */
 static bool name_agrees(const Index *x, size_t pin, const char *stated)
 {
     const CpReview *r = x->review;
@@ -387,15 +400,18 @@ static bool name_agrees(const Index *x, size_t pin, const char *stated)
     if (spot->net != 0U && r->instances[spot->instance].file == x->file) {
         return own_name_agrees(r, pin, stated);
     }
-    if (cp_review_net_is(cp_snap_text(s, s->nets[net].name), stated)
-        || (spot->net != 0U && !is_named_here(x, pin)
-            && cp_review_net_named(r, spot->net, stated))) {
+    const char *name = cp_snap_text(s, s->nets[net].name);
+    const int instance = index_instance(x, pin);
+    if (cp_review_same_name(name, stated) || is_full_label(r, spot, stated)
+        || (instance >= 0
+            && cp_review_net_from(r, (size_t)instance, name, stated))) {
         return true;
     }
-    const int instance = index_instance(x, pin);
-    return (bool)(instance >= 0
-        && cp_review_net_from(r, (size_t)instance,
-                              cp_snap_text(s, s->nets[net].name), stated));
+    if (is_named_here(x, pin) || cp_review_labels_net(r, x->file, stated)) {
+        return false;
+    }
+    return (bool)(cp_review_net_is(name, stated)
+        || (spot->net != 0U && cp_review_net_named(r, spot->net, stated)));
 }
 
 /* A pin without a net has no ends. A net can have the name "open". */

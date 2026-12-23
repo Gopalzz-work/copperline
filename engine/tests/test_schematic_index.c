@@ -314,6 +314,26 @@ static void test_long_index(TestState *state)
     check_row(state, "J1", "1", "LOCAL", "no other pin");
 }
 
+/* A net of a child sheet has the name of another net of the overview. The table
+ * on the overview then has the path of the sheet before the name. */
+static void test_same_names(TestState *state)
+{
+    make_headers(2U, 2U, "");
+    check_cond(state, (bool)(harness_edit(harness.plan_text,
+        sizeof harness.plan_text,
+        "{\"name\":\"LOCAL\",\"component\":\"J1\",\"pin\":1}",
+        "{\"name\":\"SHARED\",\"component\":\"J1\",\"pin\":1},{\"name\":\"BUS\",\"component\":\"J1\",\"pin\":2}")
+        && harness_edit(harness.plan_text, sizeof harness.plan_text,
+        "\"layouts\":[", "\"overview\":{\"controller\":\"j2\"},\"layouts\":[{\"sheet\":\"many\",\"style\":\"overview\"},")),
+        "same names");
+    check_text(state, harness_run(), "", "same names");
+    const HarnessFile *file = harness_file("many.kicad_sch");
+    check_cond(state, (bool)(file != NULL && strstr(
+        &harness.store[file->start], "\"/G1/SHARED\\nSHARED\\n") != NULL),
+        "path before the name");
+    check_text(state, index_review(), "", "same names");
+}
+
 /* The name of a net can be a word that the table uses. */
 static void test_words(TestState *state)
 {
@@ -729,6 +749,7 @@ int main(int argc, char **argv)
     test_not_applicable(&state);
     test_long_index(&state);
     test_words(&state);
+    test_same_names(&state);
     test_omitted(&state);
     test_identifiers(&state);
     test_notes(&state);

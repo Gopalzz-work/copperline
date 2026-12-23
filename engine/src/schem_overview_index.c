@@ -344,16 +344,28 @@ static int own_net(const CpSchematic *d, size_t component, const char *number)
                    : cp_schem_local_net(d, sheet, (size_t)net);
 }
 
-/* The name of the net on this sheet, or else on the sheet of the part. */
-static const char *pin_net_name(const CpDrawing *g, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
-                                size_t net, const char *number)
+/* The name of the net on this sheet, or else on the sheet of the part. If a net
+ * of this sheet has the same name, the path of the other sheet comes first. */
+static void add_net_name(const CpDrawing *g, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
+                         size_t net, const char *number, CpText *text)
 {
     const CpSchematic *d = g->design;
     int local = cp_schem_local_net(d, g->sheet, net);
+    bool same = false;
     if (local < 0) {
         local = own_net(d, component, number);
+        for (size_t i = 0U; i < g->sheet->net_count && local >= 0; ++i) {
+            same = (bool)(same || cp_schem_same_name(d->nets[local].name,
+                d->nets[g->sheet->net_start + i].name));
+        }
     }
-    return local < 0 ? d->graph.nets[net].name : d->nets[local].name;
+    if (same) {
+        cp_text_add(text,
+                    d->instances[d->components[component].instance].path);
+        cp_text_char(text, '/');
+    }
+    cp_text_add(text, local < 0 ? d->graph.nets[net].name
+                                : d->nets[local].name);
 }
 
 static void add_targets(const CpSchematic *d, size_t pin, CpText *text)
@@ -392,8 +404,7 @@ static bool fill_pin(const CpDrawing *g, size_t component, size_t index, // NOLI
                                                              : "open");
         return true;
     }
-    cp_text_add(&text[2], pin_net_name(g, component, (size_t)net,
-                                       record->number));
+    add_net_name(g, component, (size_t)net, record->number, &text[2]);
     if (cp_overview_power_net(d, (size_t)net)) {
         cp_text_add(&text[3], "power");
     } else {

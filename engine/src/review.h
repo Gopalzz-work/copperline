@@ -332,6 +332,9 @@ int cp_review_instance(const CpReview *review, const char *path);
 bool cp_review_scan(CpReview *review);
 /* True when a sheet of the project has this name for a net. */
 bool cp_review_names_net(const CpReview *review, size_t file, const char *name);
+/* The same for the labels and the ports only. */
+bool cp_review_labels_net(const CpReview *review, size_t file,
+                          const char *name);
 void cp_review_links(CpReview *review);
 void cp_review_references(CpReview *review);
 

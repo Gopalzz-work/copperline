@@ -134,19 +134,16 @@ cp_assert_eq("${rules}" "near_miss;off_grid" "passing: drawing findings")
 kicad_nets("${base}/passing" ${name} nets components)
 cp_assert_eq("${nets}" "${plain_nets}" "passing: KiCad connects the pin")
 
-# With a wire end at the same place, KiCad connects both wires and the pin.
+# With a wire end at the same place, the order of the objects in the file
+# decides if KiCad connects both wires, so this is an error.
 file(COPY "${base}/passing/" DESTINATION "${base}/ending")
 wire(object 12.7 25.4 25.4 25.4)
 label(object_name OUT_A 12.7 25.4)
 cp_schem_edit("${base}/ending/${name}.kicad_sch" "\t(sheet_instances"
   "\t(${object} (uuid \"aaaaaaaa-0000-4000-8000-000000000001\"))\n\t(${object_name} (uuid \"aaaaaaaa-0000-4000-8000-000000000002\"))\n\t(sheet_instances")
 review(ending 3)
-cp_assert_eq("${rules}" "missing_dot;near_miss;off_grid"
+cp_assert_eq("${rules}" "looks_connected;near_miss;off_grid"
   "ending: drawing findings")
-kicad_nets("${base}/ending" ${name} nets components)
-if(nets STREQUAL plain_nets)
-  cp_fail("ending: KiCad does not connect the wire end at the sheet pin")
-endif()
 
 # Three ends without a dot. KiCad connects them.
 wire(two 165.1 50.8 177.8 50.8)
