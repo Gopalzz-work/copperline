@@ -109,23 +109,25 @@ function(refused label status reason)
   set(out "${out}" PARENT_SCOPE)
 endfunction()
 
-# The FNV-1a hash of the bytes of a small file, without the engine.
+# The FNV-1a hash of the bytes of a small file, without the engine. The prime is
+# 2^40 + 435. The hash has two halves of 32 bits, because CMake 4 writes a
+# warning for each product that does not fit in 64 bits.
 function(hash_file out_var path)
   file(READ "${path}" bytes HEX)
   string(REGEX MATCHALL "[0-9a-f][0-9a-f]" bytes "${bytes}")
-  set(hash "-3750763034362895579")
+  set(high 0xcbf29ce4)
+  set(low 0x84222325)
   foreach(byte IN LISTS bytes)
-    math(EXPR hash "(${hash} ^ 0x${byte}) * 1099511628211")
+    math(EXPR low "${low} ^ 0x${byte}")
+    math(EXPR high "(${high} * 435 + ((${low} * 435) >> 32) + ((${low} & 0xffffff) << 8)) & 0xffffffff")
+    math(EXPR low "(${low} * 435) & 0xffffffff")
   endforeach()
-  math(EXPR hash "${hash}" OUTPUT_FORMAT HEXADECIMAL)
-  string(REGEX REPLACE "^0x" "" hash "${hash}")
-  string(LENGTH "${hash}" length)
-  if(length LESS 16)
-    math(EXPR missing "16 - ${length}")
-    string(REPEAT "0" "${missing}" zeros)
-    string(PREPEND hash "${zeros}")
-  endif()
-  set(${out_var} "fnv1a64:${hash}" PARENT_SCOPE)
+  # The first digit is a guard that keeps the zeros at the start.
+  math(EXPR high "${high} + 0x100000000" OUTPUT_FORMAT HEXADECIMAL)
+  math(EXPR low "${low} + 0x100000000" OUTPUT_FORMAT HEXADECIMAL)
+  string(SUBSTRING "${high}" 3 8 high)
+  string(SUBSTRING "${low}" 3 8 low)
+  set(${out_var} "fnv1a64:${high}${low}" PARENT_SCOPE)
 endfunction()
 
 # Each entry of tests of the scenario is in the report by its id.
