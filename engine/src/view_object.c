@@ -446,8 +446,8 @@ static void say_fill(CpViewWriter *w, const CpBoardZone *zone)
 
 static void say_thousandths(CpViewWriter *w, int32_t cover)
 {
-    if (cover <= 0) {
-        cp_say(w, cover == 0 ? "less than 0.1 %" : "no copper");
+    if (cover == 0) {
+        cp_say(w, "less than 0.1 %");
         return;
     }
     cp_text_uint(&w->line, (unsigned long long)(cover / 10));
@@ -490,27 +490,46 @@ static void say_cells(CpViewWriter *w, const CpBoardZone *zone, CpBoardLayer lay
     cp_say(w, ")");
 }
 
-/* The picture shows the form of the filled copper. The text gives how much of
- * the area it covers. For an area that the user selected, it also says where. */
-static void say_cover(CpViewWriter *w, const CpBoardZone *zone)
+static void say_part_of_area(CpViewWriter *w, const CpBoardZone *zone, CpBoardLayer layer)
 {
+    int32_t cover = cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work);
+    if (cover < 0) {
+        cp_say(w, "not in this area");
+        return;
+    }
+    say_thousandths(w, cover);
+    cp_say(w, " of this area");
+    if (cover < 1000) {
+        say_cells(w, zone, layer);
+    }
+}
+
+/* The picture shows the form of the filled copper. The text says how much of the
+ * area it covers and where. The number of lines depends only on the layers, so
+ * each page has the same lines. The sum over all points is only for a line that
+ * the reader gets. */
+void cp_view_say_cover(CpViewWriter *w, uint32_t at)
+{
+    const CpBoardZone *zone = &w->index->zones[at];
     CpBoardLayerSet unfilled = cp_view_unfilled(w->scene, w->index, zone);
-    bool first = true;
-    for (uint32_t i = 0U; i < w->index->copper_count && w->work <= CP_CANVAS_MAX_WORK; ++i) {
+    if (w->scene->crop != CP_VIEW_AREA || zone->rule_area || zone->teardrop) {
+        return;
+    }
+    for (uint32_t i = 0U; i < w->index->copper_count; ++i) {
         CpBoardLayer layer = (CpBoardLayer)i;
         if (!cp_board_layer_has(zone->layers, layer) || cp_board_layer_has(unfilled, layer)
             || !cp_board_layer_has(w->scene->copper, layer)) {
             continue;
         }
-        cp_say(w, first ? "; covers of this area: " : ", ");
-        int32_t cover = cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work);
-        say_thousandths(w, cover);
+        cp_say(w, "Copper of zone ");
+        cp_say_net(w, zone->net);
         cp_say(w, " on ");
         cp_say_layer(w, layer);
-        if (w->scene->crop == CP_VIEW_AREA && cover >= 0 && cover < 1000) {
-            say_cells(w, zone, layer);
+        cp_say(w, ": ");
+        if (cp_say_on_page(w) && w->work <= CP_CANVAS_MAX_WORK) {
+            say_part_of_area(w, zone, layer);
         }
-        first = false;
+        cp_say_end(w);
     }
 }
 
@@ -538,11 +557,6 @@ void cp_view_say_zone(CpViewWriter *w, uint32_t at)
                               outline->point_count, outline->arc_count, outline->box};
         cp_say(w, i == 0U ? "; outline " : "; hole in it ");
         say_closed_line(w, &line);
-    }
-    /* A teardrop has the form of its outline. The sum over all points is only for
-     * a line that the reader gets. */
-    if (!zone->rule_area && !zone->teardrop && cp_say_on_page(w)) {
-        say_cover(w, zone);
     }
     cp_say_end(w);
 }

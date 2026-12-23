@@ -66,10 +66,10 @@ The text describes the area of the picture. All positions and sizes are exact an
 
 - The position of a pixel, the side, the copper layers and the subject.
 - The numbers of objects, and the numbers of names that have no space on the picture.
-- The board outline. For a complete board, all its corners. For another crop, only the pieces that are near the area, and the box of the complete outline.
+- The board outline. For a complete board, all its corners. For another crop, only the pieces that are near the area, and the box around the complete outline. This box can be 1 nm larger beside an arc, and it has the control points of a curve.
 - Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad. A part without a pin on the picture is only in a list with its side.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. A filled zone also gives how much of the area its copper covers on each layer. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
+- Each track, via, zone, copper shape and text. For a selected area, each filled zone also has one line for each layer, with the part of the area that its copper covers. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 
@@ -83,7 +83,9 @@ Names and notes from a board can contain any bytes. Bytes that are not valid tex
 
 1. Get the part with `--part`. Its line gives its `box`.
 2. Get this area on the layer of the other side, for example `--area 100,80,10,10 --layers F.Cu`. A box has the form `(left, top) to (right, bottom)`, and `--area` needs the left and top position, the width and the height.
-3. The reply has each part, pin, net, track and via there. `covers of this area` gives the copper of the zones. If it is `100 %`, the area is full of this copper. If it is `no copper`, there is none. For other values, a table gives the percentage in 4 x 4 cells: from left to right, with `/` before the next row. `0` is a cell without copper and `100` is a full cell. The smallest area has sides of 0.5 mm. A smaller one becomes larger.
+3. The reply has each part, pin, net, track and via there. The lines `Copper of zone` say how much of the area the copper of a zone covers. `100 %` is a full area. For other values, a table gives the percentage in 4 x 4 cells: from left to right, with `/` before the next row. `0` is a cell without copper and `100` is a full cell.
+
+The percentages are for the `Board area` in the first line of the text. It can be larger than the area that you selected: each side has at least 0.5 mm, and the longer side is at most 2.5 times as long as the shorter one. For a long and narrow part, select more than one area.
 
 The box is parallel to the edges of the picture. For a part at an angle such as 45 degrees, the corners of the box are outside the part. Compare the positions with the pins of the part.
 

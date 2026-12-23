@@ -50,7 +50,7 @@ copperline review board.kicad_pcb
 
 ## Pictures
 
-Ask for one part, one net, an area, or up to 16 `objects` of a finding. The text has the facts of the picture. For what is beneath a part, ask for its `box` as `area` (left, top, width, height) on the `layers` of the other side. A turned part is smaller than its box.
+Ask for one part, one net, an area, or up to 16 `objects` of a finding. The text has the facts of the picture. For what is beneath a part, ask for its `box` as `area` (left, top, width, height) on the `layers` of the other side. A turned part is smaller than its box. A narrow area grows: read the first line.
 
 ## Long work
 

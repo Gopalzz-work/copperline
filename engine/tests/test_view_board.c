@@ -9,6 +9,7 @@
 #include "../src/board_workspace.h"
 #include "../src/text.h"
 #include "../src/view_board.h"
+#include "../src/view_cover.h"
 #include "../src/view_facts.h"
 #include "../src/view_text.h"
 
@@ -936,15 +937,14 @@ static void test_corners(void)
     expect("Shape A on F.Cu width 0, filled: polygon with corners (1, 12) (5, 12) (5, 16)\n");
     expect("Net A: 0 pins, 0 tracks, 0 vias, 1 zone, 1 copper shape on the picture; 0 other pins.\n");
     expect("Zone A on F.Cu, B.Cu; no filled copper on B.Cu, so the picture has its outline;"
-           " outline rectangle (1, 6) to (9, 9); covers of this area: 4.9 % on F.Cu\n");
+           " outline rectangle (1, 6) to (9, 9)\n");
     whole.layers = "B.Cu";
     check(draw(&whole), "a zone without copper on the shown layer");
     expect("Zone A on B.Cu; no filled copper on B.Cu, so the picture has its outline;");
     check(is_empty_at(5000, 7500) && !is_empty_at(5000, 6000), "outline of the zone");
     whole.layers = "F.Cu";
     check(draw(&whole) && !is_empty_at(5000, 7500), "filled zone");
-    expect("Zone A on F.Cu; filled; outline rectangle (1, 6) to (9, 9);"
-           " covers of this area: 4.9 % on F.Cu\n");
+    expect("Zone A on F.Cu; filled; outline rectangle (1, 6) to (9, 9)\n");
 }
 
 /* The text says nothing about the copper of a zone that is not on the shown
@@ -1019,42 +1019,59 @@ static void test_pad_stack(void)
     expect("Pads of U9, 1: circle 2 x 2, angle 0, other sizes on other layers, hole 0.5,");
 }
 
-/* The copper of a zone on one layer covers a part of the area. The text says how
- * much, for each direction and form of its line. The expected values come from
+/* The copper of a zone covers a part of the area. The text says how much and
+ * where, for each direction and form of its line. The expected values come from
  * the areas of triangles and rectangles. */
 static void test_cover(void)
 {
     static const char body[] =
-        "\t(zone (net \"A\") (layers \"F.Cu\" \"In1.Cu\" \"B.Cu\") (uuid \"35000000-0000-4000-8000-000000000001\")"
+        "\t(zone (net \"A\") (layers \"F.Cu\" \"In1.Cu\" \"In2.Cu\" \"B.Cu\") (uuid \"35000000-0000-4000-8000-000000000001\")"
         " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
         " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
         " (polygon (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18)))"
-        /* A triangle of 32 mm2, and one in the other direction with an island. */
-        " (filled_polygon (layer \"F.Cu\") (pts (xy 2 2) (xy 10 2) (xy 2 10)))"
+        /* A triangle of 32 mm2, and one in the other direction with an island. The
+         * line from the last corner to the first is the long side. */
+        " (filled_polygon (layer \"F.Cu\") (pts (xy 2 10) (xy 2 2) (xy 10 2)))"
         " (filled_polygon (layer \"B.Cu\") (pts (xy 2 10) (xy 10 2) (xy 2 2)))"
         " (filled_polygon (layer \"B.Cu\") (pts (xy 7 7) (xy 8 7) (xy 8 8) (xy 7 8)))"
         /* A square of 8 mm with a hole of 4 mm, which a line connects to the edge. */
         " (filled_polygon (layer \"In1.Cu\") (pts (xy 2 2) (xy 10 2) (xy 10 10) (xy 2 10) (xy 2 4)"
-        " (xy 4 4) (xy 4 8) (xy 8 8) (xy 8 4) (xy 2 4))))\n";
+        " (xy 4 4) (xy 4 8) (xy 8 8) (xy 8 4) (xy 2 4)))"
+        /* A turned hole. The line to it goes through full areas. */
+        " (filled_polygon (layer \"In2.Cu\") (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18) (xy 2 2)"
+        " (xy 11.123457 13.765431) (xy 13.234561 15.345679) (xy 15.567891 13.456789) (xy 13.876543 10.987653)"
+        " (xy 11.123457 13.765431))))\n";
     static const struct {
         CpViewArea area;
-        const char *text;
+        const char *lines[4];
     } cases[] = {
-        {{4000, 4000, 4000, 4000}, "; covers of this area: 50 % on F.Cu (4 x 4 cells from the top left, in %:"
-         " 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 0), no copper on In1.Cu, 56.2 % on B.Cu"
-         " (4 x 4 cells from the top left, in %: 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 100)\n"},
-        {{2000, 2000, 4000, 4000}, "; covers of this area: 100 % on F.Cu, 75 % on In1.Cu (4 x 4 cells from"
-         " the top left, in %: 100 100 100 100 / 100 100 100 100 / 100 100 0 0 / 100 100 0 0), 100 % on B.Cu\n"},
-        {{0, 0, 20000, 20000}, "; covers of this area: 8 % on F.Cu (4 x 4 cells"},
-        {{5900, 5900, 1000, 1000}, "; covers of this area: 2 % on F.Cu (4 x 4 cells from the top left, in %:"
-         " 32 0 0 0 / 0 0 0 0 / 0 0 0 0 / 0 0 0 0), no copper on In1.Cu, 2 % on B.Cu"},
-        {{5980, 5980, 1000, 1000}, "; covers of this area: less than 0.1 % on F.Cu (4 x 4 cells from the top"
-         " left, in %: 1 0 0 0 /"},
-        {{5985, 5985, 1000, 1000}, "; covers of this area: less than 0.1 % on F.Cu (4 x 4 cells from the top"
-         " left, in %: <1 0 0 0 /"},
-        {{1999, 3000, 1000, 1000}, "; covers of this area: 99.9 % on F.Cu (4 x 4 cells from the top left, in %:"
-         " 99 100 100 100 / 99 100 100 100 / 99 100 100 100 / 99 100 100 100), 99.9 % on In1.Cu"},
-        {{12000, 12000, 2000, 2000}, "; covers of this area: no copper on F.Cu, no copper on In1.Cu, no copper on B.Cu\n"}
+        {{4000, 4000, 4000, 4000},
+         {"F.Cu: 50 % of this area (4 x 4 cells from the top left, in %:"
+          " 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 0)\n",
+          "In1.Cu: not in this area\n", "In2.Cu: 100 % of this area\n",
+          "B.Cu: 56.2 % of this area (4 x 4 cells from the top left, in %:"
+          " 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 100)\n"}},
+        {{2000, 2000, 4000, 4000},
+         {"F.Cu: 100 % of this area\n",
+          "In1.Cu: 75 % of this area (4 x 4 cells from the top left, in %:"
+          " 100 100 100 100 / 100 100 100 100 / 100 100 0 0 / 100 100 0 0)\n",
+          "In2.Cu: 100 % of this area\n", "B.Cu: 100 % of this area\n"}},
+        {{0, 0, 20000, 20000}, {"F.Cu: 8 % of this area", "In1.Cu: 12 % of this area", NULL, NULL}},
+        {{5900, 5900, 1000, 1000},
+         {"F.Cu: 2 % of this area (4 x 4 cells from the top left, in %:"
+          " 32 0 0 0 / 0 0 0 0 / 0 0 0 0 / 0 0 0 0)\n", NULL, NULL, "B.Cu: 2 % of this area"}},
+        {{5980, 5980, 1000, 1000},
+         {"F.Cu: less than 0.1 % of this area (4 x 4 cells from the top left, in %: 1 0 0 0 /",
+          NULL, NULL, NULL}},
+        {{5998, 5998, 1000, 1000},
+         {"F.Cu: less than 0.1 % of this area (4 x 4 cells from the top left, in %: <1 0 0 0 /",
+          NULL, NULL, NULL}},
+        {{1999, 3000, 1000, 1000},
+         {"F.Cu: 99.9 % of this area (4 x 4 cells from the top left, in %:"
+          " 99 100 100 100 / 99 100 100 100 / 99 100 100 100 / 99 100 100 100)\n",
+          "In1.Cu: 99.9 % of this area", NULL, NULL}},
+        {{12777, 12777, 1111, 1333}, {"F.Cu: not in this area\n", NULL, "In2.Cu: not in this area\n", NULL}},
+        {{7123, 8457, 1217, 1319}, {NULL, NULL, "In2.Cu: 100 % of this area\n", NULL}}
     };
     if (!board("cover", body)) {
         return;
@@ -1063,7 +1080,91 @@ static void test_cover(void)
         const CpViewArea *area = &cases[i].area;
         CpViewRequest one = area_request(area->left, area->top, area->right, area->bottom);
         check(draw(&one), "an area of a zone");
-        expect(cases[i].text);
+        for (size_t k = 0U; k < 4U; ++k) {
+            char line[256];
+            (void)snprintf(line, sizeof line, "\nCopper of zone A on %s",
+                           cases[i].lines[k] != NULL ? cases[i].lines[k] : "");
+            expect(line);
+        }
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole), "the complete board with a zone");
+    expect_not("Copper of zone");
+    /* Each point of the copper counts as work. */
+    const CpViewArea all = {0, 0, 20000000, 20000000};
+    uint64_t work = 5U;
+    check(cp_view_cover(&index_storage, index_storage.zones, 0U, &all, &work) == 80 && work == 8U,
+          "the work of the sum");
+}
+
+/* The text has one line for each of 32 layers. */
+static void test_many_cover_layers(void)
+{
+    char path[CP_PATH_CAP];
+    (void)snprintf(path, sizeof path, "%s/cover-layers.kicad_pcb", directory);
+    FILE *out = fopen(path, "wb");
+    if (out != NULL) {
+        (void)fputs("(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n"
+                    "\t(general (thickness 1.6))\n\t(paper \"A4\")\n\t(layers (0 \"F.Cu\" signal)", out);
+        for (int i = 1; i <= 30; ++i) {
+            (void)fprintf(out, " (%d \"In%d.Cu\" signal)", 2 + (2 * i), i);
+        }
+        (void)fputs(" (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n\t(setup (pad_to_mask_clearance 0))\n"
+                    "\t(zone (net \"A\") (layers \"*.Cu\") (uuid \"37000000-0000-4000-8000-000000000001\")"
+                    " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
+                    " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+                    " (polygon (pts (xy 2 2) (xy 18 2) (xy 18 18) (xy 2 18)))", out);
+        for (int i = 0; i < 32; ++i) {
+            char name[16];
+            (void)snprintf(name, sizeof name, "In%d.Cu", i);
+            (void)fprintf(out, "\n\t\t(filled_polygon (layer \"%s\") (pts (xy 2 2) (xy 18 2) (xy 2 18)))",
+                          i == 0 ? "F.Cu" : i == 31 ? "B.Cu" : name);
+        }
+        (void)fputs(")\n", out);
+    }
+    if (!open_board(out, path)) {
+        return;
+    }
+    CpViewRequest area = area_request(2000, 2000, 16000, 16000);
+    check(draw(&area), "a zone on 32 layers");
+    for (int i = 0; i < 32; ++i) {
+        char line[160];
+        char name[16];
+        (void)snprintf(name, sizeof name, "In%d.Cu", i);
+        (void)snprintf(line, sizeof line, "\nCopper of zone A on %s: 50 %% of this area (4 x 4 cells from the top left,"
+                       " in %%: 100 100 100 50 / 100 100 50 0 / 100 50 0 0 / 50 0 0 0)\n",
+                       i == 0 ? "F.Cu" : i == 31 ? "B.Cu" : name);
+        expect(line);
+    }
+}
+
+/* KiCad opens a board with a polygon without points. It has no place, so the box
+ * of the outline does not count it. */
+static void test_empty_outline(void)
+{
+#define EMPTY_EDGE \
+    "\t(gr_poly (pts) (stroke (width 0.1) (type default)) (fill no) (layer \"Edge.Cuts\")" \
+    " (uuid \"38000000-0000-4000-8000-000000000001\"))\n"
+    static const char alone[] =
+        EMPTY_EDGE TRACK("(start 1 5) (end 9 5)", "F.Cu", "A", "38000000-0000-4000-8000-000000000002");
+    static const char beside[] =
+        EMPTY_EDGE TRACK("(start 1 5) (end 9 5)", "F.Cu", "A", "38000000-0000-4000-8000-000000000002")
+        "\t(gr_line (start 0 0) (end 20 0) (stroke (width 0.100001) (type default)) (layer \"Edge.Cuts\")"
+        " (uuid \"38000000-0000-4000-8000-000000000003\"))\n";
+#undef EMPTY_EDGE
+    CpViewRequest area = area_request(4000, 4000, 2000, 2000);
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    if (board("empty-outline", alone)) {
+        check(draw(&area), "an area of a board with an empty outline");
+        expect("The board has no outline on Edge.Cuts.\n");
+        check(draw(&whole), "a board with an empty outline");
+        expect("Board outline: shape without a form\n");
+    }
+    if (board("half-outline", beside)) {
+        check(draw(&area), "an empty shape beside a line");
+        expect("Board outline: not in this area. Box around the outline: (0, 0) to (20, 0)\n");
+        check(draw(&whole), "the complete board with an empty shape");
+        expect("Board outline: shape without a form; line (0, 0) to (20, 0)\n");
     }
 }
 
@@ -1090,7 +1191,7 @@ static void test_near_text(void)
     }
     CpViewRequest area = area_request(8000, 3000, 4000, 4000);
     check(draw(&area), "an area without the outline");
-    expect("Board outline: not in this area. Box of the outline: (0, 0) to (20, 20)\n");
+    expect("Board outline: not in this area. Box around the outline: (0, 0) to (20, 20)\n");
     expect("Names on the picture: 3 parts, 0 pins, ");
     expect("Part U2: bottom, at (10, 5)");
     expect("Part H3: top, at (10, 6)");
@@ -1111,11 +1212,11 @@ static void test_near_text(void)
     CpViewRequest corner = area_request(16000, 16000, 6000, 6000);
     check(draw(&corner), "a corner of the board");
     expect("Board outline: line (20, 0) to (20, 20); line (20, 20) to (0, 20);"
-           " other pieces are not in this area. Box of the outline: (0, 0) to (20, 20)\n");
+           " other pieces are not in this area. Box around the outline: (0, 0) to (20, 20)\n");
     CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
     check(draw(&whole), "the complete outline");
     expect("; line (0, 20) to (0, 0)\n");
-    expect_not("Box of the outline");
+    expect_not("Box around the outline");
 }
 
 /* An outline with many corners has its box. */
@@ -1590,6 +1691,8 @@ int main(int argc, char **argv)
     test_other_layer();
     test_pad_stack();
     test_cover();
+    test_many_cover_layers();
+    test_empty_outline();
     test_near_text();
     test_many_corners();
     test_round_forms();

@@ -91,7 +91,7 @@ foreach(fact
     "Track ~{OUT} B.Cu width 0.4: (122, 114) to (126, 114)\n"
     "Track VIN F.Cu width 0.4: (106.5, 110) to (106, 122)\n"
     "Via ~{OUT} at (118, 110) size 1 hole 0.5 F.Cu to B.Cu\n"
-    "Zone GND on B.Cu; filled; outline rectangle (107, 117) to (136, 128); covers of this area: 22.1 % on B.Cu\n"
+    "Zone GND on B.Cu; filled; outline rectangle (107, 117) to (136, 128)\n"
     "Zone GND on F.Cu; no filled copper on F.Cu, so the picture has its outline; outline rectangle (112, 117) to (136, 128)\n")
   cp_view_has("${fact}" "board")
 endforeach()
@@ -133,6 +133,9 @@ cp_view_has("Board area: x 104 to 116 mm, y 107 to 113 mm." "area")
 cp_view_has("In the area: 1 part, 2 pins, 2 tracks, 0 vias, 0 zones, 0 copper shapes." "area")
 cp_view_has("Net VIN: 1 pin, 1 track, 0 vias, 0 zones on the picture; 3 other pins." "area")
 cp_view_has_not("Part U1" "area")
+cp_view("${board}" --area "105,115,10,10")
+cp_view_page()
+cp_view_has("Copper of zone GND on B.Cu: 64 % of this area (4 x 4 cells from the top left, in %: 4 20 20 20 / 20 100 100 100 / 20 100 100 100 / 20 100 100 100)\n" "cells")
 
 # A finding: its objects by UUID, with its message.
 cp_picture(finding 1024 1014 "fnv1a64:1a4779feb1a2cf58" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
