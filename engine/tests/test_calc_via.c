@@ -189,6 +189,15 @@ static void test_refusals(void)
     check_path((CpViaPath){1600000, 100000, 10000000, 98000}, outside,
                "via distance divided by the sum of the radii");
     check_path((CpViaPath){10000001, 600000, 0, 0}, outside, "dimension of the via");
+    check_path((CpViaPath){10000001, 600000, 1200000, 600000}, outside,
+               "dimension of the via");
+    check_path((CpViaPath){10000, 9999, 20000, 10000}, outside,
+               "dimension of the via");
+    check_path((CpViaPath){9999, 10000, 0, 0}, outside, "dimension of the via");
+    check_hole((CpViaHole){10000001, 2100000, 4000000, 4.3}, outside,
+               "dimension of the via");
+    check_hole((CpViaHole){100000, 99999, 150000, 4.3}, outside,
+               "dimension of the via");
     check_hole((CpViaHole){0, 700000, 1300000, 4.3}, missing, "via length");
     check_hole((CpViaHole){1600000, 0, 1300000, 4.3}, missing, "pad diameter");
     check_hole((CpViaHole){1600000, 700000, 0, 4.3}, missing,

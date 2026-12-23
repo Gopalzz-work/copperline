@@ -2,6 +2,7 @@
  * solution, the effect of each input and the refusals. */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "../src/calc.h"
 #include "../src/calc_field.h"
 #include "../src/calc_field_grid.h"
@@ -146,6 +147,11 @@ static void test_independent(void)
     line = without_frequency(trace);
     check((bool)(holds(&line.impedance, 55.213) && holds(&line.common, 40.873)),
           "gap of a pair full of solder mask");
+    trace.pair_gap_nm = 150000;
+    trace.coat.laminate_nm = 40000;
+    line = without_frequency(trace);
+    check((bool)(holds(&line.impedance, 82.37) && holds(&line.common, 36.81)),
+          "pair with solder mask and an open gap");
     trace = outer_trace();
     trace.width_lower_nm = 200000;
     trace.width_upper_nm = 200000;
@@ -206,6 +212,26 @@ static void test_same_section(void)
     check((bool)(fabs(other.impedance.value - 2.0 * whole.impedance.value) <= 0.1
                  && fabs(2.0 * other.common.value - whole.impedance.value) <= 0.05),
           "two traces that are far apart");
+}
+
+/* The content of the work memory before a calculation has no effect. Each byte
+ * 0xFF gives a NaN in each number. */
+static void test_used_memory(void)
+{
+    const CpFieldTrace traces[] = {outer_trace(), inner_trace()};
+    CpFieldLine lines[2];
+    for (size_t i = 0U; i < sizeof traces / sizeof traces[0]; ++i) {
+        memset(&work, 0, sizeof work);
+        check(cp_field_line(&traces[i], &work, &lines[0]), "empty memory");
+        memset(&work, 0xFF, sizeof work);
+        check((bool)(cp_field_line(&traces[i], &work, &lines[1])
+                     && same(&lines[1].impedance, &lines[0].impedance, 1e-12)
+                     && same(&lines[1].delay, &lines[0].delay, 1e-12)
+                     && fabs(lines[1].impedance.high - lines[0].impedance.high)
+                            <= 1e-9
+                     && fabs(lines[1].impedance.low - lines[0].impedance.low)
+                            <= 1e-9), "used memory");
+    }
 }
 
 /* The largest number of layers, in equal parts of one layer. */
@@ -505,6 +531,7 @@ int main(void)
     test_exact_layers();
     test_independent();
     test_same_section();
+    test_used_memory();
     test_many_layers();
     test_directions();
     test_each_layer();

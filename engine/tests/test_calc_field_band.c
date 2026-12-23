@@ -2,6 +2,7 @@
  * the dispersion and the band in which the model is valid. */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "../src/calc.h"
 #include "../src/calc_field.h"
 
@@ -59,6 +60,11 @@ static void test_frequency_range(void)
 {
     CpFieldTrace trace = outer_trace();
     CpFieldLine line;
+    /* The range is true only with these vias, so the model must name them. */
+    const char *error = without_frequency(trace).impedance.model->error;
+    check((bool)(strstr(error, "ground copper on the same layer at 3 heights") != NULL
+                 && strstr(error, "at 3 plane distances") != NULL),
+          "the model gives the distances of the vias");
     trace.lower[0].permittivity = 1.0;
     const CpFieldLine air = without_frequency(trace);
     trace.frequency_low_hz = 1e8;
@@ -235,7 +241,11 @@ static void test_bands(void)
     trace.width_lower_nm = 20000;
     trace.width_upper_nm = 17500;
     check(fabs(without_frequency(trace).band_low_hz - 4.0 * third) <= 0.004 * third,
-          "the width sets the lowest frequency");
+          "the width of the upper face sets the lowest frequency");
+    trace.width_lower_nm = 17500;
+    trace.width_upper_nm = 20000;
+    check(fabs(without_frequency(trace).band_low_hz - 4.0 * third) <= 0.004 * third,
+          "the width of the lower face sets the lowest frequency");
     trace = inner_trace();
     test_band(trace);
     const double size = 2.0 * 120e-6 + 150e-6 + 2.0 * 200e-6 + 400e-6 + 17e-6;

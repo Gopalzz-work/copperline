@@ -70,18 +70,18 @@ The size of the cross section is the sum of these lengths, in wavelengths of the
 | Skin depth at the lowest frequency | A third of the smallest side of the trace or less |
 | Size of the cross section | 0.1 wavelengths or less |
 
-For example, an outer trace is 0.39 mm wide, 35 µm thick and 0.2 mm above its plane, with a permittivity of 4.3. The calculation is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate.
+For example, an outer trace is 0.39 mm wide, 35 µm thick and 0.2 mm above its plane, with a permittivity of 4.3. The calculation is valid from 32 MHz to 17.5 GHz. `band_low_hz` and `band_high_hz` give this band. If the input has no frequency, `band_low_hz` is an estimate. It is not more than 1 % too low, but it can be too high.
 
 The error range does not include the tolerances of the board, losses, rough copper or the glass in the laminate. The fabricator controls the width, the thickness and the permittivity, so ask for a controlled impedance if the limit is tight. The model has solid planes. An edge, a slot or a split near the trace makes the result incorrect.
 
 The model connects all ground copper. The real board needs vias for this:
 
 - **Ground copper on the layer of the trace:** put vias to the plane along its edge, not farther than 3 heights of the trace from the edge.
-- **Two planes with different dielectrics between them:** connect the planes with vias on both sides, not farther from the trace than 3 times the distance between the planes.
+- **Two planes with different dielectrics between them:** connect the planes with vias on both sides, not farther from the trace than 3 times the distance between the planes. If the gap of a pair is more than 8 times that distance, also put vias between its traces.
 
 Without these vias the impedance at a high frequency is incorrect, and the error range does not include it. For example, the impedance of a trace with ground copper changes by 5 % at 10 GHz if the vias are 5 mm away, and by much more at 7 mm.
 
-Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance can jump by 1.5 % at that gap.
+Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance has a step at that gap: usually 2 % to 4 %, and more for thick copper. The error range does not include this step.
 
 ## Width for an impedance
 
@@ -150,7 +150,7 @@ We wrote separate programs for these comparisons. They are not in the repository
 | Eddy currents in the copper of an outer trace, 33 MHz to 5 GHz | The skin effect adds 2.88 % to 0.18 % to the impedance. The model gives 3.18 % to 0.26 %. |
 | Eddy currents at 300 MHz: a pair and ground copper with a gap of 60 µm, and an inner trace | The skin effect adds 3.03 %, 3.01 % and 2.54 %. The model gives 3.05 %, 3.05 % and 2.59 %. |
 | Full field up to a size of 0.1 wavelengths: a search for the largest dispersion of outer traces, traces with solder mask, pairs, and inner traces between connected planes. The traces are flat. | The impedance changes by 0.97 × size^1.5 or less, and the delay by 0.55 × size^1.5 or less. The model permits 1.00 × size^1.5. |
-| Full field with ground copper on the layer of an outer trace | The impedance changes by 0.56 × size^1.5 or less with vias at 1 and 3 heights from the edge. At 6 heights it changes by as much as 0.91 × size^1.5. |
+| Full field with ground copper on the layer of an outer trace | With vias at 1 and 3 heights from the edge, the impedance changes by 0.71 × size^1.5 or less. At 6 heights it can change by more than the model permits. The largest change was 15 %. |
 | Eddy currents in a plane of 15 to 70 µm, 100 kHz to 1 GHz | The return current is in the range of the model. |
 | Field of a via in cylinder coordinates, 1 to 20 planes | The capacitance is in the range of the model. |
 | 720 random cross sections | All have a result. The largest grid error is ± 0.9 %. |

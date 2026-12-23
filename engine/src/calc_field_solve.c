@@ -97,6 +97,7 @@ static void clear_system(const Problem *problem, CpFieldWork *work)
             work->north[node] = 0.0;
             work->corner[node] = 0.0;
             work->residual[node] = 0.0;
+            work->direction[node] = 0.0;
         }
     }
 }
