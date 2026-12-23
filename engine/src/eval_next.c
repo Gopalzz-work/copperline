@@ -32,21 +32,23 @@ static bool is_link(const CpEval *e, const char *id)
     return false;
 }
 
-/* The item of a value that the proposal removes is in this file. */
-static bool is_removed_from(const CpEval *e, size_t link, const char *file)
+/* This link keeps a part or a sheet that the proposal removes, and the item is
+ * a wire in the same sheet file, or a removed file of the sheet. */
+static bool needs_item(const CpEval *e, size_t link, const CpMergeItem *item)
 {
     for (size_t i = 0U; i < e->items.count; ++i) {
-        const CpMergeItem *item = &e->items.items[i];
-        if (cp_text_is(item->id, e->links[link].id)) {
-            return (bool)(cp_text_is(item->file, file)
-                          && cp_eval_removes_value(e, link));
+        const CpMergeItem *removed = &e->items.items[i];
+        if (cp_text_is(removed->id, e->links[link].id)) {
+            return (bool)(cp_eval_removes_value(e, link)
+                && (cp_text_is(item->object, "file")
+                    ? removed->class_of == CP_MERGE_SHEET
+                    : item->class_of == CP_MERGE_WIRING
+                        && cp_text_is(item->file, removed->file)));
         }
     }
     return false;
 }
 
-/* To keep a part or a sheet that the proposal removes, also keep the wires in
- * its sheet file, and the removed files. */
 static bool belongs_to_removal(const CpEval *e, const CpMergeItem *item)
 {
     if (item->source != CP_MERGE_PROPOSED || item->proposed[0] != '\0'
@@ -54,13 +56,31 @@ static bool belongs_to_removal(const CpEval *e, const CpMergeItem *item)
         return false;
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
-        if (cp_text_is(item->object, "file")
-            ? cp_eval_removes_value(e, i)
-            : is_removed_from(e, i, item->file)) {
+        if (needs_item(e, i, item)) {
             return true;
         }
     }
     return false;
+}
+
+/* The units of one part need the same decision about a text. */
+static const char *option_for(const CpEval *e, const char *id)
+{
+    const CpMergeItem *item = NULL;
+    for (size_t i = 0U; i < e->items.count && item == NULL; ++i) {
+        item = cp_text_is(e->items.items[i].id, id) ? &e->items.items[i] : NULL;
+    }
+    for (size_t i = 0U; item != NULL && i < e->items.count; ++i) {
+        const CpMergeItem *other = &e->items.items[i];
+        if (other->decision == CP_MERGE_TAKE && item->attribute[0] != '\0'
+            && item->reference[0] != '\0'
+            && cp_text_is(other->reference, item->reference)
+            && cp_text_is(other->attribute, item->attribute)
+            && cp_text_is(other->file, item->file)) {
+            return "--take";
+        }
+    }
+    return "--keep";
 }
 
 /* The same command with a decision for each open item. To keep the work of the
@@ -76,12 +96,14 @@ static void add_decisions(CpText *t, const CpEval *e)
         if ((cp_merge_needs_decision(&e->items.items[i])
              && e->items.items[i].decision == CP_MERGE_UNDECIDED)
             || belongs_to_removal(e, &e->items.items[i])) {
-            cp_command_option(t, "--keep", e->items.items[i].id);
+            cp_command_option(t, option_for(e, e->items.items[i].id),
+                              e->items.items[i].id);
         }
     }
     for (size_t i = 0U; i < e->link_count; ++i) {
         if (!e->links[i].kept && !cp_eval_is_repeated(e, i)) {
-            cp_command_option(t, "--keep", e->links[i].id);
+            cp_command_option(t, option_for(e, e->links[i].id),
+                              e->links[i].id);
         }
     }
     for (size_t i = 0U; i < e->classes.count; ++i) {

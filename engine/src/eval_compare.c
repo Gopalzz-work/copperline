@@ -226,6 +226,11 @@ static bool list_links(CpEval *e)
     }
     for (size_t i = 0U; i < e->human.stored; ++i) {
         const CpDifference *d = &e->human.items[i];
+        if (cp_eval_has_two_decisions(e, d)) {
+            return cp_eval_refuse(e, CP_STATUS_INPUT, "invalid_decision",
+                "The units of one part have different decisions, and then they would have different texts.",
+                "Give the same decision for each unit of the part.");
+        }
         if (d->level == CP_LEVEL_BLOCKING && !cp_eval_is_shown(e, d)
             && !link_change(e, i)) {
             return false;

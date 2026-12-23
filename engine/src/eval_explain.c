@@ -313,41 +313,152 @@ static bool has_same(const CpEval *e, const CpComparison *list,
     return (bool)(find_same(e, list, item) != NULL);
 }
 
-static bool has_field(const CpSnapshot *s, const CpSnapComponent *part,
-                      const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+/* The file of the sheet that has the object with this path, or NULL. */
+static const char *file_of(const CpSnapshot *s, const char *path)
 {
-    for (size_t i = 0U; i < part->fields.count; ++i) {
-        const CpSnapField *field = &s->fields[part->fields.start + i];
-        if (cp_text_is(cp_snap_text(s, field->name), name)) {
-            return cp_text_is(cp_snap_text(s, field->value), value);
+    const size_t end = tail_start(path);
+    for (size_t i = 0U; i < s->sheet_count; ++i) {
+        const char *sheet = cp_snap_text(s, s->sheets[i].path);
+        if (is_below(path, sheet) && length_of(sheet) == end) {
+            return cp_snap_text(s, s->sheets[i].file);
+        }
+    }
+    return NULL;
+}
+
+/* True when both paths are places of one symbol. A sheet file can be in a
+ * project more than one time. */
+static bool same_symbol(const CpSnapshot *left_side, const char *left,
+                        const CpSnapshot *right_side, const char *right)
+{
+    if (!cp_text_is(&left[tail_start(left)], &right[tail_start(right)])) {
+        return false;
+    }
+    const char *left_file = file_of(left_side, left);
+    const char *right_file = file_of(right_side, right);
+    return (bool)(left_file != NULL && right_file != NULL
+                  && cp_text_is(left_file, right_file));
+}
+
+static bool has_symbol(const CpSnapshot *s, const CpSnapComponent *part,
+                       const CpSnapshot *other, const char *path)
+{
+    for (size_t i = 0U; i < part->units.count; ++i) {
+        if (same_symbol(s, cp_snap_text(s, s->units[part->units.start + i].path),
+                        other, path)) {
+            return true;
         }
     }
     return false;
 }
 
-/* A new part can use a variable in each of its texts. */
-static bool same_new_part(const CpEval *e, const char *path)
+/* A part of the current project from the symbol with this path in the merged
+ * one, or NULL. */
+static const CpSnapComponent *find_symbol(const CpEval *e, const char *path)
 {
-    const CpSnapshot *left = snapshot_of(e, (size_t)CP_REV_PROPOSED);
-    const CpSnapshot *right = snapshot_of(e, (size_t)CP_REV_MERGED);
-    const CpSnapComponent *wanted = find_part(left, path);
-    const CpSnapComponent *part = find_part(right, path);
-    if (wanted == NULL || part == NULL
-        || wanted->fields.count != part->fields.count
-        || !cp_text_is(cp_snap_text(left, wanted->value),
-                       cp_snap_text(right, part->value))
-        || !cp_text_is(cp_snap_text(left, wanted->footprint),
-                       cp_snap_text(right, part->footprint))) {
-        return false;
+    const CpSnapshot *s = snapshot_of(e, (size_t)CP_REV_CURRENT);
+    const CpSnapshot *merged = snapshot_of(e, (size_t)CP_REV_MERGED);
+    for (size_t i = 0U; i < s->component_count; ++i) {
+        if (has_symbol(s, &s->components[i], merged, path)) {
+            return &s->components[i];
+        }
     }
-    for (size_t i = 0U; i < wanted->fields.count; ++i) {
-        const CpSnapField *field = &left->fields[wanted->fields.start + i];
-        if (!has_field(right, part, cp_snap_text(left, field->name),
-                       cp_snap_text(left, field->value))) {
+    return NULL;
+}
+
+/* The value of a field of a part, or NULL. */
+static const char *field_of(const CpSnapshot *s, const CpSnapComponent *part, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *name)
+{
+    for (size_t i = 0U; part != NULL && i < part->fields.count; ++i) {
+        const CpSnapField *field = &s->fields[part->fields.start + i];
+        if (cp_text_is(cp_snap_text(s, field->name), name)) {
+            return cp_snap_text(s, field->value);
+        }
+    }
+    return NULL;
+}
+
+static bool same_text(const char *left, const char *right)
+{
+    return (bool)(left == NULL || right == NULL ? left == right
+                                                : cp_text_is(left, right));
+}
+
+/* A new part, and the same symbol at another place of the current project. */
+typedef struct {
+    const CpSnapshot *sides[3];
+    const CpSnapComponent *parts[3];
+} NewPart;
+
+/* The text of the result is that of the proposal, or that of the symbol, which
+ * the person can have changed. */
+static bool good_text(const NewPart *part, const char *const texts[3])
+{
+    return (bool)(same_text(texts[1], texts[0])
+                  || (part->parts[2] != NULL && same_text(texts[1], texts[2])));
+}
+
+static bool good_fields(const NewPart *part, size_t from)
+{
+    const CpSnapshot *s = part->sides[from];
+    const CpSnapRange *fields = &part->parts[from]->fields;
+    for (size_t i = 0U; i < fields->count; ++i) {
+        const char *name = cp_snap_text(s, s->fields[fields->start + i].name);
+        const char *texts[3];
+        for (size_t k = 0U; k < 3U; ++k) {
+            texts[k] = field_of(part->sides[k], part->parts[k], name);
+        }
+        if (!good_text(part, texts)) {
             return false;
         }
     }
     return true;
+}
+
+/* A new part can use a variable in each of its texts. */
+static bool same_new_part(const CpEval *e, const char *path)
+{
+    const NewPart part = {
+        {snapshot_of(e, (size_t)CP_REV_PROPOSED),
+         snapshot_of(e, (size_t)CP_REV_MERGED),
+         snapshot_of(e, (size_t)CP_REV_CURRENT)},
+        {find_part(snapshot_of(e, (size_t)CP_REV_PROPOSED), path),
+         find_part(snapshot_of(e, (size_t)CP_REV_MERGED), path),
+         find_symbol(e, path)}};
+    const char *values[3];
+    const char *footprints[3];
+    if (part.parts[0] == NULL || part.parts[1] == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < 3U; ++i) {
+        const CpSnapComponent *item = part.parts[i];
+        values[i] = item == NULL ? NULL
+            : cp_snap_text(part.sides[i], item->value);
+        footprints[i] = item == NULL ? NULL
+            : cp_snap_text(part.sides[i], item->footprint);
+    }
+    return (bool)(good_text(&part, values) && good_text(&part, footprints)
+                  && good_fields(&part, 0U) && good_fields(&part, 1U));
+}
+
+/* The person added a place of a sheet, and the proposal changed a symbol of
+ * this sheet. */
+static bool has_symbol_change(const CpEval *e, const CpDifference *item)
+{
+    const CpSnapshot *left = snapshot_of(e, (size_t)CP_REV_PROPOSED);
+    const CpSnapshot *right = snapshot_of(e, (size_t)CP_REV_MERGED);
+    for (size_t i = 0U; i < e->requested.stored && item->path[0] != '\0';
+         ++i) {
+        const CpDifference *other = &e->requested.items[i];
+        if (other->kind == item->kind && other->path[0] != '\0'
+            && cp_text_is(other->actual, item->actual)
+            && cp_text_is(detail_of(other), detail_of(item))
+            && same_symbol(left, other->path, right, item->path)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* The result has this change of the proposal. Equal statements can give
@@ -357,7 +468,7 @@ static bool has_equal(const CpEval *e, const CpDifference *item)
 {
     const CpDifference *same = find_same(e, &e->requested, item);
     if (same == NULL) {
-        return false;
+        return has_symbol_change(e, item);
     }
     if (item->kind == CP_DIFF_COMPONENT_EXTRA) {
         return same_new_part(e, item->path);
@@ -562,6 +673,27 @@ static bool is_replacement(const CpMergeItem *item, const Place *place)
                   && explains(item, place));
 }
 
+static bool is_new(const CpMergeItem *item)
+{
+    return (bool)(item->attribute[0] == '\0' && item->baseline[0] == '\0');
+}
+
+/* A unit that the proposal adds or removes has no text to compare. */
+bool cp_eval_has_two_decisions(const CpEval *e, const CpDifference *d)
+{
+    bool found[] = {false, false, false};
+    if (e == NULL || d == NULL || !can_use_settings(d)) {
+        return false;
+    }
+    const Place place = place_of(e, d);
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        found[item->decision] = (bool)(found[item->decision]
+            || (item->attribute[0] != '\0' && is_replacement(item, &place)));
+    }
+    return (bool)(found[CP_MERGE_KEEP] && found[CP_MERGE_TAKE]);
+}
+
 /* KiCad reads the texts of a part from its first unit only. After a decision
  * about one unit, the others need one too. */
 static bool is_partly_decided(const CpEval *e, const Place *place)
@@ -576,6 +708,19 @@ static bool is_partly_decided(const CpEval *e, const Place *place)
     return false;
 }
 
+/* An open item for a unit that the current project has. */
+static bool has_old_unit(const CpEval *e, const Place *place)
+{
+    for (size_t i = 0U; i < e->items.count; ++i) {
+        const CpMergeItem *item = &e->items.items[i];
+        if (item->decision == CP_MERGE_UNDECIDED && !is_new(item)
+            && is_replacement(item, place)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
                                             const CpDifference *d, size_t from)
 {
@@ -583,13 +728,16 @@ const CpMergeItem *cp_eval_find_replacement(const CpEval *e,
         return NULL;
     }
     const Place place = place_of(e, d);
-    if (!is_replaced(e, d) && !is_partly_decided(e, &place)) {
+    const bool replaced = is_replaced(e, d);
+    if (!replaced && !is_partly_decided(e, &place)) {
         return NULL;
     }
+    /* A new unit needs a decision only if it is the reason. */
+    const bool with_new = (bool)(replaced && !has_old_unit(e, &place));
     for (size_t i = from; i < e->items.count; ++i) {
         const CpMergeItem *item = &e->items.items[i];
         if (item->decision == CP_MERGE_UNDECIDED
-            && is_replacement(item, &place)) {
+            && (with_new || !is_new(item)) && is_replacement(item, &place)) {
             return item;
         }
     }

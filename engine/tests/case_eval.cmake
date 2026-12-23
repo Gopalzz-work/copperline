@@ -1143,16 +1143,23 @@ foreach(kind IN ITEMS value field none)
   endif()
 endforeach()
 
-# The proposal removes a part with a value from the settings, and also a wire.
-# The next command keeps both.
+# The proposal removes a part with a value from the settings, and also a wire
+# and another part. The next command keeps the first part and the wire.
 start()
 file(APPEND "${project}/dual-follower.kicad_pro" "\n")
 foreach(directory IN ITEMS before project)
+  add_part(${directory} 3)
+  file(READ "${base}/${directory}/dual-follower.kicad_sch" text)
+  string(REPLACE "\"R5\"" "\"R6\"" text "${text}")
+  cp_write_text("${base}/${directory}/dual-follower.kicad_sch" "${text}")
   add_part(${directory} 1)
 endforeach()
 answer_of(merged)
-answer_part(baseline 1)
-answer_part(current 1)
+foreach(side IN ITEMS baseline current)
+  answer_part(${side} 3)
+  answer_of(${side} "\"R5\"" "\"R6\"")
+  answer_part(${side} 1)
+endforeach()
 answer_of(current "<value>1k</value>" "<value>33k</value>")
 answer_of(proposed)
 file(READ "${base}/new/dual-follower.kicad_sch" text)
@@ -1174,7 +1181,87 @@ string(REGEX REPLACE "^.* --scope all " "" keeps "${next}")
 string(REPLACE " " ";" keeps "${keeps}")
 answer_part(merged 1)
 answer_of(merged "<value>1k</value>" "<value>33k</value>")
-evaluate("removed part, kept" 0 no_change ${from_plan} --scope all ${keeps})
+evaluate("removed part, kept" 0 ready_for_confirmation ${from_plan} --scope all
+  ${keeps})
+cp_json_assert_eq("${out}" "1" "removed part, kept" design_changes count)
+cp_json_assert_eq("${out}" "R6" "removed part, kept" design_changes items 0
+  subject)
+
+# One side adds a second place of a sheet, and the other side changes a value in
+# this sheet. The new part has this value too, but never a third one.
+function(cut text_name from to)
+  set(text "${${text_name}}")
+  string(FIND "${text}" "${from}" at)
+  if(at EQUAL -1)
+    cp_fail("nothing to cut: ${from}")
+  endif()
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(SUBSTRING "${text}" ${at} -1 tail)
+  string(FIND "${tail}" "${to}" at)
+  string(LENGTH "${to}" length)
+  math(EXPR at "${at} + ${length}")
+  string(SUBSTRING "${tail}" ${at} -1 tail)
+  set(${text_name} "${head}${tail}" PARENT_SCOPE)
+endfunction()
+function(one_place directory side)
+  set(name "${base}/${directory}/dual-follower.kicad_sch")
+  file(READ "${name}" text)
+  cut(text "\t(sheet\n" "\n\t)\n")
+  cp_write_text("${name}" "${text}")
+  file(READ "${base}/${directory}/${bias}" text)
+  foreach(part IN ITEMS R302 R301)
+    cut(text "\t\t\t\t(path \"/9d9cc497-5188-5798-98a3-64cb51260943/50f72d94"
+      "\n\t\t\t\t)\n")
+  endforeach()
+  cp_write_text("${base}/${directory}/${bias}" "${text}")
+  answer_of(${side})
+  set(name "${base}/stub/bin/answers/${side}-netlist.xml")
+  file(READ "${name}" text)
+  cut(text "    <sheet number=\"3\"" "    </sheet>\n")
+  foreach(part IN ITEMS R301 R302)
+    cut(text "    <comp ref=\"${part}\">" "    </comp>\n")
+  endforeach()
+  string(REGEX REPLACE "      <node ref=\"R30[12]\"[^\n]*\n" "" text "${text}")
+  cp_write_text("${name}" "${text}")
+  file(READ "${source}/answers/rules.json" text)
+  cut(text ",\n        {\n            \"path\": \"/RIGHT/\"" "\n        }")
+  cp_write_text("${base}/stub/bin/answers/${side}-rules.json" "${text}")
+endfunction()
+function(answer_value side reference value)
+  answer_of(${side} "<comp ref=\"${reference}\">\n      <value>10k</value>"
+    "<comp ref=\"${reference}\">\n      <value>${value}</value>")
+endfunction()
+foreach(place_of IN ITEMS new project)
+  set(label "new place of ${place_of}")
+  start()
+  one_place(before baseline)
+  if(place_of STREQUAL "new")
+    one_place(project current)
+    set_value("${project}/${bias}" 33k)
+    answer_value(current R201 33k)
+    answer_of(proposed)
+  else()
+    one_place(new proposed)
+    propose(33k)
+    answer_value(proposed R201 33k)
+    answer_of(current)
+  endif()
+  answer_of(merged)
+  answer_value(merged R201 33k)
+  file(COPY_FILE "${base}/stub/bin/answers/merged-netlist.xml"
+    "${base}/one.xml")
+  answer_value(merged R301 47k)
+  evaluate("${label}, other value" 3 blocked ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "unexpected_change" "${label}" blocked_by)
+  file(COPY_FILE "${base}/one.xml"
+    "${base}/stub/bin/answers/merged-netlist.xml")
+  answer_value(merged R301 33k)
+  evaluate("${label}" 3 needs_reconciliation ${from_plan} --scope all)
+  cp_json_assert_eq("${out}" "0" "${label}" design_changes not_requested)
+  keep_all(keep)
+  evaluate("${label}, kept" 0 ready_for_confirmation ${from_plan} --scope all
+    ${keep})
+endforeach()
 
 # Each side changes only connections. The proposal removes the first pins of a
 # net, and the net has only a pin that the person put there. It is not clear if
@@ -1294,16 +1381,19 @@ endforeach()
 
 # KiCad reads the value of a part from its first unit, but each unit has the
 # statement. A decision about one unit is not enough. In the second pass, the
-# person also added the unit with the first UUID.
-foreach(added IN ITEMS OFF ON)
+# person also added the unit with the first UUID, and in the third one, the
+# proposal added it.
+foreach(added IN ITEMS none current proposed)
   set(label "value of each unit, added ${added}")
   start()
   file(APPEND "${project}/dual-follower.kicad_pro" "\n")
   answer_of(current)
   answer_of(merged)
   answer_of(proposed "<value>LM358DR</value>" "<value>LM2904DR</value>")
-  if(added)
+  if(added STREQUAL "current")
     without_unit("before;new" "baseline;proposed")
+  elseif(added STREQUAL "proposed")
+    without_unit("before;project" "baseline;current")
   endif()
   file(READ "${base}/new/dual-follower.kicad_sch" text)
   string(REPLACE "\"Value\" \"LM358DR\"" "\"Value\" \"LM2904DR\"" text
@@ -1321,7 +1411,22 @@ foreach(added IN ITEMS OFF ON)
   answer_of(merged "<value>LM2904DR</value>" "<value>LM358B</value>")
   evaluate("${label}, one unit" 3 needs_reconciliation ${from_plan} --scope all
     ${first})
-  evaluate("${label}, each unit" 0 no_change ${from_plan} --scope all ${keep})
+  if(added STREQUAL "proposed")
+    evaluate("${label}, each unit" 0 ready_for_confirmation ${from_plan}
+      --scope all ${keep})
+  else()
+    evaluate("${label}, each unit" 0 no_change ${from_plan} --scope all ${keep})
+  endif()
+  # The units of one part cannot have different decisions.
+  list(GET keep -3 one)
+  list(GET keep -1 other)
+  no_preview("${label}, two decisions" 2 invalid_decision ${from_plan}
+    --scope all --keep "${one}" --take "${other}")
+  answer_of(merged "<value>LM358B</value>" "<value>LM2904DR</value>")
+  evaluate("${label}, one taken" 3 needs_reconciliation ${from_plan} --scope all
+    --take "${one}")
+  cp_json_assert_match("${out}" "--take ${one}.* --take ${other}" "${label}"
+    next)
 endforeach()
 
 # A sheet can be in a directory with a name of a backup. It is a design file.
