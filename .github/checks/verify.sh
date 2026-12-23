@@ -149,9 +149,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -296,9 +297,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
-  schem_cli.c sexpr_walk.c; do
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -336,9 +338,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_reference_review \
   unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic_layout unit_schematic_path \
   installed_schematic installed_schematic_review \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers)
+  installed_schematic_real_numbers installed_schematic_real_detail \
+  unit_relayout installed_relayout installed_relayout_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -377,9 +381,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
-  schem_cli.c sexpr_walk.c; do
+  schem_cli.c sexpr_walk.c \
+  relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

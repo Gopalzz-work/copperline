@@ -42,6 +42,7 @@
 #include "../src/part_import_report.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
+#include "../src/relayout.h"
 #include "../src/requirements.h"
 #include "../src/schem_plan.h"
 #include "../src/schem_run.h"
@@ -80,6 +81,9 @@ static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-cons
 static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpRelayout fuzz_relayout; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpContext fuzz_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_changed[2U * CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -509,6 +513,74 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(unsigned char)error.error.reason[0];
 }
 
+static bool keep_changed(void *context, const char *data, size_t length)
+{
+    size_t *used = context;
+    if (length >= sizeof fuzz_changed - *used) {
+        return false;
+    }
+    (void)memcpy(&fuzz_changed[*used], data, length);
+    *used += length;
+    fuzz_changed[*used] = '\0';
+    return true;
+}
+
+/* The changed root sheet. A child sheet has the input. */
+typedef struct {
+    size_t input;
+    size_t changed;
+} Lengths;
+
+static bool read_changed(void *context, const char *name, char *text,
+                         size_t cap, size_t *length)
+{
+    Lengths *lengths = context;
+    if (strcmp(name, "fuzz.kicad_sch") != 0) {
+        return read_input(&lengths->input, name, text, cap, length);
+    }
+    if (lengths->changed >= cap) {
+        return false;
+    }
+    (void)memcpy(text, fuzz_changed, lengths->changed + 1U);
+    *length = lengths->changed;
+    return true;
+}
+
+/* Each sheet that passes all rules must have the same connections after the
+ * change. A difference stops the process, so the fuzzer keeps the input. */
+static void fuzz_relayout_sheet(size_t len, unsigned *sink)
+{
+    CpRelayout *r = &fuzz_relayout;
+    Lengths lengths = {len, 0U};
+    const CpReadSource before = {read_input, &lengths.input};
+    const CpReadSource after = {read_changed, &lengths};
+    clear_bytes(&r->error, sizeof r->error);
+    r->context = &fuzz_context;
+    (void)strcpy(fuzz_context.project_name, "fuzz");
+    (void)strcpy(r->sheet, "fuzz.kicad_sch");
+    if (!cp_relayout_read(r, &before, &r->before)
+        || !cp_move_map_read(&r->map, fuzz_input, len, r->sheet, &r->error)) {
+        *sink ^= (unsigned)(unsigned char)r->error.error.reason[0];
+        return;
+    }
+    r->blocks.project = &r->project;
+    r->blocks.file = &r->project.files[0];
+    r->blocks.map = &r->map;
+    r->blocks.error = &r->error;
+    if (!cp_blocks_find(&r->blocks) || !cp_blocks_space(&r->blocks)
+        || !cp_blocks_place(&r->blocks) || !cp_blocks_check(&r->blocks)) {
+        *sink ^= (unsigned)(unsigned char)r->error.error.reason[0];
+        return;
+    }
+    if (!cp_relayout_splice(&r->map, fuzz_input, len, keep_changed,
+                            &lengths.changed)
+        || !cp_relayout_read(r, &after, &r->after)
+        || !cp_relayout_compare(r)) {
+        abort();
+    }
+    *sink ^= (unsigned)(r->blocks.block_count & 0xFFU);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -528,7 +600,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"part-import", fuzz_part_import},
         {"schematic-plan", fuzz_schematic_plan},
         {"schematic-manifest", fuzz_schematic_manifest},
-        {"schematic-sheet", fuzz_schematic_sheet}};
+        {"schematic-sheet", fuzz_schematic_sheet},
+        {"relayout-sheet", fuzz_relayout_sheet}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);
