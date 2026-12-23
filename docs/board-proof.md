@@ -98,7 +98,7 @@ KiCad compares the filled areas of two zones only if the rectangles around them 
 
 KiCad uses the track width, via size and drill of a net class only as defaults. They are limits only if a custom rule gives them. The size of a microvia in a net class is a limit without a custom rule.
 
-A net can have two or more net classes. KiCad then uses each value of the class with the highest priority, also if the value of another class is stricter. If a class can hide a stricter value of another one, the rules file `board_limits` has an assertion that finds each object with these two classes. Copperline then reports `class_priority`, so the person can change the priorities. The same is true for two classes with different tuning profiles: KiCad uses only one profile for a net.
+A net can have two or more net classes. KiCad then uses each value of the class with the highest priority, also if the value of another class is stricter. If a class can hide a stricter value of another one, the rules file `board_limits` has an assertion that finds each object with these two classes. Copperline then reports `class_priority`, so the person can change the priorities. The assertion compares two classes at a time, so a net with three classes can get `class_priority` although KiCad uses the strictest value. The same is true for two classes with different tuning profiles: KiCad uses only one profile for a net.
 
 KiCad takes each two nets as a differential pair if their names differ only in `+` and `-`, or in `P` and `N`, at the end or before a last part of only digits and `_`. This includes two supply rails such as `V+` and `V-`. If the gap of their class is below its clearance, KiCad uses the gap as the clearance between them. Copperline accepts this only if a person gave the class its own gap, with another value than that of the class `Default`. The gap of the class `Default` itself is not a decision, because KiCad writes 0.25 mm in each new project. A class that only the schematic names, and the project does not have, gets the two values of the class `Default`. In each other case, an assertion in `board_limits` finds the pairs, and Copperline reports `pair_clearance`.
 
@@ -198,7 +198,8 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | Two objects of the same net, or two objects without a net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
 | Two parts of the filled area of one zone, with a rule that has a condition on `B` | `clearance`, for a rule for `physical_clearance` | Not reported |
 | A narrow part of copper that is shorter than the limit. On our board KiCad found a neck of 0.4 mm x 4 mm with a limit of 3 mm, not of 5 mm | `connection_width` | `unproven` |
-| Two microvias | `hole_to_hole` | Not reported |
+| Two microvias | `hole_to_hole`, `holes_co_located` | Not reported |
+| A footprint with the attribute "Not in schematic" (`board_only`) | `extra_footprint`, `duplicate_footprints` | Not reported |
 | A pad with the property for an edge connector | `copper_edge_clearance` | Not reported |
 | A pad with the property for a heatsink | `pth_inside_courtyard`, `npth_inside_courtyard` | Not reported |
 | A dimension with a rule for `disallow text` or `disallow graphic` | `items_not_allowed` | Not reported |
