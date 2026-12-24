@@ -181,6 +181,9 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/check.c
   engine/src/check_files.c
   engine/src/check_side.c
+  engine/src/check_rules.c
+  engine/src/sheet_pins.c
+  engine/src/net_names.c
   engine/src/kicad_run.c
   engine/src/schem_expect.c
   engine/src/expectation.c

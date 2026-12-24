@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "platform/platform.h"
 #include "project_files.h"
 #include "status.h"
 
@@ -72,6 +73,12 @@ typedef struct {
     size_t unknown;
     /* The digest that confirms a recovery of exactly this state. */
     char digest[CP_SHA256_CAP];
+    /* The directory, which keeps its identity when it gets another name. */
+    CpDirIdentity directory;
+    /* The digest of all that was read for the places. One view without the lock
+     * can have files from different moments. Two views one after the other with
+     * the same digest and the same facts are the state of one moment. */
+    char facts[CP_SHA256_CAP];
 } CpTxView;
 
 /* One finished transaction. state is "damaged" when its journal is not good. */
@@ -80,6 +87,8 @@ typedef struct {
     char state[16];
     char kind[16];
     size_t files;
+    /* As in CpTxView. Zero when the directory cannot be opened. */
+    CpDirIdentity directory;
 } CpTxCheckpoint;
 
 /* List each difference between the two file lists as an entry. The caller sets
@@ -98,17 +107,22 @@ bool cp_tx_apply(const char *project, const char *content,
                  const CpTxPlan *plan, char checkpoint[CP_TX_NAME_CAP],
                  CpError *error);
 
+/* Set the error transaction_busy. The result is false. */
+bool cp_tx_refuse_busy(CpError *error);
 /* True when a transaction is open. */
 bool cp_tx_is_pending(const char *project);
 /* False with an error when a transaction is open, or when the directory for the
  * transactions cannot be read. */
 bool cp_tx_is_settled(const char *project, CpError *error);
-/* List the finished transactions by number. This writes nothing. */
+/* List the finished transactions by number. This writes nothing and takes no
+ * lock. When another process renames a transaction during the read, this reads
+ * again, and it stops with an error after a fixed number of reads. */
 bool cp_tx_checkpoints(const char *project,
                        CpTxCheckpoint list[CP_TX_MAX_CHECKPOINTS],
                        size_t *count, CpError *error);
 /* Read a transaction and find the place of each file. name is NULL or
- * "pending" for the open transaction. This writes nothing. */
+ * "pending" for the open transaction. This writes nothing and takes no lock. It
+ * reads again as cp_tx_checkpoints does. An error leaves view empty. */
 bool cp_tx_view(const char *project, const char *name, CpTxView *view,
                 CpError *error);
 /* A work before the first file moves. The recovery has the lock, its digest is
@@ -136,6 +150,12 @@ bool cp_tx_recover(const char *project, const char *name, const char *digest,
  * ends at the stop. */
 void cp_tx_test_faults(unsigned stop, unsigned fail);
 unsigned cp_tx_test_steps(void);
+/* Call names at each moment of a read at which another process can rename the
+ * transaction, and files between two reads for the place of one file. NULL is no
+ * hook. Without the hook names, the command line waits at the
+ * moment with the number COPPERLINE_TEST_TX_LOOK. It makes the file
+ * COPPERLINE_TEST_TX_GO, and goes on when "pending" appears or goes away. */
+void cp_tx_test_look(void (*names)(void), void (*files)(void));
 #endif
 
 #endif
