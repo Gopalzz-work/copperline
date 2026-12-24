@@ -459,8 +459,7 @@ static void test_long_name(void)
             size_t at = shift;
             name[0] = 'A';
             while (at < 600U) {
-                name[at] = (char)0xC3;
-                name[at + 1U] = (char)0xA4;
+                memcpy(&name[at], "\xC3\xA4", 2U);
                 at += 2U;
             }
             (void)snprintf(&name[at], sizeof name - at, "%s", ends[i]);
