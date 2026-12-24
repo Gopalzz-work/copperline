@@ -18,6 +18,8 @@ if(NOT DEFINED cli)
 endif()
 set(copy "${amp}-kicad-${new_version}")
 set(tools "new;old")
+# KICAD_CLI selects one of two installations with the same version.
+set(selected "")
 set(stop "")
 
 # A KiCad with answers for its own version.
@@ -61,7 +63,7 @@ function(run label status)
   string(REPLACE ";" "\\;" path_env "PATH=${paths}")
   cp_run("${base}/work" out err result "${CMAKE_COMMAND}" -E env
     "${path_env}" "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp"
-    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=" "KICAD_SHARE="
+    "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=${selected}" "KICAD_SHARE="
     "COPPERLINE_KICAD_TIMEOUT_MS=" "COPPERLINE_TEST_UPGRADE_STOP=${stop}"
     "${cli}" upgrade ${ARGN})
   cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")

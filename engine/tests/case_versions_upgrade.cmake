@@ -9,6 +9,9 @@ set(old_commit e432beac2668303194ba2040274f9e5efe773fc0)
 set(new_version 10.0.9)
 set(new_commit dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3)
 include("${SCRIPTS}/upgrade_helpers.cmake" NO_POLICY_SCOPE)
+# Windows gives each program its own value of ProgramFiles, so the KiCad of the
+# host can be in the list, with the version and the commit of the new stub.
+set(selected "${base}/new/bin/kicad-cli${EXE_SUFFIX}")
 set(name dual-follower)
 
 # The project has the board of the proof fixture and one custom rule.
