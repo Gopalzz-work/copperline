@@ -4,10 +4,12 @@
 #include "board_batch_cli.h"
 #include "board_proof_run.h"
 #include "board_request.h"
+#include "bom.h"
 #include "check.h"
 #include "circuit_inspect.h"
 #include "drawings.h"
 #include "eval.h"
+#include "handoff.h"
 #include "inspect.h"
 #include "native.h"
 #include "obligation_check.h"
@@ -125,6 +127,10 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
+    /* generate bom. */
+    CpBom bom;
+    /* generate handoff and check handoff. */
+    CpHandoff handoff;
     /* check board. */
     CpProofRun proof;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
