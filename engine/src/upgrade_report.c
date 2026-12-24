@@ -168,6 +168,45 @@ static void add_count(CpText *out, const char *before, size_t count)
     cp_text_uint(out, (unsigned long long)count);
 }
 
+/* The first names of a list. The report has all of them. */
+static void add_name(CpText *out, const char *name, size_t index, size_t count) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    enum { SHOWN = 4 };
+    if (index < (size_t)SHOWN) {
+        cp_text_add(out, index == 0U ? "" : ", ");
+        cp_text_add(out, name);
+    } else if (index == (size_t)SHOWN) {
+        add_count(out, " and ", count - index);
+        cp_text_add(out, " more");
+    } else {
+        /* The number has this name. */
+    }
+}
+
+/* The checks that a person turned off, and the ones that KiCad did not do for
+ * all objects. */
+static void add_checks(const CpUpgradeBoard *b, CpText *out)
+{
+    if (b->gap_count > 0U) {
+        add_count(out, " Checks that do not show in both builds that they examined all objects: ",
+                  b->gap_count);
+        cp_text_add(out, " (");
+        for (size_t i = 0U; i < b->gap_count; ++i) {
+            add_name(out, b->gaps[i].check, i, b->gap_count);
+        }
+        cp_text_add(out, "; 'unexamined_checks').");
+    }
+    if (b->ignored_count > 0U) {
+        add_count(out, " The project ignores these checks, so no KiCad did them: ",
+                  b->ignored_count);
+        cp_text_add(out, " (");
+        for (size_t i = 0U; i < b->ignored_count; ++i) {
+            add_name(out, b->ignored[i], i, b->ignored_count);
+        }
+        cp_text_add(out, "; 'ignored_checks').");
+    }
+}
+
 static void add_differences(const CpUpgradeBoard *b, CpText *out)
 {
     add_count(out, " Board: ", b->added);
@@ -182,8 +221,9 @@ static void add_differences(const CpUpgradeBoard *b, CpText *out)
     if (!b->complete) {
         cp_text_add(out, b->rules_wrong
             ? " No KiCad applies the custom rules of the board. Correct the rules file."
-            : " The comparison of the board is not complete: 'differences' has the reasons.");
+            : " The comparison of the board is not complete.");
     }
+    add_checks(b, out);
     cp_text_add(out, " Look at 'board' in the report.");
 }
 
@@ -208,6 +248,7 @@ static void add_board(const CpUpgrade *u, CpText *out)
     } else {
         add_count(out, " Board: the same ", b->same);
         cp_text_add(out, " KiCad findings before and after.");
+        add_checks(b, out);
     }
 }
 
@@ -492,6 +533,9 @@ static void write_board_item(CpJsonWriter *w, const CpUpgradeBoardItem *item)
     cp_json_write_text(w, "kind", item->kind);
     cp_json_write_text(w, "change", item->change);
     cp_json_write_optional(w, "check", item->check);
+    if (item->footprint[0] != '\0') {
+        cp_json_write_text(w, "footprint", item->footprint);
+    }
     cp_json_write_bool(w, "blocking", item->blocking);
     if (item->level_before != NULL) {
         cp_json_write_text(w, "severity_before", item->level_before);
@@ -536,6 +580,24 @@ static void write_board(CpJsonWriter *w, const CpUpgrade *u)
     }
     cp_json_write_end(w);
     cp_json_write_bool(w, "differences_cut", b->cut);
+    cp_json_write_array(w, "unexamined_checks");
+    for (size_t i = 0U; i < b->gap_count; ++i) {
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "check", b->gaps[i].check);
+        if (b->gaps[i].before == NULL) {
+            cp_json_write_null(w, "before");
+        } else {
+            cp_json_write_text(w, "before", b->gaps[i].before);
+        }
+        cp_json_write_text(w, "after", b->gaps[i].after);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_array(w, "ignored_checks");
+    for (size_t i = 0U; i < b->ignored_count; ++i) {
+        cp_json_write_text(w, NULL, b->ignored[i]);
+    }
+    cp_json_write_end(w);
     write_error(w, &b->error);
     cp_json_write_end(w);
 }

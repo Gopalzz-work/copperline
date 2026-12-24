@@ -3,6 +3,7 @@
 #include "text.h"
 #include "toolchain.h"
 #include "upgrade_cli.h"
+#include <string.h>
 
 /* The board of a project in an upgrade. The old KiCad proves the board of the
  * project, and the new one proves the staged copy. A finding is the same if it
@@ -158,53 +159,49 @@ static void add_problem(const CpProofProblem *problem, const char *change,
     }
 }
 
-/* CODE_GAP: KiCad did not examine something, cut a list, or Copperline cannot
- * prove that a check has its strictest limit. Nobody knows if the two builds
- * agree there, also when both have the reason. CODE_RESULT: a finding of an
+/* CODE_CHECK: the reason why a check has no complete result. The extent of the
+ * check decides, and the code explains it. CODE_GAP: KiCad examined another text
+ * than that of the project, and no check shows it. CODE_RESULT: a finding of an
  * examined part, or a state that hides no difference between the two builds. */
 typedef enum {
     CODE_NEW = 0,
-    CODE_GAP = 1,
-    CODE_RESULT = 2
+    CODE_CHECK = 1,
+    CODE_GAP = 2,
+    CODE_RESULT = 3
 } CodeClass;
 
-/* Each code needs a class. installed_versions_upgrade compares this list with
- * CpProofCode. */
+/* Each code needs a class. unit_versions_board_checks and
+ * installed_versions_upgrade compare this list with CpProofCode. */
 static const CodeClass code_classes[] = {
-    [CP_PROOF_RULES_NOT_LOADED] = CODE_GAP,
-    [CP_PROOF_MANDATORY_IGNORED] = CODE_GAP,
+    [CP_PROOF_RULES_NOT_LOADED] = CODE_CHECK,
+    [CP_PROOF_MANDATORY_IGNORED] = CODE_CHECK,
     [CP_PROOF_VIOLATIONS] = CODE_RESULT,
     [CP_PROOF_EXCLUDED] = CODE_RESULT,
     [CP_PROOF_HIDDEN] = CODE_RESULT,
-    [CP_PROOF_LIST_CUT] = CODE_GAP,
+    [CP_PROOF_LIST_CUT] = CODE_CHECK,
     /* The board has no copper, so nothing is left out. */
     [CP_PROOF_NOTHING_TO_CHECK] = CODE_RESULT,
-    [CP_PROOF_PARITY_NOT_RUN] = CODE_GAP,
-    [CP_PROOF_RULES_NOT_UNDERSTOOD] = CODE_GAP,
-    [CP_PROOF_RULE_ORDER] = CODE_GAP,
-    [CP_PROOF_STRICTER_NOT_RUN] = CODE_GAP,
-    [CP_PROOF_STRICTER_NOT_LOADED] = CODE_GAP,
-    [CP_PROOF_FILLS_NOT_COPIED] = CODE_GAP,
-    [CP_PROOF_ZONE_RULES] = CODE_GAP,
-    [CP_PROOF_ZERO_CLEARANCE] = CODE_GAP,
-    [CP_PROOF_TUNING_PROFILE] = CODE_GAP,
-    [CP_PROOF_CLASS_PRIORITY] = CODE_GAP,
-    [CP_PROOF_MICROVIA_SIZE] = CODE_GAP,
-    [CP_PROOF_PAIR_CLEARANCE] = CODE_GAP,
-    [CP_PROOF_NEGATIVE_CLEARANCE] = CODE_GAP,
-    [CP_PROOF_NOT_EXAMINED] = CODE_GAP,
-    /* KiCad examined another text than that of the project. */
+    [CP_PROOF_PARITY_NOT_RUN] = CODE_CHECK,
+    [CP_PROOF_RULES_NOT_UNDERSTOOD] = CODE_CHECK,
+    [CP_PROOF_RULE_ORDER] = CODE_CHECK,
+    [CP_PROOF_STRICTER_NOT_RUN] = CODE_CHECK,
+    [CP_PROOF_STRICTER_NOT_LOADED] = CODE_CHECK,
+    [CP_PROOF_FILLS_NOT_COPIED] = CODE_CHECK,
+    [CP_PROOF_ZONE_RULES] = CODE_CHECK,
+    [CP_PROOF_ZERO_CLEARANCE] = CODE_CHECK,
+    [CP_PROOF_TUNING_PROFILE] = CODE_CHECK,
+    [CP_PROOF_CLASS_PRIORITY] = CODE_CHECK,
+    [CP_PROOF_MICROVIA_SIZE] = CODE_CHECK,
+    [CP_PROOF_PAIR_CLEARANCE] = CODE_CHECK,
+    [CP_PROOF_NEGATIVE_CLEARANCE] = CODE_CHECK,
+    [CP_PROOF_NOT_EXAMINED] = CODE_CHECK,
     [CP_PROOF_PLACE_TEXT] = CODE_GAP,
     /* Both builds examined the text with the fonts of this computer. */
     [CP_PROOF_FONT_TEXT] = CODE_RESULT,
-    /* KiCad examined only the default variant. */
     [CP_PROOF_VARIANT_TEXT] = CODE_GAP,
-    /* KiCad gives no finding for this variable. */
     [CP_PROOF_ENVIRONMENT_VARIABLE] = CODE_GAP,
-    /* KiCad did not compare a footprint with its library. */
-    [CP_PROOF_LIBRARY_MISSING] = CODE_GAP,
-    /* The limit of its list and the effect of rules on it are not known. */
-    [CP_PROOF_UNKNOWN_CHECK] = CODE_GAP};
+    [CP_PROOF_LIBRARY_MISSING] = CODE_CHECK,
+    [CP_PROOF_UNKNOWN_CHECK] = CODE_CHECK};
 
 _Static_assert(sizeof code_classes / sizeof code_classes[0]
                    == (size_t)CP_PROOF_UNKNOWN_CHECK + 1U,
@@ -213,7 +210,8 @@ _Static_assert(sizeof code_classes / sizeof code_classes[0]
 /* A code without a class counts as a gap. */
 static bool is_gap(const CpProofProblem *problem)
 {
-    return (bool)(code_classes[problem->code] != CODE_RESULT);
+    const CodeClass kind = code_classes[problem->code];
+    return (bool)(kind != CODE_RESULT && kind != CODE_CHECK);
 }
 
 static bool has_gap(const CpProofResult *result)
@@ -225,6 +223,24 @@ static bool has_gap(const CpProofResult *result)
     return found;
 }
 
+static bool is_unexamined(const CpUpgradeBoard *board, const char *check)
+{
+    bool found = false;
+    for (size_t i = 0U; !found && i < board->gap_count; ++i) {
+        found = cp_text_is(board->gaps[i].check, check);
+    }
+    return found;
+}
+
+/* A mandatory check that the project ignores in both builds is not a reason: the
+ * report has it in another list. */
+static bool explains(const CpProofProblem *problem, const CpUpgradeBoard *board)
+{
+    return (bool)(code_classes[problem->code] != CODE_RESULT
+                  && (problem->code != CP_PROOF_MANDATORY_IGNORED
+                      || is_unexamined(board, problem->subject)));
+}
+
 /* Each reason of one proof for a comparison that is not complete. The other proof
  * has it too, or it does not. */
 static void add_reasons(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
@@ -232,10 +248,136 @@ static void add_reasons(const CpProofResult *from, const CpProofResult *other, /
 {
     for (size_t i = 0U; i < from->problem_count; ++i) {
         const CpProofProblem *problem = &from->problems[i];
-        if (is_gap(problem)
+        if (explains(problem, board)
             && has_problem(other, problem->code, problem->subject) == shared) {
             add_problem(problem, change, board);
         }
+    }
+}
+
+/* The checks */
+
+_Static_assert((size_t)CP_UPGRADE_BOARD_CHECKS
+                   >= (size_t)CP_DRC_MAX_CHECKS + (size_t)CP_DRC_MAX_NEW_CHECKS,
+               "each check of the two reports needs a place");
+
+/* What a value of CpProofExtent says. Only the values with full examined all
+ * objects. Each other value and each value without a row is a gap. */
+static const struct {
+    const char *name;
+    bool full;
+} extents[] = {
+    [CP_PROOF_EXTENT_UNKNOWN] = {"unknown", false},
+    [CP_PROOF_EXTENT_ALL] = {"examined", true},
+    [CP_PROOF_EXTENT_NO_OBJECTS] = {"no_objects", true},
+    [CP_PROOF_EXTENT_NO_RULE] = {"no_rule", true},
+    [CP_PROOF_EXTENT_IGNORED] = {"ignored", false},
+    [CP_PROOF_EXTENT_CUT] = {"list_cut", false},
+    [CP_PROOF_EXTENT_NOT_PROVEN] = {"not_proven", false},
+    [CP_PROOF_EXTENT_LEFT_OUT] = {"objects_left_out", false},
+    [CP_PROOF_EXTENT_SILENT] = {"not_shown", false},
+    [CP_PROOF_EXTENT_LIBRARY] = {"library_missing", false},
+    [CP_PROOF_EXTENT_NEW_CHECK] = {"unknown_check", false}};
+
+/* The place of a check in a report, or CP_DRC_MAX_CHECKS. */
+static size_t find_check(const CpDrcReport *report, const char *key)
+{
+    const size_t count = cp_drc_check_count() + report->new_count;
+    size_t check = 0U;
+    while (check < count && !cp_text_is(key, cp_drc_key(report, check))) {
+        check++;
+    }
+    return check < count ? check : (size_t)CP_DRC_MAX_CHECKS;
+}
+
+/* The row of extents for one check of one proof. */
+static size_t extent_row(const CpProofRun *run, const char *key)
+{
+    const size_t check = find_check(run->input.reports.saved, key);
+    const size_t extent = check < (size_t)CP_DRC_MAX_CHECKS
+        ? (size_t)run->result.extents[check] : (size_t)CP_PROOF_EXTENT_UNKNOWN;
+    return extent < sizeof extents / sizeof extents[0]
+        ? extent : (size_t)CP_PROOF_EXTENT_UNKNOWN;
+}
+
+/* A person decided that this check is off, and the build does not do it. */
+static bool project_ignores(const CpProofRun *run, const char *key)
+{
+    const size_t check = cp_drc_check_find(key);
+    return (bool)(check < cp_drc_check_count() && run->input.project.ignored[check]
+                  && extent_row(run, key) == (size_t)CP_PROOF_EXTENT_IGNORED);
+}
+
+/* source is NULL if only the new KiCad examined the board. */
+static void add_check(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *key, CpUpgradeBoard *board)
+{
+    const size_t after = extent_row(target, key);
+    const size_t before = source == NULL ? after : extent_row(source, key);
+    if (extents[after].full && extents[before].full) {
+        return;
+    }
+    if (project_ignores(target, key)
+        && (source == NULL || project_ignores(source, key))) {
+        board->ignored[board->ignored_count] =
+            cp_drc_check_at(cp_drc_check_find(key))->key;
+        board->ignored_count++;
+        return;
+    }
+    CpUpgradeBoardCheck *item = &board->gaps[board->gap_count];
+    (void)cp_copy(item->check, sizeof item->check, key);
+    item->before = source == NULL ? NULL : extents[before].name;
+    item->after = extents[after].name;
+    board->gap_count++;
+}
+
+/* Each check of the catalog, and the ones that only a report has. */
+static void add_checks(const CpProofRun *source, const CpProofRun *target, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpUpgradeBoard *board)
+{
+    const CpDrcReport *after = target->input.reports.saved;
+    const size_t known = cp_drc_check_count();
+    for (size_t i = 0U; i < known + after->new_count; ++i) {
+        add_check(source, target, cp_drc_key(after, i), board);
+    }
+    const CpDrcReport *before = source == NULL ? after : source->input.reports.saved;
+    for (size_t i = known; i < known + before->new_count; ++i) {
+        const char *key = cp_drc_key(before, i);
+        if (find_check(after, key) == (size_t)CP_DRC_MAX_CHECKS) {
+            add_check(source, target, key, board);
+        }
+    }
+}
+
+/* A gap of the libraries. footprint is "" for a table that cannot be read. */
+static void add_library(const char *kind, const char *change, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *footprint, CpUpgradeBoard *board)
+{
+    board->complete = false;
+    CpUpgradeBoardItem *item = next_item(board);
+    if (item != NULL) {
+        item->kind = kind;
+        item->change = change;
+        (void)cp_copy(item->check, sizeof item->check, "lib_footprint_issues");
+        if (cp_utf8_valid(footprint, strlen(footprint))) {
+            (void)cp_copy(item->footprint, sizeof item->footprint, footprint);
+        }
+    }
+}
+
+/* The footprints that only one of the two builds does not find. KiCad does not
+ * say it if the project ignores the check. */
+static void add_libraries(const CpUpgradeLibraries *from, // NOLINT(bugprone-easily-swappable-parameters)
+                          const CpUpgradeLibraries *other, const char *change,
+                          CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < from->count; ++i) {
+        if (!cp_upgrade_libraries_miss(other, from->missing[i])) {
+            add_library("library_missing", change, from->missing[i], board);
+        }
+    }
+    if (!from->known) {
+        add_library("libraries_not_read", change, "", board);
     }
 }
 
@@ -274,6 +416,7 @@ static void add_problems(const CpProofResult *before, const CpProofResult *after
 }
 
 static void compare_findings(const CpProofRun *source, CpProofRun *target,
+                             const CpUpgradeLibraries libraries[2],
                              CpUpgradeBoard *board)
 {
     CpProofResult *result = &target->result;
@@ -285,11 +428,13 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
     board->added = result->changes[CP_PROOF_NEW];
     board->resolved = result->changes[CP_PROOF_RESOLVED];
     board->unknown = result->changes[CP_PROOF_UNKNOWN];
-    /* An unknown finding is of a check that is not complete in one build. */
-    board->complete = (bool)(result->comparison_complete && board->unknown == 0U
-        && !has_gap(&source->result) && !has_gap(result));
+    add_checks(source, target, board);
+    board->complete = (bool)(board->gap_count == 0U && !has_gap(&source->result)
+                             && !has_gap(result));
     add_problems(&source->result, result, board);
     add_ignored(source->input.reports.saved, target->input.reports.saved, board);
+    add_libraries(&libraries[1], &libraries[0], "new", board);
+    add_libraries(&libraries[0], &libraries[1], "resolved", board);
     if (!board->complete) {
         add_reasons(result, &source->result, true, "same", board);
         add_reasons(&source->result, result, false, "resolved", board);
@@ -303,6 +448,7 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
 }
 
 void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
+                              const CpUpgradeLibraries libraries[2],
                               CpUpgradeBoard *board)
 {
     const CpProofResult *after = target == NULL ? NULL : &target->result;
@@ -319,9 +465,10 @@ void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
     board->rules_lost = (bool)(!loaded && !board->rules_wrong);
     board->rules_wrong = (bool)(!loaded && board->rules_wrong);
     if (source != NULL) {
-        compare_findings(source, target, board);
+        compare_findings(source, target, libraries, board);
         return;
     }
+    add_checks(NULL, target, board);
     for (size_t i = 0U; i < after->problem_count; ++i) {
         add_problem(&after->problems[i], "not_compared", board);
     }
@@ -329,7 +476,7 @@ void cp_upgrade_board_compare(const CpProofRun *source, CpProofRun *target,
 
 /* Prove one board with one KiCad. The verdict does not matter here. */
 static bool prove(const char *path, const char *tool, CpProofRun *run, // NOLINT(bugprone-easily-swappable-parameters)
-                  CpUpgradeBoard *board)
+                  CpUpgradeLibraries *libraries, CpUpgradeBoard *board)
 {
     const CpProofRequest request = {path, NULL, NULL};
     cp_toolchain_pin(tool);
@@ -340,20 +487,23 @@ static bool prove(const char *path, const char *tool, CpProofRun *run, // NOLINT
         board->error = run->error;
         return false;
     }
+    cp_upgrade_libraries_read(path, run, libraries);
     return true;
 }
 
 static void prove_both(const CpUpgradeBoardJob *job, CpUpgradeBoard *board)
 {
     static const CpUpgradeBoard empty = {0};
+    static CpUpgradeLibraries libraries[2]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     CpProofRun *runs = cp_command_storage.upgrade.work.proofs;
     *board = empty;
     const bool source = (bool)(job->source_tool != NULL
-        && prove(job->source_board, job->source_tool, &runs[0], board));
+        && prove(job->source_board, job->source_tool, &runs[0],
+                 &libraries[0], board));
     const bool target = prove(job->target_board, job->target_tool, &runs[1],
-                              board);
+                              &libraries[1], board);
     cp_upgrade_board_compare(source ? &runs[0] : NULL,
-                             target ? &runs[1] : NULL, board);
+                             target ? &runs[1] : NULL, libraries, board);
     /* The check uses this space next, and it expects no value of a proof. */
     cp_zero_bytes(&cp_command_storage.upgrade.work.check,
                   sizeof cp_command_storage.upgrade.work.check);

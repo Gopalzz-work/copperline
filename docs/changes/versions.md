@@ -4,7 +4,7 @@
 
 - Added the board format of the KiCad 11 release candidate. Copperline can read and copy its boards, and refuses questions and edits. [Issue #76](https://github.com/Gopalzz-work/copperline/issues/76).
 - `copperline upgrade` explains a project that a newer KiCad saved. It names the files, and offers to keep them or to go back to the last good revision. `--back --from <directory>` opens that revision with its own KiCad.
-- `copperline upgrade` checks the board of the project with the old and the new KiCad, and shows each finding that is new, resolved or changed. It also shows each check that only one of them did, and each reason for an incomplete comparison. A difference needs a review. The upgrade stops if the new KiCad cannot check the board or does not apply its custom rules.
+- `copperline upgrade` checks the board of the project with the old and the new KiCad, and shows each finding that is new, resolved or changed. It names each check that did not show in both builds that it examined all its objects, and each check that the project ignores. A difference or an incomplete comparison needs a review, so this is the usual answer for a project with a board. The upgrade stops if the new KiCad cannot check the board or does not apply its custom rules.
 - Added a test that fails when code outside the KiCad adapter names a KiCad version or format.
 - Added a weekly check: the newest KiCad release candidate saves the board fixtures, and Copperline reads them. It runs after this change is on `main`.
 
@@ -20,7 +20,7 @@
 
 ## Manual C review
 
-Reviewed files: `upgrade_newer.c`, `upgrade_board.c`, and the changes in `check.c`, `check_verdict.c`, `command_storage.h`, `upgrade.c`, `upgrade.h`, `upgrade_record.c`, `upgrade_report.c`, `upgrade_cli.c`, `inspect.c`, `board_index.c`, `board_read.c` and `board_format.h`.
+Reviewed files: `upgrade_newer.c`, `upgrade_board.c`, `upgrade_libraries.c`, and the changes in `board_proof.c`, `board_proof.h`, `board_proof_project.c`, `check.c`, `check_verdict.c`, `command_storage.h`, `upgrade.c`, `upgrade.h`, `upgrade_record.c`, `upgrade_report.c`, `upgrade_cli.c`, `inspect.c`, `board_index.c`, `board_read.c` and `board_format.h`.
 
 | Subject | Review result |
 | --- | --- |
@@ -36,7 +36,9 @@ Reviewed files: `upgrade_newer.c`, `upgrade_board.c`, and the changes in `check.
 | Board in an upgrade | The two board checks run before the comparison of the schematic, and they share its storage in `CpCommandStorage`. It is cleared between the two. Only a small result with fixed limits stays. It is in the report, so the digest of the preview has it. Each loop ends with a list of the board check. |
 | Core and part | `upgrade.c` gets the board check as a function pointer, because the core must also link without the board commands. It is `NULL` there. This is an exception to rule 9 of the Power of Ten. It has one possible target. The stack check does not follow a pointer, so this path was added by hand after the merge with the newer board check: 27,984 bytes with GCC 13.3.0 and `-O3`, below the limit of 32,768. |
 | Severity | The board check does not compare the severity, because the project sets it. The default of a check without a setting can change with KiCad, so the upgrade compares the severity of each pair. It also compares if a weaker rule hides the finding. |
-| Incomplete comparison | Each code of the board check has a class in `code_classes`: a gap or a result. A gap makes the comparison incomplete, also if both builds have it or if its check is not mandatory. A code without a class counts as a gap, and `installed_versions_upgrade` fails. |
+| Incomplete comparison | `board_proof.c` gives each check an extent (`CpProofExtent`): what the report shows about the examined objects. It is separate from the state, because a finding can hide an object that was left out. The upgrade reads the extent of each check in both builds. Only three values are complete, and a value or a check that the code does not know is a gap. The codes of the board check only explain a gap, except three codes about texts that no check shows. The states and the verdict of `check board` did not change. |
+| Ignored checks | Only an explicit `ignore` in the project file is a decision of a person. A check that KiCad ignores by default is a gap. |
+| Libraries | `upgrade_libraries.c` reads the library tables, but it only tests if a footprint file can be opened. It keeps at most 64 names. More names, or a table that it cannot read, are a gap. Its table and an error are static. Each loop ends with the table, the list or the board. |
 | Trial with KiCad 11.0.0-rc1 | On 2026-12-23, `kicad-cli` of the candidate saved all sheets, one child sheet, a footprint library and a symbol library of a test project. Each case gave the explanation, and the offered way back worked. These files are not in the repository. |
 | Trial with two builds | On 2026-12-23, KiCad 10.0.8 and 10.0.9 checked the same board with three custom rules. Both found each planted violation, and the upgrade had no difference. |
 | Assertions | The files have no `assert`. The desktop exception for rule 5 applies. |

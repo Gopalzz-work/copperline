@@ -3,12 +3,17 @@
 # of this part adds the comparison of the board. It takes each call of the
 # command, and main.c has it for a build without the parts.
 copperline_part(versions
-  SOURCES engine/src/upgrade_board.c
+  SOURCES engine/src/upgrade_board.c engine/src/upgrade_libraries.c
   COMMAND upgrade
     HEADER engine/src/upgrade_board.h
     HANDLER cp_upgrade_board_cli_run
     ACCEPTS cp_upgrade_board_accepts
     USAGE "upgrade <project> --preview <new-directory>"
+  PROGRAM copperline-upgrade-board-tests
+    FILES engine/tests/test_upgrade_board.c
+  CASE unit_versions_board_checks
+    RUN copperline-upgrade-board-tests
+    TIMEOUT 60
   CASE unit_versions_names
     SCRIPT engine/tests/case_versions_names.cmake
     TIMEOUT 60

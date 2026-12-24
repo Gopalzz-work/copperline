@@ -49,6 +49,9 @@ typedef enum {
 
 /* The project file. */
 typedef struct {
+    /* The project file has the severity "ignore" for this check. A check that
+     * KiCad ignores by default and that the project does not name is not here. */
+    bool ignored[CP_DRC_MAX_CHECKS];
     /* Two objects can have the clearance 0. */
     bool zero_clearance;
     /* A net class has a tuning profile. */
@@ -174,6 +177,31 @@ typedef enum {
     CP_PROOF_CHECK_NOT_CHECKED = 7
 } CpProofCheckState;
 
+/* What the report shows about the objects of one check. The state of a check can
+ * be "failed" or "warned" although a part of the board was not examined, so this
+ * value is separate. Only the first three values after 0 say that no object is
+ * left out. */
+typedef enum {
+    CP_PROOF_EXTENT_UNKNOWN = 0,
+    /* KiCad examined each object. */
+    CP_PROOF_EXTENT_ALL,
+    /* The board has no object for the check, or no rule starts it. */
+    CP_PROOF_EXTENT_NO_OBJECTS,
+    CP_PROOF_EXTENT_NO_RULE,
+    CP_PROOF_EXTENT_IGNORED,
+    CP_PROOF_EXTENT_CUT,
+    /* A check did not run, or its strictest limit is not proven. */
+    CP_PROOF_EXTENT_NOT_PROVEN,
+    /* KiCad leaves out objects of this board, for example slots. */
+    CP_PROOF_EXTENT_LEFT_OUT,
+    /* KiCad does not say if it examined an object. */
+    CP_PROOF_EXTENT_SILENT,
+    /* KiCad did not find the library of a footprint, or it does not say so. */
+    CP_PROOF_EXTENT_LIBRARY,
+    /* Copperline does not know the check. */
+    CP_PROOF_EXTENT_NEW_CHECK
+} CpProofExtent;
+
 typedef enum {
     CP_PROOF_RULES_NOT_LOADED = 0,
     CP_PROOF_MANDATORY_IGNORED,
@@ -220,6 +248,7 @@ typedef struct {
     size_t problem_count;
     /* For each check of the saved report. */
     CpProofCheckState states[CP_DRC_MAX_CHECKS];
+    CpProofExtent extents[CP_DRC_MAX_CHECKS];
     size_t check_count;
     CpProofList findings;
     /* The findings of the earlier state, when there is one. */

@@ -30,8 +30,8 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 
 | `state` | Exit | Next step |
 | --- | ---: | --- |
-| `ready_for_confirmation` | 0 | Nothing in the design changed, and [the board](#the-board) has the same findings. Run the command in `next`. |
-| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences` or `board.differences`, or the project has no recorded KiCad. If they are correct, run the command in `next`. It has `--reviewed`. |
+| `ready_for_confirmation` | 0 | Nothing in the design changed, and the project has no [board](#the-board), or its comparison is complete and has no difference. Run the command in `next`. |
+| `needs_review` | 3 | No electrical change, but a person must look at `comparison.differences`, `board.differences` or `board.unexamined_checks`, or the project has no recorded KiCad. This is the usual answer for a project with a board. If the report is correct, run the command in `next`. It has `--reviewed`. |
 | `blocked` | 3 to 6 | The upgrade changes the design, the comparison is not complete, or the new KiCad cannot check the board or its custom rules. This preview cannot be adopted. `summary` and `error` give the cause. |
 | `up_to_date` | 0 | The project already has the newest supported build. |
 | `adopted` | 0 | The upgraded copy is in `output`. |
@@ -82,17 +82,19 @@ If the project has a board with its own name, the old KiCad does the [board chec
 | --- | --- |
 | `before`, `after` | The verdict of the board check with each KiCad, or `null` if there is none. A `fail` in both does not stop the upgrade, because it is not from the upgrade. |
 | `compared` | Both KiCad builds examined the board. |
-| `complete` | `false`: at least one KiCad cut a list, did not do a check, did not examine all objects or texts of a check, or did not apply the custom rules, or Copperline cannot prove the strictest limit of a check. This also counts for a check that is not mandatory, for example with a silkscreen clearance below 0. A difference can then be missing. `differences` has each reason, also one that both builds have. |
+| `complete` | `true` only if each check, mandatory or not, shows in both builds that it examined all its objects, or if the project itself ignores the check. A new check or a new state counts as a gap. A text that KiCad did not read as in the project (`place_text`, `variant_text`, `environment_variable`) also makes it `false`. A difference can then be missing. |
+| `unexamined_checks` | Each check that is the reason for `complete: false`, with the [reason](#checks-without-a-complete-result) of the old (`before`) and the new KiCad (`after`). |
+| `ignored_checks` | The checks that have the severity `ignore` in the project and that both builds ignored. A person decided this. They do not make `complete` `false`, but no KiCad did them. |
 | `findings` | The numbers of `same`, `changed`, `new`, `resolved` and `unknown` findings. A finding is the same if its check, its objects, its text and its severity are equal, and if both builds show it or both hide it. |
 | `new_problems` | The reasons against a proof that only the new KiCad has, for example a check that did not run. |
-| `differences` | The first 16 reasons and findings: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. `change` is `same` for a reason that makes the comparison incomplete in both builds, and `not_compared` if only the new KiCad examined the board. `severity_before` and `severity_after` are `hidden` if a weaker rule or a local value hides the finding in this build only. |
+| `differences` | The first 16 reasons and findings: the check, the text of KiCad and the UUIDs of the first two objects. A text with 512 bytes or more is left out. `change` is `same` for a reason that makes the comparison incomplete in both builds, and `not_compared` if only the new KiCad examined the board. `footprint` names a footprint whose library only one build lacks. `severity_before` and `severity_after` are `hidden` if a weaker rule or a local value hides the finding in this build only. |
 | `differences_cut` | `true`: there are more than 16 differences, and the list has only the first ones. The numbers in `findings` are complete. |
 | `error` | Why one KiCad did not examine the board. |
 
 | Result | `state` |
 | --- | --- |
 | The same findings, and no new problem | Has no effect on the state |
-| Any difference, also a finding that is gone, or an incomplete comparison | `needs_review` |
+| Any difference, also a finding that is gone, or `complete` is `false` | `needs_review` |
 | Only the new KiCad examined the board, because the old one is not known or its check failed | `needs_review` |
 | Copperline refuses the project or its rules for the board check, for example because of a drawing sheet outside the project | `needs_review` |
 | The new KiCad did not examine the board because of a failure or a time limit, or only the old one examined it | `blocked` |
@@ -100,7 +102,24 @@ If the project has a board with its own name, the old KiCad does the [board chec
 
 A finding that is gone also needs a look, because a rule can have no effect in the new KiCad.
 
-A check that is not mandatory can be off in one build only, for example because its default changed. It then finds nothing there. `differences` has it with the `kind` `check_ignored`: `change` is `new` if only the new KiCad ignores it, and `resolved` if only the old one did. If both builds ignore such a check because of its severity, it has no effect here.
+A check that is not mandatory can be off in one build only, for example because its default changed. It then finds nothing there. `differences` has it with the `kind` `check_ignored`: `change` is `new` if only the new KiCad ignores it, and `resolved` if only the old one did.
+
+### Checks without a complete result
+
+| `before`, `after` | Meaning |
+| --- | --- |
+| `examined`, `no_objects`, `no_rule` | Complete in this build: the check examined all its objects, the board has none, or KiCad does it only with a custom rule and there is none. |
+| `not_shown` | KiCad does not say if it examined an object. |
+| `objects_left_out` | KiCad does not examine some objects of the board, for example a slot or a footprint without a courtyard. |
+| `library_missing` | KiCad did not find the library of a footprint, or it does not say so because the project ignores `lib_footprint_issues`. The severity of the check has no effect. |
+| `list_cut` | The list of KiCad ends before the last finding. |
+| `not_proven` | A rule is not applied or not understood, or Copperline cannot prove the strictest limit. |
+| `ignored` | The check is off in this build, but the project does not ignore it, or the other build did it. |
+| `unknown_check`, `unknown` | Copperline does not know the check, or this build does not have it. |
+
+**A project with a board usually needs a review.** KiCad 10 never says what 16 of its checks examined, for example `silk_overlap`, `text_height` and `connection_width`, and it ignores 5 more by default. These are `not_shown` or `ignored` also for a correct board. Only a project that ignores all of them itself can be `ready_for_confirmation`. Compare the reasons of the two builds: equal reasons show that the upgrade changed nothing there, but not that the part is correct.
+
+If the project ignores the checks of its libraries, KiCad does not say that a library is missing. Copperline then looks for each footprint of the board in the libraries of both builds. `differences` names a footprint that only one build does not have (`library_missing`). `libraries_not_read` says that Copperline could not read a library table or that more than 64 footprints have no library.
 
 A board with another name has no project settings, so it is only copied, and `not_checked` has the code `board`. The report of `--adopt` also has this code, because the adoption does not examine the board again. The board check with two builds needs more time. For a large board, set `COPPERLINE_KICAD_TIMEOUT_MS`.
 
@@ -225,7 +244,8 @@ When you qualify a new release, move the old version there. If you delete it, pr
 | --- | --- |
 | `unit_upgrade` | The order of versions, relative paths, and refused forms of `copperline-upgrade.json` |
 | `installed_upgrade` | The affected decisions of two reviews, and the refusal after each change of a review. Two stubs with invented builds: each step and each refusal, one by one. The original has the same bytes after each command. A project that a newer KiCad saved: the explanation, both choices, and the way back to a given revision |
-| `installed_versions_upgrade` | Two stubs with a board: the same, new, resolved and changed findings, a finding or a check that only one build hides or ignores, each reason for an incomplete comparison, rules that the new KiCad does not apply, a KiCad that cannot check the board, and a second board |
+| `installed_versions_upgrade` | Two stubs with a board: the same, new, resolved and changed findings, a finding or a check that only one build hides or ignores, each reason for an incomplete comparison, a missing library with each severity, checks that the project ignores, an ordinary project, rules that the new KiCad does not apply, a KiCad that cannot check the board, and a second board |
+| `unit_versions_board_checks` | Each check of the board check, each of its states and some unknown ones, in the old, the new and both builds: only the states above are complete |
 | `installed_versions_upgrade_real` | The pinned KiCad with a board: each custom rule still finds its planted violation after the upgrade, the lock and the obligations stay, and the way back keeps an edited copy. With the environment variable `COPPERLINE_KICAD_EARLIER_CLI`, also a real upgrade from an older build. **Without it, the test passes without this step**, and its last line says `NOT TESTED: two builds`. It is not a skipped test, because `check-junit.cmake` refuses each report with a skipped case |
 | `installed_versions_board` | Each KiCad 11 board is read and copied, and each question about it is refused |
 | `unit_versions_names` | Only the KiCad adapter names a KiCad version |

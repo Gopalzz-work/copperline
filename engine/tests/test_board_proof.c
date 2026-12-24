@@ -242,10 +242,40 @@ static CpProofCheckState state(const char *key)
     return result.states[cp_drc_check_find(key)];
 }
 
+static CpProofExtent extent(const char *key)
+{
+    return result.extents[cp_drc_check_find(key)];
+}
+
+/* A code about a check that is not complete has a check with this reason. Codes
+ * about results and texts have no check. */
+static void check_extents(const char *label)
+{
+    static const CpProofCode others[] = {CP_PROOF_VIOLATIONS, CP_PROOF_EXCLUDED,
+        CP_PROOF_HIDDEN, CP_PROOF_NOTHING_TO_CHECK, CP_PROOF_PLACE_TEXT,
+        CP_PROOF_FONT_TEXT, CP_PROOF_VARIANT_TEXT, CP_PROOF_ENVIRONMENT_VARIABLE};
+    bool gap = false;
+    for (size_t i = 0U; i < result.check_count; ++i) {
+        gap = gap || (result.extents[i] >= CP_PROOF_EXTENT_IGNORED
+                      && result.extents[i] != CP_PROOF_EXTENT_SILENT);
+        check(result.extents[i] != CP_PROOF_EXTENT_UNKNOWN, label);
+        check(result.states[i] != CP_PROOF_CHECK_PASSED
+              || result.extents[i] == CP_PROOF_EXTENT_ALL, label);
+    }
+    for (size_t i = 0U; i < result.problem_count; ++i) {
+        bool other = false;
+        for (size_t k = 0U; k < sizeof others / sizeof others[0]; ++k) {
+            other = other || result.problems[i].code == others[k];
+        }
+        check(other || gap, label);
+    }
+}
+
 static void expect(CpProofVerdict verdict, CpProofCode code, const char *subject,
                    const char *label)
 {
     cp_proof_judge(&input, &result);
+    check_extents(label);
     check(result.verdict == verdict, label);
     check(problem(code, subject) != NULL, label);
 }
@@ -1593,6 +1623,55 @@ static void test_not_examined(void)
     set_rules(V "(rule a (constraint disallow footprint))\n");
     judge_needs();
     check(state("items_not_allowed") == CP_PROOF_CHECK_UNPROVEN, "a rule for footprints");
+    /* A finding does not hide that KiCad left out an object. */
+    one_level(&saved, "hole_to_hole", "warning", "");
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_WARNED
+          && extent("hole_to_hole") == CP_PROOF_EXTENT_LEFT_OUT, "a finding and a slot");
+    copy.slots = 0U;
+    judge_needs();
+    check(state("hole_to_hole") == CP_PROOF_CHECK_WARNED
+          && extent("hole_to_hole") == CP_PROOF_EXTENT_ALL, "a finding without a slot");
+}
+
+/* A missing library is a gap for each severity, and only the severity "error"
+ * changes the verdict. */
+static void test_library_extent(void)
+{
+    static const char *const levels[] = {"", "\"lib_footprint_mismatch\":\"warning\"",
+                                         "\"lib_footprint_mismatch\":\"error\""};
+    for (size_t i = 0U; i < 3U; ++i) {
+        reset();
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":0.1},\"rule_severities\":{%s}}}}", levels[i]);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &input.project, &error), levels[i]);
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_SILENT, "a library");
+        one_level(&saved, "lib_footprint_issues", "warning", "");
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_LIBRARY
+              && state("lib_footprint_mismatch") == CP_PROOF_CHECK_UNPROVEN
+              && extent("lib_footprint_issues") == CP_PROOF_EXTENT_ALL, "no library");
+        check((result.verdict == CP_PROOF_PASS) == (i < 2U)
+              && (problem(CP_PROOF_LIBRARY_MISSING, NULL) != NULL) == (i == 2U),
+              "the severity of a missing library");
+        ignored_list = "{\"key\":\"lib_footprint_issues\",\"description\":\"\"}";
+        clean(&saved);
+        cp_proof_judge(&input, &result);
+        check(extent("lib_footprint_issues") == CP_PROOF_EXTENT_IGNORED
+              && extent("lib_footprint_mismatch") == CP_PROOF_EXTENT_LIBRARY,
+              "KiCad does not look for the library");
+    }
+    reset();
+    static const char text[] = "{\"board\":{\"design_settings\":{\"rule_severities\":"
+        "{\"clearance\":\"error\",\"silk_overlap\":\"ignore\",\"unknown\":\"ignore\"}}}}";
+    check(cp_proof_project_read(text, sizeof text - 1U, &work.pull, &project, &error),
+          "severities");
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        check(project.ignored[i] == (i == cp_drc_check_find("silk_overlap")),
+              "a check that the project ignores");
+    }
 }
 
 /* KiCad takes the width of a ring without its sign, so a hole that is not in the
@@ -3039,6 +3118,7 @@ int main(void)
     test_class_order();
     test_silk_range();
     test_not_examined();
+    test_library_extent();
     test_fill_values();
     test_open_holes();
     test_other_layers();

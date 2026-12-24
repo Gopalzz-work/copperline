@@ -27,6 +27,8 @@ enum {
     CP_UPGRADE_BOARD_SHOWN = 16,
     CP_UPGRADE_BOARD_OBJECTS = 2,
     CP_UPGRADE_BOARD_KEY = 64,
+    /* The checks of one proof, and the new ones of the other. */
+    CP_UPGRADE_BOARD_CHECKS = 112,
     CP_UPGRADE_BOARD_TEXT = 512
 };
 
@@ -42,7 +44,8 @@ typedef struct {
 } CpUpgradeBoardJob;
 
 /* One difference: a finding of KiCad, a reason against a proof, or a check that is
- * off in one build only ("check_ignored"). change is "same" for a reason of both
+ * off in one build only ("check_ignored"), or a footprint whose library only one
+ * build lacks ("library_missing"). change is "same" for a reason of both
  * builds that leaves a gap in the comparison, and "not_compared" if only the new
  * KiCad examined the board. */
 typedef struct {
@@ -57,15 +60,31 @@ typedef struct {
     /* A JSON string of KiCad, or "" if there is none or it is too long. */
     char text[CP_UPGRADE_BOARD_TEXT];
     char objects[CP_UPGRADE_BOARD_OBJECTS][CP_UUID_CAP];
+    /* The library and the name of a footprint, or "". */
+    char footprint[CP_FOOTPRINT_CAP];
 } CpUpgradeBoardItem;
+
+/* A check that does not show in both builds that it examined all its objects,
+ * with the reason of each build. before is NULL without the old KiCad. */
+typedef struct {
+    char check[CP_UPGRADE_BOARD_KEY];
+    const char *before;
+    const char *after;
+} CpUpgradeBoardCheck;
 
 typedef struct {
     /* The verdicts of the proof, or NULL if it did not run or did not end. */
     const char *before;
     const char *after;
-    /* Both proofs ended, and then no list and no check has a gap. */
+    /* Both proofs ended. complete: each check examined all its objects in both
+     * builds, or the project ignores it in both. */
     bool compared;
     bool complete;
+    CpUpgradeBoardCheck gaps[CP_UPGRADE_BOARD_CHECKS];
+    size_t gap_count;
+    /* The checks that the project itself ignores in both builds. */
+    const char *ignored[CP_UPGRADE_BOARD_CHECKS];
+    size_t ignored_count;
     /* The new KiCad does not apply the custom rules, and nothing shows that the
      * old one also does not. */
     bool rules_lost;

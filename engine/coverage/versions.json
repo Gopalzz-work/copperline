@@ -3,6 +3,7 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set",
   "measured_utc": "2026-12-24",
   "files": {
-    "engine/src/upgrade_board.c": {"line_percent": 98.0, "branch_percent": 85.0, "measured_line_percent": 99.23, "measured_branch_percent": 87.04}
+    "engine/src/upgrade_board.c": {"line_percent": 98.0, "branch_percent": 85.0, "measured_line_percent": 99.23, "measured_branch_percent": 87.04},
+    "engine/src/upgrade_libraries.c": {"line_percent": 80.0, "branch_percent": 60.0, "measured_line_percent": 80.0, "measured_branch_percent": 60.0}
   }
 }

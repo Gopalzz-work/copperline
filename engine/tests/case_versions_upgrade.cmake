@@ -15,13 +15,56 @@ include("${SCRIPTS}/upgrade_helpers.cmake" NO_POLICY_SCOPE)
 set(selected "${base}/new/bin/kicad-cli${EXE_SUFFIX}")
 set(name dual-follower)
 
-# The project has the board of the proof fixture and one custom rule.
+# KiCad ignores the first five checks by default. For each of the others its
+# report does not say if it examined an object. So an upgrade is ready without a
+# review only if the project itself ignores all of them.
+set(silent_checks unresolved_variable lib_footprint_mismatch generic_warning
+  generic_error silk_over_copper silk_edge_clearance silk_overlap text_height
+  text_thickness diff_pair_gap_out_of_range mirrored_text_on_front_layer
+  nonmirrored_text_on_back_layer missing_tuning_profile track_on_post_machined_layer
+  connection_width microvia_drill_out_of_range)
+set(default_checks missing_courtyard track_not_centered_on_via
+  tuning_profile_track_geometries footprint_filters_mismatch footprint_type_mismatch)
+
+# The project ignores these checks, and so do both builds.
+function(ignore_checks)
+  foreach(check IN LISTS ARGN)
+    cp_schem_edit("${amp}/${name}.kicad_pro" "\"rule_severities\": {"
+      "\"rule_severities\": {\"${check}\": \"ignore\", ")
+    if(NOT check IN_LIST default_checks)
+      foreach(build IN ITEMS old new)
+        cp_schem_edit("${base}/${build}/bin/answers/board.json" "\"ignored_checks\": ["
+          "\"ignored_checks\": [{\"description\": \"off\", \"key\": \"${check}\"}, ")
+      endforeach()
+    endif()
+  endforeach()
+endfunction()
+
+# The board of the proof fixture with one custom rule and the library of its
+# footprints. The two findings are warnings of a check that examined each track.
+# The project ignores each check that KiCad does not do completely, except the
+# checks in the arguments.
 function(fresh_board)
   fresh_all()
   file(REMOVE_RECURSE "${copy}")
   file(COPY_FILE "${FIXTURES}/board-proof/proof.kicad_pcb" "${amp}/${name}.kicad_pcb")
   file(WRITE "${amp}/${name}.kicad_dru"
     "(version 1)\n(rule wide\n\t(constraint track_width (min 0.1mm)))\n")
+  file(WRITE "${amp}/fp-lib-table"
+    "(fp_lib_table\n\t(version 7)\n\t(lib (name \"proof\") (type \"KiCad\") (uri \"\${KIPRJMOD}/proof.pretty\") (options \"\") (descr \"\"))\n)\n")
+  file(WRITE "${amp}/proof.pretty/R.kicad_mod"
+    "(footprint \"R\"\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n\t(layer \"F.Cu\")\n)\n")
+  cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
+    "\"board\": {\"design_settings\": {\"rules\": {}, \"rule_severities\": {\"clearance\": \"error\"}}}")
+  foreach(build IN ITEMS old new)
+    cp_schem_edit("${base}/${build}/bin/answers/board.json" "\"type\": \"lib_footprint_issues\""
+      "\"type\": \"track_dangling\"")
+  endforeach()
+  set(checks ${default_checks} ${silent_checks})
+  if(ARGN)
+    list(REMOVE_ITEM checks ${ARGN})
+  endif()
+  ignore_checks(${checks})
 endfunction()
 
 function(edit_report build from to)
@@ -67,7 +110,18 @@ cp_json_assert_eq("${out}" "0" "same" board new_problems)
 cp_json_assert_off("${out}" "same" board differences_cut)
 cp_json_assert_eq("${out}" "0" "same" changes rewritten_files)
 counts("same" 2 0 0 0 0)
-summary("same" "Board: the same 2 KiCad findings before and after\\.$")
+summary("same" "Board: the same 2 KiCad findings before and after\\. The project ignores these checks, so no KiCad did them: 21 \\([a-z_, ]+ and 17 more; 'ignored_checks'\\)\\.$")
+cp_json_length("${out}" count board unexamined_checks)
+cp_assert_eq("${count}" "0" "same: unexamined checks")
+set(found "")
+foreach(index RANGE 20)
+  string(JSON check GET "${out}" board ignored_checks ${index})
+  list(APPEND found "${check}")
+endforeach()
+set(expected ${default_checks} ${silent_checks})
+list(SORT expected)
+list(SORT found)
+cp_assert_eq("${found}" "${expected}" "same: ignored checks")
 summary("same" "excluded\\. No design file")
 cp_json_assert_eq("${out}" "other_edits" "same" not_checked 0 code)
 foreach(file IN ITEMS kicad_pcb kicad_dru kicad_pro kicad_sch)
@@ -168,9 +222,9 @@ cp_json_assert_eq("${out}" "list_cut" "cut list" board differences 0 kind)
 # Both builds cut the list of a check that is not mandatory. The findings that
 # KiCad shows are the same, but nobody knows the others.
 fresh_board()
-set(finding_type silk_overlap)
-add_findings(old 199 "Silkscreen overlap")
-add_findings(new 199 "Silkscreen overlap")
+set(finding_type via_dangling)
+add_findings(old 199 "Via")
+add_findings(new 199 "Via")
 set(finding_type clearance)
 command("two cut lists" 3 needs_review amp)
 counts("two cut lists" 201 0 0 0 0)
@@ -178,7 +232,7 @@ cp_json_assert_off("${out}" "two cut lists" board complete)
 cp_json_assert_eq("${out}" "0" "two cut lists" board new_problems)
 cp_json_assert_eq("${out}" "list_cut" "two cut lists" board differences 0 kind)
 cp_json_assert_eq("${out}" "same" "two cut lists" board differences 0 change)
-cp_json_assert_eq("${out}" "silk_overlap" "two cut lists" board differences 0 check)
+cp_json_assert_eq("${out}" "via_dangling" "two cut lists" board differences 0 check)
 
 # A mandatory check is off in the project, so no build does it.
 fresh_board()
@@ -204,7 +258,7 @@ function(same_reason label kind check)
   cp_json_assert_off("${out}" "${label}" board complete)
   cp_json_assert_eq("${out}" "0" "${label}" board new_problems)
   cp_json_assert_off("${out}" "${label}" board differences_cut)
-  summary("${label}" "comparison of the board is not complete: 'differences' has the reasons\\.")
+  summary("${label}" "comparison of the board is not complete\\.")
   string(JSON count LENGTH "${out}" board differences)
   set(found "")
   if(count GREATER 0)
@@ -219,14 +273,36 @@ function(same_reason label kind check)
   if(NOT "${kind}|${check}|${change}" IN_LIST found)
     cp_fail("${label}: the reason is not in '${found}'")
   endif()
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+# The report names a check that did not examine all objects, with the reason of
+# each build.
+function(unexamined label check before after)
+  string(JSON count LENGTH "${out}" board unexamined_checks)
+  set(found "")
+  if(count GREATER 0)
+    math(EXPR last "${count}-1")
+    foreach(index RANGE ${last})
+      string(JSON item GET "${out}" board unexamined_checks ${index})
+      string(JSON key GET "${item}" check)
+      if(key STREQUAL check)
+        string(JSON left GET "${item}" before)
+        string(JSON right GET "${item}" after)
+        set(found "${left}|${right}")
+      endif()
+    endforeach()
+  endif()
+  cp_assert_eq("${found}" "${before}|${after}" "${label}: ${check}")
 endfunction()
 fresh_board()
 cp_schem_edit("${amp}/${name}.kicad_pcb" "\t(embedded_fonts no)\n"
   "\t(gr_text_box \"A\" (start 1 1) (end 5 5) (layer \"F.Cu\") (uuid \"44444444-0000-4000-8000-000000000900\"))\n\t(embedded_fonts no)\n")
 same_reason("text box on copper" not_examined clearance)
 fresh_board()
-cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
-  "\"board\": {\"design_settings\": {\"rules\": {\"min_clearance\": 0.0}}}, \"net_settings\": {\"classes\": [{\"name\": \"Default\", \"clearance\": 0.0}]}")
+cp_schem_edit("${amp}/${name}.kicad_pro" "\"rules\": {}" "\"rules\": {\"min_clearance\": 0.0}")
+cp_schem_edit("${amp}/${name}.kicad_pro" "\"boards\": []"
+  "\"boards\": [], \"net_settings\": {\"classes\": [{\"name\": \"Default\", \"clearance\": 0.0}]}")
 same_reason("no clearance" zero_clearance clearance)
 fresh_board()
 cp_schem_edit("${amp}/${name}.kicad_pro" "\"text_variables\": {}"
@@ -248,18 +324,150 @@ same_reason("two net classes" class_priority clearance)
 file(REMOVE "${base}/new/bin/answers/limits-board.json")
 same_reason("two net classes in the old build" class_priority clearance resolved)
 # These reasons are about checks that are not mandatory.
-fresh_board()
-cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
-  "\"board\": {\"design_settings\": {\"rules\": {\"min_silk_clearance\": -0.1}}}")
+set(silk_checks silk_overlap silk_edge_clearance silk_over_copper)
+function(negative_silk)
+  cp_schem_edit("${amp}/${name}.kicad_pro" "\"rules\": {}"
+    "\"rules\": {\"min_silk_clearance\": -0.1}")
+endfunction()
+fresh_board(${silk_checks})
+negative_silk()
 same_reason("silkscreen clearance below 0" negative_clearance silk_clearance)
+unexamined("silkscreen clearance below 0" silk_overlap not_proven not_proven)
+# The person decided to do none of these checks.
 fresh_board()
+negative_silk()
+make_preview("silkscreen clearance below 0, ignored")
+fresh_board(${silk_checks})
 file(APPEND "${amp}/${name}.kicad_dru" "(rule silk\n\t(constraint silk_clearance (min 1mm)))\n")
 same_reason("silkscreen rule above the edge clearance" rule_order silk_clearance)
+# KiCad does not find a library, or it does not say so. This is a gap for each
+# severity of the check, in each build.
+set(library_finding "\"violations\": [{\"description\": \"No library\", \"items\": [{\"description\": \"Footprint R1\", \"pos\": {\"x\": 10.0, \"y\": 10.0}, \"uuid\": \"44444444-0000-4000-8000-000000000100\"}], \"severity\": \"warning\", \"type\": \"lib_footprint_issues\"}, ")
+foreach(severity IN ITEMS "" warning error)
+  fresh_board(lib_footprint_mismatch)
+  if(severity)
+    cp_schem_edit("${amp}/${name}.kicad_pro" "\"rule_severities\": {"
+      "\"rule_severities\": {\"lib_footprint_mismatch\": \"${severity}\", ")
+  endif()
+  edit_report(old "\"violations\": [" "${library_finding}")
+  edit_report(new "\"violations\": [" "${library_finding}")
+  set(label "no footprint library, severity '${severity}'")
+  if(severity STREQUAL "error")
+    same_reason("${label}" library_missing lib_footprint_mismatch)
+  else()
+    command("${label}" 3 needs_review amp)
+    counts("${label}" 3 0 0 0 0)
+    cp_json_assert_off("${out}" "${label}" board complete)
+  endif()
+  unexamined("${label}" lib_footprint_mismatch library_missing library_missing)
+endforeach()
+fresh_board(lib_footprint_mismatch)
+edit_report(new "\"violations\": [" "${library_finding}")
+command("no library in the new build" 3 needs_review amp)
+unexamined("no library in the new build" lib_footprint_mismatch not_shown library_missing)
+# Record the old stub after a change of its libraries.
+function(record_old)
+  file(REMOVE "${amp}/copperline-toolchain.json")
+  set(tools old)
+  set(selected "${base}/old/bin/kicad-cli${EXE_SUFFIX}")
+  # The host can have a newer KiCad.
+  run("record" 3 amp --to "${old_version}+${old_commit}")
+  string(JSON fingerprint GET "${out}" target_toolchain footprints)
+  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json" "${amp}/copperline-toolchain.json")
+  cp_schem_edit("${amp}/copperline-toolchain.json" "fnv1a64:ac4e8c6b11d70a54" "${fingerprint}")
+endfunction()
+# The project ignores both checks of the libraries, so KiCad says nothing.
+# Copperline looks for the footprints itself.
 fresh_board()
-cp_schem_edit("${amp}/${name}.kicad_pro" "\"board\": {}"
-  "\"board\": {\"design_settings\": {\"rule_severities\": {\"lib_footprint_mismatch\": \"error\"}}}")
-same_reason("no footprint library" library_missing lib_footprint_mismatch)
-# A text that KiCad does not examine as it is in the project.
+ignore_checks(lib_footprint_issues)
+make_preview("libraries ignored")
+fresh_board()
+ignore_checks(lib_footprint_issues)
+file(REMOVE_RECURSE "${amp}/proof.pretty")
+make_preview("libraries ignored, missing in both")
+set(change_new new)
+set(change_old resolved)
+foreach(build IN ITEMS new old)
+  # The row of the library is in the table of the project or of KiCad.
+  set(table project)
+  if(build STREQUAL "old")
+    set(table installed)
+  endif()
+  fresh_board()
+  ignore_checks(lib_footprint_issues)
+  foreach(stub IN ITEMS new old)
+    file(COPY "${amp}/proof.pretty" DESTINATION "${base}/${stub}/share/kicad/footprints")
+    file(WRITE "${base}/${stub}/share/kicad/template/fp-lib-table"
+      "(fp_lib_table\n\t(version 7)\n\t(lib (name \"Resistor_SMD\") (type \"KiCad\") (uri \"\${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty\") (options \"\") (descr \"\"))\n\t(lib (name \"proof\") (type \"KiCad\") (uri \"\${KICAD10_FOOTPRINT_DIR}/proof.pretty\") (options \"\") (descr \"\"))\n)\n")
+  endforeach()
+  file(REMOVE_RECURSE "${amp}/proof.pretty")
+  if(table STREQUAL "installed")
+    file(REMOVE "${amp}/fp-lib-table")
+  else()
+    cp_schem_edit("${amp}/fp-lib-table" "\${KIPRJMOD}" "\${KICAD10_FOOTPRINT_DIR}")
+  endif()
+  record_old()
+  make_preview("the same installed library, ${table}")
+  file(REMOVE "${base}/${build}/share/kicad/footprints/proof.pretty/R.kicad_mod")
+  record_old()
+  set(label "no installed library in ${build}, ${table}")
+  command("${label}" 3 needs_review amp)
+  cp_json_assert_off("${out}" "${label}" board complete)
+  cp_json_assert_eq("${out}" "library_missing" "${label}" board differences 0 kind)
+  cp_json_assert_eq("${out}" "${change_${build}}" "${label}" board differences 0 change)
+  cp_json_assert_eq("${out}" "proof:R" "${label}" board differences 0 footprint)
+endforeach()
+
+# KiCad leaves out objects of this board. No code says it.
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pcb" "\t(gr_rect "
+  "\t(footprint \"proof:R\" (layer \"F.Cu\") (uuid \"44444444-0000-4000-8000-000000000910\") (at 20 30)\n\t\t(fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type solid)) (fill no) (layer \"F.CrtYd\") (uuid \"44444444-0000-4000-8000-000000000911\"))\n\t\t(pad \"1\" thru_hole oval (at 0 0) (size 3 2) (drill oval 2 1) (layers \"*.Cu\" \"*.Mask\") (uuid \"44444444-0000-4000-8000-000000000912\"))\n\t)\n\t(gr_rect ")
+command("a slot" 3 needs_review amp)
+counts("a slot" 2 0 0 0 0)
+unexamined("a slot" hole_to_hole objects_left_out objects_left_out)
+summary("a slot" "Checks that do not show in both builds that they examined all objects: [0-9]+ \\(.*hole_to_hole")
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pcb" "(layer \"F.CrtYd\") (uuid \"44444444-0000-4000-8000-000000000105\")"
+  "(layer \"F.Fab\") (uuid \"44444444-0000-4000-8000-000000000105\")")
+command("no courtyard" 3 needs_review amp)
+unexamined("no courtyard" courtyards_overlap objects_left_out objects_left_out)
+# The finding of a check does not hide that KiCad left out an object.
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pcb" "(layer \"F.CrtYd\") (uuid \"44444444-0000-4000-8000-000000000105\")"
+  "(layer \"F.Fab\") (uuid \"44444444-0000-4000-8000-000000000105\")")
+set(finding_type courtyards_overlap)
+add_findings(old 1 "Courtyards overlap")
+add_findings(new 1 "Courtyards overlap")
+set(finding_type clearance)
+command("no courtyard, a finding" 3 needs_review amp)
+unexamined("no courtyard, a finding" courtyards_overlap objects_left_out objects_left_out)
+
+# An ordinary project: it does not name the checks that KiCad ignores by default,
+# and KiCad does not say what the silent checks examined.
+fresh_board(${default_checks} ${silent_checks})
+command("ordinary project" 3 needs_review amp)
+counts("ordinary project" 2 0 0 0 0)
+cp_json_assert_off("${out}" "ordinary project" board complete)
+foreach(check IN LISTS default_checks)
+  unexamined("ordinary project" ${check} ignored ignored)
+endforeach()
+foreach(check IN LISTS silent_checks)
+  unexamined("ordinary project" ${check} not_shown not_shown)
+endforeach()
+cp_json_length("${out}" count board unexamined_checks)
+cp_assert_eq("${count}" "21" "ordinary project: unexamined checks")
+cp_json_length("${out}" count board ignored_checks)
+cp_assert_eq("${count}" "0" "ordinary project: ignored checks")
+# A text that KiCad does not examine as it is in the project. KiCad examines only
+# the default variant of a field.
+fresh_board()
+cp_schem_edit("${amp}/${name}.kicad_pcb" "\t(setup " "\t(variants (variant (name \"LONG\")))\n\t(setup ")
+cp_schem_edit("${amp}/${name}.kicad_pcb"
+  "(property \"Value\" \"10k\" (at 0 0 0) (layer \"F.Fab\") (hide yes) (uuid \"44444444-0000-4000-8000-000000000122\")"
+  "(property \"Value\" \"10k\" (at 0 5 0) (layer \"F.SilkS\") (uuid \"44444444-0000-4000-8000-000000000122\")")
+cp_schem_edit("${amp}/${name}.kicad_pcb" "\t)\n\t(gr_rect "
+  "\t\t(variant (name \"LONG\") (field (name \"Value\") (value \"100k\")))\n\t)\n\t(gr_rect ")
+same_reason("a design variant" variant_text "${name}.kicad_pcb")
 function(add_text text font)
   cp_schem_edit("${amp}/${name}.kicad_pcb" "\t(embedded_fonts no)\n"
     "\t(gr_text \"${text}\" (at 1 1) (layer \"F.SilkS\") (uuid \"44444444-0000-4000-8000-000000000901\") (effects (font ${font}(size 1 1) (thickness 0.15))))\n\t(embedded_fonts no)\n")
@@ -287,7 +495,7 @@ function(find_code_without_class header source out_var)
     cp_fail("only ${count} codes of the board check were found")
   endif()
   foreach(code IN LISTS codes)
-    string(REGEX MATCHALL "\\[${code}\\] = CODE_(GAP|RESULT)" classes "${source}")
+    string(REGEX MATCHALL "\\[${code}\\] = CODE_(CHECK|GAP|RESULT)" classes "${source}")
     list(LENGTH classes count)
     if(NOT count EQUAL 1)
       set(${out_var} "${code}" PARENT_SCOPE)
@@ -305,28 +513,34 @@ cp_assert_eq("${missing}" "CP_PROOF_NEW_CODE" "a new code")
 
 # A check that is not mandatory is off in one build only. Its missing findings can
 # look like the same result. If it is off in both, no build loses a finding.
-set(silk_off "\"ignored_checks\": [{\"description\": \"Silkscreen overlap\", \"key\": \"silk_overlap\"}, ")
+set(via_off "\"ignored_checks\": [{\"description\": \"Via\", \"key\": \"via_dangling\"}, ")
 set(change_new new)
 set(change_old resolved)
 foreach(build IN ITEMS new old)
   fresh_board()
-  edit_report(${build} "\"ignored_checks\": [" "${silk_off}")
+  edit_report(${build} "\"ignored_checks\": [" "${via_off}")
   command("off in ${build}" 3 needs_review amp)
   counts("off in ${build}" 2 0 0 0 0)
   cp_json_assert_off("${out}" "off in ${build}" board complete)
   cp_json_assert_eq("${out}" "check_ignored" "off in ${build}" board differences 0 kind)
-  cp_json_assert_eq("${out}" "silk_overlap" "off in ${build}" board differences 0 check)
+  cp_json_assert_eq("${out}" "via_dangling" "off in ${build}" board differences 0 check)
   cp_json_assert_eq("${out}" "${change_${build}}" "off in ${build}" board differences 0 change)
   cp_json_assert_off("${out}" "off in ${build}" board differences 0 blocking)
   cp_json_length("${out}" count board differences)
   cp_assert_eq("${count}" "1" "off in ${build}: list")
   summary("off in ${build}" "comparison of the board is not complete")
 endforeach()
+unexamined("off in old" via_dangling ignored examined)
 fresh_board()
-edit_report(old "\"ignored_checks\": [" "${silk_off}")
-edit_report(new "\"ignored_checks\": [" "${silk_off}")
+ignore_checks(via_dangling)
 make_preview("off in both")
 cp_json_assert_on("${out}" "off in both" board complete)
+# The project does not say that the check is off, so nobody decided it.
+fresh_board()
+edit_report(old "\"ignored_checks\": [" "${via_off}")
+edit_report(new "\"ignored_checks\": [" "${via_off}")
+command("off by default" 3 needs_review amp)
+unexamined("off by default" via_dangling ignored ignored)
 
 # A weaker rule hides a warning in one build only. The stricter check of that
 # build shows it, so the numbers and the text are equal.
@@ -335,7 +549,7 @@ function(hidden_warning build)
     "${base}/${build}/bin/answers/limits-board.json")
   cp_schem_edit("${base}/${build}/bin/answers/limits-board.json" "\"violations\": [" "${overlap}")
 endfunction()
-set(overlap "\"violations\": [{\"description\": \"Silkscreen overlap\", \"items\": [{\"description\": \"Text\", \"pos\": {\"x\": 1.0, \"y\": 2.0}, \"uuid\": \"44444444-0000-4000-8000-000000000101\"}], \"severity\": \"warning\", \"type\": \"silk_overlap\"}, ")
+set(overlap "\"violations\": [{\"description\": \"Via\", \"items\": [{\"description\": \"Via\", \"pos\": {\"x\": 1.0, \"y\": 2.0}, \"uuid\": \"44444444-0000-4000-8000-000000000311\"}], \"severity\": \"warning\", \"type\": \"via_dangling\"}, ")
 foreach(hidden IN ITEMS old new)
   set(shown new)
   if(hidden STREQUAL "new")
@@ -361,7 +575,7 @@ counts("hidden in both" 3 0 0 0 0)
 # stops the upgrade, also after a review.
 function(lose_rules build)
   edit_report(${build} "Assertion failure (rule 'copperline_canary')" "Assertion failure")
-  edit_report(${build} "\"type\": \"assertion_failure\"" "\"type\": \"silk_overlap\"")
+  edit_report(${build} "\"type\": \"assertion_failure\"" "\"type\": \"track_dangling\"")
 endfunction()
 fresh_board()
 lose_rules(new)

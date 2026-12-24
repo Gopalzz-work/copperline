@@ -294,16 +294,23 @@ refuse_upgrade("incomplete check" 3 upgrade_blocked --adopt "${digest}")
 fresh_all()
 file(WRITE "${amp}/dual-follower.kicad_pcb"
   "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\"))\n")
-make_preview("board")
-# A build without the board parts does not compare the board, and it says so.
+# A build without the board parts does not compare the board, and it says so. A
+# build with them needs a review, because KiCad does not say what each check examined.
+command("board" any "" amp)
 string(JSON compared ERROR_VARIABLE without GET "${out}" board compared)
 if(without)
+  make_preview("board")
   cp_json_assert_eq("${out}" "board" "board" not_checked 0 code)
+  command("board" 0 adopted amp --adopt "${digest}")
 else()
+  command("board" 3 needs_review amp)
   cp_json_assert_on("${out}" "board" board compared)
+  cp_json_assert_off("${out}" "board" board complete)
   cp_json_assert_eq("${out}" "other_edits" "board" not_checked 0 code)
+  string(JSON digest GET "${out}" digest)
+  refuse_upgrade("board" 3 review_not_confirmed --adopt "${digest}")
+  command("board" 0 adopted amp --adopt "${digest}" --reviewed)
 endif()
-command("board" 0 adopted amp --adopt "${digest}")
 cp_assert_file_equal("${amp}/dual-follower.kicad_pcb"
   "${copy}/dual-follower.kicad_pcb" "board")
 file(REMOVE_RECURSE "${copy}" "${preview}")

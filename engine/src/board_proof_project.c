@@ -24,6 +24,7 @@ typedef struct {
     CpRulesClasses *classes;
     bool place_text;
     bool library_error;
+    bool *ignored;
 } Reader;
 
 /* The values of KiCad for a project without these members. */
@@ -185,8 +186,12 @@ static void read_severities(Reader *r)
 {
     while (cp_json_pull_member(r->p)) {
         const bool library = cp_text_is(r->p->text, "lib_footprint_mismatch");
+        const size_t check = cp_drc_check_find(r->p->text);
         if (!cp_json_pull_value(r->p)) {
             return;
+        }
+        if (check < cp_drc_check_count()) {
+            r->ignored[check] = token_is(r, "\"ignore\"");
         }
         r->library_error = library ? token_is(r, "\"error\"") : r->library_error;
         (void)cp_json_pull_skip(r->p);
@@ -413,8 +418,12 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
 {
     Reader r = {pull, false, false, false, false, false, false, false, EDGE_DEFAULT, 0, 0,
                 MICROVIA_MINIMUM,
-                INT64_MAX, false, &project->classes, false, false};
+                INT64_MAX, false, &project->classes, false, false,
+                project->ignored};
     cp_error_clear(error);
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        project->ignored[i] = false;
+    }
     project->zero_clearance = true;
     project->tuning_profile = true;
     project->pair_profile = true;

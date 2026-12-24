@@ -54,7 +54,8 @@ function(fresh_all)
   install(new "${new_version}" "${new_commit}")
 endfunction()
 
-# The installations are those in tools. Each result goes to the output.
+# The installations are those in tools. Each result goes to the output. The status
+# "any" is for a command that the case then does again with its status.
 function(run label status)
   set(paths "${base}/empty")
   foreach(name IN LISTS tools)
@@ -66,7 +67,9 @@ function(run label status)
     "TMP=${base}/tmp" "TEMP=${base}/tmp" "KICAD_CLI=${selected}" "KICAD_SHARE="
     "COPPERLINE_KICAD_TIMEOUT_MS=" "COPPERLINE_TEST_UPGRADE_STOP=${stop}"
     "${cli}" upgrade ${ARGN})
-  cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
+  if(NOT "${status}" STREQUAL "any")
+    cp_assert_eq("${result}" "${status}" "${label}: exit (${err}) ${out}")
+  endif()
   cp_assert_empty_stderr("${err}" "${label}")
   file(GLOB left "${base}/tmp/copperline*")
   if("${stop}" STREQUAL "")
