@@ -152,6 +152,17 @@ Two TI reference designs have layout files and published measurements. Their lic
 
 The predictions use the middle of each input range. For the temperatures, the range of the solver is for these inputs only. It is much wider than the errors, so an error of 0.4 K does not show an accuracy of 0.4 K. The ranges of the voltage and the resistance include the tolerances of the copper, but not that of the shunt. The published resistance is above this range. TI does not publish some inputs. We assumed them: the coefficient of the lower side (5 to 12 W/(m2 K)), the power of the transistors (from their data sheet) and no heat in the connectors. With all tolerances, the range for the hottest place at 30 A is 43 to 127 degC. It contains the published value, but it shows that the cooling must be known better for a decision.
 
+To repeat the comparison, use these files of 2026-12-23:
+
+| | TIDA-020065 | TIDA-00795 |
+| --- | --- | --- |
+| Guide | [TIDUF43](https://www.ti.com/lit/pdf/tiduf43), thermal images on page 20 | [TIDUBK1](https://www.ti.com/lit/pdf/tidubk1), table 5 on page 27 |
+| Layout | [TIDMD71](https://www.ti.com/lit/zip/TIDMD71), `Smart_Fuse.PcbDoc` | [TIDCC04](https://www.ti.com/lit/zip/TIDCC04), `TIDA-00795_PCBLayout.PcbDoc` |
+| SHA-256 of the zip file | `42ae981c6978cde6f76388585498a39a5fe444b16d83dca62868a397a9ac3360` | `2fbff1dc6d1d33eab2d65966d2440c7df2cdb508ff37296cced2abfd8fcccf71` |
+| Copper | 4 layers, 71/36/36/71 um, board 1.585 mm | 2 layers, 70 um, board 1.66 mm |
+
+Import each layout with `kicad-cli pcb import --format altium`. Do not fill the zones again after the import, because the clearance setting is lost. In the imported board of TIDA-020065, the marked spot is at (149.5, 104.8) mm for 25 A and at (145.4, 106.5) mm for 30 A. The text of its guide gives a rise of 55.5 degC, but its image shows 50.5 K. The comparison uses the image.
+
 ## Limits
 
 - Direct current and constant temperature only. There is no skin effect and no heating over time.
