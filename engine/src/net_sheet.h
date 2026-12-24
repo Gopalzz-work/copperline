@@ -45,7 +45,7 @@ typedef struct {
 } CpNetSpot;
 
 /* The lines are in three lists: horizontal by y and left end, vertical by x and
- * upper end, and the others. */
+ * upper end, and the others by the left end. */
 typedef enum {
     CP_NET_FLAT = 0,
     CP_NET_UPRIGHT = 1,
@@ -59,6 +59,7 @@ typedef struct {
     size_t count;
     size_t lines[CP_NET_LINE_LISTS][CP_RV_MAX_ITEMS];
     size_t line_count[CP_NET_LINE_LISTS];
+    int64_t reach[CP_NET_LINE_LISTS][CP_RV_MAX_ITEMS];
     /* The use of each symbol on the sheet, or the number of uses. */
     size_t use_of[CP_RV_MAX_ITEMS];
 } CpNetPlaces;

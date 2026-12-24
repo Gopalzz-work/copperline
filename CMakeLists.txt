@@ -1419,7 +1419,11 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_tx case_tx.cmake)
   copperline_add_installed_case(installed_eval case_eval.cmake)
-  set_tests_properties(installed_schematic_check installed_eval PROPERTIES
+  copperline_add_installed_case(installed_eval_merge case_eval_merge.cmake)
+  copperline_add_installed_case(installed_eval_parts case_eval_parts.cmake)
+  copperline_add_installed_case(installed_eval_apply case_eval_apply.cmake)
+  set_tests_properties(installed_schematic_check installed_eval
+    installed_eval_merge installed_eval_parts installed_eval_apply PROPERTIES
     TIMEOUT 300)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   add_test(NAME installed_upgrade

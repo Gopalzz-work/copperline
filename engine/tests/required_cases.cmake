@@ -85,6 +85,9 @@ set(CP_MANDATORY_CASES_COMMON
   installed_upgrade_check
   installed_schematic_check
   installed_eval
+  installed_eval_merge
+  installed_eval_parts
+  installed_eval_apply
   unit_eval
   unit_snapshot_compare
   unit_sheet_rules

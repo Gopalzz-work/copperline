@@ -424,7 +424,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_simulate_real \
   unit_vary_math unit_vary_study installed_simulate_variation \
   installed_variation_real \
-  unit_eval installed_eval \
+  unit_eval installed_eval installed_eval_merge installed_eval_parts installed_eval_apply \
   unit_preview \
   unit_project_tx unit_tx_faults installed_tx \
   unit_sheet_merge \

@@ -145,7 +145,7 @@ Only a decision about a part, a sheet or a complete sheet file permits that a pi
 
 `findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion, a rule that is now ignored and another setting of the rules check (`rule_setting_changed`) each give `needs_review`, because a setting can hide a finding. KiCad takes some items of a finding at random. Copperline makes [these findings](schematic-check.md#findings-of-kicad) depend on the files only.
 
-**For [the rules with one finding for a net](schematic-check.md#rules-with-one-finding-for-a-net), the finding has all objects of the net that the rule examines.** So each new object on a net with such a finding gives `needs_review`, with a `new` and a `fixed` finding. A harmless change of the net, for example a new correct pin, has the same effect. A direct edit of a value does not. A net that Copperline cannot follow gives `needs_review` in each preview. For three of these rules, KiCad examines only one object of the net, so a `fixed` finding of `net_not_bus_member`, `bus_to_bus_conflict` or `no_connect_connected` also gives `needs_review`.
+**For [the rules that show only some objects](schematic-check.md#rules-that-show-only-some-objects), the finding is `unchanged` only if the complete connections of its net are the same.** So each change of a net with such a finding gives `needs_review`, with a `new` and a `fixed` finding. A harmless change of the net, for example a new correct pin, has the same effect. A direct edit of a value does not, and neither does a net that only moves. [A net that is not sure](schematic-check.md#a-net-that-is-not-sure), for example because of a text variable in a name, gives `needs_review` in each preview. [KiCad does not report some faults](schematic-check.md#faults-that-kicad-does-not-report), and Copperline does not see them. For three of the rules, KiCad examines only one object of the net, so a `fixed` finding of `net_not_bus_member`, `bus_to_bus_conflict` or `no_connect_connected` also gives `needs_review`.
 
 ### Reviews
 
@@ -168,5 +168,8 @@ The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 40
 | Test | Contents |
 | --- | --- |
 | `unit_eval` | The nets that two changes and a decision together give, the pairs of findings and the next command |
-| `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
+| `installed_eval` | Recorded answers of KiCad: each refusal, an edit of a value, a proposal, conflicts with three values, line ends and places of the preview |
+| `installed_eval_merge` | Recorded answers of KiCad: decisions beside a lost connection, scopes with a reference, variants, net classes and directives |
+| `installed_eval_parts` | Recorded answers of KiCad: values from the project settings, and new and removed parts, places and connections |
+| `installed_eval_apply` | Recorded answers of KiCad: new and removed units, the sources and the records of a preview, links, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
 | `installed_eval_real_kicad` | KiCad 10: a moved channel, a note, a field, a reference and a fitted state stay after a regeneration (H3), and one value in one of two similar channels changes one sheet only (H4) |

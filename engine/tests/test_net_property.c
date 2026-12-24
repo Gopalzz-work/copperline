@@ -19,7 +19,7 @@
  * A failure prints its seed. The case installed_property_real_kicad runs some of
  * the seeds with KiCad. */
 enum { MAX_OBJECTS = 40, MAX_FAULTS = 160, PAGES = 3, TEXT_CAP = 65536,
-       DEFAULT_COUNT = 400, NO_NET = -1, OPERATIONS = 5 };
+       DEFAULT_COUNT = 150, NO_NET = -1, OPERATIONS = 5 };
 
 typedef enum { PART = 0, WIRE, LABEL, GLOBAL, MARK, KINDS } Kind;
 

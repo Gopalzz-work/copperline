@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "../src/finding_state.h"
@@ -879,6 +880,43 @@ static const StateCase state_cases[] = {
       LABEL("l1", "LX", "0 0")}, {NULL, NULL}, NULL, true}
 };
 
+/* A coordinate of the start of a wire, from "X Y) (xy X Y". */
+static int64_t map_start(const char *wire, size_t number)
+{
+    const char *at = number == 0U ? wire : strchr(wire, ' ');
+    return at == NULL ? 0 : (int64_t)strtol(at, NULL, 10) * 1000000;
+}
+
+/* A label on the middle of a wire of each direction, with other wires around it.
+ * The label must be in the state of the wire that it touches. */
+static void test_lines(void)
+{
+    static const char *const wires[] = {"0 0) (xy 20 0", "10 -10) (xy 10 10",
+        "0 -10) (xy 20 10", "20 -10) (xy 0 10", "20 0) (xy 0 0"};
+    for (size_t i = 0U; i < sizeof wires / sizeof wires[0]; ++i) {
+        for (size_t side = 0U; side < 2U; ++side) {
+            const Report report = {"unconnected_wire_endpoint", "KiCad", "w1",
+                                   "", 0, 0};
+            const int put = snprintf(many, sizeof many,
+                "(wire (pts (xy %s)) (uuid \"w1\"))"
+                WIRE("w2", "0 1", "3 1") WIRE("w3", "1 -10", "1 -5")
+                WIRE("w4", "-9 0", "-5 0") WIRE("w5", "12 0", "30 0")
+                WIRE("w6", "-40 -40", "-30 -10") WIRE("w7", "10 20", "10 30")
+                LABEL("l1", "A", "%s"), wires[i], side == 0U ? "10 0" : "11 4");
+            check((bool)(put > 0), "lines", "text");
+            const Use use = {"a", "/r", "", many};
+            CpSnapshot *s = side == 0U ? &left : &right;
+            add_sheets(s, &use, 1U);
+            add_finding(s, "/r", &report);
+            s->items[0].x = map_start(wires[i], 0U);
+            s->items[0].y = map_start(wires[i], 1U);
+            settle(s, &use, 1U);
+            check((bool)!is_lost(s, 0U), "lines", wires[i]);
+        }
+        expect_classes(wires[i], 1U, 1U, 0U);
+    }
+}
+
 static void run_state(CpSnapshot *s, const StateCase *c, size_t side)
 {
     const Use uses[FILES] = {{"a", "/r", c->top[side], ""},
@@ -1044,6 +1082,7 @@ int main(void)
     test_sheets();
     test_two_uses();
     test_states();
+    test_lines();
     test_item_limit();
     test_lost();
     test_kept();

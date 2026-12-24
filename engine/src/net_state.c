@@ -5,7 +5,6 @@ void cp_state_start(CpNetState *state, const CpSnapshot *snapshot)
 {
     cp_graph_start(&state->graph, snapshot);
     state->graph.locals = true;
-    cp_zero_bytes(state->sums, sizeof state->sums);
     cp_zero_bytes(state->flags, sizeof state->flags);
     state->doubt = CP_DOUBT_NONE;
     state->alias = false;
@@ -194,6 +193,7 @@ void cp_state_join(CpNetState *state)
     }
     cp_graph_finish(&state->graph);
     for (size_t i = 0U; i < state->graph.node_count; ++i) {
+        state->sums[i] = 0U;
         const uint32_t top = cp_graph_top(&state->graph, (uint32_t)i);
         state->flags[top] |= state->flags[i];
     }

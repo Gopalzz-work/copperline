@@ -143,15 +143,27 @@ static CpNetLineList list_of(const CpRvItem *line)
 /* The start of a line in its own direction, and the place of the list. */
 static int64_t low_end(const CpRvItem *line)
 {
-    const bool flat = (bool)(list_of(line) == CP_NET_FLAT);
-    const int64_t a = flat ? line->x : line->y;
-    const int64_t b = flat ? line->x2 : line->y2;
+    const bool upright = (bool)(list_of(line) == CP_NET_UPRIGHT);
+    const int64_t a = upright ? line->y : line->x;
+    const int64_t b = upright ? line->y2 : line->x2;
     return a < b ? a : b;
 }
 
+static int64_t high_end(const CpRvItem *line)
+{
+    return list_of(line) == CP_NET_UPRIGHT
+        ? line->y + line->y2 - low_end(line)
+        : line->x + line->x2 - low_end(line);
+}
+
+/* The other lines are in one row. */
 static int64_t row_of(const CpRvItem *line)
 {
-    return list_of(line) == CP_NET_FLAT ? line->y : line->x;
+    const CpNetLineList list = list_of(line);
+    if (list == CP_NET_SLANTED) {
+        return 0;
+    }
+    return list == CP_NET_FLAT ? line->y : line->x;
 }
 
 static int order_line(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
@@ -162,6 +174,20 @@ static int order_line(const void *context, size_t left, size_t right) // NOLINT(
     int order = cp_net_by_number(row_of(a), row_of(b));
     order = order != 0 ? order : cp_net_by_number(low_end(a), low_end(b));
     return order != 0 ? order : cp_net_by_number((int64_t)left, (int64_t)right);
+}
+
+/* The largest end of the lines from the start of the row to this one. */
+static void find_reach(const CpNetSheet *x, size_t list)
+{
+    CpNetPlaces *p = x->places;
+    for (size_t i = 0U; i < p->line_count[list]; ++i) {
+        const CpRvItem *line = &x->map->items[p->lines[list][i]];
+        const int64_t last = i > 0U ? p->reach[list][i - 1U] : 0;
+        const bool same = (bool)(i > 0U
+            && row_of(&x->map->items[p->lines[list][i - 1U]]) == row_of(line));
+        p->reach[list][i] = same && last > high_end(line) ? last
+                                                          : high_end(line);
+    }
 }
 
 void cp_net_read_places(const CpNetSheet *x)
@@ -192,8 +218,9 @@ void cp_net_read_places(const CpNetSheet *x)
         add_spot(p, (size_t)CP_RV_FIRST_PIN + i, pin->x, pin->y);
     }
     cp_index_order(p->order, p->count, order_spot, p);
-    for (size_t i = 0U; i < (size_t)CP_NET_SLANTED; ++i) {
+    for (size_t i = 0U; i < (size_t)CP_NET_LINE_LISTS; ++i) {
         cp_index_sort(p->lines[i], p->line_count[i], order_line, x->map);
+        find_reach(x, i);
     }
 }
 
@@ -239,15 +266,31 @@ size_t cp_net_near(const CpNetPlaces *places, const CpSnapItem *item,
 
 /* Lines */
 
-static size_t row_from(const CpNetSheet *x, size_t list, int64_t row) // NOLINT(bugprone-easily-swappable-parameters)
+static int64_t row_at(size_t list, const CpNetSpot *spot)
+{
+    if (list == (size_t)CP_NET_SLANTED) {
+        return 0;
+    }
+    return list == (size_t)CP_NET_FLAT ? spot->y : spot->x;
+}
+
+static int64_t place_in(size_t list, const CpNetSpot *spot)
+{
+    return list == (size_t)CP_NET_UPRIGHT ? spot->y : spot->x;
+}
+
+/* The first line of the row that can have the place. */
+static size_t start_of(const CpNetSheet *x, size_t list, const CpNetSpot *spot)
 {
     const CpNetPlaces *p = x->places;
+    const int64_t row = row_at(list, spot);
     size_t low = 0U;
     size_t high = p->line_count[list];
     while (low < high) {
         const size_t middle = low + ((high - low) / 2U);
-        const bool before = (bool)(row_of(
-            &x->map->items[p->lines[list][middle]]) < row);
+        const int64_t own = row_of(&x->map->items[p->lines[list][middle]]);
+        const bool before = (bool)(own < row
+            || (own == row && p->reach[list][middle] < place_in(list, spot)));
         low = before ? middle + 1U : low;
         high = before ? high : middle;
     }
@@ -266,22 +309,12 @@ static bool is_through(const CpRvItem *line, const CpNetSpot *spot)
                       == (line->y2 - line->y) * (spot->x - line->x));
 }
 
-/* The list of a row ends at a line of another row, or at one that starts after
- * the place. */
+/* The search ends at a line of another row, or at one that starts after the
+ * place. */
 static bool is_past(const CpRvItem *line, size_t list, const CpNetSpot *spot)
 {
-    const bool flat = (bool)(list == (size_t)CP_NET_FLAT);
-    return (bool)(list != (size_t)CP_NET_SLANTED
-        && (row_of(line) != (flat ? spot->y : spot->x)
-            || low_end(line) > (flat ? spot->x : spot->y)));
-}
-
-static size_t start_of(const CpNetSheet *x, size_t list, const CpNetSpot *spot)
-{
-    if (list == (size_t)CP_NET_SLANTED) {
-        return 0U;
-    }
-    return row_from(x, list, list == (size_t)CP_NET_FLAT ? spot->y : spot->x);
+    return (bool)(row_of(line) != row_at(list, spot)
+                  || low_end(line) > place_in(list, spot));
 }
 
 /* The next line of one list. */
