@@ -86,6 +86,8 @@ typedef union {
     CpObligationStorage obligation;
     /* Also for the command eval of a board. */
     CpBoardBatchStorage board_batch;
+    /* Also for the command check board. */
+    CpProofRun proof;
 } CpMcpStorage;
 
 /* The session keeps the project between two calls, also when another operation
@@ -131,11 +133,9 @@ typedef union {
     CpBom bom;
     /* generate handoff and check handoff. */
     CpHandoff handoff;
-    /* check board. */
-    CpProofRun proof;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
-     * and review of a board only mcp.operation.obligation, and eval of a board only
-     * mcp.operation.board_batch. */
+     * and review of a board only mcp.operation.obligation, eval of a board only
+     * mcp.operation.board_batch, and check board only mcp.operation.proof. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
 

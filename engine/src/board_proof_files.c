@@ -6,11 +6,20 @@
  * loop only: it permits a file of 256 GB. */
 enum { MAX_BLOCKS = 4194304 };
 
-static bool input_error(CpError *error, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
-                        const char *name)
+/* A name that is too long is only in the message. */
+void cp_proof_file_refuse(CpProofFiles *files, const char *name)
+{
+    if (!cp_copy(files->refused, sizeof files->refused, name)) {
+        files->refused[0] = '\0';
+    }
+}
+
+static bool input_error(CpProofFiles *files, CpError *error, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *message, const char *name)
 {
     char text[CP_ERROR_CAP];
     CpText out;
+    cp_proof_file_refuse(files, name);
     cp_text_init(&out, text, sizeof text);
     cp_text_add(&out, message);
     cp_text_add(&out, name);
@@ -40,7 +49,7 @@ static CpProofFile *add_file(CpProofFiles *files, const char *name,
             return item;
         }
     }
-    (void)input_error(error, "limit_exceeded",
+    (void)input_error(files, error, "limit_exceeded",
         "The project has too many files, or this name is too long: ", name);
     return NULL;
 }
@@ -177,13 +186,13 @@ bool cp_proof_file_copy(CpProofFiles *files, const char *name, bool optional,
     switch (copy_file(files->root, name, to, item->hash)) {
     case STREAM_OK:
         return item->hash[0] != '\0' || optional ? true
-            : input_error(error, "missing_file",
+            : input_error(files, error, "missing_file",
                           "The project does not have the file ", name);
     case STREAM_WRITE:
         return copy_error(error);
     case STREAM_READ:
     default:
-        return input_error(error, "unreadable_file",
+        return input_error(files, error, "unreadable_file",
             "This file cannot be read, or it is not in the project directory: ",
             name);
     }
@@ -213,14 +222,14 @@ bool cp_proof_file_exists(const CpProofFiles *files, const char *name)
     return false;
 }
 
-bool cp_proof_files_same(const CpProofFiles *files, CpError *error)
+bool cp_proof_files_same(CpProofFiles *files, CpError *error)
 {
     static const CpProofTargets none = {{NULL}, 0U};
     for (size_t i = 0U; i < files->count; ++i) {
         char hash[CP_SHA256_CAP];
         if (copy_file(files->root, files->items[i].name, &none, hash) != STREAM_OK
             || !cp_text_is(hash, files->items[i].hash)) {
-            (void)input_error(error, "project_changed",
+            (void)input_error(files, error, "project_changed",
                 "This file changed during the proof: ", files->items[i].name);
             (void)cp_copy(error->recovery, sizeof error->recovery,
                 "Save the project, wait until no program changes it, and run the command again.");
