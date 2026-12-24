@@ -7,6 +7,7 @@
 #include "expectation.h"
 #include "inspect.h"
 #include "kicad_run.h"
+#include "finding_state.h"
 #include "net_members.h"
 #include "net_names.h"
 #include "netlist_read.h"
@@ -92,6 +93,8 @@ typedef struct {
     CpPinWork pins;
     CpNetNames names;
     CpNetMembers members;
+    CpNetPlaces places;
+    CpFindingStates states;
     /* comparison is against the intent or the source. resave is the project,
      * or the target of an upgrade, before and after KiCad saved it again. */
     CpComparison comparison;

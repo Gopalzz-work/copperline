@@ -67,6 +67,7 @@ static void build(CpSnapshot *s)
     finding->rule = cp_snap_store(s, "pin_not_connected");
     finding->severity = cp_snap_store(s, "error");
     finding->sheet = cp_snap_store(s, "/r");
+    finding->state = cp_snap_store(s, "fnv1a64:0000000000000003");
     CpSnapItem *item = cp_snap_add_item(s);
     item->uuid = cp_snap_store(s, "u1");
     item->x = -1270100;
@@ -106,6 +107,8 @@ static void test_round_trip(void)
                  && origin.input_count == 1U && second.has_findings
                  && second.all_fields && second.sheet_count == 1U
                  && second.items[0].x == -1270100
+                 && cp_text_is(cp_snap_text(&second, second.findings[0].state),
+                               "fnv1a64:0000000000000003")
                  && second.setting_count == 1U
                  && cp_text_is(cp_snap_text(&second, second.settings[0].value),
                                "ignore")), "round trip", "members");
@@ -124,6 +127,27 @@ static void test_round_trip(void)
     const size_t next = write_file();
     check((bool)(cp_expect_read(file, next, &second, &origin, &work, &error)
                  && !second.has_findings), "round trip", "no findings");
+}
+
+static size_t change(const char *from, const char *to, bool seal);
+
+/* A file of an earlier version has no connections. It can be read, and the
+ * finding is then not the same one. */
+static void test_earlier_file(void)
+{
+    CpError error = {0};
+    build(&first);
+    (void)write_file();
+    const size_t length = change(
+        "\"connections\":\"fnv1a64:0000000000000003\",", "", true);
+    check((bool)(cp_expect_read(other, length, &second, &origin, &work, &error)
+                 && second.findings[0].state == 0U), "earlier file",
+          error.reason);
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_compare_findings(&second, &first, &compare_work, &result);
+    check((bool)(result.classes[CP_FINDING_NEW] == 1U
+                 && result.classes[CP_FINDING_FIXED] == 1U), "earlier file",
+          "another finding");
 }
 
 /* Copy file to other with one change, and give the content its digest again,
@@ -177,6 +201,8 @@ static void test_refused(void)
         {"\"nets\":[", "\"nets\":{"},
         {"\"findings\":[", "\"findings\":[7,"},
         {"\"x\":-", "\"x\":\"-"},
+        {"\"excluded\":false,", ""},
+        {"\"connections\":\"fnv1a64:", "\"connections\":7,\"b\":\"fnv1a64:"},
         {"\"rule_settings\":[", "\"rule_settings\":[7,"},
         {"\"rule_settings\":[", "\"other_settings\":["},
         {"copperline.expectation.v1", "copperline.expectation.v2"}};
@@ -605,6 +631,7 @@ int main(void)
     test_upgrade_verdict();
     test_completion();
     test_round_trip();
+    test_earlier_file();
     test_refused();
     test_take_findings();
     test_marks();

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "../src/finding_state.h"
 #include "../src/net_members.h"
 #include "../src/snapshot_compare.h"
 #include "../src/text.h"
@@ -15,6 +16,8 @@ enum { TEXT_CAP = 4194304, LINE_CAP = 16384, FILES = 2, MANY = 10000,
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpRvMap map; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpNetMembers members; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpNetPlaces places; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpFindingStates states; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSnapshot left; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSnapshot right; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCompareWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -58,8 +61,8 @@ static void check(bool condition, const char *label, const char *detail)
 #define U(id, part, reference, at) SYMBOL(id, part, reference, at, \
     USED("/r", reference, "1"))
 
-/* ST has two pins at one place, and the second unit of TWO has the pin 2. ALT
- * can also be an output. LONG has a number that is no part number. */
+/* ST has two pins at one place, and the second unit of TWO has the pin 2. FAR has
+ * its second pin at another place. ALT can also be an output. LONG has a number that is no part number. */
 static const char library[] = "(kicad_sch (version 20260306) (lib_symbols "
     PART("IN", PIN("input", "1")) PART("OUT", PIN("output", "1"))
     PART("PAS", PIN("passive", "1")) PART("NCT", PIN("no_connect", "1"))
@@ -69,6 +72,11 @@ static const char library[] = "(kicad_sch (version 20260306) (lib_symbols "
     "(symbol \"PW\" (power global) (symbol \"PW_1_1\" " PIN("power_in", "1")
     ")) (symbol \"TWO\" (symbol \"TWO_1_1\" " PIN("input", "1")
     ") (symbol \"TWO_2_1\" " PIN("input", "2") "))"
+    "(symbol \"MANY\" (symbol \"MANY_1_1\" " PIN("input", "1")
+    ") (symbol \"MANY_2_1\" " PIN("input", "2") ") (symbol \"MANY_3_1\" "
+    PIN("input", "3") "))"
+    "(symbol \"FAR\" (symbol \"FAR_1_1\" " PIN("input", "1")
+    "(pin input line (at 0.54 0 0) (length 0) (name \"N\") (number \"2\"))))"
     "(symbol \"ALT\" (symbol \"ALT_1_1\" (pin input line (at 0 0 0) (length 0)"
     " (name \"N\") (number \"1\") (alternate \"O\" output line)))))";
 
@@ -151,18 +159,27 @@ static void read_step(CpSnapshot *s, const Use *uses, size_t count,
         for (size_t k = 0U; k < i; ++k) {
             known = (bool)(known || cp_text_is(uses[k].file, uses[i].file));
         }
-        if (known || !cp_members_need(&members, s, uses[i].file, second)) {
+        if (known) {
             continue;
         }
         const int length = snprintf(sheet, sizeof sheet, "%s %s %s)", library,
                                     uses[i].body, uses[i].more);
         check((bool)(length > 0 && (size_t)length < sizeof sheet), "sheet",
               uses[i].file);
-        if (cp_rv_names_read(&map, sheet, strlen(sheet)) == CP_KLIB_OK) {
-            cp_members_sheet(&members, s, &map, uses[i].file, second);
-        } else {
-            cp_members_lose(&members, s, uses[i].file);
+        const CpNetSheet own = {s, &map, NULL, &places, 0U};
+        if (!second) {
+            cp_findings_text(&states, uses[i].file, sheet, strlen(sheet));
         }
+        if (cp_rv_names_read(&map, sheet, strlen(sheet)) != CP_KLIB_OK) {
+            cp_members_lose(&members, s, uses[i].file);
+            cp_findings_lose(&states);
+            continue;
+        }
+        cp_net_read_places(&own);
+        if (cp_members_need(&members, s, uses[i].file, second)) {
+            cp_members_sheet(&members, &own, uses[i].file, second);
+        }
+        cp_findings_read(&states, &own, uses[i].file, second);
     }
 }
 
@@ -170,10 +187,14 @@ static void read_step(CpSnapshot *s, const Use *uses, size_t count,
 static void settle(CpSnapshot *s, const Use *uses, size_t count)
 {
     cp_members_start(&members, s);
+    cp_findings_start(&states, s);
     read_step(s, uses, count, false);
     cp_members_join(&members, s);
+    cp_findings_join(&states, s);
     read_step(s, uses, count, true);
+    cp_findings_finish(&states, s);
     cp_members_finish(&members, s);
+    cp_findings_explain(s, sheet, sizeof sheet);
     cp_order_findings(s, &work);
     check((bool)!s->overflow, "settle", "overflow");
 }
@@ -216,7 +237,7 @@ static void expect_classes(const char *label, size_t new_count, size_t fixed, //
 static bool is_lost(const CpSnapshot *s, size_t finding)
 {
     return (bool)(finding < s->finding_count
-        && cp_members_is_lost(cp_snap_text(s, s->findings[finding].text)));
+        && cp_finding_has_reason(cp_snap_text(s, s->findings[finding].text)));
 }
 
 /* Rules */
@@ -707,6 +728,230 @@ static void test_two_uses(void)
     expect_items(&left, "child sheet", "Wire; Wire");
 }
 
+/* States */
+
+/* The same answer of KiCad for two projects, with one or two sheet files. word is
+ * a part of the reason when the finding is never the same one, and same says that
+ * the state must be equal. */
+typedef struct {
+    const char *label;
+    const char *rule;
+    Report item;
+    const char *top[2];
+    const char *child[2];
+    const char *word;
+    bool same;
+} StateCase;
+
+#define PARTS_AT(place) U("s1", "PAS", "U1", place " 0") \
+    U("s2", "PAS", "U2", place " 9")
+#define SHEET_FILE(name) name "(sheet (at 90 90) (size 9 9) (uuid \"s\"))"
+#define PLACED(id, unit, at) "(symbol (lib_id \"MANY\") (at " at \
+    " 0) (unit " unit ") (uuid \"" id "\") (property \"Reference\" \"U1\"" \
+    " (at 0 0 0)))"
+
+static const StateCase state_cases[] = {
+    /* The object is in the list before it is faulty. */
+    {"a label leaves its wire", "label_dangling", AT("l1", "", 40, 40),
+     {LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 0") WIRE("w1", "0 0", "9 0"),
+      LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 5")
+          WIRE("w1", "0 0", "9 0")}, {NULL, NULL}, NULL, false},
+    {"a wire leaves its label", "label_dangling", AT("l1", "", 40, 40),
+     {LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 0") WIRE("w1", "0 0", "9 0"),
+      LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 0")
+          WIRE("w1", "0 5", "9 5")}, {NULL, NULL}, NULL, false},
+    {"the parts of a label go away", "label_dangling", AT("l1", "", 40, 40),
+     {LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "0 0") PARTS_AT("0"),
+      LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "0 0") PARTS_AT("5")},
+     {NULL, NULL}, NULL, false},
+    {"a bus gets another name", "net_not_bus_member", AT("e1", "", 2, 0),
+     {BUS("b1", "0 0", "9 0") LABEL("l1", "A[0..1]", "1 0") ENTRY("e1", "2 0")
+          BUS("b2", "20 0", "29 0") LABEL("l2", "Z[0..1]", "21 0")
+          ENTRY("e2", "22 0") WIRE("w1", "3 1", "23 1") LABEL("l3", "Z0", "9 1"),
+      BUS("b1", "0 0", "9 0") LABEL("l1", "A[0..1]", "1 0") ENTRY("e1", "2 0")
+          BUS("b2", "20 0", "29 0") LABEL("l2", "Q[0..1]", "21 0")
+          ENTRY("e2", "22 0") WIRE("w1", "3 1", "23 1") LABEL("l3", "Z0", "9 1")},
+     {NULL, NULL}, NULL, false},
+    {"the other end of a wire opens", "unconnected_wire_endpoint",
+     AT("w1", "", 0, 0),
+     {WIRE("w1", "0 0", "9 0") U("s1", "PAS", "U1", "0 0"),
+      WIRE("w1", "0 0", "9 0") U("s1", "PAS", "U1", "9 0")}, {NULL, NULL}, NULL,
+     false},
+    /* The net moves as a whole, and a power symbol gets another reference. */
+    {"the net moves", "label_dangling", AT("l1", "", 40, 40),
+     {LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 0") WIRE("w1", "0 0", "9 0")
+          U("s1", "PAS", "U1", "0 0"),
+      LABEL("l1", "LX", "40 40") LABEL("l2", "LX", "2 7") WIRE("w1", "0 7", "9 7")
+          U("s1", "PAS", "U8", "0 7")}, {NULL, NULL}, NULL, true},
+    {"another net changes", "label_dangling", AT("l1", "", 40, 40),
+     {LABEL("l1", "LX", "40 40"), LABEL("l1", "LX", "40 40")
+          WIRE("w1", "0 0", "9 0")}, {NULL, NULL}, NULL, true},
+    /* Text variables */
+    {"a label with a variable", "label_dangling", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0"),
+      LABEL("l1", "LX", "0 0") LABEL("l2", "${RAIL}", "5 0")}, {NULL, NULL},
+     "text variable", false},
+    {"a label with an expression", "label_dangling", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0") LABEL("l2", "@{1+1}", "5 0"),
+      LABEL("l1", "LX", "0 0") LABEL("l2", "@{1+1}", "5 0")}, {NULL, NULL},
+     "text variable", false},
+    {"a label of another sheet", "label_dangling", AT("l1", "", 0, 0),
+     {SHEET_FILE(LABEL("l1", "LX", "0 0")), SHEET_FILE(LABEL("l1", "LX", "0 0"))},
+     {LABEL("l2", "${RAIL}", "5 0"), LABEL("l2", "${RAIL}", "9 0")}, NULL, true},
+    {"a global label of another sheet", "label_dangling", AT("l1", "", 0, 0),
+     {SHEET_FILE(LABEL("l1", "LX", "0 0")), SHEET_FILE(LABEL("l1", "LX", "0 0"))},
+     {GLOBAL("l2", "${RAIL}", "5 0"), GLOBAL("l2", "${RAIL}", "9 0")},
+     "text variable", false},
+    {"a power symbol with a variable", "label_dangling", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0") "(symbol (lib_id \"PW\") (at 5 5 0) (unit 1)"
+          " (uuid \"s1\") (property \"Reference\" \"#PWR1\" (at 0 0 0))"
+          " (property \"Value\" \"${RAIL}\" (at 0 0 0)))",
+      LABEL("l1", "LX", "0 0")}, {NULL, NULL}, "text variable", false},
+    /* A sheet file and its copy */
+    {"equal UUIDs", "label_dangling", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")},
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")}, "equal UUIDs", false},
+    {"equal UUIDs, one object for each finding", "undefined_netclass",
+     AT("l1", "", 0, 0), {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")},
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")}, "equal UUIDs", false},
+    {"one object for each finding", "undefined_netclass", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0") LABEL("l2", "LX", "5 0")},
+     {NULL, NULL}, NULL, true},
+    /* A rule that a later version of KiCad can have */
+    {"an unknown rule", "a_new_rule", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0") LABEL("l2", "LX", "5 0")},
+     {NULL, NULL}, NULL, false},
+    {"an unknown rule at a symbol", "a_new_rule", AT("s1", "", 0, 0),
+     {U("s1", "ST", "U1", "0 0"),
+      U("s1", "ST", "U1", "0 0") WIRE("w1", "0 0", "9 0")}, {NULL, NULL}, NULL,
+     false},
+    {"an unknown rule at a sheet", "a_new_rule", AT("s", "", 0, 0),
+     {"(sheet (at 0 0) (size 9 9) (uuid \"s\") (pin \"P\" input (at 0 5 180)"
+          " (uuid \"h1\")))",
+      "(sheet (at 0 0) (size 9 9) (uuid \"s\") (pin \"P\" input (at 0 5 180)"
+          " (uuid \"h1\")))" WIRE("w1", "0 5", "9 5")}, {NULL, NULL}, NULL, false},
+    {"an unknown rule at another object", "a_new_rule", AT("x", "", 70, 70),
+     {LABEL("l1", "LX", "0 0"), LABEL("l1", "LX", "0 0")}, {NULL, NULL},
+     "cannot follow", false},
+    /* Rules that show only a part */
+    {"a label with the text of a global one", "same_local_global_label",
+     AT("l1", "", 0, 0),
+     {GLOBAL("l1", "SIG", "0 0") LABEL("l2", "SIG", "5 0"),
+      GLOBAL("l1", "SIG", "0 0") LABEL("l2", "SIG", "5 0")},
+     {"", LABEL("l3", "SIG", "0 0")}, NULL, false},
+    {"a missing unit", "missing_unit", AT("s1", "Symbol U1 [MANY]", 0, 0),
+     {PLACED("s1", "1", "0 0") PLACED("s2", "2", "9 0"),
+      PLACED("s1", "1", "0 0") LABEL("l1", "N", "0 0")}, {NULL, NULL}, NULL, false},
+    {"the same units", "missing_unit", AT("s1", "Symbol U1 [MANY]", 0, 0),
+     {PLACED("s1", "1", "0 0") PLACED("s2", "2", "9 0"),
+      PLACED("s1", "1", "0 0") PLACED("s2", "2", "19 0") LABEL("l1", "N", "0 0")},
+     {NULL, NULL}, NULL, true},
+    {"the units of a part on another net", "different_unit_net",
+     AT("", "Symbol U1 Pin 1 [N, Input, Line]", 0, 0),
+     {PLACED("s1", "1", "0 0") PLACED("s2", "2", "9 0"),
+      PLACED("s1", "1", "0 0") PLACED("s2", "2", "9 0") LABEL("l1", "N", "9 0")},
+     {NULL, NULL}, NULL, false},
+    {"another pin off the grid", "endpoint_off_grid",
+     AT("", "Symbol U1 Pin 1 [N, Input, Line]", 2, 0),
+     {"(symbol (lib_id \"FAR\") (at 2 0 0) (unit 1) (uuid \"s1\")"
+          " (property \"Reference\" \"U1\" (at 0 0 0)))",
+      "(symbol (lib_id \"FAR\") (at 2 0 90) (unit 1) (uuid \"s1\")"
+          " (property \"Reference\" \"U1\" (at 0 0 0)))"}, {NULL, NULL}, NULL,
+     false},
+    {"the other end off the grid", "endpoint_off_grid", AT("w1", "", 2, 0),
+     {WIRE("w1", "2 0", "12.7 0"), WIRE("w1", "2 0", "12.8 0")}, {NULL, NULL},
+     NULL, false},
+    {"another variable", "unresolved_variable", AT("s1", "Symbol U1 [IN]", 0, 0),
+     {U("s1", "IN", "U1", "0 0") "(text \"${A}\" (at 0 0 0))",
+      U("s1", "IN", "U1", "0 0") "(text \"${B}\" (at 0 0 0))"}, {NULL, NULL},
+     NULL, false},
+    {"another text", "unresolved_variable", AT("s1", "Symbol U1 [IN]", 0, 0),
+     {U("s1", "IN", "U1", "0 0") "(text \"${A} \\\" \" (at 0 0 0))",
+      U("s1", "IN", "U1", "0 0") "(text \"B\" (at 0 0 0))"
+          "(text \"${A} \\\" \" (at 0 0 0))"}, {NULL, NULL}, NULL, true},
+    /* The aliases of a sheet have an effect on a bus only. */
+    {"an alias in a sheet", "bus_to_net_conflict", AT("b1", "", 0, 0),
+     {BUS("b1", "0 0", "9 0") "(bus_alias \"A\" (members \"B\"))",
+      BUS("b1", "0 0", "9 0") "(bus_alias \"A\" (members \"C\"))"}, {NULL, NULL},
+     "bus aliases", false},
+    {"an alias and a net without a bus", "label_dangling", AT("l1", "", 0, 0),
+     {LABEL("l1", "LX", "0 0") "(bus_alias \"A\" (members \"B\"))",
+      LABEL("l1", "LX", "0 0")}, {NULL, NULL}, NULL, true}
+};
+
+static void run_state(CpSnapshot *s, const StateCase *c, size_t side)
+{
+    const Use uses[FILES] = {{"a", "/r", c->top[side], ""},
+        {"b", "/r/s", c->child[side] == NULL ? "" : c->child[side], ""}};
+    const size_t count = c->child[side] == NULL ? 1U : (size_t)FILES;
+    Report report = c->item;
+    report.rule = c->rule;
+    report.text = "KiCad";
+    add_sheets(s, uses, count);
+    add_finding(s, "/r", &report);
+    settle(s, uses, count);
+}
+
+static void test_states(void)
+{
+    for (size_t i = 0U; i < sizeof state_cases / sizeof state_cases[0]; ++i) {
+        const StateCase *c = &state_cases[i];
+        run_state(&left, c, 0U);
+        run_state(&right, c, 1U);
+        const char *text = cp_snap_text(&right, right.findings[0].text);
+        const bool lost = (bool)(is_lost(&left, 0U) || is_lost(&right, 0U));
+        check((bool)(lost == (c->word != NULL)), c->label, text);
+        if (c->word != NULL && !is_lost(&right, 0U)) {
+            text = cp_snap_text(&left, left.findings[0].text);
+        }
+        check((bool)(c->word == NULL || strstr(text, c->word) != NULL),
+              c->label, text);
+        cp_compare_reset(&result, CP_COMPARE_DESIGN);
+        cp_compare_findings(&left, &right, &work, &result);
+        const size_t count = c->same ? 0U : 1U;
+        check((bool)(result.classes[CP_FINDING_NEW] == count
+                     && result.classes[CP_FINDING_FIXED] == count), c->label,
+              "new and fixed");
+        /* The same files are the same finding, if the net is sure. */
+        run_state(&right, c, 0U);
+        expect_classes(c->label, is_lost(&left, 0U) ? 1U : 0U,
+                       is_lost(&left, 0U) ? 1U : 0U, 0U);
+    }
+    run_case(&left, &rule_cases[7], 0U, false);
+    left.findings[0].state = 0U;
+    run_case(&right, &rule_cases[7], 0U, false);
+    expect_classes("an earlier expectation", 1U, 1U, 0U);
+}
+
+/* The largest number of findings, each with the longest list. */
+static void test_item_limit(void)
+{
+    enum { NETS = CP_SNAP_MAX_FINDINGS / 8, EACH = 8 };
+    const Use use = {"a", "/r", "", many};
+    size_t used = 0U;
+    add_sheets(&left, &use, 1U);
+    for (size_t i = 0U; i < (size_t)(NETS * (EACH + 1)); ++i) {
+        const size_t net = i / (size_t)(EACH + 1);
+        const size_t own = i % (size_t)(EACH + 1);
+        char id[32];
+        const int put = snprintf(&many[used], sizeof many - used,
+            LABEL("l%05zu", "L%zu", "%zu %zu"), net, own, net, i);
+        used += put > 0 && (size_t)put < sizeof many - used ? (size_t)put : 0U;
+        (void)snprintf(id, sizeof id, "l%05zu", i);
+        const Report report = {"label_dangling", "KiCad", id, "", (int)own,
+                               (int)net};
+        if (own < (size_t)EACH) {
+            add_finding(&left, "/r", &report);
+        }
+    }
+    check((bool)(left.finding_count == (size_t)CP_SNAP_MAX_FINDINGS), "limit",
+          "findings");
+    settle(&left, &use, 1U);
+    check((bool)(left.finding_count == (size_t)NETS
+                 && left.item_count == (size_t)(NETS * (EACH + 1))), "limit",
+          "one finding for each net");
+}
+
 /* Nets that cannot be followed */
 
 static void expect_lost(const char *label, const Use *uses, size_t count,
@@ -748,12 +993,12 @@ static void test_lost(void)
     /* A damaged sheet can be a part of each net. */
     const Use split[FILES] = {half[0], {"b", "/r/s", "(label \"LX\"", named}};
     expect_lost("damaged child", split, (size_t)FILES, &pin);
-    check((bool)(!cp_members_is_lost("KiCad") && !cp_members_is_lost(NULL)),
+    check((bool)(!cp_finding_has_reason("KiCad") && !cp_finding_has_reason(NULL)),
           "lost", "another text");
 }
 
-/* Findings that keep the items of KiCad: another rule, no item, and the second
- * name of a net, which has a reader of its own. */
+/* Findings that keep the items of KiCad: another rule, and the second name of a net,
+ * which has a reader of its own. A rule of a net must have an item. */
 static void test_kept(void)
 {
     static const Report rows[] = {
@@ -778,7 +1023,7 @@ static void test_kept(void)
     finding->rule = cp_snap_store(&left, "label_dangling");
     settle(&left, &use, 1U);
     check((bool)(left.finding_count == 1U && left.item_count == 0U
-                 && !is_lost(&left, 0U)), "kept", "no item");
+                 && is_lost(&left, 0U)), "kept", "no item");
     cp_members_start(NULL, &left);
     cp_members_start(&members, NULL);
 }
@@ -798,6 +1043,8 @@ int main(void)
     test_power_symbol();
     test_sheets();
     test_two_uses();
+    test_states();
+    test_item_limit();
     test_lost();
     test_kept();
     if (failures != 0) {

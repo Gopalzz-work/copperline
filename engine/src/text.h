@@ -46,6 +46,8 @@ bool cp_text_is_path(const char *text);
 size_t cp_json_char(const char *text, size_t left, char out[CP_JSON_CHAR_CAP]);
 bool cp_is_relative_name(const char *name);
 bool cp_text_is(const char *value, const char *expected);
+/* The start of an FNV-1a hash. */
+#define CP_HASH_START 14695981039346656037ULL
 void cp_hash_fnv1a_update(uint64_t *hash, const unsigned char *data, size_t len);
 void cp_hash_fnv1a_text(uint64_t *hash, const char *text);
 bool cp_hash_format(char out[32], uint64_t hash);

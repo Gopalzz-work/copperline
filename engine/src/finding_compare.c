@@ -1,3 +1,4 @@
+#include "finding_state.h"
 #include "index_sort.h"
 #include "net_members.h"
 #include "snapshot_compare.h"
@@ -141,7 +142,9 @@ static int compare_identity(const Side *left, const Side *right)
         order = compare_store(left, item_at(left, i)->uuid, right,
                               item_at(right, i)->uuid);
     }
-    return order != 0 ? order : compare_members(left, right);
+    order = order != 0 ? order : compare_members(left, right);
+    return order != 0 ? order : compare_store(left, left->finding->state, right,
+                                              right->finding->state);
 }
 
 static int compare_places(const Side *left, const Side *right)
@@ -175,17 +178,6 @@ static int compare_rest(const Side *left, const Side *right)
     return order;
 }
 
-/* KiCad names a net two times for some rules, and both findings then have all of
- * its members. */
-static bool is_repeated(const CpSnapshot *s, const CpSnapFinding *left, // NOLINT(bugprone-easily-swappable-parameters)
-                        const CpSnapFinding *right)
-{
-    const Side a = {s, left};
-    const Side b = {s, right};
-    return (bool)(cp_members_has_rule(cp_snap_text(s, left->rule))
-                  && compare_full(&a, &b) == 0 && compare_rest(&a, &b) == 0);
-}
-
 /* Two findings that differ in a written member have a fixed order. KiCad gives
  * equal findings at random, so the index must decide only between copies. */
 static int order_finding(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
@@ -207,29 +199,21 @@ void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work)
     cp_index_order(work->left_list, snapshot->finding_count, order_finding,
                    snapshot);
     size_t used = 0U;
-    size_t count = 0U;
     for (size_t i = 0U; i < snapshot->finding_count; ++i) {
-        const CpSnapFinding *own = &snapshot->findings[work->left_list[i]];
-        if (i > 0U && is_repeated(snapshot,
-                &snapshot->findings[work->left_list[i - 1U]], own)) {
-            continue;
-        }
-        CpSnapFinding *finding = &work->findings[count];
-        *finding = *own;
-        count++;
+        CpSnapFinding *finding = &work->findings[i];
+        *finding = snapshot->findings[work->left_list[i]];
         for (size_t k = 0U; k < finding->items.count; ++k) {
             work->items[used + k] = snapshot->items[finding->items.start + k];
         }
         finding->items.start = used;
         used += finding->items.count;
     }
-    for (size_t i = 0U; i < count; ++i) {
+    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
         snapshot->findings[i] = work->findings[i];
     }
     for (size_t i = 0U; i < used; ++i) {
         snapshot->items[i] = work->items[i];
     }
-    snapshot->finding_count = count;
     snapshot->item_count = used;
 }
 
@@ -246,10 +230,10 @@ static bool has_identity(const Side *side)
     return (bool)(side->finding->items.count > 0U);
 }
 
-/* Nobody knows if a finding on a net that cannot be followed is the same one. */
+/* Nobody knows if a finding on a net that is not sure is the same one. */
 static bool is_lost(const Side *side)
 {
-    return cp_members_is_lost(cp_snap_text(side->s, side->finding->text));
+    return cp_finding_is_unsure(side->s, side->finding);
 }
 
 /* Find the partners in two sorted lists. The first pass needs equal positions.
@@ -294,6 +278,11 @@ static void add_difference(const Findings *f, CpDiffKind kind,
     cp_text_add(&text, cp_snap_text(side->s, side->finding->severity));
     cp_text_add(&text, ": ");
     cp_text_add(&text, cp_snap_text(side->s, side->finding->text));
+    if (side->finding->state != 0U && !is_lost(side)) {
+        cp_text_add(&text, " (connections ");
+        cp_text_add(&text, cp_snap_text(side->s, side->finding->state));
+        cp_text_add(&text, ")");
+    }
     for (size_t i = 0U; i < side->finding->items.count; ++i) {
         cp_text_add(&text, i == 0U ? ": " : "; ");
         cp_text_add(&text, cp_snap_text(side->s, item_at(side, i)->text));

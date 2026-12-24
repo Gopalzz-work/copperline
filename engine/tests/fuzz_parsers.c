@@ -1167,15 +1167,25 @@ static unsigned follow_members(CpDrawings *r, size_t len)
 {
     CpSnapshot *s = &r->check.sides[0].snapshot;
     CpNetMembers *members = &r->check.members;
+    CpFindingStates *states = &r->check.states;
     if (cp_rv_names_read(&r->map, fuzz_input, len) != CP_KLIB_OK
         || !add_net_findings(s, &r->map)) {
         return 0U;
     }
+    const CpNetSheet sheet = {s, &r->map, NULL, &r->check.places, 0U};
     cp_members_start(members, s);
-    cp_members_sheet(members, s, &r->map, "f", false);
+    cp_findings_start(states, s);
+    cp_findings_text(states, "f", fuzz_input, len);
+    cp_net_read_places(&sheet);
+    cp_members_sheet(members, &sheet, "f", false);
+    cp_findings_read(states, &sheet, "f", false);
     cp_members_join(members, s);
-    cp_members_sheet(members, s, &r->map, "f", true);
+    cp_findings_join(states, s);
+    cp_members_sheet(members, &sheet, "f", true);
+    cp_findings_read(states, &sheet, "f", true);
+    cp_findings_finish(states, s);
     cp_members_finish(members, s);
+    cp_findings_explain(s, r->check.text, sizeof r->check.text);
     size_t used = 0U;
     for (size_t i = 0U; i < s->finding_count; ++i) {
         const CpSnapRange items = s->findings[i].items;

@@ -1,6 +1,6 @@
 #include <string.h>
 #include "eval.h"
-#include "net_members.h"
+#include "finding_state.h"
 #include "text.h"
 
 /* The length of the text before the list of the items, which starts after the
@@ -37,7 +37,7 @@ static bool is_lost(const char *text)
     while (text[at] != '\0' && text[at] != ' ') {
         at++;
     }
-    return (bool)(text[at] == ' ' && cp_members_is_lost(&text[at + 1U]));
+    return (bool)(text[at] == ' ' && cp_finding_has_reason(&text[at + 1U]));
 }
 
 /* KiCad reports a net with two names one time, at any of its labels. The order

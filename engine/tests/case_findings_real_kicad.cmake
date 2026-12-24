@@ -99,9 +99,10 @@ endfunction()
 random_change("another unit" child.kicad_sch 1 1
   "(at 120 60 0)" "(at 1 1 0)" "(at 152.4 63.5 0)" "(at 120 60 0)"
   "(at 1 1 0)" "(at 152.4 63.5 0)")
-# A fourth name on a net that already has three. The net has no pin, so KiCad also
-# reports its labels, and that finding has all of them.
-random_change("another name" names.kicad_sch 2 1
+# A fourth name on a net that already has three. The connections of the net are then
+# not the same, so each finding of this net is another one. The net has no pin, so
+# KiCad also reports its labels.
+random_change("another name" names.kicad_sch 6 5
   "\t(global_label \"CY0\" " "\t(global_label \"ZY0\" (shape input) (at 129.54 101.6 0) (effects (font (size 1.27 1.27))) (uuid \"90000000-0000-4000-8000-000000000001\"))\n\t(global_label \"CY0\" ")
 
 # Each of eight sheets has a net with two labels, and a hidden power input of a part
@@ -254,7 +255,7 @@ copperline("lost net" 3 eval "${project}" --edit-sheet net-members.kicad_sch
 cp_json_assert_eq("${out}" "needs_review" "lost net" state)
 cp_json_assert_eq("${out}" "1" "lost net: new" findings new)
 cp_json_assert_eq("${out}" "1" "lost net: fixed" findings fixed)
-string(FIND "${out}" "Copperline cannot follow this net" at)
+string(FIND "${out}" "because it cannot follow this net" at)
 if(at EQUAL -1)
   cp_fail("lost net: no reason: ${out}")
 endif()

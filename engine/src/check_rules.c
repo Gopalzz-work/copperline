@@ -204,40 +204,59 @@ static bool read_sheet(CpCheck *c, const CpCheckSide *side, const char *file,
                             "A sheet file of the copy cannot be read."));
 }
 
-/* The first step reads each sheet that has such a finding, and the second one
- * each sheet for the nets that are on more sheets. */
-static bool read_members(CpCheck *c, const CpCheckSide *side, bool second)
+/* The nets of one sheet file. The second step is for the nets that are on more
+ * sheets. An UUID that only the save of an upgrade added says nothing. */
+static bool read_nets(CpCheck *c, const CpCheckSide *side, const char *file, // NOLINT(bugprone-easily-swappable-parameters)
+                      bool second)
 {
-    CpRvMap *map = &c->names.map;
-    const CpSnapshot *s = &side->snapshot;
+    const CpNetSheet sheet = {&side->snapshot, &c->names.map, &c->marks[1],
+                              &c->places, 0U};
+    size_t length = 0U;
+    if (!cp_side_marks(c, source_of(c, side, file), file, &c->marks[1])
+        || !read_sheet(c, side, file, &length)) {
+        return false;
+    }
+    if (!second) {
+        cp_findings_text(&c->states, file, c->context->sheet_buffer, length);
+    }
+    if (cp_rv_names_read(&c->names.map, c->context->sheet_buffer, length)
+        != CP_KLIB_OK) {
+        cp_members_lose(&c->members, &side->snapshot, file);
+        cp_findings_lose(&c->states);
+        return true;
+    }
+    cp_net_read_places(&sheet);
+    if (cp_members_need(&c->members, &side->snapshot, file, second)) {
+        cp_members_sheet(&c->members, &sheet, file, second);
+    }
+    cp_findings_read(&c->states, &sheet, file, second);
+    return true;
+}
+
+static bool read_all_nets(CpCheck *c, const CpCheckSide *side, bool second)
+{
     for (size_t i = 0U; i < c->file_count; ++i) {
-        size_t length = 0U;
-        if (!cp_members_need(&c->members, s, c->files[i], second)) {
-            continue;
-        }
-        if (!read_sheet(c, side, c->files[i], &length)) {
+        if (!read_nets(c, side, c->files[i], second)) {
             return false;
-        }
-        if (cp_rv_names_read(map, c->context->sheet_buffer, length)
-            == CP_KLIB_OK) {
-            cp_members_sheet(&c->members, s, map, c->files[i], second);
-        } else {
-            cp_members_lose(&c->members, s, c->files[i]);
         }
     }
     return true;
 }
 
-static bool settle_members(CpCheck *c, CpCheckSide *side)
+static bool settle_nets(CpCheck *c, CpCheckSide *side)
 {
     cp_members_start(&c->members, &side->snapshot);
-    if (!read_members(c, side, false)) {
+    cp_findings_start(&c->states, &side->snapshot);
+    const bool need = cp_findings_need(&c->states);
+    if (need && !read_all_nets(c, side, false)) {
         return false;
     }
     cp_members_join(&c->members, &side->snapshot);
-    if (!read_members(c, side, true)) {
+    cp_findings_join(&c->states, &side->snapshot);
+    if (need && !read_all_nets(c, side, true)) {
         return false;
     }
+    cp_findings_finish(&c->states, &side->snapshot);
     cp_members_finish(&c->members, &side->snapshot);
     return true;
 }
@@ -299,7 +318,7 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
 bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
 {
     if (!read_settings(c, side) || !run_rules(c, side, output)
-        || !settle_members(c, side) || !settle_names(c, side)
+        || !settle_nets(c, side) || !settle_names(c, side)
         || !settle_items(c, side)) {
         return false;
     }
@@ -307,6 +326,7 @@ bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
         return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
                       "The findings of the rules check exceed a documented budget.");
     }
+    cp_findings_explain(&side->snapshot, c->text, sizeof c->text);
     cp_order_findings(&side->snapshot, &c->compare_work);
     return true;
 }

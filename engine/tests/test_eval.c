@@ -512,8 +512,8 @@ static void test_random_rules(void)
 {
     static const char *const rules[] = {"net_not_bus_member",
         "bus_to_bus_conflict", "no_connect_connected", "pin_not_driven"};
-    static const char lost[] = "warning: Copperline cannot follow this net, so it "
-        "cannot find a new fault on it. Examine the net in KiCad. A and B: Label";
+    static const char lost[] = "warning: Copperline cannot find a new fault here, "
+        "because it cannot follow this net. Examine it in KiCad. A and B: Label";
     eval.link_count = 0U;
     eval.classes.count = 0U;
     eval.open_decisions = 0U;

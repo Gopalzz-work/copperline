@@ -821,10 +821,32 @@ static bool read_erc_group(const Settings *x)
     return read_groups(x, groups, 2U);
 }
 
+/* The members of a bus with an alias are in this group. A rule of the buses needs
+ * them, and the sheets do not have them. */
+static bool read_aliases(const Settings *x)
+{
+    const char *const words[3] = {"bus_aliases", NULL, NULL};
+    const size_t start = x->p->token.offset;
+    uint64_t hash = CP_HASH_START;
+    char value[32];
+    if (x->p->token.kind == CP_JSON_TOKEN_NULL) {
+        return true;
+    }
+    if (!cp_json_pull_skip(x->p)) {
+        return false;
+    }
+    const size_t length = x->p->scanner.pos - start;
+    cp_hash_fnv1a_update(&hash,
+        (const unsigned char *)&x->p->scanner.text[start], length);
+    return length <= 2U || !cp_hash_format(value, hash)
+        ? true : add_setting(x, words, value);
+}
+
 static bool read_schematic_group(const Settings *x)
 {
-    static const SettingGroup groups[] = {{"connection_grid_size", read_grid}};
-    return read_groups(x, groups, 1U);
+    static const SettingGroup groups[] = {{"connection_grid_size", read_grid},
+        {"bus_aliases", read_aliases}};
+    return read_groups(x, groups, 2U);
 }
 
 bool cp_erc_settings(const char *text, size_t length, CpSnapshot *snapshot,

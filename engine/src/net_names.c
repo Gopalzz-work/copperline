@@ -280,6 +280,7 @@ static bool add_finding(const Names *n, size_t from, size_t first, // NOLINT(bug
     finding->rule = n->s->findings[from].rule;
     finding->severity = n->s->findings[from].severity;
     finding->sheet = n->s->findings[from].sheet;
+    finding->state = n->s->findings[from].state;
     set_finding(n, n->s->finding_count - 1U, first, other);
     return true;
 }

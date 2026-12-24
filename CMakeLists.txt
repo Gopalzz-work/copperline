@@ -197,6 +197,10 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_rules.c
   engine/src/sheet_pins.c
   engine/src/net_names.c
+  engine/src/finding_state.c
+  engine/src/net_graph.c
+  engine/src/net_sheet.c
+  engine/src/net_state.c
   engine/src/net_members.c
   engine/src/symbol_pins.c
   engine/src/check_files.c
@@ -893,7 +897,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare sheet_rules net_members expectation preview project_tx sheet_merge
+      snapshot_compare sheet_rules net_members net_property expectation preview project_tx sheet_merge
       eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
@@ -1621,6 +1625,21 @@ if(BUILD_TESTING)
         "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_findings_real_kicad.cmake")
     set_tests_properties(installed_findings_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
+      LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_states_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+        "-DPROPERTY_EXE=$<TARGET_FILE:copperline-net-property-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_states_real_kicad.cmake")
+    set_tests_properties(installed_states_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300 COST 100
       LABELS "production;installed;mandatory;real-kicad")
     add_test(NAME installed_upgrade_real_kicad

@@ -149,7 +149,7 @@ jobs:
             preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
             eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
             xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
-            expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
+            expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_rules.c sheet_pins.c net_names.c net_members.c finding_state.c net_graph.c net_sheet.c net_state.c symbol_pins.c check_files.c check_verdict.c check_report.c check_cli.c \
             pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c \
             pcb_trace.c pcb_width.c pcb_spacing.c pcb_eval.c pcb_nets.c \
             pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
@@ -236,7 +236,7 @@ jobs:
             installed_schematic_check \
             unit_sim_result unit_system_sim unit_system_omc unit_system_report \
             installed_system_simulation \
-            unit_snapshot_compare unit_sheet_rules unit_net_members \
+            unit_snapshot_compare unit_sheet_rules unit_net_members unit_net_property \
             unit_expectation \
             unit_kicad_readers \
             unit_pcb installed_constraints \

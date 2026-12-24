@@ -174,6 +174,9 @@ static void write_finding(const Write *x, const CpSnapFinding *finding)
     put(x, "sheet", finding->sheet);
     put(x, "text", finding->text);
     cp_json_write_bool(w, "excluded", finding->excluded);
+    if (finding->state != 0U) {
+        put(x, "connections", finding->state);
+    }
     cp_json_write_array(w, "items");
     for (size_t i = 0U; i < finding->items.count; ++i) {
         const CpSnapItem *item = &x->s->items[finding->items.start + i];
@@ -292,8 +295,9 @@ typedef struct {
 } Member;
 
 /* Each member of the table must be there one time, and no other one. */
-static bool read_members(const Read *r, const Member *members, size_t count,
-                         void *const *targets)
+/* The first members are necessary. */
+static bool read_some(const Read *r, const Member *members, size_t count, // NOLINT(bugprone-easily-swappable-parameters)
+                      size_t needed, void *const *targets)
 {
     unsigned seen = 0U;
     if (!cp_json_pull_object(r->p)) {
@@ -313,8 +317,15 @@ static bool read_members(const Read *r, const Member *members, size_t count,
             return false;
         }
     }
-    return (bool)(!r->p->failed && (seen == (1U << count) - 1U
+    const unsigned all = (1U << needed) - 1U;
+    return (bool)(!r->p->failed && ((seen & all) == all
                                     || cp_json_pull_fail(r->p)));
+}
+
+static bool read_members(const Read *r, const Member *members, size_t count,
+                         void *const *targets)
+{
+    return read_some(r, members, count, count, targets);
 }
 
 static bool read_text(const Read *r, void *target)
@@ -598,15 +609,17 @@ static bool read_finding(const Read *r, void *target)
 {
     static const Member members[] = {{"rule", read_text},
         {"severity", read_text}, {"sheet", read_text}, {"text", read_text},
-        {"excluded", read_flag}, {"items", read_items}};
+        {"excluded", read_flag}, {"items", read_items},
+        {"connections", read_text}};
     (void)target;
     CpSnapFinding *finding = cp_snap_add_finding(r->s);
     if (finding == NULL) {
         return false;
     }
     void *const targets[] = {&finding->rule, &finding->severity,
-        &finding->sheet, &finding->text, &finding->excluded, NULL};
-    return read_members(r, members, 6U, targets);
+        &finding->sheet, &finding->text, &finding->excluded, NULL,
+        &finding->state};
+    return read_some(r, members, 7U, 6U, targets);
 }
 
 static bool read_findings(const Read *r, void *target)

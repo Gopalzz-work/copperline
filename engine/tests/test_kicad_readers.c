@@ -499,7 +499,8 @@ static void test_settings(void)
     static const char *const defaults[] = {"{}", "{\"erc\":{}}",
         ("{\"erc\":{\"rule_severities\":{\"pin_to_pin\":\"warning\","
         "\"footprint_filter\":\"ignore\"},\"meta\":{\"a\":[1]}},"
-        "\"schematic\":{\"connection_grid_size\":50}}")};
+        "\"schematic\":{\"connection_grid_size\":50}}"),
+        "{\"schematic\":{\"bus_aliases\":{}}}", "{\"schematic\":{\"bus_aliases\":null}}"};
     static const struct {
         const char *text;
         const char *name;
@@ -510,7 +511,9 @@ static void test_settings(void)
         {"{\"erc\":{\"rule_severities\":{\"new_rule\":\"error\"}}}",
          "rule_severities.new_rule", "error"},
         {"{\"schematic\":{\"connection_grid_size\":12.5}}",
-         "connection_grid_size", "12.5"}};
+         "connection_grid_size", "12.5"},
+        {"{\"schematic\":{\"bus_aliases\":{\"A\":[\"B\"]}}}", "bus_aliases",
+         "fnv1a64:27895691fb29b050"}};
     static const char *const bad[] = {"", "[]", "{\"erc\":[]}",
         "{\"erc\":{},\"erc\":{}}", "{\"erc\":{\"pin_map\":[]}}",
         "{\"erc\":{\"pin_map\":[[0,0,0,0,0,0,1,0,0,0,0,3]]}}",
