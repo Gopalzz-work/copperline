@@ -228,12 +228,12 @@ The server cannot stop between these points. A short calculation on data that it
 
 ## Signals
 
-On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. The exception is `simulate variation` after its first simulation: see [variation study](variation-study.md#cancel). If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
+On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. There are two exceptions: `simulate variation` after its first simulation (see [variation study](variation-study.md#cancel)), and `check board`, which stops with exit code 6 after it removed its private files. The exception for `check board` is only for SIGHUP, SIGINT and SIGTERM. SIGQUIT ends it by the signal, and if `kicad-cli` does not run at that time, its private directory with a copy of the project remains. If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
 
 - A process that waits in the kernel, for example for a disk or a network file system, does not end before that wait ends. The command then ends without it, and `kicad-cli` can stay for a longer time.
 - While the server writes an answer to a client that does not read, a signal can wait until that write ends. The limit is 60 seconds.
 
-A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
+A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain. For the tool `prove_board`, it has a copy of the project. To prevent this, close standard input and wait for the end of the server.
 
 No program can catch SIGKILL. After SIGKILL, a running `kicad-cli` process continues until it ends by itself.
 
@@ -270,6 +270,7 @@ These tools give an agent the board commands. The list has them after the other 
 | `inspect_board` | `copperline inspect` | [Facts about a board](kicad-board-format.md) or one of its objects |
 | `inspect_run` | none | The state of a run, and its result when it is complete |
 | `list_requests` | `copperline review` | The open [requests to the engineer](board-requests.md) |
+| `prove_board` | `copperline check board` | The [proof of a board](board-proof.md) with the design rules check of KiCad |
 | `read_guide` | `copperline guide` | The guide for agents |
 | `request_decision` | `copperline review --request` | Always a refusal. The request is then in the list of the engineer |
 | `view_board` | `copperline inspect view` | A [picture](board-pictures.md) and its facts as text |
