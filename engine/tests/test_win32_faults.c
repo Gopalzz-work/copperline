@@ -1796,6 +1796,7 @@ static int check_held_directory(const CpDirRef *left, const char *root)
         return fail_text(label, "setup");
     }
     for (int way = 0; way < (int)OPEN_WAYS; ++way) {
+        cp_platform_operation_begin();
         HANDLE holder = hold_directory(path);
         if (holder == INVALID_HANDLE_VALUE) {
             return fail_text(label, "holder");
@@ -1815,6 +1816,63 @@ static int check_held_directory(const CpDirRef *left, const char *root)
             || GetTickCount64() - start > 6000ULL || CloseHandle(holder) == 0) {
             failures += fail_text(label, "a holder that stays");
         }
+    }
+    return failures;
+}
+
+/* Open a directory that another program keeps for 200 ms. */
+static bool open_after_wait(const char *path)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_directory(path);
+    HANDLE thread = holder == INVALID_HANDLE_VALUE ? NULL
+        : CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+    const bool opened = cp_platform_dir_open(&dir, path);
+    return (bool)(cp_platform_dir_close(&dir) && thread != NULL
+                  && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+                  && CloseHandle(thread) != 0 && opened);
+}
+
+/* A rollback opens a directory many times. All opens of an operation together
+ * wait about one second. A stop request ends the waits and uses none of them. */
+static int check_wait_budget(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows wait budget";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    cp_platform_operation_begin();
+    HANDLE holder = hold_directory(path);
+    cp_platform_set_interrupt(interrupt_now, NULL);
+    const bool stopped = !open_way(OPEN_PATH, left, path, &owned);
+    cp_platform_set_interrupt(NULL, NULL);
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0 || !stopped
+        || !open_after_wait(path)) {
+        failures += fail_text(label, "a stopped wait");
+    }
+    cp_platform_operation_begin();
+    holder = hold_directory(path);
+    const ULONGLONG start = GetTickCount64();
+    for (int i = 0; i < 200; ++i) {
+        if (open_way((OpenWay)(i % (int)OPEN_WAYS), left, path, &owned)) {
+            failures += fail_text(label, "a held directory");
+        }
+    }
+    const ULONGLONG used = GetTickCount64() - start;
+    if (holder == INVALID_HANDLE_VALUE || CloseHandle(holder) == 0
+        || used < 900ULL || used > 10000ULL) {
+        failures += fail_text(label, "the time of 200 opens");
+    }
+    if (open_after_wait(path)) {
+        failures += fail_text(label, "an open without a wait");
+    }
+    cp_platform_operation_begin();
+    if (!open_after_wait(path)) {
+        failures += fail_text(label, "the next operation");
     }
     return failures;
 }
@@ -1875,6 +1933,7 @@ static int run_transaction_files_test(void)
         failures += check_current_directory(&left, root);
         failures += check_short_reader(&left, root);
         failures += check_held_directory(&left, root);
+        failures += check_wait_budget(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {

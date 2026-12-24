@@ -1671,18 +1671,29 @@ static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
 static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
 static const NTSTATUS WinStatusAccessDenied = (NTSTATUS)0xC0000022L;
 
-/* A program that only reads a file or a directory can stop its rename or its
- * use for a short time, for example a virus scanner, 'cmake' or 'copperline tx'. */
-enum { WIN_SHARE_RETRIES = 20, WIN_SHARE_WAIT_MS = 50 };
+/* A program that only reads a directory can stop its use for a short time, for
+ * example a virus scanner or 'cmake'. All opens of one operation share these
+ * waits. So a program that keeps a directory cannot delay a command that opens
+ * it many times, such as the rollback of a transaction, for more than a second. */
+enum { WIN_OPEN_WAITS = 20, WIN_OPEN_WAIT_MS = 50 };
 
-/* Wait before the next try. After the last try the result is false. */
-static bool win_wait_for_share(unsigned *tries)
+/* One process runs one operation at a time, in one thread. */
+static unsigned win_open_waits;
+
+void cp_platform_operation_begin(void)
 {
-    if (*tries >= (unsigned)WIN_SHARE_RETRIES) {
+    win_open_waits = 0U;
+}
+
+/* Wait before the next try to open a directory. The result is false if the
+ * operation has no more waits, or if the caller stopped it. */
+static bool win_wait_to_open(void)
+{
+    if (win_open_waits >= (unsigned)WIN_OPEN_WAITS || cp_platform_interrupted()) {
         return false;
     }
-    (*tries)++;
-    cp_platform_sleep_ms(WIN_SHARE_WAIT_MS);
+    win_open_waits++;
+    cp_platform_sleep_ms(WIN_OPEN_WAIT_MS);
     return true;
 }
 
@@ -1803,7 +1814,12 @@ bool cp_platform_dir_close(CpDirRef *dir)
     }
     HANDLE handle = dir->handle;
     dir->handle = NULL;
-    return (bool)(CloseHandle(handle) != 0);
+    const bool closed = (bool)(CloseHandle(handle) != 0);
+#ifdef COPPERLINE_TEST_FAULTS
+    return (bool)(closed && !cp_platform_env_exists("COPPERLINE_TEST_FAIL_DIR_CLOSE"));
+#else
+    return closed;
+#endif
 }
 
 static HANDLE win_open_directory_path(const char *win)
@@ -1824,11 +1840,10 @@ bool cp_platform_dir_open(CpDirRef *dir, const char *path)
     cp_platform_dir_init(dir);
     char win[CP_PATH_CAP];
     to_win_path(win, path);
-    unsigned tries = 0U;
     HANDLE handle = win_open_directory_path(win);
     while (handle == INVALID_HANDLE_VALUE
            && GetLastError() == ERROR_SHARING_VIOLATION
-           && win_wait_for_share(&tries)) {
+           && win_wait_to_open()) {
         handle = win_open_directory_path(win);
     }
     if (handle == INVALID_HANDLE_VALUE) {
@@ -1878,9 +1893,8 @@ bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
     }
     cp_platform_dir_init(child);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    unsigned tries = 0U;
     NTSTATUS status = win_open_directory_or_current(parent->handle, wname, &handle);
-    while (status == WinStatusSharingViolation && win_wait_for_share(&tries)) {
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
         status = win_open_directory_or_current(parent->handle, wname, &handle);
     }
     if (!NT_SUCCESS(status)) {
@@ -2271,9 +2285,8 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
     }
     *out = INVALID_HANDLE_VALUE;
     HANDLE handle = INVALID_HANDLE_VALUE;
-    unsigned tries = 0U;
     NTSTATUS status = win_open_directory(parent, name, DELETE, &handle);
-    while (status == WinStatusSharingViolation && win_wait_for_share(&tries)) {
+    while (status == WinStatusSharingViolation && win_wait_to_open()) {
         status = win_open_directory(parent, name, DELETE, &handle);
     }
     if (!NT_SUCCESS(status)) {
@@ -2338,6 +2351,10 @@ CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
     return CP_DIR_OK;
 }
 
+/* A program that only reads a file of a directory stops its rename for a short
+ * time, for example a virus scanner or 'copperline tx'. */
+enum { WIN_RENAME_RETRIES = 20, WIN_RENAME_WAIT_MS = 50 };
+
 static NTSTATUS win_rename_once(HANDLE source, void *block, ULONG size)
 {
     IO_STATUS_BLOCK iosb = {0};
@@ -2384,9 +2401,10 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
         block_size = (ULONG)sizeof(FILE_RENAME_INFO);
     }
     NTSTATUS status = win_rename_once(source, &buffer, block_size);
-    unsigned tries = 0U;
-    while ((status == WinStatusSharingViolation || status == WinStatusAccessDenied)
-           && win_wait_for_share(&tries)) {
+    for (unsigned i = 0U; i < (unsigned)WIN_RENAME_RETRIES
+         && (status == WinStatusSharingViolation
+             || status == WinStatusAccessDenied); ++i) {
+        cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
         status = win_rename_once(source, &buffer, block_size);
     }
     return NT_SUCCESS(status);

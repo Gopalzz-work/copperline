@@ -21,7 +21,7 @@
 
 ## Corrected
 
-- On Windows, commands that run at the same time do not fail with `request_not_written` or `invalid_destination` when another program reads their directory for a short time. Each command waits for at most about one second.
+- On Windows, commands that run at the same time do not fail with `request_not_written` or `invalid_destination` when another program reads their directory for a short time. All opens of a command or of an MCP call together wait for at most about one second.
 
 ## Documents
 

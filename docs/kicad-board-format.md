@@ -212,9 +212,10 @@ A list without a name in a place where the format has none is an unknown item. A
 
 1. `usage`: the argument has 1,024 bytes or more.
 2. `limit_exceeded`: the path as given has more than 1,022 bytes.
-3. `invalid_destination`: the name has 128 bytes or more. Or the directory alone has more than 1,023 bytes after links are resolved, or more than 259 characters on Windows, as given or resolved.
+3. `invalid_destination`: the name has 128 bytes or more. Or the directory alone has more than 1,023 bytes after links are resolved, or on Windows more than 259 characters as given.
 4. `limit_exceeded`: the resolved path is over the limit in bytes, or the name has 111 to 127 bytes.
-5. `publish_failed`: the resolved path is over the limit in characters of Windows.
+5. `invalid_destination`: on Windows, the directory alone has more than 259 characters after links are resolved.
+6. `publish_failed`: the resolved path is over the limit in characters of Windows.
 
 **Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. The directory is `<name of the copy>.copperline-stage`, or `copy-<hash>.copperline-stage` if the name has more than 40 bytes. If a command stops before its end, the directory stays. The next copy with the same name is refused with `staging_exists`, and the message names the directory. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
 

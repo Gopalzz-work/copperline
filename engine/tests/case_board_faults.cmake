@@ -62,6 +62,9 @@ cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "no file n
 string(REPEAT "n" 110 long_name)
 cp_copy("${base}/out/${long_name}.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "long name")
+string(REPEAT "n" 118 long_name)
+cp_copy("${base}/out/${long_name}.kicad_pcb")
+cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a name of 128 bytes")
 
 # A copy works when its path is at the limit, and one character more is refused.
 # The path of the staged file has at most 22 characters more than the path of the
@@ -164,6 +167,16 @@ cp_measure_root()
 if(WIN32)
   cp_refuse_path(11 271 ${too_long})
   cp_refuse_path(11 272 2 invalid_input invalid_destination)
+  # Behind a short link, the limit for the name comes before the directory.
+  cp_deep_directory(deep 11 272)
+  cp_require_symlink("${deep}" "${base}/short" "a link to a directory of 260 characters")
+  string(REPEAT "n" 101 stem)
+  cp_copy("${base}/short/${stem}.kicad_pcb")
+  cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "a name of 111 bytes behind a link")
+  cp_copy("${base}/short/n.kicad_pcb")
+  cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a directory of 260 characters behind a link")
+  file(REMOVE "${base}/short")
+  file(REMOVE_RECURSE "${base}/deep")
 else()
   cp_refuse_path(11 1023 ${too_long})
   set(root "${base}/l")
@@ -269,6 +282,24 @@ cp_fault(close-copy "COPPERLINE_TEST_FAIL_CLOSE=destination:copy:1")
 cp_expect_error("${res}" "${out}" 1 io_error write_failed "copy close")
 cp_json_assert_match("${out}" "a new file name or a shorter directory" "copy close" error recovery)
 cp_assert_no_partial_output("${copy}" "copy close")
+
+# A directory handle does not close. The private directory is not there, so the
+# error does not name it.
+foreach(name dir-close dir-close-copy)
+  set(fault "")
+  set(state "is complete, but a directory handle")
+  if(name STREQUAL "dir-close-copy")
+    set(fault "COPPERLINE_TEST_FAIL_CLOSE=destination:copy:1")
+    set(state "failed, and a directory handle")
+  endif()
+  cp_fault(${name} "COPPERLINE_TEST_FAIL_DIR_CLOSE=1" ${fault})
+  cp_expect_error("${res}" "${out}" 1 io_error cleanup_failed "${name}")
+  cp_json_assert_match("${out}" "^The copy ${state} cannot be closed.$" "${name}" error message)
+  cp_json_assert_eq("${out}" "a directory that did not close" "${name}" error measured)
+  cp_assert_absent("${copy}.copperline-stage" "${name}")
+endforeach()
+cp_assert_absent("${base}/out/dir-close-copy.kicad_pcb" "dir-close-copy")
+cp_assert_file_equal("${source}" "${base}/out/dir-close.kicad_pcb" "dir-close")
 
 # Another process replaces the staging directory. Its content stays unchanged.
 # The error names the directory that stays. A long name gives another name.

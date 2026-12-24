@@ -58,7 +58,7 @@
     "engine/src/mcp_tools.c": "2d5f0cb717c6266d6d0dce02066f9feef29a322d13d1cdce46491c1d4f8c1033",
     "engine/src/mcp_run.c": "26ff94918ee0fad0be597f58162b851b277fa43dbf551abddfba2c22db97498b",
     "engine/src/mcp_result.c": "62c12d08dc67f2ffaa4302c38f223979826afef77b7b04c52ff6b9bddc3d58ff",
-    "engine/src/mcp_server.c": "9110a00597a24c620c6843f92f29cecae4b207020352aef828ce11b6f4a75077",
+    "engine/src/mcp_server.c": "a7e35bf60310a5d7e56e3c8c45976497baa7fe098aadd2f2cfd395a8d8bab4b1",
     "engine/src/mcp_cli.c": "e3f80ce9551ecc0b95b0378552df2a4c5cd6bfeb426599d215a2dbf5f73bda92",
     "engine/src/stock_time.c": "228dfe1e0ac7f91d1a4b5f882e294447844b23df6c4faa36294f74c8f2832446",
     "engine/src/stock_record.c": "e40c0dcd635ad55665e897fd08b1da9633f0174b07f4eef92d2e720444325847",
@@ -334,7 +334,7 @@
     "engine/src/drawings_files.c": "c1774182325fa59cebb78823d40ac26ea73d5d3035971c44543a6b74df80c748",
     "engine/src/drawings_run.c": "55ccb595efb264b95b9f54f0e57dfe33cff642b6e1785c19a952b7af7bbffa08",
     "engine/src/drawings_cli.c": "0d018ff3e0cc4c758a814dd7c1b8620936fdc979ebee61324deadcf4f053ecf0",
-    "engine/src/platform/posix.c": "f01bad16d4d86624386ea61a4faa42bf54bb6cb3e18e07ece7ce5fdd9e82852f",
+    "engine/src/platform/posix.c": "fe78d3dc819049e6f19f7801855e55c0558ab200d267e7a625ebcbf7b0a5d0dc",
     "engine/src/platform/stop_posix.c": "6319f36dee97403cd734264ad4257b745f811fe17f17a6cd4e820b847204ce33",
     "engine/src/platform/list_common.c": "96870d9e4f04460e03e7af8944e54bc99c8da700ea87daf63bec1ae0e3b841e7",
     "engine/src/platform/interrupt.c": "71990af5b1f11d4c3115f39d545e5353b399d9f5ef7dd731ddf5580c1e8a66c5"
