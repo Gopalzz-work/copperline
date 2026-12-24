@@ -3,19 +3,19 @@
  "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
  "baseline": {
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
-  "measured_utc": "2026-12-23",
+  "measured_utc": "2026-12-24",
   "provenance": {
-   "measured_revision": "4c4e3966bf96c2e23ab5dd4ad5e096ef511f1994",
-   "measured_tree": "c0de808715e8416833429019d2bcfbc2343c15d2",
+   "measured_revision": "7c45788325729fba6052f7ad55fdefedce8e6132",
+   "measured_tree": "fee5a88170929fd69969e31a0f2d6e9be5ced944",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "4d2f50592eb193a44a78ee58161ba7ddf605699f46d06c8e926e5816eaa2c7cd",
-   "profile_files": 19087,
-   "test_count": 170,
+   "export_sha256": "655a7d654326cdb932338eb2902c6faf690ac4c3a5a1ef764b3b8d11b64d2740",
+   "profile_files": 20877,
+   "test_count": 174,
    "source_sha256": {
     "engine/src/main.c": "840b49441ecbe405f7bcc93b1c599338515b12551be0539500f5ee3d2b0363d8",
     "engine/src/inspect.c": "dd960862f7028a44832825ed36e322d5f57f9acaf0ad7fe6f72ab61b012a9ed5",
@@ -345,29 +345,29 @@
    }
   },
   "total": {
-   "lines_count": 120450,
-   "lines_covered": 112742,
-   "lines_percent": 93.6,
-   "branches_count": 72942,
-   "branches_covered": 60887,
-   "branches_percent": 83.47
+   "lines_count": 120610,
+   "lines_covered": 112904,
+   "lines_percent": 93.61,
+   "branches_count": 73050,
+   "branches_covered": 60995,
+   "branches_percent": 83.5
   },
   "files": {
    "engine/src/main.c": {
     "lines_count": 427,
-    "lines_covered": 410,
-    "lines_percent": 96.02,
+    "lines_covered": 408,
+    "lines_percent": 95.55,
     "branches_count": 340,
-    "branches_covered": 283,
-    "branches_percent": 83.24
+    "branches_covered": 282,
+    "branches_percent": 82.94
    },
    "engine/src/inspect.c": {
-    "lines_count": 768,
-    "lines_covered": 633,
-    "lines_percent": 82.42,
-    "branches_count": 330,
-    "branches_covered": 248,
-    "branches_percent": 75.15
+    "lines_count": 769,
+    "lines_covered": 634,
+    "lines_percent": 82.44,
+    "branches_count": 332,
+    "branches_covered": 250,
+    "branches_percent": 75.3
    },
    "engine/src/roundtrip.c": {
     "lines_count": 2429,
@@ -387,11 +387,11 @@
    },
    "engine/src/kicad_adapter.c": {
     "lines_count": 753,
-    "lines_covered": 645,
-    "lines_percent": 85.66,
+    "lines_covered": 648,
+    "lines_percent": 86.06,
     "branches_count": 466,
-    "branches_covered": 339,
-    "branches_percent": 72.75
+    "branches_covered": 340,
+    "branches_percent": 72.96
    },
    "engine/src/sexpr.c": {
     "lines_count": 1595,
@@ -1739,8 +1739,8 @@
    },
    "engine/src/check_cli.c": {
     "lines_count": 286,
-    "lines_covered": 262,
-    "lines_percent": 91.61,
+    "lines_covered": 259,
+    "lines_percent": 90.56,
     "branches_count": 180,
     "branches_covered": 127,
     "branches_percent": 70.56
@@ -1757,14 +1757,14 @@
     "lines_count": 169,
     "lines_covered": 162,
     "lines_percent": 95.86,
-    "branches_count": 96,
-    "branches_covered": 91,
-    "branches_percent": 94.79
+    "branches_count": 98,
+    "branches_covered": 93,
+    "branches_percent": 94.9
    },
    "engine/src/check.c": {
-    "lines_count": 581,
-    "lines_covered": 542,
-    "lines_percent": 93.29,
+    "lines_count": 582,
+    "lines_covered": 543,
+    "lines_percent": 93.3,
     "branches_count": 338,
     "branches_covered": 262,
     "branches_percent": 77.51
@@ -2514,28 +2514,28 @@
     "branches_percent": 77.08
    },
    "engine/src/upgrade_tools.c": {
-    "lines_count": 212,
-    "lines_covered": 200,
-    "lines_percent": 94.34,
+    "lines_count": 213,
+    "lines_covered": 203,
+    "lines_percent": 95.31,
     "branches_count": 154,
-    "branches_covered": 129,
-    "branches_percent": 83.77
+    "branches_covered": 132,
+    "branches_percent": 85.71
    },
    "engine/src/upgrade.c": {
-    "lines_count": 510,
-    "lines_covered": 470,
-    "lines_percent": 92.16,
-    "branches_count": 338,
-    "branches_covered": 249,
-    "branches_percent": 73.67
+    "lines_count": 522,
+    "lines_covered": 486,
+    "lines_percent": 93.1,
+    "branches_count": 358,
+    "branches_covered": 272,
+    "branches_percent": 75.98
    },
    "engine/src/upgrade_record.c": {
-    "lines_count": 291,
-    "lines_covered": 275,
-    "lines_percent": 94.5,
-    "branches_count": 226,
-    "branches_covered": 180,
-    "branches_percent": 79.65
+    "lines_count": 304,
+    "lines_covered": 288,
+    "lines_percent": 94.74,
+    "branches_count": 236,
+    "branches_covered": 188,
+    "branches_percent": 79.66
    },
    "engine/src/upgrade_adopt.c": {
     "lines_count": 311,
@@ -2546,20 +2546,20 @@
     "branches_percent": 67.93
    },
    "engine/src/upgrade_report.c": {
-    "lines_count": 431,
-    "lines_covered": 419,
-    "lines_percent": 97.22,
-    "branches_count": 218,
-    "branches_covered": 191,
-    "branches_percent": 87.61
+    "lines_count": 555,
+    "lines_covered": 543,
+    "lines_percent": 97.84,
+    "branches_count": 288,
+    "branches_covered": 255,
+    "branches_percent": 88.54
    },
    "engine/src/upgrade_cli.c": {
-    "lines_count": 117,
-    "lines_covered": 115,
-    "lines_percent": 98.29,
-    "branches_count": 104,
-    "branches_covered": 79,
-    "branches_percent": 75.96
+    "lines_count": 125,
+    "lines_covered": 119,
+    "lines_percent": 95.2,
+    "branches_count": 108,
+    "branches_covered": 82,
+    "branches_percent": 75.93
    },
    "engine/src/upgrade_newer.c": {
     "lines_count": 456,
@@ -2923,11 +2923,11 @@
    },
    "engine/src/platform/posix.c": {
     "lines_count": 2022,
-    "lines_covered": 1754,
-    "lines_percent": 86.75,
+    "lines_covered": 1756,
+    "lines_percent": 86.84,
     "branches_count": 1444,
-    "branches_covered": 1080,
-    "branches_percent": 74.79
+    "branches_covered": 1083,
+    "branches_percent": 75.0
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
