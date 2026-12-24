@@ -26,6 +26,7 @@ static const char *verdict_name(CpProofVerdict verdict)
 static CpUpgradeBoardItem *next_item(CpUpgradeBoard *board)
 {
     if (board->item_count >= (size_t)CP_UPGRADE_BOARD_SHOWN) {
+        board->cut = true;
         return NULL;
     }
     CpUpgradeBoardItem *item = &board->items[board->item_count];
@@ -86,17 +87,23 @@ static void add_findings(const CpProofList *list, CpProofChange change,
     }
 }
 
-static const char *level_name(const CpDrcFinding *finding)
+/* A finding that only one of the two builds hides is "hidden" there. If both do
+ * the same, the severity is the difference. */
+static const char *level_name(const CpProofFinding *item, bool other_hidden)
 {
-    if (finding->excluded) {
+    if (item->hidden && !other_hidden) {
+        return "hidden";
+    }
+    if (item->finding->excluded) {
         return "excluded";
     }
-    return finding->severity == CP_DRC_ERROR ? "error" : "warning";
+    return item->finding->severity == CP_DRC_ERROR ? "error" : "warning";
 }
 
-/* The severity of a check without a setting in the project is that of KiCad. The
- * proof does not compare it, so look at the pairs again. Both lists are sorted
- * in the order that made the pairs. */
+/* The severity of a check without a setting in the project is that of KiCad, and
+ * a weaker rule can hide a finding in one build only. The proof compares neither
+ * of them, so look at the pairs again. Both lists are sorted in the order that
+ * made the pairs. */
 static void add_levels(const CpProofResult *result, CpUpgradeBoard *board)
 {
     const CpProofList *now = &result->findings;
@@ -110,16 +117,17 @@ static void add_levels(const CpProofResult *result, CpUpgradeBoard *board)
                                        before->report, before->finding);
         a += order <= 0 ? 1U : 0U;
         b += order >= 0 ? 1U : 0U;
-        const char *level = level_name(after->finding);
+        const char *level = level_name(after, before->hidden);
+        const char *earlier = level_name(before, after->hidden);
         if (order != 0 || after->change != CP_PROOF_SAME
-            || cp_text_is(level, level_name(before->finding))) {
+            || cp_text_is(level, earlier)) {
             continue;
         }
         board->same--;
         board->changed++;
         CpUpgradeBoardItem *item = add_finding(after, "changed", board);
         if (item != NULL) {
-            item->level_before = level_name(before->finding);
+            item->level_before = earlier;
             item->level_after = level;
         }
     }
@@ -162,24 +170,68 @@ static bool is_gap(const CpProofProblem *problem)
                   || problem->code == CP_PROOF_STRICTER_NOT_LOADED);
 }
 
-/* Each gap of one proof. The other proof has it too, or it does not. */
-static void add_gaps(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
-                     bool shared, const char *change, CpUpgradeBoard *board)
+static bool has_gap(const CpProofResult *result)
+{
+    bool found = false;
+    for (size_t i = 0U; i < result->problem_count; ++i) {
+        found = (bool)(found || is_gap(&result->problems[i]));
+    }
+    return found;
+}
+
+/* A reason why a check has no complete result. Each new code is one, so that it
+ * is not left out. The codes in the list say what a complete check found, or
+ * they are about something else than the examined objects. */
+static bool opens_check(const CpProofProblem *problem)
+{
+    static const CpProofCode others[] = {
+        CP_PROOF_VIOLATIONS, CP_PROOF_EXCLUDED, CP_PROOF_HIDDEN,
+        CP_PROOF_NOTHING_TO_CHECK, CP_PROOF_PLACE_TEXT, CP_PROOF_FONT_TEXT,
+        CP_PROOF_VARIANT_TEXT, CP_PROOF_ENVIRONMENT_VARIABLE,
+        CP_PROOF_LIBRARY_MISSING, CP_PROOF_UNKNOWN_CHECK};
+    bool open = true;
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        open = (bool)(open && problem->code != others[i]);
+    }
+    return open;
+}
+
+/* Each reason of one proof for a comparison that is not complete. The other proof
+ * has it too, or it does not. */
+static void add_reasons(const CpProofResult *from, const CpProofResult *other, // NOLINT(bugprone-easily-swappable-parameters)
+                        bool shared, const char *change, CpUpgradeBoard *board)
 {
     for (size_t i = 0U; i < from->problem_count; ++i) {
         const CpProofProblem *problem = &from->problems[i];
-        if (!is_gap(problem)) {
-            continue;
-        }
-        board->complete = false;
-        if (has_problem(other, problem->code, problem->subject) == shared) {
+        if (opens_check(problem)
+            && has_problem(other, problem->code, problem->subject) == shared) {
             add_problem(problem, change, board);
         }
     }
 }
 
-/* The reasons against the proof of the new KiCad that the old one did not have,
- * and the gaps of both. The findings themselves are in the other list. */
+/* A check that is off in one build only finds nothing there, and this can look
+ * like the same result. A mandatory check that is off is a problem of the proof. */
+static void add_ignored(const CpDrcReport *before, const CpDrcReport *after, // NOLINT(bugprone-easily-swappable-parameters)
+                        CpUpgradeBoard *board)
+{
+    for (size_t i = 0U; i < cp_drc_check_count(); ++i) {
+        if (cp_drc_mandatory(i) || before->ignored[i] == after->ignored[i]) {
+            continue;
+        }
+        board->complete = false;
+        CpUpgradeBoardItem *item = next_item(board);
+        if (item != NULL) {
+            item->kind = "check_ignored";
+            item->change = after->ignored[i] ? "new" : "resolved";
+            (void)cp_copy(item->check, sizeof item->check,
+                          cp_drc_check_at(i)->key);
+        }
+    }
+}
+
+/* The reasons against the proof of the new KiCad that the old one did not have.
+ * The findings themselves are in the other list. */
 static void add_problems(const CpProofResult *before, const CpProofResult *after, // NOLINT(bugprone-easily-swappable-parameters)
                          CpUpgradeBoard *board)
 {
@@ -190,8 +242,6 @@ static void add_problems(const CpProofResult *before, const CpProofResult *after
             add_problem(problem, "new", board);
         }
     }
-    add_gaps(after, before, true, "same", board);
-    add_gaps(before, after, false, "resolved", board);
 }
 
 static void compare_findings(const CpProofRun *source, CpProofRun *target,
@@ -201,13 +251,20 @@ static void compare_findings(const CpProofRun *source, CpProofRun *target,
     target->input.baseline = source->input.reports;
     cp_proof_compare(&target->input, result);
     board->compared = true;
-    board->complete = result->comparison_complete;
     board->same = result->changes[CP_PROOF_SAME];
     board->changed = result->changes[CP_PROOF_CHANGED];
     board->added = result->changes[CP_PROOF_NEW];
     board->resolved = result->changes[CP_PROOF_RESOLVED];
     board->unknown = result->changes[CP_PROOF_UNKNOWN];
+    /* An unknown finding is of a check that is not complete in one build. */
+    board->complete = (bool)(result->comparison_complete && board->unknown == 0U
+        && !has_gap(&source->result) && !has_gap(result));
     add_problems(&source->result, result, board);
+    add_ignored(source->input.reports.saved, target->input.reports.saved, board);
+    if (!board->complete) {
+        add_reasons(result, &source->result, true, "same", board);
+        add_reasons(&source->result, result, false, "resolved", board);
+    }
     add_findings(&result->findings, CP_PROOF_NEW, "new", board);
     add_findings(&result->earlier, CP_PROOF_RESOLVED, "resolved", board);
     add_findings(&result->findings, CP_PROOF_UNKNOWN, "unknown", board);

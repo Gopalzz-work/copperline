@@ -14,6 +14,7 @@ endforeach()
 # <file>|<each name>*<number>,...|<reason>
 set(known
   "authority_ssh.c|8.2*1|the version of another program"
+  "bom_cli.c|KiCad 10*1|help text"
   "calc_return.c|10.6*2|a chapter of a book"
   "check_cli.c|KiCad 10*1|help text"
   "drawings_cli.c|KiCad 10*1|help text"

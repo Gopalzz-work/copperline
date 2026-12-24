@@ -4,7 +4,7 @@
 
 - Added the board format of the KiCad 11 release candidate. Copperline can read and copy its boards, and refuses questions and edits. [Issue #76](https://github.com/Gopalzz-work/copperline/issues/76).
 - `copperline upgrade` explains a project that a newer KiCad saved. It names the files, and offers to keep them or to go back to the last good revision. `--back --from <directory>` opens that revision with its own KiCad.
-- `copperline upgrade` checks the board of the project with the old and the new KiCad, and shows each finding that is new, resolved or changed. A difference needs a review. The upgrade stops if the new KiCad cannot check the board or does not apply its custom rules.
+- `copperline upgrade` checks the board of the project with the old and the new KiCad, and shows each finding that is new, resolved or changed. It also shows each check that only one of them did, and each reason for an incomplete comparison. A difference needs a review. The upgrade stops if the new KiCad cannot check the board or does not apply its custom rules.
 - Added a test that fails when code outside the KiCad adapter names a KiCad version or format.
 - Added a weekly check: the newest KiCad release candidate saves the board fixtures, and Copperline reads them. It runs after this change is on `main`.
 
@@ -35,7 +35,8 @@ Reviewed files: `upgrade_newer.c`, `upgrade_board.c`, and the changes in `check.
 | Board index | The index reads the format number from the same first lists as the reader of the board. Both use the last `version` before the first list that is not part of the header. A format without `"index": false` has the same result as before. |
 | Board in an upgrade | The two board checks run before the comparison of the schematic, and they share its storage in `CpCommandStorage`. It is cleared between the two. Only a small result with fixed limits stays. It is in the report, so the digest of the preview has it. Each loop ends with a list of the board check. |
 | Core and part | `upgrade.c` gets the board check as a function pointer, because the core must also link without the board commands. It is `NULL` there. This is an exception to rule 9 of the Power of Ten. It has one possible target. The stack check does not follow a pointer, so this path was added by hand: 22,880 bytes with GCC 13.3.0 and `-O3`, below the limit of 32,768. |
-| Severity | The board check does not compare the severity, because the project sets it. The default of a check without a setting can change with KiCad, so the upgrade compares the severity of each pair. |
+| Severity | The board check does not compare the severity, because the project sets it. The default of a check without a setting can change with KiCad, so the upgrade compares the severity of each pair. It also compares if a weaker rule hides the finding. |
+| Incomplete comparison | A new code of the board check is a reason for an incomplete comparison until somebody adds it to the list of other codes in `opens_check`. So a missing row gives a reason too many, and not one too few. |
 | Trial with KiCad 11.0.0-rc1 | On 2026-12-23, `kicad-cli` of the candidate saved all sheets, one child sheet, a footprint library and a symbol library of a test project. Each case gave the explanation, and the offered way back worked. These files are not in the repository. |
 | Trial with two builds | On 2026-12-23, KiCad 10.0.8 and 10.0.9 checked the same board with three custom rules. Both found each planted violation, and the upgrade had no difference. |
 | Assertions | The files have no `assert`. The desktop exception for rule 5 applies. |

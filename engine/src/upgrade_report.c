@@ -182,7 +182,7 @@ static void add_differences(const CpUpgradeBoard *b, CpText *out)
     if (!b->complete) {
         cp_text_add(out, b->rules_wrong
             ? " No KiCad applies the custom rules of the board. Correct the rules file."
-            : " KiCad did not compare a part of the board: a check is off or did not run, or its list is cut.");
+            : " The comparison of the board is not complete: 'differences' has the reasons.");
     }
     cp_text_add(out, " Look at 'board' in the report.");
 }
@@ -476,6 +476,16 @@ static bool board_done(const CpUpgrade *u)
     return (bool)(boards == 1U && u->board.compared);
 }
 
+/* The preview of this project has a member "board". */
+static bool preview_has_board(const CpUpgrade *u)
+{
+    char name[CP_NAME_CAP];
+    return (bool)(u->request->mode == CP_UPGRADE_ADOPT
+        && u->request->board != NULL && cp_copy(name, sizeof name, u->project)
+        && cp_append(name, sizeof name, ".kicad_pcb")
+        && cp_project_files_find(&u->files, name) < u->files.count);
+}
+
 static void write_board_item(CpJsonWriter *w, const CpUpgradeBoardItem *item)
 {
     cp_json_write_object(w, NULL);
@@ -525,6 +535,7 @@ static void write_board(CpJsonWriter *w, const CpUpgrade *u)
         write_board_item(w, &b->items[i]);
     }
     cp_json_write_end(w);
+    cp_json_write_bool(w, "differences_cut", b->cut);
     write_error(w, &b->error);
     cp_json_write_end(w);
 }
@@ -548,8 +559,7 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
         }
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "code", limits[i].kind);
-        cp_json_write_text(w, "message", i == 0U
-            && u->request->mode == CP_UPGRADE_ADOPT
+        cp_json_write_text(w, "message", i == 0U && preview_has_board(u)
             ? "This command does not examine the board again. The result of the preview is in 'board' of its report.json."
             : limits[i].message);
         cp_json_write_end(w);

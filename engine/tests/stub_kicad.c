@@ -1211,6 +1211,10 @@ static bool run_board_command(const char *directory, int argc, char **argv,
         *status = at + 2 < argc
             && answer_path(directory, argv[at + 1], "board.json", answer)
             && copy_answer(answer, argv[at + 1], argv[at + 2]) ? 0 : 2;
+        /* A board that KiCad did not save completely. */
+        if (*status == 0 && marker_present(directory, "stub-drc-damage")) {
+            *status = write_stub_text(argv[at + 2], "(kicad_pcb\n");
+        }
     }
     return true;
 }

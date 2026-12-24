@@ -41,15 +41,17 @@ typedef struct {
     const char *target_tool;
 } CpUpgradeBoardJob;
 
-/* One difference: a finding of KiCad, or a reason against a proof. change is
- * "same" for a reason of both builds that leaves a gap in the comparison, and
- * "not_compared" if only the new KiCad examined the board. */
+/* One difference: a finding of KiCad, a reason against a proof, or a check that is
+ * off in one build only ("check_ignored"). change is "same" for a reason of both
+ * builds that leaves a gap in the comparison, and "not_compared" if only the new
+ * KiCad examined the board. */
 typedef struct {
     const char *kind;
     const char *change;
     char check[CP_UPGRADE_BOARD_KEY];
     bool blocking;
-    /* The severity in both KiCad builds if only that is different, or NULL. */
+    /* The severity in both KiCad builds, or "hidden" in one of them, if only that
+     * is different. Otherwise NULL. */
     const char *level_before;
     const char *level_after;
     /* A JSON string of KiCad, or "" if there is none or it is too long. */
@@ -78,6 +80,8 @@ typedef struct {
     size_t problems;
     CpUpgradeBoardItem items[CP_UPGRADE_BOARD_SHOWN];
     size_t item_count;
+    /* The list is full, and there are more differences. */
+    bool cut;
     /* The cause if a proof did not end. */
     CpError error;
 } CpUpgradeBoard;
