@@ -68,7 +68,7 @@ static void test_joule_inputs(void)
     board.top.given = false;
     cp_heat_joule(&work, &net, &board, &joule);
     check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
-                 && joule.copper.power.subject == joule.heat.peak.subject),
+                 && strcmp(joule.copper.power.subject, joule.heat.peak.subject) == 0),
           "joule: a missing input of the board");
     board.top = exactly(10.0);
     board.ambient.given = false;
@@ -109,7 +109,7 @@ static void test_joule_inputs(void)
     net.edge.given = false;
     cp_heat_joule(&work, &net, &board, &joule);
     check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
-                 && joule.copper.power.subject == joule.heat.peak.subject),
+                 && strcmp(joule.copper.power.subject, joule.heat.peak.subject) == 0),
           "joule: a missing input of the net");
     net.losses = NULL;
     cp_heat_joule(&work, &net, &board, &joule);

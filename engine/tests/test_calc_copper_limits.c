@@ -157,8 +157,8 @@ static void test_reasons(void)
     drawing.sheets[0].thickness.given = false;
     cp_copper_solve(&work, &net, &answer);
     check((bool)(refused(&answer.density, CP_CALC_REASON_MISSING_INPUT)
-                 && answer.density.subject != NULL
-                 && answer.density.subject == answer.power.subject),
+                 && answer.density.subject != NULL && answer.power.subject != NULL
+                 && strcmp(answer.density.subject, answer.power.subject) == 0),
           "density: the thickness is missing");
     net = draw_neck(0.5, 1e-200);
     cp_copper_solve(&work, &net, &answer);
