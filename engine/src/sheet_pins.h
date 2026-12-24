@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "kicad_library.h"
 #include "sheet_marks.h"
+#include "snapshot.h"
 #include "uuid.h"
 
 /* The pins of the placed symbols, for the electrical rules check of KiCad.
@@ -101,5 +102,14 @@ CpKlibStatus cp_pins_complete(CpPinWork *work, const CpPinSheet *sheet,
                               char *out, size_t cap, size_t *written);
 /* The place of the pin with this UUID, or NULL when the pin is certain. */
 const CpPinPlace *cp_pins_place(CpPinWork *work, const char *uuid);
+/* Settle the items of the findings that have such a pin.
+ *
+ * KiCad reports a symbol that is off the grid at one of its pins. The UUID, the
+ * place and the reference of the symbol then stand for the pin. A symbol without
+ * a UUID has no UUID here. Each unit of a part is a symbol with its own UUID.
+ *
+ * In another finding, the place and the text of the pin are certain, but the
+ * UUID can be that of the other pin with the same number, so it goes away. */
+void cp_pins_settle(CpPinWork *work, CpSnapshot *snapshot);
 
 #endif

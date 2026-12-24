@@ -154,20 +154,36 @@ static bool run_rules(CpCheck *c, CpCheckSide *side, const char *output)
 
 /* Findings */
 
-/* The finding of a sheet that cannot be read would stay random, so it is an
- * error. */
-static bool read_names(CpCheck *c, size_t length)
+static bool refuse_sheet(CpCheck *c, const char *reason, const char *file, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *problem)
 {
-    const CpKlibStatus status = cp_rv_names_read(&c->names.map,
-                                                 c->context->sheet_buffer,
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "The sheet ");
+    cp_text_add(&text, file);
+    cp_text_add(&text, problem);
+    return refuse(c, CP_STATUS_INPUT, reason,
+                  text.failed ? "A sheet file has too many objects for the names of its nets, or it cannot be read."
+                              : message);
+}
+
+/* KiCad takes the second name of a net at random, so without the names the
+ * finding would stay random. With two names on the sheet it has no choice. */
+static bool read_names(CpCheck *c, const char *file, size_t length, bool *use)
+{
+    CpRvMap *map = &c->names.map;
+    const CpKlibStatus status = cp_rv_names_read(map, c->context->sheet_buffer,
                                                  length);
-    if (status == CP_KLIB_LIMIT) {
-        return refuse(c, CP_STATUS_INPUT, "limit_exceeded",
-                      "The names of a sheet file exceed a documented budget of the check.");
+    *use = (bool)(status == CP_KLIB_OK);
+    if (*use || (status == CP_KLIB_LIMIT && map->name_count == 2U)) {
+        return true;
     }
-    return (bool)(status == CP_KLIB_OK
-                  || refuse(c, CP_STATUS_INPUT, "malformed_sheet",
-                            "The names of a sheet file cannot be read."));
+    return status == CP_KLIB_LIMIT
+        ? refuse_sheet(c, "limit_exceeded", file,
+              " has a net with two or more names, and more than 16384 connected objects or 32768 pins. KiCad takes the second name at random.")
+        : refuse_sheet(c, "malformed_sheet", file,
+              " has a net with two or more names, and its objects cannot be read.");
 }
 
 static bool settle_names(CpCheck *c, CpCheckSide *side)
@@ -175,13 +191,14 @@ static bool settle_names(CpCheck *c, CpCheckSide *side)
     CpSnapshot *s = &side->snapshot;
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         const char *sheet = cp_snap_text(s, s->sheets[i].path);
+        const char *file = cp_snap_text(s, s->sheets[i].file);
         char path[CP_PATH_CAP];
         size_t length = 0U;
+        bool use = false;
         if (!cp_net_names_has(s, sheet)) {
             continue;
         }
-        if (!cp_path_join(path, side->directory,
-                          cp_snap_text(s, s->sheets[i].file))
+        if (!cp_path_join(path, side->directory, file)
             || cp_project_read_bounded(side->directory, path,
                                        c->context->sheet_buffer,
                                        (size_t)CP_MAX_SHEET_BYTES, &length)
@@ -189,10 +206,12 @@ static bool settle_names(CpCheck *c, CpCheckSide *side)
             return refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
                           "A sheet file of the copy cannot be read.");
         }
-        if (!read_names(c, length)) {
+        if (!read_names(c, file, length, &use)) {
             return false;
         }
-        cp_net_names_settle(&c->names, s, sheet);
+        if (use) {
+            cp_net_names_settle(&c->names, s, sheet);
+        }
     }
     return true;
 }
@@ -206,48 +225,13 @@ static void find_items(CpCheck *c, const CpSnapshot *s)
     }
 }
 
-/* KiCad reports a symbol that is off the grid at one of its pins. If this pin
- * is not certain, the UUID and the place of the symbol identify the finding. A symbol without a
- * UUID has its place only.
- * Each unit of a part is a symbol with its own UUID. In another finding, the
- * place of the pin is certain, but the UUID can be that of the other pin with
- * the same number. */
-static void settle_place(CpCheck *c, CpSnapshot *s, CpSnapItem *item,
-                         bool off_grid)
-{
-    const CpPinPlace *place = cp_pins_place(&c->pins,
-                                            cp_snap_text(s, item->uuid));
-    if (place == NULL) {
-        return;
-    }
-    if (off_grid) {
-        item->uuid = cp_snap_store(s, place->symbol);
-        item->x = place->x;
-        item->y = place->y;
-    } else if (place->twice) {
-        item->uuid = 0U;
-    }
-}
-
-static void settle_places(CpCheck *c, CpSnapshot *s)
-{
-    for (size_t i = 0U; i < s->finding_count; ++i) {
-        const CpSnapFinding *finding = &s->findings[i];
-        const bool off_grid = cp_text_is(cp_snap_text(s, finding->rule),
-                                         "endpoint_off_grid");
-        for (size_t k = 0U; k < finding->items.count; ++k) {
-            settle_place(c, s, &s->items[finding->items.start + k], off_grid);
-        }
-    }
-}
-
 /* KiCad makes a new random UUID for an object that has none in the file. Such
  * a UUID says nothing, so the position identifies the item. The save of an
  * upgrade writes these UUIDs, so the files of the source decide. */
 static bool settle_items(CpCheck *c, CpCheckSide *side)
 {
     CpSnapshot *s = &side->snapshot;
-    settle_places(c, s);
+    cp_pins_settle(&c->pins, s);
     for (size_t i = 0U; i < s->item_count; ++i) {
         c->item_known[i] = false;
     }

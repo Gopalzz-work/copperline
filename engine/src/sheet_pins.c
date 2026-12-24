@@ -707,3 +707,54 @@ const CpPinPlace *cp_pins_place(CpPinWork *work, const char *uuid)
     }
     return NULL;
 }
+
+/* KiCad gives the text "Symbol R1 Pin 1 [NAME, TYPE, SHAPE]", and the pin is not
+ * certain. The first two words are equal for each pin of the symbol. */
+static void keep_symbol_text(CpSnapshot *snapshot, CpSnapItem *item)
+{
+    char words[CP_TEXT_CAP];
+    CpText out;
+    unsigned spaces = 0U;
+    const char *text = cp_snap_text(snapshot, item->text);
+    cp_text_init(&out, words, sizeof words);
+    for (size_t i = 0U; text[i] != '\0' && !out.failed; ++i) {
+        spaces += text[i] == ' ' ? 1U : 0U;
+        if (spaces == 2U) {
+            break;
+        }
+        cp_text_char(&out, text[i]);
+    }
+    item->text = cp_snap_store(snapshot, words);
+}
+
+static void settle_item(CpPinWork *work, CpSnapshot *snapshot,
+                        CpSnapItem *item, bool off_grid)
+{
+    const CpPinPlace *place = cp_pins_place(work,
+                                            cp_snap_text(snapshot, item->uuid));
+    if (place == NULL) {
+        return;
+    }
+    if (off_grid) {
+        item->uuid = cp_snap_store(snapshot, place->symbol);
+        item->x = place->x;
+        item->y = place->y;
+        keep_symbol_text(snapshot, item);
+    } else if (place->twice) {
+        item->uuid = 0U;
+    }
+}
+
+void cp_pins_settle(CpPinWork *work, CpSnapshot *snapshot)
+{
+    for (size_t i = 0U; work != NULL && snapshot != NULL
+                        && i < snapshot->finding_count; ++i) {
+        const CpSnapFinding *finding = &snapshot->findings[i];
+        const bool off_grid = cp_text_is(cp_snap_text(snapshot, finding->rule),
+                                         "endpoint_off_grid");
+        for (size_t k = 0U; k < finding->items.count; ++k) {
+            settle_item(work, snapshot,
+                        &snapshot->items[finding->items.start + k], off_grid);
+        }
+    }
+}

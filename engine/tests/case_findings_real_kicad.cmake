@@ -26,9 +26,10 @@ endfunction()
 # In this project, KiCad takes a pin of each symbol off the grid and the second
 # name of each net at random: visible, hidden and mixed pins, two pins with one
 # number, texts that are no part number, a part with two units, and nets with three
-# labels. The files have a UUID only for the two pins of R16, which have one number.
-# One of them is off the grid, and the other one is an output on a net with another
-# output. The preview must be equal in each run.
+# labels. The files have a UUID only for the pins of R16 and of R18 to R21, which have two
+# pins with one number. One pin of R16 is off the grid, and the other one is an output
+# on a net with another output. The others have both pins off the grid, with other
+# names and types. The preview must be equal in each run.
 file(COPY "${FIXTURES}/random-findings/" DESTINATION "${project}")
 foreach(sheet IN ITEMS random-findings child names)
   file(READ "${project}/${sheet}.kicad_sch" text)
@@ -36,8 +37,8 @@ foreach(sheet IN ITEMS random-findings child names)
   string(REGEX MATCHALL "\\(pin \"" entries "${text}")
   list(LENGTH uuids known)
   list(LENGTH entries count)
-  if(NOT count EQUAL known OR (count GREATER 0 AND NOT (count EQUAL 2
-      AND sheet STREQUAL "child")))
+  if(NOT count EQUAL known OR NOT "${sheet} ${count}" MATCHES
+      "^(random-findings 0|child 2|names 8)$")
     cp_fail("the fixture has another pin with a UUID: ${sheet}")
   endif()
 endforeach()

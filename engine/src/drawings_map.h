@@ -153,12 +153,17 @@ typedef struct {
     char scratch[CP_RV_TEXT_CAP];
     char store[CP_RV_STORE_BYTES];
     size_t stored;
+    /* The labels, the ports and the pins of power symbols that cp_rv_names_read
+     * found, also those after the limit. 0 when it did not read to the end. */
+    size_t name_count;
 } CpRvMap;
 
 /* Read one sheet file. LIMIT and MALFORMED are the errors. */
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
-/* The same for the names of the nets only. A definition that the reader of a
- * library refuses, for example for a long pin number, has no pins here. */
+/* The same for the names of the nets only. The map then has only the objects that
+ * connect, and no texts, so a drawn object or a text cannot be an error. A
+ * definition that the reader of a library refuses, for example for a long pin
+ * number, has no pins here. */
 CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 

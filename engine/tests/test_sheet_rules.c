@@ -10,7 +10,7 @@
 /* KiCad takes the pin of a symbol and the second name of a net at random. These
  * tests give each choice of KiCad to the readers, and the result must be equal.
  * The case installed_findings_real_kicad has the same rules with KiCad. */
-enum { TEXT_CAP = 524288, LINE_CAP = 8192, MANY_NAMES = 4000 };
+enum { TEXT_CAP = 1048576, LINE_CAP = 8192, MANY_NAMES = 4000 };
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpPinWork pins; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -371,6 +371,18 @@ static void read_names(const char *line, const Label *labels, size_t count)
                  == CP_KLIB_OK), "map", line);
 }
 
+static CpSnapFinding *add_finding(CpSnapshot *s, const char *rule)
+{
+    CpSnapFinding *finding = cp_snap_add_finding(s);
+    if (finding != NULL) {
+        finding->rule = cp_snap_store(s, rule);
+        finding->severity = cp_snap_store(s, "warning");
+        finding->sheet = cp_snap_store(s, "/r");
+        finding->text = cp_snap_store(s, "KiCad");
+    }
+    return finding;
+}
+
 static void add_item(CpSnapshot *s, const Label *labels, size_t at)
 {
     char uuid[32];
@@ -386,16 +398,42 @@ static void add_item(CpSnapshot *s, const Label *labels, size_t at)
     }
 }
 
-static CpSnapFinding *add_finding(CpSnapshot *s, const char *rule)
+/* The pins 5 of D have two texts, and KiCad gives each UUID to each of them. A
+ * symbol off the grid has one text, and another finding keeps the text. */
+static void test_pin_texts(void)
 {
-    CpSnapFinding *finding = cp_snap_add_finding(s);
-    if (finding != NULL) {
-        finding->rule = cp_snap_store(s, rule);
-        finding->severity = cp_snap_store(s, "warning");
-        finding->sheet = cp_snap_store(s, "/r");
-        finding->text = cp_snap_store(s, "KiCad");
+    static const char *const uuids[] = {FIRST, SECOND};
+    static const char *const texts[] = {"Symbol R1 Pin 5 [A, Passive, Line]",
+        "Symbol R1 Hidden Pin 5 [B, Power input, Line]"};
+    for (size_t i = 0U; i < 4U; ++i) {
+        (void)make_sheet("D", "(pin \"5\" (uuid \"" FIRST "\"))"
+            "(pin \"6\" (uuid \"" THIRD "\"))(pin \"5\" (uuid \"" SECOND "\"))",
+            "");
+        (void)complete(NULL, sizeof out, CP_KLIB_OK, "texts");
+        cp_snap_reset(&left);
+        for (size_t k = 0U; k < 2U; ++k) {
+            (void)add_finding(&left, k == 0U ? "endpoint_off_grid"
+                                             : "pin_to_pin");
+            CpSnapItem *item = cp_snap_add_item(&left);
+            if (item != NULL) {
+                item->uuid = cp_snap_store(&left, uuids[i / 2U]);
+                item->text = cp_snap_store(&left, texts[i % 2U]);
+                item->x = (int64_t)i;
+            }
+        }
+        cp_pins_settle(&pins, &left);
+        const CpSnapItem *items = left.items;
+        check((bool)(cp_text_is(cp_snap_text(&left, items[0].text), "Symbol R1")
+                     && cp_text_is(cp_snap_text(&left, items[0].uuid), SYMBOL)
+                     && items[0].x == 10000000 && items[0].y == 20500000),
+              "texts", cp_snap_text(&left, items[0].text));
+        check((bool)(cp_text_is(cp_snap_text(&left, items[1].text),
+                                texts[i % 2U])
+                     && items[1].uuid == 0U && items[1].x == (int64_t)i),
+              "texts", "another finding");
     }
-    return finding;
+    cp_pins_settle(NULL, &left);
+    cp_pins_settle(&pins, NULL);
 }
 
 /* What KiCad reports: another finding, the pair, and one more finding. */
@@ -749,6 +787,48 @@ static void test_names_definition(void)
           "long number");
 }
 
+/* The reader of the names counts them, also after the limit of the objects, and
+ * it does not read a drawing or the size of a text. */
+static void test_names_limit(void)
+{
+    enum { OBJECTS = 16384 };
+    static const struct {
+        const char *object;
+        size_t count;
+        size_t labels;
+        CpKlibStatus map;
+        CpKlibStatus names;
+    } cases[] = {
+        {"(wire (pts (xy 0 0) (xy 9 0)))", 8U, 3U, CP_KLIB_OK, CP_KLIB_OK},
+        {"(text \"T\" (at 0 0 0) (effects (font (size 0 0))))", 1U, 3U,
+         CP_KLIB_MALFORMED, CP_KLIB_OK},
+        {"(rectangle)", OBJECTS, 3U, CP_KLIB_LIMIT, CP_KLIB_OK},
+        {"(wire (pts (xy 0 0) (xy 9 0)))", OBJECTS, 2U, CP_KLIB_LIMIT,
+         CP_KLIB_LIMIT},
+        {"(junction (at 0 0))", OBJECTS, 3U, CP_KLIB_LIMIT, CP_KLIB_LIMIT}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        size_t used = (size_t)snprintf(sheet, sizeof sheet, "(kicad_sch");
+        for (size_t k = 0U; k < cases[i].count; ++k) {
+            used += (size_t)snprintf(&sheet[used], sizeof sheet - used, "%s",
+                                     cases[i].object);
+        }
+        for (size_t k = 0U; k < cases[i].labels; ++k) {
+            used += (size_t)snprintf(&sheet[used], sizeof sheet - used,
+                "(label \"N%zu\" (at 0 0 0) (effects (font (size 1 1))))", k);
+        }
+        (void)snprintf(&sheet[used], sizeof sheet - used, ")");
+        check((bool)(cp_rv_map_read(&names.map, sheet, strlen(sheet))
+                     == cases[i].map), "limit", "map");
+        check((bool)(cp_rv_names_read(&names.map, sheet, strlen(sheet))
+                     == cases[i].names
+                     && names.map.name_count == cases[i].labels), "limit",
+              cases[i].object);
+        check((bool)(cp_rv_names_read(&names.map, sheet, strlen(sheet) - 1U)
+                     == CP_KLIB_MALFORMED && names.map.name_count == 0U),
+              "limit", "cut");
+    }
+}
+
 int main(void)
 {
     test_pin_lists();
@@ -767,6 +847,8 @@ int main(void)
     test_finding_order();
     test_equal_findings();
     test_names_definition();
+    test_names_limit();
+    test_pin_texts();
     if (failures == 0) {
         return puts("PASS sheet rules") < 0 ? 1 : 0;
     }

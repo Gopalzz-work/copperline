@@ -337,6 +337,44 @@ file(WRITE "${base}/stub/bin/answers/drawings.txt"
   "dual-follower.svg\ndual-follower-LEFT.svg\n")
 refused("one drawing less" 5 drawings_partial)
 
+# KiCad takes the second name of a net at random. The check reads the names from the
+# sheet, and it stops if there are too many objects. A sheet with two names has no
+# choice, and a drawing or the size of a text has no effect.
+function(named_net label status names wires text)
+  fresh()
+  set(sheet "${base}/project/dual-follower.kicad_sch")
+  cp_schem_read("${sheet}" content style)
+  string(REPLACE "(label " "(text " content "${content}")
+  set(more "(wire (pts (xy 0 0) (xy 50 0)))\n${text}")
+  foreach(name IN LISTS names)
+    string(APPEND more "(label \"${name}\" (at 10 0 0) (uuid \"90000000-0000-4000-8000-00000000000${name}\"))\n")
+  endforeach()
+  string(REPEAT "(wire (pts (xy 0 90) (xy 50 90)))\n" "${wires}" rest)
+  string(REPLACE "(sheet_instances" "${more}${rest}(sheet_instances" content
+    "${content}")
+  cp_schem_write("${sheet}" "${content}" "${style}")
+  set(items "")
+  foreach(name IN ITEMS 1 2)
+    list(APPEND items "{\"description\":\"Label '${name}'\",\"pos\":{\"x\":10,\"y\":0},\"uuid\":\"90000000-0000-4000-8000-00000000000${name}\"}")
+  endforeach()
+  list(JOIN items "," items)
+  file(READ "${base}/stub/bin/answers/rules.json" rules)
+  string(JSON rules SET "${rules}" sheets 0 violations "[{\"description\":\"Both\",\"severity\":\"warning\",\"type\":\"multiple_net_names\",\"items\":[${items}]}]")
+  file(WRITE "${base}/stub/bin/answers/rules.json" "${rules}")
+  file(REMOVE "${base}/names.json")
+  copperline("${label}" "${status}" generate expectation --project
+    "${base}/project" --output "${base}/names.json")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+named_net("three names" 0 "1;2;3" 1 "")
+named_net("size of a text" 0 "1;2;3" 1
+  "(text \"note\" (at 0 0 0) (effects (font (size 0 0))))\n")
+named_net("two names, many wires" 0 "1;2" 16384 "")
+named_net("three names, many wires" 2 "1;2;3" 16384 "")
+cp_json_assert_eq("${out}" "limit_exceeded" "many wires" error reason)
+string(JSON message GET "${out}" error message)
+cp_assert_match("${message}" "dual-follower.kicad_sch.*16384" "many wires")
+
 # Git can give the list the line ends of Windows. file(WRITE) on Windows adds a
 # second CR to such a text, so the end of the line is a parameter here.
 fresh()
