@@ -6,6 +6,7 @@
  *   <program> files check board <board>    it comes before the first copy of a file
  *   <program> board check board <board>    it comes while Copperline reads the board
  *   <program> saved check board <board>    the board of KiCad gets no memory
+ *   <program> limit check board <board>    KiCad has 1.5 seconds for a check
  * Or more than one command in this process. Each one ends with --then:
  *   <program> calls check board <board> --then check board ... --then */
 #include <signal.h>
@@ -86,9 +87,12 @@ static bool use_after_change(CpKicadRun *run, const CpContext *context,
         return cp_kicad_use(run, context, error);
     }
     if (moment[0] != '\0') {
-        return (!cp_text_is(moment, "tool") || ask_to_stop_now())
+        const bool good = (!cp_text_is(moment, "tool") || ask_to_stop_now())
             && cp_kicad_use(run, context, error)
             && (!cp_text_is(moment, "files") || ask_to_stop_now());
+        /* The setting of the user would also shorten the time for the version. */
+        run->timeout_ms = cp_text_is(moment, "limit") ? 50U : run->timeout_ms;
+        return good;
     }
     FILE *in = fopen(new_sheet, "rb");
     FILE *out = fopen(old_sheet, "wb");

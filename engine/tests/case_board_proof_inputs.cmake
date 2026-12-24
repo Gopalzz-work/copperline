@@ -111,6 +111,16 @@ fresh()
 file(APPEND "${base}/project/proof.kicad_pcb" ")")
 refused("damaged board" 2 malformed_board)
 
+# A project with a second sheet in a directory.
+function(two_sheets)
+  fresh()
+  file(MAKE_DIRECTORY "${base}/project/power")
+  file(COPY_FILE "${base}/project/proof.kicad_sch" "${base}/project/power/buck.kicad_sch")
+  file(READ "${base}/project/proof.kicad_sch" text)
+  string(REGEX REPLACE "\\)[ \t\r\n]*$" "\t(sheet (at 100 100) (size 5 5) (uuid \"77777777-0000-4000-8000-000000000001\") (property \"Sheetname\" \"Buck\" (at 0 0 0)) (property \"Sheetfile\" \"power/buck.kicad_sch\" (at 0 0 0)))\n)\n" text "${text}")
+  file(WRITE "${base}/project/proof.kicad_sch" "${text}")
+endfunction()
+
 # An error says which of the two states it is about, and what is wrong there.
 # Usually, the two states have files with the same names.
 set(pair "${base}/project/proof.kicad_pcb" --baseline "${base}/earlier/proof.kicad_pcb")
@@ -135,12 +145,7 @@ foreach(entry IN ITEMS
     set(status 2)
   endif()
   set(label "earlier ${file} ${to}")
-  fresh()
-  file(MAKE_DIRECTORY "${base}/project/power")
-  file(COPY_FILE "${base}/project/proof.kicad_sch" "${base}/project/power/buck.kicad_sch")
-  file(READ "${base}/project/proof.kicad_sch" text)
-  string(REGEX REPLACE "\\)[ \t\r\n]*$" "\t(sheet (at 100 100) (size 5 5) (uuid \"77777777-0000-4000-8000-000000000001\") (property \"Sheetname\" \"Buck\" (at 0 0 0)) (property \"Sheetfile\" \"power/buck.kicad_sch\" (at 0 0 0)))\n)\n" text "${text}")
-  file(WRITE "${base}/project/proof.kicad_sch" "${text}")
+  two_sheets()
   file(REMOVE_RECURSE "${base}/earlier")
   file(COPY "${base}/project/" DESTINATION "${base}/earlier")
   if(file STREQUAL "copperline-toolchain.json")
@@ -162,6 +167,30 @@ file(MAKE_DIRECTORY "${base}/earlier/proof.kicad_dru")
 refused("earlier rules directory" 2 unreadable_file ${pair})
 object("earlier rules directory" earlier/proof.kicad_dru)
 file(REMOVE_RECURSE "${base}/earlier")
+
+# A limit of the scan of the sheets is about the sheet that passed it.
+string(REPEAT "\t(sheet (at 1 1) (size 5 5) (uuid \"77777777-0000-4000-8000-000000000002\") (property \"Sheetname\" \"S\" (at 0 0 0)) (property \"Sheetfile\" \"x.kicad_sch\" (at 0 0 0)))\n" 255 sheets)
+set(nets "")
+foreach(number RANGE 1 1025)
+  string(APPEND nets "\t(label \"N${number}\" (at 1 1 0) (uuid \"77777777-0000-4000-8000-000000000003\"))\n")
+endforeach()
+string(REPEAT "s" 498 long)
+string(REPLACE "x.kicad_sch" "${long}.kicad_sch" path
+  "\t(sheet (at 1 1) (size 5 5) (uuid \"77777777-0000-4000-8000-000000000002\") (property \"Sheetname\" \"S\" (at 0 0 0)) (property \"Sheetfile\" \"x.kicad_sch\" (at 0 0 0)))\n")
+foreach(entry IN ITEMS "proof.kicad_sch,sheets,256 sheet budget" "power/buck.kicad_sch,sheets,256 sheet budget"
+    "power/buck.kicad_sch,nets,unique net budget" "power/buck.kicad_sch,path,sheet path exceeds")
+  string(REPLACE "," ";" entry "${entry}")
+  list(GET entry 0 file)
+  list(GET entry 1 kind)
+  list(GET entry 2 words)
+  two_sheets()
+  file(READ "${base}/project/${file}" text)
+  string(REGEX REPLACE "\\)[ \t\r\n]*$" "" text "${text}")
+  file(WRITE "${base}/project/${file}" "${text}${${kind}})\n")
+  refused("${kind} in ${file}" 2 limit_exceeded)
+  cp_json_assert_match("${out}" "${words}" "${kind} in ${file}" error message)
+  object("${kind} in ${file}" "project/${file}")
+endforeach()
 
 # Another program moves the private directory. The report has the first error, and
 # it also says what the user must remove. The other systems refuse this move.

@@ -138,7 +138,7 @@ const CpRefusalTable cp_proof_refusals = {
 
 /* The most bytes of a KiCad text as it is in this report, and the most objects of a
  * finding. The complete record has all of them. */
-enum { TEXT_CAP = 400, OBJECTS_MAX = 8 };
+enum { TEXT_CAP = 250, OBJECTS_MAX = 8 };
 
 /* The entries in their order: what fails is first. */
 typedef enum {

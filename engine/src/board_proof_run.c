@@ -133,43 +133,37 @@ static bool own_name(const char *path)
                       && cp_text_is(target, path)));
 }
 
-/* An error about one sheet. part is a part of the message. */
-typedef struct {
-    const char *reason;
-    const char *part;
-    /* The scan read this sheet, and it names a file that is not permitted. */
-    bool read;
-} SheetError;
+/* The scan had read the sheet when it found this error: a file that is not permitted,
+ * or more sheets, nets or bytes than the limit. */
+static bool after_sheet(const CpError *error)
+{
+    static const char *const parts[] = {
+        "is not a relative path", "256 sheet budget", "unique net budget",
+        "net name exceeds", "sheet path exceeds", "sheet instance path exceeds"};
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        if (strstr(error->message, parts[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
 
-/* The scan of the sheets does not say which one it refuses. It notes the format of
- * each sheet that it read, so this is the first one without a format, or the one
- * before it. The scan notes the format of the root sheet before it reads the rest,
- * so if each sheet has a format, it is the root sheet. */
+/* Each error of the scan is about one sheet, but the scan does not say which one. It
+ * notes the format of each sheet that it read, so this is the first one without a
+ * format, or the one before it. The scan notes the format of the root sheet before it
+ * reads the rest, so if each sheet has a format, it is the root sheet. */
 static void refuse_sheet(CpProofRun *r)
 {
-    static const SheetError errors[] = {
-        {"missing_sheet", "", false}, {"unreadable_sheet", "", false},
-        {"malformed_sheet", "", false}, {"unsupported_format", "", false},
-        {"limit_exceeded", "16 MiB", false}, {"limit_exceeded", "Schematic nesting", false},
-        {"path_escape", "outside the project root", false},
-        {"path_escape", "is not a relative path", true}};
     const CpContext *context = &r->context;
     size_t done = 0U;
     while (done < context->sheet_count && done < (size_t)CP_MAX_SHEETS
            && context->sheets[done].format_version != 0U) {
         done++;
     }
-    for (size_t i = 0U; i < sizeof errors / sizeof errors[0]; ++i) {
-        if (!cp_text_is(r->error.reason, errors[i].reason)
-            || strstr(r->error.message, errors[i].part) == NULL) {
-            continue;
-        }
-        const bool before = (bool)(errors[i].read || done == context->sheet_count);
-        const size_t sheet = before && done > 0U ? done - 1U : done;
-        if (sheet < (size_t)CP_MAX_SHEETS) {
-            (void)cp_copy(r->refused, sizeof r->refused, context->sheets[sheet].file);
-        }
-        return;
+    const bool before = (bool)(after_sheet(&r->error) || done == context->sheet_count);
+    const size_t sheet = before && done > 0U ? done - 1U : done;
+    if (sheet < (size_t)CP_MAX_SHEETS) {
+        (void)cp_copy(r->refused, sizeof r->refused, context->sheets[sheet].file);
     }
 }
 

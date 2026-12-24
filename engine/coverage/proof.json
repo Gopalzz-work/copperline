@@ -19,6 +19,6 @@
     "engine/src/board_proof_cli.c": {"line_percent": 98.0, "branch_percent": 80.0, "measured_line_percent": 100.00, "measured_branch_percent": 80.36},
     "engine/src/board_proof_env.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 100.00, "measured_branch_percent": 93.67},
     "engine/src/board_proof_files.c": {"line_percent": 85.0, "branch_percent": 71.0, "measured_line_percent": 87.36, "measured_branch_percent": 72.15},
-    "engine/src/board_proof_run.c": {"line_percent": 85.0, "branch_percent": 70.0, "measured_line_percent": 88.67, "measured_branch_percent": 75.35}
+    "engine/src/board_proof_run.c": {"line_percent": 85.0, "branch_percent": 70.0, "measured_line_percent": 88.63, "measured_branch_percent": 75.47}
   }
 }

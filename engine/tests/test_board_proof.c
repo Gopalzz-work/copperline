@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/board_drc.h"
+#include "../src/board_format.h"
 #include "../src/board_proof.h"
 #include "../src/board_proof_answer.h"
 #include "../src/board_proof_copy.h"
@@ -2387,6 +2388,27 @@ static size_t answer(uint32_t from, uint32_t limit) // NOLINT(bugprone-easily-sw
 }
 
 /* Judge the sample again, so that the findings point into its new text. */
+/* The longest usual start of a report: a board that Copperline can only read, with a
+ * custom rules file, an earlier state and a path of 1,000 bytes. */
+static void fill_heading(void)
+{
+    static char path[1001];
+    static char rules_name[128];
+    memset(path, 'p', sizeof path - 1U);
+    memset(rules_name, 'r', sizeof rules_name - 1U);
+    heading.path = path;
+    heading.opened = true;
+    heading.bytes = 268435456U;
+    heading.hash = UINT64_MAX;
+    heading.info.has_number = true;
+    heading.info.number = 20260206U;
+    heading.info.format = cp_board_format_newest();
+    heading.info.read_only = true;
+    (void)snprintf(heading.info.generator, sizeof heading.info.generator, "pcbnew");
+    (void)snprintf(heading.info.generator_version, sizeof heading.info.generator_version, "10.0");
+    input.rules_name = rules_name;
+}
+
 static void judge_sample(void)
 {
     check(read(&saved), "sample");
@@ -2448,15 +2470,14 @@ static void test_answer(void)
 static void test_answer_characters(void)
 {
     static const char *const characters[] = {"\\u0001", "\\u202e", "\\\"", "\\u540d", "\\ud83d\\ude00", "a"};
-    static char path[1000];
-    memset(path, 'p', sizeof path - 1U);
+    size_t longest = 0U;
     for (size_t i = 0U; i < sizeof characters / sizeof characters[0]; ++i) {
         /* The cut is at each place of a character. */
         for (size_t before = 0U; before < 6U; ++before) {
             reset();
             begin(&saved);
             add_rule_canary(&saved);
-            add(&saved, ",{\"type\":\"clearance\",\"severity\":\"error\",\"excluded\":true,\"comment\":\"%.*s",
+            add(&saved, ",{\"type\":\"diff_pair_uncoupled_length_too_long\",\"severity\":\"error\",\"excluded\":true,\"comment\":\"%.*s",
                 (int)before, "bbbbbb");
             for (size_t j = 0U; j < 3000U; ++j) {
                 add(&saved, "%s", characters[i]);
@@ -2472,12 +2493,19 @@ static void test_answer_characters(void)
             }
             add(&saved, "]}");
             finish(&saved, "", true);
+            one_pair(&earlier, "via_diameter", "", 7U, 8U);
+            input.baseline.saved = &earlier.report;
             judge_sample();
-            heading.path = path;
-            check(answer(1U, 0U) <= 3000U, "a page with one long entry");
+            fill_heading();
+            const size_t size = answer(1U, 0U);
+            longest = size > longest ? size : longest;
             check(strstr(out, "\"cut\":true") != NULL, "both texts are cut");
             check(strstr(out, "\\ufffd") == NULL, "no part of a character");
         }
+    }
+    if (longest > 3000U) {
+        printf("%u bytes: ", (unsigned)longest);
+        check(false, "a page with one long entry");
     }
 }
 

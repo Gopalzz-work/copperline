@@ -45,10 +45,10 @@ The result is one JSON document. It has `"proof": "kicad"`. It never contains a 
 
 | `--report` | Schema | Content |
 | --- | --- | --- |
-| `short`, or no option | `copperline.board-proof-report.v1` | The verdict, the number of checks with each result, and one page of findings. It has at most 3,000 bytes, or 16,000 with `--limit`. |
+| `short`, or no option | `copperline.board-proof-report.v1` | The verdict, the number of checks with each result, and one page of findings. It has at most 3,000 bytes, or 16,000 with `--limit`, for a path of the board of up to 1,000 bytes. |
 | `full` | `copperline.board-proof.v1` | The complete record, with the hash of each file, the name of each check and all findings. Keep this one for a release. `--from` and `--limit` have no effect on it. |
 
-In the short report, `ok` is `true` only for the verdict `pass`. `findings` has the problems and the violations in one list. First are the problems with the verdict `fail`, then the violations that block a release, the other problems, the other violations, and the violations of the earlier state that are resolved or not known. `next` is the value for `--from` of the next page, and each page runs the checks again. A text of KiCad that needs more than 400 bytes in this report is cut and has `"cut": true`. An escape such as `\u202e` has 6 bytes, and a byte outside ASCII counts as two. An entry has at most 8 objects, and `object_count` says how many there are. The complete record has the full texts and all objects.
+In the short report, `ok` is `true` only for the verdict `pass`. `findings` has the problems and the violations in one list. First are the problems with the verdict `fail`, then the violations that block a release, the other problems, the other violations, and the violations of the earlier state that are resolved or not known. `next` is the value for `--from` of the next page, and each page runs the checks again. A text of KiCad that needs more than 250 bytes in this report is cut and has `"cut": true`. An escape such as `\u202e` has 6 bytes, and a byte outside ASCII counts as two. An entry has at most 8 objects, and `object_count` says how many there are. The complete record has the full texts and all objects.
 
 The rest of this document describes the complete record.
 
@@ -325,7 +325,7 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | Objects that KiCad does not examine | `installed_board_proof_not_examined`, `installed_board_proof_left_out`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 | The command gives the same result as the steps of the test script | `installed_board_proof_command` |
-| Errors of KiCad, changed files and wrong inputs of the command | `installed_board_proof` and `installed_board_proof_inputs`, with a program in place of KiCad |
+| Errors of KiCad, changed files and wrong inputs of the command | `installed_board_proof`, `installed_board_proof_inputs` and `installed_board_proof_stop`, with a program in place of KiCad |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.
 
