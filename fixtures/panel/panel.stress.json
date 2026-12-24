@@ -1,0 +1,1121 @@
+{
+  "schema": "copperline.stress-model.v1",
+  "rails": "panel.rails.json",
+  "environment": {
+    "ambient": [
+      {"cases": ["nominal"], "value": 25, "unit": "degC", "evidence": "Enclosure note, revision A"},
+      {
+        "cases": ["worst_case"],
+        "min": -20,
+        "max": 60,
+        "unit": "degC",
+        "evidence": "Enclosure note, revision A"
+      }
+    ],
+    "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:2850235a6b601b08"}
+  },
+  "policies": [
+    {
+      "id": "operating-voltage",
+      "quantity": "voltage",
+      "factor": 1,
+      "evidence": "Derating policy, line 1: a recommended range has its own margin",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:5d5627de4056d207"}
+    },
+    {
+      "id": "voltage",
+      "quantity": "voltage",
+      "factor": 0.9,
+      "evidence": "Derating policy, line 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3a8d51ecbf283a07"}
+    },
+    {
+      "id": "absolute-voltage",
+      "quantity": "voltage",
+      "factor": 0.7,
+      "evidence": "Derating policy, line 3",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:fbd03625515de4fb"}
+    },
+    {
+      "id": "ceramic-voltage",
+      "quantity": "voltage",
+      "factor": 0.5,
+      "evidence": "Derating policy, line 4",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:17e3c8ab6a3a6322"}
+    },
+    {
+      "id": "current",
+      "quantity": "current",
+      "factor": 0.8,
+      "evidence": "Derating policy, line 5",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c7fc208a924a96e9"}
+    },
+    {
+      "id": "power",
+      "quantity": "power",
+      "factor": 0.8,
+      "evidence": "Derating policy, line 6",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7f4e1b2c5833b9c8"}
+    },
+    {
+      "id": "temperature",
+      "quantity": "temperature",
+      "margin_k": 10,
+      "evidence": "Derating policy, line 7",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:5a0f2a5abde8aeea"}
+    }
+  ],
+  "parts": [
+    {
+      "id": "connector",
+      "components": ["c_j1"],
+      "voltage": {"not_relevant": "The contacts have 50 V insulation, connector page 2"},
+      "current": {
+        "source": "adapter",
+        "mode": "peak",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "contact current", "conditions": "85 degC"}
+        },
+        "policy": "current"
+      },
+      "power": {"not_relevant": "The contact resistance is 20 mohm, connector page 2"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "min": -40,
+          "max": 105,
+          "unit": "degC",
+          "evidence": "Connector page 2"
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:176c0a29b710173d"}
+    },
+    {
+      "id": "input-clamp",
+      "components": ["c_d1"],
+      "voltage": {
+        "between": ["1", "2"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "standoff voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The leakage current is less than 1 uA, clamp page 1"},
+      "power": {"not_relevant": "Without a surge the loss is less than 10 uW, clamp page 1"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "min": -55,
+          "max": 125,
+          "unit": "degC",
+          "evidence": "Clamp page 1"
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7b82579fddd34ccb"}
+    },
+    {
+      "id": "host-clamp",
+      "components": ["c_d2"],
+      "voltage": {
+        "between": ["1", "2"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "standoff voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The leakage current is less than 1 uA, clamp page 1"},
+      "power": {"not_relevant": "Without a discharge the loss is less than 10 uW, clamp page 1"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "min": -55,
+          "max": 125,
+          "unit": "degC",
+          "evidence": "Clamp page 1"
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:2a2c05491c946468"}
+    },
+    {
+      "id": "polarity",
+      "components": ["c_q1"],
+      "voltage": {
+        "between": ["2", "1"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "absolute_maximum", "parameter": "gate-source voltage", "conditions": "any"}
+        },
+        "policy": "absolute-voltage"
+      },
+      "current": {
+        "source": "polarity",
+        "mode": "peak",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "absolute_maximum", "parameter": "drain current", "conditions": "25 degC ambient"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 2},
+            {"temperature": 25, "limit": 2},
+            {"temperature": 150, "limit": 0}
+          ],
+          "unit": "A",
+          "evidence": "Transistor page 3, figure 2"
+        },
+        "policy": "current"
+      },
+      "power": {"source": "polarity", "mode": "continuous"},
+      "temperature": {
+        "thermal_resistance": {
+          "cases": ["nominal", "worst_case"],
+          "max": 200,
+          "unit": "K/W",
+          "evidence": "Transistor page 1, 1 cm2 of copper"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "absolute_maximum", "parameter": "junction temperature", "conditions": "any"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:359fc08758da31a9"}
+    },
+    {
+      "id": "regulator",
+      "components": ["c_u1"],
+      "voltage": {
+        "between": ["4", "3"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "input voltage", "conditions": "full load"}
+        },
+        "policy": "operating-voltage"
+      },
+      "current": {
+        "source": "ldo",
+        "mode": "peak",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "output current", "conditions": "full load"}
+        },
+        "policy": "current"
+      },
+      "power": {"source": "ldo", "mode": "continuous"},
+      "temperature": {
+        "thermal_resistance": {
+          "cases": ["nominal", "worst_case"],
+          "max": 180,
+          "unit": "K/W",
+          "evidence": "Regulator page 4, four-layer board"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "junction temperature", "conditions": "full load"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:33f2141413db3c45"}
+    },
+    {
+      "id": "controller",
+      "components": ["c_u2"],
+      "voltage": {
+        "between": ["1", "7"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+        },
+        "policy": "operating-voltage"
+      },
+      "current": {
+        "not_relevant": "The rail check has the supply current. The lamp takes 3 mA of the output rating of 10 mA, controller page 23"
+      },
+      "power": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 287,
+          "unit": "mW",
+          "evidence": "Controller page 22: 3.45 V at 83 mA"
+        }
+      },
+      "temperature": {
+        "thermal_resistance": {
+          "cases": ["nominal", "worst_case"],
+          "max": 90,
+          "unit": "K/W",
+          "evidence": "Controller page 25, four-layer board"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "junction temperature", "conditions": "continuous"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:74863b0031a27f23"}
+    },
+    {
+      "id": "amplifier",
+      "components": ["c_u3"],
+      "voltage": {
+        "between": ["8", "4"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "supply voltage", "conditions": "-40 to 105 degC"}
+        },
+        "policy": "operating-voltage"
+      },
+      "current": {"not_relevant": "The rail check has the supply current, and the outputs have no load"},
+      "power": {"not_relevant": "The loss of 11 mW is part of the ambient rating, amplifier page 3"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "continuous"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:a43513602f2cadf1"}
+    },
+    {
+      "id": "encoder",
+      "components": ["c_sw1"],
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of V3V3"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "contact voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The pull-ups give 0.4 mA, and the contacts take 10 mA, encoder page 2"},
+      "power": {"not_relevant": "The contact resistance is less than 1 ohm"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "any"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4f82f077228aa409"}
+    },
+    {
+      "id": "lamp",
+      "components": ["c_d3"],
+      "voltage": {"not_relevant": "The lamp has no reverse voltage in this circuit"},
+      "current": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 1.7,
+          "unit": "mA",
+          "evidence": "3.45 V less 1.8 V across 985 ohm, rounded up"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "forward current", "conditions": "any"}
+        },
+        "policy": "current"
+      },
+      "power": {"not_relevant": "1.7 mA at 2.2 V gives 3.8 mW, and the lamp takes 30 mW, lamp page 2"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "10 mA"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:df76da448c085396"}
+    },
+    {
+      "id": "r1",
+      "components": ["c_r1"],
+      "resistance": {
+        "value": 33000,
+        "unit": "ohm",
+        "tolerance": 0.005,
+        "aging": 0.002,
+        "drift_per_k": 5e-05,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of V3V3"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8fb9b4ee5bbe7c21"}
+    },
+    {
+      "id": "r2",
+      "components": ["c_r2"],
+      "resistance": {
+        "value": 10000,
+        "unit": "ohm",
+        "tolerance": 0.005,
+        "aging": 0.002,
+        "drift_per_k": 5e-05,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of V3V3"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:11e5545ab2a089de"}
+    },
+    {
+      "id": "pull-ups",
+      "components": ["c_r3", "c_r4", "c_r5"],
+      "resistance": {
+        "value": 10000,
+        "unit": "ohm",
+        "tolerance": 0.01,
+        "aging": 0.005,
+        "drift_per_k": 0.0001,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of V3V3"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:30e68b4c1c0195ee"}
+    },
+    {
+      "id": "lamp-resistor",
+      "components": ["c_r6"],
+      "resistance": {
+        "value": 1000,
+        "unit": "ohm",
+        "tolerance": 0.01,
+        "aging": 0.005,
+        "drift_per_k": 0.0001,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of the output LAMP"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:d13365c85afb15ab"}
+    },
+    {
+      "id": "monitor-a",
+      "components": ["c_a_r1", "c_a_r2"],
+      "resistance": {
+        "value": 10000,
+        "unit": "ohm",
+        "tolerance": 0.01,
+        "aging": 0.005,
+        "drift_per_k": 0.0001,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {"cases": ["nominal", "worst_case"], "max": 5.25, "unit": "V", "evidence": "Highest voltage of V5"},
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:cd165b2c5e540595"}
+    },
+    {
+      "id": "monitor-b",
+      "components": ["c_b_r1", "c_b_r2"],
+      "resistance": {
+        "value": 10000,
+        "unit": "ohm",
+        "tolerance": 0.01,
+        "aging": 0.005,
+        "drift_per_k": 0.0001,
+        "reference_temperature": 25,
+        "evidence": "Resistor page 1, table 2"
+      },
+      "voltage": {
+        "applied": {
+          "cases": ["nominal", "worst_case"],
+          "max": 3.45,
+          "unit": "V",
+          "evidence": "Highest voltage of V3V3"
+        },
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+        },
+        "policy": "voltage"
+      },
+      "current": {"not_relevant": "The power rating limits the current of a resistor"},
+      "power": {
+        "from": "voltage",
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "power", "conditions": "ambient up to 70 degC"}
+        },
+        "curve": {
+          "against": "ambient",
+          "points": [
+            {"temperature": -55, "limit": 100},
+            {"temperature": 70, "limit": 100},
+            {"temperature": 155, "limit": 0}
+          ],
+          "unit": "mW",
+          "evidence": "Resistor page 2, figure 1"
+        },
+        "policy": "power"
+      },
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "derated"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:1445117cffce96b5"}
+    },
+    {
+      "id": "rail-capacitors",
+      "components": ["c_c1", "c_c2", "c_c3", "c_c4"],
+      "voltage": {
+        "between": ["1", "2"],
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "rated voltage", "conditions": "up to 125 degC"}
+        },
+        "policy": "ceramic-voltage"
+      },
+      "current": {"not_relevant": "The ripple current is less than 10 mA"},
+      "power": {"not_relevant": "The ripple current gives less than 1 mW"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "rated voltage"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:a79a634ecf9d4926"}
+    },
+    {
+      "id": "filter-capacitors",
+      "components": ["c_a_c1", "c_b_c1"],
+      "voltage": {
+        "applied": {"cases": ["nominal", "worst_case"], "max": 5.25, "unit": "V", "evidence": "Highest voltage of V5"},
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "rated voltage", "conditions": "up to 125 degC"}
+        },
+        "policy": "ceramic-voltage"
+      },
+      "current": {"not_relevant": "The dividers give less than 1 mA"},
+      "power": {"not_relevant": "The dividers give less than 1 mW"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "rated voltage"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:62345c45cd974a1e"}
+    },
+    {
+      "id": "test-points",
+      "components": ["c_tp1", "c_tp2", "c_tp3", "c_tp4", "c_tp5"],
+      "voltage": {"not_relevant": "A pad has no voltage limit"},
+      "current": {"not_relevant": "A probe takes less than 1 mA"},
+      "power": {"not_relevant": "A pad has no loss"},
+      "temperature": {
+        "limit": {
+          "cases": ["nominal", "worst_case"],
+          "rating": {"list": "recommended", "parameter": "ambient temperature", "conditions": "any"}
+        },
+        "policy": "temperature"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:0ec337d3531a44bc"}
+    }
+  ],
+  "networks": [
+    {
+      "id": "logic-rail",
+      "kind": "feedback",
+      "top": "c_r1",
+      "bottom": "c_r2",
+      "reference": {
+        "cases": ["nominal", "worst_case"],
+        "min": 0.765,
+        "max": 0.775,
+        "unit": "V",
+        "evidence": "Regulator page 3, table 2"
+      },
+      "evidence": "Regulator page 6, equation 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:f93abc71a2b6fbc6"}
+    }
+  ],
+  "withstands": [
+    {
+      "id": "connector",
+      "components": ["c_j1"],
+      "pins": ["1", "3"],
+      "not_exposed": "The contacts have 50 V insulation",
+      "evidence": "Connector page 2",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8f60d727fd0ababf"}
+    },
+    {
+      "id": "polarity",
+      "components": ["c_q1"],
+      "pins": ["2", "3"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "drain-source voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:60f7f03e677f36f5"}
+    },
+    {
+      "id": "input-clamp",
+      "components": ["c_d1"],
+      "pins": ["1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "recommended", "parameter": "standoff voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:9556f08776de5142"}
+    },
+    {
+      "id": "host-clamp",
+      "components": ["c_d2"],
+      "pins": ["1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "recommended", "parameter": "standoff voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4ec61363bfcc32a3"}
+    },
+    {
+      "id": "regulator-input",
+      "components": ["c_u1"],
+      "pins": ["4"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "input voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:a5caf96a3bb4ac68"}
+    },
+    {
+      "id": "regulator-output",
+      "components": ["c_u1"],
+      "pins": ["1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "min": -0.3,
+        "max": 6,
+        "unit": "V",
+        "evidence": "Regulator page 2, table 1"
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:578aae9ea2ce6b93"}
+    },
+    {
+      "id": "regulator-feedback",
+      "components": ["c_u1"],
+      "pins": ["2"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "feedback voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:65f438c668e1b7c4"}
+    },
+    {
+      "id": "controller-supply",
+      "components": ["c_u2"],
+      "pins": ["1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "supply voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c9f4133c3f8524ee"}
+    },
+    {
+      "id": "controller-inputs",
+      "components": ["c_u2"],
+      "pins": ["2", "3", "4", "5", "8", "9"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "input voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:d10bb081fd43c51d"}
+    },
+    {
+      "id": "amplifier-supply",
+      "components": ["c_u3"],
+      "pins": ["8"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "supply voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:124006843302e514"}
+    },
+    {
+      "id": "amplifier-inputs",
+      "components": ["c_u3"],
+      "pins": ["2", "3", "5", "6"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "input voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:a71f64e9ee9e8ba7"}
+    },
+    {
+      "id": "encoder",
+      "components": ["c_sw1"],
+      "pins": ["A", "B", "S1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "recommended", "parameter": "contact voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:80c124624c2347ae"}
+    },
+    {
+      "id": "resistors",
+      "components": ["c_r1", "c_r2", "c_r3", "c_r4", "c_r5", "c_r6", "c_a_r1", "c_a_r2", "c_b_r1", "c_b_r2"],
+      "pins": ["1", "2"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "recommended", "parameter": "working voltage", "conditions": "any"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:6d7bed46c60d71ce"}
+    },
+    {
+      "id": "capacitors",
+      "components": ["c_c1", "c_c2", "c_c3", "c_c4", "c_a_c1", "c_b_c1"],
+      "pins": ["1"],
+      "survives": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "recommended", "parameter": "rated voltage", "conditions": "up to 125 degC"}
+      },
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:75081a1f895ae8a3"}
+    },
+    {
+      "id": "test-points",
+      "components": ["c_tp1", "c_tp2", "c_tp4", "c_tp5"],
+      "pins": ["1"],
+      "not_exposed": "A pad has no voltage limit",
+      "evidence": "Test point page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c11ddc5c64a1d7eb"}
+    }
+  ],
+  "protections": [
+    {
+      "id": "input-surge",
+      "component": "c_d1",
+      "kind": "clamp",
+      "faults": ["surge"],
+      "standard": "SYN-SURGE-1, level 2",
+      "clamp": {
+        "cases": ["nominal", "worst_case"],
+        "min": -9.2,
+        "max": 9.2,
+        "unit": "V",
+        "evidence": "Clamp page 1, table 1, at 30 A"
+      },
+      "pulse_current": {
+        "cases": ["nominal", "worst_case"],
+        "rating": {"list": "absolute_maximum", "parameter": "peak pulse current", "conditions": "SYN-SURGE-1 pulse"}
+      },
+      "evidence": "Clamp page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:19df77c67e0963fd"}
+    },
+    {
+      "id": "input-esd",
+      "component": "c_d1",
+      "kind": "clamp",
+      "faults": ["esd"],
+      "standard": "SYN-ESD-1, contact",
+      "clamp": {
+        "cases": ["nominal", "worst_case"],
+        "min": -9.2,
+        "max": 9.2,
+        "unit": "V",
+        "evidence": "Clamp page 2, figure 3"
+      },
+      "esd": {"cases": ["nominal", "worst_case"], "max": 15, "unit": "kV", "evidence": "Clamp page 1, table 1"},
+      "evidence": "Clamp page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:1b9ad04c60a264a5"}
+    },
+    {
+      "id": "host-esd",
+      "component": "c_d2",
+      "kind": "clamp",
+      "faults": ["esd"],
+      "standard": "SYN-ESD-1, contact",
+      "clamp": {
+        "cases": ["nominal", "worst_case"],
+        "min": -0.4,
+        "max": 5.5,
+        "unit": "V",
+        "evidence": "ESD clamp page 2, figure 3"
+      },
+      "esd": {
+        "cases": ["nominal", "worst_case"],
+        "max": 12,
+        "unit": "kV",
+        "evidence": "ESD clamp page 1, table 1"
+      },
+      "evidence": "ESD clamp page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:ebe49010a8bc936d"}
+    },
+    {
+      "id": "reverse-input",
+      "component": "c_q1",
+      "kind": "barrier",
+      "faults": ["reverse_input", "esd"],
+      "blocks": {
+        "cases": ["nominal", "worst_case"],
+        "min": -20,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Transistor page 1: the body diode blocks up to 20 V"
+      },
+      "let_through": {
+        "cases": ["nominal", "worst_case"],
+        "min": -0.1,
+        "max": 0,
+        "unit": "V",
+        "evidence": "Transistor page 2: leakage into the load"
+      },
+      "evidence": "Transistor page 1",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:bb093121870c87f2"}
+    },
+    {
+      "id": "regulator-limit",
+      "component": "c_u1",
+      "kind": "current_limit",
+      "faults": ["short"],
+      "fault_current": {
+        "cases": ["nominal", "worst_case"],
+        "max": 450,
+        "unit": "mA",
+        "evidence": "Regulator page 3: current limit"
+      },
+      "path_current": {
+        "cases": ["nominal", "worst_case"],
+        "max": 600,
+        "unit": "mA",
+        "evidence": "Track calculation, revision A"
+      },
+      "evidence": "Regulator page 3",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:aa01c57f2807cea0"}
+    }
+  ],
+  "faults": [
+    {
+      "id": "input-reversed",
+      "kind": "reverse_input",
+      "component": "c_j1",
+      "pins": ["1"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:54b7d05e7cb5359e"}
+    },
+    {
+      "id": "input-surge",
+      "kind": "surge",
+      "component": "c_j1",
+      "pins": ["1"],
+      "level": {"cases": ["nominal", "worst_case"], "max": 48, "unit": "V", "evidence": "Fault list, revision A"},
+      "impedance": {"cases": ["nominal", "worst_case"], "min": 2, "unit": "ohm", "evidence": "Fault list, revision A"},
+      "standard": "SYN-SURGE-1, level 2",
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:d2fb37f3086a626b"}
+    },
+    {
+      "id": "input-esd",
+      "kind": "esd",
+      "component": "c_j1",
+      "pins": ["1"],
+      "level": {"cases": ["nominal", "worst_case"], "max": 8, "unit": "kV", "evidence": "Fault list, revision A"},
+      "standard": "SYN-ESD-1, contact",
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8f0dca730dc6e1c3"}
+    },
+    {
+      "id": "host-esd",
+      "kind": "esd",
+      "component": "c_j1",
+      "pins": ["3"],
+      "level": {"cases": ["nominal", "worst_case"], "max": 8, "unit": "kV", "evidence": "Fault list, revision A"},
+      "standard": "SYN-ESD-1, contact",
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:ecf004b71783c7ba"}
+    },
+    {
+      "id": "polarity-open",
+      "kind": "open",
+      "component": "c_q1",
+      "pins": ["2"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:db27bb5b9917cb3a"}
+    },
+    {
+      "id": "polarity-short",
+      "kind": "short",
+      "component": "c_q1",
+      "pins": ["3", "2"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:53bf1145052b4488"}
+    },
+    {
+      "id": "regulator-return-open",
+      "kind": "open",
+      "component": "c_u1",
+      "pins": ["3"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8b0dd7314e071589"}
+    },
+    {
+      "id": "feedback-open",
+      "kind": "open",
+      "component": "c_r1",
+      "pins": ["1"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:12193d76f4234d06"}
+    },
+    {
+      "id": "regulator-short",
+      "kind": "short",
+      "component": "c_u1",
+      "pins": ["4", "1"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:8317428d12865ad8"}
+    },
+    {
+      "id": "controller-supply-open",
+      "kind": "open",
+      "component": "c_u2",
+      "pins": ["1"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c29cbc139f659d7b"}
+    },
+    {
+      "id": "pull-up-open",
+      "kind": "open",
+      "component": "c_r3",
+      "pins": ["2"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:04d9fca081cf435c"}
+    },
+    {
+      "id": "logic-rail-short",
+      "kind": "short",
+      "component": "c_c2",
+      "pins": ["1", "2"],
+      "evidence": "Fault list, revision A",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7806c998cbd0dda5"}
+    }
+  ],
+  "exclusions": [
+    {
+      "net": "REF_A",
+      "reason": "10 kohm in series limits the current into the amplifier input to less than 1 mA",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:5e661da08640c456"}
+    },
+    {
+      "net": "REF_B",
+      "reason": "10 kohm in series limits the current into the amplifier input to less than 1 mA",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:9db82c5bdf9d9975"}
+    },
+    {
+      "net": "LEVEL_A",
+      "reason": "The amplifier follows half of its rail, and the controller input takes 6 V without a supply",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:c3f9ced2b86f76aa"}
+    },
+    {
+      "net": "LEVEL_B",
+      "reason": "The amplifier follows half of its rail, and the controller input takes 6 V without a supply",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:3e043bdd25f44adf"}
+    },
+    {
+      "net": "LAMP",
+      "reason": "1 kohm in series limits the current of the output to 3.5 mA",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b56dfe3d194635e2"}
+    },
+    {
+      "net": "LAMP_ON",
+      "reason": "1 kohm in series limits the current of the lamp to 3.5 mA",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:5cf7e393c1f75562"}
+    }
+  ]
+}

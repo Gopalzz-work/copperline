@@ -10,7 +10,6 @@ copperline_part(batch
     engine/src/board_batch_inner.c
     engine/src/board_batch_input.c
     engine/src/board_batch_library.c
-    engine/src/board_batch_refusal.c
     engine/src/board_batch_report.c
     engine/src/board_batch_save.c
     engine/src/board_batch_stage.c
