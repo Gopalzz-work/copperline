@@ -197,6 +197,8 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_rules.c
   engine/src/sheet_pins.c
   engine/src/net_names.c
+  engine/src/net_members.c
+  engine/src/symbol_pins.c
   engine/src/check_files.c
   engine/src/check.c
   engine/src/check_verdict.c
@@ -891,7 +893,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare sheet_rules expectation preview project_tx sheet_merge
+      snapshot_compare sheet_rules net_members expectation preview project_tx sheet_merge
       eval upgrade decision review handoff authority
       sim_result spice_data spice_bench vary_math vary_study)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")

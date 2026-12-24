@@ -384,10 +384,10 @@ static void read_pairs(const Names *n)
 }
 
 /* Only the findings of KiCad are read. An added finding needs no other step. */
-static void settle_lines(const Names *n, CpRvKind line)
+static void settle_lines(const Names *n, CpRvLines lines)
 {
     CpNetNames *w = n->w;
-    w->count = cp_rv_follow(&w->map, line);
+    w->count = cp_rv_follow(&w->map, lines);
     cp_index_order(w->order, w->count, order_driver, NULL);
     list_names(n);
     list_places(n);
@@ -423,6 +423,6 @@ void cp_net_names_settle(CpNetNames *names, CpSnapshot *snapshot,
         return;
     }
     const Names n = {names, snapshot, sheet};
-    settle_lines(&n, CP_RV_WIRE);
-    settle_lines(&n, CP_RV_BUS);
+    settle_lines(&n, CP_RV_WIRES);
+    settle_lines(&n, CP_RV_BUSES);
 }

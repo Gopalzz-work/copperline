@@ -1,5 +1,6 @@
 #include <string.h>
 #include "eval.h"
+#include "net_members.h"
 #include "text.h"
 
 /* The length of the text before the list of the items, which starts after the
@@ -29,6 +30,16 @@ static bool same_description(const char *left, const char *right)
                   && memcmp(left, right, length) == 0);
 }
 
+/* The description is after the severity. */
+static bool is_lost(const char *text)
+{
+    size_t at = 0U;
+    while (text[at] != '\0' && text[at] != ' ') {
+        at++;
+    }
+    return (bool)(text[at] == ' ' && cp_members_is_lost(&text[at + 1U]));
+}
+
 /* KiCad reports a net with two names one time, at any of its labels. The order
  * and the kinds of the labels can be different in the next run of the same
  * files. The two reports are then one finding: the rule, the sheet and both
@@ -42,6 +53,7 @@ static bool is_same(const CpDifference *found, const CpDifference *fixed)
                   && cp_text_is(found->subject, rule)
                   && cp_text_is(fixed->subject, rule)
                   && cp_text_is(found->path, fixed->path)
+                  && !is_lost(found->actual) && !is_lost(fixed->expected)
                   && same_description(found->actual, fixed->expected));
 }
 

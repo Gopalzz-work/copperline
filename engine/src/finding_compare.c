@@ -1,4 +1,5 @@
 #include "index_sort.h"
+#include "net_members.h"
 #include "snapshot_compare.h"
 #include "status.h"
 #include "text.h"
@@ -104,6 +105,21 @@ static const CpSnapItem *item_at(const Side *side, size_t index)
     return &side->s->items[side->finding->items.start + index];
 }
 
+/* The texts of the items are only a part of the identity if Copperline wrote them.
+ * They have the type of a pin and the text of a label. */
+static int compare_members(const Side *left, const Side *right)
+{
+    int order = 0;
+    if (!cp_members_has_rule(cp_snap_text(left->s, left->finding->rule))) {
+        return 0;
+    }
+    for (size_t i = 0U; order == 0 && i < left->finding->items.count; ++i) {
+        order = compare_store(left, item_at(left, i)->text, right,
+                              item_at(right, i)->text);
+    }
+    return order;
+}
+
 /* Without the positions, two findings can be equal although an item moved. */
 static int compare_identity(const Side *left, const Side *right)
 {
@@ -125,7 +141,7 @@ static int compare_identity(const Side *left, const Side *right)
         order = compare_store(left, item_at(left, i)->uuid, right,
                               item_at(right, i)->uuid);
     }
-    return order;
+    return order != 0 ? order : compare_members(left, right);
 }
 
 static int compare_places(const Side *left, const Side *right)
@@ -159,6 +175,17 @@ static int compare_rest(const Side *left, const Side *right)
     return order;
 }
 
+/* KiCad names a net two times for some rules, and both findings then have all of
+ * its members. */
+static bool is_repeated(const CpSnapshot *s, const CpSnapFinding *left, // NOLINT(bugprone-easily-swappable-parameters)
+                        const CpSnapFinding *right)
+{
+    const Side a = {s, left};
+    const Side b = {s, right};
+    return (bool)(cp_members_has_rule(cp_snap_text(s, left->rule))
+                  && compare_full(&a, &b) == 0 && compare_rest(&a, &b) == 0);
+}
+
 /* Two findings that differ in a written member have a fixed order. KiCad gives
  * equal findings at random, so the index must decide only between copies. */
 static int order_finding(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
@@ -180,21 +207,30 @@ void cp_order_findings(CpSnapshot *snapshot, CpCompareWork *work)
     cp_index_order(work->left_list, snapshot->finding_count, order_finding,
                    snapshot);
     size_t used = 0U;
+    size_t count = 0U;
     for (size_t i = 0U; i < snapshot->finding_count; ++i) {
-        CpSnapFinding *finding = &work->findings[i];
-        *finding = snapshot->findings[work->left_list[i]];
+        const CpSnapFinding *own = &snapshot->findings[work->left_list[i]];
+        if (i > 0U && is_repeated(snapshot,
+                &snapshot->findings[work->left_list[i - 1U]], own)) {
+            continue;
+        }
+        CpSnapFinding *finding = &work->findings[count];
+        *finding = *own;
+        count++;
         for (size_t k = 0U; k < finding->items.count; ++k) {
             work->items[used + k] = snapshot->items[finding->items.start + k];
         }
         finding->items.start = used;
         used += finding->items.count;
     }
-    for (size_t i = 0U; i < snapshot->finding_count; ++i) {
+    for (size_t i = 0U; i < count; ++i) {
         snapshot->findings[i] = work->findings[i];
     }
     for (size_t i = 0U; i < used; ++i) {
         snapshot->items[i] = work->items[i];
     }
+    snapshot->finding_count = count;
+    snapshot->item_count = used;
 }
 
 /* An item without a UUID is known by its position only. */
@@ -208,6 +244,12 @@ static bool has_identity(const Side *side)
         }
     }
     return (bool)(side->finding->items.count > 0U);
+}
+
+/* Nobody knows if a finding on a net that cannot be followed is the same one. */
+static bool is_lost(const Side *side)
+{
+    return cp_members_is_lost(cp_snap_text(side->s, side->finding->text));
 }
 
 /* Find the partners in two sorted lists. The first pass needs equal positions.
@@ -229,7 +271,9 @@ static void match_pass(const Findings *f, bool moved)
         const Side b = {f->right, &f->right->findings[right]};
         const int order = moved ? compare_identity(&a, &b)
                                 : compare_full(&a, &b);
-        if (order == 0 && (!moved || has_identity(&a))) {
+        const bool known = (bool)((!moved || has_identity(&a)) && !is_lost(&a)
+                                  && !is_lost(&b));
+        if (order == 0 && known) {
             w->left_found[left] = true;
             w->right_class[right] = moved ? CP_FINDING_MOVED
                                           : CP_FINDING_UNCHANGED;

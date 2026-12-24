@@ -86,6 +86,7 @@ An expectation is one JSON file with the schema `copperline.expectation.v1`. It 
 - The file has one line for each sheet, part and pin, so a version control system shows each change.
 - `digest` is the FNV-1a hash of `content`. A changed file gives `expectation_changed`. The digest finds accidents. It is not a signature, and it does not show who reviewed the file.
 - A command never replaces an expectation, and a check never writes one. After an intended change of the design, make a new file and compare the two.
+- **Generate an expectation again if it is from a version without the correction of [issue #162](https://github.com/Gopalzz-work/copperline/issues/162) and has a finding of a [rule with one finding for a net](#rules-with-one-finding-for-a-net).** Such a file has the one or two objects that KiCad named, and this version has all objects of the net. So the check shows each of these findings as `new` and `fixed`, although the design did not change. This applies also to a file for `--evidence`. Compare the old and the new file before you accept the new one.
 - **Generate an expectation again if it is from a version without the correction of [issue #158](https://github.com/Gopalzz-work/copperline/issues/158).** Such a file has the pin and the second name that KiCad took at random. This version identifies the same findings by the symbol and has one finding for each name. So the check shows them as `new` and `fixed`, although the design did not change. This applies to a project with a symbol off the grid or a net with more than two names, and also to a file for `--evidence`. Compare the old and the new file before you accept the new one.
 - Keep the file outside the project directory. In it, it is one more input file of the project.
 
@@ -143,39 +144,58 @@ Each other difference of a part, field, fitted state, sheet or file blocks. In a
 
 ### Findings of KiCad
 
-`findings` sorts each finding into `new`, `fixed`, `unchanged` or `excluded`. The identity is the rule, the severity, the sheet path and the items with their UUIDs and positions. It is never the number of findings or the text, because KiCad translates the text. A new finding blocks, also if another one disappeared. A new exclusion and a new ignored rule also block.
+`findings` sorts each finding into `new`, `fixed`, `unchanged` or `excluded`. The identity is the rule, the severity, the sheet path and the items with their UUIDs and positions. It is never the number of findings or the text of KiCad, because KiCad translates it. For [a rule with one finding for a net](#rules-with-one-finding-for-a-net), Copperline writes the text itself, and the names, numbers and types of the objects are a part of the identity. A new finding blocks, also if another one disappeared. A new exclusion and a new ignored rule also block.
 
-KiCad takes some items of a finding at random. Copperline makes the findings of two rules, and those of two pins with one number, depend on the files only:
+KiCad takes some items of a finding at random. Copperline makes these findings depend on the files only. For most rules of the connections, it [lists all objects of the net](#rules-with-one-finding-for-a-net). Three other cases are:
 
 - **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol, and its text names only the symbol, for example "Symbol U1". The report does not name the pin: open the sheet in KiCad to see which pins of the symbol are off the grid. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding. The text of a pin number has no limit here, for example `EXPOSED_THERMAL_PAD` or `[1-300]`.
 - **Two pins with one number:** KiCad gives them to the UUIDs of the file at random. So a symbol with such pins is off the grid by its own UUID and position too. In each other finding, the position identifies such a pin, and its UUID does not count. If the symbol has no UUID, only its position counts.
-- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The names are those of labels, ports and power symbols. A hidden power input of another part also gives its name to the net, because KiCad connects it to a global net. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
+- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The names are those of labels, ports and power symbols. A hidden power input of another part also gives its name to the net, because KiCad connects it to a global net. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow [always needs a review](#rules-with-one-finding-for-a-net).
 
   **The check stops if a sheet has such a finding and Copperline cannot read the names,** because the second name would stay random. The message names the sheet. The reason is `limit_exceeded` for a sheet with more than one of these numbers:
 
-  - 16,384 objects that connect: symbols, sheets and their pins, wires, buses, bus entries, junctions, labels and directives
+  - 16,384 objects that connect: symbols, sheets and their pins, wires, buses, bus entries, junctions, no-connect marks, labels and directives
   - 16,384 instances of its symbols and child sheets. A symbol on a sheet file that the project uses three times has three instances
   - 32,768 pins of symbols
-  - 2,048 symbol definitions, 65,536 pins in them, or 8 MiB of names
+  - 2,048 symbol definitions, 65,536 pins in them, 16,384 pins with an alternate function, or 8 MiB of names
 
-  The reason is also `limit_exceeded` or `malformed_sheet` for an object that cannot be read, and for the definition of a power symbol, or of a part with a hidden power input, that cannot be read. An example is a pin number with more than 15 characters in such a definition. Texts and drawings do not count.
+  The reason is also `limit_exceeded` or `malformed_sheet` for an object or a definition of a symbol that cannot be read. A long pin number is not an error. Texts and drawings do not count.
 
-  If a sheet with too many objects, instances or pins has exactly two names, the check does not stop, because KiCad has no choice. Each label, port, pin of a power symbol and hidden power input counts as one name. The alternate function of a pin does not count. Move a part of the sheet to a child sheet, or remove the second name of the net.
+  If a sheet with too many objects, instances or pins has exactly two names, the check does not stop, because KiCad has no choice. Each label, port, pin of a power symbol and hidden power input counts as one name. Move a part of the sheet to a child sheet, or remove the second name of the net.
 
 If Copperline cannot read the pins of a symbol definition in a sheet, the check stops with `malformed_sheet`, because these findings would stay random. An example is a unit whose name does not end with the numbers of the unit and the body style. KiCad 10 reads such a sheet as empty and gives no error, so the check can also stop before that with `netlist_parts_differ`. More than 65,536 such pins give `limit_exceeded`.
 
-**These findings can still differ between two runs with the same files.** KiCad 10 takes one of some equal objects of a net by its address in memory. The finding then has other items, so it can be `new` and `fixed`, the state, the verdict and the digest can change, and an expectation can have another digest. Compare the items before you accept such a finding.
+#### Rules with one finding for a net
 
-**They can also hide a new fault.** KiCad gives one finding of such a rule for a net or a pin stack, and not one for each object. If the net already has a finding of this rule, a new faulty object on it can get no finding of its own. The old finding is then `unchanged`, and `eval` can give `ready_for_confirmation`. Example: a free label `LX` has the finding `label_dangling`. A change adds a second free label `LX`. KiCad reports only one of the two labels, and in 36 of 36 previews the change was ready with no new finding. If a finding of a rule in this table is `unchanged`, examine the full net in KiCad.
+KiCad gives one finding of the rules in this table for a net or a pin stack, and not one for each object. It names one or two objects of the net, for some rules at random. So Copperline replaces these objects with **all** objects of the net that the rule examines, from the sheet files:
 
-| Rule | What KiCad takes at random | Seen in a test |
+| Rule | Objects in the list | Where |
 | --- | --- | --- |
-| `bus_to_net_conflict` | One of the buses and nets on the wire | Yes |
-| `net_not_bus_member` | One of the bus entries of the net | Yes |
-| `wire_dangling` | Four wires of a free net with more than four | Yes |
-| `pin_not_connected` | One of the pins of a free stack, or one of the power symbols that only a wire connects | Yes |
-| `bus_to_bus_conflict`, `no_connect_connected`, `label_dangling` | One of the labels or pins of the net | No, only in the source of KiCad |
-| `pin_to_pin`, `pin_not_driven`, `power_pin_not_driven` | One of the pins with one reference and one number | No, only in the source of KiCad |
+| `bus_to_net_conflict` | Wires, buses, labels, ports and sheet pins | One sheet |
+| `net_not_bus_member` | Bus entries, labels, ports and sheet pins | One sheet |
+| `wire_dangling` | Wires and bus entries | One sheet |
+| `pin_not_connected` | Pins | One sheet. A power symbol that touches nothing has a finding of its own |
+| `bus_to_bus_conflict` | Labels, ports and sheet pins | One sheet |
+| `no_connect_connected`, a net with a no-connect mark | Pins and no-connect marks | All sheets |
+| `no_connect_connected`, a pin with the type for no connection | All objects at the pin | One place |
+| `label_dangling` | Labels, ports and directives | One sheet |
+| `no_connect_dangling` | No-connect marks | One sheet |
+| `pin_to_pin` | Pins | All sheets |
+| `pin_not_driven`, `power_pin_not_driven` | Input and power input pins | All sheets |
+
+- **A new object on the net always gives a `new` and a `fixed` finding.** The state of `eval` is then `needs_review`, and `check schematic` fails. Thus a new faulty object cannot hide behind the old finding. An object that you remove, or a pin with another type, has the same effect.
+- **The list also has objects without a fault.** Nobody can say from the report of KiCad which of the objects has the fault. The text of the finding says this, for example "A label is not connected. The list has all 2 objects that the rule examines there, also those without a fault." Compare the new and the fixed finding to see which object is different.
+- **A harmless change of a net with a finding also needs a review,** for example a new correct pin, or for `wire_dangling` a new wire. This is intentional. An object with a UUID that only moves on its net stays the same object. A direct edit of a value does not change a net, so it does not start a review.
+- The list shows 8 objects. For a larger net, the last item has the number of the other objects and one hash of all of them, so a change of each object shows.
+- Names with one text on a sheet are one net here, also if no wire connects them.
+
+**A net that Copperline cannot follow always needs a review.** The finding then keeps the objects of KiCad, and its text starts with "Copperline cannot follow this net". It is `new` and `fixed` in each comparison, also with the same files, so `check schematic` fails while the project has it. Examine the net in KiCad. The causes are:
+
+- The sheet is over [the numbers above](#findings-of-kicad), or it cannot be read. For a rule with all sheets, this applies to each sheet of the project.
+- The object of KiCad is not in the sheet files at its place, or the objects at its place are on different nets.
+- The object has no UUID, and the project has more than one sheet. KiCad reports most of these rules at the root sheet, also for an object on a child sheet. Save the project with KiCad one time to give each object a UUID.
+
+**Exception:** for `net_not_bus_member`, `bus_to_bus_conflict` and `no_connect_connected`, KiCad examines only one bus entry, one name of each kind or one no-connect mark of the net, and it takes this object at random. If only some of them have a fault, KiCad can give no finding in one run and a finding in the next run with the same files. The state and the digest can then change. A finding of these rules that goes away gives `needs_review` in `eval`, because the fault can still be there. A fault on a net that KiCad never reports does not show in Copperline.
 
 The netlist, the names and classes of the nets, the settings and the hashes of the drawings were equal in each run of the same tests. The UUID in `identifier_added` is new in each run, because KiCad makes it.
 
@@ -236,7 +256,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
 - KiCad gives a random UUID to each object without one, at each read. The position then identifies the item of a finding, except for [a symbol off the grid](#findings-of-kicad). The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
-- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order. Its digest changes only if [one of these findings](#findings-of-kicad) has other items.
+- The order of the findings in the report of KiCad is not the same in each run. An expectation has them in a fixed order. Its digest can change only if KiCad gives no finding for [a net of which it examines one object](#rules-with-one-finding-for-a-net).
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.
@@ -251,8 +271,8 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | Fields | 32,768. In one sheet file: 262,144 |
 | Settings of the rules check that are not defaults | 512 |
 | Symbol definitions in one sheet file | 2,048 |
-| Objects that connect, their instances, and pins, in a sheet with a net of two or more names | [16,384, 16,384 and 32,768](#findings-of-kicad) |
-| Findings, and items in them | 8,192 and 16,384 |
+| Objects that connect, their instances, and pins, in a sheet with a finding of a net | [16,384, 16,384 and 32,768](#findings-of-kicad) |
+| Findings, and items in them | 8,192 and 32,768 |
 | Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
 | Memory of KiCad (Linux and Windows), one file that it writes (Linux) | 4,095 MiB and 256 MiB |
 | Length of the name of a drawing | 127 bytes. KiCad makes it from the names of the sheets. A longer name stops the check. |
@@ -264,8 +284,9 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | `unit_kicad_readers` | The readers of the netlist and the rules report, with a change of each part of a report, and the settings of the rules check |
 | `unit_snapshot_compare` | Each kind of difference, and a new annotation without one |
 | `unit_sheet_rules` | Each choice that KiCad can make for the pins of a symbol, for the names of a net and for the order of the findings gives the same findings. Also a net with 4,000 names in a limited time |
+| `unit_net_members` | For each rule with one finding for a net: each object that KiCad can name gives one list, and one more object gives a new finding. Also a net with 10,000 objects in a limited time, pins on other sheets, and nets that cannot be followed |
 | `installed_drawings` | After a failure or a timeout of the rules check, the next command of KiCad gets the sheet of the user |
-| `installed_findings_real_kicad` | KiCad 10.0.9: the same preview and the same expectation in each run, and a new finding for another unit off the grid and for another name on a net |
+| `installed_findings_real_kicad` | KiCad 10.0.9: the same preview and the same expectation in each run, a new finding for another unit off the grid and for another name on a net, and one more object on a net with a finding of each rule |
 | `unit_expectation` | The file, its digest and its limits |
 | `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |
 | `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ by a symbol, a sheet or a rule area, a directory for temporary files in the project, and a signal |

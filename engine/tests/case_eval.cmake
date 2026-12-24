@@ -459,6 +459,7 @@ merged_value(22k)
 file(READ "${source}/answers/rules.json" text)
 string(REPLACE "b9c64bd3-bfac-5e24-9364-f90a4ef6929c"
   "ca63dc78-2599-52f5-92ba-17804ace6eb3" text "${text}")
+string(REPLACE "\"y\": 50.8" "\"y\": 66.04" text "${text}")
 cp_write_text("${base}/stub/bin/answers/merged-rules.json" "${text}")
 evaluate("new finding" 3 needs_review ${edit})
 cp_json_assert_eq("${out}" "1" "new finding" findings new)
@@ -1424,12 +1425,13 @@ foreach(side IN ITEMS current proposed)
   if(side STREQUAL "current")
     set(small before project)
     set(small_answers baseline current)
-    set(good ready_for_confirmation)
+    # The input of the added unit is one more pin on a net that has a finding.
+    set(good 3 needs_review)
   else()
     set(small before new)
     set(small_answers baseline proposed)
     # The sheet of the proposal is the baseline, so only the answers differ.
-    set(good no_change)
+    set(good 0 no_change)
   endif()
   without_unit("${small}" "${small_answers}")
   join_output(${side})
@@ -1441,7 +1443,7 @@ foreach(side IN ITEMS current proposed)
   cp_json_assert_match("${out}" "U1 [12]" "added unit: ${side}" connections
     first_wrong_pins)
   join_output(merged)
-  evaluate("added unit, both: ${side}" 0 ${good} ${from_plan} --scope all
+  evaluate("added unit, both: ${side}" ${good} ${from_plan} --scope all
     ${keep})
 endforeach()
 

@@ -88,6 +88,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_eval
   unit_snapshot_compare
   unit_sheet_rules
+  unit_net_members
   unit_expectation
   unit_preview
   unit_project_tx

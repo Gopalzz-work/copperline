@@ -1,4 +1,5 @@
 #include "eval.h"
+#include "net_members.h"
 #include "text.h"
 
 const char *cp_eval_state_name(CpEvalState state)
@@ -25,7 +26,8 @@ static const char *find_block(const CpEval *e)
 }
 
 /* A new finding, or a finding that KiCad no longer reports as one. Another
- * setting of the rules check can hide a finding. */
+ * setting of the rules check can hide a finding, and so can the object that KiCad
+ * examines. */
 static bool has_new_finding(const CpEval *e)
 {
     const CpComparison *c = &e->effect;
@@ -33,7 +35,9 @@ static bool has_new_finding(const CpEval *e)
         const CpDiffKind kind = c->items[i].kind;
         if (kind == CP_DIFF_FINDING_NEW || kind == CP_DIFF_EXCLUSION_ADDED
             || kind == CP_DIFF_RULE_IGNORED
-            || kind == CP_DIFF_RULE_SETTING) {
+            || kind == CP_DIFF_RULE_SETTING
+            || (kind == CP_DIFF_FINDING_FIXED
+                && cp_members_is_partial(c->items[i].subject))) {
             return true;
         }
     }
@@ -98,7 +102,7 @@ static void add_state(CpText *t, const CpEval *e)
         add_count(t, e->plan.count, " file. ", " files. ");
         cp_text_add(t, e->state == CP_EVAL_READY
             ? "The rules check has no new finding. Review the report, and apply it with its digest."
-            : "The rules check has a new finding or other settings. Examine this before you apply the preview with its digest.");
+            : "The rules check has a new finding or other settings, or it does not have an earlier finding of a rule that examines one object of a net at random. Examine this before you apply the preview with its digest.");
         break;
     case CP_EVAL_RECONCILE:
         add_count(t, e->open_decisions, " item needs a decision. ",

@@ -1,0 +1,7 @@
+(kicad_sch (version 20260306) (generator "eeschema") (generator_version "10.0") (uuid "a0000000-0000-4000-8000-000000000002") (paper "A3")
+(lib_symbols )
+(bus (pts (xy 25.4 25.4) (xy 76.2 25.4)) (stroke (width 0) (type default)) (uuid "d1000001-0000-4000-8000-000000000002"))
+(label "A[0..1]" (at 30.48 25.4 0) (effects (font (size 1.27 1.27))) (uuid "e1000002-0000-4000-8000-000000000002"))
+(label "BN0" (at 40.64 25.4 0) (effects (font (size 1.27 1.27))) (uuid "e1000003-0000-4000-8000-000000000002"))
+(label "BN1" (at 48.26 25.4 0) (effects (font (size 1.27 1.27))) (uuid "99000004-0000-4000-8000-000000000002"))
+)

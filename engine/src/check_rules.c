@@ -184,10 +184,62 @@ static bool read_names(CpCheck *c, const char *file, size_t length, bool *use)
     if (status == CP_KLIB_LIMIT) {
         return refuse_sheet(c, "limit_exceeded", file, map->name_count > 0U
             ? " has a net with two or more names, and more than 16384 connected objects, 16384 instances of its symbols and sheets, or 32768 pins. KiCad takes the second name at random."
-            : " has a net with two or more names, and a symbol definition with a power pin, or another object, is too large to read. KiCad takes the second name at random.");
+            : " has a net with two or more names, and too many or too large objects or definitions of symbols. KiCad takes the second name at random.");
     }
     return refuse_sheet(c, "malformed_sheet", file,
         " has a net with two or more names, and its objects cannot be read.");
+}
+
+/* Read a sheet file of the copy to the buffer. */
+static bool read_sheet(CpCheck *c, const CpCheckSide *side, const char *file,
+                       size_t *length)
+{
+    char path[CP_PATH_CAP];
+    return (bool)((cp_path_join(path, side->directory, file)
+                   && cp_project_read_bounded(side->directory, path,
+                                              c->context->sheet_buffer,
+                                              (size_t)CP_MAX_SHEET_BYTES,
+                                              length) == CP_READ_OK)
+                  || refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
+                            "A sheet file of the copy cannot be read."));
+}
+
+/* The first step reads each sheet that has such a finding, and the second one
+ * each sheet for the nets that are on more sheets. */
+static bool read_members(CpCheck *c, const CpCheckSide *side, bool second)
+{
+    CpRvMap *map = &c->names.map;
+    const CpSnapshot *s = &side->snapshot;
+    for (size_t i = 0U; i < c->file_count; ++i) {
+        size_t length = 0U;
+        if (!cp_members_need(&c->members, s, c->files[i], second)) {
+            continue;
+        }
+        if (!read_sheet(c, side, c->files[i], &length)) {
+            return false;
+        }
+        if (cp_rv_names_read(map, c->context->sheet_buffer, length)
+            == CP_KLIB_OK) {
+            cp_members_sheet(&c->members, s, map, c->files[i], second);
+        } else {
+            cp_members_lose(&c->members, s, c->files[i]);
+        }
+    }
+    return true;
+}
+
+static bool settle_members(CpCheck *c, CpCheckSide *side)
+{
+    cp_members_start(&c->members, &side->snapshot);
+    if (!read_members(c, side, false)) {
+        return false;
+    }
+    cp_members_join(&c->members, &side->snapshot);
+    if (!read_members(c, side, true)) {
+        return false;
+    }
+    cp_members_finish(&c->members, &side->snapshot);
+    return true;
 }
 
 static bool settle_names(CpCheck *c, CpCheckSide *side)
@@ -196,21 +248,13 @@ static bool settle_names(CpCheck *c, CpCheckSide *side)
     for (size_t i = 0U; i < s->sheet_count; ++i) {
         const char *sheet = cp_snap_text(s, s->sheets[i].path);
         const char *file = cp_snap_text(s, s->sheets[i].file);
-        char path[CP_PATH_CAP];
         size_t length = 0U;
         bool use = false;
         if (!cp_net_names_has(s, sheet)) {
             continue;
         }
-        if (!cp_path_join(path, side->directory, file)
-            || cp_project_read_bounded(side->directory, path,
-                                       c->context->sheet_buffer,
-                                       (size_t)CP_MAX_SHEET_BYTES, &length)
-                != CP_READ_OK) {
-            return refuse(c, CP_STATUS_INPUT, "unreadable_sheet",
-                          "A sheet file of the copy cannot be read.");
-        }
-        if (!read_names(c, file, length, &use)) {
+        if (!read_sheet(c, side, file, &length)
+            || !read_names(c, file, length, &use)) {
             return false;
         }
         if (use) {
@@ -255,7 +299,8 @@ static bool settle_items(CpCheck *c, CpCheckSide *side)
 bool cp_side_rules(CpCheck *c, CpCheckSide *side, const char *output)
 {
     if (!read_settings(c, side) || !run_rules(c, side, output)
-        || !settle_names(c, side) || !settle_items(c, side)) {
+        || !settle_members(c, side) || !settle_names(c, side)
+        || !settle_items(c, side)) {
         return false;
     }
     if (side->snapshot.overflow) {

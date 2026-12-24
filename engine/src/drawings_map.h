@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "schem.h"
+#include "symbol_pins.h"
 
 /* What a person sees on one sheet: the place of each object, the area of each
  * visible text and the connection point of each pin. The sheet reader of the
@@ -18,6 +19,7 @@ enum {
     CP_RV_MAX_USES = 16384,
     CP_RV_MAX_DEFINITIONS = 2048,
     CP_RV_MAX_DEFINITION_PINS = 65536,
+    CP_RV_MAX_ALTERNATES = 16384,
     CP_RV_STORE_BYTES = 8388608,
     CP_RV_TEXT_CAP = 4096,
     CP_RV_GRID = 1270000
@@ -91,16 +93,26 @@ typedef struct {
 } CpRvText;
 
 /* The connection point of a pin of a symbol. names_net says that KiCad gives
- * net_name to the net of the pin. */
+ * net_name to the net of the pin. unit 0 is common to all units. type and name
+ * are those of the function that the symbol uses. name is empty in a full map. */
 typedef struct {
     size_t item;
     CpRvWord number;
+    CpRvWord name;
+    CpPinType type;
+    unsigned unit;
     int64_t x;
     int64_t y;
     bool hidden;
     bool names_net;
     CpRvWord net_name;
 } CpRvPin;
+
+/* The other function of a pin that a placed symbol uses. */
+typedef struct {
+    CpRvWord number;
+    CpRvWord name;
+} CpRvAlternate;
 
 /* A symbol or a child sheet in one instance of this sheet. text is the
  * reference of the symbol or the page of the child sheet. */
@@ -127,8 +139,10 @@ typedef struct {
     bool hidden;
     int64_t x;
     int64_t y;
-    bool names_net;
-    CpRvWord own_name;
+    CpPinType type;
+    CpRvWord name;
+    /* The place of the pin in the text, for its other functions. */
+    size_t start;
 } CpRvDefinitionPin;
 
 typedef struct {
@@ -144,6 +158,8 @@ typedef struct {
     size_t definition_count;
     CpRvDefinitionPin definition_pins[CP_RV_MAX_DEFINITION_PINS];
     size_t definition_pin_count;
+    CpRvAlternate alternates[CP_RV_MAX_ALTERNATES];
+    size_t alternate_count;
     CpRvWord uuid;
     CpRvWord paper;
     CpRvWord title;
@@ -164,11 +180,10 @@ typedef struct {
 /* Read one sheet file. LIMIT and MALFORMED are the errors. */
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
 /* The same for the names of the nets only. The map then has only the objects that
- * connect, and no texts, so a drawn object or a text cannot be an error. A
- * definition that the reader of a library refuses, for example for a long pin
- * number, has no pins here. It is an error if one of its pins can name a net.
- * KiCad connects a hidden power input of a part to a global net with the name of
- * the pin, so only this map has the names of those pins. */
+ * connect and the no-connect marks, and no texts, so a drawn object or a text
+ * cannot be an error. The text of a pin number has no rule here. KiCad connects a
+ * hidden power input of a part to a global net with the name of the pin, so only
+ * this map has the names of those pins. */
 CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
@@ -190,11 +205,24 @@ typedef struct {
     bool own_name;
 } CpRvDriver;
 
-/* Follow the wires, or the buses, of the sheet as KiCad 10 connects them. line
- * is CP_RV_WIRE or CP_RV_BUS. The result is the number of names. The map must
- * stay until the last cp_rv_driver, and index is below the number. */
-size_t cp_rv_follow(const CpRvMap *map, CpRvKind line);
+/* What cp_rv_follow follows. A label connects each line at its place, so one net
+ * can have wires and buses. CP_RV_ALL_LINES is for such a net. It joins also a
+ * wire and a bus that only touch, which KiCad does not do. */
+typedef enum {
+    CP_RV_WIRES = 0,
+    CP_RV_BUSES = 1,
+    CP_RV_ALL_LINES = 2
+} CpRvLines;
+
+/* Follow the lines of the sheet as KiCad 10 connects them. The result is the
+ * number of names. The map must stay until the last cp_rv_driver, and index is
+ * below the number. */
+size_t cp_rv_follow(const CpRvMap *map, CpRvLines lines);
 CpRvDriver cp_rv_driver(size_t index);
+/* The group of an item of the map, or of a pin after CP_RV_FIRST_PIN. Objects
+ * with one group are on one net of this sheet. */
+enum { CP_RV_FIRST_PIN = CP_RV_MAX_ITEMS };
+size_t cp_rv_group(size_t node);
 
 /* Shapes, in drawings_shape.c. */
 
