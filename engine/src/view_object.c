@@ -1,10 +1,13 @@
 #include "view_object.h"
+#include "view_cover.h"
 #include "view_ring.h"
 #include "view_touch.h"
 
 enum {
     /* A line with more corners says only their number. */
-    MAX_CORNERS = 200
+    MAX_CORNERS = 200,
+    /* The rows and columns of the table that says where a zone has copper. */
+    COVER_CELLS = 4
 };
 
 /* The points of a closed line with the starts of its arcs. */
@@ -274,16 +277,25 @@ static uint32_t say_pins(CpViewWriter *w, const CpBoardFootprint *part)
     return count;
 }
 
+uint32_t cp_view_count_pins(const CpViewWriter *w, uint32_t part, bool shown)
+{
+    const CpBoardFootprint *footprint = &w->index->footprints[part];
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < footprint->pad_count; ++i) {
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, footprint->first_pad + i};
+        bool counts = shown ? cp_view_shows(w->scene, w->index, ref)
+            : has_copper_layer(w->index, w->index->pads[ref.index].layers);
+        count += counts ? 1U : 0U;
+    }
+    return count;
+}
+
 void cp_view_say_part(CpViewWriter *w, uint32_t at, bool pads)
 {
     const CpBoardFootprint *part = &w->index->footprints[at];
     const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, at};
     CpBoardFacts facts;
-    uint32_t pins = 0U;
-    for (uint32_t i = 0U; i < part->pad_count; ++i) {
-        pins += has_copper_layer(w->index, w->index->pads[part->first_pad + i].layers)
-            ? 1U : 0U;
-    }
+    uint32_t pins = cp_view_count_pins(w, at, false);
     cp_say(w, "Part ");
     cp_say_text(w, part->reference);
     cp_say(w, part->value.len > 0U ? " " : "");
@@ -429,6 +441,95 @@ static void say_fill(CpViewWriter *w, const CpBoardZone *zone)
         cp_say(w, ", so the picture has its outline");
     } else {
         cp_say(w, "; filled");
+    }
+}
+
+static void say_thousandths(CpViewWriter *w, int32_t cover)
+{
+    if (cover == 0) {
+        cp_say(w, "less than 0.1 %");
+        return;
+    }
+    cp_text_uint(&w->line, (unsigned long long)(cover / 10));
+    if (cover % 10 != 0) {
+        cp_say(w, ".");
+        cp_text_uint(&w->line, (unsigned long long)(cover % 10));
+    }
+    cp_say(w, " %");
+}
+
+/* A cell of the area. The cells go from left to right and then down. */
+static CpViewArea cell_at(const CpViewArea *all, int64_t at)
+{
+    int64_t width = all->right - all->left;
+    int64_t height = all->bottom - all->top;
+    int64_t column = at % COVER_CELLS;
+    int64_t row = at / COVER_CELLS;
+    const CpViewArea cell = {all->left + ((width * column) / COVER_CELLS),
+                             all->top + ((height * row) / COVER_CELLS),
+                             all->left + ((width * (column + 1)) / COVER_CELLS),
+                             all->top + ((height * (row + 1)) / COVER_CELLS)};
+    return cell;
+}
+
+/* The copper of a zone in each cell of the area, in whole percent. 0 is only a
+ * cell without copper, and 100 only a full one. */
+static void say_cells(CpViewWriter *w, const CpBoardZone *zone, CpBoardLayer layer)
+{
+    cp_say(w, " (4 x 4 cells from the top left, in %:");
+    for (int64_t i = 0; i < (int64_t)COVER_CELLS * COVER_CELLS; ++i) {
+        const CpViewArea cell = cell_at(&w->scene->frame.area, i);
+        int32_t cover = cp_view_cover(w->index, zone, layer, &cell, &w->work);
+        cp_say(w, i > 0 && i % COVER_CELLS == 0 ? " / " : " ");
+        if (cover >= 0 && cover < 10) {
+            cp_say(w, "<1");
+        } else {
+            cp_text_uint(&w->line, cover < 0 ? 0U : (unsigned long long)(cover / 10));
+        }
+    }
+    cp_say(w, ")");
+}
+
+static void say_part_of_area(CpViewWriter *w, const CpBoardZone *zone, CpBoardLayer layer)
+{
+    int32_t cover = cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work);
+    if (cover < 0) {
+        cp_say(w, "not in this area");
+        return;
+    }
+    say_thousandths(w, cover);
+    cp_say(w, " of this area");
+    if (cover < 1000) {
+        say_cells(w, zone, layer);
+    }
+}
+
+/* The picture shows the form of the filled copper. The text says how much of the
+ * area it covers and where. The number of lines depends only on the layers, so
+ * each page has the same lines. The sum over all points is only for a line that
+ * the reader gets. */
+void cp_view_say_cover(CpViewWriter *w, uint32_t at)
+{
+    const CpBoardZone *zone = &w->index->zones[at];
+    CpBoardLayerSet unfilled = cp_view_unfilled(w->scene, w->index, zone);
+    if (w->scene->crop != CP_VIEW_AREA || zone->rule_area || zone->teardrop) {
+        return;
+    }
+    for (uint32_t i = 0U; i < w->index->copper_count; ++i) {
+        CpBoardLayer layer = (CpBoardLayer)i;
+        if (!cp_board_layer_has(zone->layers, layer) || cp_board_layer_has(unfilled, layer)
+            || !cp_board_layer_has(w->scene->copper, layer)) {
+            continue;
+        }
+        cp_say(w, "Copper of zone ");
+        cp_say_net(w, zone->net);
+        cp_say(w, " on ");
+        cp_say_layer(w, layer);
+        cp_say(w, ": ");
+        if (cp_say_on_page(w) && w->work <= CP_CANVAS_MAX_WORK) {
+            say_part_of_area(w, zone, layer);
+        }
+        cp_say_end(w);
     }
 }
 

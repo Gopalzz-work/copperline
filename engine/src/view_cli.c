@@ -258,7 +258,8 @@ static bool make_request(ViewArgs *args, CpViewRequest *request, size_t *line,
     if (args->problem != NULL) {
         return fail_value(error, args->problem);
     }
-    /* Windows gives other letters in the code page of the system. */
+    /* A picture path has only ASCII letters, so that each system gives the same
+     * result. */
     if (args->output != NULL && !cp_printable(args->output)) {
         return fail_destination(error);
     }

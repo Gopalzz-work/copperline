@@ -31,6 +31,7 @@ typedef struct {
     size_t len;
     size_t weight;
     size_t room; /* The most weight of the page. */
+    uint64_t work; /* The work of the picture and of all pages. */
     char text[CP_VIEW_PAGE_BYTES + 1];
 } CpViewFacts;
 
