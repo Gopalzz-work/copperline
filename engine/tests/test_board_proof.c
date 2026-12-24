@@ -2357,6 +2357,23 @@ static void test_json(void)
     check(!cp_proof_write(&input, &result, &sink), "a full buffer is a failure");
 }
 
+/* A value without a name never looks like a pass. */
+static void test_names(void)
+{
+    enum { NO_VALUE = 99 };
+    check(strcmp(cp_proof_verdict_name(CP_PROOF_PASS), "pass") == 0, "name of pass");
+    check(strcmp(cp_proof_verdict_name((CpProofVerdict)NO_VALUE), "not_checked") == 0, // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a verdict without a name");
+    check(cp_proof_state_name((CpProofCheckState)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a state without a name");
+    check(cp_proof_change_name((CpProofChange)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a change without a name");
+    check(cp_proof_code_name((CpProofCode)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a code without a name");
+    check(cp_proof_code_message((CpProofCode)NO_VALUE)[0] == '\0', // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
+          "a code without a message");
+}
+
 static CpBoardResult heading;
 
 static size_t answer(uint32_t from, uint32_t limit) // NOLINT(bugprone-easily-swappable-parameters)
@@ -3007,6 +3024,7 @@ int main(void)
     test_negative_clearance();
     test_rule_problems();
     test_json();
+    test_names();
     test_answer();
     test_answer_sizes();
     test_answer_characters();

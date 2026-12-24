@@ -510,6 +510,7 @@ bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name, // 
     return run_command(run, argv, "The drawing export of KiCad", error);
 }
 
+/* One start can have eight arguments, so the short options are together. */
 bool cp_kicad_draw_review(CpKicadRun *run, const char *schematic, // NOLINT(bugprone-easily-swappable-parameters)
                           const char *name, CpError *error)
 {
