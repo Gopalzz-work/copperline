@@ -704,9 +704,13 @@ static bool supply_name(const CpRcCircuit *c, uint32_t part)
  * input can be at one end of the two rows. */
 static bool find_supply(const CpRcCircuit *c, Barrier *b, bool named)
 {
-    bool supply = (bool)(named && find_grounds(c, b->part, b->net) == 2U);
+    uint32_t grounds[2];
+    bool supply = (bool)(named && find_grounds(c, b->part, grounds) == 2U);
     b->named = supply;
     b->rule = supply ? SIDES_GROUNDS : b->rule;
+    /* The rows of the part can still show its sides, so keep its nets as they are. */
+    b->net[0] = supply ? grounds[0] : b->net[0];
+    b->net[1] = supply ? grounds[1] : b->net[1];
     return supply;
 }
 

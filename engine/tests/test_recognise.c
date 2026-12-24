@@ -774,11 +774,13 @@ static void test_changed_pads(void)
             check(run(source, &set), item->name, labels[(pad + i) % 3U]);
         }
     }
-    /* The short circuit puts one pad two times in a loop. */
+    /* Two pads of a transistor with one number are one pin, so the loop has it two times. */
+    const char *bridge = find_case("half bridge for a motor")->board;
+    const char *drain = strstr(bridge, ".5|D|passive|PHASE");
+    (void)snprintf(source, sizeof source, "%.*s.1%s", (int)(drain - bridge), bridge, drain + 2);
     cp_obl_init(&set);
-    check(change_pad(find_case("two transistors in one part with the joined pin first")->board, 10U,
-                     PAD_SHORT, source) && run(source, &set) && a_match_says("An obligation has the same pad"),
-          "two transistors in one part with the joined pin first", "the sentence is missing");
+    check(run(source, &set) && a_match_says("An obligation has the same pad"),
+          "two pads with one number", "the sentence is missing");
 }
 
 /* The net name in a line of a board text for a pad. Return its length, or 0. */

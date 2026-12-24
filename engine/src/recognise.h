@@ -107,7 +107,20 @@ typedef struct {
     bool drives;   /* It has an output for the gate of a transistor. */
     bool gated;    /* A transistor with a pin "G". */
     bool named;    /* The same, with the names of a source and a drain. */
+    bool several;    /* A transistor package with more than one gate or base. */
+    unsigned char no_source; /* The transistors without a pin for their source. */
+    unsigned char no_drain;  /* The same for the drain. */
 } CpRecogPart;
+
+/* The transistors of a package that a pin belongs to, one bit for each. The pin "S1/D2"
+ * is the source of one transistor and the drain of another one. All zero: the names
+ * do not show it. An emitter is a source, a collector is a drain, and a base is a gate. */
+typedef struct {
+    unsigned char gate;
+    unsigned char source;
+    unsigned char drain;
+    unsigned char driver; /* The source pin for the driver only. */
+} CpRecogRoles;
 
 /* What was examined. A board without parts or nets gives no match, and these
  * numbers show why. */
@@ -136,7 +149,7 @@ typedef struct {
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 28 MB, so keep it in static storage. The part
+/* All results of one board: about 29 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];
@@ -150,6 +163,7 @@ typedef struct {
     uint32_t main_ground; /* The ground net with the most pads, or CP_BOARD_NONE. */
     unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
+    CpRecogRoles roles[CP_RECOG_MAX_PADS]; /* Of the pins of transistors. */
     uint32_t capacitors[CP_RECOG_MAX_NETS]; /* Pads of capacitors to ground. */
     uint32_t chips[CP_RECOG_MAX_NETS]; /* The CP_RC_PIN_ bits of the IC pins. */
     uint32_t part_order[CP_RECOG_MAX_PARTS]; /* In the order of the references. */

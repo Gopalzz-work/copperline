@@ -114,10 +114,31 @@ static void add_pad(TestBoard *b, char fields[FIELDS][FIELD])
     copper->size.y = micro(fields[7], 600L);
 }
 
+/* Clear what the board before this one used. A static board starts with zeros. The
+ * property tests make thousands of small boards. */
+static void clear_board(TestBoard *b)
+{
+    /* A test can set a count that is too large on purpose. */
+    CpBoardCounts counts = b->index.counts;
+    size_t parts = counts.footprints < (uint32_t)TB_PARTS ? counts.footprints : (size_t)TB_PARTS;
+    size_t pads = counts.pads < (uint32_t)TB_PADS ? counts.pads : (size_t)TB_PADS;
+    size_t nets = b->index.net_count < (uint32_t)TB_NETS ? b->index.net_count : (size_t)TB_NETS;
+    memset(b->footprints, 0, parts * sizeof b->footprints[0]);
+    memset(b->pads, 0, pads * sizeof b->pads[0]);
+    memset(b->copper, 0, pads * sizeof b->copper[0]);
+    memset(b->nets, 0, nets * sizeof b->nets[0]);
+    memset(b->labels, 0, sizeof b->labels);
+    memset(b->net_items, 0, pads * sizeof b->net_items[0]);
+    memset(b->net_table, 0, sizeof b->net_table);
+    memset(b->text, 0, b->used);
+    memset(&b->index, 0, sizeof b->index);
+    b->used = 0U;
+}
+
 bool test_board_make(TestBoard *board, const char *source)
 {
     static char fields[FIELDS][FIELD];
-    memset(board, 0, sizeof *board);
+    clear_board(board);
     const char *line = source;
     while (*line != '\0') {
         const char *end = strchr(line, '\n');

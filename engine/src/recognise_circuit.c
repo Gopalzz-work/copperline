@@ -292,6 +292,9 @@ bool cp_rc_carries_current(const CpRcCircuit *c, uint32_t pad)
     uint32_t part = cp_rc_pad_of(c, pad)->footprint;
     uint32_t net = cp_rc_pad_of(c, pad)->net;
     uint32_t bits = cp_rc_pad_bits(c, pad);
+    if (part != CP_BOARD_NONE && c->r->roles[pad].gate != 0U) {
+        return false;
+    }
     if (part == CP_BOARD_NONE || !c->r->parts[part].named) {
         return (bool)((bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U);
     }

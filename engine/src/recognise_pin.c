@@ -2,7 +2,13 @@
 #include "recognise_name.h"
 #include "text.h"
 
+#include <limits.h>
 #include <string.h>
+
+enum {
+    TRANSISTORS = 8, /* In one package. */
+    ROLE_WORDS = 4   /* Names of one pin. */
+};
 
 /* The pins of the parts: what each pin does, and which pin of a part is the
  * correct one if several pins have the same function. */
@@ -107,7 +113,7 @@ static bool has_high_output(const CpRcCircuit *c, uint32_t part)
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && !high; ++pad) {
         cp_rc_pad_function(c, pad, name);
         high = (bool)(cp_rc_name_has(name, cp_rc_high_outputs)
-                      || cp_rc_name_has(name, " VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# "));
+                      || cp_rc_name_has(name, cp_rc_high_supplies));
     }
     return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
 }
@@ -129,6 +135,471 @@ static void mark_return(CpRcCircuit *c, uint32_t part)
     }
 }
 
+/* ---- The transistors of a package -------------------------------------- */
+
+typedef enum {
+    ROLE_NONE = 0,
+    ROLE_GATE = 1,
+    ROLE_SOURCE = 2,
+    ROLE_DRAIN = 3,
+    ROLE_DRIVER = 4
+} Role;
+
+/* What one word of a pin name says: "S1" is the source with the label 1. The label is 0
+ * for a word without a number or letter of a transistor. */
+typedef struct {
+    Role role;
+    uint32_t label;
+} PinRole;
+
+/* The gates of one package. */
+typedef struct {
+    uint32_t labels[TRANSISTORS];
+    uint32_t nets[TRANSISTORS];
+    size_t count;
+    size_t blank;      /* Gate pins without a label. */
+    uint32_t net;      /* The net of the first one with a net. */
+    bool nets_differ;  /* Two gates without a label are on two nets. */
+    bool unclear;      /* The names do not show which pins are one transistor. */
+} Gates;
+
+static bool is_digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+/* The role of a word without its label. base: the part has no pin "G". */
+static Role word_role(const char *word, bool base)
+{
+    uint32_t bits = cp_rc_name_pin(word, "");
+    if ((bits & (uint32_t)CP_RC_PIN_GATE) != 0U || (base && cp_rc_name_has(word, " B# BASE# "))) {
+        return ROLE_GATE;
+    }
+    if (cp_rc_name_has(word, driver_sources)) {
+        return ROLE_DRIVER;
+    }
+    if ((bits & (uint32_t)CP_RC_PIN_SOURCE) != 0U || cp_rc_name_has(word, emitters)) {
+        return ROLE_SOURCE;
+    }
+    return (bits & (uint32_t)CP_RC_PIN_DRAIN) != 0U || cp_rc_name_has(word, collectors)
+        ? ROLE_DRAIN : ROLE_NONE;
+}
+
+/* The number at the end of a word, or a letter such as that of "SN" and "GA". A number has
+ * the digit 1 before it, so "S0" and "S" are different. */
+static uint32_t word_label(const char word[CP_RC_WORD_CAP], bool base)
+{
+    char root[CP_RC_WORD_CAP];
+    uint32_t number = 1U;
+    size_t len = 0U;
+    size_t first = 0U;
+    for (; word[len] != '\0'; ++len) {
+        root[len] = word[len];
+        first = is_digit(word[len]) ? first : len + 1U;
+    }
+    for (size_t i = first; i < len && number < 10000000U; ++i) {
+        number = (number * 10U) + (uint32_t)(word[i] - '0');
+    }
+    if (first < len) {
+        return number;
+    }
+    char last = '\0';
+    if (len > 1U) {
+        last = word[len - 1U];
+        root[len - 1U] = '\0';
+    }
+    bool letter = (bool)((last >= 'A' && last <= 'D') || last == 'N' || last == 'P');
+    return letter && word_role(root, base) != ROLE_NONE ? (uint32_t)(unsigned char)last : 0U;
+}
+
+/* A word with the names of two pins, such as "C2E1" or "S1D2". */
+static bool split_word(const char *word, char first[CP_RC_WORD_CAP], char second[CP_RC_WORD_CAP])
+{
+    size_t at = 1U;
+    size_t used = 0U;
+    while (is_digit(word[at])) {
+        at++;
+    }
+    if (at < 2U || !cp_rc_name_has(word, " S1* S2* D1* D2* C1* C2* E1* E2* ") || word[at] == '\0') {
+        return false;
+    }
+    for (size_t i = 0U; i < at; ++i) {
+        first[i] = word[i];
+    }
+    first[at] = '\0';
+    for (size_t i = at; word[i] != '\0'; ++i) {
+        second[used] = word[i];
+        used++;
+    }
+    second[used] = '\0';
+    return true;
+}
+
+/* Add the role of one word, if it has one and there is space for it. */
+static size_t add_role(PinRole roles[ROLE_WORDS], size_t count, const char word[CP_RC_WORD_CAP], bool base)
+{
+    if (count >= (size_t)ROLE_WORDS) {
+        return count;
+    }
+    roles[count].role = word_role(word, base);
+    if (roles[count].role == ROLE_NONE) {
+        return count;
+    }
+    roles[count].label = word_label(word, base);
+    return count + 1U;
+}
+
+/* The roles in the name of the last pin. A transistor with many pads has the same name
+ * for many of them, so the next pin often needs no new search. */
+typedef struct {
+    char name[CP_NAME_CAP];
+    PinRole roles[ROLE_WORDS];
+    size_t count;
+    bool base;
+    bool used;
+} PinRoles;
+
+/* Read the roles in the name of a pin. */
+static void read_roles(const CpRcCircuit *c, uint32_t pad, PinRoles *pin)
+{
+    char name[CP_NAME_CAP];
+    char word[CP_RC_WORD_CAP];
+    char first[CP_RC_WORD_CAP];
+    char second[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    cp_rc_pad_function(c, pad, name);
+    if (pin->used && cp_text_is(name, pin->name)) {
+        return;
+    }
+    cp_rc_pad_function(c, pad, pin->name);
+    pin->used = true;
+    pin->count = 0U;
+    for (size_t step = 0U; step < sizeof name && cp_rc_name_function(name, &at, word); ++step) {
+        if (split_word(word, first, second)) {
+            pin->count = add_role(pin->roles, pin->count, first, pin->base);
+            pin->count = add_role(pin->roles, pin->count, second, pin->base);
+        } else {
+            pin->count = add_role(pin->roles, pin->count, word, pin->base);
+        }
+    }
+}
+
+/* Add a gate pin. Another role does not count. */
+static void add_gate(Gates *gates, PinRole pin, uint32_t net)
+{
+    if (pin.role != ROLE_GATE) {
+        return;
+    }
+    if (pin.label == 0U) {
+        gates->blank++;
+        gates->nets_differ = (bool)(gates->nets_differ
+            || (net != CP_BOARD_NONE && gates->net != CP_BOARD_NONE && gates->net != net));
+        gates->net = gates->net == CP_BOARD_NONE ? net : gates->net;
+        return;
+    }
+    for (size_t i = 0U; i < gates->count; ++i) {
+        if (gates->labels[i] == pin.label) {
+            gates->unclear = (bool)(gates->unclear || (net != CP_BOARD_NONE
+                                    && gates->nets[i] != CP_BOARD_NONE && gates->nets[i] != net));
+            gates->nets[i] = gates->nets[i] == CP_BOARD_NONE ? net : gates->nets[i];
+            return;
+        }
+    }
+    if (gates->count >= (size_t)TRANSISTORS) {
+        gates->unclear = true;
+        return;
+    }
+    gates->labels[gates->count] = pin.label;
+    gates->nets[gates->count] = net;
+    gates->count++;
+}
+
+/* The pins of a package with one role. */
+typedef struct {
+    Role role;
+    uint32_t net;      /* Of the first pin with a net. */
+    bool found;
+    bool one_net;
+    bool labelled;     /* One of them has a label. */
+    bool foreign;      /* One of them has a label that no gate has. */
+    unsigned char transistors; /* Those of the labels. */
+} RolePins;
+
+/* The transistor with this label, or 0. */
+static unsigned char by_label(const Gates *gates, uint32_t label)
+{
+    for (size_t i = 0U; i < gates->count; ++i) {
+        if (gates->labels[i] == label) {
+            return (unsigned char)(1U << i);
+        }
+    }
+    return 0U;
+}
+
+static void add_role_pin(RolePins *pins, const Gates *gates, PinRole pin, uint32_t net)
+{
+    if (pin.role != pins->role) {
+        return;
+    }
+    unsigned char transistor = by_label(gates, pin.label);
+    pins->found = true;
+    pins->labelled = (bool)(pins->labelled || pin.label != 0U);
+    pins->foreign = (bool)(pins->foreign || (pin.label != 0U && transistor == 0U));
+    pins->transistors |= transistor;
+    pins->one_net = (bool)(pins->one_net && (net == CP_BOARD_NONE || pins->net == CP_BOARD_NONE || net == pins->net));
+    pins->net = pins->net == CP_BOARD_NONE ? net : pins->net;
+}
+
+/* The pins of a package that are not gates. */
+typedef struct {
+    RolePins sources;
+    RolePins drains;
+    RolePins drivers;
+} PackagePins;
+
+static PackagePins look_at_pins(const CpRcCircuit *c, uint32_t part, bool base, const Gates *gates)
+{
+    PackagePins pins = {
+        .sources = {.role = ROLE_SOURCE, .net = CP_BOARD_NONE, .one_net = true},
+        .drains = {.role = ROLE_DRAIN, .net = CP_BOARD_NONE, .one_net = true},
+        .drivers = {.role = ROLE_DRIVER, .net = CP_BOARD_NONE, .one_net = true},
+    };
+    PinRoles pin = {.base = base};
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        read_roles(c, pad, &pin);
+        for (size_t i = 0U; i < pin.count; ++i) {
+            uint32_t net = cp_rc_pad_of(c, pad)->net;
+            add_role_pin(&pins.sources, gates, pin.roles[i], net);
+            add_role_pin(&pins.drains, gates, pin.roles[i], net);
+            add_role_pin(&pins.drivers, gates, pin.roles[i], net);
+        }
+    }
+    return pins;
+}
+
+/* All transistors use these pins: they have no label and are on one net, and the pins at
+ * the other ends of the transistors have labels or are also shared. */
+static bool is_shared(const RolePins *pins, const RolePins *others, const Gates *gates)
+{
+    const unsigned char all = (unsigned char)((1U << gates->count) - 1U);
+    bool blank = (bool)(pins->found && pins->one_net && !pins->labelled);
+    bool ends = (bool)(others->found && ((others->one_net && !others->labelled) || others->transistors == all));
+    return (bool)(blank && ends);
+}
+
+/* What the names of one package show. */
+typedef struct {
+    Gates gates;
+    bool base;
+    bool other; /* A label shows a transistor without a known gate. */
+    bool shared_sources;
+    bool shared_drains;
+    bool shared_drivers;
+} Names;
+
+/* The transistors of a pin with this label. */
+static unsigned char transistors_of(const Names *names, uint32_t label, bool shared)
+{
+    const Gates *gates = &names->gates;
+    if (gates->unclear) {
+        return 0U;
+    }
+    if (gates->count == 0U) {
+        return 1U; /* One gate without a label: all pins belong to it. */
+    }
+    if (label != 0U) {
+        return by_label(gates, label);
+    }
+    return shared || (gates->count == 1U && !names->other) ? (unsigned char)((1U << gates->count) - 1U) : 0U;
+}
+
+/* Read the names of a transistor package. Two gates without a label are one transistor only
+ * if they are on one net, and also the sources and the drains. The drain pins of one
+ * transistor are never on two nets. */
+static Names read_names(const CpRcCircuit *c, uint32_t part, bool base)
+{
+    Names names = {.gates = {.net = CP_BOARD_NONE}, .base = base};
+    PinRoles pin = {.base = base};
+    Gates *gates = &names.gates;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        read_roles(c, pad, &pin);
+        for (size_t i = 0U; i < pin.count; ++i) {
+            add_gate(gates, pin.roles[i], cp_rc_pad_of(c, pad)->net);
+        }
+    }
+    const PackagePins pins = look_at_pins(c, part, base, gates);
+    const RolePins *sources = &pins.sources;
+    const RolePins *drains = &pins.drains;
+    const RolePins *drivers = &pins.drivers;
+    gates->unclear = (bool)(gates->unclear || gates->nets_differ || (gates->blank > 0U && gates->count > 0U)
+                            || (gates->blank > 1U && !sources->one_net)
+                            || (gates->blank > 0U && !drains->one_net));
+    names.other = (bool)(gates->count > 0U && (sources->foreign || drains->foreign || drivers->foreign));
+    names.shared_sources = is_shared(sources, drains, gates);
+    names.shared_drains = is_shared(drains, sources, gates);
+    names.shared_drivers = (bool)(names.shared_sources && drivers->one_net && !drivers->labelled);
+    return names;
+}
+
+static bool has_gate_pin(const CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        if ((c->r->pins[pad] & (uint32_t)CP_RC_PIN_GATE) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Add what one word of a pin name says. A gate of a package with unclear names can belong
+ * to each transistor. */
+static void set_role(CpRecogRoles *own, const Names *names, PinRole pin)
+{
+    if (pin.role == ROLE_GATE) {
+        own->gate |= names->gates.unclear ? (unsigned char)UCHAR_MAX : transistors_of(names, pin.label, false);
+    } else if (pin.role == ROLE_SOURCE) {
+        own->source |= transistors_of(names, pin.label, names->shared_sources);
+    } else if (pin.role == ROLE_DRAIN) {
+        own->drain |= transistors_of(names, pin.label, names->shared_drains);
+    } else {
+        own->driver |= transistors_of(names, pin.label, names->shared_drivers);
+    }
+}
+
+/* Find which pins of a package belong to one transistor. */
+static void read_transistors(CpRcCircuit *c, uint32_t part)
+{
+    static const CpRecogRoles none = {0U, 0U, 0U, 0U};
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    CpRecogPart *item = &c->r->parts[part];
+    unsigned char sources = 0U;
+    unsigned char drains = 0U;
+    Names names = {.base = false};
+    bool transistor = cp_rc_reference_has(c, part, " Q ");
+    if (transistor) {
+        names = read_names(c, part, (bool)!has_gate_pin(c, part));
+    }
+    PinRoles pin = {.base = names.base};
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        CpRecogRoles *own = &c->r->roles[pad];
+        *own = none;
+        if (transistor) {
+            read_roles(c, pad, &pin);
+        }
+        for (size_t i = 0U; i < pin.count; ++i) {
+            set_role(own, &names, pin.roles[i]);
+        }
+        sources |= own->source;
+        drains |= own->drain;
+    }
+    item->several = (bool)(names.gates.unclear || names.gates.count > 1U || names.other);
+    item->no_source = (unsigned char)(drains & (unsigned char)~sources);
+    item->no_drain = (unsigned char)(sources & (unsigned char)~drains);
+}
+
+/* The label of a pin that is only a source. Return false for another pin. */
+static bool source_label(const CpRcCircuit *c, uint32_t pad, PinRoles *pin, uint32_t *label)
+{
+    read_roles(c, pad, pin);
+    bool source = (bool)(pin->count == 1U && pin->roles[0].role == ROLE_SOURCE);
+    *label = source ? pin->roles[0].label : 0U;
+    return source;
+}
+
+enum { SOURCE_LABELS = 4 };
+
+/* The label that most source pins of a package have. equal receives true if another label
+ * has as many pins, or if there are more than four labels. */
+static uint32_t main_source(const CpRcCircuit *c, uint32_t part, bool *equal)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t labels[SOURCE_LABELS] = {0U};
+    size_t pins[SOURCE_LABELS] = {0U};
+    size_t count = 0U;
+    size_t best = 0U;
+    PinRoles pin = {.base = false};
+    *equal = false;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t label = 0U;
+        size_t at = 0U;
+        if (!source_label(c, pad, &pin, &label)) {
+            continue;
+        }
+        while (at < count && labels[at] != label) {
+            at++;
+        }
+        if (at == (size_t)SOURCE_LABELS) {
+            *equal = true;
+            return 0U;
+        }
+        count = at == count ? count + 1U : count;
+        labels[at] = label;
+        pins[at]++;
+    }
+    for (size_t i = 1U; i < count; ++i) {
+        *equal = (bool)(pins[i] == pins[best] || (*equal && pins[i] < pins[best]));
+        best = pins[i] > pins[best] ? i : best;
+    }
+    return labels[best];
+}
+
+/* One transistor can have the source pins "S1" and "S2": one name is for the power, and it
+ * has more pins. The other name is the source for the driver. If the numbers of pins are
+ * equal, the names do not show which one is for the power. */
+static void find_driver_source(CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    bool equal = false;
+    if (c->r->parts[part].several || !c->r->parts[part].gated) {
+        return;
+    }
+    uint32_t best = main_source(c, part, &equal);
+    PinRoles pin = {.base = false};
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t label = 0U;
+        if (!source_label(c, pad, &pin, &label) || (label == best && !equal)) {
+            continue;
+        }
+        c->r->roles[pad].driver = equal ? 0U : c->r->roles[pad].source;
+        c->r->roles[pad].source = 0U;
+        c->r->pins[pad] = equal ? c->r->pins[pad] : (uint32_t)CP_RC_PIN_DRIVER_SOURCE;
+        c->r->parts[part].several = equal;
+    }
+}
+
+static bool at_most_one(unsigned char transistors)
+{
+    return (bool)((transistors & (unsigned char)(transistors - 1U)) == 0U);
+}
+
+bool cp_rc_roles_known(CpRecogRoles roles)
+{
+    return (bool)(roles.source != 0U || roles.drain != 0U);
+}
+
+bool cp_rc_roles_joined(CpRecogRoles left, CpRecogRoles right)
+{
+    return (bool)((left.source & right.drain) != 0U || (left.drain & right.source) != 0U);
+}
+
+CpRecogRoles cp_rc_roles_of(const CpRcCircuit *c, uint32_t pad)
+{
+    CpRecogRoles roles = c->r->roles[pad];
+    uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+    if (part == CP_BOARD_NONE || cp_rc_roles_known(roles) || roles.gate != 0U || roles.driver != 0U) {
+        return roles;
+    }
+    const CpRecogPart *item = &c->r->parts[part];
+    if (item->several && at_most_one(item->no_source) && at_most_one(item->no_drain)) {
+        roles.source = item->no_source;
+        roles.drain = item->no_drain;
+    }
+    return roles;
+}
+
 void cp_rc_circuit_read_pins(CpRcCircuit *c)
 {
     for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
@@ -148,6 +619,8 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         c->r->parts[part].named = (bool)(c->r->parts[part].gated
             && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SOURCE, 0U) != CP_BOARD_NONE
             && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRAIN, 0U) != CP_BOARD_NONE);
+        read_transistors(c, part);
+        find_driver_source(c, part);
         mark_mains(c, part);
         c->r->parts[part].high = has_high_output(c, part);
         if (c->r->parts[part].high) {
@@ -315,6 +788,25 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
         }
     }
     return unclear && best_score == 1U ? CP_BOARD_NONE : best;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+uint32_t cp_rc_partner(const CpRcCircuit *c, uint32_t gate, uint32_t bits)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, cp_rc_pad_of(c, gate)->footprint);
+    unsigned char own = c->r->roles[gate].gate;
+    uint32_t best = CP_BOARD_NONE;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        CpRecogRoles roles = c->r->roles[pad];
+        unsigned char found = (bits & (uint32_t)CP_RC_PIN_SOURCE) != 0U ? roles.source : 0U;
+        found |= (bits & (uint32_t)CP_RC_PIN_DRAIN) != 0U ? roles.drain : 0U;
+        found |= (bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) != 0U ? roles.driver : 0U;
+        if ((found & own) != 0U && cp_rc_pad_of(c, pad)->net != CP_BOARD_NONE
+            && (best == CP_BOARD_NONE || pads_apart(c, pad, gate) < pads_apart(c, best, gate))) {
+            best = pad;
+        }
+    }
+    return best;
 }
 
 /* ---- Lines through one series resistor --------------------------------- */

@@ -21,6 +21,9 @@ enum {
 #define CP_RC_RETURN UINT32_C(0x20000000)
 /* In chips: a resistor with a low value connects the net to ground. */
 #define CP_RC_SHUNT UINT32_C(0x10000000)
+/* The net has the source of a transistor whose source pin for the driver is on a net
+ * with CP_RC_RETURN. */
+#define CP_RC_BESIDE UINT32_C(0x08000000)
 
 typedef struct {
     CpRecognition *r;
@@ -111,6 +114,8 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 extern const char cp_rc_high_returns[];
 /* The names of the outputs for the high transistor of a half bridge. */
 extern const char cp_rc_high_outputs[];
+/* The names of the pins for the supply of these outputs. */
+extern const char cp_rc_high_supplies[];
 /* True for a gate driver of a half bridge: it has the output for the high
  * transistor or a pin for the supply of this output. */
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part);
@@ -118,12 +123,24 @@ bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part);
  * be that of a supply. */
 bool cp_rc_is_high_return(const CpRcCircuit *c, uint32_t pad);
 
+/* The transistors that a pin belongs to. A pin with another name between two transistors,
+ * such as "MID", has the source and the drain that no other pin has. */
+CpRecogRoles cp_rc_roles_of(const CpRcCircuit *c, uint32_t pad);
+/* True if the names show the source or the drain of a transistor at the pin. */
+bool cp_rc_roles_known(CpRecogRoles roles);
+/* True if one transistor connects the two pins: one is its source, the other its drain. */
+bool cp_rc_roles_joined(CpRecogRoles left, CpRecogRoles right);
+/* The pin of the transistor with this gate that has one of the bits: a source, a drain or
+ * a source for the driver. It is the nearest of equal pins. The part has more than one
+ * gate. CP_BOARD_NONE if the names do not show the pin. */
+uint32_t cp_rc_partner(const CpRcCircuit *c, uint32_t gate, uint32_t bits);
+
 /* True if the value of a resistor is above zero and at most 1 ohm. */
 bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part);
-/* False for a pin of a transistor that does not carry the switched current: the source
- * pin for the driver, and a pin with another name such as "NTC2", if the part has the
- * names of a source and a drain. The return of a driver shows the pin between the two
- * transistors of a module. */
+/* False for a pin of a transistor that does not carry the switched current: a gate or
+ * base, the source pin for the driver, and a pin with another name such as "NTC2", if the
+ * part has the names of a source and a drain. The return of a driver shows the pin
+ * between the two transistors of a module. */
 bool cp_rc_carries_current(const CpRcCircuit *c, uint32_t pad);
 /* The first pad of the part on a ground net that can carry its current, or
  * CP_BOARD_NONE. */

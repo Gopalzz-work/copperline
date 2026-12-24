@@ -188,6 +188,7 @@ static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *star
 
 const char cp_rc_high_outputs[] = " HO# AHO BHO HIDRV# HDRV# TG# UGATE# HG# HVG# GH# GATEH# DRVH# DRVHI DH# UG# ";
 const char cp_rc_high_returns[] = " VS# HS# TS# ";
+const char cp_rc_high_supplies[] = " VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# ";
 
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
 {

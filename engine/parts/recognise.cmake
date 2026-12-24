@@ -26,4 +26,13 @@ copperline_part(recognise
     RUN copperline-recognise-tests
     ARGS "@SOURCE_DIR@/fixtures/recognition" "@SOURCE_DIR@/profiles/layout-starter.json"
     TIMEOUT 120
+
+  PROGRAM copperline-recognise-property-tests
+    FILES
+      engine/tests/test_recognise_property.c
+      engine/tests/recognise_board.c
+
+  CASE unit_recognise_property
+    RUN copperline-recognise-property-tests
+    TIMEOUT 240
 )
