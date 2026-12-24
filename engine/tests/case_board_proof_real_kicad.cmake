@@ -392,6 +392,14 @@ elseif(PART STREQUAL "texts")
       expect("${kind} dimension" pass)
     endif()
   endforeach()
+  # The directory for plots is not a text of the board.
+  make_project(plots)
+  file(READ "${base}/plots/proof.kicad_pcb" board)
+  string(REPLACE "(setup " "(setup (pcbplotparams (outputdirectory \"\${TEMP}/\${VCSHASH}\")) " board "${board}")
+  file(WRITE "${base}/plots/proof.kicad_pcb" "${board}")
+  run_command(plots)
+  expect("directory for plots" pass)
+elseif(PART STREQUAL "text-variables")
   # KiCad finds that the project does not define this variable, but not if the
   # environment has it. Copperline sets these variables for KiCad.
   # The first word of a wrong text is sufficient.
@@ -440,17 +448,11 @@ elseif(PART STREQUAL "texts")
     run_command(again)
     expect("${shown} with the value ${value}" not_checked "environment_variable|TEMP|1||")
   endforeach()
-  # The name has no end. The directory for plots is not a text of the board.
+  # The name has no end.
   string(REPLACE "\${TEMP-1}" "\${TEMP" text "${text}")
   make_project(variable BOARD "${text}")
   run_command(variable)
   expect("variable without an end" not_checked "environment_variable|TEMP|1||")
-  make_project(plots)
-  file(READ "${base}/plots/proof.kicad_pcb" board)
-  string(REPLACE "(setup " "(setup (pcbplotparams (outputdirectory \"\${TEMP}/\${VCSHASH}\")) " board "${board}")
-  file(WRITE "${base}/plots/proof.kicad_pcb" "${board}")
-  run_command(plots)
-  expect("directory for plots" pass)
 elseif(PART STREQUAL "variants")
   # KiCad examines the default design variant only. A variant that changes no
   # field, a field on a layer for documents and a hidden field have no effect.

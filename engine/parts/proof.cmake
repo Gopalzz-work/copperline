@@ -57,6 +57,11 @@ copperline_part(proof
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=texts"
     REAL_KICAD
     TIMEOUT 120
+  CASE installed_board_proof_text_variables
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=text-variables"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_board_proof_variants
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=variants"
