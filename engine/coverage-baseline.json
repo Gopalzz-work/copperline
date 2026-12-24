@@ -5,17 +5,17 @@
   "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
   "measured_utc": "2026-12-23",
   "provenance": {
-   "measured_revision": "332d2e94085d10cc454b45287f64e9e12b1c53b9",
-   "measured_tree": "e7f8c015497673646be406b84d95ea6961cffa81",
+   "measured_revision": "f51dfb6914891139e0c0130d35ad215db5915c28",
+   "measured_tree": "65d2fc53f7f0ab2f8738d5d33ff808e69fee21b0",
    "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
    "llvm_profdata": "Ubuntu LLVM version 18.1.3",
    "llvm_cov": "Ubuntu LLVM version 18.1.3",
    "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
    "export_schema": "llvm.coverage.json.export",
    "export_version": "2.0.1",
-   "export_sha256": "59de374c8501b33def754bd2c98653b6af803f466ff9aaecf5ded22c7ddcaec4",
-   "profile_files": 17606,
-   "test_count": 124,
+   "export_sha256": "07a5e938da8f84f20fd884edd6c0d546f08be15d025fd1c780ce640b8e055b5d",
+   "profile_files": 17662,
+   "test_count": 125,
    "source_sha256": {
     "engine/src/main.c": "454ac9d54d6a71661d4c0c45dcd07fa3ba92ad832a76e8c33587c96fe30d5473",
     "engine/src/inspect.c": "b0820bedd544189469f8289d68ed2da264db4e16388fe2d0f0c075476c845779",
@@ -344,12 +344,12 @@
    }
   },
   "total": {
-   "lines_count": 119712,
-   "lines_covered": 111960,
-   "lines_percent": 93.52,
-   "branches_count": 72462,
-   "branches_covered": 60411,
-   "branches_percent": 83.37
+   "lines_count": 119861,
+   "lines_covered": 112134,
+   "lines_percent": 93.55,
+   "branches_count": 72592,
+   "branches_covered": 60556,
+   "branches_percent": 83.42
   },
   "files": {
    "engine/src/main.c": {
@@ -378,8 +378,8 @@
    },
    "engine/src/toolchain.c": {
     "lines_count": 912,
-    "lines_covered": 767,
-    "lines_percent": 84.1,
+    "lines_covered": 771,
+    "lines_percent": 84.54,
     "branches_count": 438,
     "branches_covered": 339,
     "branches_percent": 77.4
@@ -397,8 +397,8 @@
     "lines_covered": 1277,
     "lines_percent": 80.06,
     "branches_count": 980,
-    "branches_covered": 720,
-    "branches_percent": 73.47
+    "branches_covered": 721,
+    "branches_percent": 73.57
    },
    "engine/src/json_parse.c": {
     "lines_count": 541,
@@ -1765,8 +1765,8 @@
     "lines_covered": 542,
     "lines_percent": 93.29,
     "branches_count": 338,
-    "branches_covered": 261,
-    "branches_percent": 77.22
+    "branches_covered": 262,
+    "branches_percent": 77.51
    },
    "engine/src/check_files.c": {
     "lines_count": 109,
@@ -1777,12 +1777,12 @@
     "branches_percent": 80.88
    },
    "engine/src/check_side.c": {
-    "lines_count": 294,
-    "lines_covered": 259,
-    "lines_percent": 88.1,
-    "branches_count": 156,
-    "branches_covered": 112,
-    "branches_percent": 71.79
+    "lines_count": 244,
+    "lines_covered": 214,
+    "lines_percent": 87.7,
+    "branches_count": 122,
+    "branches_covered": 85,
+    "branches_percent": 69.67
    },
    "engine/src/check_rules.c": {
     "lines_count": 207,
@@ -1834,19 +1834,19 @@
    },
    "engine/src/sheet_marks.c": {
     "lines_count": 648,
-    "lines_covered": 612,
-    "lines_percent": 94.44,
+    "lines_covered": 619,
+    "lines_percent": 95.52,
     "branches_count": 470,
-    "branches_covered": 369,
-    "branches_percent": 78.51
+    "branches_covered": 380,
+    "branches_percent": 80.85
    },
    "engine/src/finding_compare.c": {
-    "lines_count": 253,
-    "lines_covered": 253,
-    "lines_percent": 100.0,
-    "branches_count": 144,
-    "branches_covered": 136,
-    "branches_percent": 94.44
+    "lines_count": 302,
+    "lines_covered": 301,
+    "lines_percent": 99.67,
+    "branches_count": 172,
+    "branches_covered": 161,
+    "branches_percent": 93.6
    },
    "engine/src/snapshot_compare.c": {
     "lines_count": 574,
@@ -2785,12 +2785,12 @@
     "branches_percent": 91.23
    },
    "engine/src/drawings_map.c": {
-    "lines_count": 928,
-    "lines_covered": 863,
-    "lines_percent": 93.0,
-    "branches_count": 612,
-    "branches_covered": 487,
-    "branches_percent": 79.58
+    "lines_count": 1022,
+    "lines_covered": 967,
+    "lines_percent": 94.62,
+    "branches_count": 718,
+    "branches_covered": 592,
+    "branches_percent": 82.45
    },
    "engine/src/drawings_scan.c": {
     "lines_count": 466,
@@ -2809,12 +2809,12 @@
     "branches_percent": 96.95
    },
    "engine/src/drawings_join.c": {
-    "lines_count": 423,
-    "lines_covered": 417,
-    "lines_percent": 98.58,
-    "branches_count": 254,
-    "branches_covered": 245,
-    "branches_percent": 96.46
+    "lines_count": 479,
+    "lines_covered": 473,
+    "lines_percent": 98.75,
+    "branches_count": 284,
+    "branches_covered": 275,
+    "branches_percent": 96.83
    },
    "engine/src/drawings_overlap.c": {
     "lines_count": 220,
@@ -2917,8 +2917,8 @@
     "lines_covered": 1745,
     "lines_percent": 86.77,
     "branches_count": 1440,
-    "branches_covered": 1078,
-    "branches_percent": 74.86
+    "branches_covered": 1077,
+    "branches_percent": 74.79
    },
    "engine/src/platform/stop_posix.c": {
     "lines_count": 28,
