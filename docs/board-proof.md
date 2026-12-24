@@ -19,9 +19,9 @@ The project file `<board>.kicad_pro` must be in the same directory. Copperline a
 | 3 | The proof ended with `fail` or `not_checked`. The problems have the reasons. |
 | 1, 2, 4, 5, 6, 7 | The proof did not end. See the [exit codes](architecture.md). |
 
-If the proof did not end, the document has the schema `copperline.board-proof-report.v1` with each value of `--report`. It has `"ok": false`, the verdict `not_checked` and an `error`. `error` has the `reason`, the `check`, the `object` that caused it, the `measured` value of this object, the `limit`, the `message` and the `recovery`. The document then has no `checks` or `findings`. `object` is the path of the board, the sheet or the project file, and it starts with the directory that you gave for the board or for the earlier state.
+If the proof did not end, the document has the schema `copperline.board-proof-report.v1` with each value of `--report`. It has `"ok": false`, the verdict `not_checked` and an `error`. `error` has the `reason`, the `check`, the `object` that caused it, the `measured` value of this object, the `limit`, the `message` and the `recovery`. The document then has no `checks` or `findings`. `object` is the path of the board, the sheet, the project file or another file of the project, and it starts with the directory that you gave for the board or for the earlier state.
 
-A request to stop, such as Ctrl+C, gives the error `stopped` and the exit code 6.
+A request to stop, such as Ctrl+C, gives the error `stopped` and the exit code 6. This error names the board that you gave.
 
 Copperline refuses a project if a private copy of it can give another result than the project:
 

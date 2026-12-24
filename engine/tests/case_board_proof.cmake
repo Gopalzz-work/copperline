@@ -8,6 +8,7 @@ set(base "${WORK}/board-proof")
 cp_make_empty("${base}")
 file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/tmp")
 set(STUB_EXE "${PROOF_STUB}")
+include("${SCRIPTS}/mcp_helpers.cmake" NO_POLICY_SCOPE)
 cp_install_stub("${base}/stub" "10.0.9" "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
 set(stub "${base}/stub/bin")
 set(temporary "${base}/tmp")
@@ -234,26 +235,18 @@ endforeach()
 start("${PROOF_RACE}" calls ${all})
 cp_assert_eq("${out}" "${wanted}" "calls in one process")
 
-# The MCP server gives the same report, or the ID of a run after two seconds.
-get_filename_component(server_root "${base}" REALPATH)
+# The MCP server gives the same report. The call can need more than two seconds, and
+# the client then asks for the result.
+get_filename_component(MCP_ROOT "${base}" REALPATH)
 file(RELATIVE_PATH small "${base}" "${board}")
-file(WRITE "${base}/input.jsonl" "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"case\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"prove_board\",\"arguments\":{\"board\":\"${small}\"}}}\n")
-start("${CLI}" check board "${server_root}/${small}")
+start("${CLI}" check board "${MCP_ROOT}/${small}")
 string(STRIP "${out}" expected)
-execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-    "PATH=${base}/empty" "ProgramFiles=${base}/empty" "TMPDIR=${temporary}"
-    "TMP=${temporary}" "TEMP=${temporary}" "KICAD_CLI=${stub}/kicad-cli${EXE_SUFFIX}"
-    "KICAD_SHARE=${base}/stub/share/kicad" "${CLI}" mcp --root "${server_root}"
-  INPUT_FILE "${base}/input.jsonl" WORKING_DIRECTORY "${base}/cwd"
-  RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
-cp_assert_eq("${result}" "0" "server: exit (${err})")
-string(FIND "${out}" "{\"jsonrpc\":\"2.0\",\"id\":1," at)
-string(SUBSTRING "${out}" ${at} -1 answer)
+set(MCP_ENVIRONMENT "TMPDIR=${temporary}" "TMP=${temporary}" "TEMP=${temporary}"
+  "KICAD_CLI=${stub}/kicad-cli${EXE_SUFFIX}" "KICAD_SHARE=${base}/stub/share/kicad")
+mcp_call(line 1 prove_board "{\"board\":\"${small}\"}")
+mcp_agent("" prove_board "${line}\n")
 string(JSON text GET "${answer}" result content 0 text)
-string(JSON schema GET "${text}" schema)
-if(NOT schema STREQUAL "copperline.board-run.v1")
-  cp_assert_eq("${text}" "${expected}" "server: report")
-endif()
+cp_assert_eq("${text}" "${expected}" "server: report")
 file(GLOB left "${base}/tmp/copperline*")
 cp_assert_eq("${left}" "" "server: temporary files")
 
@@ -389,16 +382,35 @@ if(NOT WIN32)
   cp_json_assert_eq("${out}" "not_checked" "stop during KiCad" verdict)
   file(GLOB left "${base}/tmp/copperline*")
   cp_assert_eq("${left}" "" "stop during KiCad: temporary files")
-  fresh()
-  start("${PROOF_RACE}" check board "${base}/project/proof.kicad_pcb")
-  cp_assert_eq("${result}" "6" "stop between two steps: exit (${err}) ${out}")
-  cp_json_assert_eq("${out}" "stopped" "stop between two steps" error reason)
-  file(GLOB left "${base}/tmp/copperline*")
-  cp_assert_eq("${left}" "" "stop between two steps: temporary files")
-  if(EXISTS "${stub}/args.txt")
-    cp_fail("KiCad started after the request to stop")
-  endif()
 endif()
+# No file caused this error, so it names the board and no line in it.
+foreach(moment IN ITEMS tool files board)
+  fresh()
+  set(label "stop at the moment ${moment}")
+  string(REPEAT "\t(gr_line (start 1 1) (end 2 2) (stroke (width 0.1) (type solid)) (layer \"F.Fab\") (uuid \"88888888-0000-4000-8000-000000000001\"))\n" 1500 lines)
+  file(READ "${base}/project/proof.kicad_pcb" text)
+  string(REGEX REPLACE "\\)[ \t\r\n]*$" "" text "${text}")
+  file(WRITE "${base}/project/proof.kicad_pcb" "${text}${lines})\n")
+  start("${PROOF_RACE}" ${moment} check board "${base}/project/proof.kicad_pcb")
+  cp_assert_eq("${result}" "6" "${label}: exit (${err}) ${out}")
+  cp_json_assert_eq("${out}" "stopped" "${label}" error reason)
+  cp_json_assert_eq("${out}" "not_checked" "${label}" verdict)
+  object("${label}" project/proof.kicad_pcb)
+  cp_json_type(kind missing "${out}" error line)
+  cp_assert_eq("${kind}" "error-line-NOTFOUND" "${label}: no line")
+  file(GLOB left "${base}/tmp/copperline*")
+  cp_assert_eq("${left}" "" "${label}: temporary files")
+  if(EXISTS "${stub}/args.txt")
+    cp_fail("${label}: KiCad started after the request")
+  endif()
+endforeach()
+# The user cannot correct this error with KiCad.
+fresh()
+start("${PROOF_RACE}" saved check board "${base}/project/proof.kicad_pcb")
+cp_assert_eq("${result}" "7" "no memory: exit (${err}) ${out}")
+cp_json_assert_eq("${out}" "out_of_memory" "no memory" error reason)
+file(GLOB left "${base}/tmp/copperline*")
+cp_assert_eq("${left}" "" "no memory: temporary files")
 
 # Another program changes a file, or makes a rules file, during the proof.
 foreach(name IN ITEMS proof.kicad_pcb proof.kicad_sch proof.kicad_dru)
@@ -516,6 +528,8 @@ foreach(entry IN ITEMS
     "proof.kicad_sch|(version 20260306)|(version 20991231)|unsupported_format|another file format"
     "power/buck.kicad_sch|(version 20260306)|(version 20991231)|unsupported_format|another file format"
     "power/buck.kicad_sch|(kicad_sch|(kicad_sch (|malformed_sheet|text that is not a complete sheet"
+    "proof.kicad_sch|(sheet (at 100 100)|(sheet ((at 100 100)|malformed_sheet|text that is not a complete sheet"
+    "copperline-toolchain.json|{}|{|invalid_profile|a copperline-toolchain.json that cannot be used"
     "proof.kicad_sch|power/buck.kicad_sch|../buck.kicad_sch|path_escape|a file outside the permitted directory"
     "proof.kicad_pcb|(version 20260206)|(paper A4)|board_format_older|no format number")
   string(REPLACE "|" ";" entry "${entry}")
@@ -525,7 +539,7 @@ foreach(entry IN ITEMS
   list(GET entry 3 reason)
   list(GET entry 4 found)
   set(status 4)
-  if(reason MATCHES "^(malformed_sheet|path_escape)$")
+  if(reason MATCHES "^(malformed_sheet|path_escape|invalid_profile)$")
     set(status 2)
   endif()
   set(label "earlier ${file} ${to}")
@@ -537,6 +551,9 @@ foreach(entry IN ITEMS
   file(WRITE "${base}/project/proof.kicad_sch" "${text}")
   file(REMOVE_RECURSE "${base}/earlier")
   file(COPY "${base}/project/" DESTINATION "${base}/earlier")
+  if(file STREQUAL "copperline-toolchain.json")
+    file(WRITE "${base}/earlier/${file}" "{}")
+  endif()
   edit("${base}/earlier/${file}" "${from}" "${to}")
   refused("${label}" "${status}" "${reason}" ${pair})
   object("${label}" "earlier/${file}")

@@ -143,7 +143,8 @@ typedef struct {
 
 /* The scan of the sheets does not say which one it refuses. It notes the format of
  * each sheet that it read, so this is the first one without a format, or the one
- * before it. */
+ * before it. The scan notes the format of the root sheet before it reads the rest,
+ * so if each sheet has a format, it is the root sheet. */
 static void refuse_sheet(CpProofRun *r)
 {
     static const SheetError errors[] = {
@@ -163,7 +164,8 @@ static void refuse_sheet(CpProofRun *r)
             || strstr(r->error.message, errors[i].part) == NULL) {
             continue;
         }
-        const size_t sheet = errors[i].read && done > 0U ? done - 1U : done;
+        const bool before = (bool)(errors[i].read || done == context->sheet_count);
+        const size_t sheet = before && done > 0U ? done - 1U : done;
         if (sheet < (size_t)CP_MAX_SHEETS) {
             (void)cp_copy(r->refused, sizeof r->refused, context->sheets[sheet].file);
         }
@@ -556,12 +558,13 @@ static bool check(CpProofRun *r, CpProofSide *side, size_t run)
                                  &side->reports[run], &r->drc, &r->error));
 }
 
-/* An error of the board that KiCad saved is not an error of the board of the user. */
+/* An error of the board that KiCad saved is not an error of the board of the user.
+ * An error of the computer, such as too little memory, stays as it is. */
 static bool saved_error(CpProofRun *r)
 {
     CpError *error = &r->error;
     char message[CP_ERROR_CAP];
-    if (error->status == CP_STATUS_INTERNAL) {
+    if (error->status == CP_STATUS_INTERNAL || error->status == CP_STATUS_ENV) {
         return false;
     }
     if (!cp_copy(message, sizeof message, "Copperline cannot use the board that KiCad saved. ")
@@ -725,6 +728,14 @@ static bool about_project(const CpError *error)
                   && strstr(error->message, ".kicad_pro") != NULL);
 }
 
+/* The file with the recorded KiCad version causes these errors. */
+static bool about_toolchain(const CpError *error)
+{
+    return (bool)(cp_text_is(error->reason, "invalid_profile")
+                  || strstr(error->message, "oolchain profile") != NULL
+                  || strstr(error->message, "copperline-toolchain.json") != NULL);
+}
+
 /* The path of the refused file in the project of its board. Two boards can have a
  * project file with the same name. Without such a file, it is the board. */
 static void name_file(CpProofRun *r, const char *board)
@@ -732,10 +743,12 @@ static void name_file(CpProofRun *r, const char *board)
     const CpProofSide *side = &r->sides[r->side];
     char name[CP_SHEET_FILE_CAP];
     size_t end = 0U;
-    if (!cp_copy(name, sizeof name,
-                 r->refused[0] != '\0' ? r->refused : side->files.refused)
-        || (name[0] == '\0' && about_project(&r->error)
-            && !type_name(side, ".kicad_pro", name))) {
+    const bool known = cp_copy(name, sizeof name,
+        r->refused[0] != '\0' ? r->refused : side->files.refused);
+    if (known && name[0] == '\0' && about_toolchain(&r->error)) {
+        (void)cp_copy(name, sizeof name, "copperline-toolchain.json");
+    } else if (!known || (name[0] == '\0' && about_project(&r->error)
+                          && !type_name(side, ".kicad_pro", name))) {
         name[0] = '\0';
     }
     if (!cp_copy(r->refused, sizeof r->refused, board) || name[0] == '\0') {
@@ -757,13 +770,26 @@ static void name_format(CpProofRun *r)
     }
 }
 
-/* A stopped step has the error of its file or of KiCad, or none. */
+/* A stopped step has the error of its file or of KiCad, or none. No file caused
+ * the stop, so the error is about the board of the request, without a place. */
+static void set_stopped(CpProofRun *r)
+{
+    CpBoardInfo *info = &r->heading.info;
+    cp_error_set(&r->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
+        "The proof was stopped before it was complete.", "Run the command again.");
+    r->side = 0U;
+    r->refused[0] = '\0';
+    r->sides[0].files.refused[0] = '\0';
+    info->line = 0U;
+    info->column = 0U;
+    info->unknown.total = 0U;
+    info->skipped.total = 0U;
+}
+
 static void name_error(CpProofRun *r, const CpProofRequest *request)
 {
-    const char *board = r->side == 0U ? request->board : request->baseline;
     if (cp_platform_interrupted() && r->error.status != CP_STATUS_INTERNAL) {
-        cp_error_set(&r->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
-            "The proof was stopped before it was complete.", "Run the command again.");
+        set_stopped(r);
     } else if (r->error.status == CP_STATUS_OK) {
         /* A step without an error must not look like a proof. */
         (void)internal_error(r);
@@ -772,7 +798,7 @@ static void name_error(CpProofRun *r, const CpProofRequest *request)
         (void)cp_append(r->error.recovery, sizeof r->error.recovery,
             " Also remove the directory copperline-check-* in the directory for temporary files.");
     }
-    name_file(r, board);
+    name_file(r, r->side == 0U ? request->board : request->baseline);
     name_format(r);
     r->heading.error = r->error;
     r->heading.refusal.file = r->refused;
