@@ -65,6 +65,8 @@ static const CpRefusalRule board_rules[] = {
      "a copy with its name"},
     {"verify_failed", NULL, "write", CP_REFUSAL_OUTPUT, "a copy that is different",
      "a copy with equal bytes"},
+    {"cleanup_failed", "directory handle", "write", CP_REFUSAL_OUTPUT,
+     "a directory that did not close", "a directory that closes without an error"},
     {"cleanup_failed", NULL, "write", CP_REFUSAL_OUTPUT, "a temporary directory that stays",
      "no temporary directory"},
     /* The machine and the engine. */

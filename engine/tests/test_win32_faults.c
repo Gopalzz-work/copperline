@@ -1759,6 +1759,66 @@ static int check_short_reader(const CpDirRef *left, const char *root)
     return failures;
 }
 
+/* Open a directory as a program that does not permit another program to write. */
+static HANDLE hold_directory(const char *path)
+{
+    return CreateFileA(path, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+typedef enum { OPEN_PATH, OPEN_AT, MATCH_OWNED, OPEN_WAYS } OpenWay;
+
+static bool open_way(OpenWay way, const CpDirRef *left, const char *path,
+                     const CpDirIdentity *owned)
+{
+    CpDirRef dir;
+    cp_platform_dir_init(&dir);
+    if (way == MATCH_OWNED) {
+        return cp_platform_dir_matches_at(left, "dir", owned);
+    }
+    const bool opened = way == OPEN_PATH
+        ? cp_platform_dir_open(&dir, path)
+        : cp_platform_dir_open_at(left, "dir", &dir);
+    return (bool)(cp_platform_dir_close(&dir) && opened);
+}
+
+/* Such a program stops the use of a directory only for a time. If it keeps the
+ * directory, the command ends with a refusal and does not wait without a limit. */
+static int check_held_directory(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows held directory";
+    char path[CP_PATH_CAP];
+    CpDirIdentity owned = {0U, 0U};
+    int failures = 0;
+    if (!cp_path_join(path, root, "left/dir")
+        || !cp_platform_dir_identity(path, &owned)) {
+        return fail_text(label, "setup");
+    }
+    for (int way = 0; way < (int)OPEN_WAYS; ++way) {
+        HANDLE holder = hold_directory(path);
+        if (holder == INVALID_HANDLE_VALUE) {
+            return fail_text(label, "holder");
+        }
+        HANDLE thread = CreateThread(NULL, 0U, close_later, holder, 0U, NULL);
+        if (!open_way((OpenWay)way, left, path, &owned)) {
+            failures += fail_text(label, "a short holder");
+        }
+        if (thread == NULL || WaitForSingleObject(thread, 5000U) != WAIT_OBJECT_0
+            || CloseHandle(thread) == 0) {
+            return failures + fail_text(label, "thread");
+        }
+        holder = hold_directory(path);
+        const ULONGLONG start = GetTickCount64();
+        if (holder == INVALID_HANDLE_VALUE
+            || open_way((OpenWay)way, left, path, &owned)
+            || GetTickCount64() - start > 6000ULL || CloseHandle(holder) == 0) {
+            failures += fail_text(label, "a holder that stays");
+        }
+    }
+    return failures;
+}
+
 /* The current directory of a process can be the project, as in a terminal. */
 static int check_current_directory(const CpDirRef *left, const char *root)
 {
@@ -1814,6 +1874,7 @@ static int run_transaction_files_test(void)
         failures = check_list_and_lock(&left);
         failures += check_current_directory(&left, root);
         failures += check_short_reader(&left, root);
+        failures += check_held_directory(&left, root);
         failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {

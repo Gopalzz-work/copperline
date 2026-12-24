@@ -1671,6 +1671,21 @@ static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
 static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
 static const NTSTATUS WinStatusAccessDenied = (NTSTATUS)0xC0000022L;
 
+/* A program that only reads a file or a directory can stop its rename or its
+ * use for a short time, for example a virus scanner, 'cmake' or 'copperline tx'. */
+enum { WIN_SHARE_RETRIES = 20, WIN_SHARE_WAIT_MS = 50 };
+
+/* Wait before the next try. After the last try the result is false. */
+static bool win_wait_for_share(unsigned *tries)
+{
+    if (*tries >= (unsigned)WIN_SHARE_RETRIES) {
+        return false;
+    }
+    (*tries)++;
+    cp_platform_sleep_ms(WIN_SHARE_WAIT_MS);
+    return true;
+}
+
 static bool win_name_ok(const char *name)
 {
     if (name == NULL || name[0] == '\0' || !cp_printable(name)
@@ -1791,6 +1806,16 @@ bool cp_platform_dir_close(CpDirRef *dir)
     return (bool)(CloseHandle(handle) != 0);
 }
 
+static HANDLE win_open_directory_path(const char *win)
+{
+    return CreateFileA(win,
+        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
+}
+
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
 {
     if (dir == NULL || !cp_printable(path)) {
@@ -1799,12 +1824,13 @@ bool cp_platform_dir_open(CpDirRef *dir, const char *path)
     cp_platform_dir_init(dir);
     char win[CP_PATH_CAP];
     to_win_path(win, path);
-    HANDLE handle = CreateFileA(win,
-        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        NULL);
+    unsigned tries = 0U;
+    HANDLE handle = win_open_directory_path(win);
+    while (handle == INVALID_HANDLE_VALUE
+           && GetLastError() == ERROR_SHARING_VIOLATION
+           && win_wait_for_share(&tries)) {
+        handle = win_open_directory_path(win);
+    }
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -1830,6 +1856,18 @@ static NTSTATUS win_open_directory(HANDLE parent, const wchar_t *name,
             | FILE_SYNCHRONOUS_IO_NONALERT, handle);
 }
 
+static NTSTATUS win_open_directory_or_current(HANDLE parent,
+                                              const wchar_t *name,
+                                              HANDLE *handle)
+{
+    NTSTATUS status = win_open_directory(parent, name, DELETE, handle);
+    if (status == WinStatusSharingViolation) {
+        /* The current directory of a process refuses only its removal. */
+        status = win_open_directory(parent, name, 0U, handle);
+    }
+    return status;
+}
+
 bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
                              CpDirRef *child)
 {
@@ -1840,10 +1878,10 @@ bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
     }
     cp_platform_dir_init(child);
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_open_directory(parent->handle, wname, DELETE, &handle);
-    if (status == WinStatusSharingViolation) {
-        /* The current directory of a process refuses only its removal. */
-        status = win_open_directory(parent->handle, wname, 0U, &handle);
+    unsigned tries = 0U;
+    NTSTATUS status = win_open_directory_or_current(parent->handle, wname, &handle);
+    while (status == WinStatusSharingViolation && win_wait_for_share(&tries)) {
+        status = win_open_directory_or_current(parent->handle, wname, &handle);
     }
     if (!NT_SUCCESS(status)) {
         return false;
@@ -2233,14 +2271,11 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
     }
     *out = INVALID_HANDLE_VALUE;
     HANDLE handle = INVALID_HANDLE_VALUE;
-    NTSTATUS status = win_relative_open_ex(parent, name,
-        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
-            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
-            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-        FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
-            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    unsigned tries = 0U;
+    NTSTATUS status = win_open_directory(parent, name, DELETE, &handle);
+    while (status == WinStatusSharingViolation && win_wait_for_share(&tries)) {
+        status = win_open_directory(parent, name, DELETE, &handle);
+    }
     if (!NT_SUCCESS(status)) {
         return false;
     }
@@ -2303,10 +2338,6 @@ CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
     return CP_DIR_OK;
 }
 
-/* A program that only reads a file of a directory stops its rename for a short
- * time, for example a virus scanner or 'copperline tx'. */
-enum { WIN_RENAME_RETRIES = 20, WIN_RENAME_WAIT_MS = 50 };
-
 static NTSTATUS win_rename_once(HANDLE source, void *block, ULONG size)
 {
     IO_STATUS_BLOCK iosb = {0};
@@ -2353,10 +2384,9 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
         block_size = (ULONG)sizeof(FILE_RENAME_INFO);
     }
     NTSTATUS status = win_rename_once(source, &buffer, block_size);
-    for (unsigned i = 0U; i < (unsigned)WIN_RENAME_RETRIES
-         && (status == WinStatusSharingViolation
-             || status == WinStatusAccessDenied); ++i) {
-        cp_platform_sleep_ms(WIN_RENAME_WAIT_MS);
+    unsigned tries = 0U;
+    while ((status == WinStatusSharingViolation || status == WinStatusAccessDenied)
+           && win_wait_for_share(&tries)) {
         status = win_rename_once(source, &buffer, block_size);
     }
     return NT_SUCCESS(status);

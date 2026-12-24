@@ -344,7 +344,12 @@ bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
     bool removed = cp_platform_remove_owned_at(&dest.parent, dest.stage_name,
         dest.stage_path, &dest.stage, &dest.owned);
     bool closed = close_handles(&dest);
-    if (!removed || !closed) {
+    if (removed && !closed) {
+        return fail_io(error, "cleanup_failed", written
+            ? "The copy is complete, but a directory handle cannot be closed."
+            : "The copy failed, and a directory handle cannot be closed.");
+    }
+    if (!removed) {
         char message[CP_ERROR_CAP];
         name_in_message(message, written ? "The copy is complete, but its staging directory"
                                          : "The copy failed, and its staging directory",
