@@ -159,6 +159,28 @@ typedef struct {
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
+/* Names of nets, in drawings_join.c. */
+
+enum { CP_RV_MAX_DRIVERS = CP_RV_MAX_ITEMS + CP_RV_MAX_PINS };
+
+/* A label, a port, a global label, or the pin of a power symbol, which has the
+ * kind of a symbol and no UUID. The names with one group are on one net of this
+ * sheet: lines connect them, or they have the same text. */
+typedef struct {
+    CpRvKind kind;
+    const char *uuid;
+    const char *name;
+    int64_t x;
+    int64_t y;
+    size_t group;
+} CpRvDriver;
+
+/* Follow the wires, or the buses, of the sheet as KiCad 10 connects them. line
+ * is CP_RV_WIRE or CP_RV_BUS. The result is the number of names. The map must
+ * stay until the last cp_rv_driver, and index is below the number. */
+size_t cp_rv_follow(const CpRvMap *map, CpRvKind line);
+CpRvDriver cp_rv_driver(size_t index);
+
 /* Shapes, in drawings_shape.c. */
 
 /* How a text is drawn. horizontal is -1 when the text starts at its place, 0

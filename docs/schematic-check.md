@@ -144,6 +144,11 @@ Each other difference of a part, field, fitted state, sheet or file blocks. In a
 
 `findings` sorts each finding into `new`, `fixed`, `unchanged` or `excluded`. The identity is the rule, the severity, the sheet path and the items with their UUIDs and positions. It is never the number of findings or the text, because KiCad translates the text. A new finding blocks, also if another one disappeared. A new exclusion and a new ignored rule also block.
 
+KiCad takes some items of a finding at random. Copperline makes these findings depend on the files only:
+
+- **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding.
+- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
+
 #### Settings of the rules check
 
 The project file has settings that can hide a finding, and the report of KiCad does not show them: the severities of the rules, the map of the pin conflicts and the connection grid. Copperline reads them from the project file. Each setting that is not the default of KiCad 10 is in the expectation, for example `rule_severities.pin_not_driven` or `pin_map.output.output`. A difference gives `rule_setting_changed`, and it blocks. The expectation of a plan has the defaults. A form that Copperline does not know gives `rule_settings_malformed`.
@@ -200,7 +205,8 @@ If SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the command while KiCad runs, Copperl
 These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 
 - KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
-- KiCad gives a random UUID to each object without one, at each read. Then a finding can name another pin of the same part. The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
+- KiCad gives a random UUID to each object without one, at each read. The position then identifies the item of a finding, except for [a symbol off the grid](#findings-of-kicad). The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
+- The order of the findings in the report of KiCad is not the same in each run. The order in an expectation and thus its digest can also change. The comparison does not use the order.
 - KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
 - KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
 - There is no limit for the number of findings of one rule. A test had 4,000.
@@ -225,6 +231,8 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | --- | --- |
 | `unit_kicad_readers` | The readers of the netlist and the rules report, with a change of each part of a report, and the settings of the rules check |
 | `unit_snapshot_compare` | Each kind of difference, and a new annotation without one |
+| `unit_sheet_rules` | Each choice that KiCad can make for the pins of a symbol and for the names of a net gives the same findings |
+| `installed_findings_real_kicad` | KiCad 10.0.9: the same preview in each run, and a new finding for another unit off the grid and for another name on a net |
 | `unit_expectation` | The file, its digest and its limits |
 | `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |
 | `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ by a symbol, a sheet or a rule area, a directory for temporary files in the project, and a signal |

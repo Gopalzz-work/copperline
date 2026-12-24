@@ -439,7 +439,8 @@ refused("two sources" 2 usage generate expectation "${base}/plan.json"
 # The document has each reason that these commands can give.
 file(READ "${SOURCE_DIR}/docs/schematic-check.md" document)
 set(reasons "")
-foreach(name IN ITEMS check check_side check_files check_cli check_verdict
+foreach(name IN ITEMS check check_side check_rules check_files check_cli
+    check_verdict
     kicad_run erc_report netlist_read expectation)
   file(READ "${SOURCE_DIR}/engine/src/${name}.c" text)
   string(REPLACE ";" " " text "${text}")
