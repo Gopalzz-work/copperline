@@ -345,12 +345,12 @@
    }
   },
   "total": {
-   "lines_count": 120294,
-   "lines_covered": 112582,
-   "lines_percent": 93.59,
-   "branches_count": 72846,
-   "branches_covered": 60800,
-   "branches_percent": 83.46
+   "lines_count": 120450,
+   "lines_covered": 112742,
+   "lines_percent": 93.6,
+   "branches_count": 72942,
+   "branches_covered": 60887,
+   "branches_percent": 83.47
   },
   "files": {
    "engine/src/main.c": {
@@ -2562,12 +2562,12 @@
     "branches_percent": 75.96
    },
    "engine/src/upgrade_newer.c": {
-    "lines_count": 300,
-    "lines_covered": 285,
-    "lines_percent": 95.0,
-    "branches_count": 200,
-    "branches_covered": 160,
-    "branches_percent": 80.0
+    "lines_count": 456,
+    "lines_covered": 445,
+    "lines_percent": 97.59,
+    "branches_count": 296,
+    "branches_covered": 247,
+    "branches_percent": 83.45
    },
    "engine/src/decision_record.c": {
     "lines_count": 375,
@@ -4066,8 +4066,8 @@
     "branch_percent": 71.0
    },
    "engine/src/upgrade_newer.c": {
-    "line_percent": 90,
-    "branch_percent": 70
+    "line_percent": 95,
+    "branch_percent": 81
    },
    "engine/src/decision_record.c": {
     "line_percent": 94.0,
