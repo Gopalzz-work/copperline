@@ -6,6 +6,7 @@
 enum {
     CHUNK_BYTES = 4096,
     COPY_NAME_MAX = 110,  /* The documented limit for the name of the copy. */
+    COPY_PATH_MAX = 1022, /* The same for its path, as given and without links. */
     STAGE_STEM_MAX = 40   /* The longest name that the staging directory keeps. */
 };
 
@@ -34,7 +35,7 @@ static bool fail_input(CpError *error, const char *reason, const char *message)
 static bool fail_io(CpError *error, const char *reason, const char *message)
 {
     cp_error_set(error, CP_STATUS_INTERNAL, "io_error", reason, message,
-        "Check the permissions, the free space and the length of the path, then retry with a new file name.");
+        "Check the permissions, the free space and the length of the path, then retry with a new file name or a shorter directory.");
     return false;
 }
 
@@ -52,8 +53,21 @@ static bool split_path(const char *path, Destination *dest)
     cp_text_add(&text, has_parent ? "" : "./");
     cp_text_add(&text, path);
     return (bool)(!text.failed && cp_path_split_parent(parent, dest->base, full)
-                  && cp_platform_canonical(dest->parent_path, parent)
-                  && cp_path_join(dest->dest, dest->parent_path, dest->base));
+                  && cp_platform_canonical(dest->parent_path, parent));
+}
+
+/* A link can make the path longer or shorter, so the result must not depend on
+ * the path that the caller gave. */
+static bool join_dest(Destination *dest)
+{
+    return (bool)(cp_path_join(dest->dest, dest->parent_path, dest->base)
+                  && strlen(dest->dest) <= (size_t)COPY_PATH_MAX);
+}
+
+static bool fail_limit(CpError *error)
+{
+    return fail_input(error, "limit_exceeded",
+        "The path of the copy is longer than the documented limit.");
 }
 
 /* The staging directory has the name of the copy, or for a long name its hash.
@@ -86,13 +100,16 @@ static bool prepare(const char *path, Destination *dest, CpError *error)
     char staged[CP_PATH_CAP];
     cp_platform_dir_init(&dest->parent);
     cp_platform_dir_init(&dest->stage);
+    if (strlen(path) > (size_t)COPY_PATH_MAX) {
+        return fail_limit(error);
+    }
     if (!split_path(path, dest)) {
         return fail_input(error, "invalid_destination",
             "The copy must name a new file in an existing directory.");
     }
-    if (!name_stage(dest) || !cp_path_join(staged, dest->stage_path, staged_name)) {
-        return fail_input(error, "limit_exceeded",
-            "The path of the copy is longer than the documented limit.");
+    if (!join_dest(dest) || !name_stage(dest)
+        || !cp_path_join(staged, dest->stage_path, staged_name)) {
+        return fail_limit(error);
     }
     if (cp_platform_entry_kind(dest->dest) != CP_ENTRY_NONE) {
         return fail_input(error, "destination_exists",
@@ -112,29 +129,34 @@ static bool close_handles(Destination *dest)
     return (bool)(stage_closed && parent_closed);
 }
 
-/* A stopped command can leave the directory. The error names it, because the
+/* Each error about a staging directory that stays names it, because the
  * directory of a long name does not have that name. */
-static bool fail_stage_exists(const char *stage_name, CpError *error)
+static void name_in_message(char message[CP_ERROR_CAP], const char *before,
+                            const Destination *dest, const char *after)
 {
-    char message[CP_ERROR_CAP];
     CpText text;
-    cp_text_init(&text, message, sizeof message);
-    cp_text_add(&text, "The staging directory '");
-    cp_text_add(&text, stage_name);
-    cp_text_add(&text, "' of the copy already exists. Remove it after checking ownership.");
-    return fail_input(error, "staging_exists", message);
+    cp_text_init(&text, message, CP_ERROR_CAP);
+    cp_text_add(&text, before);
+    cp_text_add(&text, " '");
+    cp_text_add(&text, dest->stage_name);
+    cp_text_add(&text, "' ");
+    cp_text_add(&text, after);
 }
 
 static bool create_stage(Destination *dest, CpError *error)
 {
+    char message[CP_ERROR_CAP];
     CpDirResult made = cp_platform_stage_create(&dest->parent, dest->stage_name,
         dest->stage_path, &dest->stage, &dest->owned);
     if (made == CP_DIR_EXISTS) {
-        return fail_stage_exists(dest->stage_name, error);
+        name_in_message(message, "The staging directory", dest,
+            "of the copy already exists. Remove it after checking ownership.");
+        return fail_input(error, "staging_exists", message);
     }
     if (made == CP_DIR_UNCERTAIN) {
-        return fail_io(error, "cleanup_failed",
-            "The staging directory was created, but its identity is not known. Inspect it and remove it.");
+        name_in_message(message, "The staging directory", dest,
+            "was created, but its identity is not known. Inspect it and remove it.");
+        return fail_io(error, "cleanup_failed", message);
     }
     if (made != CP_DIR_OK) {
         return fail_io(error, "write_failed", "The staging directory cannot be created.");
@@ -323,9 +345,11 @@ bool cp_board_copy_write_batch(const CpBoardCopyRequest *request,
         dest.stage_path, &dest.stage, &dest.owned);
     bool closed = close_handles(&dest);
     if (!removed || !closed) {
-        return fail_io(error, "cleanup_failed", written
-            ? "The copy is complete, but its staging directory cannot be removed. Inspect it and remove it."
-            : "The copy failed, and its staging directory cannot be removed. Inspect it and remove it.");
+        char message[CP_ERROR_CAP];
+        name_in_message(message, written ? "The copy is complete, but its staging directory"
+                                         : "The copy failed, and its staging directory",
+            &dest, "cannot be removed. Inspect it and remove it.");
+        return fail_io(error, "cleanup_failed", message);
     }
     return written ? cp_copy(out_path, CP_PATH_CAP, dest.dest) : false;
 }
