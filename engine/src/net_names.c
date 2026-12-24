@@ -29,6 +29,8 @@ static int order_driver(const void *context, size_t left, size_t right) // NOLIN
     order = order != 0 ? order : by_number(a.x, b.x);
     order = order != 0 ? order : by_number(a.y, b.y);
     order = order != 0 ? order : by_number((int64_t)a.kind, (int64_t)b.kind);
+    order = order != 0 ? order : by_number((int64_t)a.own_name,
+                                           (int64_t)b.own_name);
     return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
 }
 
@@ -37,16 +39,20 @@ static CpRvDriver driver_at(const Names *n, size_t at)
     return cp_rv_driver(n->w->order[at]);
 }
 
-/* KiCad prefers a global label, a power symbol, a label and a port, in this
- * order. */
-static unsigned rank(CpRvKind kind)
+/* KiCad prefers a global label, a power symbol, a hidden power input of a part,
+ * a label and a port, in this order. */
+static unsigned rank(const CpRvDriver *driver)
 {
-    static const CpRvKind kinds[] = {CP_RV_GLOBAL, CP_RV_SYMBOL, CP_RV_LABEL};
-    unsigned at = 0U;
-    while (at < 3U && kinds[at] != kind) {
-        at++;
+    switch (driver->kind) {
+    case CP_RV_GLOBAL:
+        return 0U;
+    case CP_RV_SYMBOL:
+        return driver->own_name ? 2U : 1U;
+    case CP_RV_LABEL:
+        return 3U;
+    default:
+        return 4U;
     }
-    return at;
 }
 
 /* Lists */
@@ -66,8 +72,7 @@ static int order_place(const void *context, size_t left, size_t right)
     const CpRvDriver b = driver_at(n, right);
     int order = by_number(a.x, b.x);
     order = order != 0 ? order : by_number(a.y, b.y);
-    order = order != 0 ? order : by_number((int64_t)rank(a.kind),
-                                           (int64_t)rank(b.kind));
+    order = order != 0 ? order : by_number((int64_t)rank(&a), (int64_t)rank(&b));
     return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
 }
 
@@ -146,8 +151,9 @@ static size_t next_near(const Names *n, const CpSnapItem *item, size_t start)
     return at;
 }
 
-/* A pin of a power symbol and a label without a UUID are known by their
- * position only. The first of the objects at one position is sufficient. */
+/* A pin and a label without a UUID are known by their position only. The first of
+ * the objects at one position is sufficient: KiCad would take it as the first
+ * name of the net. */
 static size_t find_place(const Names *n, const CpSnapItem *item)
 {
     const CpNetNames *w = n->w;
@@ -157,7 +163,7 @@ static size_t find_place(const Names *n, const CpSnapItem *item)
          at = next_near(n, item, at)) {
         const size_t place = w->by_place[at];
         const CpRvDriver driver = driver_at(n, place);
-        const unsigned own = rank(driver.kind);
+        const unsigned own = rank(&driver);
         if (found == w->count || own < best || (own == best && place < found)) {
             found = place;
             best = own;
@@ -198,7 +204,8 @@ static bool is_here(const CpSnapshot *s, const CpSnapFinding *finding,
 }
 
 /* False when KiCad has only one finding for the net: it has two names, and each
- * one is there one time. */
+ * one is there one time. The other name is necessary only for an excluded pair.
+ * It is the first name when the two objects are at one position. */
 static bool read_pair(const Names *n, const CpSnapFinding *finding,
                       CpNetPair *pair)
 {
@@ -213,18 +220,18 @@ static bool read_pair(const Names *n, const CpSnapFinding *finding,
     pair->first = w->names[first].first;
     pair->other = w->names[other].first;
     pair->excluded = finding->excluded;
-    return (bool)(pair->first != pair->other
+    return (bool)((pair->first != pair->other || !pair->excluded)
                   && w->names[first].end - w->names[first].start > 2U);
 }
 
 /* Findings */
 
-static void add_text(CpText *text, CpRvKind kind, const char *name)
+static void add_text(CpText *text, const CpRvDriver *driver)
 {
     static const char *const words[] = {"Global Label '", "Power symbol '",
-                                        "Label '", "Hierarchical Label '"};
-    cp_text_add(text, words[rank(kind)]);
-    cp_text_add(text, name);
+        "Hidden power pin '", "Label '", "Hierarchical Label '"};
+    cp_text_add(text, words[rank(driver)]);
+    cp_text_add(text, driver->name);
     cp_text_char(text, '\'');
 }
 
@@ -233,7 +240,7 @@ static void set_item(const Names *n, CpSnapItem *item, size_t at)
     const CpRvDriver driver = driver_at(n, at);
     CpText text;
     cp_text_init(&text, n->w->text, sizeof n->w->text);
-    add_text(&text, driver.kind, driver.name);
+    add_text(&text, &driver);
     item->uuid = cp_snap_store(n->s, driver.uuid);
     item->text = cp_snap_store(n->s, n->w->text);
     item->x = driver.x;

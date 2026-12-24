@@ -373,7 +373,9 @@ named_net("two names, many wires" 0 "1;2" 16384 "")
 named_net("three names, many wires" 2 "1;2;3" 16384 "")
 cp_json_assert_eq("${out}" "limit_exceeded" "many wires" error reason)
 string(JSON message GET "${out}" error message)
-cp_assert_match("${message}" "dual-follower.kicad_sch.*16384" "many wires")
+cp_assert_match("${message}"
+  "dual-follower.kicad_sch.*16384 connected objects, 16384 instances .*32768 pins"
+  "many wires")
 
 # Git can give the list the line ends of Windows. file(WRITE) on Windows adds a
 # second CR to such a text, so the end of the line is a parameter here.

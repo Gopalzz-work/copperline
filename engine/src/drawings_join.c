@@ -212,10 +212,8 @@ static void collect(const CpRvMap *map)
         const CpRvPin *pin = &map->pins[i];
         const size_t node = (size_t)CP_RV_MAX_ITEMS + i;
         add_place(PLACE_PIN, node, pin->x, pin->y);
-        /* A power flag is a power symbol too, but its pin is a power output
-         * and gives no name. */
-        if (map->items[pin->item].power && pin->power_input) {
-            add_name(SCOPE_SHEET, node, map->items[pin->item].value);
+        if (pin->names_net) {
+            add_name(SCOPE_SHEET, node, pin->net_name);
         }
     }
     cp_index_order(joins.order, joins.place_count, order_places, NULL);
@@ -310,7 +308,7 @@ static void join_places(void)
 
 /* Keep the names */
 
-/* The kind of the item of a name. A pin has the name of its power symbol. */
+/* The kind of the item of a name. A pin with a name has the kind of a symbol. */
 static CpRvKind kind_of(const Name *name)
 {
     return name->node < (size_t)CP_RV_MAX_ITEMS
@@ -419,7 +417,8 @@ CpRvDriver cp_rv_driver(size_t index)
     const CpRvDriver driver = {kind_of(name),
         cp_rv_word(joins.map, pin ? 0U : item->uuid),
         cp_rv_word(joins.map, name->text), pin ? own->x : item->x,
-        pin ? own->y : item->y, top_of(name->node)};
+        pin ? own->y : item->y, top_of(name->node),
+        (bool)(pin && !joins.map->items[own->item].power)};
     return driver;
 }
 

@@ -40,6 +40,9 @@ static void check(bool condition, const char *label, const char *detail)
 #define PIN(type, number) "(pin " type " line (at 0 0 0) (length 1.27)" \
     " (name \"~\" (effects (font (size 1 1)))) (number \"" number \
     "\" (effects (font (size 1 1)))))"
+#define HIDDEN(name, number, hide) "(pin power_in line (at 0 0 0) (length 1.27)" \
+    hide " (name \"" name "\" (effects (font (size 1 1)))) (number \"" number \
+    "\" (effects (font (size 1 1)))))"
 #define SYMBOL "c0000000-0000-4000-8000-000000000001"
 #define FIRST "f0000000-0000-4000-8000-000000000001"
 #define SECOND "f0000000-0000-4000-8000-000000000002"
@@ -343,32 +346,42 @@ typedef struct {
     int y;
 } Label;
 
+static bool is_pin(const Label *label)
+{
+    return (bool)(cp_text_is(label->kind, "power")
+                  || cp_text_is(label->kind, "part"));
+}
+
 /* A line from 0 0 to 50 0, a wire at y = 10, and the labels. The UUID of a
- * label has its place in the list. */
+ * label has its place in the list. The kind part is a part with the hidden power
+ * input H, and the kind power is a power symbol. */
 static void read_names(const char *line, const Label *labels, size_t count)
 {
     size_t used = 0U;
     int put = snprintf(sheet, sizeof sheet, "(kicad_sch (version 20260306) "
         "(lib_symbols (symbol \"power:P\" (power global) (symbol \"P_1_1\" "
-        PIN("power_in", "1") "))) (%s (pts (xy 0 0) (xy 50 0))) "
+        PIN("power_in", "1") ")) (symbol \"L:U\" (symbol \"U_1_1\" "
+        HIDDEN("H", "1", "(hide yes)") PIN("power_in", "2")
+        "))) (%s (pts (xy 0 0) (xy 50 0))) "
         "(wire (pts (xy 0 10) (xy 50 10)))", line);
     for (size_t i = 0U; i < count && put > 0; ++i) {
         const Label *l = &labels[i];
         used += (size_t)put;
-        put = cp_text_is(l->kind, "power")
+        put = is_pin(l)
             ? snprintf(&sheet[used], sizeof sheet - used,
-                "(symbol (lib_id \"power:P\") (at %d %d 0) (unit 1) (uuid \"P%zu\")"
+                "(symbol (lib_id \"%s\") (at %d %d 0) (unit 1) (uuid \"P%zu\")"
                 " (property \"Reference\" \"#PWR1\" (at 0 0 0))"
                 " (property \"Value\" \"%s\" (at 0 0 0)))",
-                l->x, l->y, i, l->name)
+                cp_text_is(l->kind, "power") ? "power:P" : "L:U", l->x, l->y,
+                i, l->name)
             : snprintf(&sheet[used], sizeof sheet - used,
                 "(%s \"%s\" (at %d %d 0) (uuid \"L%zu\"))", l->kind, l->name,
                 l->x, l->y, i);
     }
     used += put > 0 ? (size_t)put : 0U;
     (void)snprintf(&sheet[used], sizeof sheet - used, ")");
-    check((bool)(cp_rv_map_read(&names.map, sheet, strlen(sheet))
-                 == CP_KLIB_OK), "map", line);
+    check((bool)(cp_rv_names_read(&names.map, sheet, strlen(sheet))
+                 == CP_KLIB_OK && names.map.name_count == count), "map", line);
 }
 
 static CpSnapFinding *add_finding(CpSnapshot *s, const char *rule)
@@ -386,10 +399,10 @@ static CpSnapFinding *add_finding(CpSnapshot *s, const char *rule)
 static void add_item(CpSnapshot *s, const Label *labels, size_t at)
 {
     char uuid[32];
-    const bool power = cp_text_is(labels[at].kind, "power");
     CpSnapItem *item = cp_snap_add_item(s);
     /* The UUID of a pin is not the UUID of its symbol. */
-    (void)snprintf(uuid, sizeof uuid, power ? "pin%zu" : "L%zu", at);
+    (void)snprintf(uuid, sizeof uuid, is_pin(&labels[at]) ? "pin%zu" : "L%zu",
+                   at);
     if (item != NULL) {
         item->uuid = cp_snap_store(s, uuid);
         item->text = cp_snap_store(s, "KiCad");
@@ -492,6 +505,20 @@ static const NameCase name_cases[] = {
      "Global Label 'Z'[L2]-Hierarchical Label 'C'[L1@10]; "
      "Global Label 'Z'[L2]-Label 'D'[L0@5]; "
      "Global Label 'Z'[L2]-Power symbol 'P'[@50]; "},
+    /* KiCad connects the hidden power input of a part to a global net. */
+    {"hidden pin", "wire", {{"label", "C", 5, 0}, {"label", "A", 10, 0},
+        {"part", "U", 50, 0}}, 3U, 2U, "01",
+     "Hidden power pin 'H'[]-Label 'A'[L1@10]; "
+     "Hidden power pin 'H'[]-Label 'C'[L0@5]; "},
+    {"hidden pin as the other name", "wire", {{"global_label", "A", 5, 0},
+        {"label", "C", 10, 0}, {"part", "U", 50, 0}}, 3U, 0U, "12",
+     "Global Label 'A'[L0]-Label 'C'[L1@10]; "
+     "Global Label 'A'[L0]-Hidden power pin 'H'[@50]; "},
+    /* The report has only the place of the pins, and here both have one. */
+    {"two pins at one place", "wire", {{"part", "U", 50, 0},
+        {"power", "P", 50, 0}, {"label", "A", 5, 0}}, 3U, 1U, "02",
+     "Power symbol 'P'[]-Label 'A'[L2@5]; "
+     "Power symbol 'P'[]-Hidden power pin 'H'[@50]; "},
     /* Both objects of a name, also as the first name of the net. */
     {"repeated names", "wire", {{"label", "B", 5, 0}, {"label", "A", 10, 0},
         {"label", "B", 15, 0}, {"label", "A", 20, 0}}, 4U, 1U, "02",
@@ -787,6 +814,36 @@ static void test_names_definition(void)
           "long number");
 }
 
+/* The number of a pin is too long for the reader of a library. The names can be
+ * read without the pins of the symbol, but not if one of them names a net. */
+static void test_names_refused(void)
+{
+    static const struct {
+        const char *pin;
+        const char *power;
+        bool good;
+    } cases[] = {{PIN("power_in", "EXPOSED_THERMAL_PAD"), "", true},
+        {PIN("power_in", "EXPOSED_THERMAL_PAD"), "(power global)", false},
+        {PIN("passive", "EXPOSED_THERMAL_PAD") HIDDEN("hide", "2", ""), "",
+         true},
+        {HIDDEN("V", "EXPOSED_THERMAL_PAD", "(hide yes)"), "", false},
+        {PIN("passive", "EXPOSED_THERMAL_PAD") HIDDEN("V", "2", " hide"), "",
+         false},
+        {"(pin passive line (at 0 0 0) (length 1) (hide yes) (name \"A\")"
+         " (number \"EXPOSED_THERMAL_PAD\"))", "", true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const int length = snprintf(sheet, sizeof sheet, "(kicad_sch"
+            " (lib_symbols (symbol \"U\" %s (symbol \"U_1_1\" %s)))"
+            " (label \"A\" (at 0 0 0) (uuid \"L0\")))", cases[i].power,
+            cases[i].pin);
+        const CpKlibStatus status = cp_rv_names_read(&names.map, sheet,
+                                                     (size_t)length);
+        check((bool)((status == CP_KLIB_OK) == cases[i].good
+                     && names.map.name_count == (cases[i].good ? 1U : 0U)),
+              "refused", cases[i].pin);
+    }
+}
+
 /* The reader of the names counts them, also after the limit of the objects, and
  * it does not read a drawing or the size of a text. */
 static void test_names_limit(void)
@@ -805,7 +862,10 @@ static void test_names_limit(void)
         {"(rectangle)", OBJECTS, 3U, CP_KLIB_LIMIT, CP_KLIB_OK},
         {"(wire (pts (xy 0 0) (xy 9 0)))", OBJECTS, 2U, CP_KLIB_LIMIT,
          CP_KLIB_LIMIT},
-        {"(junction (at 0 0))", OBJECTS, 3U, CP_KLIB_LIMIT, CP_KLIB_LIMIT}};
+        {"(junction (at 0 0))", OBJECTS, 3U, CP_KLIB_LIMIT, CP_KLIB_LIMIT},
+        {"(symbol (at 0 0)(instances (project \"p\" (path \"/a\" (unit 1))"
+         "(path \"/b\" (unit 1)))))", (OBJECTS / 2) + 1, 3U, CP_KLIB_LIMIT,
+         CP_KLIB_LIMIT}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         size_t used = (size_t)snprintf(sheet, sizeof sheet, "(kicad_sch");
         for (size_t k = 0U; k < cases[i].count; ++k) {
@@ -847,6 +907,7 @@ int main(void)
     test_finding_order();
     test_equal_findings();
     test_names_definition();
+    test_names_refused();
     test_names_limit();
     test_pin_texts();
     if (failures == 0) {

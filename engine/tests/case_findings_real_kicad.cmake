@@ -104,5 +104,42 @@ random_change("another unit" child.kicad_sch 1 1
 random_change("another name" names.kicad_sch 2 0
   "\t(global_label \"CY0\" " "\t(global_label \"ZY0\" (shape input) (at 129.54 101.6 0) (effects (font (size 1.27 1.27))) (uuid \"90000000-0000-4000-8000-000000000001\"))\n\t(global_label \"CY0\" ")
 
+# Each of eight sheets has a net with two labels, and a hidden power input of a part
+# is its third name. KiCad takes one of the two other names at random. A sheet of its
+# own makes that visible: on one sheet, KiCad changes its answer for a few nets only.
+file(REMOVE_RECURSE "${project}")
+file(READ "${FIXTURES}/hidden-power/sheet.kicad_sch" sheet)
+set(id "0000000-0000-4000-8000-00000000000")
+set(sheets "")
+foreach(at RANGE 1 8)
+  string(REPLACE "/b${id}1\"" "/@\"" text "${sheet}")
+  string(REPLACE "-8000-0000" "-8000-${at}000" text "${text}")
+  string(REPLACE "/a0000000-0000-4000-8000-${at}000" "/a0000000-0000-4000-8000-0000"
+    text "${text}")
+  string(REPLACE "/@\"" "/b${id}${at}\"" text "${text}")
+  string(REPLACE "Y\"" "Y${at}\"" text "${text}")
+  string(REPLACE "\"U1\"" "\"U${at}\"" text "${text}")
+  file(WRITE "${project}/sheet${at}.kicad_sch" "${text}")
+  math(EXPR x "${at} * 25")
+  string(APPEND sheets "(sheet (at ${x} 25) (size 20 10) (uuid \"b${id}${at}\") (property \"Sheetname\" \"S${at}\" (at ${x} 24 0)) (property \"Sheetfile\" \"sheet${at}.kicad_sch\" (at ${x} 36 0)) (instances (project \"hidden-power\" (path \"/a${id}1\" (page \"1${at}\")))))\n")
+endforeach()
+file(WRITE "${project}/hidden-power.kicad_sch" "(kicad_sch (version 20260306) (generator \"eeschema\") (generator_version \"10.0\") (uuid \"a${id}1\") (paper \"A4\") (lib_symbols)\n${sheets}(sheet_instances (path \"/\" (page \"1\"))))\n")
+file(WRITE "${project}/hidden-power.kicad_pro" "{\"meta\":{\"filename\":\"hidden-power.kicad_pro\",\"version\":3}}\n")
+foreach(run RANGE 1 4)
+  copperline("hidden power: accept" 0 generate expectation --project "${project}"
+    --output "${base}/power-${run}.json")
+  cp_assert_file_equal("${base}/power-${run}.json" "${base}/power-1.json"
+    "hidden power: ${run}")
+endforeach()
+file(READ "${base}/power-1.json" text)
+foreach(at RANGE 1 8)
+  foreach(name IN ITEMS "Label 'CY${at}'" "Hidden power pin 'VY${at}'")
+    string(FIND "${text}" "${name}" found)
+    if(found EQUAL -1)
+      cp_fail("hidden power: no finding for ${name}")
+    endif()
+  endforeach()
+endforeach()
+
 check_installation()
 message(STATUS "PASS installed_findings_real_kicad")

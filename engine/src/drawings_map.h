@@ -90,14 +90,16 @@ typedef struct {
     CpSchemBox box;
 } CpRvText;
 
-/* The connection point of a pin of a symbol. */
+/* The connection point of a pin of a symbol. names_net says that KiCad gives
+ * net_name to the net of the pin. */
 typedef struct {
     size_t item;
     CpRvWord number;
     int64_t x;
     int64_t y;
     bool hidden;
-    bool power_input;
+    bool names_net;
+    CpRvWord net_name;
 } CpRvPin;
 
 /* A symbol or a child sheet in one instance of this sheet. text is the
@@ -125,7 +127,8 @@ typedef struct {
     bool hidden;
     int64_t x;
     int64_t y;
-    bool power_input;
+    bool names_net;
+    CpRvWord own_name;
 } CpRvDefinitionPin;
 
 typedef struct {
@@ -153,7 +156,7 @@ typedef struct {
     char scratch[CP_RV_TEXT_CAP];
     char store[CP_RV_STORE_BYTES];
     size_t stored;
-    /* The labels, the ports and the pins of power symbols that cp_rv_names_read
+    /* The labels, the ports and the pins with names_net that cp_rv_names_read
      * found, also those after the limit. 0 when it did not read to the end. */
     size_t name_count;
 } CpRvMap;
@@ -163,7 +166,9 @@ CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
 /* The same for the names of the nets only. The map then has only the objects that
  * connect, and no texts, so a drawn object or a text cannot be an error. A
  * definition that the reader of a library refuses, for example for a long pin
- * number, has no pins here. */
+ * number, has no pins here. It is an error if one of its pins can name a net.
+ * KiCad connects a hidden power input of a part to a global net with the name of
+ * the pin, so only this map has the names of those pins. */
 CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
@@ -171,8 +176,9 @@ const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
 
 enum { CP_RV_MAX_DRIVERS = CP_RV_MAX_ITEMS + CP_RV_MAX_PINS };
 
-/* A label, a port, a global label, or the pin of a power symbol, which has the
- * kind of a symbol and no UUID. The names with one group are on one net of this
+/* A label, a port, a global label, or a pin with names_net, which has the kind
+ * of a symbol and no UUID. own_name says that it is not the pin of a power
+ * symbol but a hidden power input. The names with one group are on one net of this
  * sheet: lines connect them, or they have the same text. */
 typedef struct {
     CpRvKind kind;
@@ -181,6 +187,7 @@ typedef struct {
     int64_t x;
     int64_t y;
     size_t group;
+    bool own_name;
 } CpRvDriver;
 
 /* Follow the wires, or the buses, of the sheet as KiCad 10 connects them. line

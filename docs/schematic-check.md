@@ -147,11 +147,20 @@ Each other difference of a part, field, fitted state, sheet or file blocks. In a
 
 KiCad takes some items of a finding at random. Copperline makes the findings of two rules, and those of two pins with one number, depend on the files only:
 
-- **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol, and its text names only the symbol. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding. The text of a pin number has no limit here, for example `EXPOSED_THERMAL_PAD` or `[1-300]`.
+- **`endpoint_off_grid`:** KiCad reports a symbol that is off the grid at the first pin in its list. If the file does not have the pins of a symbol with their UUIDs, KiCad adds them in a random order. For the rules check only, Copperline adds these pins to its private copy in a fixed order, each with a fixed UUID. The identity of the finding is then the UUID and the position of the symbol, and its text names only the symbol, for example "Symbol U1". The report does not name the pin: open the sheet in KiCad to see which pins of the symbol are off the grid. Each unit of a part is a symbol of its own, so another unit off the grid is a new finding. The text of a pin number has no limit here, for example `EXPOSED_THERMAL_PAD` or `[1-300]`.
 - **Two pins with one number:** KiCad gives them to the UUIDs of the file at random. So a symbol with such pins is off the grid by its own UUID and position too. In each other finding, the position identifies such a pin, and its UUID does not count. If the symbol has no UUID, only its position counts.
-- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
+- **`multiple_net_names`:** KiCad reports a net at its first name and one other name, and it takes the other name at random. If the net has more than two names, or a name at two places, Copperline reads the names of the net from the sheet file. The names are those of labels, ports and power symbols. A hidden power input of another part also gives its name to the net, because KiCad connects it to a global net. The report then has one finding for each other name. Thus another name on the net is a new finding. A net that Copperline cannot follow keeps the finding of KiCad.
 
-  **The check stops if a sheet has such a finding and Copperline cannot read the names,** because the second name would stay random. The message names the sheet. The reason is `limit_exceeded` for a sheet with more than 16,384 objects that connect (symbols, sheets and their pins, wires, buses, bus entries, junctions, labels and directives) or 32,768 pins of symbols. It is `malformed_sheet` for an object that cannot be read. Texts and drawings do not count. If the full sheet has exactly two names (labels, ports and pins of power symbols), the check does not stop, because KiCad has no choice. Move a part of the sheet to a child sheet, or remove the second name of the net.
+  **The check stops if a sheet has such a finding and Copperline cannot read the names,** because the second name would stay random. The message names the sheet. The reason is `limit_exceeded` for a sheet with more than one of these numbers:
+
+  - 16,384 objects that connect: symbols, sheets and their pins, wires, buses, bus entries, junctions, labels and directives
+  - 16,384 instances of its symbols and child sheets. A symbol on a sheet file that the project uses three times has three instances
+  - 32,768 pins of symbols
+  - 2,048 symbol definitions, 65,536 pins in them, or 8 MiB of names
+
+  The reason is also `limit_exceeded` or `malformed_sheet` for an object that cannot be read, and for the definition of a power symbol, or of a part with a hidden power input, that cannot be read. An example is a pin number with more than 15 characters in such a definition. Texts and drawings do not count.
+
+  If a sheet with too many objects, instances or pins has exactly two names, the check does not stop, because KiCad has no choice. Each label, port, pin of a power symbol and hidden power input counts as one name. The alternate function of a pin does not count. Move a part of the sheet to a child sheet, or remove the second name of the net.
 
 If Copperline cannot read the pins of a symbol definition in a sheet, the check stops with `malformed_sheet`, because these findings would stay random. An example is a unit whose name does not end with the numbers of the unit and the body style. KiCad 10 reads such a sheet as empty and gives no error, so the check can also stop before that with `netlist_parts_differ`. More than 65,536 such pins give `limit_exceeded`.
 
@@ -242,7 +251,7 @@ These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
 | Fields | 32,768. In one sheet file: 262,144 |
 | Settings of the rules check that are not defaults | 512 |
 | Symbol definitions in one sheet file | 2,048 |
-| Objects that connect, and pins, in a sheet with a net of two or more names | [16,384 and 32,768](#findings-of-kicad) |
+| Objects that connect, their instances, and pins, in a sheet with a net of two or more names | [16,384, 16,384 and 32,768](#findings-of-kicad) |
 | Findings, and items in them | 8,192 and 16,384 |
 | Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
 | Memory of KiCad (Linux and Windows), one file that it writes (Linux) | 4,095 MiB and 256 MiB |

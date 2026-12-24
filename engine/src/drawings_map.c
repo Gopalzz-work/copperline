@@ -648,7 +648,7 @@ static CpKlibStatus place_pin(Mapper *m, const CpRvDefinitionPin *pin,
                               const CpRvItem *item)
 {
     CpRvMap *map = m->map;
-    map->name_count += item->power && pin->power_input ? 1U : 0U;
+    map->name_count += pin->names_net ? 1U : 0U;
     if (map->pin_count >= (size_t)CP_RV_MAX_PINS) {
         m->full = true;
         return m->names ? CP_KLIB_OK : CP_KLIB_LIMIT;
@@ -657,7 +657,8 @@ static CpKlibStatus place_pin(Mapper *m, const CpRvDefinitionPin *pin,
     int64_t y = -pin->y;
     cp_rv_turn(item->angle, item->mirror, &x, &y);
     const CpRvPin out = {map->item_count - 1U, pin->number, item->x + x,
-                         item->y + y, pin->hidden, pin->power_input};
+                         item->y + y, pin->hidden, pin->names_net,
+                         item->power ? item->value : pin->own_name};
     map->pins[map->pin_count] = out;
     map->pin_count++;
     return CP_KLIB_OK;
@@ -839,8 +840,11 @@ static CpKlibStatus take_symbol(Mapper *m)
 
 /* Definitions */
 
-static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
+/* A power flag is a power symbol too, but its pin is a power output and gives no
+ * name. */
+static CpKlibStatus keep_pins(Mapper *m, CpRvDefinition *definition)
 {
+    CpRvMap *map = m->map;
     definition->pin_start = map->definition_pin_count;
     for (size_t i = 0U; i < map->symbol.pin_count; ++i) {
         const CpKlibPin *pin = &map->symbol.pins[i];
@@ -849,11 +853,15 @@ static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
         }
         CpRvDefinitionPin *out =
             &map->definition_pins[map->definition_pin_count];
+        const bool own = (bool)(m->names && pin->hidden && !definition->power);
         const CpRvDefinitionPin copy = {0U, pin->unit, pin->style, pin->hidden,
-                                        pin->x, pin->y,
-                                        (bool)(pin->type == CP_PIN_POWER_IN)};
+            pin->x, pin->y, (bool)(pin->type == CP_PIN_POWER_IN
+                                   && (definition->power || own)), 0U};
         *out = copy;
         CpKlibStatus status = keep(map, pin->number, &out->number);
+        if (status == CP_KLIB_OK && own && out->names_net) {
+            status = keep(map, pin->name, &out->own_name);
+        }
         if (status != CP_KLIB_OK) {
             return status;
         }
@@ -861,6 +869,34 @@ static CpKlibStatus keep_pins(CpRvMap *map, CpRvDefinition *definition)
         definition->pin_count++;
     }
     return CP_KLIB_OK;
+}
+
+/* True for a definition that can have a hidden power input. An earlier format has
+ * the word hide in the pin, and a later one a group. */
+static bool hides_power(const char *text, size_t length)
+{
+    CpSexprReader r;
+    CpSexprToken token;
+    unsigned depth = 0U;
+    bool opened = false;
+    bool named = false;
+    bool good = cp_sexpr_reader_init(&r, text, length,
+                                     (size_t)CP_KLIB_MAX_TOKENS);
+    while (good && cp_walk_next(&r, &token) == CP_KLIB_OK && r.depth > 0U) {
+        const bool word = (bool)(token.kind == CP_SEXPR_TOKEN_ATOM);
+        if (named) {
+            depth = word && cp_sexpr_token_is(&r, &token, "power_in") ? r.depth
+                                                                      : 0U;
+        }
+        depth = r.depth < depth ? 0U : depth;
+        if (depth > 0U && word && cp_sexpr_token_is(&r, &token, "hide")
+            && r.depth - depth == (opened ? 1U : 0U)) {
+            return true;
+        }
+        named = (bool)(opened && word && cp_sexpr_token_is(&r, &token, "pin"));
+        opened = (bool)(token.kind == CP_SEXPR_TOKEN_OPEN);
+    }
+    return (bool)!good;
 }
 
 /* The reader is after the keyword of the definition. */
@@ -884,7 +920,9 @@ static CpKlibStatus take_definition(Mapper *m, size_t start)
         /* A power symbol without its pins would give no name. */
         definition->power = map->symbol.power;
         map->definition_count += m->names ? 1U : 0U;
-        return m->names && !definition->power ? CP_KLIB_OK : status;
+        return m->names && !definition->power
+                && !hides_power(&m->reader.text[start], m->reader.pos - start)
+            ? CP_KLIB_OK : status;
     }
     definition->power = map->symbol.power;
     definition->power_local = map->symbol.power_local;
@@ -894,7 +932,7 @@ static CpKlibStatus take_definition(Mapper *m, size_t start)
         definition->bodies[i] = map->part.bodies[i];
     }
     map->definition_count++;
-    return keep_pins(map, definition);
+    return keep_pins(m, definition);
 }
 
 static CpKlibStatus take_definitions(Mapper *m)

@@ -169,7 +169,9 @@ static bool refuse_sheet(CpCheck *c, const char *reason, const char *file, // NO
 }
 
 /* KiCad takes the second name of a net at random, so without the names the
- * finding would stay random. With two names on the sheet it has no choice. */
+ * finding would stay random. With two names on the sheet it has no choice. The
+ * reader counts the names also in a sheet that is over a limit for its objects,
+ * but not after a definition or a text that does not fit. */
 static bool read_names(CpCheck *c, const char *file, size_t length, bool *use)
 {
     CpRvMap *map = &c->names.map;
@@ -179,11 +181,13 @@ static bool read_names(CpCheck *c, const char *file, size_t length, bool *use)
     if (*use || (status == CP_KLIB_LIMIT && map->name_count == 2U)) {
         return true;
     }
-    return status == CP_KLIB_LIMIT
-        ? refuse_sheet(c, "limit_exceeded", file,
-              " has a net with two or more names, and more than 16384 connected objects or 32768 pins. KiCad takes the second name at random.")
-        : refuse_sheet(c, "malformed_sheet", file,
-              " has a net with two or more names, and its objects cannot be read.");
+    if (status == CP_KLIB_LIMIT) {
+        return refuse_sheet(c, "limit_exceeded", file, map->name_count > 0U
+            ? " has a net with two or more names, and more than 16384 connected objects, 16384 instances of its symbols and sheets, or 32768 pins. KiCad takes the second name at random."
+            : " has a net with two or more names, and a symbol definition with a power pin, or another object, is too large to read. KiCad takes the second name at random.");
+    }
+    return refuse_sheet(c, "malformed_sheet", file,
+        " has a net with two or more names, and its objects cannot be read.");
 }
 
 static bool settle_names(CpCheck *c, CpCheckSide *side)
