@@ -69,6 +69,24 @@ function(cp_await_pid_dead pid label)
   endif()
 endfunction()
 
+# The engine must stop the child soon after its limit. The clock of this case also
+# measures the load of the computer, so its limit below is wide. The child counts
+# its own steps of 10 ms. This number does not increase with the load. So it finds
+# an engine that stops the child 4 seconds too late.
+function(cp_child_stopped file limit_ms label)
+  set(steps 0)
+  if(EXISTS "${file}")
+    file(SIZE "${file}" size)
+    # Each step is a letter and a line end.
+    math(EXPR steps "${size} / 2")
+  endif()
+  file(REMOVE "${file}")
+  math(EXPR most "(${limit_ms} + 4000) / 10")
+  if(steps GREATER most)
+    message(FATAL_ERROR "${label}: the child made ${steps} steps of 10 ms with a limit of ${limit_ms} ms")
+  endif()
+endfunction()
+
 string(TIMESTAMP start "%s")
 cp_run("${base}/cwd" out err res
   "${CMAKE_COMMAND}" -E env
@@ -77,13 +95,15 @@ cp_run("${base}/cwd" out err res
   "KICAD_CLI=${base}/hang/bin/kicad-cli${EXE_SUFFIX}"
   "KICAD_SHARE=${base}/hang/share/kicad"
   "COPPERLINE_KICAD_TIMEOUT_MS=200"
+  "COPPERLINE_TEST_HANG_LOG=${base}/steps.txt"
   "${CLI}" inspect "${base}/project" --part R1)
 string(TIMESTAMP stop "%s")
 math(EXPR elapsed "${stop}-${start}")
 
 cp_expect_error("${res}" "${out}" "6" "timeout" "timeout" "timeout")
-# The child sleeps for 30 seconds. A slow computer needs some seconds to start the
-# programs, but it does not wait for the child.
+cp_child_stopped("${base}/steps.txt" 200 "timeout")
+# This wide limit shows only that the command does not wait for the end of the
+# child, which is after 30 seconds.
 if(elapsed GREATER 20)
   message(FATAL_ERROR "Timeout took ${elapsed} seconds; child was not bounded")
 endif()
@@ -111,12 +131,14 @@ foreach(desc_limit IN ITEMS 1 4 16)
     "KICAD_SHARE=${base}/hang-desc/share/kicad"
     "COPPERLINE_KICAD_TIMEOUT_MS=${desc_limit}000"
     "COPPERLINE_TEST_WORKER_PID=${desc_pid_file}"
+    "COPPERLINE_TEST_HANG_LOG=${base}/steps.txt"
     "${CLI}" inspect "${base}/project" --part R1)
   string(TIMESTAMP desc_stop "%s")
   math(EXPR desc_elapsed "${desc_stop}-${desc_start}")
   cp_expect_error("${res_desc}" "${out_desc}" "6" "timeout" "timeout"
     "descendant timeout")
-  # The child and its descendant sleep for 30 seconds.
+  cp_child_stopped("${base}/steps.txt" ${desc_limit}000 "descendant timeout")
+  # The child and its descendant end after 30 seconds.
   if(desc_elapsed GREATER 25)
     message(FATAL_ERROR "Descendant timeout took ${desc_elapsed} seconds")
   endif()

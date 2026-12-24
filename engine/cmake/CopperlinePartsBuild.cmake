@@ -330,7 +330,8 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
   # KiCad programs share one lock file in the temporary directory. Each case has
   # its own directory (test_helpers.cmake), so cases can run at the same time. A
   # case uses the places of two tests, so that KiCad has a processor. CTest starts
-  # it when two places are free, thus usually after the shorter tests.
+  # it when two places are free, thus usually after the shorter tests. In the hosted
+  # run 51683569045, the longest of these cases needed 34 of its 120 seconds.
   if(_cp_real)
     set_tests_properties(${_cp_name} PROPERTIES PROCESSORS 2)
   endif()

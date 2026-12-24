@@ -82,6 +82,9 @@ string(TIMESTAMP flood_stop "%s")
 math(EXPR flood_elapsed "${flood_stop}-${flood_start}")
 cp_expect_error("${res4}" "${out4}" "5" "external_tool_failure" "probe_failed"
   "continuous output budget")
+# This limit is wide, because the clock also measures the load of the computer. The
+# number of texts below does not: the child waits 5 ms after each one, so more than
+# 127 show an engine that stops the child too late.
 if(NOT flood_elapsed LESS 20)
   message(FATAL_ERROR "Continuous output was not stopped while the child ran: ${flood_elapsed}s of the 20s timeout")
 endif()
