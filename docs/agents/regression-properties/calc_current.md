@@ -57,6 +57,6 @@ These findings have no row, because they were not defects of the code: review 1,
 
 Review 4, suspicion A was that a second sharp corner can stay hidden near the first one, because the solver skips the squares near a place that it knows. 390 random drawings with several corners at small distances did not show this: the ranges that ended too low (4 of 1170, up to 14 %) were also too low without that rule. They had a corner whose density in large squares was only a little below the highest one. The solver now divides such places too, and all 1170 ranges are right.
 
-Review 5, suspicion 2 was that the range of the current in a hole is too narrow for two equal holes in squares that are not symmetric to them. In 230 random drawings, each range contains exactly half of the current. `unit_calc_copper_limits`, `test_equal_holes`, has four such drawings.
+Review 5, suspicion 2 was that the range of the current in a hole is too narrow for two equal holes in squares that are not symmetric to them. In 230 random drawings, each range contained exactly half of the current. In 200 new ones after review 6, one range starts 0.06 % too high. `unit_calc_copper_limits`, `test_equal_holes`, has four such drawings.
 
 Review 5, suspicion 3 was the time of the comparison of holes with copper shapes. A plane with 100000 points and 2000 holes needs less time for this than for its solution. A worst case, where each hole is in a deep slot of the plane, needs 10 s more.
