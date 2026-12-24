@@ -73,6 +73,10 @@ static const char library[] = "(kicad_sch (version 20260306) (lib_symbols "
     "(symbol \"PW\" (power global) (symbol \"PW_1_1\" " PIN("power_in", "1")
     ")) (symbol \"TWO\" (symbol \"TWO_1_1\" " PIN("input", "1")
     ") (symbol \"TWO_2_1\" " PIN("input", "2") "))"
+    "(symbol \"OLD\" (symbol \"OLD_1_1\" (pin input line (at 0 0 0) (length 0)"
+    " (name \"~\") (number \"1\"))))"
+    "(symbol \"NEW\" (symbol \"NEW_1_1\" (pin input line (at 0 0 0) (length 0)"
+    " (name \"\") (number \"1\"))))"
     "(symbol \"MANY\" (symbol \"MANY_1_1\" " PIN("input", "1")
     ") (symbol \"MANY_2_1\" " PIN("input", "2") ") (symbol \"MANY_3_1\" "
     PIN("input", "3") "))"
@@ -787,6 +791,10 @@ static const StateCase state_cases[] = {
     {"another net changes", "label_dangling", AT("l1", "", 40, 40),
      {LABEL("l1", "LX", "40 40"), LABEL("l1", "LX", "40 40")
           WIRE("w1", "0 0", "9 0")}, {NULL, NULL}, NULL, true},
+    /* A file before KiCad 10 has "~" for the name of a pin without a name. */
+    {"an upgrade", "pin_not_connected", AT("", "Symbol U1 Pin 1 [~, Input]", 0, 0),
+     {U("s1", "OLD", "U1", "0 0"), U("s1", "NEW", "U1", "0 0")}, {NULL, NULL},
+     NULL, true},
     /* Text variables */
     {"a label with a variable", "label_dangling", AT("l1", "", 0, 0),
      {LABEL("l1", "LX", "0 0"),

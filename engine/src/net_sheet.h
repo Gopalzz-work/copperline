@@ -82,6 +82,8 @@ void cp_net_read_uses(const CpNetSheet *x);
 
 bool cp_net_is_pin(size_t node);
 const CpRvPin *cp_net_pin(const CpNetSheet *x, size_t node);
+/* The name of the pin. "~" is the empty name in a file before KiCad 10. */
+const char *cp_net_pin_name(const CpNetSheet *x, size_t node);
 /* The item, or the symbol of the pin. */
 const CpRvItem *cp_net_item(const CpNetSheet *x, size_t node);
 unsigned cp_net_kind(const CpNetSheet *x, size_t node);

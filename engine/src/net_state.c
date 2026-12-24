@@ -271,7 +271,7 @@ static uint64_t hash_object(const CpNetSheet *x, size_t node)
     if (is_pin) {
         const CpRvPin *pin = cp_net_pin(x, node);
         add_word(&hash, cp_rv_word(x->map, pin->number));
-        add_word(&hash, cp_rv_word(x->map, pin->name));
+        add_word(&hash, cp_net_pin_name(x, node));
         add_word(&hash, cp_rv_word(x->map, pin->names_net ? pin->net_name : 0U));
         add_number(&hash, (uint64_t)pin->type);
         add_number(&hash, (pin->hidden ? 1U : 0U) | (item->power ? 2U : 0U)

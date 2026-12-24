@@ -223,16 +223,17 @@ static const char *type_words(CpPinType type)
     return (size_t)type < (size_t)CP_PIN_TYPE_COUNT ? words[type] : "";
 }
 
-static void describe_pin(const Sheet *x, const CpRvPin *pin, CpText *text)
+static void describe_pin(const Sheet *x, size_t node, CpText *text)
 {
+    const CpRvPin *pin = cp_net_pin(&x->n, node);
     const bool symbol = x->n.map->items[pin->item].power;
     cp_text_add(text, "Symbol ");
     cp_text_add(text, cp_net_reference(&x->n, pin->item));
     cp_text_add(text, pin->hidden ? " Hidden pin " : " Pin ");
     cp_text_add(text, cp_rv_word(x->n.map, pin->number));
     cp_text_add(text, " [");
-    cp_text_add(text, cp_rv_word(x->n.map, symbol && pin->names_net
-        ? pin->net_name : pin->name));
+    cp_text_add(text, symbol && pin->names_net
+        ? cp_rv_word(x->n.map, pin->net_name) : cp_net_pin_name(&x->n, node));
     cp_text_add(text, ", ");
     cp_text_add(text, type_words(pin->type));
     cp_text_char(text, ']');
@@ -282,7 +283,7 @@ static void describe(const Sheet *x, size_t node, CpMember *out)
     const CpRvItem *item = cp_net_item(&x->n, node);
     cp_text_init(&text, x->w->text, sizeof x->w->text);
     if (pin) {
-        describe_pin(x, cp_net_pin(&x->n, node), &text);
+        describe_pin(x, node, &text);
     } else {
         describe_item(x, item, &text);
     }

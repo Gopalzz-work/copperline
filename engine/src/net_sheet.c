@@ -12,6 +12,12 @@ const CpRvPin *cp_net_pin(const CpNetSheet *x, size_t node)
     return &x->map->pins[node - (size_t)CP_RV_FIRST_PIN];
 }
 
+const char *cp_net_pin_name(const CpNetSheet *x, size_t node)
+{
+    const char *name = cp_rv_word(x->map, cp_net_pin(x, node)->name);
+    return name[0] == '\0' ? "~" : name;
+}
+
 const CpRvItem *cp_net_item(const CpNetSheet *x, size_t node)
 {
     return &x->map->items[cp_net_is_pin(node) ? cp_net_pin(x, node)->item
