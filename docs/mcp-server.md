@@ -1,6 +1,6 @@
 # MCP server
 
-`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. The tool `request_decision` adds a file with a [request to the engineer](board-requests.md), and no other tool writes a file.
+`copperline mcp` gives an AI agent operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. Two tools write new files: `request_decision` adds a file with a [request to the engineer](board-requests.md), and `edit_board` writes a new directory with the changed project, as a [preview](board-edits.md). No tool applies a preview.
 
 **A successful tool call is not a verified design. No tool can approve, waive or sign off.**
 
@@ -64,8 +64,8 @@ The server refuses an argument that it does not know. It does not ignore it.
 
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
-- The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
+- The round-trip copy is available only as [a command](roundtrip-cli.md).
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result
@@ -265,6 +265,8 @@ These tools give an agent the board commands. The list has them after the other 
 | --- | --- | --- |
 | `cancel_run` | none | Stops a run |
 | `check_obligations` | `copperline check obligations` | The [layout obligations](layout-obligations.md#command) of a board, the failures first |
+| `compare_board` | `copperline eval --compare` | What somebody else changed since a [preview](board-edits.md) |
+| `edit_board` | `copperline eval --preview` | A [preview](board-edits.md) of board edits in a new directory. The project does not change |
 | `inspect_board` | `copperline inspect` | [Facts about a board](kicad-board-format.md) or one of its objects |
 | `inspect_run` | none | The state of a run, and its result when it is complete |
 | `list_requests` | `copperline review` | The open [requests to the engineer](board-requests.md) |

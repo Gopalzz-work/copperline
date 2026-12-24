@@ -12,7 +12,7 @@
  *   system-scenario system-model system-variables system-series
  *   variation-study variation-samples
  *   sheet-merge review-json decision-json
- *   drawings-sheet drawings-facts
+ *   drawings-sheet drawings-facts handoff-json
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -47,6 +47,8 @@
  * record is written again, and the reader and the writer must agree about it.
  * drawings-sheet reads a sheet for a review and does all checks of its drawing.
  * drawings-facts reads a facts file and compares it with a small netlist.
+ * handoff-json calls the reader of the list of a package. An accepted list has
+ * only relative paths, and no path two times.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -58,6 +60,7 @@
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
 #include "../src/decision.h"
+#include "../src/handoff_internal.h"
 #include "../src/erc_report.h"
 #include "../src/expectation.h"
 #include "../src/json_parse.h"
@@ -148,6 +151,7 @@ static CpMergeList fuzz_merge_list; // NOLINT(cppcoreguidelines-avoid-non-const-
 static CpReview fuzz_review; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpReviewFile fuzz_review_file; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpDecision fuzz_decision; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpHandoffList fuzz_handoff; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_again[CP_DECISION_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_merged[2U * CP_FUZZ_INPUT_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1144,6 +1148,28 @@ static void fuzz_drawings_facts(size_t len, unsigned *sink)
         ^ (unsigned)fuzz_drawings.finding_count;
 }
 
+static void fuzz_handoff_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    cp_error_clear(&error);
+    if (!cp_handoff_parse(fuzz_input, len, &fuzz_handoff, &error)) {
+        /* A refused list has a reason, and nothing of it stays. */
+        *sink = error.reason[0] == '\0' || fuzz_handoff.files.count != 0U
+            || fuzz_handoff.approved || fuzz_handoff.complete
+            ? 0xFFFFFFFFU : 0U;
+        return;
+    }
+    bool good = (bool)(cp_sha256_text_ok(fuzz_handoff.manifest)
+                       && fuzz_handoff.files.count
+                           <= (size_t)CP_HANDOFF_MAX_FILES);
+    for (size_t i = 0U; good && i < fuzz_handoff.files.count; ++i) {
+        const CpHandoffFile *file = &fuzz_handoff.files.files[i];
+        good = (bool)(cp_is_relative_name(file->path)
+                      && cp_handoff_find(&fuzz_handoff.files, file->path) == i);
+    }
+    *sink = good ? 1U : 0xFFFFFFFFU;
+}
+
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -1174,7 +1200,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"review-json", fuzz_review_json},
         {"decision-json", fuzz_decision_json},
         {"drawings-sheet", fuzz_drawings_sheet},
-        {"drawings-facts", fuzz_drawings_facts}};
+        {"drawings-facts", fuzz_drawings_facts},
+        {"handoff-json", fuzz_handoff_json}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

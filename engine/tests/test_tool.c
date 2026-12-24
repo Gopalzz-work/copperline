@@ -737,6 +737,61 @@ static void test_arguments(void)
           "an empty run ID");
 }
 
+/* True if the text names each tool that writes, in the order of the table, and no
+ * other tool. */
+static bool names_writers(const char *text, const CpTool *const *tools, size_t count)
+{
+    char expected[1024];
+    CpText out;
+    size_t writers = 0U;
+    size_t at = 0U;
+    cp_text_init(&out, expected, sizeof expected);
+    for (size_t i = 0U; i < count; ++i) {
+        writers += tools[i]->writes ? 1U : 0U;
+    }
+    cp_text_add(&out, " and only ");
+    for (size_t i = 0U; i < count; ++i) {
+        if (tools[i]->writes) {
+            cp_text_add(&out, at == 0U ? "" : at + 1U == writers ? " and " : ", ");
+            cp_text_add(&out, tools[i]->name);
+            at++;
+        }
+    }
+    cp_text_add(&out, " write new files. ");
+    return (bool)(!out.failed && writers > 1U && strstr(text, expected) != NULL);
+}
+
+/* An agent reads in the instructions which tools write. */
+static void test_writers(void)
+{
+    enum { MOST_TOOLS = 64 };
+    static const CpTool later_writer = {.name = "zz_later", .writes = true};
+    static const CpTool later_reader = {.name = "zz_later", .writes = false};
+    const CpTool *tools[MOST_TOOLS + 1];
+    const char *text = cp_tool_extension.instructions;
+    size_t count = cp_tool_count();
+    check(count > 0U && count <= (size_t)MOST_TOOLS, "writers", "number of tools");
+    if (count == 0U || count > (size_t)MOST_TOOLS) {
+        return;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        tools[i] = cp_tool_at(i);
+    }
+    check(names_writers(text, tools, count), "writers", text);
+    tools[count] = &later_reader;
+    check(names_writers(text, tools, count + 1U), "writers", "a later tool that reads");
+    tools[count] = &later_writer;
+    check(!names_writers(text, tools, count + 1U), "writers", "a later tool that writes");
+    for (size_t i = 0U; i < count; ++i) {
+        CpTool changed = *tools[i];
+        const CpTool *saved = tools[i];
+        changed.writes = !changed.writes;
+        tools[i] = &changed;
+        check(!names_writers(text, tools, count), "writers", changed.name);
+        tools[i] = saved;
+    }
+}
+
 /* Each error has all its texts (L6). A command replaces measured only if the
  * table has none, so the text "none" is then a defect of the table. */
 static void check_rule(const CpRefusalTable *table, const CpRefusalRule *rule)
@@ -1071,6 +1126,7 @@ int main(int argc, char **argv)
     test_tasks();
     test_revisions();
     test_arguments();
+    test_writers();
     test_refusals();
     test_findings();
     test_stopped();
