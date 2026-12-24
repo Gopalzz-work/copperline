@@ -87,6 +87,7 @@
 #include "../src/sexpr.h"
 #include "../src/sheet_marks.h"
 #include "../src/sheet_merge.h"
+#include "../src/sheet_pins.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
 #include "../src/sink.h"
@@ -100,11 +101,13 @@
 #include "fuzz_simulate.h"
 #include "fuzz_vary.h"
 
-enum { CP_FUZZ_INPUT_CAP = 1048576 };
+enum { CP_FUZZ_INPUT_CAP = 1048576, CP_FUZZ_PINS_CAP = 8388608 };
 
 /* The harness keeps one bounded input buffer and one bounded parsed document
  * for the lifetime of the process. */
 static CpDrawings fuzz_drawings; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPinWork fuzz_pins; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_pin_text[CP_FUZZ_PINS_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_input[CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitWorkspace fuzz_circuit_workspace; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitGraph fuzz_circuit_graph; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -886,6 +889,20 @@ static void fuzz_expectation(size_t len, unsigned *sink)
     *sink ^= (unsigned)good;
 }
 
+/* A sheet with all its pins must be readable. */
+static bool complete_pins(size_t len)
+{
+    const CpPinSheet sheet = {fuzz_input, len, "a.kicad_sch", &fuzz_marks,
+                              &fuzz_marks};
+    size_t written = 0U;
+    cp_pins_reset(&fuzz_pins);
+    return (bool)(cp_pins_complete(&fuzz_pins, &sheet, fuzz_pin_text,
+                                   sizeof fuzz_pin_text, &written) != CP_KLIB_OK
+                  || written == 0U
+                  || cp_marks_read(&fuzz_marks, fuzz_pin_text, written)
+                      == CP_KLIB_OK);
+}
+
 static void fuzz_sheet_marks(size_t len, unsigned *sink)
 {
     const CpKlibStatus status = cp_marks_read(&fuzz_marks, fuzz_input, len);
@@ -894,7 +911,7 @@ static void fuzz_sheet_marks(size_t len, unsigned *sink)
         cp_marks_check(&fuzz_marks, "a", &fuzz_result);
         fuzz_result.count = 0U;
         cp_marks_compare(&fuzz_marks, &fuzz_marks, "a", &fuzz_result);
-        if (fuzz_result.count > 0U) {
+        if (fuzz_result.count > 0U || !complete_pins(len)) {
             *sink = 0xFFFFFFFFU;
             return;
         }
@@ -1094,6 +1111,23 @@ static bool start_drawings(void)
     return true;
 }
 
+/* The names of the nets, along the wires and along the buses. */
+static unsigned follow_names(const CpRvMap *map)
+{
+    static const CpRvKind lines[] = {CP_RV_WIRE, CP_RV_BUS};
+    unsigned found = 0U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        const size_t count = cp_rv_follow(map, lines[i]);
+        for (size_t k = 0U; k < count; ++k) {
+            const CpRvDriver driver = cp_rv_driver(k);
+            found ^= (unsigned)(unsigned char)driver.name[0]
+                ^ (unsigned)(unsigned char)driver.uuid[0]
+                ^ (unsigned)driver.group;
+        }
+    }
+    return found;
+}
+
 static void fuzz_drawings_sheet(size_t len, unsigned *sink)
 {
     CpDrawings *r = &fuzz_drawings;
@@ -1105,6 +1139,7 @@ static void fuzz_drawings_sheet(size_t len, unsigned *sink)
     if (status == CP_KLIB_OK) {
         r->files[0].width = r->map.width;
         r->files[0].height = r->map.height;
+        *sink ^= follow_names(&r->map);
         cp_drawings_contacts(r, 0U);
         cp_drawings_overlaps(r, 0U);
         if (cp_drawings_spots(r, 0U) && cp_drawings_groups(r)) {

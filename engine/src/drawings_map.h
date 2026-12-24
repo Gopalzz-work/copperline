@@ -16,7 +16,7 @@ enum {
     CP_RV_MAX_TEXTS = 16384,
     CP_RV_MAX_PINS = 32768,
     CP_RV_MAX_USES = 16384,
-    CP_RV_MAX_DEFINITIONS = 1024,
+    CP_RV_MAX_DEFINITIONS = 2048,
     CP_RV_MAX_DEFINITION_PINS = 65536,
     CP_RV_STORE_BYTES = 8388608,
     CP_RV_TEXT_CAP = 4096,
@@ -90,14 +90,16 @@ typedef struct {
     CpSchemBox box;
 } CpRvText;
 
-/* The connection point of a pin of a symbol. */
+/* The connection point of a pin of a symbol. names_net says that KiCad gives
+ * net_name to the net of the pin. */
 typedef struct {
     size_t item;
     CpRvWord number;
     int64_t x;
     int64_t y;
     bool hidden;
-    bool power_input;
+    bool names_net;
+    CpRvWord net_name;
 } CpRvPin;
 
 /* A symbol or a child sheet in one instance of this sheet. text is the
@@ -125,7 +127,8 @@ typedef struct {
     bool hidden;
     int64_t x;
     int64_t y;
-    bool power_input;
+    bool names_net;
+    CpRvWord own_name;
 } CpRvDefinitionPin;
 
 typedef struct {
@@ -153,11 +156,45 @@ typedef struct {
     char scratch[CP_RV_TEXT_CAP];
     char store[CP_RV_STORE_BYTES];
     size_t stored;
+    /* The labels, the ports and the pins with names_net that cp_rv_names_read
+     * found, also those after the limit. 0 when it did not read to the end. */
+    size_t name_count;
 } CpRvMap;
 
 /* Read one sheet file. LIMIT and MALFORMED are the errors. */
 CpKlibStatus cp_rv_map_read(CpRvMap *map, const char *text, size_t length);
+/* The same for the names of the nets only. The map then has only the objects that
+ * connect, and no texts, so a drawn object or a text cannot be an error. A
+ * definition that the reader of a library refuses, for example for a long pin
+ * number, has no pins here. It is an error if one of its pins can name a net.
+ * KiCad connects a hidden power input of a part to a global net with the name of
+ * the pin, so only this map has the names of those pins. */
+CpKlibStatus cp_rv_names_read(CpRvMap *map, const char *text, size_t length);
 const char *cp_rv_word(const CpRvMap *map, CpRvWord word);
+
+/* Names of nets, in drawings_join.c. */
+
+enum { CP_RV_MAX_DRIVERS = CP_RV_MAX_ITEMS + CP_RV_MAX_PINS };
+
+/* A label, a port, a global label, or a pin with names_net, which has the kind
+ * of a symbol and no UUID. own_name says that it is not the pin of a power
+ * symbol but a hidden power input. The names with one group are on one net of this
+ * sheet: lines connect them, or they have the same text. */
+typedef struct {
+    CpRvKind kind;
+    const char *uuid;
+    const char *name;
+    int64_t x;
+    int64_t y;
+    size_t group;
+    bool own_name;
+} CpRvDriver;
+
+/* Follow the wires, or the buses, of the sheet as KiCad 10 connects them. line
+ * is CP_RV_WIRE or CP_RV_BUS. The result is the number of names. The map must
+ * stay until the last cp_rv_driver, and index is below the number. */
+size_t cp_rv_follow(const CpRvMap *map, CpRvKind line);
+CpRvDriver cp_rv_driver(size_t index);
 
 /* Shapes, in drawings_shape.c. */
 

@@ -87,6 +87,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_eval
   unit_eval
   unit_snapshot_compare
+  unit_sheet_rules
   unit_expectation
   unit_preview
   unit_project_tx
@@ -142,6 +143,7 @@ set(CP_MANDATORY_CASES_POSIX
   installed_simulate_real
   installed_variation_real
   installed_eval_real_kicad
+  installed_findings_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings
@@ -164,7 +166,8 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_constraints_real_kicad
   installed_simulate_real
   installed_variation_real
-  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_eval_real_kicad installed_findings_real_kicad
+  installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
@@ -177,6 +180,7 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_constraints_real_kicad
   installed_simulate_real
   installed_variation_real
-  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_eval_real_kicad installed_findings_real_kicad
+  installed_upgrade_real_kicad
   installed_native_real_kicad
   installed_schematic_real_drawings)
