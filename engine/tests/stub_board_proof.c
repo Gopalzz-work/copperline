@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "../src/cp_limits.h"
 #include "../src/text.h"
 
@@ -79,7 +80,9 @@ static int note_arguments(const char *directory, int argc, char **argv)
     char path[CP_PATH_CAP];
     int status = cp_path_join(path, directory, "args.txt") ? 0 : 2;
     for (int i = 1; i < argc && status == 0; ++i) {
-        status = append(path, argv[i]) + append(path, i + 1 < argc ? " " : "\n");
+        /* In two statements: the operands of "+" have no order. */
+        status = append(path, argv[i]);
+        status = status != 0 ? status : append(path, i + 1 < argc ? " " : "\n");
     }
     return status;
 }
@@ -107,6 +110,19 @@ static int look(const char *directory, const char *board) // NOLINT(bugprone-eas
             ? append(path, table.text) : 2;
 }
 
+/* Give the private directory of Copperline another name. The board is in
+ * <private>/<state>/<run>. */
+static int move_away(const char *board)
+{
+    char run[CP_PATH_CAP];
+    char state[CP_PATH_CAP];
+    char stage[CP_PATH_CAP];
+    char moved[CP_PATH_CAP];
+    return cp_path_dirname(run, board) && cp_path_dirname(state, run)
+        && cp_path_dirname(stage, state) && cp_copy(moved, sizeof moved, stage)
+        && cp_append(moved, sizeof moved, "-moved") && rename(stage, moved) == 0 ? 4 : 2;
+}
+
 static int check(const char *directory, int argc, char **argv)
 {
     const char *output = NULL;
@@ -123,6 +139,16 @@ static int check(const char *directory, int argc, char **argv)
         return 2;
     }
     if (cp_text_is(mode.text, "fail")) {
+        return 4;
+    }
+    if (cp_text_is(mode.text, "move")) {
+        return move_away(board);
+    }
+    /* Run until another program stops this one, or for 60 seconds. */
+    if (cp_text_is(mode.text, "wait")) {
+        const time_t start = time(NULL);
+        while (difftime(time(NULL), start) < 60.0) {
+        }
         return 4;
     }
     if (cp_text_is(mode.text, "silent")) {

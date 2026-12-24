@@ -107,6 +107,10 @@ const char *cp_platform_utf8_locale(void);
 bool cp_platform_temp_directory(char out[CP_PATH_CAP]);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
+/* On Windows, another program can stop the open of a directory for a short time.
+ * The opens of one operation then wait, together at most about one second. A
+ * process starts with one operation, and a server calls this for each later one. */
+void cp_platform_operation_begin(void);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
                                   bool *limit_exceeded, bool *scan_error);
 

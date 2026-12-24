@@ -72,6 +72,22 @@ if(checked LESS 30)
   message(FATAL_ERROR "Too few script-mode CMake files were checked: ${checked}")
 endif()
 
+# Windows and macOS give two names that differ only in capital letters one file.
+file(GLOB_RECURSE names LIST_DIRECTORIES false RELATIVE "${SOURCE_DIR}"
+  "${SOURCE_DIR}/docs/*" "${SOURCE_DIR}/engine/*" "${SOURCE_DIR}/fixtures/*"
+  "${SOURCE_DIR}/.github/*" "${SOURCE_DIR}/.agents/*")
+file(GLOB root_names LIST_DIRECTORIES false RELATIVE "${SOURCE_DIR}"
+  "${SOURCE_DIR}/*")
+list(APPEND names ${root_names})
+list(TRANSFORM names TOLOWER)
+list(LENGTH names name_count)
+list(REMOVE_DUPLICATES names)
+list(LENGTH names different_count)
+if(NOT name_count EQUAL different_count OR name_count LESS 500)
+  message(FATAL_ERROR
+    "Some of ${name_count} files have names that differ only in capital letters: ${different_count} different names")
+endif()
+
 # Behavioral proof: variables named supported and ok collide with the quoted
 # literals on CMake 3.x when CMP0054 is not explicitly NEW.
 file(WRITE "${base}/probe.cmake" "cmake_policy(SET CMP0054 NEW)

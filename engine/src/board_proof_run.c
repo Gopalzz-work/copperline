@@ -1,10 +1,17 @@
 #include "board_proof_run.h"
+#include <string.h>
 #include "board.h"
 #include "board_workspace.h"
 #include "check.h"
 #include "text.h"
 
-enum { RUN_SAVED = 0, RUN_LIMITS = 1, RUN_STRICTEST = 2 };
+enum {
+    RUN_SAVED = 0,
+    RUN_LIMITS = 1,
+    RUN_STRICTEST = 2,
+    /* The bytes between two looks for a stop request. */
+    LOOK_BYTES = 1048576
+};
 
 static const char *const run_names[CP_PROOF_RUNS] = {"saved", "limits",
                                                      "strictest"};
@@ -126,6 +133,49 @@ static bool own_name(const char *path)
                       && cp_text_is(target, path)));
 }
 
+/* The scan had read the sheet when it found this error: a file that is not permitted,
+ * or more sheets, nets or bytes than the limit. */
+static bool after_sheet(const CpError *error)
+{
+    static const char *const parts[] = {
+        "is not a relative path", "256 sheet budget", "unique net budget",
+        "net name exceeds", "sheet path exceeds", "sheet instance path exceeds"};
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        if (strstr(error->message, parts[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Each error of the scan is about one sheet, but the scan does not say which one. It
+ * notes the format of each sheet that it read, so this is the first one without a
+ * format, or the one before it. The scan notes the format of the root sheet before it
+ * reads the rest, so if each sheet has a format, it is the root sheet. */
+static void refuse_sheet(CpProofRun *r)
+{
+    const CpContext *context = &r->context;
+    size_t done = 0U;
+    while (done < context->sheet_count && done < (size_t)CP_MAX_SHEETS
+           && context->sheets[done].format_version != 0U) {
+        done++;
+    }
+    const bool before = (bool)(after_sheet(&r->error) || done == context->sheet_count);
+    const size_t sheet = before && done > 0U ? done - 1U : done;
+    if (sheet < (size_t)CP_MAX_SHEETS) {
+        (void)cp_copy(r->refused, sizeof r->refused, context->sheets[sheet].file);
+    }
+}
+
+static bool scan_sheets(CpProofRun *r)
+{
+    if (cp_project_scan_sheets(&r->context, CP_SHEET_FORMATS_UPGRADE, &r->error)) {
+        return true;
+    }
+    refuse_sheet(r);
+    return false;
+}
+
 /* Select KiCad and find the sheets. A board without a schematic is not an error
  * here: KiCad then does no comparison, and the verdict says so. */
 static bool open_project(CpProofRun *r, const CpProofSide *side, bool *schematic)
@@ -147,14 +197,12 @@ static bool open_project(CpProofRun *r, const CpProofSide *side, bool *schematic
             "The project file of the board is a link, or its name has another spelling than that of the board.");
     }
     cp_context_init(context);
-    if (*schematic) {
-        return cp_project_open(context, path, CP_SHEET_FORMATS_UPGRADE, &r->error);
-    }
     return (bool)(cp_project_locate(context, path, &r->error)
                   && cp_project_load_profile(context, &r->error)
                   && cp_toolchain_resolve(&context->toolchain, context->root_dir,
                                           &r->error)
-                  && cp_project_load_meta(context, &r->error));
+                  && cp_project_load_meta(context, &r->error)
+                  && (!*schematic || scan_sheets(r)));
 }
 
 /* One sheet file can be the file of more than one sheet. */
@@ -184,8 +232,8 @@ static bool check_sheets(CpProofRun *r, const CpProofSide *side)
         return internal_error(r);
     }
     cp_context_init(&r->context);
-    if (!cp_project_open_files(&r->context, path, CP_SHEET_FORMATS_UPGRADE,
-                               &r->error)) {
+    if (!cp_project_locate(&r->context, path, &r->error)
+        || !cp_project_load_meta(&r->context, &r->error) || !scan_sheets(r)) {
         cp_error_set(&r->error, CP_STATUS_INPUT, "invalid_input",
             "project_changed",
             "The sheets of the schematic changed during the proof.",
@@ -219,9 +267,12 @@ static bool read_source(CpProofRun *r, const char *directory, const char *name, 
     }
     const CpReadStatus status = cp_project_read_bounded(directory, path, text,
                                                         cap - 1U, len);
-    return status == CP_READ_OK || status == CP_READ_MISSING ? true
-        : input_error(r, "limit_exceeded",
-            "The project settings, the custom rules or the library table are larger than the documented limit.");
+    if (status == CP_READ_OK || status == CP_READ_MISSING) {
+        return true;
+    }
+    (void)cp_copy(r->refused, sizeof r->refused, name);
+    return input_error(r, "limit_exceeded",
+        "The project settings, the custom rules or the library table are larger than the documented limit.");
 }
 
 static bool write_table(CpProofRun *r, CpProofSide *side)
@@ -242,6 +293,9 @@ static bool write_table(CpProofRun *r, CpProofSide *side)
         const bool good = cp_proof_table_write(r->table_text, len,
                                                side->files.root, &r->output.sink,
                                                &r->error);
+        if (!good) {
+            cp_proof_file_refuse(&side->files, name);
+        }
         if (!cp_proof_output_close(&r->output, &r->error) || !good) {
             return false;
         }
@@ -274,15 +328,30 @@ static bool read_rules(CpProofRun *r, const CpProofSide *side)
     static const CpProofProject empty = {0};
     char name[CP_NAME_CAP];
     r->input.project = empty;
-    return (bool)(type_name(side, ".kicad_pro", name)
+    if (!(type_name(side, ".kicad_pro", name)
         && read_source(r, side->source, name, r->project_text,
                        sizeof r->project_text, &r->project_len)
         && cp_proof_project_read(r->project_text, r->project_len, &r->pull,
                                  &r->input.project, &r->error)
         && type_name(side, ".kicad_dru", name)
         && read_source(r, side->source, name, r->rules_text,
-                       sizeof r->rules_text, &r->rules_len)
-        && cp_rules_read(r->rules_text, r->rules_len, &r->rules, &r->error));
+                       sizeof r->rules_text, &r->rules_len))) {
+        return false;
+    }
+    if (!cp_rules_read(r->rules_text, r->rules_len, &r->rules, &r->error)) {
+        (void)cp_copy(r->refused, sizeof r->refused, name);
+        return false;
+    }
+    return true;
+}
+
+static bool check_rule_names(CpProofRun *r, const CpProofSide *side)
+{
+    if (cp_proof_names_free(r->rules_text, r->rules_len, &r->error)) {
+        return true;
+    }
+    (void)type_name(side, ".kicad_dru", r->refused);
+    return false;
 }
 
 /* The comparison with the schematic needs all sheets. */
@@ -329,6 +398,9 @@ static void use_libraries(CpKicadRun *kicad, const CpBoardWorkspace *board)
     static const char word[] = "footprint";
     size_t match = 0U;
     for (size_t i = 0U; i < board->len; ++i) {
+        if (i % (size_t)LOOK_BYTES == 0U && cp_platform_interrupted()) {
+            return;
+        }
         if (board->data[i] != word[match]) {
             match = board->data[i] == word[0] ? 1U : 0U;
             continue;
@@ -369,12 +441,53 @@ static bool write_board(CpProofRun *r, const CpProofSide *side,
     return (bool)(cp_proof_output_close(&r->output, &r->error) && good);
 }
 
+/* Read a board and note what a refusal of its format measured. */
+static bool scan_board(CpProofRun *r, const CpBoardWorkspace *board)
+{
+    CpText text;
+    if (cp_board_read(board->data, board->len, NULL, &r->info, &r->error)) {
+        return true;
+    }
+    cp_text_init(&text, r->measured, sizeof r->measured);
+    if (r->info.unknown.total > 0U) {
+        cp_text_uint(&text, r->info.unknown.total);
+        cp_text_add(&text, " unknown items");
+    } else if (r->info.has_number) {
+        cp_text_add(&text, "format ");
+        cp_text_uint(&text, r->info.number);
+    } else {
+        cp_text_add(&text, "no format number");
+    }
+    return false;
+}
+
+/* The report starts with the facts of the board. For an error of the earlier state,
+ * it has the place and the items of that one. */
+static bool read_board(CpProofRun *r, const CpProofSide *side,
+                       const CpBoardWorkspace *board)
+{
+    CpBoardInfo *info = &r->heading.info;
+    const bool good = scan_board(r, board);
+    if (side == &r->sides[0]) {
+        r->heading.opened = true;
+        r->heading.bytes = board->len;
+        r->heading.hash = board->hash;
+        *info = r->info;
+    } else if (!good) {
+        info->line = r->info.line;
+        info->column = r->info.column;
+        info->unknown = r->info.unknown;
+        info->skipped = r->info.skipped;
+    }
+    return good;
+}
+
 static bool use_board(CpProofRun *r, CpProofSide *side,
                       const CpBoardWorkspace *board)
 {
     if (!cp_proof_file_note(&side->files, side->board, board->data, board->len,
                             &r->error)
-        || !cp_board_read(board->data, board->len, NULL, &r->info, &r->error)
+        || !read_board(r, side, board)
         || !cp_proof_names_free(board->data, board->len, &r->error)
         || !write_board(r, side, board, (size_t)RUN_SAVED)) {
         return false;
@@ -399,9 +512,11 @@ static bool copy_board(CpProofRun *r, CpProofSide *side)
 }
 
 /* Make all files of the first check. */
-static bool prepare(CpProofRun *r, CpProofSide *side, const char *name)
+static bool prepare(CpProofRun *r, size_t index, const char *name)
 {
+    CpProofSide *side = &r->sides[index];
     bool schematic = false;
+    r->side = index;
     return (bool)(make_directories(r, side, name)
         && open_project(r, side, &schematic)
         && cp_kicad_use(&r->kicad, &r->context, &r->error)
@@ -411,7 +526,7 @@ static bool prepare(CpProofRun *r, CpProofSide *side, const char *name)
         && read_rules(r, side)
         && copy_drawing_sheet(r, side)
         && check_top_sheets(r, side)
-        && cp_proof_names_free(r->rules_text, r->rules_len, &r->error)
+        && check_rule_names(r, side)
         && write_rules(r, side, CP_RULES_AS_SAVED)
         && copy_board(r, side));
 }
@@ -437,13 +552,34 @@ static bool check(CpProofRun *r, CpProofSide *side, size_t run)
                                  &side->reports[run], &r->drc, &r->error));
 }
 
+/* An error of the board that KiCad saved is not an error of the board of the user.
+ * An error of the computer, such as too little memory, stays as it is. */
+static bool saved_error(CpProofRun *r)
+{
+    CpError *error = &r->error;
+    char message[CP_ERROR_CAP];
+    if (error->status == CP_STATUS_INTERNAL || error->status == CP_STATUS_ENV) {
+        return false;
+    }
+    if (!cp_copy(message, sizeof message, "Copperline cannot use the board that KiCad saved. ")
+        || !cp_append(message, sizeof message, error->message)) {
+        (void)cp_copy(message, sizeof message,
+                      "Copperline cannot use the board that KiCad saved.");
+    }
+    cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", "saved_board", message,
+        "Open the board in the selected KiCad, fill all zones, save it, and run the command again.");
+    return false;
+}
+
 /* Read the board that KiCad saved after it filled the zones, and write the
  * boards of the stricter checks. */
 static bool read_saved(CpProofRun *r, CpProofSide *side,
                        const CpBoardWorkspace *board)
 {
-    if (!cp_board_read(board->data, board->len, NULL, &r->info, &r->error)
-        || !cp_proof_scan(board->data, board->len, &r->copy, &r->error)) {
+    if (!scan_board(r, board)) {
+        return saved_error(r);
+    }
+    if (!cp_proof_scan(board->data, board->len, &r->copy, &r->error)) {
         return false;
     }
     /* The environment is still that of KiCad. */
@@ -472,7 +608,7 @@ static bool open_saved(CpProofRun *r, CpProofSide *side)
         return internal_error(r);
     }
     if (!cp_board_workspace_open(&board, path, &r->error)) {
-        return false;
+        return saved_error(r);
     }
     const bool good = read_saved(r, side, &board);
     cp_board_workspace_release(&board);
@@ -485,8 +621,10 @@ static bool check_stricter(CpProofRun *r, CpProofSide *side, size_t run,
     return (bool)(write_rules(r, side, file) && check(r, side, run));
 }
 
-static bool check_side(CpProofRun *r, CpProofSide *side)
+static bool check_side(CpProofRun *r, size_t index)
 {
+    CpProofSide *side = &r->sides[index];
+    r->side = index;
     if (!read_rules(r, side) || !check(r, side, (size_t)RUN_SAVED)) {
         return false;
     }
@@ -513,11 +651,11 @@ static bool prove(CpProofRun *r)
 {
     const bool earlier = r->side_count > 1U;
     /* The board is last, because the judge needs its rules and its objects. */
-    return (bool)(prepare(r, &r->sides[0], "board")
-                  && (!earlier || prepare(r, &r->sides[1], "earlier"))
+    return (bool)(prepare(r, 0U, "board")
+                  && (!earlier || prepare(r, 1U, "earlier"))
                   && cp_kicad_configure(&r->kicad, &r->error)
-                  && (!earlier || check_side(r, &r->sides[1]))
-                  && check_side(r, &r->sides[0]));
+                  && (!earlier || check_side(r, 1U))
+                  && check_side(r, 0U));
 }
 
 static void judge(CpProofRun *r)
@@ -543,26 +681,146 @@ static void judge(CpProofRun *r)
     cp_proof_judge(input, &r->result);
 }
 
+static bool run(CpProofRun *r, const CpProofRequest *request)
+{
+    if (!locate(r, &r->sides[0], request->board, request->allowed_root)) {
+        return false;
+    }
+    if (r->side_count > 1U) {
+        r->side = 1U;
+        if (!locate(r, &r->sides[1], request->baseline, request->allowed_root)) {
+            return false;
+        }
+        r->side = 0U;
+    }
+    if (!cp_kicad_open(&r->kicad, &r->error)) {
+        return false;
+    }
+    const bool proved = prove(r);
+    CpError last;
+    cp_error_clear(&last);
+    r->stays = (bool)!cp_kicad_close(&r->kicad, &last);
+    if (r->stays && r->error.status == CP_STATUS_OK) {
+        r->error = last;
+    }
+    return (bool)(proved && !r->stays);
+}
+
+/* The project file causes these errors. */
+static bool about_project(const CpError *error)
+{
+    static const char *const reasons[] = {
+        "missing_project", "linked_project", "invalid_project_path",
+        "unreadable_project", "malformed_project", "invalid_project",
+        "unsupported_drawing_sheet", "unsupported_top_level_sheet"};
+    for (size_t i = 0U; i < sizeof reasons / sizeof reasons[0]; ++i) {
+        if (cp_text_is(error->reason, reasons[i])) {
+            return true;
+        }
+    }
+    return (bool)(cp_text_is(error->reason, "limit_exceeded")
+                  && strstr(error->message, ".kicad_pro") != NULL);
+}
+
+/* The file with the recorded KiCad version causes these errors. */
+static bool about_toolchain(const CpError *error)
+{
+    return (bool)(cp_text_is(error->reason, "invalid_profile")
+                  || strstr(error->message, "oolchain profile") != NULL
+                  || strstr(error->message, "copperline-toolchain.json") != NULL);
+}
+
+/* The path of the refused file in the project of its board. Two boards can have a
+ * project file with the same name. Without such a file, it is the board. */
+static void name_file(CpProofRun *r, const char *board)
+{
+    const CpProofSide *side = &r->sides[r->side];
+    char name[CP_SHEET_FILE_CAP];
+    size_t end = 0U;
+    const bool known = cp_copy(name, sizeof name,
+        r->refused[0] != '\0' ? r->refused : side->files.refused);
+    if (known && name[0] == '\0' && about_toolchain(&r->error)) {
+        (void)cp_copy(name, sizeof name, "copperline-toolchain.json");
+    } else if (!known || (name[0] == '\0' && about_project(&r->error)
+                          && !type_name(side, ".kicad_pro", name))) {
+        name[0] = '\0';
+    }
+    if (!cp_copy(r->refused, sizeof r->refused, board) || name[0] == '\0') {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof r->refused && r->refused[i] != '\0'; ++i) {
+        end = r->refused[i] == '/' || r->refused[i] == '\\' ? i + 1U : end;
+    }
+    r->refused[end] = '\0';
+    (void)cp_append(r->refused, sizeof r->refused, name);
+}
+
+/* The heading has the format of the board, and this error can be about another
+ * file. */
+static void name_format(CpProofRun *r)
+{
+    if (cp_text_is(r->error.category, "unsupported_format")) {
+        r->heading.refusal.measured = r->measured;
+    }
+}
+
+/* A stopped step has the error of its file or of KiCad, or none. No file caused
+ * the stop, so the error is about the board of the request, without a place. */
+static void set_stopped(CpProofRun *r)
+{
+    CpBoardInfo *info = &r->heading.info;
+    cp_error_set(&r->error, CP_STATUS_TIMEOUT, "timeout", "stopped",
+        "The proof was stopped before it was complete.", "Run the command again.");
+    r->side = 0U;
+    r->refused[0] = '\0';
+    r->sides[0].files.refused[0] = '\0';
+    info->line = 0U;
+    info->column = 0U;
+    info->unknown.total = 0U;
+    info->skipped.total = 0U;
+}
+
+static void name_error(CpProofRun *r, const CpProofRequest *request)
+{
+    if (cp_platform_interrupted() && r->error.status != CP_STATUS_INTERNAL) {
+        set_stopped(r);
+    } else if (r->error.status == CP_STATUS_OK) {
+        /* A step without an error must not look like a proof. */
+        (void)internal_error(r);
+    }
+    if (r->stays && !cp_text_is(r->error.reason, "cleanup_failed")) {
+        (void)cp_append(r->error.recovery, sizeof r->error.recovery,
+            " Also remove the directory copperline-check-* in the directory for temporary files.");
+    }
+    name_file(r, r->side == 0U ? request->board : request->baseline);
+    name_format(r);
+    r->heading.error = r->error;
+    r->heading.refusal.file = r->refused;
+}
+
 CpStatus cp_proof_run(const CpProofRequest *request, CpProofRun *r)
 {
     static const CpProofInput empty = {0};
+    static const CpBoardResult no_heading = {0};
     cp_error_clear(&r->error);
     r->input = empty;
+    r->heading = no_heading;
+    cp_board_info_init(&r->heading.info);
+    r->heading.path = request->board;
+    r->refused[0] = '\0';
+    r->stays = false;
+    (void)cp_copy(r->measured, sizeof r->measured, "another file format");
+    r->side = 0U;
     r->side_count = request->baseline == NULL ? 1U : 2U;
-    if (!locate(r, &r->sides[0], request->board, request->allowed_root)
-        || (r->side_count > 1U && !locate(r, &r->sides[1], request->baseline,
-                                          request->allowed_root))
-        || !cp_kicad_open(&r->kicad, &r->error)) {
-        return r->error.status;
+    for (size_t i = 0U; i < (size_t)CP_PROOF_SIDES; ++i) {
+        r->sides[i].stem[0] = '\0';
+        r->sides[i].files.refused[0] = '\0';
     }
-    const bool proved = prove(r);
-    if (!cp_kicad_close(&r->kicad, &r->error) || !proved) {
-        /* A step without an error must not look like a proof. */
-        if (r->error.status == CP_STATUS_OK) {
-            (void)internal_error(r);
-        }
+    if (!run(r, request) || cp_platform_interrupted()) {
+        name_error(r, request);
         return r->error.status;
     }
     judge(r);
+    r->heading.rejected = (bool)(r->result.verdict != CP_PROOF_PASS);
     return r->result.verdict == CP_PROOF_PASS ? CP_STATUS_OK : CP_STATUS_GATE;
 }

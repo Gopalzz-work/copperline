@@ -229,6 +229,9 @@ sources=(
   engine/src/check.c
   engine/src/check_files.c
   engine/src/check_side.c
+  engine/src/check_rules.c
+  engine/src/sheet_pins.c
+  engine/src/net_names.c
   engine/src/kicad_run.c
   engine/src/drawings_shape.c
   engine/src/drawings_map.c
@@ -345,6 +348,7 @@ sources=(
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -354,6 +358,18 @@ sources=(
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/output_stage.c
+  engine/src/table_write.c
+  engine/src/bom.c
+  engine/src/bom_cli.c
+  engine/src/handoff.c
+  engine/src/handoff_check.c
+  engine/src/handoff_collect.c
+  engine/src/handoff_list.c
+  engine/src/handoff_names.c
+  engine/src/handoff_page.c
+  engine/src/handoff_report.c
+  engine/src/handoff_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/stop_posix.c
