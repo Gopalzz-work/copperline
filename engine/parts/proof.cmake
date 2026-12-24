@@ -46,6 +46,10 @@ copperline_part(proof
     SCRIPT engine/tests/case_board_proof.cmake
     DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>" "PROOF_RACE=$<TARGET_FILE:copperline-board-proof-race>"
     TIMEOUT 120
+  CASE installed_board_proof_inputs
+    SCRIPT engine/tests/case_board_proof_inputs.cmake
+    DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>"
+    TIMEOUT 120
 
   CASE installed_board_proof_command
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake

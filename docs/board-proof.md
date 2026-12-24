@@ -325,7 +325,7 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 | Objects that KiCad does not examine | `installed_board_proof_not_examined`, `installed_board_proof_left_out`, `unit_board_proof` |
 | L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 | The command gives the same result as the steps of the test script | `installed_board_proof_command` |
-| Errors of KiCad, changed files and wrong inputs of the command | `installed_board_proof`, with a program in place of KiCad |
+| Errors of KiCad, changed files and wrong inputs of the command | `installed_board_proof` and `installed_board_proof_inputs`, with a program in place of KiCad |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.
 
