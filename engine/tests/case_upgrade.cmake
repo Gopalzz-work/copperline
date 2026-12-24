@@ -712,6 +712,8 @@ install(old 10.0.8 e432beac2668303194ba2040274f9e5efe773fc0)
 command("product" 0 up_to_date amp --to 10.0.8+e432)
 cp_json_assert_match("${out}" "10.0.30 is also installed" "product" summary)
 install(new 10.0.9 dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3)
+# The KiCad of a Windows host can have the version and the commit of the new stub.
+set(selected "${base}/new/bin/kicad-cli${EXE_SUFFIX}")
 command("product: next release" 0 ready_for_confirmation amp
   --to 10.0.9+dbb3)
 string(JSON digest GET "${out}" digest)
@@ -722,6 +724,7 @@ command("product: other build" 0 ready_for_confirmation amp --to 10.0.8+0000)
 string(JSON digest GET "${out}" digest)
 command("product: other build" 0 adopted amp --adopt "${digest}")
 command("product: other build" 0 original_ready amp-kicad-10.0.8 --back)
+set(selected "")
 
 # 16. A newer KiCad saved the project first.
 include("${SCRIPTS}/upgrade_newer_helpers.cmake" NO_POLICY_SCOPE)
