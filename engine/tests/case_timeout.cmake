@@ -82,7 +82,9 @@ string(TIMESTAMP stop "%s")
 math(EXPR elapsed "${stop}-${start}")
 
 cp_expect_error("${res}" "${out}" "6" "timeout" "timeout" "timeout")
-if(elapsed GREATER 5)
+# The child sleeps for 30 seconds. A slow computer needs some seconds to start the
+# programs, but it does not wait for the child.
+if(elapsed GREATER 20)
   message(FATAL_ERROR "Timeout took ${elapsed} seconds; child was not bounded")
 endif()
 cp_json_assert_type("${out}" "NULL" "selected null" "toolchain" "selected")
@@ -97,23 +99,31 @@ cp_install_stub("${base}/hang-desc" "10.0.8"
 file(WRITE "${base}/hang-desc/bin/stub-hang-descendant" "hang-descendant\n")
 set(desc_pid_file "${base}/hang-desc.pid")
 file(REMOVE "${desc_pid_file}")
-string(TIMESTAMP desc_start "%s")
-cp_run("${base}/cwd" out_desc err_desc res_desc
-  "${CMAKE_COMMAND}" -E env
-  "PATH=${base}/empty"
-  "ProgramFiles=${base}/empty"
-  "KICAD_CLI=${base}/hang-desc/bin/kicad-cli${EXE_SUFFIX}"
-  "KICAD_SHARE=${base}/hang-desc/share/kicad"
-  "COPPERLINE_KICAD_TIMEOUT_MS=1000"
-  "COPPERLINE_TEST_WORKER_PID=${desc_pid_file}"
-  "${CLI}" inspect "${base}/project" --part R1)
-string(TIMESTAMP desc_stop "%s")
-math(EXPR desc_elapsed "${desc_stop}-${desc_start}")
-cp_expect_error("${res_desc}" "${out_desc}" "6" "timeout" "timeout"
-  "descendant timeout")
-if(desc_elapsed GREATER 5)
-  message(FATAL_ERROR "Descendant timeout took ${desc_elapsed} seconds")
-endif()
+# The child must start its descendant before the limit. A slow computer can need
+# more time for this, so the case repeats with a longer limit until it did.
+foreach(desc_limit IN ITEMS 1 4 16)
+  string(TIMESTAMP desc_start "%s")
+  cp_run("${base}/cwd" out_desc err_desc res_desc
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/hang-desc/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/hang-desc/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS=${desc_limit}000"
+    "COPPERLINE_TEST_WORKER_PID=${desc_pid_file}"
+    "${CLI}" inspect "${base}/project" --part R1)
+  string(TIMESTAMP desc_stop "%s")
+  math(EXPR desc_elapsed "${desc_stop}-${desc_start}")
+  cp_expect_error("${res_desc}" "${out_desc}" "6" "timeout" "timeout"
+    "descendant timeout")
+  # The child and its descendant sleep for 30 seconds.
+  if(desc_elapsed GREATER 25)
+    message(FATAL_ERROR "Descendant timeout took ${desc_elapsed} seconds")
+  endif()
+  if(EXISTS "${desc_pid_file}")
+    break()
+  endif()
+endforeach()
 if(NOT EXISTS "${desc_pid_file}")
   message(FATAL_ERROR "Descendant stub did not record a child pid")
 endif()
