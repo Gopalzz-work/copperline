@@ -670,9 +670,37 @@ tx_meet(28 show text)
 cp_assert_match("${text}" "\nnothing_to_show\n$" "completed before the report")
 # It completes during the report. Without a new look, the report calls the good
 # transaction damaged, because the name goes away before the open (#159).
-foreach(look IN ITEMS look1 look2)
+foreach(look IN ITEMS look1 look2 look3 look4)
   tx_meet(28 ${look} text)
   cp_assert_match("${text}" "\nnothing_to_show\n$" "completed at ${look}")
+endforeach()
+# The undo of a checkpoint starts during the report. It waits before the rename to
+# "pending", and it stops before the first move. The checkpoint is in the list or
+# it is the open transaction, never both or none of them. The moments: 1 is in the
+# first list, 5 is in the first list of the report, 9 is after the look for
+# "pending", 10 is in the second list, and 14 is after the last read.
+foreach(look IN ITEMS 1 5 9 10 14)
+  tx_start()
+  tx_apply(result 0)
+  tx_show(json --checkpoint 0001)
+  string(JSON digest GET "${json}" transaction digest)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env COPPERLINE_TEST_TX_WAIT=2
+      COPPERLINE_TEST_TX_STOP=3 "COPPERLINE_TEST_TX_GO=${base}/go"
+      "${FAULT_CLI}" tx "my project" --checkpoint 0001 --recover "${digest}"
+    COMMAND "${CMAKE_COMMAND}" -E env "COPPERLINE_TEST_TX_LOOK=${look}"
+      "COPPERLINE_TEST_TX_GO=${base}/go" "${FAULT_CLI}" tx "my project"
+    WORKING_DIRECTORY "${base}" RESULTS_VARIABLE results
+    OUTPUT_VARIABLE json ERROR_VARIABLE error TIMEOUT 60)
+  cp_assert_eq("${results}" "${STOPPED};0" "undo at ${look}: ${json}${error}")
+  if(look EQUAL 14)
+    cp_json_assert_type("${json}" "NULL" "undo at ${look}" "transaction")
+    cp_json_assert_eq("${json}" "0001" "undo at ${look}" "checkpoints" 0 "name")
+  else()
+    cp_json_assert_eq("${json}" "pending" "undo at ${look}" "transaction" "name")
+    string(JSON length LENGTH "${json}" checkpoints)
+    cp_assert_eq("${length}" "0" "undo at ${look}: ${json}")
+  endif()
 endforeach()
 tx_meet(28 recover text)
 cp_assert_match("${text}" "\nno_transaction\n$" "completed before the recovery")

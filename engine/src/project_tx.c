@@ -217,11 +217,11 @@ static bool refuse_pending(CpError *error)
         "Run 'copperline tx <project>' to see the change, and follow its next step.");
 }
 
-static bool refuse_busy(CpError *error)
+bool cp_tx_refuse_busy(CpError *error)
 {
-    return refuse(error, CP_STATUS_GATE, "transaction_busy",
+    return (bool)(error != NULL && refuse(error, CP_STATUS_GATE, "transaction_busy",
         "Another Copperline command changes this project now.",
-        "Wait until the other command is complete, and run this command again.");
+        "Wait until the other command is complete, and run this command again."));
 }
 
 static bool is_open(const CpTxRun *run)
@@ -251,7 +251,7 @@ static bool lock_state(CpTxRun *run, CpError *error)
 {
     const CpDirResult result = cp_tx_run_lock(run);
     if (result == CP_DIR_EXISTS) {
-        return refuse_busy(error);
+        return cp_tx_refuse_busy(error);
     }
     return (bool)(result == CP_DIR_OK
         || refuse(error, CP_STATUS_INTERNAL, "state_unavailable",
@@ -469,6 +469,7 @@ bool cp_tx_is_pending(const char *project)
         return false;
     }
     const bool pending = (bool)(cp_tx_run_open(run, project) && is_open(run));
+    cp_tx_look(run);
     (void)cp_tx_run_close(run);
     return pending;
 }
@@ -515,6 +516,7 @@ static void fill_view(const CpTxRun *run, CpTxView *view)
 {
     view->plan = run->journal.plan;
     view->unknown = 0U;
+    view->directory = run->owned;
     (void)cp_copy(view->name, sizeof view->name, run->name);
     (void)cp_copy(view->state, sizeof view->state, cp_tx_run_state(run));
     for (size_t i = 0U; i < view->plan.count; ++i) {
@@ -570,10 +572,19 @@ static bool still_named(const CpTxRun *run, const char *name)
                   && left.part2 == right.part2);
 }
 
+static void fill_item(const CpTxRun *run, CpTxCheckpoint *item)
+{
+    (void)cp_copy(item->state, sizeof item->state, cp_tx_run_state(run));
+    (void)cp_copy(item->kind, sizeof item->kind, run->journal.plan.kind);
+    item->files = run->journal.plan.count;
+}
+
 /* A report has no lock, so another process can rename the transaction between
- * two steps. Only a directory that keeps its name can be damaged. view is NULL
- * or gets the transaction. */
-static Reading read_once(CpTxRun *run, const char *name, CpTxView *view)
+ * two steps. Only a directory that keeps its name can be damaged. view or item
+ * gets the transaction, and the other one is NULL. All that they get is read
+ * before the last look at the name. */
+static Reading read_once(CpTxRun *run, const char *name, CpTxView *view,
+                         CpTxCheckpoint *item)
 {
     cp_tx_run_leave(run);
     if (cp_platform_entry_kind_at(&run->state, name) == CP_ENTRY_NONE) {
@@ -585,8 +596,13 @@ static Reading read_once(CpTxRun *run, const char *name, CpTxView *view)
     if (good && view != NULL) {
         fill_view(run, view);
     }
+    if (good && item != NULL) {
+        fill_item(run, item);
+    }
     cp_tx_look(run);
-    if (!still_named(run, name)) {
+    const bool named = still_named(run, name);
+    cp_tx_look(run);
+    if (!named) {
         return READING_MOVED;
     }
     return good ? READING_GOOD : READING_DAMAGED;
@@ -599,14 +615,14 @@ static bool read_named(CpTxRun *run, const char *name, CpTxView *view,
     Reading reading = READING_MOVED;
     for (unsigned i = 0U; i < (unsigned)MAX_READS && reading == READING_MOVED;
          ++i) {
-        reading = read_once(run, target, view);
+        reading = read_once(run, target, view, NULL);
     }
     if (reading == READING_GOOD) {
         return true;
     }
     cp_zero_bytes(view, sizeof *view);
     if (reading == READING_MOVED) {
-        return refuse_busy(error);
+        return cp_tx_refuse_busy(error);
     }
     if (reading == READING_ABSENT) {
         return refuse(error, CP_STATUS_INPUT, "no_transaction",
@@ -637,14 +653,11 @@ static bool describe(CpTxRun *run, unsigned number, CpTxCheckpoint *item)
 {
     cp_zero_bytes(item, sizeof *item);
     cp_tx_number_name(number, item->name);
-    const Reading reading = read_once(run, item->name, NULL);
+    const Reading reading = read_once(run, item->name, NULL, item);
     if (reading == READING_DAMAGED) {
         (void)cp_copy(item->state, sizeof item->state, "damaged");
-    } else if (reading == READING_GOOD) {
-        (void)cp_copy(item->state, sizeof item->state, cp_tx_run_state(run));
-        (void)cp_copy(item->kind, sizeof item->kind, run->journal.plan.kind);
-        item->files = run->journal.plan.count;
     }
+    (void)cp_platform_dir_identity_ref(&run->tx, &item->directory);
     cp_tx_run_leave(run);
     return (bool)(reading == READING_DAMAGED || reading == READING_GOOD);
 }
@@ -686,7 +699,7 @@ bool cp_tx_checkpoints(const char *project,
     }
     if (!complete) {
         *count = 0U;
-        return refuse_busy(error);
+        return cp_tx_refuse_busy(error);
     }
     return true;
 }

@@ -49,8 +49,8 @@ endif()
 second("${refusals}" "${FAULT_CLI}" tx-test-apply "my project" content)
 # FINISH is empty or a moment: "show" or "recover". The first process then
 # completes its transaction just before that command, as a slow one can do. With
-# "look1" and "look2", it completes during the report: after the report found
-# "pending", and after the report opened it.
+# "look<n>", it completes at the moment n of the report: 1 is before the first
+# list, 2 is after the look for "pending", 3 is before the open, and 4 is after it.
 function(finish_before moment)
   if(NOT "${FINISH}" STREQUAL "${moment}")
     return()
@@ -72,7 +72,7 @@ endfunction()
 # moment.
 function(show_transaction answer_var digest_var)
   set(program "${CLI}")
-  if("${FINISH}" MATCHES "^look([12])$")
+  if("${FINISH}" MATCHES "^look([1-4])$")
     set(program "${CMAKE_COMMAND}" -E env
       "COPPERLINE_TEST_TX_LOOK=${CMAKE_MATCH_1}"
       "COPPERLINE_TEST_TX_GO=${BASE}/go" "${FAULT_CLI}")
@@ -95,7 +95,7 @@ function(show_transaction answer_var digest_var)
   endif()
   # The first process waits with the open transaction, or it completed before.
   set(permitted "transaction")
-  if("${FINISH}" MATCHES "^(show|look[12])$")
+  if("${FINISH}" MATCHES "^(show|look[1-4])$")
     set(permitted "nothing_to_show")
   elseif(FREE)
     set(permitted "transaction|nothing_to_show")

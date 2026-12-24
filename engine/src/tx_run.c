@@ -104,13 +104,20 @@ void cp_tx_test_look(void (*hook)(void))
     look_hook = hook;
 }
 
-/* Let the first process of a test complete its transaction now. */
-static void let_complete(const CpTxRun *run)
+static bool has_pending(const CpTxRun *run)
+{
+    return (bool)(cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
+                  != CP_ENTRY_NONE);
+}
+
+/* Let the other process of a test complete or open its transaction now. */
+static void let_other_go(const CpTxRun *run)
 {
     char path[CP_PATH_CAP];
     char parent[CP_PATH_CAP];
     char root[CP_PATH_CAP];
     CpPlatformFile file = {-1, NULL, false, {0}};
+    const bool pending = has_pending(run);
     if (cp_platform_env_get("COPPERLINE_TEST_TX_GO", path, sizeof path)
             != CP_ENV_OK || !cp_path_dirname(parent, path)
         || !cp_platform_canonical(root, parent)
@@ -118,9 +125,7 @@ static void let_complete(const CpTxRun *run)
         || !cp_platform_file_close(&file)) {
         return;
     }
-    for (unsigned i = 0U; i < 6000U
-         && cp_platform_entry_kind_at(&run->state, CP_TX_PENDING)
-            != CP_ENTRY_NONE; ++i) {
+    for (unsigned i = 0U; i < 6000U && has_pending(run) == pending; ++i) {
         cp_platform_sleep_ms(10U);
     }
 }
@@ -131,7 +136,7 @@ void cp_tx_look(const CpTxRun *run)
     if (look_hook != NULL) {
         look_hook();
     } else if (looks == fault_number("COPPERLINE_TEST_TX_LOOK")) {
-        let_complete(run);
+        let_other_go(run);
     }
 }
 #else

@@ -7,7 +7,11 @@
 #include "tx_journal.h"
 #include "tx_run.h"
 
-enum { NEXT_CAP = CP_PATH_CAP * 4 + 256 };
+enum {
+    NEXT_CAP = CP_PATH_CAP * 4 + 256,
+    /* Reports of a project that another process changes at the same time. */
+    MAX_REPORTS = 8
+};
 
 typedef struct {
     const char *input;
@@ -35,6 +39,12 @@ typedef struct {
     bool have_view;
     CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
     size_t checkpoint_count;
+    /* The list could not be read, so an empty list would not be true. */
+    bool list_unknown;
+    /* The second list of a report. */
+    CpTxCheckpoint later[CP_TX_MAX_CHECKPOINTS];
+    size_t later_count;
+    CpError list_error;
     Reopened reviews[CP_REVIEW_MAX_FILES + 1];
     size_t review_count;
     /* The recovery started, so an old approval can be for the files again. */
@@ -143,11 +153,17 @@ static bool find_directory(const char *input, char out[CP_PATH_CAP])
                   && cp_platform_canonical(out, path));
 }
 
+static bool read_list(CpError *error)
+{
+    report.list_unknown = (bool)!cp_tx_checkpoints(report.project,
+        report.checkpoints, &report.checkpoint_count, error);
+    return (bool)!report.list_unknown;
+}
+
 static bool find_project(const char *input, CpContext *context)
 {
     const bool found = find_directory(input, report.project);
-    if (found && !cp_tx_checkpoints(report.project, report.checkpoints,
-                                    &report.checkpoint_count, &report.error)) {
+    if (found && !read_list(&report.error)) {
         return false;
     }
     if (found && (report.checkpoint_count > 0U
@@ -184,33 +200,107 @@ static void set_summary(const char *first, size_t number, const char *last) // N
     cp_text_add(&text, last);
 }
 
-/* Another process can complete its transaction after the first list, so the list
- * must be new. */
-static bool show_none(void)
+static bool same_directory(const CpDirIdentity *left,
+                           const CpDirIdentity *right)
 {
+    return (bool)(left->part1 == right->part1 && left->part2 == right->part2);
+}
+
+static bool same_lists(void)
+{
+    bool same = (bool)(report.checkpoint_count == report.later_count);
+    for (size_t i = 0U; i < report.checkpoint_count && same; ++i) {
+        const CpTxCheckpoint *left = &report.checkpoints[i];
+        const CpTxCheckpoint *right = &report.later[i];
+        same = (bool)(cp_text_is(left->name, right->name)
+                      && cp_text_is(left->state, right->state)
+                      && cp_text_is(left->kind, right->kind)
+                      && left->files == right->files
+                      && same_directory(&left->directory, &right->directory));
+    }
+    return same;
+}
+
+/* The transaction of the view has one name: an open one is not in the list, and
+ * a checkpoint is there with its name. A transaction that is not found has no
+ * name at all. */
+static bool view_fits(const char *target, bool pending)
+{
+    const CpTxView *view = &report.view;
+    bool named = (bool)(pending && cp_text_is(target, "pending"));
+    if (!report.have_view
+        && !cp_text_is(report.error.reason, "no_transaction")) {
+        return true;
+    }
+    for (size_t i = 0U; i < report.checkpoint_count; ++i) {
+        const CpTxCheckpoint *item = &report.checkpoints[i];
+        const bool here = cp_text_is(item->name, target);
+        if (report.have_view
+            && here != same_directory(&item->directory, &view->directory)) {
+            return false;
+        }
+        named = (bool)(named || here);
+    }
+    return (bool)(named == report.have_view);
+}
+
+/* A report has no lock. Read the list, look for "pending", read the view if
+ * there is one, and then read the list and look for "pending" again. stable is
+ * true when nothing changed. False when a list cannot be read. */
+static bool read_state(const Arguments *a, bool *pending, bool *stable)
+{
+    const char *target = a->checkpoint == NULL ? "pending" : a->checkpoint;
     cp_error_clear(&report.error);
-    if (!cp_tx_checkpoints(report.project, report.checkpoints,
-                           &report.checkpoint_count, &report.error)) {
+    report.have_view = false;
+    if (!read_list(&report.error)) {
         return false;
     }
-    set_summary("No transaction is open. Checkpoints: ",
-                report.checkpoint_count, ".");
+    *pending = cp_tx_is_pending(report.project);
+    if (*pending || a->checkpoint != NULL) {
+        report.have_view = cp_tx_view(report.project, target, &report.view,
+                                      &report.error);
+    }
+    if (!cp_tx_checkpoints(report.project, report.later, &report.later_count,
+                           &report.list_error)) {
+        report.error = report.list_error;
+        report.list_unknown = true;
+        return false;
+    }
+    *stable = (bool)(cp_tx_is_pending(report.project) == *pending
+        && same_lists()
+        && ((!*pending && a->checkpoint == NULL)
+            || view_fits(target, *pending)));
     return true;
+}
+
+static bool read_stable_state(const Arguments *a, bool *pending)
+{
+    bool stable = false;
+    bool good = true;
+    for (unsigned i = 0U; i < (unsigned)MAX_REPORTS && good && !stable; ++i) {
+        good = read_state(a, pending, &stable);
+    }
+    if (good && !stable) {
+        report.list_unknown = true;
+        cp_error_clear(&report.error);
+        good = cp_tx_refuse_busy(&report.error);
+    }
+    report.have_view = (bool)(report.have_view && good);
+    return (bool)(good && report.error.status == CP_STATUS_OK);
 }
 
 static bool show(const Arguments *a)
 {
-    const bool pending = cp_tx_is_pending(report.project);
-    CpTxView *view = &report.view;
-    if (a->checkpoint == NULL && !pending) {
-        return show_none();
+    const CpTxView *view = &report.view;
+    bool pending = false;
+    if (!read_stable_state(a, &pending)) {
+        return false;
     }
-    if (!cp_tx_view(report.project, a->checkpoint, view, &report.error)) {
-        return (bool)(a->checkpoint == NULL
-                      && cp_text_is(report.error.reason, "no_transaction")
-                      && show_none());
+    if (!report.have_view) {
+        set_summary("No transaction is open. Checkpoints: ",
+                    report.checkpoint_count, ".");
+        return true;
     }
-    report.have_view = true;
     if (pending && !cp_text_is(view->name, "pending")) {
         set_summary("A transaction is open. Recover it before the undo of a checkpoint. Checkpoints: ",
                     report.checkpoint_count, ".");
@@ -413,6 +503,16 @@ static void add_unopened(void)
     }
 }
 
+/* The recovery is done, also if another process changes the list now. */
+static void add_unlisted(const Arguments *a)
+{
+    (void)cp_append(report.summary, sizeof report.summary,
+        " The recovery is complete, but the list of the checkpoints could not be read after it.");
+    if (report.next[0] == '\0') {
+        set_next(a, NULL, NULL);
+    }
+}
+
 static bool recover(const Arguments *a)
 {
     const CpTxNotice notice = {reopen_reviews, NULL};
@@ -420,6 +520,8 @@ static bool recover(const Arguments *a)
     const bool good = cp_tx_recover(report.project, a->checkpoint, a->digest,
                                     &notice, view, &report.error);
     report.have_view = (bool)(view->name[0] != '\0');
+    /* The first list is from the time before the recovery. */
+    const bool listed = read_list(&report.list_error);
     if (!good) {
         set_next(a, a->checkpoint, NULL);
         if (cp_tx_is_pending(report.project)) {
@@ -427,19 +529,18 @@ static bool recover(const Arguments *a)
         }
         return false;
     }
-    if (!cp_tx_checkpoints(report.project, report.checkpoints,
-                           &report.checkpoint_count, &report.error)) {
-        return false;
-    }
     if (view->unknown > 0U) {
         report.status = CP_STATUS_GATE;
         set_summary("The old files are back, but some files have other bytes than the transaction knows. They stay as they are. Files for a review: ",
                     view->unknown, ".");
         set_next(a, view->name, NULL);
-        return true;
+    } else {
+        set_summary("The project has its old files again. Review and confirm it again before you use it. Files: ",
+                    view->plan.count, ".");
     }
-    set_summary("The project has its old files again. Review and confirm it again before you use it. Files: ",
-                view->plan.count, ".");
+    if (!listed) {
+        add_unlisted(a);
+    }
     return true;
 }
 
@@ -503,6 +604,10 @@ static void write_view(CpJsonWriter *w)
 
 static void write_checkpoints(CpJsonWriter *w)
 {
+    if (report.list_unknown) {
+        cp_json_write_null(w, "checkpoints");
+        return;
+    }
     cp_json_write_array(w, "checkpoints");
     for (size_t i = 0U; i < report.checkpoint_count; ++i) {
         const CpTxCheckpoint *item = &report.checkpoints[i];

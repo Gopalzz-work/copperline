@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "platform/platform.h"
 #include "project_files.h"
 #include "status.h"
 
@@ -72,6 +73,8 @@ typedef struct {
     size_t unknown;
     /* The digest that confirms a recovery of exactly this state. */
     char digest[CP_SHA256_CAP];
+    /* The directory, which keeps its identity when it gets another name. */
+    CpDirIdentity directory;
 } CpTxView;
 
 /* One finished transaction. state is "damaged" when its journal is not good. */
@@ -80,6 +83,8 @@ typedef struct {
     char state[16];
     char kind[16];
     size_t files;
+    /* As in CpTxView. Zero when the directory cannot be opened. */
+    CpDirIdentity directory;
 } CpTxCheckpoint;
 
 /* List each difference between the two file lists as an entry. The caller sets
@@ -98,6 +103,8 @@ bool cp_tx_apply(const char *project, const char *content,
                  const CpTxPlan *plan, char checkpoint[CP_TX_NAME_CAP],
                  CpError *error);
 
+/* Set the error transaction_busy. The result is false. */
+bool cp_tx_refuse_busy(CpError *error);
 /* True when a transaction is open. */
 bool cp_tx_is_pending(const char *project);
 /* False with an error when a transaction is open, or when the directory for the
@@ -142,7 +149,7 @@ unsigned cp_tx_test_steps(void);
 /* Call the hook at each moment of a read at which another process can rename the
  * transaction. NULL is no hook. Without a hook, the command line waits at the
  * moment with the number COPPERLINE_TEST_TX_LOOK. It makes the file
- * COPPERLINE_TEST_TX_GO, and goes on when no transaction is open. */
+ * COPPERLINE_TEST_TX_GO, and goes on when "pending" appears or goes away. */
 void cp_tx_test_look(void (*hook)(void));
 #endif
 

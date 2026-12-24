@@ -14,11 +14,11 @@ copperline tx <project> --checkpoint <name> --recover <digest>
 1. The first form shows the open transaction and all checkpoints. It changes nothing. For each file, it shows its place and what a recovery does with it.
 2. `next` in the report is the exact next command. It contains the digest of the state that the report shows. If the state changes, the digest is refused (`stale_digest`, exit code 4).
 3. `--checkpoint` shows the undo of a finished change.
-4. The report does not take the lock. If another process completes or starts a change during the report, Copperline reads the transactions again, at most 8 times, and shows the new state. After that, the report gives `transaction_busy` (exit code 3).
+4. The report does not take the lock. It reads the list of the checkpoints and the open transaction, and then both again. If another process changed them, it starts again, at most 8 times. Thus the report is the state of one moment, and a transaction is in the list or open, never both. After 8 times, the report gives `transaction_busy` (exit code 3).
 
 `<project>` is the project directory, its `.kicad_pro` file or its root `.kicad_sch` file. The command also finds a project when the interruption took the named file.
 
-The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. The exit code is 3 when a file needs a review, when an open transaction stops the command, or when an undo does not start because of [a review](#reviews).
+The report has the schema `copperline.tx.v1` and the members `ok`, `summary`, `next`, `project`, `approvals_restored`, `approvals_reopened`, `approvals_not_reopened`, `transaction`, `checkpoints` and `error`. `checkpoints` is `null` when the list could not be read. After a complete recovery, this is not an error: `ok` stays `true`, and `summary` says that the recovery is complete. The exit code is 3 when a file needs a review, when an open transaction stops the command, or when an undo does not start because of [a review](#reviews).
 
 A recovery does not restore an approval. `approvals_restored` is always `false`. Review and confirm the project again.
 
