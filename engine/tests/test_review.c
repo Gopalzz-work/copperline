@@ -1274,7 +1274,12 @@ static void test_check_reports(void)
         "{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true}",
         "{\"schema\":\"other.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}",
         "{\"x\":{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}}",
-        "{\"schema\":1,\"operation\":\"check_x\",\"ok\":true,\"complete\":true}"};
+        "{\"schema\":1,\"operation\":\"check_x\",\"ok\":true,\"complete\":true}",
+        /* The reports of the board checks are not accepted yet: check
+         * obligations, and check board without and with an operation. */
+        "{\"schema\":\"copperline.board-obligations.v1\",\"ok\":true,\"operation\":\"check obligations\",\"complete\":true}",
+        "{\"schema\":\"copperline.board-proof.v1\",\"proof\":\"kicad\",\"board\":\"amp.kicad_pcb\",\"verdict\":\"pass\"}",
+        "{\"schema\":\"copperline.board-proof.v1\",\"ok\":true,\"operation\":\"check board\",\"complete\":true}"};
     char text[256];
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpText out;

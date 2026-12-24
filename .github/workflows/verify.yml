@@ -296,7 +296,8 @@ jobs:
           - os: macos-15
             compiler: gcc
     runs-on: ${{ matrix.os }}
-    # macOS Debug needs up to 20 minutes with the tests of engine/parts.
+    # A limit of 20 minutes stopped macOS Debug after 159 of 162 tests with those of
+    # engine/parts. The time of a complete run is not measured.
     timeout-minutes: 30
     env:
       CC: ${{ matrix.compiler }}
