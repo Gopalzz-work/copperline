@@ -37,6 +37,8 @@ typedef struct {
     char root[CP_PATH_CAP];
     CpProofFile items[CP_PROOF_MAX_FILES];
     size_t count;
+    /* The file that caused an error, or "". */
+    char refused[CP_SHEET_FILE_CAP];
 } CpProofFiles;
 
 typedef enum {
@@ -259,6 +261,13 @@ bool cp_proof_project_root_only(const char *text, size_t len, CpJsonPull *pull,
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result);
 /* The name of a code in the JSON result, for example "list_cut". */
 const char *cp_proof_code_name(CpProofCode code);
+/* What the code means and how to correct the project. */
+const char *cp_proof_code_message(CpProofCode code);
+const char *cp_proof_verdict_name(CpProofVerdict verdict);
+const char *cp_proof_state_name(CpProofCheckState state);
+const char *cp_proof_change_name(CpProofChange change);
+/* The UUID of an object. False if the board file has none for it. */
+bool cp_proof_uuid(const CpDrcItem *item, char text[CP_DRC_UUID_CAP]);
 
 /* The parts of the judge. */
 
@@ -299,12 +308,8 @@ bool cp_proof_with_clearance(const char *key);
 /* True when all needed reports are complete for this check. */
 bool cp_proof_complete(const CpProofReports *reports, const char *key);
 
-/* Write the result as copperline.board-proof.v1. */
+/* Write the complete record as copperline.board-proof.v1. */
 bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
                     CpSink *sink);
-/* Write the same document for a proof that did not end. Its verdict is
- * "not_checked", and it has the error in place of the results. */
-bool cp_proof_write_error(const char *board_name, const CpError *error,
-                          CpSink *sink);
 
 #endif

@@ -21,7 +21,9 @@ enum {
     CP_DRC_MAX_NEW_CHECKS = 16,
     CP_DRC_MAX_CHECKS = 96,
     CP_DRC_KEY_CAP = 64,
-    CP_DRC_ID_BYTES = 16
+    CP_DRC_ID_BYTES = 16,
+    /* A UUID as text. */
+    CP_DRC_UUID_CAP = 37
 };
 
 /* The names of the canary. The rule is the last rule of each rules file that

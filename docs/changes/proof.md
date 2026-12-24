@@ -6,7 +6,11 @@
 
 - `copperline check board` proves a board with KiCad. KiCad works on private copies. `--baseline` compares the findings with an earlier state of the board. [Issue #55](https://github.com/Gopalzz-work/copperline/issues/55).
 
+- The tool `prove_board` gives the proof to agents. `copperline check board` writes a short report with pages, and `--report full` writes the complete record. [Issue #55](https://github.com/Gopalzz-work/copperline/issues/55).
+
 ## Changed
+
+- A request to stop `copperline check board` always removes the private copy of the project, also between two checks of KiCad. The result is the error `stopped`.
 
 - Copperline can start a program with 12 arguments, not 8, and a design rules check of KiCad has up to 30 minutes.
 

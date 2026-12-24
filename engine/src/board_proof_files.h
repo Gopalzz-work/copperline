@@ -31,7 +31,9 @@ bool cp_proof_file_note(CpProofFiles *files, const char *name, const char *data,
 /* True if the project has this file. */
 bool cp_proof_file_exists(const CpProofFiles *files, const char *name);
 /* Read all files again. False with an error if one of them changed. */
-bool cp_proof_files_same(const CpProofFiles *files, CpError *error);
+bool cp_proof_files_same(CpProofFiles *files, CpError *error);
+/* Note the file that causes an error. */
+void cp_proof_file_refuse(CpProofFiles *files, const char *name);
 
 /* The copies are in another directory, so each ${KIPRJMOD} in the table of the
  * footprint libraries becomes the directory of the project. False with an error

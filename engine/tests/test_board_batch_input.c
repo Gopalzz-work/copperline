@@ -504,6 +504,9 @@ static size_t test_messages(const char *source, const char *name)
         char message[CP_ERROR_CAP] = {0};
         CpError found = {0};
         char *start = strchr(place + sizeof reason, '"');
+        if (place > big && place[-1] == '{') {
+            continue; /* A rule of the table, not a message. */
+        }
         for (size_t i = 0U; i < 4U && start != NULL && strchr(message, ' ') == NULL; ++i) {
             char *end = strchr(start + 1, '"');
             if (end != NULL) {

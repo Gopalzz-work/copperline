@@ -72,7 +72,10 @@ if [[ ${#profraws[@]} -eq 0 ]]; then
 fi
 printf 'profile files: %s\n' "${#profraws[@]}" | tee -a "$log"
 rm -f -- "$out/coverage.profdata" "$out/coverage.json"
-run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profdata"
+# The names are in a file, because a command line has at most 2 MiB. The tests make
+# more than 17,000 profiles.
+printf '%s\n' "${profraws[@]}" > "$out/profile-files.txt"
+run_logged llvm-profdata merge -sparse "--input-files=$out/profile-files.txt" -o "$out/coverage.profdata"
 
 # This list is an existence check. It proves that each instrumented program was
 # built. It does not select what is measured: the export below takes its coverage
@@ -131,6 +134,7 @@ binaries=(
   "$build/copperline-eval-tests"
   "$build/copperline-upgrade-tests"
   "$build/copperline-review-tests"
+  "$build/copperline-handoff-tests"
   "$build/copperline-upgrade-cli"
   "$build/copperline-decision-tests"
   "$build/copperline-decision-fault-tests"

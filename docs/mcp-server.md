@@ -1,6 +1,6 @@
 # MCP server
 
-`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. The tool `request_decision` adds a file with a [request to the engineer](board-requests.md), and no other tool writes a file.
+`copperline mcp` gives an AI agent operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file of a design. Two tools write new files: `request_decision` adds a file with a [request to the engineer](board-requests.md), and `edit_board` writes a new directory with the changed project, as a [preview](board-edits.md). No tool applies a preview.
 
 **A successful tool call is not a verified design. No tool can approve, waive or sign off.**
 
@@ -64,8 +64,8 @@ The server refuses an argument that it does not know. It does not ignore it.
 
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
-- The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
+- The round-trip copy is available only as [a command](roundtrip-cli.md).
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result
@@ -228,12 +228,12 @@ The server cannot stop between these points. A short calculation on data that it
 
 ## Signals
 
-On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. The exception is `simulate variation` after its first simulation: see [variation study](variation-study.md#cancel). If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
+On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. There are two exceptions: `simulate variation` after its first simulation (see [variation study](variation-study.md#cancel)), and `check board`, which stops with exit code 6 after it removed its private files. The exception for `check board` is only for SIGHUP, SIGINT and SIGTERM. SIGQUIT ends it by the signal, and if `kicad-cli` does not run at that time, its private directory with a copy of the project remains. If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This usually takes some milliseconds, and at most about 6 seconds on a machine that stalls, with two exceptions:
 
 - A process that waits in the kernel, for example for a disk or a network file system, does not end before that wait ends. The command then ends without it, and `kicad-cli` can stay for a longer time.
 - While the server writes an answer to a client that does not read, a signal can wait until that write ends. The limit is 60 seconds.
 
-A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
+A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain. For the tool `prove_board`, it has a copy of the project. To prevent this, close standard input and wait for the end of the server.
 
 No program can catch SIGKILL. After SIGKILL, a running `kicad-cli` process continues until it ends by itself.
 
@@ -265,16 +265,19 @@ These tools give an agent the board commands. The list has them after the other 
 | --- | --- | --- |
 | `cancel_run` | none | Stops a run |
 | `check_obligations` | `copperline check obligations` | The [layout obligations](layout-obligations.md#command) of a board, the failures first |
+| `compare_board` | `copperline eval --compare` | What somebody else changed since a [preview](board-edits.md) |
+| `edit_board` | `copperline eval --preview` | A [preview](board-edits.md) of board edits in a new directory. The project does not change |
 | `inspect_board` | `copperline inspect` | [Facts about a board](kicad-board-format.md) or one of its objects |
 | `inspect_run` | none | The state of a run, and its result when it is complete |
 | `list_requests` | `copperline review` | The open [requests to the engineer](board-requests.md) |
+| `prove_board` | `copperline check board` | The [proof of a board](board-proof.md) with the design rules check of KiCad |
 | `read_guide` | `copperline guide` | The guide for agents |
 | `request_decision` | `copperline review --request` | Always a refusal. The request is then in the list of the engineer |
 | `view_board` | `copperline inspect view` | A [picture](board-pictures.md) and its facts as text |
 
 The text block of a reply has the same bytes as the output of the command with the absolute path of the board. `structuredContent` has the same JSON value. A board, its obligations file and its profile must be below the root directory of the server.
 
-**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. The path of the board is in a reply up to three times. So with an absolute path of more than 400 ASCII bytes, a default reply can be larger. `check_obligations` with `obligation` gives all facts of one obligation, which can need more than 3,000 bytes. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
+**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. The path of the board is in a reply up to three times. So with an absolute path of more than 400 ASCII bytes, a default reply can be larger. `check_obligations` with `obligation` gives all facts of one obligation, which can need more than 3,000 bytes. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has at most 5,000 bytes of text. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
 
 **Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command, a run or an argument, and none of them is empty. These errors do not have the members, because the protocol gives their form: a message that is not correct JSON-RPC, an unknown method or tool, a call without an object as `arguments`, a call that was not complete when the server closed, and each wrong argument in the revision 2025-06-18.
 
