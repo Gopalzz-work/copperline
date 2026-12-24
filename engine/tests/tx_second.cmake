@@ -48,7 +48,9 @@ else()
 endif()
 second("${refusals}" "${FAULT_CLI}" tx-test-apply "my project" content)
 # FINISH is empty or a moment: "show" or "recover". The first process then
-# completes its transaction just before that command, as a slow one can do.
+# completes its transaction just before that command, as a slow one can do. With
+# "look<n>", it completes at the moment n of the report: 1 is before the first
+# list, 2 is after the look for "pending", 3 is before the open, and 4 is after it.
 function(finish_before moment)
   if(NOT "${FINISH}" STREQUAL "${moment}")
     return()
@@ -63,39 +65,39 @@ function(finish_before moment)
   message(FATAL_ERROR "The first process did not complete")
 endfunction()
 
-# Ask for the report. The answer is "transaction", "nothing_to_show" or
-# "no_transaction". Each other result is a failure, also "transaction_busy",
-# because a report does not take the lock, and "damaged_transaction", because the
-# journal is good at each moment.
+# Ask for the report. The answer is "transaction" or "nothing_to_show" with the
+# completed checkpoint. Each other result is a failure, also "no_transaction" and
+# "transaction_busy", because this change has fewer steps than the report has
+# attempts, and "damaged_transaction", because the journal is good at each moment.
 function(show_transaction answer_var digest_var)
-  execute_process(COMMAND "${CLI}" tx "my project" WORKING_DIRECTORY "${BASE}"
+  set(program "${CLI}")
+  if("${FINISH}" MATCHES "^look([1-4])$")
+    set(program "${CMAKE_COMMAND}" -E env
+      "COPPERLINE_TEST_TX_LOOK=${CMAKE_MATCH_1}"
+      "COPPERLINE_TEST_TX_GO=${BASE}/go" "${FAULT_CLI}")
+  endif()
+  execute_process(COMMAND ${program} tx "my project" WORKING_DIRECTORY "${BASE}"
     RESULT_VARIABLE result OUTPUT_VARIABLE json TIMEOUT 20)
   string(JSON schema ERROR_VARIABLE none GET "${json}" schema)
   string(JSON ok ERROR_VARIABLE none GET "${json}" ok)
   string(JSON type ERROR_VARIABLE none TYPE "${json}" transaction)
   string(JSON digest ERROR_VARIABLE none GET "${json}" transaction digest)
   string(JSON error ERROR_VARIABLE none TYPE "${json}" error)
-  string(JSON reason ERROR_VARIABLE none GET "${json}" error reason)
+  string(JSON done ERROR_VARIABLE none GET "${json}" checkpoints 0 state)
   set(head "${result} ${schema} ${ok} ${type} ${error}")
   set(answer "invalid")
   if("${head}" STREQUAL "0 copperline.tx.v1 ON OBJECT NULL"
       AND "${digest}" MATCHES "^[0-9a-f]+$")
     set(answer "transaction")
-  elseif("${head}" STREQUAL "0 copperline.tx.v1 ON NULL NULL")
+  elseif("${head} ${done}" STREQUAL "0 copperline.tx.v1 ON NULL NULL applied")
     set(answer "nothing_to_show")
-  elseif("${head} ${reason}" STREQUAL
-      "2 copperline.tx.v1 OFF NULL OBJECT no_transaction")
-    set(answer "no_transaction")
   endif()
   # The first process waits with the open transaction, or it completed before.
   set(permitted "transaction")
-  if("${FINISH}" STREQUAL "show")
+  if("${FINISH}" MATCHES "^(show|look[1-4])$")
     set(permitted "nothing_to_show")
   elseif(FREE)
-    # The command looks for "pending" more than one time. If the first process
-    # completes between two of them, the engine correctly answers that there is
-    # no transaction.
-    set(permitted "transaction|nothing_to_show|no_transaction")
+    set(permitted "transaction|nothing_to_show")
   endif()
   if(NOT "${answer}" MATCHES "^(${permitted})$")
     file(TOUCH "${BASE}/go")

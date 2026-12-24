@@ -106,12 +106,13 @@ static bool stream(CpPlatformFile *from, CpPlatformFile *to, // NOLINT(bugprone-
     return false;
 }
 
-CpTxFileState cp_tx_file_state(const CpDirRef *dir, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
-                               const char *hash)
+CpTxFileState cp_tx_file_read(const CpDirRef *dir, const char *name,
+                              char hash[CP_SHA256_CAP])
 {
     char found[CP_SHA256_CAP];
     CpPlatformFile file = {-1, NULL, false, {0}};
     const CpEntryKind kind = cp_platform_entry_kind_at(dir, name);
+    hash[0] = '\0';
     if (kind == CP_ENTRY_NONE) {
         return CP_TX_FILE_ABSENT;
     }
@@ -121,8 +122,17 @@ CpTxFileState cp_tx_file_state(const CpDirRef *dir, const char *name, // NOLINT(
     }
     const bool read = stream(&file, NULL, found);
     const bool closed = cp_platform_file_close(&file);
-    return read && closed && cp_text_is(found, hash) ? CP_TX_FILE_SAME
-                                                     : CP_TX_FILE_OTHER;
+    return read && closed && cp_copy(hash, CP_SHA256_CAP, found)
+        ? CP_TX_FILE_SAME : CP_TX_FILE_OTHER;
+}
+
+CpTxFileState cp_tx_file_state(const CpDirRef *dir, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                               const char *hash)
+{
+    char found[CP_SHA256_CAP];
+    const CpTxFileState state = cp_tx_file_read(dir, name, found);
+    return state == CP_TX_FILE_SAME && !cp_text_is(found, hash)
+        ? CP_TX_FILE_OTHER : state;
 }
 
 /* The new file gets the permission bits of the file at the spot. */
