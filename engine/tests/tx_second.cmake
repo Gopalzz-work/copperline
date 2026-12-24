@@ -28,12 +28,23 @@ foreach(at RANGE 1 400)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.05)
 endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 0.2)
-# At a late step, the project already has all new files, so there is no plan.
-set(refusals "transaction_busy|transaction_pending|invalid_plan")
+# The second one reads the project before it looks for "pending", and it takes the
+# lock last. The first one moves files only after "pending" is there.
 if(FREE)
-  # The first one can complete after the second one read the project and before
-  # that one compares the files again. Its plan is then for the old files.
-  string(APPEND refusals "|project_changed")
+  # Each moment is possible: before "pending", with it, and after the end, when
+  # the project already has all new files, so there is no plan. The files can also
+  # move after the second one looked for "pending". Then a file goes away while
+  # that one reads it (unreadable_project), before it compares the hashes
+  # (project_changed), or before it examines the rights (locked_file).
+  string(CONCAT refusals "transaction_busy|transaction_pending|invalid_plan"
+    "|unreadable_project|project_changed|locked_file")
+elseif(OPEN)
+  # "pending" stays until "go". A slow first one can still move files before its
+  # step, so a file can go away while the second one reads it.
+  set(refusals "transaction_pending|unreadable_project")
+else()
+  # No file moves before "pending", so only the lock refuses the second one.
+  set(refusals "transaction_busy")
 endif()
 second("${refusals}" "${FAULT_CLI}" tx-test-apply "my project" content)
 # FINISH is empty or a moment: "show" or "recover". The first process then
