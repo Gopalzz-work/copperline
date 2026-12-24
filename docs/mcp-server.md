@@ -64,8 +64,8 @@ The server refuses an argument that it does not know. It does not ignore it.
 
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
-- The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
+- The round-trip copy is available only as [a command](roundtrip-cli.md).
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result
