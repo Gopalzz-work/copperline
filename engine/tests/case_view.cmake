@@ -230,15 +230,29 @@ cp_view("${board}" --output "${base}/missing/new.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a missing directory")
 # A path that is not possible is not an existing file. On Windows, each command
 # refuses other letters before it reads the options.
+file(GLOB before_letters RELATIVE "${base}/out" "${base}/out/*")
+# There, CMake cannot start a command with the byte 233, which is not valid UTF-8.
+# But the C runtime makes this byte from the first letter in the code page 1252.
+# The second letter is not in this code page.
 set(reason invalid_destination)
+set(letters "195 169" "208 150" "233")
 if(CMAKE_HOST_WIN32)
   set(reason usage)
+  set(letters "195 169" "208 150")
 endif()
-foreach(bytes "195;169" "233")
+foreach(bytes IN LISTS letters)
+  string(REPLACE " " ";" bytes "${bytes}")
   string(ASCII ${bytes} letter)
   cp_view("${board}" --output "${base}/out/${letter}.png")
   cp_expect_error("${res}" "${out}" 2 invalid_input "${reason}" "a path with other letters")
+  if(CMAKE_HOST_WIN32)
+    # Another wrong option also gives usage.
+    cp_json_assert_match("${out}" "ASCII characters only" "a path with other letters: message"
+      "error" "message")
+  endif()
 endforeach()
+file(GLOB pictures RELATIVE "${base}/out" "${base}/out/*")
+cp_assert_eq("${pictures}" "${before_letters}" "no picture for a path with other letters")
 cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
 cp_json_assert_off("${out}" "a missing board" "ok")

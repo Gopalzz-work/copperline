@@ -1669,7 +1669,8 @@ static void test_text_work(void)
     check(draw(&part), "the same part with fewer layers");
 }
 
-/* Many wide arcs that each cover the complete picture. */
+/* Many wide arcs that each cover the complete picture. After the limit nothing
+ * more is drawn, so the counted work is not more than 0.1 % above the limit. */
 static void test_wide_arcs(void)
 {
     char path[CP_PATH_CAP];
@@ -1683,7 +1684,8 @@ static void test_wide_arcs(void)
     }
     CpViewRequest area = area_request(49000, 10000, 2000, 2000);
     bool drawn = cp_view_render(&view, &index_storage, &area, &error);
-    check(!drawn && cp_text_is(error.reason, "limit_exceeded"),
+    check(!drawn && cp_text_is(error.reason, "limit_exceeded")
+          && view.canvas.work < CP_CANVAS_MAX_WORK + (CP_CANVAS_MAX_WORK / 1000U),
           "too many wide arcs are refused");
 }
 
