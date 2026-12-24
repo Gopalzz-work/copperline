@@ -1,3 +1,7 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +81,7 @@ static Script script; // NOLINT(cppcoreguidelines-avoid-non-const-global-variabl
 static char output[OUTPUT_CAP + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char other[OUTPUT_CAP + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char desk[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void check(bool condition, const char *label, const char *detail)
 {
@@ -499,9 +504,68 @@ static void test_reports(void)
           "an unknown tool");
 }
 
+#ifdef _WIN32
+/* A program that reads the directory and does not permit another one to write. */
+static HANDLE hold_desk(void)
+{
+    return CreateFileA(desk, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+static DWORD WINAPI release_later(LPVOID context)
+{
+    Sleep(200U);
+    return CloseHandle((HANDLE)context) != 0 ? 0U : 1U;
+}
+
+/* The first call uses all waits. */
+static int held_run(int argc, char **argv, CpSink *out)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_desk();
+    (void)argc;
+    (void)argv;
+    check(holder != INVALID_HANDLE_VALUE && !cp_platform_dir_open(&dir, desk)
+          && CloseHandle(holder) != 0, "waits", "a directory that stays held");
+    cp_sink_text(out, "{}\n");
+    return 0;
+}
+
+/* The next call waits again. */
+static int released_run(int argc, char **argv, CpSink *out)
+{
+    CpDirRef dir;
+    HANDLE holder = hold_desk();
+    HANDLE thread = CreateThread(NULL, 0U, release_later, holder, 0U, NULL);
+    (void)argc;
+    (void)argv;
+    check(holder != INVALID_HANDLE_VALUE && thread != NULL
+          && cp_platform_dir_open(&dir, desk) && cp_platform_dir_close(&dir), "waits",
+          "a new operation has its own waits");
+    check(thread != NULL && WaitForSingleObject(thread, 5000U) == WAIT_OBJECT_0
+          && CloseHandle(thread) != 0, "waits", "thread");
+    cp_sink_text(out, "{}\n");
+    return 0;
+}
+
+static void test_waits(void)
+{
+    static const CpTool stubs[] = {
+        STUB("held", held_run, false), STUB("released", released_run, false)
+    };
+    static const CpTool *const table[] = {&stubs[0], &stubs[1], NULL};
+    begin();
+    config.tools = table;
+    idle(CALL("1", "held", "{}") CALL("2", "released", "{}"));
+    run("waits");
+    check(answer_has("1", "\"isError\":false") && answer_has("2", "\"isError\":false"), "waits",
+          "two operations of one server");
+}
+#endif
+
 /* Requests in a directory that the test can change */
 
-static char desk[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #define ASK(id, reason) \
     CALL(id, "request_decision", "{\"board\":\"b.kicad_pcb\",\"action\":\"approve\",\"reason\":\"" reason "\"}")
 
@@ -1121,6 +1185,9 @@ int main(int argc, char **argv)
     test_slots();
     test_full_queue();
     test_reports();
+#ifdef _WIN32
+    test_waits();
+#endif
     test_stopped_request();
     test_pictures();
     test_tasks();

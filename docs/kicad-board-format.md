@@ -208,7 +208,16 @@ A list without a name in a place where the format has none is an unknown item. A
 
 **Older formats.** Copperline does not convert a board. Copy the board, run `kicad-cli pcb upgrade --force <copy>` with the KiCad version in the error, and use the copy. Keep the original. The error names the newest version whose boards can be edited.
 
-**Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
+**Length of the path.** The name of a copy has at most 110 bytes and its path at most 1,001. Windows permits 259 characters in a path, so a copy there has at most 237. Copperline needs the other 22 for its private directory beside the copy. If the name has 43 bytes or more, the path can have 1,022 bytes, or 259 characters on Windows. These limits are for the full path, after links, short names of Windows and mapped drives are resolved. No file stays if the path is too long. The first of these reasons that applies is given:
+
+1. `usage`: the argument has 1,024 bytes or more.
+2. `limit_exceeded`: the path as given has more than 1,022 bytes.
+3. `invalid_destination`: the name has 128 bytes or more. Or the directory alone has more than 1,023 bytes after links are resolved, or on Windows more than 259 characters as given.
+4. `limit_exceeded`: the resolved path is over the limit in bytes, or the name has 111 to 127 bytes.
+5. `invalid_destination`: on Windows, the directory alone has more than 259 characters after links are resolved.
+6. `publish_failed`: the resolved path is over the limit in characters of Windows.
+
+**Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. The directory is `<name of the copy>.copperline-stage`, or `copy-<hash>.copperline-stage` if the name has more than 40 bytes. If a command stops before its end, the directory stays. The next copy with the same name is refused with `staging_exists`, and the message names the directory. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
 
 **Read-only boards.** `writers` lists the tested generators. Copperline can inspect and copy a board from another generator or version if it has a supported format. The report has `"read_only": true` with the reason, and an edit is refused. KiCad writes only its major and minor version, for example `10.0`. The file cannot prove the exact KiCad patch or build that saved it.
 
