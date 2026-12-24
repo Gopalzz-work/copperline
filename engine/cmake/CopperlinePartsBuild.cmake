@@ -327,10 +327,11 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
   set_tests_properties(${_cp_name} PROPERTIES
     FIXTURES_REQUIRED installed_cli
     TIMEOUT ${CP_CASE_${_cp_name}_TIMEOUT} LABELS "${_cp_labels}")
-  # KiCad programs share one lock file in the temporary directory. Two at the
-  # same time can write a warning that these cases do not accept. No other test
-  # runs at the same time, so the other KiCad tests need no property for this.
+  # KiCad programs share one lock file in the temporary directory. Each case has
+  # its own directory (test_helpers.cmake), so cases can run at the same time. A
+  # case uses the places of two tests, so that KiCad has a processor. CTest starts
+  # it when two places are free, thus usually after the shorter tests.
   if(_cp_real)
-    set_tests_properties(${_cp_name} PROPERTIES RUN_SERIAL ON)
+    set_tests_properties(${_cp_name} PROPERTIES PROCESSORS 2)
   endif()
 endforeach()

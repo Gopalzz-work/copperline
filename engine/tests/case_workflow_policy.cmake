@@ -188,9 +188,68 @@ cp_hosted_list_gaps("${verify_script}" 3 CP_MANDATORY_CASES_POSIX gaps)
 if(gaps)
   message(FATAL_ERROR "verify.sh does not check: ${gaps}")
 endif()
-if(NOT verify_script MATCHES "\nbash [.]github/checks/parts[.]sh run build/verify\n")
-  message(FATAL_ERROR "verify.sh does not run the tests of engine/parts")
+if(NOT verify_script MATCHES "\nbash [.]github/checks/parts[.]sh check build/verify \"[$]junit\"\n")
+  message(FATAL_ERROR "verify.sh does not require the tests of engine/parts")
 endif()
+# Each check runs in a job that the last job requires. verify.sh has two parts,
+# and each part must have its own job. A package comes only through packages.sh,
+# which ends early if a mirror is slow.
+function(cp_missing_checks text out_var)
+  string(REGEX REPLACE "(^|[ \t\n])#[^\n]*" "\\1" text "${text}")
+  set(missing "")
+  if(NOT text MATCHES "\n  engineering:\n.*verify[.]sh local\n.*\n  production:\n")
+    list(APPEND missing "verify_local")
+  endif()
+  if(NOT text MATCHES "\n  production:\n.*verify[.]sh production\n.*\n  authoring:\n")
+    list(APPEND missing "verify_production")
+  endif()
+  foreach(check IN ITEMS verify engine-static engine-sanitize engine-tsan
+      engine-coverage engine-fuzz engine-qualify coverage fuzz performance simulate
+      engine-handoff)
+    if(NOT text MATCHES "\n          - ${check}\n"
+        OR NOT text MATCHES "if: [^\n]*matrix.check == '${check}'")
+      list(APPEND missing "${check}")
+    endif()
+  endforeach()
+  foreach(script IN ITEMS engine-static engine-sanitize engine-tsan engine-tsan-test
+      engine-coverage engine-fuzz engine-fuzz-test engine-qualify coverage fuzz
+      simulate engine-handoff engine-matrix packages-test verify-diagnostics-test
+      revision-guard-test authoring)
+    if(NOT text MATCHES "bash [.]github/checks/${script}[.]sh")
+      list(APPEND missing "${script}.sh")
+    endif()
+  endforeach()
+  foreach(script IN ITEMS revision-guard-test revision-guard-wrapper-test msvc
+      msvc-engine kicad)
+    if(NOT text MATCHES "/[.]github/checks/${script}[.]ps1")
+      list(APPEND missing "${script}.ps1")
+    endif()
+  endforeach()
+  if(text MATCHES "apt-get|apt install")
+    list(APPEND missing "package_limit")
+  endif()
+  set(${out_var} "${missing}" PARENT_SCOPE)
+endfunction()
+cp_missing_checks("${original}" missing)
+if(missing)
+  message(FATAL_ERROR "The workflow does not run: ${missing}")
+endif()
+foreach(proof "verify.sh local|verify.sh production|verify_local"
+    "verify.sh production|verify.sh local|verify_production"
+    "bash .github/checks/verify.sh production|# bash .github/checks/verify.sh production|verify_production"
+    "          - engine-static\n||engine-static"
+    "bash .github/checks/engine-sanitize.sh|true|engine-sanitize.sh"
+    "./.github/checks/revision-guard-test.ps1|true|revision-guard-test.ps1"
+    "bash .github/checks/packages.sh ninja-build jq|sudo apt-get install -y ninja-build jq|package_limit")
+  string(REGEX MATCH "^([^|]*)[|]([^|]*)[|]([^|]*)$" ignored "${proof}")
+  set(expected_gap "${CMAKE_MATCH_3}")
+  string(REPLACE "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" mutated "${original}")
+  cp_missing_checks("${mutated}" missing)
+  if(NOT missing STREQUAL expected_gap)
+    message(FATAL_ERROR "A missing check is not found: ${expected_gap} (${missing})")
+  endif()
+  message(STATUS "PASS workflow check proof ${expected_gap}")
+endforeach()
 foreach(proof "roundtrip.c|removed.c|roundtrip.c"
     "installed_roundtrip_integrity |removed |installed_roundtrip_integrity"
     "CTEST_PARALLEL_LEVEL=3 ||parallel_level"

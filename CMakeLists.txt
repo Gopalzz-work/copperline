@@ -1567,6 +1567,11 @@ if(BUILD_TESTING)
       set_tests_properties(installed_schematic_real_${_real_case} PROPERTIES
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
+      # KiCad needs a processor and much memory bandwidth for the libraries. With
+      # four such tests at a time, one command used its 30 seconds (run
+      # 51652703371). So each test uses the places of two.
+      set_tests_properties(installed_schematic_real_${_real_case} PROPERTIES
+        PROCESSORS 2)
     endforeach()
     add_test(NAME installed_constraints_real_kicad
       COMMAND ${CMAKE_COMMAND}
