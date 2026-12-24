@@ -7,7 +7,7 @@
 
 ## Corrected
 
-- A copy of a board with a long name works on Windows, if the path of the copy has at most 228 characters. The private directory of a copy has a short name.
+- A copy of a board with a long name works on Windows, if the path of the copy has at most 237 characters. The private directory and its file have short names. The error `staging_exists` names the directory that an earlier copy left.
 
 ## Documents
 

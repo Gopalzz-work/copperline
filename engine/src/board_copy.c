@@ -9,9 +9,9 @@ enum {
     STAGE_STEM_MAX = 40   /* The longest name that the staging directory keeps. */
 };
 
-/* The name in the private directory. It is short, because Windows permits only
- * 259 characters in a path. */
-static const char staged_name[] = "copy.kicad_pcb";
+/* The name in the private directory. It is short, because the move of the copy
+ * to its name permits only 259 characters in a path on Windows. */
+static const char staged_name[] = "copy";
 
 typedef struct {
     CpDirRef parent;
@@ -57,7 +57,8 @@ static bool split_path(const char *path, Destination *dest)
 }
 
 /* The staging directory has the name of the copy, or for a long name its hash.
- * Thus its path and the staged file are not much longer than the copy. */
+ * Thus the path of the staged file has at most 22 characters more than the path
+ * of the copy: 17 for the suffix, and 5 for the staged name with its separator. */
 static bool name_stage(Destination *dest)
 {
     char hash_text[32];
@@ -111,13 +112,25 @@ static bool close_handles(Destination *dest)
     return (bool)(stage_closed && parent_closed);
 }
 
+/* A stopped command can leave the directory. The error names it, because the
+ * directory of a long name does not have that name. */
+static bool fail_stage_exists(const char *stage_name, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "The staging directory '");
+    cp_text_add(&text, stage_name);
+    cp_text_add(&text, "' of the copy already exists. Remove it after checking ownership.");
+    return fail_input(error, "staging_exists", message);
+}
+
 static bool create_stage(Destination *dest, CpError *error)
 {
     CpDirResult made = cp_platform_stage_create(&dest->parent, dest->stage_name,
         dest->stage_path, &dest->stage, &dest->owned);
     if (made == CP_DIR_EXISTS) {
-        return fail_input(error, "staging_exists",
-            "The staging directory of the copy already exists. Remove it after checking ownership.");
+        return fail_stage_exists(dest->stage_name, error);
     }
     if (made == CP_DIR_UNCERTAIN) {
         return fail_io(error, "cleanup_failed",
