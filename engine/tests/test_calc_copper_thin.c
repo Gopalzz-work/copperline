@@ -76,7 +76,7 @@ static void test_tracks(void)
         {0.096, 1.01, 0.96, 9.7, 0.32, 5e-6, 0.10, 0.0, 4685U, 1U, true},
         {0.153, 1.88, 0.73, 3.2, 0.48, 5e-6, 0.30, 1.5, 7436U, 0U, true},
         {0.087, 2.30, 0.49, 3.4, 0.48, 0.0, 0.10, 0.0, 7901U, 0U, true},
-        {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 14000U, 0U, true},
+        {0.104, 0.99, 0.85, 4.5, 0.15, 25e-6, 0.30, 0.0, 20000U, 0U, true},
         {0.054, 1.05, 0.99, 5.7, 0.50, 5e-6, 0.02, 0.0, 2001U, 0U, false},
         {0.030, 1.50, 0.52, 3.9, 0.34, 10e-6, 0.10, 0.59, 3169U, 0U, false},
         {0.023, 1.91, 0.51, 3.2, 0.28, 25e-6, 0.30, 0.0, 5691U, 1U, false}
@@ -97,7 +97,7 @@ static void test_tracks(void)
                          && answer.density_layer == track->layer), "density in a thin track");
         } else {
             check((bool)(refused(density, CP_CALC_REASON_NOT_CONVERGED)
-                         && strcmp(density->subject, "squares for narrow copper") == 0),
+                         && strstr(density->subject, "squares for narrow copper") != NULL),
                   "a track that is thinner than its squares");
         }
         check(answer.power.state == CP_CALC_CALCULATED, "power beside a thin track");

@@ -33,7 +33,9 @@ enum {
     CP_SHEET_WORST_SLOTS = 8,
     CP_SHEET_MAX_ROUNDS = 64,
     CP_SHEET_SPOTS = 4,
-    CP_SHEET_MIN_WINDOW_NM = 1000
+    CP_SHEET_MIN_WINDOW_NM = 1000,
+    CP_LOCAL_BANDS = 4096,
+    CP_LOCAL_ENTRIES = 1 << 20
 };
 
 #define CP_SHEET_NO_TERMINAL UINT32_MAX
@@ -108,8 +110,8 @@ typedef struct {
     bool found;
     bool settled; /* Of a density: the squares are small enough at each place that
                      can have it. */
-    double thin;  /* The highest density in copper that only CP_SHEET_BEST has, because
-                     it is narrower than its squares. 0 if it is much lower than high. */
+    double thin;  /* The highest density that narrow copper can have in a place where the
+                     squares are too large to show it. 0 if it is not above high. */
 } CpSheetPeak;
 
 typedef struct {
@@ -155,9 +157,27 @@ typedef struct {
     bool settled;      /* There is such a place. */
 } CpSheetSpots;
 
+/* A side of a polygon, a track or a disc. The numbers of the contacts follow those of the
+ * shapes. */
+typedef struct {
+    uint32_t shape;
+    uint32_t edge;
+    uint32_t band; /* The first band of the line. */
+} CpLocalEntry;
+
+/* The entries of all layers in bands of the same height. */
+typedef struct {
+    CpLocalEntry entries[CP_LOCAL_ENTRIES];
+    uint32_t band_end[CP_LOCAL_BANDS]; /* A band starts at the end of the one before it. */
+    uint32_t band_count;
+    double low;
+    double height;
+} CpLocalIndex;
+
 typedef struct {
     CpTree tree;
     CpShapeWork shapes;
+    CpLocalIndex local;
     CpNet net;
     CpSheetContact contacts[CP_SHEET_MAX_CONTACTS]; /* For the caller. */
     /* The node of each slot, for this layer, the next and the one before. */
@@ -167,8 +187,13 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
-    float thin[CP_TREE_MAX_CELLS]; /* The field in copper that is narrower than its
-                                      squares, or 0. */
+    float thin[CP_TREE_MAX_CELLS]; /* The field that narrow copper in a square can have,
+                                      or 0. */
+    uint64_t examined[CP_TREE_MAX_CELLS]; /* One bit for each layer: narrow has an answer. */
+    uint64_t narrow[CP_TREE_MAX_CELLS];   /* Narrow copper can go through the square. */
+    uint32_t group[CP_TREE_MAX_CELLS];    /* Squares that narrow copper can connect. */
+    CpSheetSpan group_span[CP_SHEET_KINDS][CP_TREE_MAX_CELLS]; /* The potentials around them. */
+    bool group_known[CP_TREE_MAX_CELLS]; /* A square without a group has its range. */
     double strongest;              /* The highest field in all layers. */
     CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
     int32_t window_nm;

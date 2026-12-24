@@ -4,6 +4,7 @@ copperline_part(calc_current
     engine/src/calc_copper.c
     engine/src/calc_copper_flow.c
     engine/src/calc_copper_join.c
+    engine/src/calc_copper_local.c
     engine/src/calc_copper_mesh.c
     engine/src/calc_copper_net.c
     engine/src/calc_copper_peak.c
@@ -43,6 +44,10 @@ copperline_part(calc_current
       engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-parts-tests
     FILES engine/tests/test_calc_copper_parts.c
+  PROGRAM copperline-calc-copper-random-tests
+    FILES
+      engine/tests/test_calc_copper_random.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-slits-tests
     FILES
       engine/tests/test_calc_copper_slits.c
@@ -85,6 +90,9 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_parts
     RUN copperline-calc-copper-parts-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_random
+    RUN copperline-calc-copper-random-tests
     TIMEOUT 60
   CASE unit_calc_copper_slits
     RUN copperline-calc-copper-slits-tests

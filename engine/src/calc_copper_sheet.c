@@ -481,6 +481,9 @@ static CpSheetStatus solve_round(Run *run)
 {
     CpSheetWork *work = run->work;
     CpSheetResult *result = run->result;
+    if (!run->problem->board) {
+        cp_thin_examine(work, run->problem);
+    }
     cp_tree_connect(&work->tree);
     run->nodes = 0U;
     run->links = 0U;
@@ -819,6 +822,9 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
     if (has_shape_beside(problem)) {
         result->status = CP_SHEET_BESIDE;
         return;
+    }
+    if (!problem->board) {
+        cp_thin_prepare(work, problem);
     }
     work->hopeful = false;
     work->smallest = false;

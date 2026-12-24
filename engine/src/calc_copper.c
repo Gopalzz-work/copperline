@@ -68,7 +68,8 @@ static const CpCalcModel density_model = {
     "Highest mean current density in a square window: integral of J^2 / integral of J",
     source_text,
     "An estimate: the difference between two solutions, the tolerances, and 7 % for the place "
-    "and the rotation of the window and for the size of the squares. At a sharp inner corner the "
+    "and the rotation of the window and for the size of the squares. The upper value has 5 % more "
+    "if the lower one is less than half of it. At a sharp inner corner the "
     "density depends on the size of the window. The density of a neck is higher than the mean if "
     "the neck is shorter than 1.25 windows or if the window also has other copper of the net. A "
     "small neck can stay hidden in large squares: use a smaller target if a net has long tracks.",
@@ -88,6 +89,11 @@ static const double m_per_nm = 1e-9;
 /* For the place and the rotation of the window, and for the size of the squares.
  * docs/calc-current-heat.md has the comparison. */
 static const double window_error = 0.07;
+/* If the density in one network is less than half of that in the other one, the first network
+ * closes a slit, and only the second one shows the density at the end of the slit. It is up to
+ * 10 % too low there. */
+static const double one_side = 0.5;
+static const double one_side_error = 0.05;
 /* The current in a hole is a small difference between two potentials. */
 static const double hole_error = 1e-3;
 static const double default_target = 0.02;
@@ -95,9 +101,9 @@ static const double sum_tolerance = 1e-6;
 /* The squares in a layer can be too large if its density is lower than this part of
  * the highest one. */
 static const double quiet_part = 0.25;
-/* Copper that is narrower than its squares can have a much higher density than in the
- * first network, so only a lower part than this one is not important. */
-static const double thin_part = 0.1;
+/* The name of the missing input tells the user what can help. */
+static const char narrow_text[] =
+    "squares for narrow copper: use a larger window, a smaller edge tolerance or more squares";
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
 {
@@ -469,9 +475,8 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
         settled = (bool)(settled && (peak->settled || !peak->found
             || peak->high / net->sheets[i].thickness.low < quiet_part * high));
     }
-    if (thin > thin_part * high) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
-                       "squares for narrow copper");
+    if (thin > high) {
+        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED, narrow_text);
         return;
     }
     if (!settled) {
@@ -483,6 +488,7 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
         cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
         return;
     }
+    high *= low < one_side * high ? 1.0 + one_side_error : 1.0;
     low *= 1.0 - window_error;
     high *= 1.0 + window_error;
     (void)cp_calc_finish(&answer->density, 0.5 * (low + high), low, high);

@@ -14,6 +14,7 @@ typedef struct {
     double place;  /* Its distance from the end of the slit. */
     double lean;   /* It goes over the slit by this many times the width of the slit aside. */
     double window;
+    double edge; /* The tolerance. */
     double turn;
     double low; /* The range in A/mm2 with 131072 squares and a target of 1 to 3 %. */
     double high;
@@ -22,18 +23,21 @@ typedef struct {
 } Hairpin;
 
 static const Hairpin hairpins[] = {
-    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 118.9, 138.0, {3000U, 15000U},
+    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 0.0, 118.9, 138.0, {3000U, 15000U},
      true},
-    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.37, 116.3, 141.3, {3000U, 8000U},
+    {3.9, 29.7, 0.485, 0.058, 5.46, 0.0, 0.388, 0.0, 0.37, 116.3, 141.3, {3000U, 12000U},
      true},
-    {3.9, 29.7, 0.485, 0.058, 12.3, 0.3, 0.388, 0.74, 178.8, 209.5, {3000U, 8000U},
+    {3.9, 29.7, 0.485, 0.058, 12.3, 0.3, 0.388, 0.0, 0.74, 178.8, 209.5, {3000U, 8000U},
      true},
-    {4.0, 60.0, 0.3, 0.05, 4.0, 0.0, 0.24, 0.0, 132.5, 154.2, {15000U, 20000U},
+    {4.0, 60.0, 0.3, 0.05, 4.0, 0.0, 0.24, 0.0, 0.0, 132.5, 154.2, {3000U, 15000U},
      true},
-    {3.43, 23.9, 0.481, 0.054, 1.88, -0.07, 0.244, 0.0, 78.0, 91.5, {3000U, 8000U},
+    {3.43, 23.9, 0.481, 0.054, 1.88, -0.07, 0.244, 0.0, 0.0, 78.0, 91.5, {3000U, 8000U},
      true},
-    {1.57, 61.6, 0.118, 0.024, 24.44, 0.0, 0.084, 0.0, 821.9, 1047.2, {8000U, 20000U},
-     false}
+    {1.57, 61.6, 0.118, 0.024, 24.44, 0.0, 0.084, 0.0, 0.0, 821.9, 1047.2, {3000U, 8000U},
+     false},
+    {2.0, 8.0, 0.15, 0.1, 3.0, 0.0, 0.12, 0.05, 0.0, 143.0, 167.0, {8000U, 15000U}, false},
+    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.05, 0.0, 106.0, 130.0, {3000U, 20000U}, false},
+    {3.9, 29.7, 0.3, 0.1, 5.46, 0.0, 0.24, 0.01, 0.0, 106.0, 130.0, {3000U, 15000U}, true}
 };
 static CpCopperAnswer answer;
 
@@ -62,7 +66,35 @@ static CpCopperNet draw_hairpin(const Hairpin *pin)
     CpCopperNet net = make_net(1U, 0.3);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = (int32_t)lround(pin->window * 1e6);
+    net.edge = exactly(1e-3 * pin->edge);
     return net;
+}
+
+/* A track goes into a strip of 3 mm. A second strip is beside it and joined at the far end, so
+ * the slit between them is parallel to the current. A bridge of 0.03 mm goes over the slit. */
+static void test_parallel_slit(void)
+{
+    static const double density = 132.5e6; /* 118 to 147 A/mm2 with 131072 squares. */
+    clear_drawing(0.0);
+    add_shape(box(0U, 0.0, 1.25, 100.1, 1.75));
+    add_shape(box(0U, 100.0, 0.0, 115.0, 3.0));
+    add_shape(box(0U, 100.0, 3.25, 115.0, 5.25));
+    add_shape(box(0U, 112.0, 0.0, 115.0, 5.25));
+    add_shape(box(0U, 104.97, 2.7, 105.0, 3.55));
+    add_pad(box(0U, 0.0, 1.25, 0.3, 1.75), 0U, 0U);
+    add_pad(box(0U, 114.5, 0.0, 115.0, 2.4), 0U, 1U);
+    add_terminal(0.0);
+    add_terminal(1.0);
+    CpCopperNet net = make_net(1U, 0.02);
+    drawing.sheets[0].thickness = exactly(35e-6);
+    net.window_nm = 200000;
+    net.max_cells = 15000U;
+    cp_copper_solve(&work, &net, &answer);
+    printf("slit parallel to the current: %.0f A/mm2, calculated %.0f to %.0f\n",
+           1e-6 * density, 1e-6 * answer.density.low, 1e-6 * answer.density.high);
+    check((bool)(contains(&answer.density, density)
+                 || refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)),
+          "a bridge over a slit parallel to the current: density");
 }
 
 /* With few squares, the density can be NOT CHECKED. A range that does not contain the density
@@ -88,6 +120,32 @@ static void test_bridges(void)
     }
 }
 
+/* A bridge with so many points that the search cannot draw it. */
+static void test_fine_edge(void)
+{
+    const Hairpin *pin = &hairpins[0];
+    const double density = 0.5e6 * (pin->low + pin->high);
+    const double left = pin->length - pin->place - pin->bridge;
+    (void)draw_hairpin(pin);
+    drawing.shape_count--;
+    CpCopperShape bridge = polygon(0U, NULL, 0U);
+    for (int i = 0; i < 1600; ++i) {
+        const bool up = (bool)(i < 800);
+        const double part = (double)(up ? i : 1599 - i) / 799.0;
+        add_point(up ? left + pin->bridge : left, pin->arm - 0.3 + part * (pin->slit + 0.6));
+    }
+    bridge.point_count = 1600U;
+    add_shape(bridge);
+    CpCopperNet net = make_net(1U, 0.3);
+    drawing.sheets[0].thickness = exactly(35e-6);
+    net.window_nm = (int32_t)lround(pin->window * 1e6);
+    net.max_cells = 15000U;
+    cp_copper_solve(&work, &net, &answer);
+    check((bool)(contains(&answer.density, density)
+                 || refused(&answer.density, CP_CALC_REASON_NOT_CONVERGED)),
+          "a bridge with many points");
+}
+
 /* The same slit without a bridge has a density, so the search does not refuse each slit. */
 static void test_open_slit(void)
 {
@@ -103,6 +161,8 @@ static void test_open_slit(void)
 int main(void)
 {
     test_bridges();
+    test_parallel_slit();
+    test_fine_edge();
     test_open_slit();
     if (failures > 0) {
         printf("%d calc_copper_bridges checks failed\n", failures);
